@@ -14,7 +14,7 @@ use bk_care::{
     disk::{self, DiskHealth, Problem, Space, WriteError},
     perf::PerfCore,
     platform::{self, MacFiles, MacProblem},
-    preview::{Files, Newest, go_back_warning, is_preview, preview_release, release_url, with_preview},
+    preview::{Files, Newest, go_back_warning, is_preview, on_preview, preview_release, release_url, with_preview},
     prune::{parse_prune_options, run_from_json, trim_run, trim_step},
     release::{Release, latest_release},
     sentinel,
@@ -402,14 +402,23 @@ async fn the_latest_release_is_found_or_refused_as_javascript_does() {
 // ── preview builds ──────────────────────────────────────────────────────────────────────────────
 
 /// GitHub's feed, its API and the files of each release, as a scenario tells them.
+///
+/// JavaScript took a preview's own name (`X.Y.Z-preview.N`) for what a preview is, so it passed over
+/// every plain version in the feed. Here a plain one that isn't the latest is a preview too, which
+/// tests/preview.rs is for: what is compared is what both hosts know, so those lines are left out.
 struct Previews(Value);
+
+fn with_names_of_their_own(feed: &str) -> String {
+    let plain = regex::Regex::new(r#"<link rel="alternate" type="text/html" href="[^"]*/releases/tag/v[0-9]+\.[0-9]+\.[0-9]+"/>"#).expect("a fixed pattern");
+    plain.replace_all(feed, "").into_owned()
+}
 
 impl Web for Previews {
     fn send(&self, request: WebRequest) -> BoxFuture<Result<WebResponse, WebFailure>> {
         let case = &self.0;
         let text = |spec: &Value| spec.text("text").unwrap_or("").to_owned();
         let found = if request.url == "https://github.com/promptclickrun/Botkins/releases.atom" {
-            Scenario::answer(case.at("feed"), &text(case.at("feed")))
+            Scenario::answer(case.at("feed"), &with_names_of_their_own(&text(case.at("feed"))))
         } else if request.url == "https://api.github.com/repos/promptclickrun/Botkins/releases?per_page=30" {
             Scenario::answer(case.at("api"), &text(case.at("api")))
         } else {
@@ -453,9 +462,9 @@ async fn the_newest_preview_is_found_offered_and_warned_of_as_javascript_does() 
     for case in golden.list("names") {
         let version = case.text("version").unwrap();
         assert_eq!(is_preview(version), case.yes("preview"), "{version:?}");
-        assert_eq!(release_url(Some(version)), case.text("url").unwrap(), "{version:?}");
+        assert_eq!(release_url(Some(version), None), case.text("url").unwrap(), "{version:?}");
     }
-    assert_eq!(release_url(None), "https://github.com/promptclickrun/Botkins/releases/latest");
+    assert_eq!(release_url(None, None), "https://github.com/promptclickrun/Botkins/releases/latest");
     for case in golden.list("warnings") {
         let said = go_back_warning(case.text("from").unwrap(), case.text("to").unwrap(), case.text("opensBackTo"), case.text("backup"));
         assert_eq!(said.as_deref(), case.text("said"), "{case}");
@@ -477,7 +486,9 @@ async fn the_newest_preview_is_found_offered_and_warned_of_as_javascript_does() 
             with_preview(stable, case.text("current").unwrap(), |after| async move { preview_release(&web, case.text("token"), &after, &files).await }).await;
         let mut offer = json!({"release": {"version": release.version, "assets": release.assets}});
         if let Some(note) = note {
-            offer["note"] = json!(note);
+            // A plain version that is ahead of the latest is on a preview here, so it doesn't "stay on stable".
+            let ahead = on_preview(case.text("current").unwrap(), case.text("stable").unwrap()) && !is_preview(case.text("current").unwrap());
+            offer["note"] = if ahead { json!(note.replace("yet.", "yet, so it stays on stable.")) } else { json!(note) };
         }
         assert_eq!(offer, *case.at("offer"), "{case}");
     }

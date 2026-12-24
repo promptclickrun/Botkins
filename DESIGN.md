@@ -1,56 +1,98 @@
 # Botkins Design System
 
-Botkins is a local-first home for a person's team of bots. Home shows every bot's face and what it needs. A bot's face opens its conversation, and work opens beside the chat.
+Botkins is a home for a person's team of bots. Home is the roster. Opening a face goes straight into that bot's continuing Main chat, and work opens beside the conversation when there is room and something to show.
 
-See [layout and navigation](#7-layout-navigation-and-screen-architecture) for behavior and [STYLE.md](STYLE.md) for names, copy, icons and bot cards.
+This guide follows **Botkins Face, Design and implementation specification, edition 1.0** (22 December 2026). See [STYLE.md](STYLE.md) for names, copy, icons and cards, and [ENERGY.md](ENERGY.md) for motion cost.
 
-## 1. Visual direction
+## How to use this guide
 
-- **Give each view one focal point.** Home is the roster of faces. A chat is about one bot, in its colors. An open piece of work gets the larger side of the window.
-- **Make space with alignment.** Run columns to the window edges. Separate them with a fine rule. Line up avatars, titles and actions across flat rows. Use a change in type weight or a gap before adding a border.
-- **Use depth to explain what moves.** Keep navigation and reading surfaces solid. Let a composer or switch float above the scene. Give a temporary menu a stronger shadow than a selected row. Reserve the strongest separation for a dialog that owns focus.
-- **Carry the work across views.** Keep the bot, project, thread, pending decision and draft recognizable. A request can lead straight to its output. Returning to chat should leave the person where they were.
-- **Let real state supply the detail.** Show who is working, what changed and what the person can do. Leave breathing room when there is little to show. Only display progress, activity and previews backed by available data.
+1. **The specification decides.** When an older mockup, study, comment or doc disagrees with it, follow the specification. A later product decision recorded here overrides both.
+2. **Shared code holds the values.** Use [faceTokens.ts](desktop/src/shared/faceTokens.ts) for type, space, corners, targets and color roles, and [face.ts](desktop/src/shared/face.ts) for bot colors, status words, roster arrangement and timings. Both apps read them. Change a value there, never in one screen.
+3. **A rule is a target, not evidence.** Sizes, timings and thresholds here say what to build. Never cite them as a measurement of a device or as proof that something shipped.
 
-## 2. Color and themes
+Code comments cite the specification by page. The pages map to this guide as follows.
 
-### Default theme
+| Specification pages | Subject | Here |
+| --- | --- | --- |
+| 4–7 | Product, menu, what belongs where | [1](#1-product-shape) |
+| 8–17 | iPhone Duo postures, geometry, Touch Bar, continuity | [6](#6-adaptive-layout) |
+| 18–25 | Phones, tablets and desktop | [6](#6-adaptive-layout) |
+| 26–34 | Roster, chat, profile, models, activity, channels, configuration | [7](#7-interaction-contracts) |
+| 35–36 | Color, type, space and targets | [2](#2-color), [3](#3-typography), [4](#4-space-shape-and-targets) |
+| 37–39 | Handoff, motion and energy | [8](#8-motion) |
+| 40 | Accessibility | [9](#9-accessibility) |
+| 41–44 | State ownership, build plan and ship gates | [10](#10-state-and-verification) |
 
-**Ink** (`ink`) pairs black and white in light and dark modes. Its default action color follows the ink. Bloubs, status marks, artwork and the work itself supply color. The values below are reference swatches. Use the selected theme's tokens in the app.
+## 1. Product shape
 
-| Token | Ink light | Ink dark | Botkins light | Botkins dark | Role |
-| --- | --- | --- | --- | --- | --- |
-| `canvas` | `#ffffff` | `#000000` | `#fbf1de` | `#251e1a` | Page background |
-| `surface` | `#f5f5f3` | `#131313` | `#fff8ea` | `#332820` | Grouped panels, fields, secondary surfaces |
-| `sunken` | `#ededea` | `#1a1a1a` | `#f3e6cd` | `#1e1814` | Recessed fills and segmented tracks |
-| `raised` | `#ffffff` | `#1e1e1e` | `#fffbf1` | `#3f3229` | Menus, popovers, lifted layers |
-| `ink` | `#000000` | `#ffffff` | `#42291f` | `#fff0d6` | Primary text and titles |
-| `ink-2` | `#1f1f1f` | `#e8e8e8` | `#5a3f31` | `#ebd9bf` | Softer row titles, neutral badge text |
-| `muted` | `#595959` | `#a8a8a8` | `#705746` | `#d3bda3` | Subtitles, timestamps, field labels, footnotes |
-| `faint` | `#9a9a98` | `#6e6e6e` | `#a8917b` | `#8f7a69` | Placeholders and disabled marks only (never readable copy) |
-| `line` | `#e7e7e4` | `#242424` | `#e7d8bf` | `#47382e` | Row hairlines (inset to text) and resting borders |
-| `line-strong` | `#c8c8c4` | `#3d3d3d` | `#cfbca3` | `#695447` | Hover borders, focused fields, selected avatar ring |
-| `accent` | `#000000` | `#ffffff` | `#923f26` | `#ef9e78` | Primary action fill, active switch, selected chip |
-| `on-accent` | `#ffffff` | `#000000` | `#fff7e8` | `#392117` | Text/icons on `accent` (never hard-code white) |
-| `accent-soft` | `#e6e6e3` | `#2b2b2b` | `#f3d8c3` | `#55342a` | Quiet accent fill, active step highlight, hover tint |
-| `accent-text` | `#000000` | `#ffffff` | `#923f26` | `#ef9e78` | Ghost buttons and links on `canvas` / `surface` |
-| `bubble` | `#ededea` | `#262626` | `#f5ddbd` | `#4b3629` | Person's own message bubble |
-| `on-bubble` | `#000000` | `#ffffff` | `#42291f` | `#fff0d6` | Text in the person's message bubble |
+- **A person, then a conversation.** The first choice is who to talk to. The product must still make sense with one bot.
+- **Everything else earns its place in the conversation.** The top row holds the menu, the living face and the model family. The bottom holds the composer.
+- **Respond to space and posture, never to a device name.**
 
-### Semantic status tokens
+### Five places in the menu
 
-Pair every status color with a word or a recognizable symbol. Use the soft fill for a badge or row and its foreground token for the label.
+| Place | What it holds |
+| --- | --- |
+| **Bots** | Create, pin, reorder, find and edit. One primary bot per person. |
+| **Channels** | A topic, a description and one or more bots. Notes, wiki, people and a repository arrive as needed. There is no separate "create project" form. |
+| **Flows** | Schedules and events in one list, with a human trigger, the bot, the status and the next event. |
+| **Marketplace** | Browse and add capabilities. Show the target, what the addition enables and how to change it. |
+| **Settings** | Global model and reasoning, appearance, accessibility, devices, skills, apps, MCP servers, plugins and accounts. |
 
-| Status | Ink light (fg / soft) | Ink dark (fg / soft) | Botkins light (fg / soft) | Botkins dark (fg / soft) |
-| --- | --- | --- | --- | --- |
-| `success` | `#225c36` / `#e3eee5` | `#93d6a8` / `#12281a` | `#41633d` / `#dde6cb` | `#aec99a` / `#2f3a28` |
-| `warning` | `#7a5200` / `#f5ecd6` | `#e9c46a` / `#2b2412` | `#865514` / `#f7e3b9` | `#edc16f` / `#463721` |
-| `danger` | `#9b231c` / `#f7e1de` | `#ff9e94` / `#351715` | `#9f3935` / `#f5d8d0` | `#ffab9d` / `#532b27` |
-| `info` | `#27536f` / `#e0eaf0` | `#9fcbe6` / `#12232f` | `#3b6a5d` / `#d6e5db` | `#9cc5b8` / `#26382f` |
+Back, Search, Pair a phone and the primary bot are controls or shortcuts, never a sixth place. Do not bring back Inbox, Today, Briefing, Canvas, Studio, a sidebar, a tab bar or a drawer of destinations.
 
-### All 8 themes
+### What belongs where
 
-The [desktop palette](desktop/desktop/themes.json) and [phone themes](mobile/src/ui/themes.ts) include Ink, warm Botkins and six tinted themes. Respect separate light and dark preferences, the chosen accent and the contrast setting (0–100).
+Use the smallest scope that owns the information. Nobody should check every bot for important work or see one item five times.
+
+- **Bot.** One durable Main per person and bot. Updates, feed entries, ideas and goals stay in that bot's space. Reading, dismissing or resolving an item acts on the original, wherever it is shown.
+- **Channel.** Members, Lead, chats, wiki, notes, work items and repository belong to the channel. Mentioning a bot does not add it. Private chat history and memory never follow a bot into a channel.
+- **Hidden machinery.** Threads, tasks, subagents, tool results and hooks stay reachable through search, the conversation, activity, a sheet or a link. An old link opens its exact item, not Home.
+- **Primary.** If the primary bot goes away, offer a replacement first. Keep a way to recover when no bot can load.
+
+## 2. Color
+
+### Color is an address
+
+A bot's primary avatar accent identifies it. The accent travels from its band to the chat wash, local controls, the profile and back. A name, a shape and a state label must carry the same information without color.
+
+- In a **channel**, the Lead's accent owns the wash, glass tint and selection. The active contributor gets a local outline and an attributed name. Never recolor the page for whoever spoke last.
+- For a **custom bot**, derive the band from its own primary color with `faceColors`. Never pick a hue by hand.
+
+| Character | Band | Ink |
+| --- | --- | --- |
+| Mallow | `#ff9dbd` | `#3a0f22` |
+| Orbit | `#7ba6ff` | `#0a1738` |
+| Clover | `#56cf86` | `#0b2c18` |
+| Wisp | `#b09aff` | `#1b0d42` |
+| Ripple | `#3fcac6` | `#052f2e` |
+| Dune | `#ffc658` | `#3b2300` |
+
+### Roles
+
+Draw a bot's or channel's surface with roles, not raw hex. On desktop, use the `face-roles` class with `faceVars(colors)` and `--face-<role>` ([faceTokens.css](desktop/src/face/faceTokens.css)). On phone, use `useFaceRoles` ([tokens.ts](mobile/src/features/face/tokens.ts)).
+
+| Role | Use |
+| --- | --- |
+| `base` | The page wash: about 11% accent in white, or 6% accent in `#100f16` in dark |
+| `surface`, `glass` | Cards and sheets, and controls floating over content |
+| `ink`, `muted` | Text and quiet text |
+| `hairline` | A decorative divider. Never the only edge of a control |
+| `boundary`, `focus` | A control's edge or essential icon, and the keyboard focus ring |
+| `accent`, `accentText` | The bot's color as a mark, and as text |
+| `solid`, `inverse` | A filled button and its label |
+| `selection`, `onSelection` | A selected row or quiet fill, around half accent, and its text |
+| `bubble`, `onBubble` | The person's own message and its text |
+
+### Contrast
+
+- Reach 4.5:1 for body text and 3:1 for large text, essential graphics and control boundaries. With increased contrast, the roles reach 7:1 and 4.5:1.
+- Judge glass over the worst image or message that can scroll behind it. Never use a pastel alone for a fine icon on white.
+- With increased contrast or reduced transparency, use the solid fallback.
+
+### Themes outside a bot's color
+
+Home, a bot's pages and its channels wear the bot's accent. Settings, management pages and dense tools without an accent use the person's selected theme. **Ink** is the default. Keep both modes, the chosen accent and the contrast setting (0–100) working. The values live in the [desktop palette](desktop/desktop/themes.json) and [phone themes](mobile/src/ui/themes.ts).
 
 | Theme | Light canvas | Light action | Dark canvas | Dark action |
 | --- | --- | --- | --- | --- |
@@ -63,217 +105,254 @@ The [desktop palette](desktop/desktop/themes.json) and [phone themes](mobile/src
 | Fig | `#fcf4f9` | `#9b3876` | `#241720` | `#e785bf` |
 | Paper | `#f5f7f9` | `#145ec1` | `#101418` | `#74acff` |
 
-- Pair `accent` with `on-accent` and `bubble` with `on-bubble`. On phone, use `switchColors` and `badgeColors`. In monochrome themes, draw `IconTile` in ink on `sunken`.
-- Check [text pairs](mobile/tests/themes.test.ts) at 4.5:1 or better and focus indicators at 3:1 against adjacent colors. Check the least legible part of an image or translucent layer.
-- Keep the original colors of authored pages, code, charts, images and live previews. Theme the controls around them.
+- Use theme tokens (`canvas`, `surface`, `sunken`, `raised`, `ink`, `muted`, `faint`, `line`, `accent`). Pair `accent` with `on-accent` and `bubble` with `on-bubble`. Keep `faint` for placeholders and disabled marks. On phone, use `switchColors` and `badgeColors`.
+- Pair every `success`, `warning`, `danger` or `info` color with a word or a recognizable symbol. Use the soft fill behind a badge or row and the foreground for its label.
+- Check [text pairs](mobile/tests/themes.test.ts) in every theme.
+- Keep the original colors of authored pages, code, charts, images and live previews. Theme only the controls around them.
 
 ## 3. Typography
 
-Use the system face for new work. Expect San Francisco on Apple platforms, Segoe UI on Windows and the local system face on Linux and Android. Use the selected family for both display and body text. Rounded is an appearance choice. Honor the optional Botkins pairing of DejaVu Serif and Open Sans for people who chose it.
+**Gabarito** is the product's family. Use it for names, titles, labels and controls (`--face-display` on desktop, `useFaceType` on phone). Assistant prose, long text and fields use the person's reading font, which defaults to the system face. Code uses the monospaced face. Fall back to the system face for scripts Gabarito lacks. DM Sans and IBM Plex Mono belong to the specification's own pages, never to the product.
 
-### Desktop
-
-Use `--font-display` for titles, `--font-body` for text and controls, and `--font-mono` for code, commands and paths. The body starts at `calc(15px * var(--text-scale))` with `1.45` line height. [Text sizes](desktop/src/themes.ts) are Small `0.92`, Default `1.06`, Large `1.1` and Larger `1.2`.
-
-| Role | Size or treatment | Weight | Tracking |
+| Role | Size / line | Weight | Use |
 | --- | --- | --- | --- |
-| Page title | `clamp(1.7rem, 2.45vw, 2.3rem)`, line height 1.15 | 715 | −0.042em |
-| Section heading | Short, close to the content it introduces | 670 | −0.029em |
-| Row title | Stronger than its supporting line | 590 | −0.016em |
-| Group label | 0.87rem, muted, sentence case | 560 | −0.006em |
+| `display` | 56 / 54, scaled 34–86 with the band | 800 | A bot's name on Home |
+| `title` | 32 / 34 | 760 | A page or sheet title |
+| `read` | 17 / 24 | 450 | Assistant prose. A short expressive reply can use 18–22 |
+| `label` | 14 / 18 | 520 | A label, state or caption |
+| `menu` | 22 / 28 | 600 | A place in the menu |
 
-Use tabular figures for changing counts. Let titles wrap and controls rearrange before reducing the text size. Keep secondary information readable at the largest setting.
+- Never set long prose in the display style. Use tabular figures for limits, counts and durations.
+- Apply `faceTracking` so small type is never tighter than −0.02em.
+- Respect the person's text size and the system's scaling on top. Let text wrap and controls rearrange before shrinking anything. Text size can reduce how many bots Home shows, never the area to tap.
+- In dense tools on phone, use `<T variant>` or `useTheme().type` from the [phone scale](mobile/src/ui/theme.ts). Never set `fontFamily` in a screen.
 
-### Phone
+## 4. Space, shape and targets
 
-Read `<T variant>` or `useTheme().type` from the [phone type scale](mobile/src/ui/theme.ts). The values below are points at the 16pt design size. The selected body size ranges from 13 to 20pt, defaults to 17pt and also respects the phone's text scaling.
+**Space:** 4, 8, 12, 16, 20, 24, 32, 48 and 64 logical units. Start with 18–24 of horizontal margin on a phone and 24–38 in each wide pane.
 
-| Style | Family | Size / Line height | Weight | Tracking | Use |
-| --- | --- | --- | --- | --- | --- |
-| `display` | `display` | `32pt / 38pt` | `700` | `-0.4pt` | One main screen headline |
-| `title1` | `display` | `26pt / 32pt` | `700` | `-0.3pt` | Page title |
-| `title2` | `display` | `21pt / 27pt` | `700` | `-0.2pt` | Section headline |
-| `name` | `display` | `17pt / 22pt` | `700` | `0` | Bot name as a title (chat rows, headers) |
-| `title3` | `body` | `18pt / 24pt` | `700` | `0` | Card titles |
-| `headline` | `body` | `16pt / 22pt` | `600` | `0` | Button labels, emphasized row titles |
-| `body` | `body` | `16pt / 24pt` | `400` | `0` | Chat messages and running text |
-| `callout` | `body` | `16pt / 22pt` | `400` | `0` | List row titles |
-| `subhead` | `body` | `14pt / 20pt` | `400` (`600` on chips/tabs) | `0` | Subtitles, chip labels, small buttons |
-| `footnote` | `body` | `13pt / 18pt` | `400` | `0` | Field help text, captions, timestamps |
-| `caption` | `body` | `12pt / 16pt` | `600` | `0` | Badges and compact metadata |
-| `label` | `body` | `12pt / 16pt` | `700` | `0.6pt` | Uppercase section labels above a Group |
-| `mono` | `mono` | `13pt / 19pt` | `400` | `0` | Code, filenames, CLI commands |
-
-## 4. Depth, glass and backdrops
-
-### Desktop surfaces
-
-Start with [the desktop tokens](desktop/src/desk/desktop.css) and [shared component styles](desktop/src/desk/surfaces.css). Apply them to detached windows and popups rendered outside the page as well as the main window.
-
-| Layer | Treatment |
+| Shape | Radius |
 | --- | --- |
-| Sidebar and work area | `--desk-ground` mixes 60% surface with canvas. The reading pane uses `--canvas`. A 1px `--desk-line` separates them using 10% ink in light mode and 14% in dark. |
-| Selected row | `--active` fill, ink text and a stronger title. Keep the row level with its neighbors. |
-| Composer or decision sheet | `--desk-lift` gives a small shadow. Use `--desk-inset` for a fine upper rim. Keep the text area calm over busy imagery. |
-| Menu, picker or popover | `--desk-popup` uses 92% raised in light mode and 95% in dark. Pair `--glass-blur` (22px, 1.4 saturation) with `--desk-float` and the inset rim. Anchor to the trigger. |
-| Dialog, confirmation or task drawer | Solid `--raised`, fine edge, floating shadow and inset rim. A modal dims the window with a lightly blurred (5px) backdrop. Keep the focused action and scrollable content visible. |
+| Home bands | 0. Flat, touching edges |
+| Art and cards | 22 |
+| The person's bubble | 24 |
+| Sheets | 32 |
+| Compact pills | Fully round |
 
-### Liquid Glass
+Existing dense components keep the [desktop](desktop/src/desk/desktop.css) and [phone](mobile/src/ui/theme.ts) radii. Match the nearest one before adding a variant.
 
-Use the [desktop glass kit](desktop/src/ui/liquid-glass/) or [native iOS Glass](mobile/src/ui/Glass.tsx) where a floating control overlaps changing content. Choose `regular` for bars and switches, `clear` for a lightweight control over media and `elevated` for a floating sheet. Keep highlights on the rim and pointer glare subtle. On phone the enclosing `Tap` owns feedback and haptics.
-
-With Reduce Transparency, replace translucent fills with opaque theme surfaces and remove backdrop blur. Selection, focus and layering must remain clear from tone, outline and position.
-
-### Selectable backdrops
-
-[Desktop appearance](desktop/src/appearance.ts) and [phone backdrops](mobile/src/ui/backdrops.ts) provide these choices for ordinary surfaces such as chat. Keep the [shared contrast veil](desktop/src/shared/backdropVeil.ts) and adapted text over dark Mesh and Botkins backdrops. Briefing and Canvas have their own scenes.
-
-| Id | Name | Description |
-| --- | --- | --- |
-| `clean` | Clean (default) | Solid theme `canvas` surface |
-| `mesh` | Mesh | Soft pools of color and a diagonal sheen |
-| `botkins` | Botkins | Ambient indigo, pink, and teal orbs |
-| `grid` | Grid | Subtle 28px hairline grid |
-
-## 5. Bloub avatars
-
-Use a bare `BotAvatar` wherever a bot appears, including lists, headers and work. Keep its name visible when authorship matters. New avatars, mockups, marketing and previews use Bloubs exclusively. Existing bots keep their saved legacy looks.
-
-### Built-in Bloubs
-
-The ten [built-in Bloubs](desktop/design/botkins-kit/avatars/) are Brim, Clover, Drip, Dune, Gloop, Mallow, Orbit, Pebble, Ripple and Wisp.
-
-### Marketplace Bloubs
-
-The [avatar catalog](avatars/collections.json) adds 35 Bloubs across three collections.
-
-| Collection | Count | Featured | Faces |
-| --- | --- | --- | --- |
-| **Bloubs** (`bloubs`) | 15 | Furl, Manta, Ginkgo | `aster`, `bristle`, `bud`, `cairn`, `crimp`, `echo`, `floe`, `furl`, `ginkgo`, `koi`, `lumen`, `manta`, `nimbus`, `nori`, `tassel` |
-| **Pocket Bloubs** (`pocket`) | 15 | Mochi, Sprinkle, Chili | `berry`, `boo`, `buzz`, `chili`, `dotty`, `mitten`, `mochi`, `nutmeg`, `peep`, `prickle`, `ribbit`, `smooch`, `spout`, `sprinkle`, `sprout` |
-| **Winter Bloubs** (`winter`) | 5 | Bramble, Noel, Lamplight | `bramble`, `flurry`, `lamplight`, `noel`, `topper` |
-
-### Presentation and motion
-
-- Place the Bloub directly on the surface. Mark a picker selection with a 2px `line-strong` ring. Keep the area behind the face free of tiles or fills.
-- Offer Original, Terracotta, Honey, Fern, Tidepool, Bluebell and Fig palettes or custom `[shell, accent, faceplate, eyes]` colors. Eye styles are Oval, Button, Smile, Sleepy, Wink and Curious.
-- Animate only the bot the person is with, in its profile, active chat header, live turn rail, voice dock or Bot Studio preview. Lists, pickers, messages and sheets hold a still pose with a badge. Label small avatars with their state.
-- Honor Reduce Motion, the avatar animation setting and hidden or backgrounded views. Gate repeating motion with `useOnShow` on phone. Open eyes blink every 3.8–5 seconds while animating.
-
-The [phone](mobile/src/ui/avatarEngine.ts) and [desktop](desktop/src/botkins.ts) engines share 21 states.
-
-| Motion | States |
+| Surface | Smallest target |
 | --- | --- |
-| Loop while active | `listening`, `talking`, `thinking`, `planning`, `browsing`, `coding`, `working`, `retrying` |
-| Rest on a shared beat with a per-character offset | `idle`, `needs-input`, `waiting`, `pending`, `sleeping` |
-| Play once | `completed`, `happy`, `error`, `like`, `love`, `laugh`, `sad`, `wave` |
+| Apple | 44 × 44 pt |
+| Android | 48 × 48 dp |
+| Pointer only | 32 × 32, with a clear focus ring |
 
-## 6. Spacing, shape and control sizing
+A 20–24 icon can sit inside a larger target. Overflow moves into More. It never makes a target smaller. The compact, regular and large control sizes in the phone's `useTheme().control` set the drawn height. Add hit slop where that is under the minimum.
 
-### Spacing scale
+### Depth
 
-| Token | Value | Use |
+- Float controls over content on glass, with no opaque toolbar behind them. Use the [desktop glass kit](desktop/src/ui/liquid-glass/) and [native iOS Glass](mobile/src/ui/Glass.tsx).
+- On Android, use Material surface tones under the same accent. Use a translucent gradient where live blur threatens contrast or frame time.
+- Give a temporary menu a stronger shadow than a selected row. Reserve the strongest separation for a dialog that owns focus.
+- Never stack live blurs over scrolling or streaming content.
+- Keep the [contrast veil](desktop/src/shared/backdropVeil.ts) over dark Mesh and Botkins backdrops where a person chose one. Clean is the default.
+
+## 5. Characters
+
+A face is a control, not a badge. Use Bloubs only. The older robot heads are retired: a saved one is drawn as its matching Bloub through [`RETIRED_HEADS`](mobile/link-host/botkin-heads.mjs), and no new surface may draw or name one.
+
+- The ten built-in characters are Brim, Clover, Drip, Dune, Gloop, Mallow, Orbit, Pebble, Ripple and Wisp. The [avatar catalog](avatars/collections.json) adds more.
+- Offer the Original, Terracotta, Honey, Fern, Tidepool, Bluebell and Fig palettes or custom colors, and the Oval, Button, Smile, Sleepy, Wink and Curious eyes.
+- Draw `BotAvatar` bare, never on a tile. A chosen avatar in a picker gets a ring, not a fill. Show the bot's name where authorship matters.
+- Keep the 256-square coordinate system and each silhouette. Animate the eyes apart from the body, from each character's own eye anchors, never a universal center.
+- Limit gaze following to about ±6 across and ±5 down in artwork units. Turn it off for touch, Reduce Motion and covered surfaces.
+- Hide decorative eyes from assistive technology.
+
+Show a model with its maker's official mark (`modelFamily`), not the plan paying for it. When a family has no mark, use a labeled generic one.
+
+## 6. Adaptive layout
+
+Read the window, never the device name. [geometry.ts](mobile/src/features/face/layout/geometry.ts) and [duoLayout.ts](mobile/src/ui/duoLayout.ts) decide on phones and tablets, and [workPane.ts](desktop/src/desk/workPane.ts) on desktop.
+
+### Calculate the usable surface first
+
+1. **Coalesce.** Read bounds, insets, posture, camera, focus, keyboard and rail together. Reject callbacks from the previous orientation. While a sample disagrees with itself, keep the last safe arrangement or fall back to one safe page.
+2. **Clip once.** Intersect with the window and the camera-safe rectangle. Charge a side inset once, at the root. A child in safe coordinates never subtracts the rail again.
+3. **Validate the fold.** A vertical band makes a **book** when it covers at least 80% of the safe height with 240 or more points on each side. A horizontal band makes a **tabletop** when it covers at least 80% of the safe width with 180 or more points above and below. Ignore a stale band on a flat display.
+4. **Choose a purpose.** A valid fold wins. Otherwise split only for open work, in landscape, at a usable 720 × 500 or more. If a pane would be squeezed, use a sheet or a page of its own.
+
+### Arrangements
+
+| Window | Home | Chat and work |
 | --- | --- | --- |
-| `space-xs` | `4px` | Icon-to-text inside a badge, label inset |
-| `space-sm` | `8px` | Icon-to-label in a button, gap between chips |
-| `space-md` | `12px` | Leading avatar/icon to row text |
-| `space-lg` | `16px` | Screen side gutter, row/field horizontal padding |
-| `space-xl` | `20px` | Large button horizontal padding |
-| `space-xxl` | `24px` | Gap between settings groups |
-| `space-huge` | `32px` | Gap between major sections |
+| Phone, upright | One band per bot, the primary largest | One column. Details open as a sheet |
+| Phone, on its side, or a folded Duo on its side | Two rows of compact faces, then scroll | One short chat. Work opens as its own view, never a squeezed preview |
+| Book | Primary on the first page, the others in order on the second | Chat and composer on the first page, work or detail on the second |
+| Tabletop | Three faces above, three below, more in the lower group | Work or profile above, conversation and composer below |
+| Open Duo or tablet, upright | Full-width primary, supporting faces in pairs, an odd one full width | One reading measure. The profile is a bounded sheet |
+| Open Duo or tablet, on its side | A hero column and unequal supporting cells | Chat near 46% of the width beside a document |
+| Desktop, wide | A full-window team portrait | About 42% chat and 58% work, with a divider |
+| Desktop, narrow | As a phone or tablet of that size | One live chat. Work becomes a sheet or a page |
 
-### Desktop corners
+- Cap long lines near 720 units. Tables, code, panoramas and interactive cards may use more of the content width.
+- Give an inspector such as activity or todos 326 points. A document can ask for more. Never open an empty pane because the screen is large.
+- One pane sits beside the chat. The profile, model picker and activity cover the work for a while. Closing one gives back the same item with its zoom, selection and scroll.
+- On desktop, keep at least 300 for the chat. The divider follows the pointer without easing, takes arrow keys, resets with Home or a double-click, and cancels with Escape.
+- When a window narrows and widens again, bring back the previous split. Never reopen a pane the person closed.
+- Never place a name, eyes, a control or moving content across a crease. Remove the gutter once the display lies flat.
 
-The shared radii are `--radius-sm` (10px), `--radius` (15px), `--radius-lg` (22px) and `--card-radius` (19px). Match the nearest existing component before adding a variant.
+### iPhone Duo and the Touch Bar
 
-| Component | Radius |
+- Reserve the system's rail on whichever side it reports. Moving the rail changes the free space, not the reading order. Right-to-left follows the content, independent of the rail.
+- Center the face in the page that holds the thread, not in the whole display.
+- Activity and Todos live in the Touch Bar while it is available, and nowhere else at the same time. Without a rail, keep them reachable in context. The typing bubble always stays in the conversation.
+- Take capacity from the system (`workSlots`). Overflow goes to More, and pending input outranks shortcuts.
+- Keep the face on one baseline when native items appear. Only a camera moves the header.
+- In tabletop with the keyboard up, the transcript takes the upper page and the composer stays below. If they don't fit, use one safe page.
+
+### A fold is not navigation
+
+A fold, turn or resize moves the layout and never the person's place. Keep one mounted chat, one composer and one voice session.
+
+- **Before:** capture the conversation, route, turn, draft, selection, attachments, voice, reading anchor, open work and open logs. Number the transition.
+- **During:** move shared elements from where they are now to their new safe bounds. Fade what would cross the crease.
+- **After:** commit only the newest transition. Restore focus, selection, scroll and Back. Follow the output if the reader was near the end; otherwise hold their anchor.
+- **Interrupted:** cancel the old completion, sample again and redirect. In the background, stop at once and show the current state on return.
+
+### Platforms
+
+- **iPhone and iPad.** Respect the home indicator, cutouts, edge Back and interactive keyboard dismissal. Reflow on window size, including split view and a floating keyboard.
+- **Android.** Honor gesture and button navigation, predictive Back, bounded ripple and platform menus. Never imitate an iOS status bar. Back closes transient UI, then the inspector or keyboard, then returns to the same place on Home. Keep the draft, work and open logs when the activity is recreated.
+- **Desktop.** Leave window controls and drag regions clear. Cmd/Ctrl+K opens search and Escape unwinds the innermost layer.
+- **Watch.** Keep the same bot, state and action words. Lead with the one decision or update that fits at a glance.
+
+## 7. Interaction contracts
+
+### Home
+
+- The person's order never changes on its own, including when a bot finishes. Reorder only in an explicit edit mode.
+- **One to three bots** get the whole canvas in large, distinct regions. Never show an empty "add a bot" tile. **Four to six** start from weights 276 / 152 / 128 / 108 / 94 / 86. **Seven or more** scroll, with no band under about 80 points. Window long rosters with stable keys and keep a searchable list in Bots.
+- A tap opens Main. Holding for about 460 ms opens the profile with one light haptic. Scrolling, cancellation or moving more than 9 units cancels the hold. A completed hold consumes the tap. Offer the same route to the keyboard and to assistive technology.
+- Use the short states in `faceStatus`. A decision outranks work, and work outranks an unread answer.
+
+### What needs the person
+
+Show it with the bot that asked: on its band, at the top of Main and on its profile. A channel's page lists its own. Only what no bot on Home carries appears on Home itself.
+
+- Read one list, [faceAttention.ts](desktop/src/shared/faceAttention.ts): decisions, failures, answers, then updates. Each row points at the original, so resolving it once clears it everywhere.
+- **Dismiss** sets a decision aside on this device until the end of the day and answers nothing. Offer **Undo**, then **Restore dismissed**. A new or changed prompt shows again.
+
+### Chat
+
+- **What waits.** One pill under the face counts what needs the person and what is new: requests, questions, failures, answers in side threads, feed entries and tucked updates ("2 need you · 3 updates"). It opens one panel, where each is answered or opened. Nothing from outside the chat is listed over its messages. A request of the chat's own turn stays in the chat.
+- **Header.** The menu leads, the living face is centered and a small model-family mark trails. Never add an opaque toolbar, a permanent title, a context meter or a model text pill. Todos and Agents may sit beside the mark where they fit; otherwise they go in Chat options.
+- **Scroll.** Rest on a slight accent wash. As content passes under the controls, diffuse it toward the top edge with a mask or a tonal scrim and no visible seam. Test code blocks, bright images and headings under it.
+- **Column.** On desktop, messages, what waits on the person and the composer share one centered column of about 760 px (`--chat-column`). A narrower pane uses its full width.
+- **Messages.** Assistant text, interim and final, uses the full reading column. Never add a callout rail, an avatar gutter or a narrower cap inside it. The person's messages can be compact bubbles. Keep lists, selection, tables, code, links, cards, copy, retry and attachments.
+- **Composer.** Keep the draft, plus menu, pasted media, mentions, multi-line growth, voice, Send and Stop. Send wears the bot's color (`send` and `onSend` in `faceTokens.ts`): a darker shade with a white icon in light, a lighter one with a dark icon in dark. The model control belongs to the header only. Return sends only outside text composition.
+- **Between bots.** A sideways swipe on plain reading matter moves to the next bot. Cards, code, tables and screen edges keep their own gestures.
+
+### Profile
+
+Tapping the face in a chat and holding its band on Home open the same profile. Closing it returns to where it was opened.
+
+- **Idle:** name, Edit bot, context, relevant plan limits, helpers, todos, the bot's space and recent activity. Leave out empty groups.
+- **Working:** put the current assignment first. Each helper shows a name, assignment, status and last result, and can be inspected or messaged without leaving the parent.
+- **Waiting:** put the unresolved decision at the top, with the affected object and the original action.
+- **Measurements:** context is input used over this chat's effective window; state both numbers. Plan limits belong to the subscription, not the bot. Say used or remaining, the reset time and freshness. A missing reading is unknown, never zero, and never animates.
+
+### Model and reasoning
+
+- Three scopes resolve in order: this chat, the bot's default, the global default. The header edits this chat, Edit bot edits its other chats and Settings edits the person's default. A channel without its own choice uses the Lead's default.
+- Name the scope before applying and show where an inherited value comes from. **Use bot default** and **Use global default** remove an override. They never copy today's value.
+- Give model and effort equal weight. List only the efforts the model supports. If a saved effort no longer works, explain it and ask for a valid one.
+- A running turn keeps its model. A change applies to the next message and leaves a quiet receipt with the old model, the new one and the source.
+
+### The typing bubble
+
+- The bubble is the turn's one live indicator, at the natural end of the open reply. It starts as three dots with an accessible "Working" label.
+- When a call starts, its app icon, search globe or bot face appears to the left of the dots. Swap icons in place and keep the dots' beat and the tap target. Drop an icon when its call ends. Don't flash a call that ends at once.
+- Show up to three sources and +N for the calls they don't cover. This never limits the parallel work itself.
+- Tap to open the run's log in the flow, and tap again to close it. The log has ordered steps, owner, status, timing, retry and a way to interject. Never add a second floating activity pill.
+- While reconnecting, say so. Reconcile the run before offering **Try again**. A retry is a new attempt linked to the old one. Never replay a purchase or a message.
+
+### Finishing a turn
+
+- Interim updates are ordinary replies until the turn closes. Then fold them and the work into one line above the final answer, such as "Completed · 3 actions · 1 update". Show elapsed time only when known. After a stop or failure, say **Stopped** or **Needs attention**, never Completed.
+- Leave approvals, questions, failures that need attention, playable files and active cards outside the fold.
+- A log the person opened stays open. Hold the reading position, text selection, screen-reader focus and reply target.
+
+### Channels
+
+- Creation needs a topic, a description and one or more bots. Preselect the active bot, show the Lead and allow another. Keep the choices when validation fails. A Lead who leaves needs a successor.
+- Attribute every contribution. Keep revision history and show simultaneous edits as an explicit conflict.
+- Hover or focus previews who wrote a part, and a click pins it. A pointer never changes who an unsent message goes to. Show exactly who will receive it.
+- A guest joins through a private browser link for one channel. It has a preview, expires, can be turned off at any time and shows who is a guest. It gives no control over bots, accounts or the repository.
+- A repository is optional, under Advanced. Keep managed worktrees current with `origin/main`. Never reset a dirty tree, discard work or force-push a shared branch. Pause on a conflict, missing access or network loss, and name the exact step needed. Say **Synced** only when the recorded base is an ancestor of the result and upstream hasn't moved.
+
+### Configure it by asking
+
+- A control and its conversational equivalent call the same scoped operation and read back the same state. Never let a choice in one chat become an account-wide change by accident.
+- **Flows** joins routines and workflows at the surface. Show who runs it, when, the time zone, where it notifies, the last result, the next run and whether it is paused. Keep existing IDs, history and delivery rules.
+- **Hooks** stay manageable by asking and have no place in the menu.
+- **Marketplace** explains what an item adds, its scope, connection and state, with a way to recover an interrupted sign-in.
+- Never show a credential in chat or logs. Confirm every delete, remove, revoke or unpair, including from a menu, swipe or hold.
+
+## 8. Motion
+
+Use one movement to explain one consequence. Every animation can be interrupted at any point and continues from what is on screen. Take the timings from `FACE_MOTION` and the default ease `cubic-bezier(.2, .8, .22, 1)`. A native spring must settle without repeated rebounds.
+
+| Transition | Time | What it explains | If interrupted | Reduce Motion |
+| --- | --- | --- | --- | --- |
+| Press | 100 ms | The press was felt | Release, drag or cancel | Color only |
+| Home to Main | 480 ms | Band and face become the wash and header | Reverse from current bounds | 100 ms fade |
+| Main to Home | 400 ms | The header returns to its band | Cancel if the band is gone | Immediate |
+| Profile or sheet | 320 ms | The same face becomes the profile's | Return to the opener, keep scroll | 100 ms fade |
+| Switch bots | 300 ms | The next Main | Settle on the nearest committed bot | Cut |
+| Tool icon or check | 180 ms | A source or state changed | Snap to the true state | Static |
+| Turn finishes, or a selection | 260 ms | Finished work folds around the anchor | An open log stays open | Cut without scrolling |
+| Fold or resize | 380 ms, or the system's own transition | The same place in new bounds | The latest one wins | Cut to stable bounds |
+
+- **The handoff.** Acknowledge the press and lift one visual copy of the face (0–90 ms). Expand the band as its neighbors leave by the nearest edge (70–280 ms). Settle into the wash and let messages travel 12–24 points (190–440 ms). Then attach the live face once and hand back control (440–500 ms). The face follows a curve and never stretches with the window. Only one accessible control exists throughout.
+- **Face states.** Idle blinks now and then, and rests. Reading moves the gaze slightly, thinking glances up, working makes a small focused change, waiting looks forward and finishing smiles briefly. Sleeping is still. See [faceMoves.ts](desktop/src/shared/faceMoves.ts).
+- **Where faces move.** Faces visible on Home make these small movements. The full motion belongs to the bot the person is with: its chat header, profile, page, voice dock and Bot Studio preview. Other lists, pickers and messages hold a still pose.
+- **Voice.** React to real speech only while capturing. Otherwise show a static level or a label.
+- **Haptics** mark a real change of state. Never scale text or leave a long blank frame.
+
+### Spend frames only where visible
+
+An element may move only when the app is in front, its window and page are showing, part of it is on screen, nothing covers it and motion is allowed (`faceMayMove`, through `useFaceMotion`). Otherwise stop its timers, frame callbacks, meters and loops. Opacity zero is not stopping. On return, draw the current state once and replay nothing. Never use a blanket low frame rate to save power. Follow [Anything that moves](ENERGY.md#anything-that-moves).
+
+## 9. Accessibility
+
+- Give every swipe, hover, hold or drag a visible or announced equivalent. Large type can change the structure but never make a decision unreachable.
+- Home announces each bot's name, role and state once and offers **Open profile** as an action. Reading and focus order match the roster in every arrangement.
+- On entry, focus the chat title or the last read message. A modal sheet traps focus and returns it on close. Book and tabletop expose both panes in order. Never leave focus behind a header or a rail.
+- Do not announce every blink, token or dot.
+- Test 200% text, long names, German, Arabic and Chinese, Japanese and Korean. Stack before shrinking. A visually shortened name keeps its full accessible name. Code scrolls sideways on its own, not the whole message.
+- Handle stale model information, offline drafts, missing permission, an interrupted request, an expired invite and a deleted bot. Keep what the person wrote, name what failed and offer a way back. Never leave a typing bubble running forever.
+
+## 10. State and verification
+
+### Who owns what
+
+| Owner | State |
 | --- | --- |
-| Buttons, fields, navigation and menu rows | 11px, 12px for primary actions |
-| Work preview and decision choices | 13px preview, 15px choices |
-| Menus, pickers and Settings cards | 17px |
-| Work tiles and grouped cards | 18px tiles, 19px cards |
-| Quick Chat and voice controls | 21px |
-| Composer | 22px |
-| Modal dialogs, sheets and task drawers | 23px |
+| Person | Primary bot and roster order |
+| Bot | Appearance, defaults and space |
+| Conversation | Model override, draft, attachments, history and open disclosures |
+| Run | Event cursor, live calls and final receipt |
+| Channel | Members, Lead and resources |
+| Layout | Nothing |
 
-Use pills for the workspace switch, short filters, badges and status. Use circles for compact actions such as sending a message. Leave the outside corners of adjoining columns square.
+Derive the accent, effective model and live marks from that state with pure functions. Never call a model from layout, scroll or presence code. Keep drafts per account and conversation, and reading anchors per window.
 
-### Phone controls
+### Before a visual change is done
 
-Use the [phone metrics](mobile/src/ui/theme.ts) in points. Corner radii run from 10 for small controls to 14 for fields, 20 for groups and sheets, and 28 for large floating panels. Use 7 for compact badges and the pill radius for chips.
+- **Windows.** Check 320, 375, 393 and 430 wide phones, both orientations, a tablet, narrow and wide desktop, and just under and over 720 × 500. For Duo work, cover all six postures and both rail sides. The fixtures are in [face-devices.json](mobile/tests/fixtures/face-devices.json).
+- **States.** Check light, dark, largest text, Reduce Motion, reduced transparency, increased contrast, an open keyboard, a screen reader and offline.
+- **Continuity.** Type a draft, open the log and select something in the work. Then fold, turn or resize mid-animation while a reply streams. Expect one chat, the same draft and selection, and no repeated send.
+- **Motion.** Compare 6, 30 and 100 bots with the same faces visible. Hidden faces must run nothing.
+- **Upgrades.** Add fields, keep old IDs and links working, and keep the presentation separate from data and running jobs.
 
-| Control | Compact | Regular (default) | Large |
-| --- | --- | --- | --- |
-| `control-button-lg` | `48pt` | `54pt` | `60pt` |
-| `control-button-md` | `42pt` | `46pt` | `54pt` |
-| `control-button-sm` | `34pt` | `36pt` | `44pt` |
-| `control-field` | `44pt` | `50pt` | `58pt` |
-| `control-row` | `46pt` | `54pt` | `62pt` |
-| `control-chip` | `32pt` | `36pt` | `44pt` |
-| `control-segmented` | `36pt` | `40pt` | `48pt` |
-| `control-icon` | `40pt` | `40pt` | `48pt` |
-| `sheetButton` | `32pt` | `34pt` | `40pt` |
-| `control-touch` | `44pt` | `44pt` | `44pt` |
-
-Give smaller controls enough hit slop to reach a 44pt touch target.
-
-## 7. Layout, navigation, and screen architecture
-
-### Desktop workspace
-
-**Home** ([FaceHome](desktop/src/face/FaceHome.tsx)) is the roster, in the person's order. Each band has one bot's face, name and state. Pressing it opens the bot's Main chat, and holding it opens its profile. The menu has Bots, Channels, Flows, Marketplace and Settings. Every page uses the same [frame](desktop/src/face/FacePage.tsx).
-
-Put what waits for the person with the bot it belongs to: on its band, at the top of Main and on its profile. A channel's page lists its own. The window itself asks only what no bot on Home carries.
-
-- Order it by [one rule](desktop/src/shared/faceAttention.ts) on both apps: decisions, then failures, answers and updates.
-- **Dismiss** puts a decision aside on this device until the end of the day, in every list, band and count. It answers nothing. Offer **Undo** right after, then **Restore dismissed**. A new or changed prompt shows again.
-- Keep the name and the header's controls in one line. A name gives way before a control does.
-
-#### Thread layout
-
-- Size the transcript and composer to the chat pane. Keep paragraphs near 78 characters wide and let tables and code use the available width.
-- Open context details below the header. Put usage beside cost and model details when they fit. Scroll the details between the close and context actions, allowing for the current draft and rail height.
-- Size model dialogs to the window in chat and Settings. Show provider names beside their icons when the picker has room.
-
-#### Work beside a chat
-
-Work opens in [one pane beside the chat](desktop/src/desk/workPane.ts) when the conversation is at least 720 by 500. Smaller than that, it is a sheet or a page of its own. The split starts at 42% for the chat and 58% for the work.
-
-- Drag left to widen the work or right to narrow it. Track the pointer directly, including over an embedded page. Escape cancels a drag.
-- Focus the separator and use the arrow keys. Home or a double-click resets it.
-- Keep at least 300px for the chat, and keep its header's controls clear of each other at that width. Keep the thread, draft, scroll position and live frame mounted while resizing.
-
-### Other screens
-
-- **Setup** uses the painted coast on the welcome screen. Keep provider choices and the first action legible on a calm surface.
-- **Settings, Tasks, Channels and wikis** share the desktop type scale and controls. Use short grouped rows with counts and chevrons for management screens. Give bots and threads flat lists with dividers inset to the text.
-- **Quick Chat, voice and popups** carry the selected theme into separate windows. Use the [same layers](#desktop-surfaces) for pickers, command menus, alerts and confirmations. Keep one prominent action per decision and preserve focus, placement and scrolling.
-- **Media, simulators and full-screen work** use the available space. Keep frame controls outside the content.
-
-### Phone, tablet and Watch
-
-- **Phone** has the same Home and menu, with no tab bar or drawer. Back always leads to Home.
-- **Settings** opens from the gear. Start with the computer summary and a route to Computers › Update all. Keep searchable groups for You, Bots, Connections and This phone, followed by Usage, Experimental, Send feedback and About.
-- **Wide and folding devices** use `useShape()`, side safe areas and two panes from 640pt. Keep actions clear of the hinge in book and laptop poses.
-- **Watch** keeps the same bot identity, state and action words. Lead with the one decision or update that fits at a glance.
-
-## 8. Interaction and motion
-
-- **Respond on press.** Switch views immediately and load in place with Beacon (`LoadingGrid`) or a skeleton. Keep the scroll anchor and composer steady. Give keyboard focus a visible outline and return focus to the trigger when an overlay closes.
-- **Keep progress near the work.** The typing bubble is the turn’s one live indicator in every mode. Put up to three marks for the calls under way to the left of its dots, then +N by call. Drop each mark when its call ends, and keep the dots’ beat. Write no status line above it. The bubble opens the scrolling log above itself, open by default in Full. Off shows just the dots. Interim messages read as replies until the turn closes. Then fold them and the work into one line above the final answer: “Completed · 3 actions · 1 update”, or “Stopped” or “Needs attention”. Keep a log opened by hand open, and never move the reader. Keep decisions, unresolved failures, files and active cards outside the fold. Mark anything waiting for a response with an icon, text and the theme's warning color. Use danger for failures.
-- **Keep the plan one tap away.** Show completed todos over total in the chat header. Failed and cancelled steps do not count as completed. On tablets and an unfolded Duo without a Touch Bar, fit Todos and Agents into the active chat header before optional controls. Drop labels before moving individual icons into the chat menu. A ready Duo Touch Bar owns its actions exclusively. Open work beside the chat where it fits, otherwise in a sheet.
-- **Distinguish plan states.** In `TodoList` and `TaskDrawer`, use an accent-soft fill, bold title, loader and `NOW` for the active step. Use warning for `BLOCKED` and danger for `FAILED`.
-- **Separate context from quota.** Keep the 84px context pill stable while usage changes. It warns at 90% and expands to show a breakdown. Show weekly quota separately when reported.
-- **Protect decisions.** Review opens the decision. Approval requires an explicit action. Confirm every delete, remove, revoke or unpair, including from a menu, swipe or long press. Use `HoldMenu` on phone and retain press-and-hold for destructive approvals in the [phone request panel](mobile/src/features/chat/RequestPanel.tsx).
-
-### Motion reference
-
-Use `--desk-ease` for desktop movement. Keep the distance small enough that people can follow the same object through the transition.
-
-| Element | What moves | What stays anchored |
-| --- | --- | --- |
-| Pressed control | Scale to 0.975 over 120ms, color over 130ms and shadow over 160ms | Hit target and adjacent controls |
-| Menu or page heading | Fade in and move up 5px over 160ms for menus and 190ms for headings | Trigger, page body and scroll position |
-| Work pane | Enter from 16px to the right over 240ms | Thread, live preview and draft. Resizing follows the pointer without easing. |
-
-With Reduce Motion, show the settled frame immediately. Keep the launch faces, Beacon, loaders and Bloubs still. Verify an interrupted transition, keyboard navigation, the narrowest supported layout, both appearance modes and a large text setting. Check that the same task remains actionable after switching views or closing a popup.
+A browser or simulator pass does not prove real safe areas, Touch Bar capacity, fold timing, text composition, blur, energy or assistive technology. Name what still needs a device.

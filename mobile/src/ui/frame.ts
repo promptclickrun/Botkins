@@ -254,35 +254,11 @@ export function inlineJson(value: unknown): string {
     .join("\\u2029");
 }
 
-// Runs inside the page, before the bot's own code. It gives the page its data and the app's colors,
-// and three things it may ask for: its height, text for the person's message box, and a web page
-// opened in the browser (the app asks the person first). The app talks back through __botkinsIn.
-const BRIDGE = String.raw`(() => {
-  const root = document.documentElement;
-  const data = __DATA__;
-  const pending = new Map();
-  const themed = new Set();
-  const stated = new Set();
-  let seq = 0;
-  let mode = __MODE__;
-  // Only a page that takes the app's look (frame-look.mjs) is given the app's scheme: a page's own stays its own.
-  const look = __LOOK__;
-  // Nothing here talks peer to peer either: the policy can't say so, so the ways in are removed.
-  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "WebSocket", "EventSource", "WebTransport", "Worker", "SharedWorker"]) {
-    try { Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false }); } catch (e) {}
-  }
-  const post = (type, more) => {
-    try { window.ReactNativeWebView.postMessage(JSON.stringify(Object.assign({ botkins: 1, type }, more))); } catch (e) {}
-  };
-  const ask = (type, more) =>
-    new Promise((resolve, reject) => {
-      const id = ++seq;
-      pending.set(id, { resolve, reject });
-      post(type, Object.assign({ id }, more));
-    });
-  // Out of view (covered, scrolled away, the app in the back) nothing of the page is drawn: CSS
-  // animations and requestAnimationFrame wait, and muted video pauses. Timers and sound carry on, so
-  // nothing the page counts or plays falls behind.
+// Out of view (covered, scrolled away, the app in the back) nothing of a page is drawn: CSS
+// animations and requestAnimationFrame wait, and muted video pauses. Timers and sound carry on, so
+// nothing the page counts or plays falls behind. Run before the page's own code, it evaluates to
+// `rest(hidden)`. HTML frames and MCP App pages (features/chat/mcpApp.ts) share it.
+export const REST_PAGE = String.raw`(() => {
   let hidden = false;
   let frames = 0;
   const waiting = new Map();
@@ -333,7 +309,7 @@ const BRIDGE = String.raw`(() => {
     }
     style = document.createElement("style");
     style.textContent = "*,*::before,*::after{animation-play-state:paused!important}";
-    (document.head || root).appendChild(style);
+    (document.head || document.documentElement).appendChild(style);
     for (const svg of document.querySelectorAll("svg")) {
       if (!svg.pauseAnimations || svg.animationsPaused()) continue;
       svg.pauseAnimations();
@@ -347,6 +323,36 @@ const BRIDGE = String.raw`(() => {
     }
     for (const video of document.querySelectorAll("video")) still(video);
   };
+  return rest;
+})()`;
+
+// Runs inside the page, before the bot's own code. It gives the page its data and the app's colors,
+// and three things it may ask for: its height, text for the person's message box, and a web page
+// opened in the browser (the app asks the person first). The app talks back through __botkinsIn.
+const BRIDGE = String.raw`(() => {
+  const root = document.documentElement;
+  const data = __DATA__;
+  const pending = new Map();
+  const themed = new Set();
+  const stated = new Set();
+  let seq = 0;
+  let mode = __MODE__;
+  // Only a page that takes the app's look (frame-look.mjs) is given the app's scheme: a page's own stays its own.
+  const look = __LOOK__;
+  // Nothing here talks peer to peer either: the policy can't say so, so the ways in are removed.
+  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "WebSocket", "EventSource", "WebTransport", "Worker", "SharedWorker"]) {
+    try { Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false }); } catch (e) {}
+  }
+  const post = (type, more) => {
+    try { window.ReactNativeWebView.postMessage(JSON.stringify(Object.assign({ botkins: 1, type }, more))); } catch (e) {}
+  };
+  const ask = (type, more) =>
+    new Promise((resolve, reject) => {
+      const id = ++seq;
+      pending.set(id, { resolve, reject });
+      post(type, Object.assign({ id }, more));
+    });
+  const rest = ${REST_PAGE};
   const receive = (m) => {
     if (!m || typeof m !== "object") return;
     if (m.type === "shown") {
@@ -569,8 +575,8 @@ export function frameScript(message: { type: "shown"; shown: boolean } | { type:
   return "try{window.__botkinsIn(" + inlineJson(message) + ")}catch(e){};true;";
 }
 
-/** The only place a view's web view may go: the blank page its own document is loaded on. */
-export const allowsLoad = (url: string, topFrame: boolean) => topFrame && url === "about:blank";
+/** The only place a view's web view may go: the address its own document is loaded on. */
+export const allowsLoad = (url: string, topFrame: boolean, home = "about:blank") => topFrame && url === home;
 
 /** One answer every five seconds from a view, and six a minute from all of them, as on the computer. */
 export class AnswerPace {

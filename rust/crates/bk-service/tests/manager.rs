@@ -408,6 +408,51 @@ impl Runner for Creds {
     }
 }
 
+/// A launchd that keeps a job for a few looks after it was asked to take it out, as a real one does while the
+/// job's process ends. Until it has let go, it refuses to load the job's file.
+struct Holding {
+    inner: Arc<Recorder>,
+    /// Whether the job is loaded, and how many more looks still find it on its way out.
+    job: Mutex<(bool, u32)>,
+}
+
+impl Runner for Holding {
+    fn run<'a>(&'a self, file: &'a str, args: &'a [String], input: Option<&'a str>) -> BoxFuture<'a, Output> {
+        Box::pin(async move {
+            let answer = self.inner.run(file, args, input).await;
+            if file != "launchctl" {
+                return answer;
+            }
+            let mut job = self.job.lock().expect("lock");
+            let (loaded, ending) = *job;
+            match args.first().map(String::as_str) {
+                Some("bootout") if loaded => *job = (false, 3),
+                Some("print") if ending > 0 => *job = (loaded, ending - 1),
+                Some("print") if !loaded => return Output { code: 113, ..Output::default() },
+                Some("bootstrap") if ending > 0 => {
+                    return Output { code: 5, stderr: "Bootstrap failed: 5: Input/output error".into(), ..Output::default() };
+                }
+                Some("bootstrap") => *job = (true, 0),
+                _ => {}
+            }
+            answer
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_mac_job_that_is_still_ending_is_waited_for_before_it_is_loaded_again_or_called_gone() {
+    let rig = rig();
+    let launchd = Arc::new(Holding { inner: rig.run.clone(), job: Mutex::new((false, 0)) });
+    let manager = manager_with(&rig, launchd.clone(), "darwin", 501);
+    manager.install(InstallOptions::default()).await.expect("installed");
+    // Installed again over the running service, as running the installer a second time does.
+    manager.install(InstallOptions::default()).await.expect("installed again");
+    assert_eq!(*launchd.job.lock().expect("lock"), (true, 0), "the job is loaded");
+    manager.uninstall().await.expect("uninstalled");
+    assert_eq!(*launchd.job.lock().expect("lock"), (false, 0), "launchd still held the job when uninstall was done");
+}
+
 fn manager_with(rig: &Rig, run: Arc<dyn Runner>, platform: &str, uid: u32) -> ServiceManager {
     ServiceManager::new(Setup {
         command: vec!["/opt/botkins/current/bin/botkins".into()],

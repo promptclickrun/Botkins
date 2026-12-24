@@ -55,6 +55,8 @@ pub struct Basis<'a> {
     pub pre_tool_hook: bool,
     /// The engine's own shell is admitted through its ask, whatever the approval says.
     pub native_admission: bool,
+    /// The workspace saves a call's start before the call acts. What the engine runs itself asks first, so that it waits.
+    pub saves_first: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -196,6 +198,10 @@ impl Basis<'_> {
         if self.native_admission && self.base_effect("shell") != Effect::Deny {
             check.push(rule("shell", Effect::Ask));
         }
+        if self.saves_first {
+            let acting = std::iter::once("shell").chain(FILE_CHANGES).map(str::to_owned).chain(self.servers.iter().map(|name| format!("{name}_*")));
+            check.extend(acting.filter(|action| self.base_effect(action) == Effect::Allow).map(|action| rule(action, Effect::Ask)));
+        }
         let mut rules = self.session_rules();
         rules.extend(self.read_asks());
         rules.extend(check);
@@ -253,6 +259,30 @@ mod tests {
         hooked.servers = vec!["git".into()];
         let asked: Vec<_> = hooked.rules().into_iter().filter(|rule| rule.effect == Effect::Ask).map(|rule| rule.action).collect();
         assert!(asked.contains(&"git_*".to_owned()) && asked.contains(&"shell".to_owned()));
+    }
+
+    #[test]
+    fn what_acts_asks_first_where_its_start_is_saved() {
+        let asked = |basis: &Basis<'_>| -> Vec<String> {
+            // The last rule that fits an action is the one that counts.
+            let rules = basis.rules();
+            let effect = |action: &str| rules.iter().rev().find(|rule| matches(&rule.action, action)).map(|rule| rule.effect);
+            let actions =
+                ["shell", "edit", "write", "patch", "git_push", "read", "grep", "webfetch", "subagent", "other_push", "botkins-aaaaaaaaaaaaaaaa_send"];
+            actions.into_iter().filter(|action| effect(action) == Some(Effect::Ask)).map(str::to_owned).collect()
+        };
+        let mut all = basis("all", "claude-opus-5");
+        all.servers = vec!["git".into()];
+        all.others = vec!["other".into()];
+        assert!(asked(&all).is_empty());
+        all.saves_first = true;
+        assert_eq!(asked(&all), ["shell", "edit", "write", "patch", "git_push"]);
+        // It opens nothing that is closed: not to a profile, not in plan mode, not to a session with only its sources.
+        let tools = vec!["read".to_owned(), "shell".to_owned()];
+        let profile = Basis { profile_tools: Some(&tools), ..all.clone() };
+        assert_eq!(asked(&profile), ["shell", "git_push"]);
+        assert!(asked(&Basis { plan: true, ..all.clone() }).is_empty());
+        assert!(asked(&Basis { sources_only: true, ..all }).is_empty());
     }
 
     #[test]

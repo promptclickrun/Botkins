@@ -2,7 +2,7 @@
  * Face's color roles and sizes (shared/faceTokens.ts; Face spec pages 35 and 36). Give an element the
  * class `face-roles` and `faceVars(colors)` as its style, then draw with `--face-<role>`:
  * base, surface, glass, ink, muted, hairline, boundary, focus, accent, accent-text, solid, inverse,
- * selection, on-selection, bubble and on-bubble. Light, dark, more contrast and less transparency
+ * selection, on-selection, bubble, on-bubble, send and on-send. Light, dark, more contrast and less transparency
  * follow the person's settings without any script.
  */
 :root {
@@ -33,6 +33,8 @@
   --face-on-selection: var(--fr-on-selection);
   --face-bubble: var(--fr-bubble);
   --face-on-bubble: var(--fr-on-bubble);
+  --face-send: var(--fr-send);
+  --face-on-send: var(--fr-on-send);
   --face-blur: blur(16px) saturate(1.5);
 }
 @media (prefers-reduced-transparency: reduce) {
@@ -61,6 +63,8 @@
     --face-on-selection: var(--fm-on-selection);
     --face-bubble: var(--fm-bubble);
     --face-on-bubble: var(--fm-on-bubble);
+    --face-send: var(--fm-send);
+    --face-on-send: var(--fm-on-send);
     --face-blur: none;
   }
 }

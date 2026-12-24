@@ -1,24 +1,12 @@
-/* What waits on the person (FaceAttention.tsx): rows on the chat's own glass, first in Main and in the profile. */
+/* What waits on the person (FaceAttention.tsx): rows on the chat's own glass, in the panel of Main's pill (ChatUpdates.tsx) and in the profile. */
 .face-attention {
   position: relative;
   z-index: 3;
   flex: none;
   box-sizing: border-box;
-  width: min(100% - 32px, 760px);
+  width: min(100% - 32px, var(--chat-column, 760px));
   margin: 0 auto;
   color: var(--face-ink);
-}
-.messages-wrap > .face-attention {
-  max-height: min(58%, 540px);
-  margin-top: 84px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
-/* The messages start under it, so they fade at its edge rather than under the header. */
-.face-chat .messages-wrap:has(> .face-attention) .messages {
-  padding-top: 20px;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 20px, #000 calc(100% - 44px), transparent calc(100% - 18px));
-  mask-image: linear-gradient(to bottom, transparent 0, #000 20px, #000 calc(100% - 44px), transparent calc(100% - 18px));
 }
 /* On a bot's page it is one of the groups, at their edges. */
 .bot-space-group > .face-attention,

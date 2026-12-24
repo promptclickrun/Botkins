@@ -342,6 +342,21 @@ async fn an_approval_is_used_once_and_a_lost_reply_is_never_sent_again() {
     assert!(matches!(purchases.as_slice(), [Some(first), Some(second)] if first != second), "{purchases:?}");
 }
 
+/// The text without what is random in it: a security code has three digits, and an id or a time in
+/// milliseconds holds the same three by chance now and then.
+fn without_ids_and_times(text: &str) -> String {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    text.split_inclusive(|c| !word(c))
+        .map(|part| {
+            let held = part.trim_end_matches(|c| !word(c));
+            let id =
+                held.len() == 36 && held.split('-').map(str::len).eq([8, 4, 4, 4, 12]) && held.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+            let time = held.len() == 13 && held.starts_with("17") && held.bytes().all(|byte| byte.is_ascii_digit());
+            if id || time { &part[held.len()..] } else { part }
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn the_card_goes_only_to_the_page_and_never_into_an_answer_a_card_or_a_log() {
     let (agent, page, vault) = machine();
@@ -354,6 +369,7 @@ async fn the_card_goes_only_to_the_page_and_never_into_an_answer_a_card_or_a_log
     answer(&agent, &id, "approve").await;
     let done = asked.await.expect("joined").expect("answered");
     let everything = format!("{done}{}", page.reviews.lock().expect("a lock").iter().map(Value::to_string).collect::<String>());
+    let everything = without_ids_and_times(&everything);
     for secret in [PAN, CVC, "4242 4242 4242 9876"] {
         assert!(!everything.contains(secret), "{secret} leaked");
     }

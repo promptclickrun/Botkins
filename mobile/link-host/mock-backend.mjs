@@ -28,7 +28,7 @@ import { cleanCommandOptions, cleanHint, parseSkill } from "./skill-format.mjs";
 import { botVoiceField } from "./voice.mjs";
 import { currentBotBundle, templateBundle, templateFileBundle, templateForReader } from "./template-bundle.mjs";
 import { hasAction, roleOfMember, projectAllowed, taskAllowed } from "./team.mjs";
-import { isRoutineChat } from "./routine-chat.mjs";
+import { isQuietRoutineChat, isRoutineChat } from "./routine-chat.mjs";
 import { ROUTINE_RUNS, routineRunDetail, routineRuns } from "./routine-runs.mjs";
 import { TASK_PIPELINES_CAPABILITY, findPipeline, nextStage, normalizeStages, pipelineIdOf, pipelinesFor, sendBackStage } from "./task-pipelines.mjs";
 import { TASK_INTERJECT_CAPABILITY } from "./task-roles.mjs";
@@ -42,7 +42,7 @@ import { chatGoalChange, RECIPE_DRAFT_METHODS, SHOP_WALLET_METHODS, WALLET_PROFI
 import { byFolderThenName, firstAfter, rankFound, WORKSPACE_FILES } from "./workspace-paths.mjs";
 import { PROTON_DOWNLOADS, PROTON_GUIDE } from "./proton-install.mjs";
 import { PINS, VERSION } from "./proton-pins.mjs";
-import { carouselOrderField, chatChipOrderField, CHAT_DISPLAY_SWITCHES_CAP, chatDisplayField, COMPUTER_USE_MODEL_CAP, DEFAULT_CHAT_DISPLAY, SYNC_SETTINGS_CAP, THINKING_STYLES, WORK_IN_CHAT_CAP } from "./settings-sync.mjs";
+import { carouselOrderField, chatChipOrderField, CHAT_DISPLAY_SWITCHES_CAP, chatDisplayField, COMPUTER_USE_MODEL_CAP, DEFAULT_CHAT_DISPLAY, SYNC_SETTINGS_CAP, OLD_THINKING_STYLES, THINKING_STYLES, WORK_IN_CHAT_CAP } from "./settings-sync.mjs";
 import { TASK_FACTORY_CAPABILITY, taskFiltersField } from "./task-factory.mjs";
 
 const now = () => Date.now();
@@ -543,7 +543,7 @@ export function seed() {
       model: { model: "auto" },
       computerUse: false,
       realtimeComputerUse: false,
-      appearance: { theme: "system", lightBackground: "cream", darkBackground: "charcoal", bubble: "theme", agentMessages: "canvas", agentBubble: "theme", colorTheme: "ink", themePicked: false, font: "system", fontPicked: false, textSize: "default", avatarAnimations: true, thinkingStyle: "coast" },
+      appearance: { theme: "system", lightBackground: "cream", darkBackground: "charcoal", bubble: "theme", agentMessages: "canvas", agentBubble: "theme", colorTheme: "ink", themePicked: false, font: "system", fontPicked: false, textSize: "default", avatarAnimations: true, thinkingStyle: "bands" },
       foldTools: true,
       showThinking: true,
       foldThinking: true,
@@ -1694,7 +1694,7 @@ export class MockBackend {
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "orchestration-rules-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "continuity-v1", ...(process.env.BOTKINS_DEV_MEMORY_IMPORT === "off" ? [] : ["memory-import-v1"]), ...(process.env.BOTKINS_DEV_TIMEZONES === "off" ? [] : ["timezones-v1"]), "people-graph-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", ...(process.env.BOTKINS_DEV_MODELS_REFRESH === "off" ? [] : ["models-refresh-v1"]), ...(process.env.BOTKINS_DEV_PROVIDER_CLI_UPDATE === "off" ? [] : ["provider-cli-update-v1"]), "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "project-notebook-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1", "chatgpt-banked-resets-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "orchestration-rules-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "continuity-v1", ...(process.env.BOTKINS_DEV_MEMORY_IMPORT === "off" ? [] : ["memory-import-v1"]), ...(process.env.BOTKINS_DEV_TIMEZONES === "off" ? [] : ["timezones-v1"]), "people-graph-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", ...(process.env.BOTKINS_DEV_MODELS_REFRESH === "off" ? [] : ["models-refresh-v1"]), ...(process.env.BOTKINS_DEV_PROVIDER_CLI_UPDATE === "off" ? [] : ["provider-cli-update-v1"]), "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "project-notebook-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", "chat-updates-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1", "chatgpt-banked-resets-v1"])];
     this.capabilities.push("stop-submission-v1", "chat-goal-v1", "markdown-files-v1");
     if (process.env.BOTKINS_DEV_GEOFENCES !== "off") {
       this.geofenceEvents = [];
@@ -3296,7 +3296,7 @@ export class MockBackend {
       if (appearance?.agentMessages !== undefined && !["canvas", "bubbles"].includes(appearance.agentMessages)) throw new Error("Invalid appearance choice");
       if (appearance?.agentBubble !== undefined && !(appearance.agentBubble === "theme" || /^#[0-9a-f]{6}$/i.test(appearance.agentBubble))) throw new Error("Invalid appearance choice");
       if (appearance?.avatarAnimations !== undefined && typeof appearance.avatarAnimations !== "boolean") throw new Error("Invalid appearance choice");
-      if (appearance?.thinkingStyle !== undefined && !THINKING_STYLES.includes(appearance.thinkingStyle)) throw new Error("Invalid appearance choice");
+      if (appearance?.thinkingStyle !== undefined && ![...THINKING_STYLES, ...OLD_THINKING_STYLES].includes(appearance.thinkingStyle)) throw new Error("Invalid appearance choice");
       // The side menu and Background take part of their setting, as the desktop's do (its desktop/preferences.mjs).
       if (rest.sidebar) {
         const named = [...new Set((rest.sidebar.order ?? settings.sidebar.order).filter((place) => SIDEBAR.includes(place)))];
@@ -4617,7 +4617,7 @@ export class MockBackend {
     setChatFlags(id, flags) {
       const chat = this.chat(id);
       if (flags.archived && chat.main) throw new Error("Main chat stays in your chats.");
-      Object.assign(chat, isRoutineChat(chat) && flags.unread ? { ...flags, unread: false } : flags);
+      Object.assign(chat, isQuietRoutineChat(chat) && flags.unread ? { ...flags, unread: false } : flags);
     },
     markChatsRead(ids) {
       if (!Array.isArray(ids)) throw new Error("Choose valid chats to mark as read.");
@@ -5427,6 +5427,9 @@ export class MockBackend {
     },
     goBackAppUpdate() {
       return this.updates.goBack();
+    },
+    dismissAppUpdateCopy() {
+      return this.updates.dismissCopy();
     },
     signIn() {},
     cancelSignIn() {},

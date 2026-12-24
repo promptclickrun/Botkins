@@ -689,17 +689,7 @@ impl McpTasks {
         // Taken out however the wait ends: the loop may be dropped with the card still open.
         let _shown = Shown { tasks: self, id };
         self.ws().mark("childWork");
-        let asking = Asking {
-            chat: chat_id.to_owned(),
-            bot: job.text("botId").unwrap_or_default().to_owned(),
-            turn: None,
-            view,
-            detach: false,
-            timeout: None,
-            cancel: CancellationToken::new(),
-            validate: None,
-            device: None,
-        };
+        let asking = Asking { chat: chat_id.to_owned(), bot: job.text("botId").unwrap_or_default().to_owned(), view, ..Asking::default() };
         let response = self.ws().asks.request_as(self.ws(), card, asking).await;
         self.forms.lock().remove(id);
         alive()?;

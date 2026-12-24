@@ -1,11 +1,11 @@
 // Helpers of the golden generators.
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const host = join(here, "../../../../desktop/desktop");
-export const mod = (name) => import(join(host, name));
+export const mod = (name) => import(pathToFileURL(join(host, name)).href);
 
 /** What a call answered: its value, or the sentence of the error it threw. */
 export function record(list, f, args, call) {
@@ -64,7 +64,7 @@ export function tree(dir) {
     for (const name of readdirSync(folder).sort()) {
       const path = join(folder, name);
       if (statSync(path).isDirectory()) walk(path);
-      else out[path.slice(dir.length + 1)] = readFileSync(path, "utf8");
+      else out[path.slice(dir.length + 1).split(sep).join("/")] = readFileSync(path, "utf8");
     }
   };
   walk(dir);

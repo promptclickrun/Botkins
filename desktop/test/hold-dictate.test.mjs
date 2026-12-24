@@ -8,8 +8,11 @@ import {
   UNSUPPORTED_PLATFORM_MESSAGE,
   createHoldDictateManager,
   defaultHoldDictate,
+  holdKeyChoice,
+  MAC_HOLD_MONITOR_SCRIPT,
   holdDictateField,
 } from "../desktop/hold-dictate.mjs";
+import { holdKeyCodes, holdKeyFrom, holdKeyLabel, readHeldKeys } from "../desktop/hold-keys.mjs";
 import { changeSettings, defaultSettings } from "../desktop/preferences.mjs";
 import { HERE, splitPreferences } from "../desktop/remotehosts.mjs";
 import { LOCAL_ONLY } from "../desktop/owner-calls.mjs";
@@ -488,3 +491,72 @@ test("holdDictateManager.apply returns synchronously rather than a Promise", () 
   mgr.dispose();
 });
 
+
+test("the person can set their own hold key or combination", () => {
+  assert.equal(holdKeyFrom(["KeyD", "AltLeft"]), "keys:58+2");
+  assert.equal(holdKeyLabel("keys:58+2"), "Left Option + D");
+  assert.equal(holdKeyFrom(["MetaRight", "ShiftRight"]), "keys:60+54");
+  assert.equal(holdKeyFrom(["F18"]), "keys:79");
+  for (const no of [["KeyD"], ["ShiftLeft", "KeyD"], ["Space"], ["AltLeft", "KeyD", "KeyE"], ["Escape"], []]) assert.equal(holdKeyFrom(no), null, no.join("+"));
+  for (const no of ["keys:", "keys:999", "keys:2", "keys:58+2;x", 7, null]) assert.equal(holdKeyCodes(no), null, String(no));
+  const saved = holdDictateField({ enabled: true, key: "keys:2+58" });
+  assert.deepEqual(saved, { enabled: true, key: "keys:58+2" });
+  assert.deepEqual(holdDictateField(undefined, saved), saved, "it is still there after a restart");
+  assert.deepEqual(holdKeyChoice("keys:58+2").keyCodes, [58, 2]);
+  assert.throws(() => holdDictateField({ key: "keys:2" }), /Use Control, Option/);
+  assert.deepEqual([readHeldKeys(["AltLeft", "KeyD"]).label, readHeldKeys(["AltLeft", "KeyD"]).key], ["Left Option + D", "keys:58+2"]);
+  assert.equal(readHeldKeys(["toString"]).key, null);
+  assert.equal(readHeldKeys("x").key, null);
+});
+
+// Runs the listener's own script against a made-up keyboard. As on macOS, the key state names a right modifier
+// by its left twin, and only the flags know the side.
+function listen(keyCodes, moments) {
+  const lines = [];
+  let at = 0;
+  const now = () => moments.findLast((m) => m.at <= at) ?? { flags: 0, keys: [] };
+  const stop = new Error("over");
+  const $ = {
+    NSUTF8StringEncoding: 4,
+    NSFileHandle: { fileHandleWithStandardOutput: { writeData: (line) => lines.push(line.trim()) } },
+    NSString: { stringWithString: (text) => ({ dataUsingEncoding: () => text }) },
+    AXIsProcessTrusted: () => true,
+    CGEventSourceFlagsState: () => now().flags,
+    CGEventSourceKeyState: (_, code) => (now().keys ?? []).includes(code),
+    NSThread: { sleepForTimeInterval(s) { at += s * 1000; if (at > 3000) throw stop; } },
+  };
+  const run = new Function("ObjC", "$", "Date", MAC_HOLD_MONITOR_SCRIPT + "\nreturn run;")({ import() {} }, $, { now: () => at + 1 });
+  assert.throws(() => run([JSON.stringify({ keyCodes, altKeyCodes: null })]), stop);
+  return lines;
+}
+
+test("the listener hears the right-hand keys, which macOS reports as the left ones", () => {
+  const held = (flags, keys, until = 900) => [{ at: 200, flags, keys }, { at: until, flags: 0, keys: [] }];
+  const right = held(0x80040, [58]);
+  assert.deepEqual(listen([61], right), ["ready", "down", "up"]);
+  assert.deepEqual(listen([58], right), ["ready"], "right is not left");
+  assert.deepEqual(listen([61], held(0x80020, [58])), ["ready"]);
+  assert.deepEqual(listen([62], held(0x42000, [59])), ["ready", "down", "up"]);
+  assert.deepEqual(listen([54], held(0x100010, [55])), ["ready", "down", "up"]);
+  assert.deepEqual(listen([61], held(0x80000, [58])), ["ready", "down", "up"], "a keyboard that names no side");
+  assert.deepEqual(listen([61], held(0x80040, [58], 260)), ["ready"], "a tap starts nothing");
+  assert.deepEqual(listen([58, 2], held(0x80020, [58, 2])), ["ready", "down", "up"]);
+  assert.deepEqual(listen([58, 2], held(0x80020, [58])), ["ready"]);
+  const flicker = [{ at: 200, flags: 0x80040 }, { at: 500, flags: 0 }, { at: 540, flags: 0x80040 }, { at: 900, flags: 0 }];
+  assert.deepEqual(listen([61], flicker), ["ready", "down", "up"]);
+});
+
+test("setting a new key pauses the old one", () => {
+  const { spawns, spawnMonitor } = makeFakeMonitorSpawner();
+  const seen = [];
+  const mgr = createHoldDictateManager({ platform: "darwin", systemPreferences: makeFakeMacPerms({ accessibility: true, microphone: "granted" }), spawnMonitor, onKeyDown: () => seen.push("down") });
+  mgr.apply({ enabled: true, key: "right-option" });
+  spawns[0].handlers.onReady();
+  mgr.pause(true);
+  spawns[0].handlers.onDown();
+  assert.deepEqual(seen, []);
+  mgr.pause(false);
+  spawns[0].handlers.onDown();
+  assert.deepEqual(seen, ["down"]);
+  mgr.dispose();
+});

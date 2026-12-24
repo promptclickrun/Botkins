@@ -649,7 +649,10 @@ export function syncLocalPairings(): Promise<void> {
 /** Called by pairing/join flows after a new local authorization is saved. */
 export async function onLocalPairing(pairing: Pairing) {
   const session = useProfile.getState().session;
-  if (!session || AppState.currentState !== "active") return;
+  if (!session) return;
+  // The next launch opens the computer just paired, not the one the profile used last.
+  await saveCurrent(session.profileId, pairing.serverId).catch(() => {});
+  if (AppState.currentState !== "active") return;
   await allowProfileHost(session, pairing.serverId);
   let host: ProfileHost;
   try { host = await bindLocal(pairing, session); } catch (error) {

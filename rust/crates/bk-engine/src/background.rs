@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     TurnEngine,
     failures::{is_router, provider_of},
-    harness::{Failure, Hears, Open},
+    harness::{Begun, Failure, Hears, Open},
     holder::{HARNESS, Holder},
     models::{picks_for_me, take_stand_in},
     options,
@@ -156,6 +156,7 @@ impl TurnEngine {
             holder: Holder::Chat,
             tools: parking_lot::RwLock::new(tools.into_iter().map(|tool| (tool.name.clone(), tool)).collect::<HashMap<_, _>>()),
             hears: Hears::Usage(Arc::default(), heard.clone()),
+            begun: Begun::default(),
         });
         self.open.lock().insert(id.clone(), open.clone());
         let answered = async {

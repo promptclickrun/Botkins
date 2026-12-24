@@ -66,13 +66,14 @@ impl World {
     pub fn with(bots: &[(&str, &str)], others: Others) -> Self {
         let dir = tempfile::tempdir().expect("a temporary folder");
         // Its real path: macOS puts temporary folders behind a link, and git answers with where they lead.
-        let real = dir.path().canonicalize().expect("a real folder");
+        let real = bk_base::os::realpath(dir.path()).expect("a real folder");
         Self::at(bots, others, dir, &real.join("data"))
     }
 
     /// The same with its data in this folder, which is in `dir`.
     pub fn at(bots: &[(&str, &str)], others: Others, dir: TempDir, data: &Path) -> Self {
-        let real = dir.path().canonicalize().expect("a real folder");
+        // Not `canonicalize`: on Windows it gives a `\\?\` path, which git and cmd.exe refuse and no data folder has.
+        let real = bk_base::os::realpath(dir.path()).expect("a real folder");
         let ws = Workspace::open(Opening {
             dir: data.to_path_buf(),
             version: "test".into(),
@@ -166,6 +167,9 @@ pub fn repo(files: &[(&str, &str)]) -> TempDir {
     git(root, &["config", "user.name", "Test"]);
     git(root, &["config", "user.email", "test@example.com"]);
     git(root, &["config", "commit.gpgsign", "false"]);
+    // The files are compared as they were written, whatever the computer's git does with line ends (Git for Windows
+    // turns them into CRLF by default).
+    git(root, &["config", "core.autocrlf", "false"]);
     for (path, text) in files {
         let file = root.join(path);
         std::fs::create_dir_all(file.parent().expect("a parent")).expect("a folder");

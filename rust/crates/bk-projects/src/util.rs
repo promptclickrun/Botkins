@@ -12,12 +12,30 @@ pub fn basename(path: &str) -> String {
 
 /// `path.isAbsolute`.
 pub fn is_absolute(path: &str) -> bool {
-    Path::new(path).is_absolute() || (cfg!(windows) && path.starts_with('/'))
+    Path::new(path).is_absolute() || (cfg!(windows) && path.starts_with(['/', '\\']))
 }
 
 /// `path.resolve(path)` for an absolute path: its `.` and `..` steps folded, no trailing separator.
 pub fn resolve(path: &str) -> String {
-    crate::git::lexical(Path::new(path)).to_string_lossy().into_owned()
+    #[cfg(windows)]
+    let path = on_this_drive(path);
+    crate::git::lexical(Path::new(&path)).to_string_lossy().into_owned()
+}
+
+/// A path from the root of no drive (`\code`) is on the drive the host runs on, as `path.resolve` has it. Without one it
+/// would not be absolute here when it is read again.
+#[cfg(windows)]
+fn on_this_drive(path: &str) -> String {
+    use std::path::Component;
+    let rooted = path.starts_with(['/', '\\']) && !path.starts_with("//") && !path.starts_with(r"\\");
+    let drive = std::env::current_dir().ok().and_then(|here| match here.components().next() {
+        Some(Component::Prefix(drive)) => Some(drive.as_os_str().to_string_lossy().into_owned()),
+        _ => None,
+    });
+    match drive {
+        Some(drive) if rooted => format!("{drive}{path}"),
+        _ => path.to_owned(),
+    }
 }
 
 /// Whether the path is a folder (`statSync(path).isDirectory()`, false when it is not there).

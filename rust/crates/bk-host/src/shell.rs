@@ -20,7 +20,6 @@ use std::{
 use bk_base::{Error, Json, Result, Value, json, json::truthy};
 use bk_care::{
     platform::{MacProblem, RealFiles, diagnose_mac_install, mac_install_failure},
-    preview::is_preview,
     release::{Release, latest_release},
     schedule::Power,
     updates::{InstallError, Kind, Restart, UpdateOptions, Updater},
@@ -668,6 +667,38 @@ pub struct AppUpdater {
     linux: bool,
     /// An installed copy, which is the only one that takes a preview.
     installed: bool,
+    /// What the updater of this computer lacks for a preview or the way back, once it was looked at.
+    lacks: Arc<Mutex<Option<String>>>,
+}
+
+/// The program behind the units. An administrator installs it apart from the app, and no update of
+/// the app replaces it (desktop/desktop/linux-service/README.md).
+const LINUX_HELPER: &str = "/usr/local/libexec/botkins-update-helper.mjs";
+/// The first version of it that finds a preview that has a release's own name, and goes back to the
+/// release before this host. It says its version in a line of its own; the ones before it don't.
+const LINUX_HELPER_VERSION: u32 = 2;
+
+/// The version that the helper says it is.
+fn helper_version(helper: &str) -> u32 {
+    helper.lines().find_map(|line| line.strip_prefix("export const helperVersion = ")?.strip_suffix(';')?.parse().ok()).unwrap_or(1)
+}
+
+/// What to do about a helper that is too old, with the command as it is typed on this computer. `folder` holds
+/// the app that runs, and its own copy of the helper is the one that goes with it.
+fn newer_helper(folder: &Path, unit: bool) -> String {
+    let own = folder.parent().map_or_else(|| folder.to_owned(), |root| root.join("current")).join("resources/app/desktop/linux-service");
+    let own = own.display().to_string();
+    let quoted = |name: &str| {
+        let path = format!("{own}/{name}");
+        if path.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"/._-@".contains(&byte)) { path } else { format!("'{}'", path.replace('\'', "'\\''")) }
+    };
+    if !unit {
+        return format!("This needs the newer updater on this computer. An administrator installs it with the steps in {}.", quoted("README.md"));
+    }
+    format!(
+        "This needs the newer updater on this computer. An administrator installs it with: sudo install -m 0644 {} {LINUX_HELPER}",
+        quoted("botkins-update-helper.mjs")
+    )
 }
 
 /// The unit that replaces an app from a tarball. Only its helper, installed apart, may change files.
@@ -680,8 +711,6 @@ fn linux_unit(kind: Option<Kind>) -> &'static str {
         Some(Kind::Back) => "botkins-update@back.service",
     }
 }
-
-const NEWER_UPDATER: &str = "Previews need the newer updater on this computer. An administrator installs it with the steps in linux-service/README.md.";
 
 /// Whether this program runs from the folder that `current` points at, as the tarball's installer leaves it.
 fn from_a_tarball(program: &Path) -> bool {
@@ -701,7 +730,7 @@ impl AppUpdater {
     pub fn of(shell: &Arc<Shell>) -> Arc<Self> {
         let told = shell.told.lock();
         let linux = cfg!(target_os = "linux") && told.packaged && std::env::var_os("APPIMAGE").is_none() && from_a_tarball(Path::new(&told.program));
-        Arc::new(Self { shell: shell.clone(), mac: told.updates, linux, installed: told.packaged })
+        Arc::new(Self { shell: shell.clone(), mac: told.updates, linux, installed: told.packaged, lacks: Arc::default() })
     }
 
     fn problem(&self) -> Option<MacProblem> {
@@ -739,20 +768,31 @@ impl Updater for AppUpdater {
         if !self.linux {
             return self.step(json!({"op": "restart"}));
         }
-        let kind = if restart.back { Some(Kind::Back) } else { is_preview(&restart.version).then_some(Kind::Preview) };
         // The system has the job and the look at how it went, also after this program was started again.
         Box::pin(async move {
-            let unit = linux_unit(kind);
+            let unit = linux_unit(restart.kind);
             let done = systemctl(&["--no-ask-password", "start", unit], Duration::from_secs(480)).await;
             done.map(drop).ok_or_else(|| InstallError::new(format!("{unit} did not start")))
         })
     }
 
     fn linux_unit_available(&self, kind: Option<Kind>) -> BoxFuture<bool> {
+        let (lacks, program) = (self.lacks.clone(), PathBuf::from(&self.shell.told.lock().program));
         Box::pin(async move {
             let state = systemctl(&["show", linux_unit(kind), "--property=LoadState", "--value"], Duration::from_secs(10)).await;
-            state.as_deref() == Some("loaded")
+            let unit = state.as_deref() == Some("loaded");
+            if kind.is_none() {
+                return unit;
+            }
+            let helper = tokio::fs::read_to_string(LINUX_HELPER).await.unwrap_or_default();
+            let ready = unit && helper_version(&helper) >= LINUX_HELPER_VERSION;
+            *lacks.lock() = (!ready).then(|| newer_helper(program.parent().unwrap_or(Path::new("/")), unit));
+            ready
         })
+    }
+
+    fn newer_unit(&self) -> Option<String> {
+        self.lacks.lock().clone()
     }
 
     fn install_blocker(&self) -> BoxFuture<Option<String>> {
@@ -771,7 +811,6 @@ impl Updater for AppUpdater {
         if !self.installed {
             options.preview = None;
         }
-        options.preview_unit_missing = Some(NEWER_UPDATER.to_owned());
         let of_arch = if options.arch == "arm64" { "-arm64" } else { "" };
         if cfg!(windows) {
             options.files = Some(Arc::new(|version| vec![vec![format!("Botkins-{version}-win.zip")]]));

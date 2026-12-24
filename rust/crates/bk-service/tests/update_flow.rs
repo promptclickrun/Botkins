@@ -77,6 +77,7 @@ async fn apply(
         key_file: "release.asc",
         preview: None,
         back: false,
+        stay: &|_| panic!("nothing here goes back"),
         after,
     })
     .await;
@@ -201,6 +202,7 @@ async fn a_release_without_a_signed_build_for_this_system_is_not_tried() {
         key_file: "release.asc",
         preview: None,
         back: false,
+        stay: &|_| panic!("nothing here goes back"),
         after: None,
     })
     .await
@@ -524,10 +526,15 @@ async fn switch_to_refuses_what_is_unsafe_to_switch() {
     assert_eq!(error.message(), "Botkins 1.0.0 is not newer than the installed 1.0.0.");
     // A version that is not a version names no folder.
     assert!(run("1.1", archive.clone()).await.is_err());
-    // Already unpacked there.
-    std::fs::create_dir_all(rig.old.install_root.join(folder("1.1.0"))).expect("a folder");
-    let error = run("1.1.0", archive.clone()).await.expect_err("there already");
-    assert!(error.message().contains("is already unpacked"), "{error}");
+    // Something else has its name. A folder left there from before is replaced by what was just verified.
+    let there = rig.old.install_root.join(folder("1.1.0"));
+    std::fs::write(&there, "a file").expect("a file");
+    let error = run("1.1.0", archive.clone()).await.expect_err("not a folder");
+    assert!(error.message().contains("something else is there"), "{error}");
+    std::fs::remove_file(&there).expect("removed");
+    std::fs::create_dir_all(there.join("left")).expect("a folder");
+    run("1.1.0", archive.clone()).await.expect("installed");
+    assert_eq!((current_version(&rig.old.install_root), there.join("left").exists()), (folder("1.1.0"), false));
     let _ = DIED;
 }
 
@@ -542,6 +549,9 @@ struct Both {
 impl install::Latest for Both {
     fn latest(&self) -> install::BoxFuture<'_, bk_base::Result<install::Release>> {
         Box::pin(async { Ok(install::Release { version: self.stable.into(), assets: assets(self.stable) }) })
+    }
+    fn named(&self, version: String) -> install::BoxFuture<'_, bk_base::Result<install::Release>> {
+        Box::pin(async move { Ok(install::Release { assets: assets(&version), version }) })
     }
     fn previews(&self, after: String, files: Files) -> install::BoxFuture<'_, bk_base::Result<Newest>> {
         assert_eq!(files(self.preview), [assets(self.preview)], "what a build for this system must hold");
@@ -561,9 +571,11 @@ fn with_key(rig: &Rig, version: &str) {
 
 /// One update with the preview switch and the way back, and what it said and recorded.
 async fn update(rig: &Rig, both: &Both, on: bool, back: bool, save: install::SaveData<'_>) -> (bk_base::Result<Applied>, Vec<String>) {
-    update_or(rig, both, on, back, save, &|copy| panic!("{} is kept", copy.display()), None).await
+    let stay = |_| panic!("only a way back to the JavaScript host is told");
+    update_or(rig, both, on, back, save, &|copy| panic!("{} is kept", copy.display()), &stay, None).await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn update_or(
     rig: &Rig,
     both: &Both,
@@ -571,6 +583,7 @@ async fn update_or(
     back: bool,
     save: install::SaveData<'_>,
     discard: install::DiscardData<'_>,
+    stay: install::Stay<'_>,
     manager: Option<&Recorder>,
 ) -> (bk_base::Result<Applied>, Vec<String>) {
     let (said, host) = (std::sync::Mutex::new(Vec::new()), plain_host());
@@ -601,6 +614,7 @@ async fn update_or(
         key_file: "release.asc",
         preview: Some(install::Previews { on, save, discard }),
         back,
+        stay,
         after: None,
     })
     .await;
@@ -632,8 +646,6 @@ async fn a_signed_preview_is_taken_only_with_the_switch_on_and_going_back_is_its
     let error = update(&rig, &both, true, false, &full).await.0.expect_err("no copy");
     assert_eq!(error.message(), "Botkins couldn't save a copy of your data first, so the preview wasn't installed: The disk is full.");
     assert_eq!(in_use(), folder(stable));
-    let error = update(&rig, &both, true, true, &save).await.0.expect_err("nothing to go back from");
-    assert_eq!((error.code(), error.message()), (Some("NO_WAY_BACK"), "There is no stable release to go back to from Botkins 1.0.0."));
 
     let (installed, said) = update(&rig, &both, true, false, &save).await;
     let copy = "A copy of your data from before the preview is in /copy.";
@@ -702,7 +714,7 @@ async fn the_kept_version_comes_back_whole_when_going_back_fails() {
     install::switch_to(&switch(stable, true, None)).await.expect("back");
     assert_eq!(current_version(root), folder(stable));
     let refused = install::switch_to(&switch(stable, true, None)).await.expect_err("no preview is installed");
-    assert_eq!(refused.message(), "Going back needs an installed preview and an older stable release.");
+    assert_eq!(refused.message(), "Going back needs a release that is older than the installed one.");
 }
 
 #[tokio::test]
@@ -725,13 +737,60 @@ async fn the_copy_of_the_data_goes_when_its_preview_never_ran_and_stays_once_it_
         }
     }
     publish(&rig.server, &rig.key, preview, tarball(&wrong));
-    let error = update_or(&rig, &both, true, false, &save, &discard, None).await.0.expect_err("another version");
+    let error = update_or(&rig, &both, true, false, &save, &discard, &|_| {}, None).await.0.expect_err("another version");
     assert_eq!((error.message(), *gone.lock().expect("lock")), ("The release's own version isn't 1.1.0-preview.1.", 1));
     // One that ran and didn't stay up has had the data in its hands.
     with_key(&rig, preview);
     let dies = Recorder::default();
     *dies.dies_after.lock().expect("lock") = Some(0);
-    let error = update_or(&rig, &both, true, false, &save, &discard, Some(&dies)).await.0.expect_err("it doesn't stay up");
+    let error = update_or(&rig, &both, true, false, &save, &discard, &|_| {}, Some(&dies)).await.0.expect_err("it doesn't stay up");
     assert!(is_put_back(&error), "{error}");
     assert_eq!(*gone.lock().expect("lock"), 1, "the copy stays");
+}
+
+#[tokio::test]
+async fn whoever_goes_back_to_the_javascript_host_stays_there() {
+    let Some(rig) = rig() else { return };
+    let last = bk_care::preview::LAST_JAVASCRIPT;
+    // On the latest release: the way back is by name.
+    let both = Both { stable: "1.0.0", preview: "1.0.0" };
+    with_key(&rig, last);
+    let root = &rig.old.install_root;
+    let told = std::sync::Mutex::new(Vec::new());
+    let stay = |on: bool| told.lock().expect("lock").push(on);
+    let save = |_: &str, _: &str| -> bk_base::Result<std::path::PathBuf> { panic!("no copy is made on the way back") };
+    let discard = |_: &Path| -> bk_base::Result<()> { panic!("no copy is made on the way back") };
+    // It doesn't stay up: the version in use comes back, and so does what the person had chosen.
+    let dies = Recorder::default();
+    *dies.dies_after.lock().expect("lock") = Some(0);
+    let error = update_or(&rig, &both, false, true, &save, &discard, &stay, Some(&dies)).await.0.expect_err("it doesn't stay up");
+    assert!(is_put_back(&error), "{error}");
+    assert_eq!((current_version(root), told.lock().expect("lock").clone()), (folder("1.0.0"), vec![true, false]));
+    // It does: it doesn't install what was left by itself, and doesn't find the newer version's folder, which its updater wouldn't unpack over.
+    let runs = Recorder::default();
+    let done = update_or(&rig, &both, false, true, &save, &discard, &stay, Some(&runs)).await.0.expect("back");
+    assert_eq!(done, Applied::Installed { current: last.into(), previous: "1.0.0".into(), note: None });
+    assert_eq!((current_version(root), told.lock().expect("lock").clone()), (folder(last), vec![true, false, true]));
+    assert!(!root.join(folder("1.0.0")).exists());
+    // From there it is that release's own updater that goes on.
+    let error = update_or(&rig, &both, false, true, &save, &discard, &stay, None).await.0.expect_err("nothing older is offered");
+    assert_eq!((error.code(), error.message()), (Some("NO_WAY_BACK"), "There is no earlier release to go back to from Botkins 0.18.2."));
+}
+
+#[tokio::test]
+async fn going_back_without_a_service_says_which_folder_is_in_the_way() {
+    let Some(rig) = rig() else { return };
+    let last = bk_care::preview::LAST_JAVASCRIPT;
+    with_key(&rig, last);
+    let both = Both { stable: "1.0.0", preview: "1.0.0" };
+    let save = |_: &str, _: &str| -> bk_base::Result<std::path::PathBuf> { panic!("no copy is made on the way back") };
+    let discard = |_: &Path| -> bk_base::Result<()> { panic!("no copy is made on the way back") };
+    let done = update_or(&rig, &both, false, true, &save, &discard, &|_| {}, None).await.0.expect("back");
+    let left = rig.old.install_root.join(folder("1.0.0"));
+    let note = format!(
+        "Before you update from Botkins 0.18.2 again, delete {}: that version's updater doesn't replace a version that is already there.",
+        left.display()
+    );
+    assert_eq!(done, Applied::Installed { current: last.into(), previous: "1.0.0".into(), note: Some(note) });
+    assert!(left.join("bin/botkins").is_file(), "a copy that still runs from it keeps its files");
 }

@@ -19,7 +19,7 @@ function box(id: string, rail?: Rail, real = false): WindowBox {
   return { width: d.w, height: d.h, insets, shape: { ...shape, rail: side } };
 }
 const planOf = (b: WindowBox, n: number, scale = 1, rtl = false) =>
-  homePlan(team(n), faceLayout(b, undefined, rtl), { width: b.width, height: b.height, rail: b.shape.rail }, scale, rtl);
+  homePlan(team(n), faceLayout(b, undefined, rtl), { width: b.width, height: b.height }, scale, rtl);
 const onScreen = (frame: Rect, r: Rect): Rect => ({ ...r, x: r.x + frame.x, y: r.y + frame.y });
 const meets = (a: Rect, b: Rect) => a.x < right(b) - 0.01 && right(a) > b.x + 0.01 && a.y < bottom(b) - 0.01 && bottom(a) > b.y + 0.01;
 
@@ -40,7 +40,8 @@ for (const d of devices) for (const real of [false, true]) test(`${d.id}${real ?
         if (layout.fold && n > 1) assert.ok(right(part.frame) <= layout.fold.x + 0.01 || part.frame.x >= right(layout.fold) - 0.01
           || bottom(part.frame) <= layout.fold.y + 0.01 || part.frame.y >= bottom(layout.fold) - 0.01, "one side of the fold");
         if (layout.fold && n === 1) assert.ok(!meets(safe, layout.fold));
-        if (b.shape.rail === "right") assert.ok(right(part.frame) <= right(layout.usable) + 0.01, "the rail stays the system's");
+        // Color runs under the rail to the window's edge; the safe part above doesn't.
+        if (!layout.fold && b.shape.rail) assert.ok(b.shape.rail === "right" ? Math.max(...plan.areas.map((one) => right(one.frame))) >= b.width - 0.01 : Math.min(...plan.areas.map((one) => one.frame.x)) <= 0.01, "color under the rail");
       }
     }
     if (n) {
@@ -67,7 +68,9 @@ test("six bots take the shapes in the kit's frames", () => {
 
 test("book: a left rail gives the primary 381 points, and nobody changes place", () => {
   const plan = planOf(box("book", "left"), 6);
-  assert.deepEqual(plan.areas.map((part) => [part.frame.x, part.frame.width]), [[84, 381], [486, 465]]);
+  assert.deepEqual(plan.areas.map((part) => [part.frame.x, part.frame.width]), [[0, 465], [486, 465]]);
+  // The paint takes the rail's 84; the primary's safe part stays the 381 beside it.
+  assert.deepEqual([plan.areas[0]!.cells[0]!.safe.x, plan.areas[0]!.cells[0]!.safe.width], [84, 381]);
   const rtl = planOf(box("book"), 6, 1, true);
   assert.equal(rtl.areas[0]!.frame.x, 486, "in right-to-left text the primary starts on the right");
   assert.equal(rtl.menu.x + MENU, 861, "and the menu is in its far corner");

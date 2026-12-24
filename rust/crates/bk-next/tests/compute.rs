@@ -64,7 +64,8 @@ async fn a_session_has_its_own_token_and_the_hashed_ids_of_what_it_works_for() {
     assert_eq!(owner["chat"], bk_compute::key("chat-a").expect("a key"));
     assert_eq!(owner["project"], Value::Null);
     assert_eq!(owner["interactive"], true);
-    assert!(!asks_for_shell(&rig));
+    // It asks, so that its start is saved before it acts. That alone reserves nothing.
+    assert!(asks_for_shell(&rig) && compute.live().is_empty());
     // Another session is another token; a host without a ledger gives none.
     rig.open_spec(working(&rig, &compute, "chat-b")).await;
     rig.fake.script(reply("Two."));

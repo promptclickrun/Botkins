@@ -1,6 +1,6 @@
 # Local host integration checks
 
-Run these from the repository root on macOS with Node 24, a local macOS SDK, the desktop dependencies and a compatible local Next engine. Set `NEXT_ENGINE` to the absolute path of its `opencode` executable. Use a copy outside any app bundle, personal provider directory or Botkins data folder. The drivers create temporary homes, use file keys, and restrict the test hosts to loopback. They never need a provider sign-in.
+Run these from the repository root on macOS with Node 24, a local macOS SDK, the desktop dependencies and a compatible local OpenCode engine. Set `NEXT_ENGINE` to the absolute path of its `opencode` executable. Use a copy outside any app bundle, personal provider directory or Botkins data folder. The drivers create temporary homes, use file keys, and restrict the test hosts to loopback. They never need a provider sign-in.
 
 ## Build and test
 

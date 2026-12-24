@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use bk_base::{Json, Value, json};
 use bk_core::BoxFuture;
-use bk_teamwork::subagents::MAX_PARALLEL;
+use bk_teamwork::{port::Ports, subagents::MAX_PARALLEL};
 use tokio::sync::Notify;
 
 use common::{Fixture, Scripted, until};
@@ -210,4 +210,33 @@ async fn a_stopped_subagent_stays_stopped_until_the_person_writes_again() {
     until(|| agents(&fixture)[0].text("status") == Some("Done")).await;
     assert!(worker.lock()[1].ends_with("New message:\nAlso check tax\n\nGo on"), "{}", worker.lock()[1]);
     assert!(agents(&fixture)[0].get("queued").is_none());
+}
+
+#[tokio::test]
+async fn a_child_the_computer_stopped_tells_the_bot_why_and_the_person_a_plain_sentence() {
+    let failing = |error: bk_base::Error| {
+        Scripted::new(move |_| {
+            let error = error.clone();
+            Box::pin(async move { Err(error) }) as BoxFuture<_>
+        })
+    };
+    let explain = Arc::new(|said: &str| said.replace("/somewhere", "<path removed>"));
+    let ask = json!({"async": false, "task": "Look"});
+
+    let fixture = Fixture::with(Ports { engine: failing(bk_base::Error::system("No space left in /somewhere")), explain: explain.clone(), ..Ports::default() });
+    let said = parsed(&fixture.call("subagent_run", ask.clone()).await.expect("an answer"));
+    assert_eq!(said.text("status"), Some("Failed"));
+    assert_eq!(said.text("error"), Some("That didn't work on your computer. No space left in <path removed>"));
+    assert_eq!(agents(&fixture)[0].text("detail"), Some("That didn't work on your computer."));
+
+    // A refusal is already a sentence: the bot and the person read the same one.
+    let fixture = Fixture::with(Ports { engine: failing(bk_base::Error::new("That model isn't available.")), explain, ..Ports::default() });
+    let said = parsed(&fixture.call("subagent_run", ask.clone()).await.expect("an answer"));
+    assert_eq!(said.text("error"), Some("That model isn't available."));
+    assert_eq!(agents(&fixture)[0].text("detail"), Some("That model isn't available."));
+
+    // With nothing to take secrets out, the system's words are told to no one.
+    let fixture = Fixture::new(failing(bk_base::Error::system("No space left in /somewhere")));
+    let said = parsed(&fixture.call("subagent_run", ask).await.expect("an answer"));
+    assert_eq!(said.text("error"), Some("That didn't work on your computer."));
 }

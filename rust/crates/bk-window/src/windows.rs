@@ -112,6 +112,24 @@ struct Core {
     signal: watch::Receiver<u64>,
     other_for: Option<(u64, u64)>,
     spaces_version: u64,
+    /// The shell took none of the last states.
+    untaken: bool,
+}
+
+impl Core {
+    /// The state that is held, as a whole.
+    fn whole(&mut self) -> Patch {
+        self.pusher.whole(if self.mode == Mode::Local { &self.local_held } else { &self.other_held })
+    }
+
+    /// Lets go of all that is held: the next look makes it from nothing.
+    fn forget(&mut self) {
+        self.local_live = false;
+        self.other_held = Held::default();
+        self.other_dirty = true;
+        self.other_for = None;
+        self.spaces_version = 0;
+    }
 }
 
 /// The window of the app.
@@ -217,6 +235,7 @@ pub fn install(ws: &Arc<Workspace>, registry: &mut Registry, parts: Parts) -> Re
         signal: parts.signal.watch(),
         other_for: None,
         spaces_version: 0,
+        untaken: false,
     };
     let windows = Arc::new(Windows {
         ws: ws.clone(),
@@ -396,11 +415,8 @@ impl Windows {
         self.send_facts(&sink).await;
         let mut core = self.core.lock().await;
         self.refresh(&mut core);
-        let patch = {
-            let Core { pusher, local_held, other_held, mode, .. } = &mut *core;
-            pusher.whole(if *mode == Mode::Local { local_held } else { other_held })
-        };
-        Self::deliver(&mut core, &sink, Step::State(patch)).await
+        let patch = core.whole();
+        self.deliver(&mut core, &sink, Step::State(patch)).await
     }
 
     /// Makes what changed and sends it.
@@ -416,33 +432,46 @@ impl Windows {
             let Core { pusher, local_held, other_held, mode, .. } = &mut *core;
             pusher.step(if *mode == Mode::Local { local_held } else { other_held }, true)
         };
-        let _ = Self::deliver(&mut core, sink, step).await;
+        let _ = self.deliver(&mut core, sink, step).await;
     }
 
-    /// Sends a step. A state that the shell refuses is sent again as a whole one. Gives the number of the state sent.
-    async fn deliver(core: &mut Core, sink: &Arc<dyn Sink>, step: Step) -> Result<u64> {
-        match step {
-            Step::Nothing => Ok(0),
+    /// Sends a step. A change that the shell refuses is sent as the whole state instead. A whole one that it refuses is made
+    /// again from nothing, once: what is held here was wrong. After that it is not sent again before something changes. Gives
+    /// the number of the state sent.
+    async fn deliver(&self, core: &mut Core, sink: &Arc<dyn Sink>, step: Step) -> Result<u64> {
+        let mut patch = match step {
+            Step::Nothing => return Ok(0),
             Step::Hot(message) => {
                 sink.hot(message).await;
-                Ok(0)
+                return Ok(0);
             }
-            Step::State(mut patch) => loop {
-                let seq = patch.seq;
-                match sink.state(patch).await {
-                    Ok(()) => return Ok(seq),
-                    Err(error) if error.code() == Some(BASE_GONE) => {
-                        core.pusher.refused();
-                        let Core { pusher, local_held, other_held, mode, .. } = &mut *core;
-                        patch = pusher.whole(if *mode == Mode::Local { local_held } else { other_held });
-                    }
-                    Err(error) => {
-                        tracing::warn!("The window's state was not taken: {error}");
-                        core.pusher.forget();
-                        return Err(error);
-                    }
+            Step::State(patch) => patch,
+        };
+        let mut anew = false;
+        loop {
+            let (seq, whole) = (patch.seq, patch.base == 0);
+            let error = match sink.state(patch).await {
+                Ok(()) => {
+                    core.untaken = false;
+                    return Ok(seq);
                 }
-            },
+                Err(error) => error,
+            };
+            core.pusher.refused();
+            if error.code() != Some(BASE_GONE) || anew {
+                // Said once, not with every word of a reply.
+                if !std::mem::replace(&mut core.untaken, true) {
+                    tracing::warn!("The window's state was not taken: {error}");
+                }
+                return Err(error);
+            }
+            if whole {
+                tracing::warn!("The window's whole state was refused, so it is made again: {error}");
+                anew = true;
+                core.forget();
+                self.refresh(core);
+            }
+            patch = core.whole();
         }
     }
 

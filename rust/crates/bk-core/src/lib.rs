@@ -9,6 +9,7 @@
 //! `&State` or `&mut State`, and whoever calls them from outside asks the workspace for it once.
 
 pub mod ai_sharing;
+pub mod approval_mode;
 mod asks;
 pub mod assets;
 mod caller;

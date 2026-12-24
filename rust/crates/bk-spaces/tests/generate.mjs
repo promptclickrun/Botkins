@@ -3,13 +3,14 @@
 // pure.json: the pure functions. goals.json: scripts on a goal folder. scenarios.json: whole workspaces (tests/scenario-js.mjs).
 import { mkdirSync, writeFileSync, mkdtempSync, rmSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join, resolve } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const host = resolve(here, "../../../../desktop/desktop");
-process.env.HOME = mkdtempSync(join(tmpdir(), "botkins-spaces-home-"));
-const load = (file) => import(join(host, file));
+// The home is `USERPROFILE` on Windows.
+process.env.HOME = process.env.USERPROFILE = mkdtempSync(join(tmpdir(), "botkins-spaces-home-"));
+const load = (file) => import(pathToFileURL(join(host, file)).href);
 await load("workspace.mjs"); // the entry the host loads first: some modules import each other in a ring
 const snapshot = await load("panel-snapshot.mjs");
 const events = await load("headless/space-events.mjs");

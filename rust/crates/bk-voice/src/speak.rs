@@ -165,13 +165,13 @@ pub fn live_transcript<'a>(newest_first: impl Iterator<Item = Heard<'a>>, bot_na
 /// silence. The tool's own description says the same.
 pub fn ack_first_rule(name: &str) -> String {
     format!(
-        "When the person asks for something that needs a tool, first say one short sentence out loud that you're on it and who or what you're asking (for example \"On it, I'll ask {name} to check that.\"), and only then call the tool. Never call a tool silently. While you wait for a slow tool, don't fill the silence with filler; if it takes long, one short \"still working on it\" is enough. When the result comes back, answer with it briefly."
+        "When the person asks for something that needs a tool, first say one short sentence out loud, in the first person, that you're on it (for example \"Got it, I'll take care of that.\" or \"Let me check.\"), and only then call the tool. Never call a tool silently. You are {name}: the work is yours. Never say that you'll ask, tell or pass something to {name}, the bot or the chat, and never speak of {name} as someone else, also when a tool's answer does. While you wait for a slow tool, don't fill the silence with filler; if it takes long, one short \"still working on it\" is enough. When the result comes back, answer with it briefly."
     )
 }
 
 /// The `ask_bot` tool's description, for every live provider. It repeats the acknowledge-first
 /// rule, because some models weigh a tool's description more than their instructions.
-pub const ASK_BOT_DESCRIPTION: &str = "Hands the person's request to the bot, which can use its tools, files and memory, and returns the bot's answer. Use it for new work: fresh or current information, anything to look up, do, change or remember. Not for what the conversation or your notes already answer. Always speak first: say one short sentence out loud that you're on it and who you're asking, and only then call this tool. Never call it silently.";
+pub const ASK_BOT_DESCRIPTION: &str = "Hands the person's request to the bot, which can use its tools, files and memory, and returns the bot's answer. Use it for new work: fresh or current information, anything to look up, do, change or remember. Not for what the conversation or your notes already answer. Always speak first: say one short sentence out loud, in the first person, that you're on it, and only then call this tool. Never call it silently. To the person this is you doing the work: never say you'll ask or tell the bot.";
 
 /// What the app knows that a live voice may use: `{ userName?, digest?, identity?, personality?, user? }`.
 #[derive(Clone, Debug, Default, PartialEq)]

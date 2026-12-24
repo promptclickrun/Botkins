@@ -181,7 +181,8 @@ fn walk(root: &Path, folder: &Path, out: &mut Map) {
         if path.is_dir() {
             walk(root, &path, out);
         } else if text.ends_with(".md") || text.ends_with(".jsonl") || text.ends_with(".json") {
-            let rel = path.strip_prefix(root).expect("inside").to_string_lossy().into_owned();
+            // The answers name a file with `/`, as they were recorded.
+            let rel = path.strip_prefix(root).expect("inside").to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
             out.insert(rel, Value::from(String::from_utf8_lossy(&std::fs::read(&path).expect("a file")).into_owned()));
         }
     }

@@ -23,6 +23,28 @@ fn golden() -> Value {
     serde_json::from_str(&std::fs::read_to_string(path).expect("the golden file")).expect("JSON")
 }
 
+/// A recorded project as this system has its folders. The answers are recorded on a Mac or on Linux, where `/a` is a
+/// folder of its own. On Windows `path.resolve` puts it on the drive it runs on; an answer recorded there has its drive.
+fn on_this_system(mut project: Value) -> Value {
+    if cfg!(windows) {
+        let drive: String = std::env::current_dir().expect("a folder").to_string_lossy().chars().take(2).collect();
+        let here = |value: &mut Value| {
+            if let Some(folder) = value.as_str().filter(|folder| folder.starts_with('/')) {
+                *value = format!("{drive}{}", folder.replace('/', "\\")).into();
+            }
+        };
+        if let Value::Object(fields) = &mut project {
+            if let Some(folder) = fields.get_mut("folder") {
+                here(folder);
+            }
+            if let Some(Value::Array(folders)) = fields.get_mut("folders") {
+                folders.iter_mut().for_each(here);
+            }
+        }
+    }
+    project
+}
+
 /// A text argument as `String(value ?? "")` makes it.
 fn said(value: &Value) -> String {
     value.as_str().map(str::to_owned).unwrap_or_default()
@@ -103,6 +125,7 @@ fn the_pure_parts_answer_as_the_javascript_did() {
             Some(error) => Err(error.to_owned()),
             None => Ok(case.as_object().and_then(|map| map.get("ok")).cloned()),
         };
+        let expected = if name == "migrateProject" { expected.map(|project| project.map(on_this_system)) } else { expected };
         let got = answer(name, &args, now);
         if got != expected {
             wrong.push(format!("{name}({}):\n  js:   {expected:?}\n  rust: {got:?}", serde_json::to_string(&args).unwrap_or_default()));

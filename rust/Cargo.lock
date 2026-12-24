@@ -866,6 +866,7 @@ dependencies = [
  "futures-util",
  "hostname",
  "if-addrs",
+ "libc",
  "parking_lot",
  "regex",
  "reqwest",
@@ -2224,6 +2225,7 @@ version = "0.1.0"
 dependencies = [
  "bk-base",
  "bk-core",
+ "bk-credentials",
  "bk-learning",
  "bk-memory",
  "bk-models",
@@ -2315,6 +2317,7 @@ name = "bk-window"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "bk-base",
  "bk-cards",
  "bk-core",
@@ -2322,6 +2325,7 @@ dependencies = [
  "bk-engine",
  "bk-fleet",
  "bk-linkclient",
+ "bk-linkhost",
  "bk-linksync",
  "bk-methods",
  "bk-plugins",

@@ -113,6 +113,10 @@ pub mod ask {
     pub const QUESTION: &str = "ask.question";
     /// A form of a server's (`handlers.form`). Answers `{ action, content? }`.
     pub const FORM: &str = "ask.form";
+    /// A tool call is about to act, be it one of the engine's own or of Botkins': `{ sessionId, turn, callId, name }`.
+    /// Its start was told before. Answers `true` once that is saved, so that a host that is ended right after knows
+    /// of the call. Without an answer the call isn't let through.
+    pub const STARTED: &str = "call.started";
     /// Runs one of the spec's hooks: `{ sessionId, turn, hook, input }`, `hook` as in
     /// `spec.pluginHooks` ("onPreToolUse"). Answers what the hook gives, or null.
     pub const HOOK: &str = "hook.run";

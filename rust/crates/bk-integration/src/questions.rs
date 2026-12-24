@@ -563,7 +563,7 @@ mod tests {
         let (ws, turn) = (world.ws.clone(), world.turn.clone());
         let view = map(json!({"kind": "permission", "title": "Run it?", "ownerOnly": true}), json!({}));
         let asking = Asking { chat: "c1".into(), bot: "pip".into(), turn: Some(turn.clone()), view, cancel: turn.cancel.child_token(), ..Asking::default() };
-        let asked = tokio::spawn(async move { ws.asks.request(&ws, asking).await });
+        let asked = tokio::spawn(async move { ws.asks.approval(&ws, asking).await });
         let id = card(&world, 0).await.text("id").expect("a card id").to_owned();
         beside_a_look_at_the_cards(&world, move |ws| ws.asks.respond(ws, &id, json!({"action": "approve"}), &person())).expect("an accepted answer");
         assert_eq!(asked.await.expect("the request ends").text("action"), Some("approve"));

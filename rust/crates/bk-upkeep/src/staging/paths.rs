@@ -3,8 +3,7 @@
 
 use std::{
     fs,
-    io::Write as _,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::LazyLock,
 };
 
@@ -91,21 +90,7 @@ pub fn is_valid_scope(scope: &str) -> bool {
 
 // ── Lexical paths, as `node:path` has them ──────────────────────────────────────────────────────
 
-/// `path.resolve(base, target)` on a Unix path: joined, `.` and `..` folded away, no trailing slash.
-pub fn resolve(base: &Path, target: &Path) -> PathBuf {
-    let joined = if target.is_absolute() { target.to_path_buf() } else { base.join(target) };
-    let mut out = PathBuf::from("/");
-    for part in joined.components() {
-        match part {
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::Normal(name) => out.push(name),
-            _ => {}
-        }
-    }
-    out
-}
+pub use bk_base::os::resolve;
 
 /// `path.relative(from, to)` of two absolute, resolved paths.
 pub fn relative(from: &Path, to: &Path) -> String {
@@ -242,30 +227,7 @@ pub fn safe_mkdir(dir: &Path, path: &Path) -> Result<PathBuf> {
     assert_no_symlinks(dir, &safe)
 }
 
-/// Writes a file in one step: a temporary file beside it, flushed, then renamed over it (`atomic-write.mjs`).
-pub fn write_atomic(file: &Path, data: &[u8]) -> std::io::Result<()> {
-    let mut name = file.as_os_str().to_os_string();
-    name.push(format!(".{}.{}.tmp", std::process::id(), bk_base::uuid()));
-    let temp = PathBuf::from(name);
-    let result = (|| {
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
-        }
-        let mut handle = options.open(&temp)?;
-        handle.write_all(data)?;
-        handle.sync_all()?;
-        drop(handle);
-        fs::rename(&temp, file)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    result
-}
+pub use bk_credentials::atomic::write_atomic;
 
 /// Writes a file inside the data folder, making its folder first.
 pub fn safe_write(dir: &Path, path: &Path, data: &[u8]) -> Result<PathBuf> {

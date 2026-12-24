@@ -1,5 +1,6 @@
 // The phone's side of what waits on the person (desktop/src/shared/faceAttention.ts): the synced parts,
 // and what the viewer may do on each item's computer. One list serves every band, Main and the profile.
+import { useMemo } from "react";
 import { homeBots } from "@/features/home/homeBot";
 import { workAccess } from "@/features/home/briefActivity";
 import type { AgentRequest, BoardItem, BotTask, ChatSummary, WorkflowRun } from "@/link/types";
@@ -9,7 +10,7 @@ import type { Prefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { hostOfId } from "@/state/unified";
 import { useInboxDay } from "@/state/useInboxDay";
-import { type AttentionCount, type AttentionItem, buildAttention, countAttention, uncarried } from "../../../../desktop/src/shared/faceAttention";
+import { type AttentionCount, type AttentionItem, buildAttention, countAttention, elsewhere, NOTHING_WAITS, uncarried, waitingBots, type WaitingCount, waitingCount } from "../../../../desktop/src/shared/faceAttention";
 
 export type PhoneAttention = AttentionItem<AgentRequest, BotTask, WorkflowRun, ChatSummary, BoardItem>;
 type State = ReturnType<typeof useApp.getState>;
@@ -78,4 +79,11 @@ export function useLooseAttention(): { items: PhoneAttention[]; dismissed: Phone
 /** How much waits for one bot. The same amounts are the same object, so a band draws only when they change. */
 export function useAttentionCount(botId: string): AttentionCount {
   return useAttention((attention) => countAttention(attention.attentionFor(botId)));
+}
+
+/** What the pill of a Main chat counts from outside it. The chat draws again only when that changes. Nothing without `mainId`. */
+export function useMainWaiting(botId: string | undefined, mainId: string | undefined): WaitingCount {
+  const count = useAttention(({ attentionFor, bots }) => botId && mainId
+    ? JSON.stringify(waitingCount(elsewhere(attentionFor(botId), mainId), waitingBots(attentionFor, bots, botId))) : "");
+  return useMemo(() => (count ? JSON.parse(count) as WaitingCount : NOTHING_WAITS), [count]);
 }

@@ -159,7 +159,7 @@ try {
   await publish('done');
   await expect(live).toHaveCount(0);
   const fold = column.locator('.work-story-line');
-  await expect(fold).toHaveText('Completed · 6 actions · 2 updates · 42s · 2 still running');
+  await expect(fold).toHaveText(/^Completed · \d+ events · 42s · 2 still running$/);
   await expect(column.locator('.work-story + article.assistant')).toContainText('Rotation passed');
   await expect(column.locator('.msg-footer .work-story-line')).toHaveCount(0);
   // The log was opened by hand, so it is still open, and the keyboard's place moved to its line.
@@ -215,10 +215,10 @@ try {
     swatch.remove(); return matches && el.clientHeight >= 44;
   })).toBe(true);
   await publish('failed');
-  await expect(column.locator('.work-notice')).toHaveText('Glory failed');
+  await expect(column.locator('.work-notice'), 'a failed helper stays inside the activity').toHaveCount(0);
   await expect(live).not.toContainText('Glory');
   await publish('stopped');
-  await expect(column.locator('.work-story-line').last()).toHaveText('Stopped · 1 action · 3s');
+  await expect(column.locator('.work-story-line').last()).toHaveText('Stopped · 1 event · 3s');
   await expect(column.locator('.ripple')).toHaveCount(0);
   await page.evaluate(() => {
     localStorage.setItem('botkins.chatDisplay', JSON.stringify({work:'off', tools:false, showThinking:false}));

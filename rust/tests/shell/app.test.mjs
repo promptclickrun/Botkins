@@ -3,60 +3,13 @@
 // crashes, and the end. What would show on this screen is kept by native-watch.cjs, and the windows
 // are drawn unseen.
 //
-//   BOTKINS_APP_SHOTS=<folder> keeps a picture of each step.
-//   BOTKINS_APP=<Botkins.app>  uses a packaged app with the host inside it, instead of this checkout.
-//                              On Linux: the folder of the tar.gz, or an AppImage's `squashfs-root`.
-//   BOTKINS_APP_SANDBOX=1      keeps Chromium's sandbox on, which Playwright otherwise turns off.
+// The names of the environment that change how it runs are in app.mjs.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
-import { withEngine } from "../parity/lib.mjs";
 import { MODEL, resultOf, startModel } from "../parity/model.mjs";
-
-const here = dirname(fileURLToPath(import.meta.url));
-const desktop = resolve(here, "../../../desktop");
-const { _electron, expect } = createRequire(join(desktop, "package.json"))("@playwright/test");
-const host = process.env.BOTKINS_HOST_BIN || join(process.env.CARGO_TARGET_DIR || resolve(here, "../../target"), "debug/botkins-host");
-const shots = process.env.BOTKINS_APP_SHOTS;
-if (shots) mkdirSync(shots, { recursive: true });
-
-const fixtures = [join(here, "native-watch.cjs"), join(desktop, "test/fixtures/quiet-windows.cjs")];
-
-/**
- * A copy of a packaged app that loads the fixtures before itself: a packaged app takes none on its
- * command line. Answers its program.
- */
-function packaged(bundle, folder) {
-  const mac = process.platform === "darwin";
-  const copy = join(folder, mac ? "Botkins.app" : "app");
-  // A Mac's copy is a clone, where the disk can make one.
-  execFileSync("/bin/cp", [mac ? "-cR" : "-a", bundle, copy]);
-  // Linux's sandbox helper must stay root's, which a copy by another user is not.
-  const sandbox = join(copy, "chrome-sandbox");
-  if (!mac && existsSync(sandbox)) {
-    rmSync(sandbox);
-    symlinkSync(join(bundle, "chrome-sandbox"), sandbox);
-  }
-  const inside = join(copy, mac ? "Contents/Resources/app" : "resources/app");
-  const pkg = JSON.parse(readFileSync(join(inside, "package.json"), "utf8"));
-  writeFileSync(join(inside, "watched.cjs"), fixtures.map((file) => `require(${JSON.stringify(file)});\n`).join("") + `import("./${pkg.main}");\n`);
-  writeFileSync(join(inside, "package.json"), JSON.stringify({ ...pkg, main: "watched.cjs" }));
-  return join(copy, mac ? "Contents/MacOS/Botkins" : "botkins-desktop");
-}
-
-/** The processes of the host on this folder: `{ workspace: 123, … }`, and `run` for the one that holds them. */
-const processes = (root) =>
-  Object.fromEntries(
-    spawnSync("/bin/ps", ["-axo", "pid=,command="], { encoding: "utf8" }).stdout.split("\n").flatMap((line) => {
-      const [, pid, does] = /^\s*(\d+) \S*botkins-host --root (?:.*?) (role \S+|run)/.exec(line.includes(root) ? line : "") ?? [];
-      return pid ? [[does.replace("role ", ""), Number(pid)]] : [];
-    }),
-  );
+import { appOn, expect, folder, processes } from "./app.mjs";
 
 const says = (text, body) => {
   const done = resultOf(body);
@@ -69,47 +22,16 @@ const says = (text, body) => {
 };
 
 test("the app on the Rust host, from the first message to the end", { timeout: 420000 }, async (t) => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "bk-app-")));
+  const root = folder("bk-app-");
   const model = await startModel(says);
-  withEngine(root);
-  mkdirSync(join(root, "home"));
-  const env = {
-    ...process.env,
-    BOTKINS_DATA_DIR: root,
-    BOTKINS_HOST: "rust",
-    BOTKINS_HOST_BIN: host,
-    BOTKINS_FOLDERS_HOME: join(root, "home"),
-    BOTKINS_SIGNED_OUT: "1",
-    BOTKINS_KEY_SOURCE: "file",
-    BOTKINS_LINK_BIND: "127.0.0.1",
-    BOTKINS_PROVIDERS: "openai-api,botkins",
-    HTTPS_PROXY: "http://127.0.0.1:9",
-    HTTP_PROXY: "http://127.0.0.1:9",
-    NO_PROXY: "127.0.0.1,localhost",
-  };
-  delete env.ELECTRON_RUN_AS_NODE;
-  if (process.env.BOTKINS_APP) delete env.BOTKINS_HOST_BIN;
-  // Beside the data, not in it: the workspace counts what is in its folder.
-  const bundles = process.env.BOTKINS_APP && mkdtempSync(join(dirname(realpathSync(process.env.BOTKINS_APP)), ".app-test-"));
-  const program = bundles && packaged(process.env.BOTKINS_APP, bundles);
-  let app;
+  const on = appOn(root);
+  const { launch, picture } = on;
   t.after(async () => {
-    await app?.close().catch(() => {});
+    await on.end();
     await model.close();
-    for (const pid of Object.values(processes(root))) process.kill(pid, "SIGKILL");
-    if (!process.env.KEEP) for (const folder of [root, bundles]) if (folder) rmSync(folder, { recursive: true, force: true });
   });
-  let step = 0;
-  const picture = async (page, name) => shots && page.screenshot({ path: join(shots, String(++step).padStart(2, "0") + "-" + name + ".png") });
-  const launch = async () => {
-    const how = program ? { executablePath: program, args: [], env } : { cwd: desktop, args: [...fixtures.flatMap((file) => ["-r", file]), "."], env };
-    app = await _electron.launch({ ...how, chromiumSandbox: process.env.BOTKINS_APP_SANDBOX === "1" });
-    const page = await app.firstWindow();
-    await page.waitForFunction(() => !!window.botkins);
-    return page;
-  };
   /** What the system was asked for, read in the app's main process. */
-  const native = (read, given) => app.evaluate((_electron, [read, given]) => new Function("native", "given", "return " + read)(globalThis.__native, given), [read, given]);
+  const native = (read, given) => on.app.evaluate((_electron, [read, given]) => new Function("native", "given", "return " + read)(globalThis.__native, given), [read, given]);
   const replies = (page, text) => expect(page.locator("article.assistant").filter({ hasText: text }).last()).toBeVisible({ timeout: 60000 });
   const say = async (page, text) => {
     const box = page.getByLabel("Message", { exact: true });
@@ -178,8 +100,8 @@ test("the app on the Rust host, from the first message to the end", { timeout: 4
   // ── the menu bar, and a notification for a reply that nobody sees ───────────────────────────
   assert.deepEqual(await native("native.tray.items.map((item) => item.label || item.type)"), ["Open Botkins", "Quick Chat", "separator", "Quit Botkins"]);
   const chat = await page.evaluate(async () => (await window.botkins.snapshot()).chats[0].id);
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
-  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((win) => win.isVisible())), "the window is closed").toBe(false);
+  await on.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+  await expect.poll(() => on.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((win) => win.isVisible())), "the window is closed").toBe(false);
   const before = await native("native.notes.length");
   await page.evaluate((id) => window.botkins.send(id, "Tell me later"), chat);
   await expect.poll(() => native("native.notes.length"), { message: "a notification", timeout: 60000 }).toBeGreaterThan(before);
@@ -188,14 +110,14 @@ test("the app on the Rust host, from the first message to the end", { timeout: 4
   assert.match(note.body, /You said: Tell me later/);
   // A click opens the window on that chat.
   await native("void native.notes.at(-1).emit('click')");
-  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((win) => win.isVisible())), "the window is back").toBe(true);
+  await expect.poll(() => on.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((win) => win.isVisible())), "the window is back").toBe(true);
   await replies(page, "You said: Tell me later");
   await picture(page, "after-notification");
 
   // ── Quick Chat, by its shortcut ─────────────────────────────────────────────────────────────
   await page.evaluate(() => window.botkins.setPreferences({ quickChat: { enabled: true, shortcut: "Alt+Space" } }));
   await expect.poll(() => native("Object.keys(native.shortcuts)")).toEqual(["Alt+Space"]);
-  const opens = app.waitForEvent("window");
+  const opens = on.app.waitForEvent("window");
   await native("void native.shortcuts['Alt+Space']()");
   const quick = await opens;
   const box = quick.getByRole("textbox", { name: "Message Ada" });
@@ -204,7 +126,7 @@ test("the app on the Rust host, from the first message to the end", { timeout: 4
   await expect(quick.getByText("You said: A quick one")).toBeVisible({ timeout: 60000 });
   await picture(quick, "quick-chat");
   await native("void native.shortcuts['Alt+Space']()");
-  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((win) => win.isVisible()).length), "Quick Chat is gone again").toBe(1);
+  await expect.poll(() => on.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((win) => win.isVisible()).length), "Quick Chat is gone again").toBe(1);
 
   // ── the workspace crashes: the same window goes on with the next one ─────────────────────────
   const first = processes(root);
@@ -215,11 +137,20 @@ test("the app on the Rust host, from the first message to the end", { timeout: 4
     await say(page, "Are you still there?");
     await expect(page.locator("article.user").filter({ hasText: "Are you still there?" }).first()).toBeVisible({ timeout: 5000 });
   }).toPass({ timeout: 60000 });
-  await replies(page, "You said: Are you still there?");
+  await replies(page, "You said: Are you still there?").catch(async (error) => {
+    // What the host knew of the message, and what its processes said.
+    const kept = await page.evaluate(async () => {
+      const state = await window.botkins.snapshot();
+      return { queued: state.queued, runs: state.runs.slice(0, 3).map(({ id, status, detail, title }) => ({ id, status, detail, title })), last: state.chats[0]?.messages.slice(-3).map(({ role, text }) => ({ role, text })) };
+    }).catch((failure) => failure.message);
+    console.log("after the crash:", JSON.stringify(kept), JSON.stringify(processes(root)));
+    for (const file of readdirSync(join(root, "logs"))) console.log("--- " + file + "\n" + readFileSync(join(root, "logs", file), "utf8").split("\n").slice(-60).join("\n"));
+    throw error;
+  });
   await picture(page, "after-crash");
 
   // ── the end, and the next start on the same folder ──────────────────────────────────────────
-  await app.close();
+  await on.app.close();
   await expect.poll(() => processes(root), { message: "nothing of the host is left", timeout: 20000 }).toEqual({});
   page = await launch();
   await home();

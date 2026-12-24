@@ -16,16 +16,24 @@ export const RESTART_BANNER_MS = 2 * 60_000;
 /** The update is under way or being looked for: the buttons wait. */
 export const updateBusy = (update: AppUpdate | undefined) => !!update && (update.status === "checking" || update.status === "downloading" || update.status === "restarting");
 
-const isPreview = (version: string | undefined) => !!version?.includes("-preview.");
+/** A computer says which versions are previews. One from before that names them `X.Y.Z-preview.N`. */
+const isPreview = (version: string | undefined, said?: boolean) => !!said || !!version?.includes("-preview.");
 
 /** What the "Preview builds" switch means, and why none is offered when that is so. */
 export const previewLine = (update: AppUpdate) => "Get new versions before they are finished, so they may have bugs." + (update.previewNote ? " " + update.previewNote : "");
 
-/** The alert before going back from a preview: what can't be promised is said before the yes. */
+/** The alert before going back to an earlier version: what can't be promised is said before the yes. */
 export const goBackQuestion = (name: string, back: NonNullable<AppUpdate["back"]>) => ({
   title: "Go back to Botkins " + back.version + " on " + name + "?",
   message: "Botkins on " + name + " restarts. " + (back.warning ?? "Your data stays as it is now."),
 });
+
+/** "Data copy": where the last one is, or how the one after the release that changed the host goes. Null when there is nothing to say. */
+export function copyLine(update: AppUpdate, name: string): string | null {
+  if (update.dataCopy?.state === "saving") return "Botkins is copying your data from the version before on " + name + ". You can go on working.";
+  if (update.dataCopy) return update.dataCopy.message || "No copy of your data was saved on " + name + ".";
+  return update.backup ? "A copy of your earlier data is on " + name + ": " + update.backup : null;
+}
 
 /** The line under "Updates": the computer's own sentence when it has one, else the desktop app's words. */
 export function updateLine(update: AppUpdate | undefined): string {
@@ -35,7 +43,7 @@ export function updateLine(update: AppUpdate | undefined): string {
     case "current":
       return "You’re up to date.";
     case "available":
-      if (!isPreview(update.latest)) return "Version " + update.latest + " is available.";
+      if (!isPreview(update.latest, update.latestIsPreview)) return "Version " + update.latest + " is available.";
       // One this copy can't install is taken on the computer, which copies the data as it opens the page.
       return "Preview " + update.latest + " is available." + (update.canInstall ? "" : " Get it from Settings › About on the computer, which copies your data first.");
     case "checking":
@@ -68,10 +76,10 @@ export function lastLine(last: AppUpdate["last"]): string | null {
 }
 
 /** The alert before installing: what happens, in one sentence. */
-export const installQuestion = (name: string, latest: string | undefined, current?: string) => ({
+export const installQuestion = (name: string, latest: string | undefined, current?: string, said?: Pick<AppUpdate, "latestIsPreview" | "currentIsPreview">) => ({
   title: "Update Botkins on " + name + "?",
-  message: "Botkins on " + name + " restarts to install " + (latest ? (isPreview(latest) ? "preview " : "version ") + latest : "the update") + ". " +
-    (isPreview(latest) && current && !isPreview(current) ? "It saves a copy of your data first. " : "") + "Its bots stop for a moment and pick up where they were.",
+  message: "Botkins on " + name + " restarts to install " + (latest ? (isPreview(latest, said?.latestIsPreview) ? "preview " : "version ") + latest : "the update") + ". " +
+    (isPreview(latest, said?.latestIsPreview) && current && !isPreview(current, said?.currentIsPreview) ? "It saves a copy of your data first. " : "") + "Its bots stop for a moment and pick up where they were.",
 });
 
 /**

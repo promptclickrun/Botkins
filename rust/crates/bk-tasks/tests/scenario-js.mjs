@@ -4,15 +4,15 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, resolve } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../../../../desktop");
 // The workspace must never read the person's own folders: its home is an empty temporary one.
 process.env.HOME = mkdtempSync(join(tmpdir(), "botkins-scenario-home-"));
-const { Workspace } = await import(join(root, "test/starter.mjs"));
-const { defaultTeam } = await import(join(root, "../mobile/link-host/team.mjs"));
+const { Workspace } = await import(pathToFileURL(join(root, "test/starter.mjs")).href);
+const { defaultTeam } = await import(pathToFileURL(join(root, "../mobile/link-host/team.mjs")).href);
 
 export const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 const CLOCK = /\b\d{1,2}:\d{2}(?::\d{2})?(?:\s?[AP]M)?\b/g;
@@ -41,7 +41,9 @@ export class Names {
     if (as) this.names.set(id, as);
   }
   text(value) {
-    return (this.dir ? value.split(this.dir).join("<data>") : value).replace(UUID, (id) => {
+    // A folder inside the data folder is named with `/` on every system.
+    const held = this.dir ? value.split(this.dir).join("<data>").replace(/<data>(\\[\w-]+)+/g, (path) => path.replaceAll("\\", "/")) : value;
+    return held.replace(UUID, (id) => {
       if (!this.names.has(id)) this.names.set(id, "#" + ++this.count);
       return this.names.get(id);
     }).replace(CUT_ID, (cut) => {

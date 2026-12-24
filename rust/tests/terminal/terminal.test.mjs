@@ -546,6 +546,8 @@ const KNOWN = [
   "workspace stats",
   // The version of the harness program is told as the app's here (bk-plans).
   "preferences harnesses",
+  // The Rust host has one harness, so there is no choice of one or of its engine to show (bk-prefs, boot).
+  "preferences show",
   // An upkeep turn with a model at an address of this computer is counted as local, not as a key (usage).
   "usage turns --limit 1",
   // A space the owner makes is not pinned: the Link's `space_made` hook is not connected (bk-integration, assemble).

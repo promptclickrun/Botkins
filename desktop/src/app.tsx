@@ -18,7 +18,6 @@ import { detectClientTimeZone } from "./shared/timezones";
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { Menu, UserPlus, X } from "lucide-react";
-import { useHasDetailHost, WorkDetail } from "./desk/WorkDetail";
 import CommandPalette from "./CommandPalette";
 import BotsPage from "./face/BotsPage";
 import ChannelPage, { channelColors } from "./face/ChannelPage";
@@ -43,6 +42,7 @@ import { PLACES, placeLabel, SEARCH_ACTIONS, type Place } from "./places";
 import AIConsent, { AIOffLine } from "./AIConsent";
 import { AccessStep } from "./DeviceAccess";
 import DraftComposer from "./DraftComposer";
+import { CallButton } from "./ComposerVoice";
 import { DraftStore } from "./draftStore";
 import PdfStudioHost from "./PdfStudio";
 import { MarkdownFileHost } from "./PlanReview";
@@ -60,6 +60,7 @@ import { canRedeemBankedResets, isConnected, listHost, useModelCatalog, useProvi
 import { phoneFinishedSetup } from "./shared/guidedSetup";
 import { AvatarAnimations, botActivity } from "./Avatar";
 import { errorText } from "./SettingsRows";
+import { ScreenGuard } from "./ScreenGuard";
 import { ThinkingAppearance } from "./ThinkingSlider";
 import ChatView, { type SideAnswer } from "./ChatView";
 import { WindowState, type HotMessage } from "./hotState";
@@ -105,7 +106,7 @@ import { leftEmpty, newChatToReuse } from "./emptyChat";
 import { defaultThreadProject } from "./threadProject";
 import { botUnreadChats, keptUnread } from "./unread";
 import { useInboxDay } from "./useInboxDay";
-import { attentionStatus, countAttention, elsewhere, uncarried, waitingBots } from "./shared/faceAttention";
+import { attentionStatus, countAttention, elsewhere, uncarried, waitingBots, waitingCount } from "./shared/faceAttention";
 import { attentionOf, mainOf, type DesktopAttention } from "./face/attention";
 import { FaceAttention } from "./face/FaceAttention";
 import { Dismissed, DismissButton } from "./face/Dismissed";
@@ -120,9 +121,12 @@ import "./shell.css";
 import { settingsState } from "./settingsHost";
 import { useLiveConsent } from "./voice";
 import "./desk/desktop.css";
+import { followWindowControls } from "./windowControls";
+import "./windowControls.css";
 
 // The remembered colors go on before anything is drawn.
 startAppearance();
+followWindowControls(document.documentElement);
 const api = window.botkins;
 /** Where the first-run choice is kept for the window's session (src/SetupChoice.tsx). */
 const SETUP_KEY = "botkins.setupPath";
@@ -239,7 +243,8 @@ function App() {
       thinking: incoming.thinking,
       thinkingPicked: true,
       foldFinishedSteps: incoming.foldFinishedSteps,
-      completionPosition: incoming.completionPosition,
+      // A computer from before the default changed may hold "latest" that nobody chose: it doesn't count.
+      ...((incoming.completionPosition === "beginning" || incoming.completionPicked) && { completionPosition: incoming.completionPosition, completionPicked: incoming.completionPicked }),
       botTap: incoming.botTap,
       busyDelivery: incoming.busyDelivery,
     };
@@ -369,14 +374,6 @@ function App() {
   const [messageTarget, setMessageTarget] = useState<{ chatId: string; index: number } | null>(null);
   const [requestTarget, setRequestTarget] = useState<{ host: string; chatId: string; id: string }>();
   const [modal, setModal] = useState<Modal>("");
-  // The model for the open chat shows in that chat's work pane (desk/WorkDetail.tsx).
-  const detailHost = useHasDetailHost();
-  const modelBeside = modal === "model" && detailHost;
-  const modelWasBeside = useRef(false);
-  useLayoutEffect(() => {
-    if (modal === "model" && modelWasBeside.current && !detailHost) setModal("");
-    modelWasBeside.current = modelBeside;
-  }, [modal, detailHost, modelBeside]);
   // The command palette (⌘K / Ctrl+K): src/CommandPalette.tsx.
   const [palette, setPalette] = useState(false);
   // A project the New chat dialog opens with (a project's Chats); cleared when the dialog closes.
@@ -526,8 +523,15 @@ function App() {
   }, [modal]);
   useEffect(() => {
     // Settings is a page over the whole window (below), not this dialog.
-    if (modal && modal !== "settings" && !modelBeside) dialog.current?.showModal();
-    else dialog.current?.close();
+    const box = dialog.current;
+    if (!box || !modal || modal === "settings") return box?.close();
+    if (modal === "model") {
+      // A popover under the model button in the chat's header; the style's own place without one.
+      const button = document.querySelector<HTMLElement>(".face-model")?.getBoundingClientRect();
+      box.style.setProperty("--mp-top", button ? Math.round(button.bottom + 6) + "px" : "");
+      box.style.setProperty("--mp-right", button ? Math.max(8, Math.round(window.innerWidth - button.right)) + "px" : "");
+    }
+    box.showModal();
   }, [modal]);
   const chat = targetChatNow;
   const bot = state?.bots.find((b) => b.id === chat?.botId);
@@ -588,7 +592,8 @@ function App() {
   }, [look?.theme, look?.colorTheme, look?.darkColorTheme, look?.contrast, look?.textSize, look?.font, look?.bubble, look?.backdrop]);
   // The main process is told which chat is on screen, so a phone isn't pinged for a reply here.
   const chatVisible = page === "Channels" || page === "Home";
-  const onScreen = chatVisible && chatId && (!modal || modelBeside) ? chatId : null;
+  // The model popover leaves the chat in view.
+  const onScreen = chatVisible && chatId && (!modal || modal === "model") ? chatId : null;
   const visibleThread = useRef(onScreen);
   visibleThread.current = onScreen;
   useEffect(() => {
@@ -1427,14 +1432,14 @@ function App() {
     else if (keepsMain && canStart) void mainChat(b.id).catch(fail);
     else botChat(b);
   });
-  const faceWaiting = (b: Bot, mainId?: string) => {
+  const faceWaiting = (b: Bot, mainId?: string, close?: () => void) => {
     const items = elsewhere(attention?.attentionFor(b.id) ?? [], mainId);
     const others = mainId ? waitingBots((id) => attention?.attentionFor(id) ?? [], roster, b.id).map(({ botId, count }) => ({ bot: state.bots.find((x) => x.id === botId)!, count })) : [];
-    // With nothing else to list, Main keeps only Undo over its messages. The profile has Restore dismissed.
+    // With nothing else to list, Main's panel keeps only Undo. The profile has Restore dismissed.
     const aside = elsewhere(attention?.dismissedFor(b.id) ?? [], mainId).filter((item) => !mainId || items.length > 0 || others.length > 0 || dismissals.undo.includes(item.ref ?? ""));
     if (!items.length && !others.length && !aside.length) return undefined;
-    const go = <A extends unknown[]>(run: (...args: A) => void) => (...args: A) => { setFaceProfile(null); run(...args); };
-    return <FaceAttention key={b.id} state={state} bot={b} colors={faceColorsOf(b)} items={items} dismissed={aside} dismissals={dismissals} others={others} openBot={faceMain} fail={fail}
+    const go = <A extends unknown[]>(run: (...args: A) => void) => (...args: A) => { setFaceProfile(null); close?.(); run(...args); };
+    return <FaceAttention key={b.id} state={state} bot={b} colors={faceColorsOf(b)} items={items} dismissed={aside} dismissals={dismissals} others={others} openBot={go(faceMain)} fail={fail}
       openThread={go((id, at, requestId) => open(id, at, undefined, requestId))} openTask={go((id) => openTask(id))}
       openFlow={teamCan(state, "workflows") ? go(() => routines()) : undefined} target={mainId ? attentionTarget : undefined} />;
   };
@@ -1536,7 +1541,7 @@ function App() {
     tasks: () => openTask(),
   };
   // The worker open in the chat pane, while it is still in the list and its chat is the one open.
-  // The model for the open chat: in its work pane when a chat is on screen, else in the dialog below.
+  // The model for the open chat, in the dialog below.
   const modelSheet = () => {
     if (!chat) return null;
     if (chat.projectChat) {
@@ -1546,7 +1551,6 @@ function App() {
           key={chat.id + (agent?.id ?? "")}
           scope="message"
           id={chat.id}
-          rail
           value={agentPicks[chat.id]?.model}
           inherited={chatDefault(state.settings, undefined, agent)}
           coordinator={coordinatorDefault(chat, agent)}
@@ -1563,7 +1567,6 @@ function App() {
         key={chat.id}
         scope="chat"
         id={chat.id}
-        rail
         value={chat.model}
         speedSettings={!state.remote?.using || state.remote.using.capabilities.includes("fast-mode-v1") ? { value: chat.fastMode, inherited: bot.fastMode ?? state.settings.fastMode } : undefined}
         inherited={chatDefault(state.settings, chat, bot)}
@@ -1623,9 +1626,13 @@ function App() {
       workspace={host}
       faceHead={{
         menu: menuButton,
-        mark: faceMark(c, b),
+        // The call sits left of the model. Its start runs in the message box, where its checks and notes are.
+        mark: <>{canChat && !c.hostDispatch && teamCan(state, "chats", "voice") && <CallButton chatId={c.id} botName={b.name} />}{faceMark(c, b)}</>,
         profile: (from) => inChannel(c) ? openChannel(c.id) : setFaceProfile({ botId: b.id, from: "chat", trigger: from }),
-        waiting: c.main ? faceWaiting(b, c.id) : undefined,
+        waiting: c.main ? {
+          count: waitingCount(elsewhere(attention?.attentionFor(b.id) ?? [], c.id), waitingBots((id) => attention?.attentionFor(id) ?? [], roster, b.id)),
+          list: (close) => faceWaiting(b, c.id, close), asked: attentionTarget?.n,
+        } : undefined,
       }}
       updates={updates}
       completions={completionByHost.get(host)!}
@@ -1773,6 +1780,7 @@ function App() {
           </div>
         )}
         <FaceFrame.Provider value={faceFrame}>
+        <ScreenGuard place={[host, deferredPage, deferredChat?.id, openWorkerRow?.id, deferredProfileBot?.id].join(":")} home={faceGoHome}>
         {hostDown ? (
           <FacePage title={using.name} back={false} fill quiet>
             <HostUnreachable state={state} pairAgain={() => settings("Computers")} />
@@ -1814,6 +1822,7 @@ function App() {
             }}
           />
         ) : pageView()}
+        </ScreenGuard>
         </FaceFrame.Provider>
       </main>
       {!hostDown && canViewAgents && <PrimaryNotice key={primaryKey(state)} storageKey={primaryKey(state)} state={state} show={!deferredChat && !deferredProfileBot && (deferredPage === "Home" || deferredPage === "Bots")} fail={fail} />}
@@ -1860,9 +1869,6 @@ function App() {
         );
       })()}
       {todoSheet && <TodoSheet state={state} close={() => setTodoSheet(false)} />}
-      {modal === "model" && modelBeside && (
-        <WorkDetail title="Model" close={() => setModal("")} alone={(content) => content}>{modelSheet()}</WorkDetail>
-      )}
       {paletteSource && (
         <CommandPalette open={palette} close={() => setPalette(false)} source={paletteSource} chats={state.chats} bots={state.bots} pick={pickFromPalette} startThread={canChat ? paletteThread : undefined} />
       )}
@@ -1895,7 +1901,7 @@ function App() {
             <X size={19} />
           </button>
         </div>}
-        {modal === "model" && !modelBeside && modelSheet()}
+        {modal === "model" && modelSheet()}
         {(modal === "chat" || modal === "group") && canStart && (
           <NewChat
             key={inboxSession(state)}
@@ -1964,9 +1970,9 @@ if (windowMode === "dictation-capture") {
   createRoot(document.getElementById("root")!).render(<DictationCapture />);
 } else if (windowMode === "quick-chat") {
   void window.botkins.installedFaces?.().then(setFaces).catch(console.warn);
-  createRoot(document.getElementById("root")!).render(<QuickChat />);
+  createRoot(document.getElementById("root")!).render(<ScreenGuard><QuickChat /></ScreenGuard>);
 } else {
   // Read local artwork at boot. The catalog is opened explicitly from Bot Studio.
   void window.botkins.installedFaces?.().then(setFaces).catch(console.warn);
-  createRoot(document.getElementById("root")!).render(<App />);
+  createRoot(document.getElementById("root")!).render(<ScreenGuard><App /></ScreenGuard>);
 }

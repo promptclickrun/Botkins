@@ -205,6 +205,41 @@ pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
     }
 }
 
+/// Waits until what a file holds is on the disk. Windows does this only through a handle that may write (`File::open`
+/// is refused with "Access is denied"), and no handle may write to a read-only file, so that mark is off for as long.
+pub fn sync_file(path: impl AsRef<Path>) -> io::Result<()> {
+    let path = path.as_ref();
+    let synced = || OpenOptions::new().write(true).open(path)?.sync_all();
+    match synced() {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            let kept = fs::metadata(path)?.permissions();
+            if !kept.readonly() {
+                return Err(error);
+            }
+            let mut open = kept.clone();
+            // There are no modes here: the mark is all that stands in the way.
+            #[allow(clippy::permissions_set_readonly_false)]
+            open.set_readonly(false);
+            fs::set_permissions(path, open)?;
+            let done = synced();
+            fs::set_permissions(path, kept)?;
+            done
+        }
+        done => done,
+    }
+}
+
+/// As `sync_file`, for the names in a folder. A folder opens only with the backup flag, and not every file system lets it
+/// be written out. NTFS keeps a journal of its names, so a rename is whole either way.
+pub fn sync_folder(path: impl AsRef<Path>) -> io::Result<()> {
+    let path = path.as_ref();
+    fs::metadata(path)?;
+    if let Ok(folder) = OpenOptions::new().write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path) {
+        let _ = folder.sync_all();
+    }
+    Ok(())
+}
+
 /// The bytes free for this person and the bytes in all on the disk that a folder is on, as Node's `statfs` tells them.
 pub fn disk_space(folder: impl AsRef<Path>) -> io::Result<(u64, u64)> {
     let name: Vec<u16> = folder.as_ref().as_os_str().encode_wide().chain(Some(0)).collect();
@@ -261,6 +296,11 @@ impl DirBuilderExt for fs::DirBuilder {
 /// Files have no owner a program compares with: Node has no `getuid` here.
 pub fn uid() -> Option<u32> {
     None
+}
+
+/// The account's own home folder.
+pub fn account_home() -> Option<std::path::PathBuf> {
+    std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).filter(|home| home.is_absolute())
 }
 
 /// The heap gives large pieces back by itself here.

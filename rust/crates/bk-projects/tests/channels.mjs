@@ -2,12 +2,12 @@
 // Every answer comes from the JavaScript modules in desktop/desktop, run as they are. Each file goes to the crate
 // that answers like its module: this one, bk-methods, bk-team and bk-fleet.
 import { writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join, resolve } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const host = resolve(here, "../../../../desktop/desktop");
-const load = (file) => import(join(host, file));
+const load = (file) => import(pathToFileURL(join(host, file)).href);
 const { remotePause } = await load("channel-repo.mjs");
 const { channelWorkArgs, CHANNEL_WORK_METHODS } = await load("link/methods.mjs");
 const { authorize, filterParts } = await load("link/team.mjs");

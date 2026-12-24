@@ -603,3 +603,61 @@ async fn on_macos_a_refusal_is_known_for_what_it_is_and_tried_again_now_and_then
     Nearby::new(NearbyOptions { platform: "macos".into(), create: Some(create), ..NearbyOptions::default() }).update(asked());
     assert_eq!(made.load(Ordering::SeqCst), 1);
 }
+
+// ---- the tool and the shell around it, as real processes ----
+
+#[cfg(unix)]
+mod processes {
+    use super::*;
+
+    /// The shell and its watch as `Nearby` asks for them, around a tool that says its process id and stays.
+    struct StandInTool(Arc<Mutex<String>>);
+
+    impl Launcher for StandInTool {
+        fn launch(&self, file: &str, args: &[String], events: ProcessEvents) -> Result<Arc<dyn Process>, String> {
+            let mut args = args[..3].to_vec();
+            args.extend(["/bin/sh", "-c", "echo $$; exec sleep 60"].map(str::to_owned));
+            let said = self.0.clone();
+            let ProcessEvents { output, error, exit } = events;
+            let output = Box::new(move |text: &str| {
+                said.lock().unwrap().push_str(text);
+                output(text);
+            });
+            ShellLauncher.launch(file, &args, ProcessEvents { output, error, exit })
+        }
+    }
+
+    /// Whether a process still runs (one that ended and waits to be collected does not).
+    fn runs(pid: u32) -> bool {
+        let found = std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().expect("ps runs");
+        found.status.success() && !found.stdout.starts_with(b"Z")
+    }
+
+    #[tokio::test]
+    async fn stopping_the_announcement_ends_the_tool_as_well_as_the_shell_around_it() {
+        let said = Arc::new(Mutex::new(String::new()));
+        let nearby = Nearby::new(NearbyOptions { platform: "macos".into(), launcher: Arc::new(StandInTool(said.clone())), ..NearbyOptions::default() });
+        nearby.update(asked());
+        let mut pid = None;
+        for _ in 0..200 {
+            pid = said.lock().unwrap().lines().next().and_then(|line| line.parse::<u32>().ok());
+            if pid.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let pid = pid.expect("the tool said which process it is");
+        assert!(runs(pid), "the tool runs while it is announced");
+
+        nearby.stop();
+        // The shell sees to it between two looks at its parent, which are two seconds apart.
+        for _ in 0..200 {
+            if !runs(pid) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let _ = std::process::Command::new("kill").arg(pid.to_string()).status();
+        panic!("the tool is still running after the announcement was stopped");
+    }
+}

@@ -15,6 +15,51 @@ pub const DEFAULT_HOLD_KEY: &str = "right-option";
 /// The keys that can be held to dictate.
 pub const HOLD_KEYS: [&str; 7] = ["right-option", "left-option", "fn", "right-command", "right-control", "f5", "option-space"];
 
+/// The keys a person can hold by the code macOS has for them, in the order they are shown (hold-keys.mjs).
+const KEY_CODES: [u16; 88] = [
+    // Control, Option, Shift and Command, left and right.
+    59, 62, 58, 61, 56, 60, 55, 54, // F1 to F20.
+    122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90, // A to Z.
+    0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6, // 0 to 9.
+    29, 18, 19, 20, 21, 23, 22, 26, 28, 25, // Space, Tab, Return, the two deletes, and where the cursor goes.
+    49, 48, 36, 51, 117, 115, 119, 116, 121, 123, 124, 125, 126, // The signs.
+    50, 27, 24, 33, 30, 42, 41, 39, 43, 47, 44,
+];
+const MODIFIERS: usize = 8;
+const FUNCTION_KEYS: usize = 20;
+const MAX_HOLD_KEYS: usize = 4;
+const HOLD_KEY_RULE: &str = "Use Control, Option, Shift or Command, alone or with another key, or a function key.";
+
+/// A person's own keys ("keys:58+2" is Left Option and D) as they are saved, when they can be held to dictate.
+fn own_hold_key(key: &str) -> Option<String> {
+    let mut places = Vec::new();
+    for code in key.strip_prefix("keys:")?.split('+') {
+        if !(1..=3).contains(&code.len()) || !code.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let code: u16 = code.parse().ok()?;
+        places.push(KEY_CODES.iter().position(|known| *known == code)?);
+    }
+    places.sort_unstable();
+    places.dedup();
+    let plain = places.iter().filter(|place| **place >= MODIFIERS).count();
+    // A plain letter would type itself all day, and one other key is what a listener can tell apart in a hold. Shift alone
+    // makes a capital of it.
+    let holds =
+        places.iter().any(|place| (*place < MODIFIERS && !matches!(KEY_CODES[*place], 56 | 60)) || (MODIFIERS..MODIFIERS + FUNCTION_KEYS).contains(place));
+    if places.len() > MAX_HOLD_KEYS || plain > 1 || (plain == 1 && !holds) {
+        return None;
+    }
+    let codes: Vec<String> = places.iter().map(|place| KEY_CODES[*place].to_string()).collect();
+    Some(format!("keys:{}", codes.join("+")))
+}
+
+/// The key as it is saved, or nothing when it can't be one.
+fn hold_key(key: &Value) -> Option<String> {
+    let key = key.as_str()?;
+    if HOLD_KEYS.contains(&key) { Some(key.to_owned()) } else { own_hold_key(key) }
+}
+
 /// Hold-to-dictate as it starts: off.
 pub fn default_hold_dictate() -> Value {
     json!({"enabled": false, "key": DEFAULT_HOLD_KEY})
@@ -24,7 +69,7 @@ pub fn default_hold_dictate() -> Value {
 pub fn hold_dictate_field(value: Option<&Value>, current: &Value) -> Result<Value> {
     let current_key = if current.at("key").is_null() { current.at("holdKey") } else { current.at("key") };
     let base_enabled = current.flag("enabled").unwrap_or(false);
-    let base_key = current_key.as_str().filter(|key| HOLD_KEYS.contains(key)).unwrap_or(DEFAULT_HOLD_KEY);
+    let base_key = hold_key(current_key).unwrap_or_else(|| DEFAULT_HOLD_KEY.to_owned());
     let Some(value) = value else { return Ok(json!({"enabled": base_enabled, "key": base_key})) };
     let Some(fields) = value.as_object().filter(|_| plain(value)) else { refuse!("Hold-to-dictate settings must be an object.") };
     if let Some(unknown) = fields.keys().find(|field| !matches!(field.as_str(), "enabled" | "key" | "holdKey")) {
@@ -33,11 +78,8 @@ pub fn hold_dictate_field(value: Option<&Value>, current: &Value) -> Result<Valu
     let enabled = if fields.has("enabled") { fields.at("enabled").clone() } else { Value::Bool(base_enabled) };
     let Some(enabled) = enabled.as_bool() else { refuse!("Hold-to-dictate enabled must be true or false.") };
     let raw_key = if fields.has("key") { Some(fields.at("key")) } else { fields.get("holdKey") };
-    let key = raw_key.cloned().unwrap_or_else(|| Value::from(base_key));
-    match key.as_str() {
-        Some(key) if HOLD_KEYS.contains(&key) => Ok(json!({"enabled": enabled, "key": key})),
-        _ => refuse!("Choose one of the supported hold keys."),
-    }
+    let Some(key) = raw_key.map_or(Some(base_key), hold_key) else { refuse!("Choose one of the supported hold keys. {HOLD_KEY_RULE}") };
+    Ok(json!({"enabled": enabled, "key": key}))
 }
 
 // ── the Proactive agent ─────────────────────────────────────────────────────────────────────────

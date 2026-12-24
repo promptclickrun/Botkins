@@ -24,6 +24,8 @@ import {
   resolveActiveAnchorIndex,
   sampleTimelineTicks,
   type MobileTimelineAnchor,
+  TIMELINE_STRIP_REACH,
+  type TimelineStrip,
 } from "./scrollTimelineModel";
 import type { Item } from "./turn";
 
@@ -33,6 +35,8 @@ const POPOVER_EDGE_PAD = 28;
 const POPOVER_OFFSET_X = 36;
 
 type TimelineTickRowProps = {
+  /** The style's side the bar grows from (the system swaps it in right-to-left text). */
+  edge: "left" | "right";
   index: number;
   top: number;
   active: boolean;
@@ -42,7 +46,7 @@ type TimelineTickRowProps = {
   still: boolean;
 };
 
-function TimelineTickRow({ index, top, active, focusPos, mutedColor, inkColor, still }: TimelineTickRowProps) {
+function TimelineTickRow({ index, top, active, focusPos, mutedColor, inkColor, still, edge }: TimelineTickRowProps) {
   const animStyle = useAnimatedStyle(() => {
     const f = focusPos.value;
     const baseW = MOBILE_WAVE_CONFIG.baseWidth;
@@ -93,7 +97,7 @@ function TimelineTickRow({ index, top, active, focusPos, mutedColor, inkColor, s
       style={[
         {
           position: "absolute",
-          right: 4,
+          [edge]: 4,
           top: top - 1,
           borderRadius: 999,
         },
@@ -113,11 +117,13 @@ export type ScrollTimelineProps = {
   viewport: ReturnType<typeof createChatViewport>;
   top: number;
   bottom: number;
+  /** In the Duo's Touch Bar strip instead of over the transcript's edge (useTimelineStrip.ts). */
+  strip?: TimelineStrip | null;
   atLatest: boolean;
   onJump: (anchor: MobileTimelineAnchor) => void;
 };
 
-export function ScrollTimeline({ chatId, data, viewport, top, bottom, atLatest, onJump }: ScrollTimelineProps) {
+export function ScrollTimeline({ chatId, data, viewport, top, bottom, strip, atLatest, onJump }: ScrollTimelineProps) {
   const { colors } = useTheme();
   const still = !!useReducedMotion();
   const formatTime = useContext(MessageTimestamp);
@@ -232,7 +238,11 @@ export function ScrollTimeline({ chatId, data, viewport, top, bottom, atLatest, 
     viewport.timeline.release("scrub");
   }, [viewport]);
 
+  // The timeline's physical side. In right-to-left text the system swaps `left` and `right` in styles.
   const rtl = I18nManager.isRTL;
+  const side = strip?.side ?? "right";
+  const edge = (side === "right") === rtl ? "left" : "right";
+  const align = (side === "right") === rtl ? "flex-start" : "flex-end";
   const pan = usePanGesture({
     enabled: visible,
     activeOffsetY: [-4, 4],
@@ -354,23 +364,25 @@ export function ScrollTimeline({ chatId, data, viewport, top, bottom, atLatest, 
           position: "absolute",
           left: 0,
           right: 0,
-          alignItems: rtl ? "flex-start" : "flex-end",
+          // In the Touch Bar strip it reaches past the chat's edge, so a drag can start on either side of it.
+          ...(strip && { [edge]: -TIMELINE_STRIP_REACH }),
+          alignItems: align,
           overflow: "hidden",
-          top: top + 10,
-          bottom: bottom + 14,
+          top: strip ? strip.top : top + 10,
+          bottom: strip ? strip.bottom : bottom + 14,
           justifyContent: "center",
           zIndex: 8,
         },
         railAnimatedStyle,
       ]}
     >
-      <View style={{ position: "relative", alignItems: rtl ? "flex-start" : "flex-end" }} pointerEvents={visible ? "box-none" : "none"}>
+      <View style={{ position: "relative", alignItems: align }} pointerEvents={visible ? "box-none" : "none"}>
         {scrubbedTick && (
           <View
             pointerEvents="none"
             style={{
               position: "absolute",
-              right: POPOVER_OFFSET_X,
+              [edge]: POPOVER_OFFSET_X,
               top: RAIL_PAD_Y + clampedTooltipY - 26,
               maxWidth: 236,
               minWidth: 124,
@@ -415,7 +427,7 @@ export function ScrollTimeline({ chatId, data, viewport, top, bottom, atLatest, 
               width: HIT_WIDTH,
               height: Math.max(layout.railHeight, 12) + RAIL_PAD_Y * 2,
               justifyContent: "flex-start",
-              alignItems: "flex-end",
+              alignItems: align,
             }}
           >
             <View
@@ -437,6 +449,7 @@ export function ScrollTimeline({ chatId, data, viewport, top, bottom, atLatest, 
                   mutedColor={colors.muted}
                   inkColor={colors.ink}
                   still={still}
+                  edge={edge}
                 />
               ))}
             </View>

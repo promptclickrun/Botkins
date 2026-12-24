@@ -1063,3 +1063,13 @@ test("a gadget's words are never a script command", async () => {
   assert.equal(sent[0][2]?.allowScript, undefined, "a gadget's send is plain text");
   assert.equal(sent[1][2]?.allowScript, true, "a phone's send is the person's");
 });
+
+test("with approvals set to Approve all, a routine or a task that runs a script command has no card", async (t) => {
+  const { ws } = setup(t);
+  save(ws, "deploy", "echo deploying", "Deploys.");
+  ws.state.settings.approval = "all";
+  const bot = botTools(ws, { answer: { action: "deny" } });
+  JSON.parse(await bot.tools.get("routine_create").handler({ name: "Deploys", instructions: "/deploy", cadence: "daily", time: "09:00" }));
+  JSON.parse(await bot.tools.get("task_create").handler({ title: "Deploy", details: "/deploy now", bot: "Pip", status: "later" }));
+  assert.equal(bot.views.length, 0);
+});

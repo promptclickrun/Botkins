@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! the whole computer's service   it makes a file, <data folder>/run/update-requested: empty, or
-//!                                "back" for the way from a preview to the latest stable release.
+//!                                "back" for the way to the earlier release (`way_back`).
 //!                                A systemd watch (botkins-update.path) sees it and starts the
 //!                                root job that installs the latest signed release.
 //! one person's service           it starts `botkins update --apply` as that person, outside
@@ -262,14 +262,14 @@ impl TerminalUpdates {
     ///
     /// An install that works restarts this service, and the next one reads how it ended. One that
     /// fails before that leaves this service running: it hears of it here, and says so.
-    /// `back` asks for the latest stable release in a preview's place.
+    /// `back` asks for the earlier release in this one's place. Which that is, the install finds itself.
     pub fn restart(self: &Arc<Self>, unasked: bool, back: bool) -> std::result::Result<(), String> {
         let scope = (self.set.found)().map(|found| found.scope);
         let before = self.last().and_then(|record| record.get("at").and_then(Value::as_str).map(str::to_owned));
         let request = self.set.host.run_dir().join(REQUEST);
         // The whole computer's service leaves a request for the root job; anyone else's starts the install itself.
         let asked = scope == Some(Scope::System) && self.set.platform != "darwin";
-        self.set.host.log_info(if back { "Going back to the latest stable release was asked for." } else { "An update was asked for." });
+        self.set.host.log_info(if back { "Going back to the earlier release was asked for." } else { "An update was asked for." });
         if asked {
             // Never through a link: the folder is the service's own, and a bot's tool may have put one here.
             std::fs::OpenOptions::new()

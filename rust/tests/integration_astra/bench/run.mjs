@@ -456,7 +456,7 @@ async function lane(kind, settings, sequence, pairPhone, engineVersion, checkMet
     if (checkMethods) checkMethods(kind, await host.methods());
     await phone.until(() => phone.parts.settings, "the host settings");
     requireBench(phone.parts.settings.harness === "botkins" && ["botkins", "next"].includes(phone.parts.settings.harnessEngine),
-      "The paired host did not report the Next harness.");
+      "The paired host did not report the Botkins harness.");
     await checkFixtureModel(phone, fixture);
     await call(phone, "setModel", "global", null, { provider, model: MODEL });
     const bot = await createBot(phone);
@@ -485,7 +485,7 @@ async function lane(kind, settings, sequence, pairPhone, engineVersion, checkMet
       }
       requireBench(width === 0 || samples.some(row => kind === "rust" ? hasHarnessEngine(row, opened.roles.harness) :
         row.processes.some(process => process.engineExecutable)),
-        "The measured host tree never showed the explicit Next engine.");
+        "The measured host tree never showed the explicit OpenCode engine.");
       requireBench(!fixture.invalid && proof.peakRequests === width,
         `${name} failed (width ${proof.peakRequests}/${width}, rejected ${fixture.invalid} at ${fixture.rejection ?? "none"}).`);
       phases.push({
@@ -550,7 +550,7 @@ async function worker(settings) {
     }), settings.tools.bind) }),
     engine: versionOf(settings.engine, settings.root, env),
   };
-  requireBench(versions.engine === ENGINE.version, "The explicit Next engine does not match the JavaScript host's pinned version.");
+  requireBench(versions.engine === ENGINE.version, "The explicit OpenCode engine does not match the JavaScript host's pinned version.");
   if (!settings.rust) {
     const runs = [];
     for (let i = 1; i <= settings.workload.runs; i++) runs.push(await lane("js", settings, i, pairPhone, versions.engine));

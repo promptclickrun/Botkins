@@ -9,6 +9,7 @@ import type { WikiTree } from "@/link/types";
 import { useBots } from "@/state/hooks";
 import { api, attempt, startBotThread } from "@/state/link";
 import { showToast } from "@/state/store";
+import { FaceMenuButton } from "@/features/face/FaceMenuButton";
 import { Button, EmptyState, Group, HoldMenu, IconButton, IconTile, Label, Loading, Page, PlainRows, radius, Row, space, T, Tap, type TextPromptOptions, useTextPrompt, useTheme } from "@/ui";
 import { loadTree, useWikiTree } from "./data";
 import { editPage, exportWiki, newPageIn, openPage } from "./nav";
@@ -22,7 +23,7 @@ export default function Wiki() {
   const searching = query.trim().length > 0;
   const member = useMember();
   const canRead = useCan("wiki", "view");
-  if (!canRead) return <Page destination title="Wiki"><EmptyState title="The wiki isn't shared with your role" /></Page>;
+  if (!canRead) return <Page destination leading={<FaceMenuButton variant="soft" />} title="Wiki"><EmptyState title="The wiki isn't shared with your role" /></Page>;
 
   const actions = member ? undefined : (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
@@ -31,7 +32,7 @@ export default function Wiki() {
     </View>
   );
   return (
-    <Page destination title="Wiki" actions={actions} viewKey={query}
+    <Page destination leading={<FaceMenuButton variant="soft" />} title="Wiki" actions={actions} viewKey={query}
       pinned={tree && (hasPages(tree) || searching) && <SearchField value={query} onChange={setQuery} />} onRefresh={searching ? undefined : refresh} refreshing={refreshing}>
       <PlainRows.Provider value>
       {searching ? <Results query={query.trim()} /> : !tree ? <Loading /> : member ? <Group>{tree.pages.map((page) => <Row key={page.path} title={page.title} subtitle={page.path} chevron onPress={() => openPage(page.path)} />)}</Group> : <Tree tree={tree} />}

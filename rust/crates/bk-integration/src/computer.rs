@@ -143,6 +143,13 @@ pub fn setup(ws: &Arc<Workspace>, tools: &Arc<Tools>, browser: &Arc<Browser>, pa
     // A person who watches the screen from a phone is told what a bot does on it, with a picture while they watch.
     let watched = Arc::downgrade(screen);
     around.viewing = Arc::new(move || watched.upgrade().is_some_and(|calls| !calls.screen().viewers().is_empty()));
+    // What the person says while a bot works on the screen goes to that work at once.
+    let steered = Arc::downgrade(ws);
+    around.corrects = Arc::new(move |turn, how| {
+        if let Some(ws) = steered.upgrade() {
+            ws.engine().corrects_display(&ws, turn, how);
+        }
+    });
     let told = Arc::downgrade(screen);
     around.activity = Arc::new(move |marker, frame| {
         let Some(calls) = told.upgrade() else { return };

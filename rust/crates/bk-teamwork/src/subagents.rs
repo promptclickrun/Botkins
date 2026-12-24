@@ -1420,13 +1420,17 @@ impl Hub {
         match outcome {
             Ok(reply) => {
                 let scrubbed = js::head(&(self.ports.scrub)(&reply.text), RESULT_MAX).to_owned();
-                self.settle_sub(ws, scene, sub, root, "Done", Some(scrubbed), None, true);
+                self.settle_sub(ws, scene, sub, root, "Done", Some(scrubbed), None, None, true);
             }
             Err(error) => {
                 let cancelled = over(sub);
-                let said = if error.message().is_empty() { "Failed".to_owned() } else { error.message().to_owned() };
-                let said = js::head(&(self.ports.scrub)(&said), 600).to_owned();
-                self.settle_sub(ws, scene, sub, root, if cancelled { "Stopped" } else { "Failed" }, None, Some(said), false);
+                let said = if error.message().is_empty() { "Failed" } else { error.shown() };
+                let said = js::head(&(self.ports.scrub)(said), 600).to_owned();
+                // The person reads a plain sentence. The bot that asked for the work reads what the computer said too, so that it
+                // can do something about it.
+                let why = error.cause().filter(|_| !cancelled).map(|cause| (self.ports.explain)(cause)).filter(|why| !why.is_empty());
+                let told = why.map(|why| js::head(&format!("{said} {why}"), 600).to_owned());
+                self.settle_sub(ws, scene, sub, root, if cancelled { "Stopped" } else { "Failed" }, None, Some(said), told, false);
             }
         }
         sub.summary()
@@ -1443,6 +1447,8 @@ impl Hub {
         status: &'static str,
         reply: Option<String>,
         error: Option<String>,
+        // What the bot reads in place of `error`, when there is more for it to know.
+        told: Option<String>,
         completed: bool,
     ) {
         {
@@ -1450,7 +1456,7 @@ impl Hub {
             state.status = status;
             state.finished = Some(now_ms());
             state.reply = reply.clone();
-            state.error = error.clone();
+            state.error = told.or_else(|| error.clone());
         }
         let mut guard = ws.write();
         let state = &mut *guard;

@@ -10,10 +10,12 @@ import { useChatPrefs } from "@/state/chatPrefs";
 import { useBots, useCapability } from "@/state/hooks";
 import { type ChatView, useApp } from "@/state/store";
 import { useTurnMarks } from "@/state/turnMarks";
-import { createFeedTimeline, visibleTaskRows } from "./feedTimeline";
+import { createFeedTimeline, visibleTaskRows, withoutUpdates } from "./feedTimeline";
 import { type FeedRow, feedRows } from "./feedModel";
 import { indexMessageOwnership, type Item, liveRowVisible, TIMELINE_V1, type TurnPrefs, underWay } from "./turn";
 import { useChatWorkers } from "./workers";
+import { sharedChat } from "../../../../desktop/src/shared/agentCalls";
+import { CHAT_UPDATES_CAP, tucksUpdates } from "../../../../desktop/src/shared/chatUpdates";
 import { foregroundStep } from "../../../../desktop/src/shared/contextRail";
 
 export type FeedItems = {
@@ -36,7 +38,7 @@ function useSame<T>(list: readonly T[]): readonly T[] {
   return list;
 }
 
-export function useFeedItems({ chatId, view, runPart, streaming, group, pending, statusInFooter }: { chatId: string; view: ChatView; /** The chat's run part: the turn under way, or its newest turn when that ended without a reply. */ runPart?: Run | null; streaming: boolean; statusInFooter?: boolean; group: boolean; pending: readonly (Message & { clientMessageId: string })[] }): FeedItems {
+export function useFeedItems({ chatId, view, runPart, streaming, group, pending, statusInFooter, keep, finding }: { /** The message a search or a link goes to, which stays even when it is an update. */ keep?: number; /** Find in chat looks through every message. */ finding?: boolean; chatId: string; view: ChatView; /** The chat's run part: the turn under way, or its newest turn when that ended without a reply. */ runPart?: Run | null; streaming: boolean; statusInFooter?: boolean; group: boolean; pending: readonly (Message & { clientMessageId: string })[] }): FeedItems {
   const timeline = useCapability(TIMELINE_V1);
   const panesOn = useCapability("side-pane-v1");
   const markPositions = useTurnMarks(useShallow((all) => Object.fromEntries(
@@ -55,10 +57,16 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending,
   const chatWorkers = useChatWorkers(chatId);
   const ledgerWorkerIds = useMemo(() => new Set(chatWorkers.map((worker) => worker.id)), [chatWorkers]);
   const workerRuns = useMemo(() => new Set(chatWorkers.filter(worker => worker.kind !== "agent").map(worker => worker.runId)), [chatWorkers]);
-  // The names in the agent-call dividers ("Alfie called Glory").
+  // The names in the agent-call dividers ("Alfie called Glory"), which a shared chat doesn't draw.
   const bots = useBots();
+  const shared = useApp((state) => {
+    const chat = state.parts.chats?.find((one) => one.id === chatId);
+    return chat && sharedChat(chat) ? chat.botId : undefined;
+  });
   const [feed] = useState(createFeedTimeline);
   const { messages, from, runs } = view;
+  const counted = useCapability(CHAT_UPDATES_CAP);
+  const tucks = useApp((state) => counted && !finding && tucksUpdates(state.parts.chats?.find((one) => one.id === chatId), messages, from));
   const panels = view.pane?.panels;
   // A new step, steer or page seals the current text into history using the latest snapshot.
   // Body-only changes reach the live row directly and leave this list untouched.
@@ -79,10 +87,10 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending,
       // Whole-reply mode can receive reasoning before it receives any reply text.
       livePlaceholder: streamOpen || (!!underWay(runPart) && prefs.work !== "off" && prefs.showThinking !== false),
       ledgerWorkerIds, workerRuns, alertWorkers, visibleRequests,
-      bots,
+      bots, shared,
     });
     return visibleTaskRows(items, messages, from);
-  }, [feed, chatId, messages, from, runs, panels, runPart, markPositions, timeline, group, panesOn, prefs, ownership, streamOpen, ledgerWorkerIds, workerRuns, bots, alertWorkers, visibleRequests]);
+  }, [feed, chatId, messages, from, runs, panels, runPart, markPositions, timeline, group, panesOn, prefs, ownership, streamOpen, ledgerWorkerIds, workerRuns, bots, shared, alertWorkers, visibleRequests]);
   // The live row is near the end: found from there, not by reading the chat.
   const liveItem = useMemo(() => {
     for (let index = structural.length - 1; index >= 0 && index >= structural.length - 6; index--) {
@@ -96,7 +104,10 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending,
   // Off shows a reply being written, but no text from between calls.
   const quiet = work === "off" && !!foregroundStep(runPart?.steps);
   const showLive = useApp((state) => !liveItem || (hasAnswer && !quiet && liveRowVisible(liveItem, state.texts[chatId])));
-  const items = useMemo(() => (showLive || !liveItem ? structural : structural.filter((item) => item !== liveItem)), [structural, liveItem, showLive]);
+  const items = useMemo(() => {
+    const shown = showLive || !liveItem ? structural : structural.filter((item) => item !== liveItem);
+    return tucks ? withoutUpdates(shown, keep) : shown;
+  }, [structural, liveItem, showLive, tucks, keep]);
   const rows = useMemo(() => feedRows(items, pending), [items, pending]);
   return { items, rows, prefs, live: !!liveItem && showLive, status };
 }

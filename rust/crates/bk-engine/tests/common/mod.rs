@@ -210,7 +210,8 @@ pub fn start_on(dir: &Path, window: Arc<dyn bk_core::Host>, chats: &[&str], scri
     furnish(open_on(dir, &Scripted::new(script), window, None, |_, _| {}), chats)
 }
 
-fn furnish(host: Host, chats: &[&str]) -> Host {
+/// Puts two bots, Ada and Bo, and these chats of Ada's in a workspace.
+pub fn furnish(host: Host, chats: &[&str]) -> Host {
     let mut state = host.ws.write();
     *state.settings_mut() = json!({"model": {"provider": "codex", "model": "m"}, "approval": "ask", "chatDisplay": {}});
     for (id, name) in [("ada", "Ada"), ("bo", "Bo")] {

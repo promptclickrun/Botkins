@@ -21,8 +21,8 @@ import { a2uiPromptKind } from "../../../link-host/a2ui-prompt.mjs";
 import type { McpAppCard, Message, PanePanel, Reasoning, Run, Step, Subagent } from "@/link/types";
 import { ROUTER_PROVIDER, turnTag, type RouteStep } from "@/features/models/modelRouter";
 import { isBridgeWrapperTool, isLookupStep, isStepCoveredByRail, stepHeadline } from "./activityModel";
-import { crewOf, finishedCrewLine, isBackground } from "./activityStory";
-import { stuckSteps, updateWords, workDuration, workLine, type WorkInChat } from "../../../../desktop/src/shared/workStory";
+import { crewOf, isBackground } from "./activityStory";
+import { stuckSteps, updateWords, workDuration, workEvents, type WorkHeld, workLine, type WorkInChat } from "../../../../desktop/src/shared/workStory";
 import { isAnswerReceipt } from "./agentRailModel";
 import { callDividers, type CallDivider } from "./agentCalls";
 import { filterRunForWorkerLedger, type ChildWorkRow } from "./childWork";
@@ -108,18 +108,15 @@ export type Item =
       run: Run;
       entries: FoldEntry[];
       hideJobs?: true;
-      /** The whole line as shown: "Completed · 8 actions · 1 update · 2m 14s · 1 failed". */
+      /** The line before its rows are counted: "Completed · 8 events · 2m 14s". */
       line: string;
-      /** What VoiceOver says for it. */
-      spoken: string;
-      /** The line without its failures and extra: "Stopped · 14 actions · 3m 10s". */
-      lead: string;
+      /** What its folder holds (`WorkHeld`, flat so an unchanged row is kept), and how long the turn took: the line is said from them (workTrail.ts). */
+      calls: WorkHeld["calls"];
+      updates: WorkHeld["updates"];
+      older?: number;
+      took?: number;
       /** The failed calls the turn stopped on. They show outside the line. */
       stuck?: Step[];
-      /** "1 failed", or empty: drawn in the danger colour. */
-      failed: string;
-      /** Said after it: "2 helpers finished", or empty. */
-      extra: string;
       /** How the turn ended when it didn't finish (endingOf): the line says so, never "Completed". */
       ending?: Ending["kind"];
     };
@@ -155,6 +152,8 @@ export type TimelineInput = {
   visibleRequests?: ReadonlySet<string>;
   /** The bots, by id and name, for the agent-call dividers' words. */
   bots?: ReadonlyArray<{ id: string; name: string }>;
+  /** Set in a group, a channel or a thread (`sharedChat`), to the chat's own bot: no lines say who called whom there. */
+  shared?: string;
   /**
    * Set by feedTimeline.ts when `messages` is one stretch of the chat built by itself: what the
    * whole chat would have told this stretch. `tail` is the stretch that ends the chat (it has the
@@ -415,7 +414,15 @@ const handoffEntries = (run: Run): Entry[] => (run.route ?? []).filter((step) =>
 const FAILOVER_NOTE = "botkins-note-failover-";
 const handoffItem = (run: Run, step: RouteStep): Item => ({ kind: "handoff", key: "h" + run.id + ":" + step.id, step });
 /** A turn's agent calls as dividers in the chat: where each was sent and where it answered. */
-const callEntries = (run: Run, bots: TimelineInput["bots"]): Entry[] => callDividers(run, bots ?? []).map((divider) => ({ at: divider.at, order: -1, kind: "call", divider }));
+/** `said` are the turn's messages: in a shared chat, a bot with a reply among them needs no line. */
+function callEntries(run: Run, input: TimelineInput, said: readonly number[]): Entry[] {
+  const lead = input.shared;
+  const shown = lead === undefined ? undefined : new Set(said.flatMap((i) => {
+    const message = input.messages[i];
+    return message.role === "assistant" && !message.interim && !isSilentMessage(message) ? [message.botId ?? lead] : [];
+  }));
+  return callDividers(run, input.bots ?? [], "You", shown).map((divider) => ({ at: divider.at, order: -1, kind: "call", divider }));
+}
 const callItem = (run: Run, divider: CallDivider): Item => ({ kind: "call", key: "cd" + run.id + ":" + divider.id, text: divider.text, live: divider.live });
 
 /** The turn the person can try again: the run of their last message that started one. */
@@ -515,10 +522,22 @@ export function chatTimeline(input: TimelineInput): Item[] {
 
   // Keep the same keyed row when the final reply arrives. Moving a page inside that
   // message would discard its selection and restart its bridge. Only its hold menu changes.
-  const showApps = (run: Run, index?: number) => {
+  const shownApps = new Set<string>();
+  /**
+   * The turn's apps not drawn yet. They go at its end, but one that was there before the person
+   * steered or answered stays above what they said: `said` is that message, and the rest wait.
+   */
+  const showApps = (run: Run, index?: number, said?: Message, into = items) => {
     if (!run.mcpApps?.length) return;
     const reply = index === undefined ? undefined : { message: messages[index], index: from + index, run };
-    for (const card of run.mcpApps) items.push({ kind: "mcp-app", key: "app:" + run.id + ":" + card.id, card, reply });
+    for (const card of run.mcpApps) {
+      const key = "app:" + run.id + ":" + card.id;
+      // A quiet card is a line of the bot's tool work, and goes where tool calls go.
+      if (shownApps.has(key) || (card.quiet && !showTools)) continue;
+      if (said && (personOf(said) === undefined || !(card.at < timeOf(said.time)))) continue;
+      shownApps.add(key);
+      into.push({ kind: "mcp-app", key, card, reply });
+    }
   };
   const block = (runId: string) => {
     done.add(runId);
@@ -579,7 +598,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
       entries.push({ at: panel.createdAt, order: 3, kind: "screen", panel });
     }
     for (const item of imageRows(run)) entries.push({ at: item.at, order: 3, kind: "image", item }); // Image generation mount
-    entries.push(...handoffEntries(run), ...callEntries(run, input.bots));
+    entries.push(...handoffEntries(run), ...callEntries(run, input, ownership.byRun.get(run.id) ?? []));
     entries.sort((a, b) => a.at - b.at || a.order - b.order);
 
     // The text this phone noted for the turn, cut where things came (an older computer only).
@@ -623,6 +642,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
           continue;
         }
         textUpTo(personKey(message));
+        showApps(run, group ? replies.at(-1) : undefined, message);
       }
       thought = undefined;
       if (entry.kind === "message") items.push(messageItem(entry.index, { end: group && entry.index === replies.at(-1) }));
@@ -662,7 +682,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
         entries.push({ at: panel.createdAt, order: 3, kind: "screen", panel });
       }
     for (const item of imageRows(run)) entries.push({ at: item.at, order: 3, kind: "image", item }); // Image generation mount
-    entries.push(...handoffEntries(run), ...callEntries(run, input.bots));
+    entries.push(...handoffEntries(run), ...callEntries(run, input, ownership.byRun.get(run.id) ?? []));
     entries.sort((a, b) => a.at - b.at || a.order - b.order);
 
     // The text this phone noted for the turn (an older computer only), cut where things came.
@@ -720,7 +740,10 @@ export function chatTimeline(input: TimelineInput): Item[] {
           continue;
         }
         textUpTo(personKey(message));
-        if (!group) shown.push(messageItem(entry.index));
+        if (!group) {
+          showApps(run, replies.at(-1), message, shown);
+          shown.push(messageItem(entry.index));
+        }
         // Neither a command nor another bot's live update belongs under You.
         if (message.role === "command" || (message.from && message.from.kind !== "guest") || message.handoffFrom || message.taskUpdate || message.taskResult) continue;
         // An earlier turn's reply is drawn where it came, and is no person's line in the fold.
@@ -737,6 +760,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
       let call = 0;
       for (const i of said) {
         while (call < groupCalls.length && groupCalls[call].at <= timeOf(messages[i].time)) items.push(groupCalls[call++].item);
+        showApps(run, replies.at(-1), messages[i]);
         const surfaced = groupSurfaced.get(i);
         if (surfaced) items.push(surfaced);
         else items.push(messageItem(i, { end: i === replies.at(-1) }));
@@ -748,32 +772,30 @@ export function chatTimeline(input: TimelineInput): Item[] {
     }
     if (group) items.push(...kept());
     const inlineRun = inlineRunOf(run);
-    // Helpers and background commands are rows in the opened line (FoldRow.tsx); a finished crew is said for a screen reader.
+    // Helpers and background commands are rows in the opened line (FoldRow.tsx).
     const crew = showTools ? crewOf(inlineRun) : null;
-    const extra = crew && crew.running === 0 ? finishedCrewLine(crew) : "";
     const shownOwn = showTools ? own : [];
     const hasVisibleTools = showTools && (shownOwn.length > 0 || !!input.workerRuns?.has(run.id) || !!inlineRun.agents?.length || !!run.todos?.length || !!run.summary || !!crew);
     const stuck = stuckSteps(own, ending?.kind);
     const lined = fold.some((entry) => entry.kind !== "person") || hasVisibleTools || stuck.length > 0;
     if (lined) {
-      const said = workLine({
-        took: workDuration(run, shownOwn), extra, ending: ending?.kind,
-        // An ask to another bot is an action too, though its divider draws it.
-        actions: shownOwn.length + (showTools ? (run.steps ?? []).filter((step) => isStepCoveredByRail(step, run)).length : 0),
-        updates: fold.filter((entry) => entry.kind === "text").length,
-        failed: shownOwn.filter((step) => step.status === "Failed").length,
-      });
+      const took = workDuration(run, shownOwn);
+      const held: WorkHeld = {
+        calls: shownOwn.map((step) => step.id),
+        updates: fold.flatMap((entry) => (entry.kind === "text" ? [entry.text] : [])),
+        older: showTools && !run.steps?.length ? run.stepCount ?? run.usedTools?.filter((name) => toolKind(name) !== null).length ?? 0 : 0,
+      };
+      // The rows of helpers and background commands join the count where they are known (FoldRow.tsx).
+      const said = workLine({ took, ending: ending?.kind, events: workEvents(held) });
       items.push({
         kind: "fold",
         key: "f:" + run.id,
         run: inlineRun,
         entries: fold,
         ...(!showTools && { hideJobs: true as const }),
-        line: said.text,
-        spoken: said.spoken,
-        lead: said.lead,
-        failed: said.failed,
-        extra,
+        line: said.lead,
+        ...held,
+        took,
         ...(stuck.length > 0 && { stuck }),
         ...(ending && { ending: ending.kind }),
       });

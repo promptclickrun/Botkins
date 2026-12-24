@@ -111,19 +111,9 @@ impl NodeHost {
 
     /// Asks the owner here, in the node's own card, and waits for the answer.
     async fn ask_owner(&self, id: &str, task: &Arc<Task>, view: Map) -> String {
-        let asking = Asking {
-            chat: format!("node-job-{id}"),
-            bot: String::new(),
-            turn: None,
-            view,
-            detach: false,
-            timeout: None,
-            cancel: task.controller.clone(),
-            validate: None,
-            device: None,
-        };
+        let asking = Asking { chat: format!("node-job-{id}"), view, cancel: task.controller.clone(), ..Asking::default() };
         let Some(ws) = self.ws.upgrade() else { return "cancel".into() };
-        let answer = ws.asks.request(&ws, asking).await;
+        let answer = ws.asks.always_ask(&ws, asking, "another computer asks, and the node's own settings are the rule for that").await;
         answer.text("action").unwrap_or("cancel").to_owned()
     }
 

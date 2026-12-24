@@ -14,6 +14,7 @@ pub(crate) static POLICY: &[(&str, Policy)] = &[
     ("setAppUpdateAuto", Owner),
     ("setAppUpdatePreview", Owner),
     ("goBackAppUpdate", Owner),
+    ("dismissAppUpdateCopy", Owner),
     ("hostResources", Owner),
     ("telemetryStatus", Owner),
     ("setTelemetry", Owner),

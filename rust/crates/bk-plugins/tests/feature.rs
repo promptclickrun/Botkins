@@ -8,8 +8,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use bk_base::{Json, Result, Value, json};
-use bk_core::{Args, Begin, Call, Caller, Headless, Opening, Registry, Turn, Workspace};
+use bk_base::{Json, JsonMut, Result, Value, json};
+use bk_core::{Answer, Args, Begin, Call, Caller, Headless, OWNER, Opening, Registry, Responder, Turn, Use, Workspace};
 use bk_plugins::{
     feature::{
         self,
@@ -320,4 +320,71 @@ async fn a_script_command_is_found_and_run_in_the_chat() {
     drop(state);
     // A command of the harness with the same name goes to the bot as any message.
     assert!(!opened.ws.scripts().run(&opened.ws, &turn, &found, &["hello".to_owned()]).await.unwrap());
+}
+
+/// What a tool of the bot's says, with every card answered by `answer`, and the kinds of the cards there were.
+async fn propose(opened: &Opened, turn: &Arc<Turn>, name: &str, args: Value, answer: Value) -> (Result<String>, Vec<String>) {
+    let ws = &opened.ws;
+    let tool = opened.tools.iter().flat_map(|source| source.tools(ws, turn)).find(|tool| tool.name == name).unwrap_or_else(|| panic!("no {name}"));
+    let used = Use { ws: ws.clone(), turn: turn.clone(), call_id: "call".into(), args, cancel: turn.cancel.child_token() };
+    let running = tokio::spawn(tool.run(used));
+    let mut kinds = Vec::new();
+    while !running.is_finished() {
+        for card in ws.asks.views() {
+            kinds.push(card.text("kind").unwrap().to_owned());
+            // There is no form for secrets on this host: the turn ends instead.
+            if card.text("kind") == Some("secure") {
+                turn.cancel.cancel();
+                break;
+            }
+            ws.asks.respond(ws, card.text("id").unwrap(), answer.clone(), &Responder { person: OWNER.into(), local: true, human: true, device: None }).unwrap();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let said = running.await.unwrap().map(|answer| match answer {
+        Answer::Text(text) => text,
+        other => panic!("{other:?}"),
+    });
+    (said, kinds)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bots_plugin_change_asks_but_not_with_approve_all_and_a_key_always_comes_from_secure_input() {
+    let opened = open(None);
+    let turn = turn_in(&opened);
+    let source = opened._dir.path().join("plugin");
+    std::fs::create_dir(&source).unwrap();
+    let manifest = json!({"name": "calendar", "userConfig": {"CALENDAR_KEY": {"title": "Calendar key", "sensitive": true, "required": true}}});
+    std::fs::write(source.join("plugin.json"), manifest.to_string()).unwrap();
+    let added = call(&opened.ws, "plugins.addFolder", vec![json!(source), json!({"enabled": false})]).await.unwrap();
+    let plugin = added.at("id").clone();
+    let enabled = || shown(&opened, "plugins").as_array().unwrap().iter().any(|row| row.at("id") == &plugin && row.yes("enabled"));
+    let change = |action: &str| json!({"id": plugin, "action": action});
+    let no = json!({"action": "deny"});
+    let ask = |mode: &str| opened.ws.write().settings_mut().put("approval", mode);
+
+    ask("ask");
+    let (said, cards) = propose(&opened, &turn, "propose_plugin", change("enable"), no.clone()).await;
+    assert!(said.unwrap().contains("declined"));
+    assert_eq!((cards, enabled()), (vec!["permission".to_owned()], false));
+
+    ask("all");
+    for (action, on) in [("enable", true), ("disable", false)] {
+        let (said, cards) = propose(&opened, &turn, "propose_plugin", change(action), no.clone()).await;
+        assert_eq!((said.unwrap().as_str(), cards.len(), enabled()), ("Plugin change saved.", 0, on));
+    }
+    let (_, cards) = propose(&opened, &turn, "propose_plugin", change("configure"), no).await;
+    assert_eq!(cards.first().map(String::as_str), Some("secure"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hook_is_added_and_removed_with_no_card_only_with_approve_all() {
+    let opened = open(None);
+    let turn = turn_in(&opened);
+    let hook = json!({"name": "Format", "event": "PostToolUse", "command": "true"});
+    for (mode, asked) in [("ask", 1), ("all", 0)] {
+        opened.ws.write().settings_mut().put("approval", mode);
+        let (said, cards) = propose(&opened, &turn, "hook_add", hook.clone(), json!({"action": "deny"})).await;
+        assert_eq!((said.unwrap().contains("saved"), cards.len()), (asked == 0, asked), "{mode}");
+    }
 }

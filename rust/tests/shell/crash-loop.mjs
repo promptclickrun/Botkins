@@ -50,7 +50,7 @@ try {
     await botkins.providerConfigure("openai-api", { baseUrl, api: "completions", models: [{ id: model, contextWindow: 200000, maxOutput: 8192 }] });
     await botkins.setModel("global", null, { provider: "openai-api", model });
     await botkins.addBot({ name: "Ada", role: "Helper", instructions: "Be brief.", color: "blue" });
-    await botkins.setPreferences({ onboarded: true });
+    await botkins.setPreferences({ onboarded: true, aiSharing: "allow" });
   }, [model.baseUrl, MODEL]);
   await page.reload();
   await page.getByRole("button", { name: "Continue without a profile" }).click({ timeout: 60000 });

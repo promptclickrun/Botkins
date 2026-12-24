@@ -943,7 +943,8 @@ impl Coordinator {
         let ask: AskSetup = Arc::new(move |view: Map| {
             let (ws, turn, chat, bot) = (ask_ws.clone(), turn.clone(), ask_chat.clone(), ask_bot.clone());
             Box::pin(async move {
-                let answer = ws.asks.request(&ws, Asking { chat, bot, turn: Some(turn.clone()), view, cancel: turn.cancel.clone(), ..Asking::default() }).await;
+                let asking = Asking { chat, bot, turn: Some(turn.clone()), view, cancel: turn.cancel.clone(), ..Asking::default() };
+                let answer = ws.asks.always_ask(&ws, asking, "a project's own setup runs only after the person read it").await;
                 answer.text("action") == Some("approve")
             })
         });

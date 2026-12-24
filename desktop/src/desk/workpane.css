@@ -327,22 +327,17 @@ button.work-author[aria-pressed="true"] { background: var(--face-selection); col
 .work-pane .pane-body.file .artifact-page .html-frame iframe { height: 100% !important; max-height: none; }
 .work-pane .pane-body.file .artifact-source { flex: 1; min-height: 0; max-height: none; }
 
-/* The window's own details: the bot's profile and the model (desk/WorkDetail.tsx). */
+/* The window's own details: the bot's profile (desk/WorkDetail.tsx). */
 .work-hosted,
 .work-hosted-content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .work-pane section + section { margin-top: 0; }
 .work-hosted .face-profile-hero { padding-inline: var(--work-pad); }
 .work-hosted .face-profile-body { overflow: visible; flex: none; padding-inline: var(--work-pad); }
-/* The pane has the way out, so the sheet leaves out its own and only says what it changes. */
-.work-hosted .model-picker.mp-sheet { flex: 1; min-height: 0; height: auto; padding: 4px var(--work-pad) 20px; }
-.work-hosted .mp-top { min-height: 0; place-items: center start; }
-.work-hosted .model-picker .mp-top h2 { margin: 0; text-align: left; }
-.work-hosted .mp-top .mp-round { display: none; }
 
 /* The header's way back to the work, with a dot while a bot's new panel waits. */
 .chathead-work { position: relative; }
 .chathead-work .pane-dot { position: absolute; top: 7px; right: 7px; box-shadow: 0 0 0 2px var(--canvas); }
-.conversation[data-work="split"] :is(.messages, .composewrap) { padding-inline: max(14px, 3%); }
+.conversation[data-work="split"] .chat-main { --chat-gutter: max(14px, 3%, 50% - var(--chat-column) / 2); }
 .conversation[data-work="split"] .chat-column { min-width: 0; }
 .conversation[data-work="split"] .composer-model-pick .composer-model-name { max-width: 9ch; }
 .conversation[data-work="split"] .composer-bar { flex-wrap: wrap; }

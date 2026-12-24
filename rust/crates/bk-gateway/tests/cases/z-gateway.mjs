@@ -200,7 +200,7 @@ const answerWithTool = stream(sse({ type: "response.output_item.done", output_in
 const botkins = (name, session, request, upstream = [], setup = {}) => scenario(name, { chatgpt: { tokens: ["tok-1"] }, keyed: { id: "openrouter" }, copilot: { lends: [lend("cop-1")] }, ...setup, session }, { headers: SES, ...request }, upstream);
 
 await botkins("botkins responses via chatgpt", own, { path: "/botkins/c/chatgpt/responses", body: bodyR() }, [answerWithTool]);
-await botkins("botkins next prefix", own, { path: "/next/c/chatgpt/responses", body: bodyR() }, [answerWithTool]);
+await botkins("botkins prefix of the engine", own, { path: "/next/c/chatgpt/responses", body: bodyR() }, [answerWithTool]);
 await botkins("botkins no session header", own, { path: "/botkins/c/chatgpt/responses", headers: {}, body: bodyR() });
 await botkins("botkins unknown session", own, { path: "/botkins/c/chatgpt/responses", headers: { "x-opencode-session-id": "other" }, body: bodyR() });
 await botkins("botkins unknown connection", own, { path: "/botkins/c/mystery/responses", body: bodyR() });

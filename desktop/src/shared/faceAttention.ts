@@ -142,9 +142,9 @@ export function buildAttention<R extends RequestLike, T extends TaskLike, W exte
     if (!chat.unread || chat.archived || chat.panelId || told.has(chat.id)) continue;
     const run = latest.get(chat.id);
     if (aside.has(chat.id) && !(run && run.time > aside.get(chat.id)!)) continue;
-    const kind = failed(run) ? "failure" : "answer";
-    // A flow's results live with the flow. Only one that went wrong comes to its bot, unless it was made quiet.
     const flow = chat.schedules?.find((entry) => entry.routine);
+    const kind = failed(run) || (flow && run?.status === "Interrupted") ? "failure" : "answer";
+    // A flow's results live with the flow. Only one that went wrong comes to its bot, unless it was made quiet.
     if (flow && (kind === "answer" || flow.notify === false)) continue;
     const who = access(chat.id, chat);
     if (!who?.live || who.viewChats === false) continue;
@@ -238,3 +238,11 @@ const NAMES: Record<AttentionKind, string> = {
   connection: "Needs an app reconnected", review: "Ready for review", workflow: "Flow needs approval", failure: "Went wrong", answer: "New answer", update: "Update",
 };
 export const attentionName = (item: Pick<AttentionItem, "kind">) => NAMES[item.kind];
+
+/** What the pill under a bot's face counts besides the chat's own updates. `tasks` are the titles of listed tasks, so their notice in the chat isn't counted twice. */
+export type WaitingCount = { needs: number; news: number; tasks: readonly string[] };
+export function waitingCount(items: readonly Pick<AttentionItem, "group" | "title" | "task">[], others: readonly { count: number }[]): WaitingCount {
+  const { decision, failure, answer, update } = countAttention(items);
+  return { needs: others.reduce((sum, other) => sum + other.count, decision + failure), news: answer + update, tasks: items.flatMap((item) => (item.task ? item.title : [])) };
+}
+export const NOTHING_WAITS: WaitingCount = { needs: 0, news: 0, tasks: [] };

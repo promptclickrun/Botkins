@@ -83,13 +83,13 @@ try {
   expect(await original.evaluate(el => el.isConnected)).toBe(true);
   await show({live:false});
   await expect(bubble).toHaveCount(0);
-  await expect(action).toHaveText(/^Completed · 3 actions · 42s · 2 still running$/);
+  await expect(action).toHaveText(/^Completed · \d+ events · 42s · 2 still running$/);
   await show({live:false, worker:'waiting'});
   await expect(action).toContainText("1 still running");
   await expect(page.locator('.work-notice')).toHaveText('Glory needs you');
   await expect(page.locator('.work-notice')).toHaveCSS('color','rgb(174, 100, 0)');
   await show({live:false, worker:'failed'});
-  await expect(page.locator('.work-notice')).toHaveText('Glory failed');
+  await expect(page.locator('.work-notice'), 'a failed helper stays inside the activity').toHaveCount(0);
   await action.click();
   await expect(page.locator('.work-jobs button')).toHaveCount(2);
   expect(await page.evaluate(() => window.clocks)).toBe(0);

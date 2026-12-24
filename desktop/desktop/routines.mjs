@@ -14,6 +14,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { launcherOn } from "./terminal/reach.mjs";
 import { defineTool } from "./providers/provider.mjs";
+import { approval } from "./approval-mode.mjs";
 import { askToSchedule, scriptInvocation, shownScript } from "./script-commands.mjs";
 import { shownText } from "./shown-text.mjs";
 import { validateSelection } from "./preferences.mjs";
@@ -1039,6 +1040,8 @@ export class Routines {
           ...(textFromCards ? { textFromCards: true } : {}),
           time,
           ...(a2uiSurfaces ? { a2uiSurfaces } : {}),
+          // Which routine sent it, so the chat can keep it with its other updates ("chat-updates-v1").
+          ...(!run.proactive && { fromRoutine: { id: entry.id, name: entry.name } }),
           ...(run.proactive && { proactiveRunId: run.id, alert: this.ws.proactive.alertOf(run, proactiveCheck) }),
         });
         this.ws.artifactEvents?.messages(target);
@@ -1205,7 +1208,7 @@ export class Routines {
         type: "string",
         description:
           "A shell script that runs on schedule with no model: use it when the check is deterministic (a status, a file, an API, a count). " + SCRIPT_CONTRACT +
-          " The person sees the whole script in an approval card before it is saved. On routine_update, null removes the script.",
+          " The person sees the whole script in an approval card before it is saved, unless their approvals are set to Approve all. On routine_update, null removes the script.",
       },
       followUp: {
         type: "boolean",
@@ -1231,7 +1234,7 @@ export class Routines {
           `Delivery: ${shownText(JSON.stringify(about.delivery))}`,
         );
       }
-      const decision = await ws.interactions.request(chat, task, {
+      const view = {
         botId: bot.id,
         kind: "permission",
         // The script is only in the detail: it is read in the app, never answered from a notification, a card or a gadget.
@@ -1250,7 +1253,8 @@ export class Routines {
           "Script:",
           shownScript(fields.script),
         ].join("\n"),
-      });
+      };
+      const decision = await approval(ws, chat, task, view);
       stillActive();
       if (input) checkOwner();
       return decision.action === "approve";
@@ -1314,7 +1318,7 @@ export class Routines {
       scriptInput: inputProperty,
       script: {
         type: "string",
-        description: "Optional shell script (approval card required; null removes on update). See routine_create/tool_get for env vars & wakeAgent contract.",
+        description: "Optional shell script (approval card unless Approve all; null removes on update). See routine_create/tool_get for env vars & wakeAgent contract.",
       },
       followUp: {
         type: "boolean",

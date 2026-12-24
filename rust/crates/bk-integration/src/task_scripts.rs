@@ -52,6 +52,6 @@ impl ScriptTasks for TaskScripts {
             ..Asking::default()
         };
         let ws = ws.clone();
-        Box::pin(async move { ws.asks.request(&ws, asking).await.text("action") == Some("approve") })
+        Box::pin(async move { ws.asks.approval(&ws, asking).await.text("action") == Some("approve") })
     }
 }

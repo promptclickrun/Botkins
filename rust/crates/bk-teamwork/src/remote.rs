@@ -667,7 +667,7 @@ impl Hub {
         };
         let (ws, relay, asks) = (ws.clone(), relay.clone(), ws.asks.clone());
         tokio::spawn(async move {
-            let answered = asks.request(&ws, asking).await;
+            let answered = asks.always_ask(&ws, asking, "the other computer asks, and `auto` above is the rule for that").await;
             if *relay.asked.lock() == ask_id {
                 *relay.answer.lock() = Some(json!({"askId": ask_id, "action": answered.at("action").clone()}));
                 relay.wake.notify_waiters();

@@ -380,7 +380,7 @@ impl Workflows {
         view.put("detail", credential_card_detail(&bots, before, after, &changes));
         let answer = ws
             .asks
-            .request(
+            .approval(
                 ws,
                 bk_core::Asking {
                     chat: turn.chat_id.clone(),

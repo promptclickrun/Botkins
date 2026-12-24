@@ -14,7 +14,7 @@ export const CONTROLS: Partial<Record<SectionId, readonly string[]>> = {
   ],
   sliders: ["Thinking style"],
   chats: [
-    "Bot replies in bubbles", "Work in chat", "Updates", "Thinking", "Tool calls", "Real-time emoji reactions", "Show routine chats", "Show usage under replies", "Show", "When sending during a reply",
+    "Bot replies in bubbles", "Work in chat", "Updates", "Thinking", "Tool calls", "Real-time emoji reactions", "Animate replies", "Show routine chats", "Show usage under replies", "Show", "When sending during a reply",
     "Position after response completes", "Default project", "Proactive signals", "Auto-summarize", "Bots learn from chats", "Background upkeep", "Changes per review",
     "Share memory bank across bots", "Personal continuity context", "Approval level", "Remembered approvals", "Custom question instructions",
   ],
@@ -46,7 +46,7 @@ export const CONTROLS: Partial<Record<SectionId, readonly string[]>> = {
   node: ["Local workspace", "Interrupted conversion", "Status", "Node name", "Last completed request", "Backup location", "Policy mode", "Add allowlist rule", "Allowlist rules", "Whole computer file access"],
   experimental: ["Proactive agent"],
   feedback: ["Kind", "Title"],
-  about: ["Version", "Updates", "Install updates automatically", "Preview builds", "Go back to stable", "Data copy", "Electron", "Chromium", "Platform", "Share usage and diagnostics"],
+  about: ["Version", "Updates", "Install updates automatically", "Preview builds", "Go back to an earlier version", "Data copy", "Electron", "Chromium", "Platform", "Share usage and diagnostics"],
 };
 
 /** The setting on a page that a search means, to name it under the page. */

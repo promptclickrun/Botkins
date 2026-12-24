@@ -367,7 +367,7 @@ pub fn install(ws: &Arc<Workspace>, registry: &mut Registry, parts: Parts) -> Ar
         registry.answer("setAppUpdatePreview", move |call| updating(&updates)?.set_preview(call.args.at(0)));
     }
     {
-        // From a preview back to the latest stable release.
+        // To the earlier release that is offered.
         let updates = updates.clone();
         registry.call("goBackAppUpdate", move |_| {
             let updates = updates.clone();
@@ -379,12 +379,18 @@ pub fn install(ws: &Arc<Workspace>, registry: &mut Registry, parts: Parts) -> Ar
         });
     }
     {
+        // No copy of the data could be made, and the person doesn't need one.
+        let updates = updates.clone();
+        registry.answer("dismissAppUpdateCopy", move |_| updating(&updates)?.dismiss_copy());
+    }
+    {
         let updates = updates.clone();
         registry.call("openAppRelease", move |call| {
             let updates = updates.clone();
             async move {
                 let page = match &updates {
-                    Some(updates) => updates.release_page().await?,
+                    // `true` is the page of the earlier release to go back to. No version is taken here either.
+                    Some(updates) => updates.release_page(call.args.at(0) == &Value::Bool(true)).await?,
                     None => RELEASE_PAGE.to_owned(),
                 };
                 call.ws.host.open_external(&page).await?;

@@ -5,13 +5,13 @@ import { mkdirSync, mkdtempSync, rmSync, readdirSync, readFileSync, statSync, ex
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../../../../desktop");
 // The workspace must never read the person's own folders: its home is an empty temporary one.
 process.env.HOME = mkdtempSync(join(tmpdir(), "botkins-scenario-home-"));
-const { Workspace } = await import(join(root, "test/starter.mjs"));
+const { Workspace } = await import(pathToFileURL(join(root, "test/starter.mjs")).href);
 
 const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
@@ -305,7 +305,7 @@ export async function runScenario(scenario) {
         return undefined;
       }
       case "migrate":
-        (await import(join(root, "desktop/spaces.mjs"))).migrateSpaces(ws.state);
+        (await import(pathToFileURL(join(root, "desktop/spaces.mjs")).href)).migrateSpaces(ws.state);
         return undefined;
       case "turn": {
         const chatId = aliases.get(op.chat);

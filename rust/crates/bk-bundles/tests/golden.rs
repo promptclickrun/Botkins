@@ -110,7 +110,7 @@ fn disk(world: &World) -> BTreeMap<String, String> {
             if path.is_dir() {
                 walk(&path, root, out);
             } else if let Ok(bytes) = std::fs::read(&path) {
-                let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().into_owned();
+                let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
                 out.extend(fingerprint(&rel, &bytes));
             }
         }

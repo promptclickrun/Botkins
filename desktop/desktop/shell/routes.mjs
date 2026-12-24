@@ -31,6 +31,8 @@ export const SHELL_CALLS = Object.freeze([
   "holdDictateOpenPermissionSettings",
   "holdDictatePhase",
   "holdDictateComplete",
+  "holdDictatePause",
+  "holdDictateKeys",
   // The window's own pictures, pages and files.
   "saveCardImage",
   "saveMessagePdf",
@@ -66,6 +68,8 @@ export const DICTATION_CALLS = new Set([
 
 /** Calls only the main window may make: a wallet's profile and shop, which Quick Chat never asks (link/methods.mjs). */
 export const MAIN_ONLY = new Set(["walletProfile", "walletSaveProfile", "shopWalletStatus", "shopWalletAction"]);
+/** Setting a new hold key, which only the settings do. */
+export const SETTINGS_ONLY = new Set(["holdDictatePause", "holdDictateKeys"]);
 
 const shellCalls = new Set(SHELL_CALLS);
 
@@ -106,6 +110,7 @@ export function allowed(from, name) {
   if (!from) return { ok: false, message: "Unknown window" };
   if (from === "dictation" && !DICTATION_CALLS.has(name)) return { ok: false, message: "Unknown window" };
   if (from !== "main" && MAIN_ONLY.has(name)) return { ok: false, message: "Open Wallet in the main window." };
+  if (from !== "main" && SETTINGS_ONLY.has(name)) return { ok: false, message: "Open Settings in the main window." };
   return { ok: true };
 }
 

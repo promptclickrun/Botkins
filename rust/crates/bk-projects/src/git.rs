@@ -26,6 +26,10 @@ pub const QUICK: Duration = Duration::from_secs(20);
 pub const JOB: Duration = Duration::from_secs(30);
 pub const LONG: Duration = Duration::from_secs(10 * 60);
 
+/// The name of no file for `git diff --no-index`. Git knows this one by its text, on Windows too, where it does not take
+/// [`DEV_NULL`] there: a new file would show no lines.
+pub const NO_FILE: &str = "/dev/null";
+
 /// Where nothing is: the hooks folder is pointed there.
 #[cfg(windows)]
 pub const DEV_NULL: &str = "\\\\.\\nul";
@@ -98,7 +102,8 @@ async fn drain<R: tokio::io::AsyncRead + Unpin>(mut stream: R, cap: usize) -> (V
 /// `env` is added to what this program has.
 pub async fn exec(program: &str, args: &[String], cwd: Option<&Path>, env: &[(String, String)], timeout: Duration, cap: usize) -> Ran {
     let mut command = Command::new(program);
-    command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    bk_base::os::arguments(command.as_std_mut(), program, args);
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     for (name, value) in ENV {
         command.env(name, value);
     }
@@ -191,20 +196,7 @@ pub fn resolve(dir: &Path, path: &str) -> PathBuf {
     lexical(&joined)
 }
 
-/// `path.resolve` without the disk: `.` and `..` steps are folded.
-pub fn lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for part in path.components() {
-        match part {
-            std::path::Component::ParentDir => {
-                out.pop();
-            }
-            std::path::Component::CurDir => {}
-            other => out.push(other),
-        }
-    }
-    out
-}
+pub use bk_base::os::lexical;
 
 fn home() -> PathBuf {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default()

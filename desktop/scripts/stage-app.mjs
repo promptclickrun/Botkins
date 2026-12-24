@@ -151,3 +151,6 @@ export function stageApp({ stage, modules, build, platform, arch, updates = true
   const inside = ["dist", "desktop", "shared", "design"].filter((folder) => existsSync(join(stage, folder)));
   writeFileSync(join(stage, "package.json"), JSON.stringify({ ...pkg, ...(!updates && { updates: false }), dependencies: needed, devDependencies: { electron: devDependencies.electron }, build: { ...build, files: [...inside.map((folder) => folder + "/**"), "package.json"] } }, null, 2) + "\n");
 }
+
+// `node scripts/stage-app.mjs --list`: which files of desktop/ are the shell of the app.
+if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === "--list") console.log(appModules().files.join("\n"));

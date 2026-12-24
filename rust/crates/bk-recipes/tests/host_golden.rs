@@ -96,7 +96,12 @@ fn listing(dir: &Path) -> BTreeMap<String, String> {
 fn cleaned(value: Value, dir: &str) -> Value {
     match value {
         Value::String(text) => {
-            let text = text.replace(dir, "<dir>");
+            let mut text = text.replace(dir, "<dir>");
+            // Windows names a file in the folder with `\`, in both hosts, and the Mac's recorded answers with `/`: alone,
+            // and inside an error's sentence.
+            if cfg!(windows) {
+                text = regex::Regex::new(r"<dir>(\\[^\\\s]+)+").unwrap().replace_all(&text, |path: &regex::Captures| path[0].replace('\\', "/")).into_owned();
+            }
             let text = regex::Regex::new("sub_[0-9a-f]{16}").unwrap().replace(&text, "sub_X").into_owned();
             Value::String(regex::Regex::new("(rvw_|draft_)[A-Za-z0-9_-]{32}").unwrap().replace(&text, "${1}<token>").into_owned())
         }
@@ -284,7 +289,7 @@ fn the_market_host_does_to_a_folder_what_javascript_does() {
                 }
             })
         });
-        assert_eq!(cleaned(got, &shown_dir), want.clone(), "step {at}: {spec}");
+        assert_eq!(cleaned(got, &shown_dir), cleaned(want.clone(), &shown_dir), "step {at}: {spec}");
     }
     assert_eq!(serde_json::to_value(listing(dir.path())).unwrap(), run["files"], "files left behind");
 }

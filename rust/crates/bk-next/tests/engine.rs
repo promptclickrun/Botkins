@@ -114,6 +114,45 @@ async fn a_permission_is_asked_once_and_answered_to_the_engine() {
     assert_eq!(replies[0].body["decision"], "once");
 }
 
+/// What the engine runs itself waits for its start to be saved, also where nobody is asked.
+#[tokio::test]
+async fn a_call_acts_only_once_its_start_is_saved() {
+    use bk_next::workspace::testing::Seen;
+    let rig = Rig::new().await;
+    let mut spec = rig.spec("chat-5b");
+    spec.approval = "all".into();
+    rig.open_spec(spec).await;
+    let saved = tokio_util::sync::CancellationToken::new();
+    *rig.workspace.hold_started.lock().expect("lock") = Some(saved.clone());
+    let source = |id: &str| json!({"type": "tool", "id": id});
+    rig.fake.script(after_reply(vec![
+        Step::Event("session.tool.input.started", json!({"id": "c1", "name": "shell"})),
+        Step::Event("session.tool.called", json!({"id": "c1", "name": "shell", "input": {"command": "send one"}})),
+        Step::Event("permission.asked", json!({"id": "perm_1", "action": "shell", "resources": ["send one"], "source": source("c1")})),
+        Step::Gate("two"),
+        Step::Event("permission.asked", json!({"id": "perm_2", "action": "shell", "resources": ["send two"], "source": source("c2")})),
+        Step::Gate("never"),
+    ]));
+    let sending = spawn_send(&rig, "chat-5b", "send them");
+    let started = |rig: &Rig| rig.workspace.log().into_iter().filter(|seen| matches!(seen, Seen::Started { .. })).count();
+    eventually("the call is about to act", || started(&rig) == 1).await;
+    assert!(rig.workspace.log().iter().any(|seen| matches!(seen, Seen::Started { call, name } if call == "c1" && name == "shell")));
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert!(rig.fake.requests_to("POST", "/permission/perm_1/reply").is_empty(), "it was let through before its start was saved");
+    saved.cancel();
+    eventually("the engine is told", || !rig.fake.requests_to("POST", "/permission/perm_1/reply").is_empty()).await;
+    assert_eq!(rig.fake.requests_to("POST", "/permission/perm_1/reply")[0].body["decision"], "once");
+    // A workspace that is gone would never know of it.
+    *rig.workspace.hold_started.lock().expect("lock") = None;
+    *rig.workspace.gone.lock().expect("lock") = true;
+    rig.fake.open_gate("two");
+    eventually("the engine is told", || !rig.fake.requests_to("POST", "/permission/perm_2/reply").is_empty()).await;
+    assert_eq!(rig.fake.requests_to("POST", "/permission/perm_2/reply")[0].body["decision"], "reject");
+    assert!(!rig.workspace.log().iter().any(|seen| matches!(seen, Seen::Permission(_))), "nobody is asked where everything is allowed");
+    rig.call(call::ABORT, json!({"sessionId": "chat-5b"})).await.expect("aborted");
+    let _ = sending.await;
+}
+
 #[tokio::test]
 async fn a_refused_permission_is_rejected() {
     let rig = Rig::new().await;
@@ -374,6 +413,21 @@ async fn the_execute_tool_runs_a_program_that_calls_the_chats_tools_through_the_
         .filter_map(|seen| if let bk_next::workspace::testing::Seen::Tool { name, .. } = seen { Some(name) } else { None })
         .collect();
     assert_eq!(seen, ["read_note"], "execute itself is no workspace tool");
+    // The call of the program is told and on record before the tool runs.
+    let order: Vec<_> = rig
+        .workspace
+        .log()
+        .into_iter()
+        .filter_map(|seen| match seen {
+            bk_next::workspace::testing::Seen::Event(told) if told.kind == "tool.execution_start" => {
+                told.data["toolCallId"].as_str().map(|id| format!("told {}", &id[..3]))
+            }
+            bk_next::workspace::testing::Seen::Started { call, name } => Some(format!("{name} {}", &call[..3])),
+            bk_next::workspace::testing::Seen::Tool { name, .. } => Some(name),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, ["told cm_", "read_note cm_", "read_note"]);
     assert_eq!(rig.workspace.events("tool.execution_start").iter().filter(|told| told.data["via"] == "execute").count(), 1);
     rig.call(call::ABORT, json!({"sessionId": "chat-14"})).await.expect("aborted");
     let _ = sending.await;

@@ -174,6 +174,7 @@ pub fn install(ws: &Arc<Workspace>, registry: &mut Registry, trial: bool, hub: A
         }));
         let dir = ws.dir().to_owned();
         options.backup_path = Some(Arc::new(move || preview_backup_path(&dir)));
+        options.data = Some(ws.dir().to_owned());
         // An install the host starts by itself waits until no turn is under way, nor a memory import's read, whatever does the installing.
         let held = Arc::downgrade(ws);
         let scanning = |ws: &Workspace| ws.services.get::<Scans>().is_some_and(|scans| !scans.none());
@@ -196,7 +197,8 @@ pub fn install(ws: &Arc<Workspace>, registry: &mut Registry, trial: bool, hub: A
             automation,
             trial,
             schedule: schedule.unwrap_or_default(),
-            log: log.unwrap_or_else(|| Arc::new(|line: &str| tracing::info!("{line}"))),
+            // "[stall]" and "[slow]" say what held the host up. A service keeps warnings only, and there it is wanted most.
+            log: log.unwrap_or_else(|| Arc::new(|line: &str| if line.starts_with('[') { tracing::warn!("{line}") } else { tracing::info!("{line}") })),
         },
     );
     ws.around_calls(Arc::new(Observe(Arc::downgrade(&care))));
@@ -345,6 +347,7 @@ mod tests {
             "setAppUpdateAuto",
             "setAppUpdatePreview",
             "goBackAppUpdate",
+            "dismissAppUpdateCopy",
             "openAppRelease",
             "appInfo",
             "telemetryStatus",

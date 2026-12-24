@@ -1,12 +1,18 @@
 //! The workspace process: the state, the turns, and everything a bot is and may do.
 
 use std::{
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use bk_base::{Error, Json, Map, Result, Value, json};
-use bk_care::updates::Updater;
+use bk_care::{
+    moved::{self, DataCopy},
+    updates::Updater,
+};
 use bk_core::{Call, Caller, Host, OWNER};
 use bk_credentials::keystore::KeyStore;
 use bk_gate::{edge::FromEdge, gate::Gate};
@@ -66,7 +72,13 @@ impl Opening {
     pub async fn open(self, ctx: &RoleContext, role: WorkspaceRole, stop: CancellationToken) -> Result<Running> {
         let Self { hub, listening, closing } = self;
         let WorkspaceRole { host, version, keys, incomplete, trial, link, app } = role;
-        let assembly = Arc::new(assemble(&ctx.paths.data_dir(), Setting { host, version, keys, trial, link, app, closing: closing.clone() })?);
+        // Before anything opens the data: what a release with the JavaScript host left is kept as it is.
+        let data = ctx.paths.data_dir();
+        let copy = {
+            let (data, config, version) = (data.clone(), ctx.paths.root.join("config.json"), version.clone());
+            tokio::task::spawn_blocking(move || moved::begin(&data, &[config], &version)).await.unwrap_or_default()
+        };
+        let assembly = Arc::new(assemble(&data, Setting { host, version, keys, trial, link, app, closing: closing.clone() })?);
         let missing = assembly.ws.missing_features();
         if !missing.is_empty() {
             if !incomplete {
@@ -81,9 +93,12 @@ impl Opening {
         hub.serve(Role::Cli, Arc::new(ForCommands { assembly: assembly.clone(), stop, started: Instant::now(), opened: hub.opened() }));
         assembly.configure();
         assembly.start().await;
+        moved::opened(&data);
         hub.serve(Role::Link, Arc::new(ForEdge(assembly.linked.gate.clone())));
         hub.open();
-        Ok(Running { assembly, hub, listening, closing })
+        // The rest of the copy is written beside a workspace that runs.
+        let copying = copy.map(Copying::start);
+        Ok(Running { assembly, hub, listening, closing, copying })
     }
 
     /// Lets go of who came, without having opened anything.
@@ -179,12 +194,36 @@ fn tell_of_apps(shell: &Arc<Shell>, assembly: &Assembly) {
     });
 }
 
+/// The copy of the data of the release before this host, on a thread of its own.
+struct Copying {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Copying {
+    fn start(copy: DataCopy) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let told = stop.clone();
+        let thread = std::thread::Builder::new().name("data-copy".into()).spawn(move || copy.save(&told));
+        Self { stop, thread: thread.inspect_err(|error| tracing::warn!("the copy of the data did not start: {error}")).ok() }
+    }
+
+    /// Ends it. It looks after every few megabytes, so this is over in a moment, and the next start makes the copy.
+    async fn end(self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread {
+            let _ = tokio::time::timeout(Duration::from_secs(3), tokio::task::spawn_blocking(move || thread.join())).await;
+        }
+    }
+}
+
 /// A workspace that runs.
 pub struct Running {
     pub assembly: Arc<Assembly>,
     pub hub: Arc<Hub>,
     listening: tokio::task::JoinHandle<()>,
     closing: CancellationToken,
+    copying: Option<Copying>,
 }
 
 /// Opens the workspace and listens. Nothing of the person's data is touched when it can't run.
@@ -208,6 +247,9 @@ impl Running {
     /// Ends the turns and the features, saves, and lets the other processes go.
     pub async fn stop(self) -> Result<()> {
         self.closing.cancel();
+        if let Some(copying) = self.copying {
+            copying.end().await;
+        }
         let _ = self.listening.await;
         let saved = self.assembly.stop().await;
         self.hub.close();

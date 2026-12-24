@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 bk-base = { path = "../bk-base" }
 bk-core = { path = "../bk-core" }
+bk-credentials = { path = "../bk-credentials" }
 bk-learning = { path = "../bk-learning" }
 bk-memory = { path = "../bk-memory" }
 bk-models = { path = "../bk-models" }

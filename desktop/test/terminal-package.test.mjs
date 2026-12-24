@@ -19,6 +19,7 @@ const tempDir = (t) => {
 
 /** A release for a target, with programs that only say what they were asked. */
 function packed(t, dir, target) {
+  const only = target && [target];
   for (const name of ["CUA_DRIVER", "PTTS", "SHERPA", "COPILOT"]) {
     const key = `BOTKINS_SKIP_${name}_DOWNLOAD`;
     const before = process.env[key];
@@ -34,7 +35,7 @@ function packed(t, dir, target) {
       chmodSync(join(destDir, program), 0o755);
     }
   };
-  const files = build({ out: join(dir, "out"), only: [target], host, log() {} });
+  const files = build({ out: join(dir, "out"), ...(only && { only }), host, log() {} });
   return { archive: join(dir, "out", files[0]), files, asked };
 }
 const listed = (archive) => execFileSync("tar", ["-tzf", archive], { encoding: "utf8" }).trim().split("\n");
@@ -53,6 +54,13 @@ test("a release holds the host's programs, what they read, and nothing of the Ja
   assert.ok(existsSync(join(dir, "out", "install.sh")), "the installer goes out with it");
   // The private desktop is for Linux.
   assert.equal(listed(packed(t, join(dir, "mac"), "macos-x64").archive).some((name) => name.includes("docker/")), false);
+});
+
+test("a release builds nothing for Intel Macs, and one can still be built by hand", { skip }, (t) => {
+  // With no target named, as scripts/package-linux.mjs asks for a release. The case above builds macos-x64 by name.
+  const { files, asked } = packed(t, tempDir(t));
+  assert.deepEqual(files, ["linux-x64", "linux-arm64", "macos-arm64"].map((target) => `botkins-terminal-${version}-${target}.tar.gz`));
+  assert.deepEqual(asked, [["linux", "x64"], ["linux", "arm64"], ["darwin", "arm64"]]);
 });
 
 test("the JavaScript host's updater installs the Rust release, and has it bring the service's files up to date", { skip }, async (t) => {

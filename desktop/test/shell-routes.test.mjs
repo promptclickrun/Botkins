@@ -72,6 +72,12 @@ test("who may make which call", () => {
   const [wallet] = MAIN_ONLY;
   assert.equal(allowed("main", wallet).ok, true);
   assert.deepEqual(allowed("quick", wallet), { ok: false, message: "Open Wallet in the main window." });
+  for (const name of ["holdDictatePause", "holdDictateKeys"]) {
+    assert.equal(allowed("main", name).ok, true);
+    assert.equal(allowed("quick", name).ok, false);
+    assert.equal(allowed("dictation", name).ok, false);
+    assert.equal(routeOf(name), routeOf("holdDictateStatus"), "the shell answers it");
+  }
 });
 
 test("bytes in a call's arguments go as base64 text", () => {

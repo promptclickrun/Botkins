@@ -9,7 +9,7 @@ import { type StoreApi } from "zustand";
 import type { Step } from "@/link/types";
 import { useChatPrefs } from "@/state/chatPrefs";
 import { Glass, Label, Markdown, space, T, Tap, useTheme } from "@/ui";
-import { workLine } from "../../../../desktop/src/shared/workStory";
+import { workEvents, workLine } from "../../../../desktop/src/shared/workStory";
 import { storySteps } from "./activityStory";
 import { workWidth } from "./bits";
 import { previewWords, workerComposerWords, type ChildWorkRow, type ChildWorkStepView, type WorkerChatItem } from "./childWork";
@@ -110,7 +110,7 @@ export function WorkerWork({ row, item }: { row: ChildWorkRow; item: Work }) {
   const times = [...item.steps.map((step) => step.started), ...item.thoughts.map((thought) => thought.started)].filter((at): at is number => !!at);
   const ends = [...item.steps.map((step) => step.finished), ...item.thoughts.map((thought) => thought.finished)].filter((at): at is number => !!at);
   const took = times.length && ends.length ? Math.max(...ends) - Math.min(...times) : undefined;
-  const said = workLine({ took, actions: steps.length, updates: 0, failed: steps.filter((step) => step.status === "Failed").length });
+  const said = workLine({ took, events: workEvents({ calls: steps.map((step) => step.id), updates: [] }) });
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <View style={workWidth}>
@@ -126,11 +126,6 @@ export function WorkerWork({ row, item }: { row: ChildWorkRow; item: Work }) {
       >
         <T variant="subhead" color="muted" numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, lineHeight: 20, fontVariant: ["tabular-nums"] }}>
           {said.lead}
-          {!!said.failed && (
-            <T variant="subhead" color="danger" style={{ fontSize: 15, lineHeight: 20 }}>
-              {" · " + said.failed}
-            </T>
-          )}
         </T>
         <Chevron size={14} color={colors.muted} strokeWidth={2.4} />
       </Tap>
@@ -171,7 +166,7 @@ export function WorkerLive({ row, item, inView }: { row: ChildWorkRow; item: Wor
 const drafts = new Map<string, string>();
 
 /** The message box of a worker's chat. A message steers it while it works and continues it after. Resolves to whether it went. */
-export function WorkerMessageBox({ row, working, send }: { row: ChildWorkRow; working: boolean; send: (text: string) => Promise<boolean> }) {
+export function WorkerMessageBox({ row, working, colors: button, send }: { row: ChildWorkRow; working: boolean; /** Send in the bot's color (faceTokens sendColors). */ colors?: { send: string; onSend: string }; send: (text: string) => Promise<boolean> }) {
   const { colors, dark, type } = useTheme();
   const [text, setText] = useState(() => drafts.get(row.id) ?? "");
   const [sending, setSending] = useState(false);
@@ -214,8 +209,8 @@ export function WorkerMessageBox({ row, working, send }: { row: ChildWorkRow; wo
         accessibilityState={{ disabled: !ready, busy: sending }}
         style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
       >
-        <View style={{ width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: ready ? colors.primary : colors.sunken, borderWidth: ready ? 0 : StyleSheet.hairlineWidth, borderColor: colors.line }}>
-          <Icon size={16} color={ready ? colors.onPrimary : sending ? colors.faint : colors.ink} strokeWidth={2.6} />
+        <View style={{ width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: ready ? button?.send ?? colors.primary : colors.sunken, borderWidth: ready ? 0 : StyleSheet.hairlineWidth, borderColor: colors.line }}>
+          <Icon size={16} color={ready ? button?.onSend ?? colors.onPrimary : sending ? colors.faint : colors.ink} strokeWidth={2.6} />
         </View>
       </Tap>
     </Glass>

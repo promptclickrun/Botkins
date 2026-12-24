@@ -250,7 +250,7 @@ fn script_props(compact: bool) -> Map {
     let mut props = Map::new();
     props.put("scriptInput", input_property());
     if compact {
-        props.put("script", json!({"type": "string", "description": "Optional shell script (approval card required; null removes on update). See routine_create/tool_get for env vars & wakeAgent contract."}));
+        props.put("script", json!({"type": "string", "description": "Optional shell script (approval card unless Approve all; null removes on update). See routine_create/tool_get for env vars & wakeAgent contract."}));
         props.put(
             "followUp",
             json!({"type": "boolean", "description": "With script: true wakes you with instructions + output unless last line is {\"wakeAgent\": false}."}),
@@ -260,7 +260,7 @@ fn script_props(compact: bool) -> Map {
             "script",
             json!({
                 "type": "string",
-                "description": format!("A shell script that runs on schedule with no model: use it when the check is deterministic (a status, a file, an API, a count). {} The person sees the whole script in an approval card before it is saved. On routine_update, null removes the script.", script_contract()),
+                "description": format!("A shell script that runs on schedule with no model: use it when the check is deterministic (a status, a file, an API, a count). {} The person sees the whole script in an approval card before it is saved, unless their approvals are set to Approve all. On routine_update, null removes the script.", script_contract()),
             }),
         );
         props.put("followUp", json!({"type": "boolean", "description": "With a script: true makes you take a turn after a run the script did not end with {\"wakeAgent\": false}, with `instructions` and the script's output as your input (gather the facts in the script, write the message in the follow-up). false or left out: the script's output is the result."}));

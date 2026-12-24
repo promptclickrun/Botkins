@@ -200,6 +200,7 @@ impl Updater for HeadlessUpdates {
         options.preview = self.service.auto_choice().then(|| self.preview.clone());
         // The install job saves the copy: it may be another user's, and it is there when this host is stopped.
         options.backup = None;
+        options.installer_stays = true;
         let data = self.data.clone();
         options.backup_path = Some(Arc::new(move || preview_backup_path(&data)));
         options.words = Words { check: CHECK_WORDS.to_owned(), install: INSTALL_WORDS.to_owned() };

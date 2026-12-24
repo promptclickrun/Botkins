@@ -254,6 +254,10 @@ impl Ctx {
             cancel: CancellationToken::new(),
             ..Asking::default()
         };
+        // Only the cards for a credential, a code and a send are permissions here.
+        if asking.view.text("kind") == Some("permission") {
+            return self.ws.asks.always_ask(&self.ws, asking, "credentials have their own rules, and those for a recipient were applied").await;
+        }
         self.ws.asks.request(&self.ws, asking).await
     }
 

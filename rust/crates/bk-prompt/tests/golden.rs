@@ -110,6 +110,19 @@ fn session_prompts_match_the_javascript() {
     println!("{total} prompt cases match");
 }
 
+/// The recorded answers name each file as a Mac does. On Windows the JavaScript joins them with `\`.
+fn on_this_system(output: &str) -> String {
+    let mut parts = output.split(ROOT_MARKER);
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let (path, rest) = part.split_at(part.find('"').unwrap_or(0));
+        out.push_str(ROOT_MARKER);
+        out.push_str(&path.replace('/', std::path::MAIN_SEPARATOR_STR));
+        out.push_str(rest);
+    }
+    out
+}
+
 #[test]
 fn project_contexts_match_the_javascript() {
     let cases: Vec<ContextCase> = serde_json::from_str(&fixture("project-context.json")).expect("project-context.json parses");
@@ -127,8 +140,9 @@ fn project_contexts_match_the_javascript() {
         let folder = if case.cwd == "." { root.clone() } else { format!("{root}/{}", case.cwd) };
         fs::create_dir_all(&folder).unwrap();
         let actual = project_context(Path::new(&folder), case.coding).replace(&root, ROOT_MARKER);
-        if actual != case.output {
-            failures.push(format!("case {:?}: {}", case.name, first_difference(&case.output, &actual)));
+        let expected = on_this_system(&case.output);
+        if actual != expected {
+            failures.push(format!("case {:?}: {}", case.name, first_difference(&expected, &actual)));
         }
     }
     assert!(failures.is_empty(), "{} of {total} project-context cases differ:\n{}", failures.len(), failures.join("\n"));

@@ -55,6 +55,7 @@ import { FilePages, FRAME_CSP, guardedFramePage, normalizePanelFrameIds, panelKe
 import { guardedPage, unshadow } from "./view-guard.mjs";
 import { adoptFolder, APP_NAME, dataHome, env } from "./home.mjs";
 import { canvasColor } from "./preferences.mjs";
+import { titleBarOptions } from "./title-bar.mjs";
 import { computerName } from "./nearby.mjs";
 import { HIDDEN_FLAG, loginItem, startedHidden } from "./startup.mjs";
 import { parseJoinUrl } from "./remote/link-client.mjs";
@@ -72,6 +73,7 @@ import { ProfileManager } from "./profile.mjs";
 import { asPerson } from "./device-call.mjs";
 import { createQuickChatManager, quickChatField } from "./quick-chat.mjs";
 import { createHoldDictateManager, holdDictateField, SYSTEM_SETTINGS_URLS } from "./hold-dictate.mjs";
+import { readHeldKeys } from "./hold-keys.mjs";
 
 // Use the Botkins path for an existing installation. A development run never changes it.
 if (app.isPackaged && !env("DATA_DIR")) adoptFolder({ appData: app.getPath("appData") });
@@ -562,6 +564,7 @@ function openWindow() {
     // The theme's own paper, so the window never flashes another color while its page loads.
     backgroundColor: canvasColor(workspace?.state.settings.appearance, nativeTheme.shouldUseDarkColors),
     autoHideMenuBar: true,
+    ...titleBarOptions(),
     webPreferences: {
       preload: fileURLToPath(new URL("./preload.cjs", import.meta.url)),
       sandbox: true,
@@ -1371,6 +1374,8 @@ else
         await shell.openExternal(url);
         return true;
       },
+      holdDictateKeys: (held) => readHeldKeys(held),
+      holdDictatePause: (on) => holdDictateManager.pause(on === true),
       holdDictatePhase: (payload) => {
         const phase = String(payload?.phase ?? "offline");
         const detail = typeof payload?.detail === "string" ? payload.detail.trim() : "";

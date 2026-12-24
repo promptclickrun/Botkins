@@ -23,7 +23,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     api::{self, ApiError, CALL, segment},
-    asks::Ask,
     bridge::Endpoint,
     config::{self, AGENT, COMPACTION_SYSTEM},
     failure::{self, Failure, Outcome},
@@ -48,6 +47,10 @@ const MCP_WAIT: Duration = Duration::from_secs(10);
 const TOOL_TIME_MS: u64 = 86_400_000;
 /// How often a running command is asked for what it printed.
 const SHELL_EVERY: Duration = Duration::from_millis(1500);
+/// The first wait before a command is asked again to go to the background, and twice as long each time.
+const RELEASE_EVERY: Duration = Duration::from_millis(100);
+/// How long a Stop waits for the receipts of the commands that a steer moved.
+const RECEIPT_WAIT: Duration = Duration::from_secs(2);
 /// What a prompt hook that blocks says.
 pub const PLAN_LINE: &str = "Plan mode: do not change any file. Work out a plan, show it, and ask before carrying it out.\n\n";
 /// The engine session's agent in plan mode.
@@ -117,10 +120,9 @@ pub struct State {
     pub mcp_resolved: Map<String, Value>,
     pub plan: Value,
     pub plan_set: bool,
-    pub ask_epoch: u64,
-    pub asks: Vec<Arc<Ask>>,
+    /// How many permission and question cards are open.
+    pub open_cards: usize,
     pub mcp_grants: Vec<(String, Instant)>,
-    pub steer_posts: Vec<(String, bool)>,
     pub scrubber: Option<((u64, usize, usize), Arc<Scrubber>)>,
     pub secrets_version: u64,
     pub send_timing: std::collections::HashSet<String>,
@@ -180,10 +182,8 @@ impl Session {
                 mcp_resolved: Map::new(),
                 plan: json!({"rows": [], "dependencies": []}),
                 plan_set: false,
-                ask_epoch: 0,
-                asks: Vec::new(),
+                open_cards: 0,
                 mcp_grants: Vec::new(),
-                steer_posts: Vec::new(),
                 scrubber: None,
                 secrets_version: 0,
                 send_timing: Default::default(),
@@ -732,6 +732,7 @@ impl Session {
             profile_tools: profile,
             pre_tool_hook: spec.plugin_hooks.iter().any(|hook| hook == "onPreToolUse"),
             native_admission: self.host().is_ok_and(|host| host.native_admission()),
+            saves_first: true,
         }
         .to_value()
     }
@@ -1135,6 +1136,17 @@ impl Session {
         if ended.is_err() {
             self.cancel_commands();
         }
+        // After a failure, or a Stop that came as the turn ended, a command that a steer moved still runs and a steer that
+        // was not read still waits. Nothing goes on without the turn.
+        let engine_id = self.lock().engine.as_ref().map(|engine| engine.id.clone());
+        if (ended.is_err() || stopped)
+            && let (Some(server), Some(engine_id)) = (host.running(), engine_id)
+        {
+            let read = self.cancel_steers(&server, &engine_id).await;
+            if self.end_moved_shells(&server).await.is_some() || read {
+                self.interrupt(&server, &engine_id).await;
+            }
+        }
         let (text, finish, release) = {
             let mut state = self.lock();
             let ctx = self.ctx(&mut state);
@@ -1391,6 +1403,7 @@ impl Session {
         if self.lock().live.turn.as_ref().is_some_and(|turn| turn.goal.is_some()) {
             self.pause_goal(server, engine_id).await;
         }
+        let idle = self.end_moved_shells(server).await.unwrap_or(idle);
         for _ in 0..5 {
             if self.interrupt(server, engine_id).await != Some(false) {
                 return !idle;
@@ -1615,6 +1628,12 @@ impl Session {
                     tokio::spawn(self.clone().finish_goal());
                 }
                 After::Delivered => {}
+                After::Release => {
+                    let turn = self.lock().live.turn.as_ref().map(|turn| turn.id.clone());
+                    if let Some(turn) = turn {
+                        tokio::spawn(self.clone().release_shells(turn));
+                    }
+                }
             }
         }
     }
@@ -1804,8 +1823,7 @@ impl Session {
             },
             None => message,
         };
-        // Open cards are decided as cancelled first, so the model sees the steer instead of a wait.
-        self.cancel_asks().await;
+        let (answered, posting) = oneshot::channel();
         let (engine_id, turn_id, mut body) = {
             let mut state = self.lock();
             let body = {
@@ -1818,6 +1836,7 @@ impl Session {
             let Some(turn) = state.live.turn.as_mut().filter(|turn| turn.posted && !turn.ended && !turn.cancel.is_cancelled()) else { return Ok(false) };
             // Counted before it goes out, so the turn can't end in between without it.
             turn.steers.pending += 1;
+            turn.steers.posting = Some(posting);
             (engine_id, turn.id.clone(), body)
         };
         body["delivery"] = json!("steer");
@@ -1826,11 +1845,13 @@ impl Session {
         let id = answer.as_ref().ok().and_then(|answer| answer.pointer("/data/id")).and_then(Value::as_str).map(str::to_owned);
         let mut after = Vec::new();
         let mut hold = false;
+        let mut over = true;
         {
             let mut state = self.lock();
             let ctx = self.ctx(&mut state);
             let mut finish = false;
             if let Some(turn) = state.live.turn.as_mut().filter(|turn| turn.id == turn_id && !turn.ended) {
+                over = false;
                 let steers = &mut turn.steers;
                 match &id {
                     // The engine takes it and goes on: an ending it sent before is not this turn's end.
@@ -1851,17 +1872,22 @@ impl Session {
                         finish = steers.pending == 0 && steers.ended_meanwhile;
                     }
                 }
-                if let Some(id) = &id {
-                    state.steer_posts.push((id.clone(), false));
-                }
             }
             if finish {
                 state.live.finish_execution(&ctx, &mut after);
             }
         }
+        // A Stop that waited for this takes it back now.
+        drop(answered);
         self.carry_out(after).await;
+        if over && let Some(id) = &id {
+            return Ok(self.take_back(&server, &engine_id, id).await);
+        }
         if hold && let Some(generation) = generation {
             self.interrupt_generation(&server, &engine_id, &turn_id, generation).await;
+        }
+        if hold {
+            tokio::spawn(self.clone().release_shells(turn_id));
         }
         match answer {
             Ok(_) => Ok(true),
@@ -1873,11 +1899,18 @@ impl Session {
     async fn interrupt_generation(&self, server: &Server, engine_id: &str, turn_id: &str, generation: crate::gateway::Generation) {
         let release = {
             let mut state = self.lock();
-            if state.stop_requested || state.closed || !state.asks.is_empty() || !state.native_jobs.is_empty() || state.active_bridge > 0 {
+            if state.stop_requested || state.closed || state.open_cards > 0 || !state.native_jobs.is_empty() || state.active_bridge > 0 {
                 return;
             }
             let Some(turn) = state.live.turn.as_mut() else { return };
-            if turn.id != turn_id || turn.ended || turn.goal.is_some() || turn.preempting || turn.interrupted || turn.steers.pending == 0 {
+            if turn.id != turn_id
+                || turn.ended
+                || turn.goal.is_some()
+                || turn.preempting
+                || turn.interrupted
+                || turn.cancel.is_cancelled()
+                || turn.steers.pending == 0
+            {
                 return;
             }
             let Some(release) = generation() else { return };
@@ -1897,15 +1930,131 @@ impl Session {
         }
     }
 
-    /// Stop must remove undelivered inbox items before the engine sees the aborted tool result.
-    async fn cancel_steers(&self, server: &Server, engine_id: &str) {
+    /// The model reads a steer only when its running tools return, so a long command would hold it. The engine moves the
+    /// command to the background: it keeps running, the steer is read now, and the result comes later in this turn, as for
+    /// a command whose time ran out. Other tools aren't touched. The engine gives the same empty answer when the command
+    /// isn't registered yet, so this asks again, less and less often, until the command has moved or the steer is read.
+    async fn release_shells(self: Arc<Self>, turn_id: String) {
+        let mut wait = RELEASE_EVERY;
+        let mut run = None;
+        let mut failed = false;
+        loop {
+            let engine_id = {
+                let mut state = self.lock();
+                let held = state.live.holding_steer(&turn_id);
+                if held.is_empty() || state.stop_requested || state.closed {
+                    return;
+                }
+                let Some(engine_id) = state.engine.as_ref().map(|engine| engine.id.clone()) else { return };
+                let Some(turn) = state.live.turn.as_mut() else { return };
+                if run.is_none() {
+                    turn.shells.releasing += 1;
+                }
+                if *run.get_or_insert(turn.shells.releasing) != turn.shells.releasing {
+                    return;
+                }
+                // Noted before the request, so a Stop that races it still ends the command.
+                for shell in held {
+                    turn.shells.moved.entry(shell).or_default();
+                }
+                engine_id
+            };
+            let Some(server) = self.host().ok().and_then(|host| host.running()) else { return };
+            // The steer is taken either way: at worst it is read when the command ends.
+            if let Err(error) = server.api.post(&format!("{}/background", session_path(&engine_id)), None, None, Duration::from_secs(2)).await
+                && !std::mem::replace(&mut failed, true)
+            {
+                tracing::warn!("Could not move a command to the background for steering: {}", self.scrub(&error.message));
+            }
+            sleep(wait).await;
+            wait *= 2;
+        }
+    }
+
+    /// Ends the commands that a steer moved to the background. Each one's end wakes the session, so this waits for that
+    /// receipt: the interrupt that follows then also ends the reply it started. `None` when there was no command to end;
+    /// otherwise whether the session is idle now, so that the interrupt brings no ending.
+    async fn end_moved_shells(&self, server: &Server) -> Option<bool> {
+        let (folder, ending) = {
+            let mut state = self.lock();
+            let folder = state.engine.as_ref().map(|engine| engine.folder.clone());
+            let turn = state.live.turn.as_mut().filter(|turn| !turn.shells.moved.is_empty())?;
+            turn.shells.ending = true;
+            let ending: Vec<(String, oneshot::Receiver<()>)> = turn
+                .shells
+                .moved
+                .iter_mut()
+                .map(|(shell, waits)| {
+                    let (over, wait) = oneshot::channel();
+                    *waits = Some(over);
+                    (shell.clone(), wait)
+                })
+                .collect();
+            (folder, ending)
+        };
+        let end = |shell: String, over: oneshot::Receiver<()>| {
+            let folder = folder.clone();
+            async move {
+                let path = format!("/api/shell/{}", segment(&shell));
+                if let Err(error) = server.api.delete(&path, folder.as_deref()).await
+                    && !error.is_missing()
+                {
+                    tracing::warn!("Could not stop a command: {}", self.scrub(&error.message));
+                }
+                let _ = over.await;
+            }
+        };
+        let _ = tokio::time::timeout(RECEIPT_WAIT, futures_util::future::join_all(ending.into_iter().map(|(shell, over)| end(shell, over)))).await;
+        let mut state = self.lock();
+        let turn = state.live.turn.as_mut()?;
+        turn.shells.moved.clear();
+        turn.shells.ending = false;
+        Some(turn.goal.is_some() || turn.shells.waiting)
+    }
+
+    /// Stop must remove undelivered inbox items before the engine sees the aborted tool result. It waits for a message on its
+    /// way: one that arrived behind the interrupt would start a reply that nobody follows. True when the model has one of
+    /// them already.
+    async fn cancel_steers(self: &Arc<Self>, server: &Server, engine_id: &str) -> bool {
+        let posting = self.lock().live.turn.as_mut().and_then(|turn| turn.steers.posting.take());
+        if let Some(posting) = posting {
+            let _ = tokio::time::timeout(RECEIPT_WAIT, posting).await;
+        }
         let waiting: Vec<String> = {
             let state = self.lock();
             state.live.turn.as_ref().map(|turn| turn.steers.waiting.iter().cloned().collect()).unwrap_or_default()
         };
+        let mut read = false;
         for id in waiting {
-            let _ = server.api.delete(&format!("{}/inbox/{}", session_path(engine_id), segment(&id)), None).await;
+            match self.take_from_inbox(server, engine_id, &id).await {
+                Ok(()) => {
+                    if let Some(turn) = self.lock().live.turn.as_mut()
+                        && turn.steers.waiting.remove(&id)
+                    {
+                        turn.steers.pending = turn.steers.pending.saturating_sub(1);
+                    }
+                }
+                Err(error) => read |= error.is_missing(),
+            }
         }
+        read
+    }
+
+    async fn take_from_inbox(&self, server: &Server, engine_id: &str, id: &str) -> Result<(), ApiError> {
+        server.api.delete(&format!("{}/inbox/{}", session_path(engine_id), segment(id)), None).await.map(|_| ())
+    }
+
+    /// The turn ended while the message was on its way, and the idle engine would answer it with nobody there. False when it
+    /// could be taken back, so that it waits for the next turn. A reply that it began already ends here.
+    async fn take_back(&self, server: &Server, engine_id: &str, id: &str) -> bool {
+        if self.take_from_inbox(server, engine_id, id).await.is_ok() {
+            return false;
+        }
+        let alone = self.lock().live.turn.as_ref().is_none_or(|turn| turn.ended);
+        if alone {
+            self.interrupt(server, engine_id).await;
+        }
+        true
     }
 
     // ── Everything else ─────────────────────────────────────────────────────────────────────────

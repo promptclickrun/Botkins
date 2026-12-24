@@ -60,8 +60,11 @@ impl Guard {
             .object("env")
             .map(|env| env.iter().filter_map(|(name, value)| value.as_str().map(|value| (name.clone(), value.to_owned()))).collect())
             .unwrap_or_default();
-        let mut command = Command::new(message.text("file").unwrap_or_default());
-        command.args(message.list("args").iter().filter_map(Value::as_str)).env_clear().envs(env);
+        let file = message.text("file").unwrap_or_default();
+        let args: Vec<&str> = message.list("args").iter().filter_map(Value::as_str).collect();
+        let mut command = Command::new(file);
+        bk_base::os::arguments(command.as_std_mut(), file, &args);
+        command.env_clear().envs(env);
         bk_base::os::complete_environment(command.as_std_mut());
         match command.spawn() {
             Ok(child) => {

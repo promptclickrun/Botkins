@@ -47,7 +47,10 @@ impl Host {
     }
 
     fn with(more: impl Fn(&mut Command) -> &mut Command) -> Self {
-        let root = short_folder();
+        Self::in_folder(short_folder(), more)
+    }
+
+    fn in_folder(root: tempfile::TempDir, more: impl Fn(&mut Command) -> &mut Command) -> Self {
         let child = more(program(root.path()).args(["run", "--incomplete"])).spawn().unwrap();
         let host = Self { root, child };
         host.until("it answers", |host| program(host.root.path()).arg("status").status().unwrap().success());
@@ -226,6 +229,26 @@ fn a_workspace_that_waits_for_itself_is_replaced() {
     host.until("it stopped", |host| host.roles().is_empty());
 }
 
+/// A turn's plugin folders are never removed while the host runs, so those of the runs before go when it starts.
+#[test]
+fn the_plugin_folders_of_the_last_run_go_at_a_start() {
+    let root = short_folder();
+    let data = root.path().join("host/data");
+    let left = data.join(".botkins-plugin-runtime/chat/plugin-0123456789");
+    let kept = data.join(".botkins-plugin-data/plugin");
+    for folder in [&left, &kept] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("plugin.json"), "{}").unwrap();
+    }
+    let host = Host::in_folder(root, |command| command);
+    let data = host.root.path().join("host/data");
+    assert!(!data.join(".botkins-plugin-runtime").exists(), "the last run's folders are out of the way");
+    assert!(data.join(".botkins-plugin-data/plugin/plugin.json").exists(), "what a plugin keeps stays");
+    host.until("their files are gone", |_| {
+        std::fs::read_dir(&data).unwrap().flatten().all(|entry| !entry.file_name().to_string_lossy().starts_with(".botkins-plugin-runtime"))
+    });
+}
+
 #[test]
 fn a_second_start_leaves_the_first_alone() {
     let host = Host::start();
@@ -258,4 +281,40 @@ fn of_two_that_start_at_once_one_runs() {
     let _ = both.remove(loser).wait();
     let host = Host { root, child: both.remove(0) };
     host.until("the other answers", |host| program(host.root.path()).arg("status").status().unwrap().success());
+}
+
+/// A script passed `BOTKINS_DATA_DIR` on to the app, and the app made a trial of the person's own folder: the paired computers,
+/// which only the keychain opens, were saved as none.
+#[test]
+fn a_trial_does_not_start_where_a_person_has_their_own_botkins() {
+    // Phone access is off in a new folder, so a host like any other tells nobody of itself.
+    let mut host = Host::with(|command| command.arg("--live"));
+    let folder = host.root.path().join("host");
+    program(host.root.path()).arg("stop").status().unwrap();
+    host.child.wait().unwrap();
+    let pairings = folder.join("data/remote-hosts.json");
+    let saved = r#"{"current":null,"unified":true,"hosts":[{"name":"Studio","addedAt":5,"pairing":{"wrapped":"another key's"}}],"joins":[]}"#;
+    std::fs::write(&pairings, saved).unwrap();
+    for trial in [&["run", "--shell", "--trial", "--incomplete"][..], &["run", "--incomplete"]] {
+        let refused = program(host.root.path()).arg("--root").arg(&folder).args(trial).stderr(Stdio::piped()).output().unwrap();
+        assert!(!refused.status.success());
+        let said = String::from_utf8(refused.stderr).unwrap();
+        assert!(said.contains("has your own Botkins data, so a trial can't run on it"), "{said}");
+    }
+    assert_eq!(std::fs::read_to_string(&pairings).unwrap(), saved);
+    // A start without the key that opens them keeps them, whatever it saves.
+    host.child = program(host.root.path()).args(["run", "--incomplete", "--live"]).spawn().unwrap();
+    host.until("it answers", |host| program(host.root.path()).arg("status").status().unwrap().success());
+    program(host.root.path()).arg("stop").status().unwrap();
+    host.child.wait().unwrap();
+    let after: serde_json::Value = serde_json::from_slice(&std::fs::read(&pairings).unwrap()).unwrap();
+    assert_eq!(after["hosts"], serde_json::from_str::<serde_json::Value>(saved).unwrap()["hosts"]);
+    // A copy of the folder may be tried.
+    let copy = host.root.path().join("copy");
+    std::fs::create_dir_all(copy.join("data")).unwrap();
+    std::fs::copy(folder.join("data/own-folder.json"), copy.join("data/own-folder.json")).unwrap();
+    let mut tried = program(host.root.path()).arg("--root").arg(&copy).args(["run", "--incomplete"]).spawn().unwrap();
+    host.until("the copy answers", |host| program(host.root.path()).arg("--root").arg(&copy).arg("status").status().unwrap().success());
+    program(host.root.path()).arg("--root").arg(&copy).arg("stop").status().unwrap();
+    tried.wait().unwrap();
 }

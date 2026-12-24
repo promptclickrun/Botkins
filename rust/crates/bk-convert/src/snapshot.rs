@@ -54,15 +54,15 @@ fn write_durable(path: &Path, bytes: &[u8]) -> Result<()> {
         }
         file.sync_all().map_err(io)?;
     }
-    fs::rename(&temp, path).map_err(io)?;
+    bk_base::os::rename(&temp, path).map_err(io)?;
     sync_folder(path.parent());
     Ok(())
 }
 
-/// Makes the names in a folder durable. Where a folder cannot be opened for this, the rename stays as safe as the system makes it.
+/// Makes the names in a folder durable. Where that fails, the rename stays as safe as the system makes it.
 fn sync_folder(folder: Option<&Path>) {
-    if let Some(file) = folder.and_then(|folder| fs::File::open(folder).ok()) {
-        let _ = file.sync_all();
+    if let Some(folder) = folder {
+        let _ = bk_base::os::sync_folder(folder);
     }
 }
 
@@ -75,7 +75,7 @@ fn sync_tree(path: &Path) -> Result<()> {
         }
         sync_folder(Some(path));
     } else if meta.is_file() {
-        fs::File::open(path).and_then(|file| file.sync_all()).map_err(io)?;
+        bk_base::os::sync_file(path).map_err(io)?;
     }
     Ok(())
 }
@@ -399,7 +399,7 @@ fn move_aside(live: &Path, old: &Path) -> Result<()> {
     if let Some(parent) = old.parent() {
         private_dir(parent)?;
     }
-    fs::rename(live, old).map_err(io)
+    bk_base::os::rename(live, old).map_err(io)
 }
 
 /// Puts each staged name in place of the live one, which is kept in `old`. Safe to run again after any interruption: a step that is
@@ -419,7 +419,7 @@ fn swap_in(dir: &Path, root: &Path, put: &[String], away: &[String]) -> Result<(
         step("undo:swap-name");
         // What was made anew under this name after a swap that was cut off is set aside as well.
         move_aside(&live, &old.join(".again").join(name))?;
-        fs::rename(&staged, live).map_err(io)?;
+        bk_base::os::rename(&staged, live).map_err(io)?;
     }
     sync_folder(Some(dir));
     Ok(())
@@ -436,14 +436,14 @@ fn swap_back(dir: &Path, root: &Path, put: &[String], away: &[String]) {
         let live = dir.join(name);
         if !gone(&live) {
             if gone(&new.join(name)) {
-                let _ = fs::rename(&live, new.join(name));
+                let _ = bk_base::os::rename(&live, new.join(name));
             } else if fs::symlink_metadata(&live).is_ok_and(|meta| meta.is_dir()) {
                 let _ = fs::remove_dir_all(&live);
             } else {
                 let _ = fs::remove_file(&live);
             }
         }
-        let _ = fs::rename(&kept, &live);
+        let _ = bk_base::os::rename(&kept, &live);
     }
     sync_folder(Some(dir));
 }

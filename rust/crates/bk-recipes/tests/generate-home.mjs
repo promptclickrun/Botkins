@@ -1,6 +1,7 @@
 // What the JavaScript `HomeWidgets` (home-widgets.mjs) does on a made-up workspace: every refusal of the
 // render_widget tool, the rows it keeps, and the life of a saved widget (save, refresh, publish, pause, remove).
 // The routines are a stand-in: only what a widget puts in them (name, prompt, enabled) is compared.
+import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { DESKTOP, hash, sections, write } from "./lib.mjs";
 
@@ -11,7 +12,7 @@ sections.home = async () => {
   process.env.TZ = "UTC";
   const realNow = Date.now;
   Date.now = () => NOW;
-  const { HomeWidgets } = await import(path.join(DESKTOP, "home-widgets.mjs"));
+  const { HomeWidgets } = await import(pathToFileURL(path.join(DESKTOP, "home-widgets.mjs")).href);
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   const norm = (v) => typeof v === "string" && uuid.test(v) ? "UUID" : Array.isArray(v) ? v.map(norm) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, norm(x)])) : v;
 

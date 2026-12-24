@@ -1,7 +1,7 @@
 // Helpers of the golden generators: the real JavaScript modules, a ZIP builder, and where the answers are written.
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
 import { crc32, deflateRawSync } from "node:zlib";
@@ -127,7 +127,7 @@ export function tree(dir, only = (name) => /\.(md|jsonl|json)$/.test(name)) {
     for (const name of names) {
       const path = join(folder, name);
       if (statSync(path).isDirectory()) walk(path);
-      else if (only(name)) out[path.slice(dir.length + 1)] = readFileSync(path, "utf8");
+      else if (only(name)) out[path.slice(dir.length + 1).split(sep).join("/")] = readFileSync(path, "utf8");
     }
   };
   walk(dir);

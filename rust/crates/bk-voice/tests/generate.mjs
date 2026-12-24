@@ -20,7 +20,6 @@ const voiceMod = await import(join(js, "link/voice.mjs"));
 const citations = await import(join(js, "link/voice-citations.mjs"));
 const desk = await import(join(js, "voicedesk.mjs"));
 const context = await import(join(js, "voice-context.mjs"));
-const hold = await import(join(js, "hold-dictate.mjs"));
 
 export const b64 = (bytes) => Buffer.from(bytes).toString("base64");
 const run = (fn) => {
@@ -384,15 +383,6 @@ const expandDeep = (value) => {
   const equal = [];
   for (const [a, b] of [[{}, {}], [{ a: sha(1) }, { a: sha(1) }], [{ a: sha(1) }, { a: sha(2) }], [{ a: sha(1), b: sha(2) }, { b: sha(2), a: sha(1) }], [{ a: sha(1) }, { a: sha(1), b: sha(2) }], [null, {}], [{}, null]]) equal.push({ in: { a, b }, out: context.hashesEqual(a, b) });
   write("digest", { sensitive, filter, hidden, sanitize, truncate, format, parse, equal });
-}
-
-// ── Hold to dictate ──
-{
-  const patches = [undefined, {}, { enabled: true }, { enabled: false, key: "fn" }, { key: "f5" }, { holdKey: "left-option" }, { key: "nope" }, { enabled: "yes" }, { extra: 1 }, null, [], "x", 3, { enabled: null }, { key: null }, { key: "option-space", enabled: true }, { holdKey: "fn", key: "f5" }];
-  const currents = [undefined, { enabled: true, key: "fn" }, { holdKey: "f5" }, { enabled: "x", key: "zzz" }, null];
-  const field = [];
-  for (const patch of patches) for (const current of currents) field.push({ in: { patch: patch === undefined ? "undefined" : patch, current: current === undefined ? "undefined" : current }, out: run(() => (current === undefined ? hold.holdDictateField(patch) : hold.holdDictateField(patch, current))) });
-  write("hold", { field, choices: hold.HOLD_KEY_CHOICES, script: hold.MAC_HOLD_MONITOR_SCRIPT, prompts: hold.PERMISSION_PROMPTS, urls: hold.SYSTEM_SETTINGS_URLS });
 }
 
 // ── Which turn an event belongs to ──

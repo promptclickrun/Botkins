@@ -11,6 +11,10 @@ import * as isolation from "./gen/isolation.mjs";
 import { refs } from "./gen/lib.mjs";
 import * as W from "./world.mjs";
 
+// The turn answers come from a fake `docker` that is a shell script, which Windows starts no program from: it would
+// record that every turn is refused. Stop before anything is removed, so the recorded answers stay.
+if (process.platform === "win32") throw new Error("these answers are recorded on Mac or Linux");
+
 const dir = new URL("./golden/", import.meta.url);
 mkdirSync(dir, { recursive: true });
 // Stored gzipped: the cases repeat themselves, so the files are a twentieth of their size and stay reviewable in a diff of the generator.

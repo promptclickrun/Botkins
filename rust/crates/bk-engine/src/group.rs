@@ -16,7 +16,7 @@ use bk_core::{
     people::guest_origin,
     rules,
 };
-use bk_models::failover::{health_failure, is_request_too_large};
+use bk_models::failover::health_failure;
 use bk_state::{Bot, Chat, State};
 use bk_talk::groups;
 
@@ -328,12 +328,7 @@ impl TurnEngine {
     /// Notes that a bot didn't answer, and why. Gives how the run ends when none did.
     fn missed(&self, ws: &Workspace, turn: &Turn, bot: &str, error: &Failure, failures: &mut Vec<Value>) -> &'static str {
         let more = turn.state().more.clone();
-        let detail = if is_request_too_large(&error.as_value()) {
-            "This message or its attachments are too large to send. Remove large files or split it up."
-        } else {
-            more.text("filterDetail").or_else(|| more.text("failoverDetail")).unwrap_or_else(|| error.message())
-        };
-        failures.push(json!({"botId": bot, "detail": detail}));
+        failures.push(json!({"botId": bot, "detail": crate::failures::told(&more, error)}));
         if let Some(run) = ws.write().run_mut(&turn.run_id) {
             run.extra.put("failures", failures.clone());
         }

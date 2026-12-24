@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { chatDisplayField, chosenChatDisplay, cleanChatDisplay, DEFAULT_CHAT_DISPLAY } from "../desktop/link/settings-sync.mjs";
 import { settleChatDisplay } from "../src/chatDisplay.ts";
 import { CompletionScroll, finalReplyIndex } from "../src/completionScroll.ts";
 
@@ -7,11 +8,26 @@ const working = { id: "turn", chatId: "chat", time: 1, status: "Working" };
 const done = { ...working, status: "Completed" };
 const chat = { id: "chat", messages: [] };
 
-test("the device defaults to latest, including unknown stored values", () => {
-  for (const value of [undefined, null, "other", "latest"]) {
-    assert.equal(settleChatDisplay({ completionPosition: value }).completionPosition, "latest");
+test("the reply's beginning is the default; only a chosen latest stands against it", () => {
+  // "latest" without the mark is what the whole record held before the default changed.
+  for (const value of [undefined, null, "other", "latest", "beginning"]) {
+    assert.equal(settleChatDisplay({ completionPosition: value }).completionPosition, "beginning");
   }
-  assert.equal(settleChatDisplay({ completionPosition: "beginning" }).completionPosition, "beginning");
+  assert.equal(settleChatDisplay({ completionPosition: "latest", completionPicked: true }).completionPosition, "latest");
+});
+
+test("the computer records a choice and lets an unchosen latest go", () => {
+  const old = { ...DEFAULT_CHAT_DISPLAY, completionPosition: "latest" };
+  // Read at start, or merged with another change: the old default gives way.
+  assert.equal(chatDisplayField(chosenChatDisplay(old)).completionPosition, "beginning");
+  assert.equal(chatDisplayField({ markdown: false }, old).completionPosition, "beginning");
+  // An older app sends only what was picked, so its "latest" is a choice and survives the next start.
+  const picked = chatDisplayField({ completionPosition: "latest" }, old);
+  assert.deepEqual([picked.completionPosition, picked.completionPicked], ["latest", true]);
+  assert.equal(chatDisplayField(chosenChatDisplay(picked)).completionPosition, "latest");
+  assert.equal(chatDisplayField({ markdown: false }, picked).completionPosition, "latest");
+  assert.equal(cleanChatDisplay(picked).completionPicked, true);
+  assert.equal(DEFAULT_CHAT_DISPLAY.completionPosition, "beginning");
 });
 
 test("a successful completion waits for visibility and a rendered reply, then fires once", () => {

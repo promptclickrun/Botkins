@@ -2,12 +2,12 @@
 // Every answer comes from the JavaScript modules in desktop/desktop, run as they are.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join, resolve } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const host = resolve(here, "../../../../desktop/desktop");
-const load = (file) => import(join(host, file));
+const load = (file) => import(pathToFileURL(join(host, file)).href);
 const limits = await load("task-limits.mjs");
 const rules = await load("link/task-pipelines.mjs");
 const tasks = await load("tasks.mjs");

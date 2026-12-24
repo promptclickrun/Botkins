@@ -4,11 +4,11 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const js = join(here, "..", "..", "..", "..", "desktop", "desktop");
-const load = (name) => import(join(js, name));
+const load = (name) => import(pathToFileURL(join(js, name)).href);
 const out = (name, cases) => {
   mkdirSync(join(here, "golden"), { recursive: true });
   const text = JSON.stringify(cases);

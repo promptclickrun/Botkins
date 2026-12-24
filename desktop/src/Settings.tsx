@@ -348,7 +348,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           {section === "appearance" && (
             <AppearanceSettings settings={preferences} change={changePreferences} fail={fail} bot={previewBot} open={setSection} manageConversations={teamCan(state, "settings", "manage")} />
           )}
-          {section === "sliders" && <ThinkingStyleSettings settings={preferences} change={changePreferences} fail={fail} bot={previewBot} />}
+          {section === "sliders" && <ThinkingStyleSettings settings={preferences} change={changePreferences} fail={fail} />}
           {section === "chats" && <>
             {preferences.appearance && <AppearanceStudio appearance={preferences.appearance} bot={previewBot} />}
             <ChatDisplaySettings
@@ -633,17 +633,17 @@ function About() {
     catch (error) { setProblem(errorText(error)); }
     finally { setWorking(false); }
   }
-  const openRelease = () => void api.openAppRelease().catch((error) => setProblem(errorText(error)));
-  /** From a preview to stable: what can't be promised is in the question, before the yes. */
+  const openRelease = (back = false) => void api.openAppRelease(back).catch((error) => setProblem(errorText(error)));
+  /** To the earlier release: what can't be promised is in the question, before the yes. */
   function goBack(back: NonNullable<AppUpdate["back"]>) {
-    if (!back.canInstall) return openRelease();
+    if (!back.canInstall) return openRelease(true);
     if (!window.confirm("Go back to Botkins " + back.version + " and restart?\n\n" + (back.warning ?? "Your data stays as it is now."))) return;
     void change(() => api.goBackAppUpdate());
   }
   const status = update?.status;
   const busy = working || status === "downloading" || status === "restarting";
-  const preview = !!update?.latest?.includes("-preview.");
-  const label = status === "current" ? "You’re up to date." : status === "available" ? (preview ? "Preview " : "Version ") + update?.latest + " is available." + (preview && !update?.current.includes("-preview.") ? " Your data is copied first." : "")
+  const preview = !!update?.latestIsPreview;
+  const label = status === "current" ? "You’re up to date." : status === "available" ? (preview ? "Preview " : "Version ") + update?.latest + " is available." + (preview && !update?.currentIsPreview ? " Your data is copied first." : "")
     : status === "checking" ? "Checking GitHub…" : status === "downloading" ? "Downloading update…" : status === "restarting" ? "Restarting after the current request…" : "";
   useEffect(() => {
     api.appInfo().then(setInfo).catch(() => {});
@@ -672,7 +672,7 @@ function About() {
         <Row label="Updates" help={problem || update?.message || label || "Botkins checks GitHub Releases automatically."}>
           {(id) => <div className="set-buttons">
             <button id={id} type="button" className="set-button" disabled={working || status === "downloading" || status === "restarting"} onClick={() => void updateAction(!!update?.canInstall)}>{update?.canInstall ? "Update and restart" : "Check for updates"}</button>
-            {(status === "error" || (status === "available" && !update?.canInstall)) && <button type="button" className="set-button" onClick={openRelease}>Open release</button>}
+            {(status === "error" || (status === "available" && !update?.canInstall)) && <button type="button" className="set-button" onClick={() => openRelease()}>Open release</button>}
           </div>}
         </Row>
         {typeof update?.auto === "boolean" && <SwitchRow label="Install updates automatically"
@@ -687,10 +687,13 @@ function About() {
         {typeof update?.preview === "boolean" && <SwitchRow label="Preview builds"
           help={"Get new versions before they are finished, so they may have bugs." + (update.previewNote ? " " + update.previewNote : "")}
           checked={update.preview} disabled={busy} onChange={(on) => void change(() => api.setAppUpdatePreview(on))} />}
-        {update?.back && <Row label="Go back to stable" help={[update.back.message, update.back.warning].filter(Boolean).join(" ") || "Your data stays as it is now."}>
+        {update?.back && <Row label="Go back to an earlier version" help={[update.back.message, update.back.warning].filter(Boolean).join(" ") || "Your data stays as it is now."}>
           {(id) => <button id={id} type="button" className="set-button" disabled={busy} onClick={() => goBack(update.back!)}>{update.back!.canInstall ? "Go back to " + update.back!.version : "Open release"}</button>}
         </Row>}
-        {update?.backup && <ValueRow label="Data copy" value="Saved" help={"Your data from before the preview is in " + update.backup} />}
+        {update?.dataCopy?.state === "failed" ? <Row label="Data copy" help={update.dataCopy.message}>
+          {(id) => <button id={id} type="button" className="set-button" disabled={working} onClick={() => void change(() => api.dismissAppUpdateCopy())}>Dismiss</button>}
+        </Row> : update?.dataCopy ? <ValueRow label="Data copy" value="Saving…" help="Botkins is copying your data from the version before. You can go on working." />
+          : update?.backup && <ValueRow label="Data copy" value="Saved" help={"A copy of your earlier data is in " + update.backup} />}
         <ValueRow label="Electron" value={info?.electron ?? "…"} />
         <ValueRow label="Chromium" value={info?.chrome ?? "…"} />
         <ValueRow label="Platform" value={info ? platform[info.platform] ?? info.platform : "…"} />

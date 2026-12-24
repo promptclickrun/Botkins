@@ -61,20 +61,20 @@ export function WorkJobs({ jobs, open }: JobsProps) {
   </section>;
 }
 
-// The request panel already presents linked approvals. A parent can mirror a child's
+// Only what waits on the person leaves the activity: a failed helper or command is a row inside it
+// (WorkJobs), as on the phone. The request panel already presents linked approvals. A parent can mirror a child's
 // pending request, so show a single notice even when the panel isn't available.
 export function WorkNotices({ jobs, open, requests = [] }: JobsProps & { requests?: readonly { id: string }[] }) {
   const seen = new Set(requests.map(r => r.id));
   return <>{jobs.map(job => {
-    const waiting = job.status === "waiting";
-    if (!waiting && job.status !== "failed") return null;
+    if (job.status !== "waiting") return null;
     const ids = job.worker?.requests ?? [];
-    if (waiting && ids.length && ids.every(id => seen.has(id))) return null;
-    if (waiting) ids.forEach(id => seen.add(id));
+    if (ids.length && ids.every(id => seen.has(id))) return null;
+    ids.forEach(id => seen.add(id));
     return <div key={job.id} role="status" className="work-notice" data-status={job.status}>
       <button type="button" className="work-story-work" onClick={() => open(job)}>
         <TriangleAlert size={15} aria-hidden="true" />
-        <span>{job.label} {waiting ? "needs you" : "failed"}</span>
+        <span>{job.label} needs you</span>
         <ChevronRight size={13} aria-hidden="true" />
       </button>
     </div>;

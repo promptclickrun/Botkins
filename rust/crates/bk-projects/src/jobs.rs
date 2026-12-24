@@ -476,8 +476,9 @@ async fn conflicts_of(root: &Path, base: &str, tip: &str) -> Option<Vec<String>>
 /// Where a channel that follows a repository works when no folder is named: the checkout, when it is one of the
 /// project's folders.
 fn repo_folder(project: &Value) -> Option<Value> {
-    let root = project.at("repo").text("root")?;
-    project.texts("folders").contains(&root).then(|| Value::from(root))
+    let root = Path::new(project.at("repo").text("root")?);
+    // As paths, not as text: git names the checkout with `/` on Windows, and the folder is kept with `\`.
+    project.texts("folders").into_iter().find(|folder| Path::new(folder) == root).map(Value::from)
 }
 
 /// Commits what a job left uncommitted in its worktree, but what its setup made. Hooks don't run.

@@ -3,7 +3,7 @@
 #
 # It builds the release tarball for the container's architecture, signs its checksums with a key
 # made for this run, and serves that "release" from this computer. In the container it runs the
-# real installer, which checks the signature and the checksum, adds Node.js, makes the `botkins`
+# real installer, which checks the signature and the checksum, makes the `botkins`
 # user and installs the systemd unit. Then it does what a person would: signs a provider in,
 # makes a bot, pairs a phone and chats, on the local network and (unless --no-relay) through the
 # Botkins relay, and restarts the service and the whole container in between.
@@ -12,9 +12,8 @@
 # real process: no account is used. The relay is the real one (relay.botkins.app), reached as any host
 # reaches it; what goes through it is sealed, and is this run's own test chat.
 #
-#   test/terminal-e2e/run.sh [--no-relay] [--keep] [--js] [--arch arm64|x64]
+#   test/terminal-e2e/run.sh [--no-relay] [--keep] [--arch arm64|x64]
 #
-# --js checks the release of the JavaScript host, with a stand-in agent for its provider.
 # --arch installs the release for that processor, in a container of it, when Docker can run one
 # that is not its own (an x64 container on an arm64 computer, with Rosetta or QEMU). Without it,
 # Docker's own. BOTKINS_E2E_NAME starts the names of the container and the image this makes, where
@@ -28,13 +27,11 @@ set -euo pipefail
 
 relay=1
 keep=0
-js=""
 arch=""
 while [ $# -gt 0 ]; do
   case $1 in
     --no-relay) relay=0 ;;
     --keep) keep=1 ;;
-    --js) js=--js ;;
     --arch) arch=${2:-}; shift ;;
     *) echo "Unknown option $1" >&2; exit 2 ;;
   esac
@@ -85,7 +82,7 @@ case $arch in
 esac
 release=$work/release/v$version
 mkdir -p "$release"
-(cd "$desktop" && node scripts/package-terminal.mjs $js --only "$target" --sums --out "$release" | tail -n 2)
+(cd "$desktop" && node scripts/package-terminal.mjs --only "$target" --sums --out "$release" | tail -n 2)
 mkdir -m 700 "$work/gnupg"
 export GNUPGHOME=$work/gnupg
 gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-generate-key "Botkins e2e test key <e2e@example.invalid>" ed25519 sign 1d 2>/dev/null
@@ -131,24 +128,16 @@ step "Idle memory, a minute after a fresh install with every setting at its defa
 sleep 60
 box 'pid=$(systemctl show botkins -p MainPID --value); echo "RSS $(( $(ps -o rss= -p $pid) / 1024 )) MB (pid $pid); cgroup $(( $(systemctl show botkins -p MemoryCurrent --value) / 1048576 )) MB; processes in the service: $(systemctl show botkins -p TasksCurrent --value) tasks"' | tee "$work/idle.txt"
 
-if [ -n "$js" ]; then
-  step "A model provider signs in from the terminal (the stand-in agent, by its own sign-in), and a bot is made"
-  docker cp "$desktop/test/fixtures/standin-agent.mjs" "$name:/opt/standin-agent.mjs" >/dev/null
-  in_box sh -c 'printf "#!/bin/sh\nexec /opt/botkins/node/bin/node /opt/standin-agent.mjs \"\$@\"\n" > /usr/local/bin/grok && chmod 755 /usr/local/bin/grok /opt/standin-agent.mjs'
-  box 'botkins providers enable grok && echo "confirmation-from-another-device" | botkins providers login grok'
-  model=grok/standin-1
-else
-  step "No Node.js came with it: the host is a program of its own"
-  in_box sh -c '! command -v node && [ ! -e /opt/botkins/node ]' || fail "The installer added Node.js, which nothing needs."
-  step "A model provider is set up from the terminal (a stand-in on this computer, by a key), and a bot is made"
-  node "$here/model.mjs" "$port_model" >"$work/model.log" 2>&1 &
-  model_pid=$!
-  model=openai-api/botkins-test-model
-  # By its number: without encryption a provider may only be on this computer or a private network.
-  here_ip=$(in_box getent ahostsv4 host.docker.internal | awk '{ print $1; exit }')
-  box "botkins providers set openai-api --base-url http://$here_ip:$port_model/v1 --api completions --model botkins-test-model=completions --yes"
-  box 'echo "confirmation-from-another-device" | botkins providers login openai-api'
-fi
+step "No Node.js came with it: the host is a program of its own"
+in_box sh -c '! command -v node && [ ! -e /opt/botkins/node ]' || fail "The installer added Node.js, which nothing needs."
+step "A model provider is set up from the terminal (a stand-in on this computer, by a key), and a bot is made"
+node "$here/model.mjs" "$port_model" >"$work/model.log" 2>&1 &
+model_pid=$!
+model=openai-api/botkins-test-model
+# By its number: without encryption a provider may only be on this computer or a private network.
+here_ip=$(in_box getent ahostsv4 host.docker.internal | awk '{ print $1; exit }')
+box "botkins providers set openai-api --base-url http://$here_ip:$port_model/v1 --api completions --model botkins-test-model=completions --yes"
+box 'echo "confirmation-from-another-device" | botkins providers login openai-api'
 box 'botkins providers list'
 box "botkins bots add Nova --role Editor --instructions 'Be brief.' --model $model && botkins bots list"
 box 'botkins chat Nova -m "Say hello from the terminal"'
@@ -228,9 +217,7 @@ before=$(awk '{ all += $1 } END { print all }' "$work/files-before.txt")
 after=$(awk '{ all += $1 } END { print all }' "$work/files-after.txt")
 echo "open files of the service: $before, then $after"
 [ "$after" -lt $((before + 40)) ] || fail "The service keeps more and more files open."
-if [ -z "$js" ]; then
-  awk '/ [^ ]*botkins/ && $4 "" != substr($6, 1, length($6) - 1) "" { low = 1 } END { exit low }' "$work/files-after.txt" || fail "A process of the service did not raise its limit of open files."
-fi
+awk '/ [^ ]*botkins/ && $4 "" != substr($6, 1, length($6) - 1) "" { low = 1 } END { exit low }' "$work/files-after.txt" || fail "A process of the service did not raise its limit of open files."
 
 step "Idle memory after all of that"
 box 'pid=$(systemctl show botkins -p MainPID --value); echo "RSS $(( $(ps -o rss= -p $pid) / 1024 )) MB (pid $pid); cgroup $(( $(systemctl show botkins -p MemoryCurrent --value) / 1048576 )) MB; tasks $(systemctl show botkins -p TasksCurrent --value)"'

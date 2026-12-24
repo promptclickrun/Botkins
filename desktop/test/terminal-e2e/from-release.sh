@@ -74,7 +74,7 @@ version_like() { printf '%s' "$1" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\
 version_like "$to" || fail "$to is not a release version."
 [ -z "$from" ] || version_like "$from" || fail "$from is not a release version."
 [ "$(id -u)" -eq 0 ] || fail "This installs Botkins for the whole computer: run it as root (with sudo)."
-[ "$(uname -s)" = Linux ] || fail "This is the Linux check. On macOS, run test/terminal-e2e/macos.sh."
+[ "$(uname -s)" = Linux ] || fail "This is the Linux check. The ones for macOS are test/terminal-e2e/macos*.sh, which GitHub runs (.github/workflows/terminal-macos.yml)."
 [ -d /run/systemd/system ] || fail "This machine doesn't run systemd as its first process."
 case $(uname -m) in
   x86_64|amd64) arch=x64 ;;

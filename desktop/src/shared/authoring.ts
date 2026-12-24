@@ -20,6 +20,7 @@ export const actions: [Action, string, string][] = [
 ];
 export type Span = { start: number; end: number; kind: Format | "hide" | "bar" | "dot" | "mention" };
 const delimiters: Record<string, Format> = { "**": "bold", __: "bold", "*": "italic", _: "italic", "~~": "strike" };
+const strong = "***"; // bold inside italic
 const prefixes = { heading: "# ", quote: "> ", bullet: "- ", number: "1. " };
 
 export function decorate(text: string, tokens: readonly string[] = []): Span[] {
@@ -69,12 +70,21 @@ export function decorate(text: string, tokens: readonly string[] = []): Span[] {
         }
         continue;
       }
-      if (!delimiters[mark]) continue;
+      if (!delimiters[mark] && mark !== strong) continue;
       const before = line[i - 1] ?? "",
         after = line[scan.lastIndex] ?? "";
       const open = stack[stack.length - 1];
       if (open?.mark === mark && /\S/.test(before) && !/[\\/]/.test(after) && !(mark[0] === "_" && /[\p{L}\d]/u.test(after))) {
         stack.pop();
+        if (mark === strong) {
+          add(open.at, open.at + 1, "hide");
+          add(open.at + 1, at + 2, "italic");
+          add(open.at + 1, open.at + 3, "hide");
+          add(open.at + 3, at, "bold");
+          add(at, at + 2, "hide");
+          add(at + 2, at + 3, "hide");
+          continue;
+        }
         add(open.at, open.at + mark.length, "hide");
         add(open.at + mark.length, at, delimiters[mark]);
         add(at, at + mark.length, "hide");
@@ -143,6 +153,22 @@ export function visibleText(text: string, spans = decorate(text)) {
   return out + text.slice(last);
 }
 
+// The markers of an empty pair around a caret: "**|**" has bold on, "***|***" bold and italic.
+function emptyPair(text: string, at: number, action: Format): number {
+  const char = { bold: "*", italic: "*", strike: "~", code: "`" }[action as string];
+  if (!char) return 0;
+  let left = 0,
+    right = 0;
+  while (text[at - left - 1] === char) left++;
+  while (text[at + right] === char) right++;
+  if (left !== right) return 0;
+  const on = { bold: left === 2 || left === 3, italic: left === 1 || left === 3, strike: left === 2, code: left === 1 }[action as string];
+  return on ? (action === "bold" || action === "strike" ? 2 : 1) : 0;
+}
+
+const inlineRun = (s: Span) => s.kind === "bold" || s.kind === "italic" || s.kind === "strike";
+const toggles = (action: Format) => action === "bold" || action === "italic" || action === "strike" || action === "code";
+
 export function format(d: DraftRange, action: Format, tokens: readonly string[] = []): DraftRange {
   const { text } = d;
   let { start, end } = d;
@@ -181,6 +207,19 @@ export function format(d: DraftRange, action: Format, tokens: readonly string[] 
       end: Math.max(first, end + delta),
     };
   }
+  if (start === end && toggles(action)) {
+    const empty = emptyPair(text, start, action);
+    if (empty) return { text: text.slice(0, start - empty) + text.slice(end + empty), start: start - empty, end: start - empty };
+    // At the end of a run the command is about what is typed next, not about the run: it steps out of
+    // the run, or back into it.
+    const over = (s: Span, from: number) => spans.find((h) => h.kind === "hide" && h.start === s.end && h.start >= from);
+    if (hit?.end === start) {
+      const close = over(hit, start);
+      if (close) return { text, start: close.end, end: close.end };
+    }
+    const left = spans.find((s) => s.kind === action && s.end < start && over(s, s.end)?.end === start);
+    if (left) return { text, start: left.end, end: left.end };
+  }
   if (hit) {
     const left = spans.find((s) => s.kind === "hide" && s.end === hit.start - (action === "fence" ? 1 : 0));
     const right = spans.find((s) => s.kind === "hide" && s.start === hit.end + (action === "fence" ? 1 : 0));
@@ -204,6 +243,55 @@ export function format(d: DraftRange, action: Format, tokens: readonly string[] 
   const result = text.slice(0, start) + left + body + right + text.slice(end);
   if (action === "link" && body) return { text: result, start: end + 3, end: end + 11 };
   return { text: result, start: start + left.length, end: end + left.length };
+}
+
+/** A format that goes on after a space: `marks` closed at `close`, and typing at `at` takes them along. */
+export type Carry = { text: string; close: number; marks: string; at: number };
+
+// Markdown does not close a pair after a space, so "**word **" is no bold text. While a person types at the
+// end of a run its trailing space stands outside the pair, and the next word brings the closing marks along.
+export function carryFormat(prior: DraftRange, next: DraftRange, carry?: Carry, tokens: readonly string[] = []): { next: DraftRange; carry?: Carry } {
+  const { text } = prior;
+  let at = prior.end;
+  let head: string, marks: string, tail: string;
+  let floor = 0;
+  if (carry && carry.text === text && carry.at === at && prior.start === at) {
+    ({ marks } = carry);
+    tail = text.slice(at);
+    const after = carry.close + marks.length;
+    if (next.start < after || next.text.slice(next.start) !== tail) return { next };
+    head = next.text.slice(0, carry.close) + next.text.slice(after, next.start);
+  } else {
+    const spans = decorate(text, tokens);
+    const closes = (s: Span) => s.kind === "hide" && spans.some((run) => inlineRun(run) && run.end === s.start);
+    if (next.text.length < text.length)
+      for (let s; (s = spans.find((s) => s.end === at && closes(s)));) at = s.start;
+    let to = at;
+    for (let s; (s = spans.find((s) => s.start === to && closes(s)));) to = s.end;
+    if (to === at) return { next };
+    marks = text.slice(at, to);
+    tail = text.slice(to);
+    if (next.text.slice(next.start) !== marks + tail) return { next };
+    head = next.text.slice(0, next.start);
+    floor = Math.max(...spans.filter((s) => inlineRun(s) && s.end >= at && s.end < to).map((s) => s.start));
+  }
+  const body = head.trimEnd();
+  if (body.length <= floor) return { next };
+  const space = head.slice(body.length);
+  const caret = body.length + (space ? marks.length + space.length : 0);
+  const moved = { text: body + marks + space + tail, start: caret, end: caret };
+  return { next: moved, ...(space && !/[\r\n]/.test(space) && { carry: { text: moved.text, close: body.length, marks, at: caret } }) };
+}
+
+/** Which inline formats the next typed character gets, or the whole selection has. */
+export function activeFormats(d: DraftRange, carry?: Carry, tokens: readonly string[] = []): Format[] {
+  const kinds: Format[] = ["bold", "italic", "strike", "code"];
+  if (carry && carry.text === d.text && carry.at === d.start && d.start === d.end) {
+    const stars = carry.marks.split("*").length - 1;
+    return kinds.filter((k) => (k === "bold" ? stars >= 2 || carry.marks.includes("__") : k === "italic" ? stars % 2 === 1 || /(^|[^_])_([^_]|$)/.test(carry.marks) : k === "strike" && carry.marks.includes("~~")));
+  }
+  const spans = decorate(d.text, tokens);
+  return kinds.filter((k) => spans.some((s) => s.kind === k && s.start <= d.start && s.end >= d.end) || (d.start === d.end && emptyPair(d.text, d.start, k) > 0));
 }
 
 // Expand destructive edits over picked mentions only.
@@ -313,7 +401,7 @@ export function project(source: string, raw = false, tokens: string[] = []) {
       end = left === right ? start : toSource(right, true);
     // The same visible position can mean inside or outside a closing pair.
     // Retain the original affinity when typing through a palette command.
-    if (left === right && insertion !== undefined && insertion === toSource(left, true)) start = end = insertion;
+    if (left === right && insertion !== undefined && toView(insertion) === left) start = end = insertion;
     let prefix = "",
       suffix = "";
     if (left !== right) {

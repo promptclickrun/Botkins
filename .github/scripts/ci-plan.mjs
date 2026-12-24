@@ -1,9 +1,11 @@
-// Plan checks from filenames only. Dispatch without "full" runs both apps and
-// the relay. Nightly and full dispatch also run every platform integration.
+// Plan checks from filenames only. Dispatch without "full" runs both apps and the relay. The nightly
+// run and a full dispatch also run the Mac's tests and build the Docker image. The Rust host has
+// workflows of its own (rust.yml, rust-packages.yml), and nothing here packages the JavaScript one.
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 
-export function plan(files, { full = false, manual = false, title = "" } = {}) {
+export function plan(files, { full = false, manual = false, nightly = false, title = "" } = {}) {
+  if (nightly) return { ...plan([], { full: true }), full: false };
   const code = files.filter(path => !/^(?:docs\/|LICENSE$)|\.md$/i.test(path));
   const release = /^Release \d+\.\d+\.\d+/.test(title) && code.every(path => /^desktop\/package(-lock)?\.json$/.test(path));
   const touches = pattern => full || (!release && code.some(path => pattern.test(path)));
@@ -18,30 +20,24 @@ export function plan(files, { full = false, manual = false, title = "" } = {}) {
   const relay = core || touches(/^mobile\/relay\//);
   const packages = [desktop && "desktop", mobile && "mobile"].filter(Boolean);
 
-  // Ordinary CLI changes are exercised on Linux. Reserve a real launchd
-  // lifecycle for the service, and signed install + rollback for its updater.
-  const update = touches(/^desktop\/(cli\/commands\/install|install\/|scripts\/package-terminal|test\/terminal-e2e\/)/) ||
-    touches(/^desktop\/desktop\/(terminal\/(units|update-install|updates|manager)|mac-update|updates)/);
-  const terminal = update || touches(/^desktop\/cli\/commands\/service/) ||
-    touches(/^desktop\/desktop\/(service|startup|headless|terminal\/(serve|paths|host-watchdog|managed-desktop|desktop-provision))/);
-  const mac = workflow || terminal || touches(/^desktop\/(desktop\/(mactools|terminal\/)|scripts\/package|test\/(mac|terminal-|startup|updates))/);
-  const docker = touches(/^(desktop\/(Dockerfile|docker-compose\.yml|\.dockerignore|test\/display-e2e\/|desktop\/headless\/)|\.github\/scripts\/check-image\.sh$)/);
+  const mac = workflow || touches(/^desktop\/(cli\/commands\/(install|service)|install\/|scripts\/package|test\/(mac|terminal-|startup|updates))/) ||
+    touches(/^desktop\/desktop\/(mactools|terminal\/|service|startup|headless|mac-update|updates)/);
   // The published image holds the Rust host and what scripts/package-terminal.mjs puts beside it.
-  const image = docker || touches(/^(rust\/|desktop\/(docker\/|scripts\/(package-terminal|build-host|stage-app|ptts|sherpa)\.mjs))/);
-  const runtime = touches(/^desktop\/(desktop\/(providers\/|plugins|plugin-runtime|interactions|tool-policy|secure-input)|test\/(hook-changed-args|skill-allowed-tools|bot-shell|secure-request)-live\.mjs$)/);
-  return { packages, desktop, relay, mac, terminal, update, docker, image, runtime, full };
+  const image = touches(/^(rust\/|desktop\/(Dockerfile|docker-compose\.yml|\.dockerignore|docker\/|scripts\/(package-terminal|build-host|stage-app|ptts|sherpa)\.mjs)|\.github\/scripts\/check-image\.sh$)/);
+  return { packages, desktop, relay, mac, image, full };
 }
 
 if (import.meta.main) {
   const { GITHUB_EVENT_NAME, GITHUB_OUTPUT, FULL, PR_TITLE } = process.env;
   const manual = GITHUB_EVENT_NAME === "workflow_dispatch";
-  const full = GITHUB_EVENT_NAME === "schedule" || (manual && FULL === "true");
+  const nightly = GITHUB_EVENT_NAME === "schedule";
+  const full = manual && FULL === "true";
   // A pull_request checkout is GitHub's test merge. Its first parent is
   // the base tested by this run. Include both sides of cross-package moves.
-  const files = manual || full ? [] : execFileSync("git", [
+  const files = manual || nightly ? [] : execFileSync("git", [
     "diff", "--name-only", "-z", "--no-renames", "HEAD^1", "HEAD",
   ], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }).split("\0").filter(Boolean);
-  const checks = plan(files, { full, manual, title: PR_TITLE });
+  const checks = plan(files, { full, manual, nightly, title: PR_TITLE });
   if (GITHUB_EVENT_NAME === "pull_request") {
     const { cardChange } = await import("./card-review.mjs");
     if (cardChange(files)) {

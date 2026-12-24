@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type TextareaHTMLAttributes, type RefObject } from "react";
 import { Link2, Code2, SquareCode, Undo2, Redo2, List, ListOrdered, Quote, FileCode2 } from "lucide-react";
-import { actions, atomicEdit, format, History, project, type Action, type DraftRange } from "./shared/authoring";
+import { actions, activeFormats, atomicEdit, carryFormat, format, History, project, type Action, type Carry, type DraftRange, type Format } from "./shared/authoring";
 import "./authoring.css";
 
 const symbols = {
@@ -38,6 +38,8 @@ export function MarkdownField({ value, change, input, tokens = [], caret, ...pro
   const pending = useRef<DraftRange | null>(null);
   const previous = useRef(value);
   const insertion = useRef<number | undefined>(undefined);
+  const carry = useRef<Carry | undefined>(undefined);
+  const [on, setOn] = useState("");
   const view = useMemo(() => project(value, raw, tokens), [value, raw, tokens]);
   const tagged = view.spans.some(s => s.kind === "mention");
   const styled = !!view.parts.length && composition === null;
@@ -56,6 +58,10 @@ export function MarkdownField({ value, change, input, tokens = [], caret, ...pro
   function select(start: number, end: number) {
     insertion.current = start === end ? start : undefined;
     field.current?.setSelectionRange(view.toView(start), view.toView(end));
+  }
+  // The tools show what the next character gets. Only worked out while they are open.
+  function showActive() {
+    setOn(open && !raw ? activeFormats(selection(), carry.current, tokens).join(" ") : "");
   }
   function sync() {
     if (ink.current && field.current) {
@@ -86,6 +92,7 @@ export function MarkdownField({ value, change, input, tokens = [], caret, ...pro
     }
     previous.current = value;
     pending.current = null;
+    showActive();
     sync();
     return () => {
       if (input) input.current = null;
@@ -108,8 +115,10 @@ export function MarkdownField({ value, change, input, tokens = [], caret, ...pro
     const prior = before.current ?? { text: value, start: value.length, end: value.length };
     before.current = null;
     const edit = view.edit(el.value, el.selectionStart, insertion.current);
-    const next = atomicEdit(prior, edit.text, tokens) ?? edit;
-    commit(next, prior);
+    const whole = atomicEdit(prior, edit.text, tokens);
+    const typing = whole || raw ? { next: whole ?? edit } : carryFormat(prior, edit, carry.current, tokens);
+    carry.current = typing.carry;
+    commit(typing.next, prior);
   }
   function run(action: Action) {
     const current = selection();
@@ -124,7 +133,15 @@ export function MarkdownField({ value, change, input, tokens = [], caret, ...pro
       if (item) commit(item);
       return;
     }
+    const carried = carry.current;
+    carry.current = undefined;
+    // Turned off after a space: what comes next is plain. Nothing in the text changes.
+    if (carried && activeFormats(current, carried, tokens).includes(action as Format)) return showActive();
     const next = format(current, action, tokens);
+    if (next.text === value) {
+      select(next.start, next.end);
+      return showActive();
+    }
     if (action === "link" && next.text.length > value.length) setRaw(true);
     commit(next, current);
   }
@@ -141,7 +158,7 @@ export function MarkdownField({ value, change, input, tokens = [], caret, ...pro
                 className={"fmt-" + action}
                 aria-label={label}
                 title={label}
-                aria-pressed={action === "source" ? raw : undefined}
+                aria-pressed={action === "source" ? raw : on.split(" ").includes(action) || undefined}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => run(action)}
               >
@@ -172,7 +189,7 @@ export function MarkdownField({ value, change, input, tokens = [], caret, ...pro
           ref={field}
           onScroll={sync}
           onPointerDown={() => {
-            insertion.current = undefined;
+            insertion.current = carry.current = undefined;
           }}
           onBeforeInput={() => {
             if (composition === null) before.current = selection();
@@ -189,9 +206,12 @@ export function MarkdownField({ value, change, input, tokens = [], caret, ...pro
             if (composition !== null) setComposition(e.target.value);
             else typed(e.target);
           }}
-          onSelect={() => caret?.(selection().start)}
+          onSelect={() => {
+            caret?.(selection().start);
+            showActive();
+          }}
           onKeyDown={(e) => {
-            if (/^(Arrow|Home|End|Page)/.test(e.key)) insertion.current = undefined;
+            if (/^(Arrow|Home|End|Page)/.test(e.key)) insertion.current = carry.current = undefined;
             if (e.nativeEvent.isComposing || composition !== null) return;
             before.current = selection();
             const action = (e.ctrlKey || e.metaKey) && !e.altKey && (e.shiftKey ? shifted : shortcuts)[e.key.toLowerCase()];

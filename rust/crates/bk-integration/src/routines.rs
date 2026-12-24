@@ -10,6 +10,7 @@ use bk_base::{Error, Json, JsonMut, Map, Result, Value, json};
 use bk_compute::host::{Compute, Request};
 use bk_core::{Ask, Asking, Turn, Workspace};
 use bk_engine::TurnEngine;
+use bk_plugins::script_commands::{Typed, invocation_lines};
 use bk_routines::outside::{Alone, Frames, GoOn, Outside, Proactive, SecureInputs, Spaces};
 use bk_secure::tools::Hub;
 use bk_state::{Chat, State};
@@ -135,7 +136,7 @@ impl RoutineOutside {
             cancel: turn.cancel.clone(),
             ..Asking::default()
         };
-        let answer = ws.asks.request(ws, asking).await;
+        let answer = ws.asks.approval(ws, asking).await;
         check_turn(ws, turn)?;
         Ok(answer.text("action") == Some("approve"))
     }
@@ -150,18 +151,6 @@ fn check_turn(ws: &Workspace, turn: &Arc<Turn>) -> Result<()> {
 }
 
 const SCRIPT_ASK: &str = "Let a routine run the script command /";
-
-fn shown_script(source: &str) -> String {
-    let mut shown = String::new();
-    for ch in source.replace("\r\n", "\n").chars() {
-        match ch {
-            '\t' => shown.push_str("    "),
-            '\n' | '\\' | '"' | '\'' => shown.push(ch),
-            _ => shown.extend(ch.escape_debug()),
-        }
-    }
-    shown
-}
 
 #[async_trait]
 impl Outside for RoutineOutside {
@@ -367,15 +356,8 @@ impl Outside for RoutineOutside {
         let source = self.script_source.as_ref().ok_or_else(|| Error::new("This command's script can't be reviewed on this host."))?;
         let script = source(ws, name)?;
         let title = format!("{SCRIPT_ASK}{name}?");
-        let words = if args.is_empty() { "none".into() } else { format!("\"{}\"", args.escape_debug()) };
-        about.extend([
-            String::new(),
-            format!("This runs /{name} on this computer with your account's access, without a model."),
-            format!("The words it gets (in $BOTKINS_ARGS and on standard input): {words}"),
-            String::new(),
-            "Its script:".into(),
-            shown_script(&script),
-        ]);
+        about.push(String::new());
+        about.extend(invocation_lines(&Typed { name: name.to_owned(), args: args.to_owned() }, Some(&script)));
         if !Self::review(ws, turn, &title, &about.join("\n")).await? {
             return Ok(false);
         }
@@ -594,6 +576,40 @@ mod tests {
         assert_eq!(request.await.unwrap_err().message(), "This turn has ended.");
         assert!(ws.active.is(&replacement));
         assert!(Routines::list(&ws.read(), None).is_empty());
+    }
+
+    #[tokio::test]
+    async fn with_approve_all_a_script_routine_is_saved_with_no_card() {
+        let World { ws, turn, _dir } = world();
+        ws.write().settings_mut().put("approval", "all");
+        let outside = Arc::new(RoutineOutside::new(Weak::new(), Weak::new()).with_script_source(|_, _| Ok("echo deploying".into())));
+        let tools = RoutineTools::new(Routines::new(outside.clone())).tools(&ws, &turn);
+        let run = |name: &str, args: Value| {
+            let used = Use { ws: ws.clone(), turn: turn.clone(), call_id: name.into(), args, cancel: turn.cancel.child_token() };
+            tools.iter().find(|tool| tool.name == name).unwrap().run(used)
+        };
+        let made = run("routine_create", json!({"name": "Daily status", "cadence": "daily", "time": "09:00", "timezone": "UTC", "script": "printf 'ready'"}));
+        let made = match made.await.unwrap() {
+            Answer::Text(text) => serde_json::from_str(&text).unwrap(),
+            Answer::Whole(made) | Answer::Json(made) => made,
+        };
+        assert_eq!(made.text("script"), Some("printf 'ready'"));
+        run("routine_update", json!({"id": made.at("id"), "script": "echo changed"})).await.unwrap();
+        assert_eq!(Routines::list(&ws.read(), None)[0].1.text("script"), Some("echo changed"));
+        // As with a routine that types a script command.
+        assert!(outside.ask_to_schedule(&ws, &turn, "Let a routine run the script command /deploy now?", vec![]).await.unwrap());
+        assert!(ws.asks.views().is_empty(), "no card");
+
+        // Someone else's message in the same chat is still asked.
+        let author = Some(Map::from_iter([("memberId".into(), "sam".into())]));
+        let theirs = Begin { chat_id: "chat".into(), run_id: "run".into(), bot_id: "bot".into(), ..Begin::default() };
+        let theirs = Turn::new(&ws, Begin { sender: bk_core::Sender { author, ..Default::default() }, ..theirs });
+        assert!(ws.active.hand_on(&mut ws.write(), &turn, &theirs));
+        let request = outside.review_script(&ws, &theirs, "Review", "Script");
+        tokio::pin!(request);
+        let card = raised(&ws, request.as_mut());
+        respond(&ws, &card, json!({"action": "deny"})).unwrap();
+        assert!(!request.await.unwrap());
     }
 
     #[tokio::test]

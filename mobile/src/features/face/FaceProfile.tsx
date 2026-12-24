@@ -101,7 +101,7 @@ function Profile({ bot, chatId, fromChat }: { bot: Bot; chatId?: string; fromCha
       <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, padding: space.md, borderRadius: radius.lg, backgroundColor: colors.fill }}>
         <BotAvatar bot={bot} state={pose} size={84} animated />
         <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <T accessibilityRole="header" numberOfLines={2} maxFontSizeMultiplier={1.4} style={[type.title, { color: colors.ink }]}>{bot.name}</T>
+          <T accessibilityRole="header" fit maxFontSizeMultiplier={1.4} style={[type.title, { color: colors.ink }]}>{bot.name}</T>
           <T variant="footnote" numberOfLines={2} style={{ color: colors.ink }}>{status.label + (bot.role ? " · " + bot.role : "")}</T>
         </View>
         {canManage && <IconButton icon={Pencil} size={FACE_TOUCH} label={"Edit " + bot.name} color={colors.ink} onPress={() => router.push({ pathname: "/bot/[id]/edit", params: { id: bot.id } })} />}

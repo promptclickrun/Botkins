@@ -119,18 +119,9 @@ pub async fn review(ws: &Arc<Workspace>, turn: &Arc<Turn>, title: &str, detail: 
     view.put("orchestration", true);
     view.put("title", title);
     view.put("detail", detail);
-    let asking = Asking {
-        chat: turn.chat_id.clone(),
-        bot: turn.speaking(),
-        turn: Some(turn.clone()),
-        view,
-        detach: false,
-        timeout: None,
-        cancel: turn.cancel.child_token(),
-        validate: None,
-        device: None,
-    };
-    let answer = ws.asks.request(ws, asking).await;
+    let asking =
+        Asking { chat: turn.chat_id.clone(), bot: turn.speaking(), turn: Some(turn.clone()), view, cancel: turn.cancel.child_token(), ..Asking::default() };
+    let answer = ws.asks.always_ask(ws, asking, "the rules for delegation are the owner's to change, even with Approve all").await;
     if !live() || answer.text("action") != Some("approve") {
         return Err(Error::new("The owner declined or the request expired."));
     }

@@ -13,10 +13,15 @@ use std::{
 
 use bk_base::{Error, Json, Value};
 use bk_care::{
-    preview::{Files, Newest, discard_before_preview, is_preview, preview_backup_path, save_before_preview},
+    moved,
+    preview::{
+        Files, Newest, discard_before_preview, is_javascript, is_preview, is_released, on_preview, preview_backup_path, preview_release, release_url,
+        save_before_preview, way_back,
+    },
     release::Release,
     updates::{AppUpdates, AutoChoice, InstallError, Kind, Restart, UpdateOptions, Updater},
     version::greater,
+    web::{Web, WebFailure, WebRequest, WebResponse},
 };
 use bk_core::BoxFuture;
 use parking_lot::Mutex;
@@ -82,6 +87,11 @@ impl Updater for Mac {
                 found => found,
             })
         })
+    }
+    fn named(&self, version: String, _mac: bool) -> BoxFuture<Result<Release, String>> {
+        let mut found = release(&version);
+        found.assets.push(format!("botkins-desktop-{version}-arm64.tar.gz"));
+        Box::pin(async move { Ok(found) })
     }
     fn stage(&self, version: &str, back: bool) -> BoxFuture<Result<(), InstallError>> {
         self.staged.lock().push((version.into(), back));
@@ -150,7 +160,8 @@ async fn off_is_todays_behaviour_and_turning_it_on_looks_at_once_and_offers_the_
     assert_eq!(rig.mac.asked.load(Ordering::SeqCst), 0, "off, the previews are never asked about");
     assert_eq!(updates.set_preview(&json!(true)).unwrap().text("status"), Some("checking"), "turning it on checks right away");
     settle().await;
-    let offered = json!({"status": "available", "current": "0.18.0", "latest": "0.18.1-preview.1", "canInstall": true, "preview": true});
+    let offered =
+        json!({"status": "available", "current": "0.18.0", "latest": "0.18.1-preview.1", "canInstall": true, "latestIsPreview": true, "preview": true});
     assert_eq!(updates.status(), offered);
     assert!(!updates.set_preview(&json!(false)).unwrap().yes("canInstall"), "switched off, the preview is off the table at once");
     settle().await;
@@ -305,7 +316,7 @@ async fn off_on_a_preview_keeps_it_and_offers_the_latest_stable_release_with_a_w
     updates.set_preview(&json!(true)).unwrap();
     settle().await;
     assert!(updates.status().get("back").is_none(), "on, there is nothing to go back from");
-    assert_eq!(updates.go_back(None).await.unwrap_err().message(), "There is no stable release to go back to from here.");
+    assert_eq!(updates.go_back(None).await.unwrap_err().message(), "There is no earlier release to go back to from here.");
     updates.set_preview(&json!(false)).unwrap();
     settle().await;
     let state = updates.go_back(None).await.unwrap();
@@ -322,7 +333,7 @@ async fn off_on_a_preview_keeps_it_and_offers_the_latest_stable_release_with_a_w
     assert!(older.updates.status().at("back").text("warning").is_some());
     let stable = self::rig("0.18.0", false, Mac::new("0.18.0", "0.18.1-preview.1"), |_| {});
     stable.updates.check().await.unwrap();
-    assert_eq!(stable.updates.go_back(None).await.unwrap_err().message(), "There is no stable release to go back to from here.");
+    assert_eq!(stable.updates.go_back(None).await.unwrap_err().message(), "There is no earlier release to go back to from here.");
 }
 
 #[tokio::test(start_paused = true)]
@@ -333,7 +344,7 @@ async fn a_copy_that_cannot_go_back_by_itself_says_why_and_opens_the_releases_pa
     back.updates.check().await.unwrap();
     assert_eq!(back.updates.status().at("back").text("message"), Some("Move Botkins.app to Applications."));
     assert_eq!(back.updates.go_back(None).await.unwrap_err().message(), "Move Botkins.app to Applications.");
-    assert_eq!(back.updates.release_page().await.unwrap(), "https://github.com/promptclickrun/Botkins/releases/latest");
+    assert_eq!(back.updates.release_page(true).await.unwrap(), "https://github.com/promptclickrun/Botkins/releases/latest");
     let by_hand = rig("0.18.1-preview.1", false, Mac::new("0.18.0", "0.18.1-preview.1"), |options| options.mac = false);
     let refused = by_hand.updates.go_back(None).await.unwrap_err();
     assert_eq!(refused.message(), "This copy can't go back by itself. Download Botkins 0.18.0 from GitHub Releases.");
@@ -345,7 +356,7 @@ async fn a_copy_that_installs_by_hand_gets_the_data_copied_when_its_previews_pag
     *mac.blocker.lock() = Some("Move Botkins.app to Applications.".into());
     let rig = rig("0.18.0", true, mac, |_| {});
     rig.updates.check().await.unwrap();
-    assert_eq!(rig.updates.release_page().await.unwrap(), "https://github.com/promptclickrun/Botkins/releases/tag/v0.18.1-preview.1");
+    assert_eq!(rig.updates.release_page(false).await.unwrap(), "https://github.com/promptclickrun/Botkins/releases/tag/v0.18.1-preview.1");
     assert_eq!(rig.saved.lock().len(), 1);
 }
 
@@ -396,6 +407,216 @@ async fn an_older_updater_on_linux_takes_no_preview_and_says_what_it_needs() {
     assert_eq!(*linux.1.lock(), [Some(Kind::Preview), None, Some(Kind::Preview), Some(Kind::Back), Some(Kind::Preview), Some(Kind::Preview), Some(Kind::Back)]);
 }
 
+// ── two lanes ───────────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn a_version_is_on_the_preview_lane_while_it_is_ahead_of_the_latest_release() {
+    assert!(on_preview("0.18.3", "0.18.2") && !on_preview("0.18.3", "0.18.3") && !on_preview("0.18.3", "0.18.4"));
+    assert!(on_preview("0.18.2-preview.1", "0.18.2"), "one with a preview's own name always is");
+    assert!(!on_preview("nonsense", "0.18.2"));
+    for version in ["0.18.3", "0.18.3-preview.2", "10.0.0"] {
+        assert!(is_released(version), "{version}");
+    }
+    for version in ["v0.18.3", " 0.18.3", "0.18.3+a", "0.18.3-rc.1", "0.18", "", "0.18.03"] {
+        assert!(!is_released(version), "{version}");
+    }
+    for version in ["0.17.99", "0.18.0", "0.18.1-preview.2", "0.18.1", "0.18.2"] {
+        assert!(is_javascript(version), "{version}");
+    }
+    for version in ["0.18.2-preview.1", "0.18.2-preview.2", "0.18.3", "1.0.0", "", "x"] {
+        assert!(!is_javascript(version), "{version}");
+    }
+    assert!(greater("0.18.2", "0.18.2-preview.10").unwrap() && greater("0.18.2-preview.10", "0.18.2-preview.2").unwrap(), "the old names still sort");
+}
+
+#[test]
+fn the_way_back_goes_to_the_latest_release_or_to_the_last_one_of_the_javascript_host() {
+    let back = |current: &str, stable: &str, opens: Option<&str>| way_back(current, stable, opens);
+    let known = Some("0.18.0");
+    assert_eq!(back("0.18.3", "0.18.2", known).as_deref(), Some("0.18.2"), "before it is promoted");
+    assert_eq!(back("0.18.3", "0.18.3", known).as_deref(), Some("0.18.2"), "and after");
+    assert_eq!(back("0.18.4", "0.18.3", known).as_deref(), Some("0.18.3"), "from a later preview");
+    assert_eq!(back("0.18.4", "0.18.4", known).as_deref(), Some("0.18.2"));
+    assert_eq!(back("0.18.4", "0.18.4", Some("0.18.3")), None, "once that release can't open the data");
+    assert_eq!(back("0.18.4", "0.18.4", None), None, "nor when nobody knows");
+    assert_eq!(back("0.18.4", "0.18.3", None).as_deref(), Some("0.18.3"), "the latest release can always be asked for");
+    for current in ["0.18.2", "0.18.1", "0.18.2-preview.1", "x"] {
+        assert_eq!(back(current, "0.18.2", known), None, "{current}");
+    }
+}
+
+#[test]
+fn a_release_that_is_not_the_latest_is_opened_on_its_own_page() {
+    let page = |name: &str| format!("https://github.com/promptclickrun/Botkins/releases/{name}");
+    assert_eq!(release_url(Some("0.18.3"), Some("0.18.2")), page("tag/v0.18.3"));
+    assert_eq!(release_url(Some("0.18.2"), Some("0.18.3")), page("tag/v0.18.2"));
+    assert_eq!(release_url(Some("0.18.3"), Some("0.18.3")), page("latest"));
+    assert_eq!(release_url(None, Some("0.18.3")), page("latest"));
+}
+
+/// GitHub's feed, or its API when the feed doesn't come, and what every release holds.
+struct GitHub {
+    feed: Option<Vec<&'static str>>,
+    api: Option<Value>,
+}
+
+impl Web for GitHub {
+    fn send(&self, request: WebRequest) -> BoxFuture<Result<WebResponse, WebFailure>> {
+        let answer = |status: u16, body: String| WebResponse { status, headers: Default::default(), body: body.into_bytes() };
+        let refused = || answer(403, String::new());
+        let found = if request.url.ends_with("/releases.atom") {
+            self.feed.as_ref().map_or_else(refused, |tags| {
+                let links: String = tags.iter().map(|tag| format!("<link href=\"https://github.com/promptclickrun/Botkins/releases/tag/v{tag}\"/>")).collect();
+                answer(200, format!("<feed>{links}</feed>"))
+            })
+        } else if request.url.starts_with("https://api.github.com/") {
+            self.api.as_ref().map_or_else(refused, |list| answer(200, list.to_string()))
+        } else {
+            let version = request.url.split("/download/v").nth(1).and_then(|rest| rest.split('/').next()).unwrap_or_default().to_owned();
+            answer(200, format!("{}  botkins-terminal-{version}-linux-x64.tar.gz\n", "a".repeat(64)))
+        };
+        Box::pin(async move { Ok(found) })
+    }
+}
+
+fn terminal() -> Files {
+    Arc::new(|version| vec![vec![format!("botkins-terminal-{version}-linux-x64.tar.gz"), "SHA256SUMS".into(), "SHA256SUMS.asc".into()]])
+}
+
+#[tokio::test]
+async fn a_plain_release_ahead_of_the_latest_is_found_with_the_feed_and_with_the_api() {
+    let newest = |web: GitHub, after: &'static str| async move {
+        match preview_release(&web, None, after, &terminal()).await {
+            Ok(Newest::Found(release)) => Ok(Some(release.version)),
+            Ok(_) => Ok(None),
+            Err(_) => Err(()),
+        }
+    };
+    let listed = || vec!["0.18.3", "0.18.2", "0.18.2-preview.1", "0.18.1"];
+    let feed = || GitHub { feed: Some(listed()), api: None };
+    assert_eq!(newest(feed(), "0.18.2").await, Ok(Some("0.18.3".into())));
+    assert_eq!(newest(feed(), "0.18.3").await, Ok(None), "promoted, or installed: there is nothing newer");
+    assert_eq!(newest(feed(), "0.18.1").await, Ok(Some("0.18.3".into())), "the newest, not the next");
+    // The API says which ones are previews. A draft, or one that was promoted just now, is not one of them.
+    let one = |version: &str, prerelease: bool, draft: bool| {
+        let assets = [format!("botkins-terminal-{version}-linux-x64.tar.gz"), "SHA256SUMS".into(), "SHA256SUMS.asc".into()];
+        json!({"tag_name": format!("v{version}"), "prerelease": prerelease, "draft": draft, "assets": assets.map(|name| json!({"name": name}))})
+    };
+    let api = |list: Value| GitHub { feed: None, api: Some(list) };
+    assert_eq!(newest(api(json!([one("0.18.4", true, true), one("0.18.3", true, false)])), "0.18.2").await, Ok(Some("0.18.3".into())));
+    assert_eq!(newest(api(json!([one("0.18.3", false, false)])), "0.18.2").await, Ok(None));
+    assert_eq!(newest(GitHub { feed: None, api: None }, "0.18.2").await, Err(()), "neither answers: nothing is made up");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_plain_preview_is_offered_only_with_the_switch_on_and_promotion_installs_nothing_again() {
+    let off = rig("0.18.2", false, Mac::new("0.18.2", "0.18.3"), |_| {});
+    off.updates.check().await.unwrap();
+    let state = off.updates.status();
+    assert_eq!((state.text("status"), state.text("latest"), state.get("latestIsPreview")), (Some("current"), Some("0.18.2"), None));
+    assert_eq!(off.mac.asked.load(Ordering::SeqCst), 0);
+
+    let on = rig("0.18.3", true, Mac::new("0.18.3", "0.18.4"), |options| options.auto = Some(Arc::new(Switch(AtomicBool::new(true)))));
+    on.updates.check().await.unwrap();
+    settle().await;
+    assert_eq!(on.mac.restarts(), [("0.18.4".to_owned(), false)], "installing by itself takes it too");
+    assert_eq!(*on.saved.lock(), [("0.18.3".to_owned(), "0.18.4".to_owned())], "and the data is copied first");
+    assert_eq!(on.mac.restarts.lock()[0].kind, Some(Kind::Preview));
+
+    // It is installed now, then the next one comes, and then it is promoted.
+    let there = rig("0.18.4", true, Mac::new("0.18.3", "0.18.4"), |options| options.auto = Some(Arc::new(Switch(AtomicBool::new(true)))));
+    there.updates.check().await.unwrap();
+    let state = there.updates.status();
+    assert_eq!((state.text("status"), state.yes("currentIsPreview"), state.get("back")), (Some("current"), true, None));
+    *there.mac.stable.lock() = "0.18.4".into();
+    there.updates.check().await.unwrap();
+    settle().await;
+    let state = there.updates.status();
+    assert_eq!((state.text("status"), state.text("latest"), state.get("currentIsPreview")), (Some("current"), Some("0.18.4"), None));
+    assert!(there.mac.staged().is_empty() && there.mac.restarts().is_empty(), "the same files: nothing is installed again");
+    *there.mac.stable.lock() = "0.18.5".into();
+    there.updates.install(None, false).await.unwrap();
+    settle().await;
+    assert_eq!(
+        there.mac.restarts.lock()[0],
+        Restart { unasked: false, version: "0.18.5".into(), back: false, kind: None },
+        "the plain updater takes a stable one"
+    );
+    assert!(there.saved.lock().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn when_previews_cannot_be_asked_about_a_preview_stays_where_it_is() {
+    let mac = Mac::new("0.18.2", "0.18.4");
+    *mac.preview.lock() = Err("HTTP 403".into());
+    let rig = rig("0.18.3", true, mac, |_| {});
+    rig.updates.check().await.unwrap();
+    let state = rig.updates.status();
+    assert_eq!((state.text("status"), state.get("back")), (Some("current"), None));
+    assert_eq!(state.text("previewNote"), Some("Couldn't check for preview builds, so only stable releases are shown."));
+}
+
+/// Data that came from the JavaScript host's 0.18.2, as this host's first start notes it.
+fn moved_data() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(moved::RECORD), r#"{"from":"0.18.2","to":"0.18.3","copy":"saved","opened":true}"#).unwrap();
+    dir
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_came_from_the_javascript_host_can_go_back_to_its_last_release_by_name() {
+    let data = moved_data();
+    let auto = Arc::new(Switch(AtomicBool::new(true)));
+    let make = |mac: bool, stable: &str, preview: bool| {
+        let (folder, choice) = (data.path().to_owned(), auto.clone());
+        rig("0.18.3", preview, Mac::new(stable, stable), |options| {
+            (options.mac, options.linux) = (mac, !mac);
+            options.data = Some(folder);
+            options.opens_back_to = Some("0.18.0".into());
+            options.auto = Some(choice);
+        })
+    };
+    // Whether it is promoted or not, and with the switch on or off, there is one way back, to the same release.
+    for (stable, preview) in [("0.18.2", false), ("0.18.2", true), ("0.18.3", false), ("0.18.3", true)] {
+        let rig = make(true, stable, preview);
+        rig.updates.check().await.unwrap();
+        let state = rig.updates.status();
+        assert_eq!(state.at("back"), &json!({"version": "0.18.2", "canInstall": true}), "{stable} {preview}");
+        assert_eq!(rig.updates.release_page(true).await.unwrap().ends_with("latest"), stable == "0.18.2");
+        rig.updates.go_back(None).await.unwrap();
+        settle().await;
+        assert_eq!((rig.mac.staged(), rig.mac.restarts()), (vec![("0.18.2".to_owned(), true)], vec![("0.18.2".to_owned(), true)]));
+        assert_eq!(rig.mac.restarts.lock()[0].kind, Some(Kind::Back));
+        assert!(auto.get(), "the Mac app of that release installs nothing by itself");
+    }
+    // On Linux that release would install 0.18.3 again by itself, so that is switched off, and said before.
+    let linux = make(false, "0.18.3", false);
+    linux.updates.check().await.unwrap();
+    assert_eq!(
+        linux.updates.status().at("back").text("warning"),
+        Some("Your data stays as it is now. Botkins stops installing updates by itself, so that 0.18.2 stays.")
+    );
+    linux.updates.go_back(None).await.unwrap();
+    settle().await;
+    assert!(!auto.get());
+    linux.updates.failed_install(&InstallError::new("no"));
+    assert!(auto.get(), "it didn't go, so the choice is what it was");
+    // A workspace that began with this host has nothing to go back to, and one of later data neither.
+    let fresh = rig("0.18.3", false, Mac::new("0.18.3", "0.18.3"), |options| {
+        options.data = Some(std::env::temp_dir().join("botkins-no-such-folder"));
+        options.opens_back_to = Some("0.18.0".into());
+    });
+    fresh.updates.check().await.unwrap();
+    assert!(fresh.updates.status().get("back").is_none());
+    let folder = data.path().to_owned();
+    let later = rig("0.18.9", false, Mac::new("0.18.9", "0.18.9"), |options| {
+        options.data = Some(folder);
+        options.opens_back_to = Some("0.18.3".into());
+    });
+    later.updates.check().await.unwrap();
+    assert!(later.updates.status().get("back").is_none());
+}
+
 // ── the copy ────────────────────────────────────────────────────────────────────────────────────
 
 fn names(folder: &Path) -> Vec<String> {
@@ -423,6 +644,8 @@ fn the_copy_holds_the_database_as_it_stands_the_settings_and_the_config_and_fail
     let copy = rusqlite::Connection::open(path.join("workspace.db")).unwrap();
     let count: i64 = copy.query_row("SELECT count(*) FROM t", [], |row| row.get(0)).unwrap();
     assert_eq!(count, 2, "what was still in the write-ahead log too");
+    // Windows removes no file that is open, and the copy is removed further down.
+    drop(copy);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

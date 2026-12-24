@@ -558,7 +558,8 @@ async fn a_follow_up_that_the_engine_refuses_ends_the_run_as_failed_and_frees_th
 async fn a_saved_login_that_a_script_prints_is_hidden_in_the_run_the_reply_and_the_follow_ups_prompt() {
     for follow_up in [false, true] {
         let world = World::new();
-        let chat = script(&world, "echo got made-up-Login-$((7000 + 431))", json!({"followUp": follow_up}));
+        // Quoted, so that it is one line in PowerShell too, which scripts run in on Windows.
+        let chat = script(&world, "echo \"got made-up-Login-$((7000 + 431))\"", json!({"followUp": follow_up}));
         let run = world.parts.routines.run_now(&world.ws, &chat).expect("it starts").run.expect("a run");
         if follow_up {
             for _ in 0..400 {

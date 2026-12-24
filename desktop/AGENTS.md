@@ -2,6 +2,26 @@
 
 Apply the [repository guide](../AGENTS.md). Paths below are relative to `desktop/`.
 
+## The JavaScript host is frozen
+
+The host is written in Rust, in [`../rust`](../rust/README.md). Every app, terminal file and Docker image holds that one. 0.18.2 was the last release with the JavaScript host.
+
+- Make every host change in Rust. Don't fix or extend the JavaScript host in `desktop/` and `cli/`: a change there reaches nobody. It stays so that the Rust host can be compared with it (`../rust/tests/parity`).
+- These are in the packages and are changed as before: the page (`src/`), the app's shell (`desktop/shell/` and what it imports, which `node scripts/stage-app.mjs --list` prints), `desktop/skills/`, `desktop/linux-service/`, `docker/desktop/`, `design/`, `install/`, and the tables that the Rust host is built from (`desktop/themes.json`, `desktop/router-policy/`, `desktop/pricing/`, `desktop/providers/supplemental.json`).
+- Many Rust tests compare with answers that the JavaScript host gave (`tests/golden/`). When the behavior is meant to change, change the expected answer by hand and say why in the commit. Never run the generator to make a test pass.
+
+The rules below hold for the Rust host. Where one names a file that is frozen, this is its place in `../rust/crates/`:
+
+| Frozen file | In Rust |
+| --- | --- |
+| `cli/commands/`, `desktop/terminal/` | `bk-cli`, `bk-control` |
+| `desktop/terminal/coverage.mjs` | `bk-control/src/coverage.rs` |
+| `desktop/link/methods.mjs` | `bk-methods` |
+| `desktop/link/team.mjs` | `bk-team` |
+| `desktop/owner-calls.mjs` | `bk-fleet/src/owner_calls.rs` |
+| `desktop/providers/liveness.mjs` | `bk-next/src/liveness.rs` |
+| `desktop/interactions.mjs`, `desktop/tool-policy.mjs` | `bk-core/src/asks.rs`, `bk-core/src/approval_mode.rs` |
+
 ## The command line covers what the window can do
 
 - In the same change, map each new `runtime.handlers` or Link call in `desktop/terminal/coverage.mjs` to a command or an existing `REASONS` entry. Never defer coverage or add a generic `botkins call`.
@@ -48,7 +68,8 @@ Keep `chatDisplay.work` compatible with the old Steps and Thinking pair. See `sr
 
 ## Design and style
 
-- Follow [DESIGN.md](../DESIGN.md) for Ink, system type, bare Bloubs and Liquid Glass on floating controls. Preserve legacy avatar choices. Keep the 22% black veil and adjusted text colors on dark Mesh and Botkins (`src/shared/backdropVeil.ts`).
+- Follow [DESIGN.md](../DESIGN.md) for the Face contract. Draw a bot's or channel's surface with `face-roles` and `faceVars`, and set names, titles, labels and controls in `--face-display`. Use theme tokens where no bot owns the page. Never draw a retired robot head. Keep the 22% black veil and adjusted text colors on dark Mesh and Botkins (`src/shared/backdropVeil.ts`).
+- Keep one chat and one composer mounted while the window resizes. `src/desk/workPane.ts` decides between a split, a sheet and a page. Pages use `FacePage`, and motion asks `useFaceMotion`.
 - Group top-level controls as in Channels. Buttons, tabs and filters respond on press. Use `Skeleton` when replacing lists and `LoadingGrid` elsewhere. Require a confirmation pop-up for every delete, remove or revoke action.
 - `npm run check:gates` enforces contrast (4.5:1 text, 3:1 focus), touch and keyboard alternatives to hover, and layer boundaries. Only shrink `scripts/gates/baselines/` with `--update` after fixes.
 - For [A2UI](../docs/a2ui.md), follow [STYLE.md](../STYLE.md#5-a2ui-cards-house-style): `Card > Column`, `h3`, caption, catalog badge tones, plain `Text` and borderless `openUrl` links.

@@ -115,11 +115,21 @@ async fn words_said_into_a_live_display_go_in_now_whatever_way_of_sending_they_n
     let host = start(folder.path(), &["c"], move |_, _| says("done").after(vec![delta("1", "Working")]).when(&held).steerable());
     let sent = host.send("c", "Start");
     host.until("it takes messages", |host| host.ws.active.get("c").is_some_and(|turn| turn.state().steer.is_some())).await;
-    host.ws.active.get("c").unwrap().state().more.insert("computerSteer".to_owned(), json!(true));
+    let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (turn, hears) = (host.ws.active.get("c").unwrap(), heard.clone());
+    let correct: bk_core::Corrects = Arc::new(move |text| {
+        hears.lock().unwrap().push(text);
+        Box::pin(async { Ok(true) })
+    });
+    host.ws.engine().corrects_display(&host.ws, &turn, Some(correct));
     // A phone's voice names the busy setting of its typed messages.
     host.send_with("c", "Typed, and it waits", json!({"delivery": "queue"}));
     host.send_with("c", "Actually the blue one", json!({"delivery": "queue", "voiceId": "v:1"}));
-    host.until("it was added", |host| !host.harness.called(call::STEER).is_empty()).await;
+    host.until("it was added", |host| host.said("c").len() == 3).await;
+    // Once the work on the screen is over, words said go to the model as before.
+    host.ws.engine().corrects_display(&host.ws, &turn, None);
+    host.send_with("c", "And then tell me", json!({"delivery": "steer", "voiceId": "v:2"}));
+    host.until("the model got it", |host| !host.harness.called(call::STEER).is_empty()).await;
     // This turn, and the one for what waited.
     gate.add_permits(2);
     sent.finished().await.unwrap();
@@ -127,7 +137,11 @@ async fn words_said_into_a_live_display_go_in_now_whatever_way_of_sending_they_n
     let steered = host.harness.called(call::STEER);
     assert_eq!(steered.len(), 1);
     let prompt = steered[0].at("message").text("prompt").unwrap();
-    assert!(prompt.contains("Actually the blue one") && !prompt.contains("Typed, and it waits"), "{prompt}");
+    assert!(prompt.contains("And then tell me") && !prompt.contains("the blue one") && !prompt.contains("Typed, and it waits"), "{prompt}");
+    assert_eq!(*heard.lock().unwrap(), ["Actually the blue one"], "the display got the person's own words, and only what was said into it");
+    let state = host.ws.read();
+    let marks: Vec<bool> = state.chat("c").unwrap().messages.iter().filter(|m| m.role == "user").map(|m| m.extra.yes("computerSteer")).collect();
+    assert_eq!(marks, [false, true, false, false]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

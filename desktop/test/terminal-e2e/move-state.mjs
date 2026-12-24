@@ -1,4 +1,4 @@
-// For test/terminal-e2e/move.sh: says whether two snapshots of a host hold the same things.
+// For the tests of a move from the JavaScript host to the Rust one and back: says whether two snapshots of a host hold the same things.
 //
 //   node move-state.mjs <earlier folder> <later folder> [--added] [--hosts] [--changed <path>]...
 //
@@ -35,7 +35,7 @@ function kept(file, value) {
     out = without(out, PROGRAM);
   }
   // One harness there, so the command line shows no choice of one. The saved choice stays on disk:
-  // move.sh compares the first snapshot with the one taken back on the JavaScript host, without this.
+  // those tests compare the first snapshot with the one taken back on the JavaScript host, without this.
   if (hosts && file === "preferences.json") out = without(out, new Set(["harness", "harnessEngine"]));
   // A count of the wiki's changes since the host started.
   if (file === "wiki.json") out = without(out, new Set(["revision"]));

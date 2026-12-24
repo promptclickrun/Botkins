@@ -11,6 +11,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { copyArtifact, safeFileName } from "../artifact-download.mjs";
 import { fileDetails, openChatPath } from "../artifact-files.mjs";
+import { readHeldKeys } from "../hold-keys.mjs";
 import { exportPdf } from "../pdf-export.mjs";
 
 const slugOf = (text, fallback) =>
@@ -188,6 +189,8 @@ export function createOwnCalls(ports) {
       await ports.shell.openExternal(url);
       return true;
     },
+    holdDictatePause: (on) => ports.hold.pause(on === true),
+    holdDictateKeys: (held) => readHeldKeys(held),
     holdDictatePhase: (payload) => {
       const phase = String(payload?.phase ?? "offline");
       const detail = typeof payload?.detail === "string" ? payload.detail.trim() : "";

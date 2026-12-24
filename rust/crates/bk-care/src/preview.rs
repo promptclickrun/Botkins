@@ -1,10 +1,16 @@
-//! Preview builds (Settings › Updates, off unless switched on). Follows the preview part of
-//! updates.mjs, and preview-backup.mjs.
+//! Preview builds (Settings › Updates, off unless switched on), and the way back from one. Follows the
+//! preview part of updates.mjs, and preview-backup.mjs.
 //!
-//! A preview is a GitHub prerelease versioned `X.Y.Z-preview.N`. It is never the latest release, so
-//! with the switch off nothing here ever sees one. With it on, the newest preview that has this
-//! computer's files is offered when it is newer than the latest stable release. Signatures and
-//! checksums are checked the same way.
+//! A preview is a release that GitHub does not call the latest yet: a published prerelease. Its files
+//! and its version are the ones that everybody gets later: it is promoted by taking GitHub's mark away,
+//! and whoever has it installed then has the latest release, with nothing to install. So a version does
+//! not say by itself whether it is a preview. What says it is where `/releases/latest` leads: an
+//! installed version above that one is on the preview lane, any other is stable. Up to 0.18.2 a preview
+//! had a name of its own, `X.Y.Z-preview.N`, and those still sort below their release.
+//!
+//! With the switch off nothing here ever asks for one. With it on, the newest that has this computer's
+//! files is offered when it is newer than the latest stable release. Signatures and checksums are
+//! checked the same way.
 
 use std::{
     collections::HashMap,
@@ -32,19 +38,56 @@ use crate::{
 /// workspace, that release opens it, and this host opens what it left.
 pub const OPENS_BACK_TO: Option<&str> = Some("0.18.0");
 
+/// The last release with the JavaScript host. What came after it has this one, so the data a person
+/// brings from it is copied once (see [`crate::moved`]), and it is the one a person can go back to.
+pub const LAST_JAVASCRIPT: &str = "0.18.2";
+/// The first build with this host: a preview of that same release.
+const FIRST_RUST: &str = "0.18.2-preview.1";
+
 /// How many of the newest previews are asked about their files.
 const LOOKED_AT: usize = 5;
 
-/// Whether a version is a preview build's.
+/// Whether a version has a preview's own name, as they had up to 0.18.2. For what a preview is today,
+/// see [`on_preview`].
 pub fn is_preview(version: &str) -> bool {
     static PREVIEW: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)-preview\.[1-9][0-9]*$").expect("a fixed pattern"));
     PREVIEW.is_match(version)
 }
 
-/// Where a release is downloaded by hand: the latest release's page, or the preview's own.
-pub fn release_url(version: Option<&str>) -> String {
-    match version.filter(|version| is_preview(version)) {
+/// Whether a version is one that Botkins releases: `X.Y.Z`, or a preview's own name.
+pub fn is_released(version: &str) -> bool {
+    is_preview(version) || Version::parse(version).is_ok_and(|parsed| !parsed.is_prerelease() && parsed.to_string() == version)
+}
+
+/// Whether a version is on the preview lane, with `stable` as the latest stable release.
+pub fn on_preview(version: &str, stable: &str) -> bool {
+    is_preview(version) || matches!((Version::parse(version), Version::parse(stable)), (Ok(version), Ok(stable)) if version > stable)
+}
+
+/// Whether a release has the JavaScript host.
+pub fn is_javascript(version: &str) -> bool {
+    let first = Version::parse(FIRST_RUST).expect("a fixed version");
+    is_released(version) && (version == LAST_JAVASCRIPT || Version::parse(version).is_ok_and(|version| version < first))
+}
+
+/// The release that `current` can go back to: the latest stable one while `current` is ahead of it,
+/// else the last one with the JavaScript host while that one opens the data of today. No other
+/// version is ever gone back to, whoever asks and whatever they name.
+pub fn way_back(current: &str, stable: &str, opens_back_to: Option<&str>) -> Option<String> {
+    let parsed = Version::parse(current).ok()?;
+    if Version::parse(stable).is_ok_and(|stable| parsed > stable) {
+        return Some(stable.to_owned());
+    }
+    let last = Version::parse(LAST_JAVASCRIPT).expect("a fixed version");
+    let opens = opens_back_to.and_then(|oldest| Version::parse(oldest).ok()).is_some_and(|oldest| last >= oldest);
+    (opens && parsed > last).then(|| LAST_JAVASCRIPT.to_owned())
+}
+
+/// Where a release is downloaded by hand: the latest release's page, or its own when it isn't the
+/// latest. `stable` is the latest stable release, when that is known.
+pub fn release_url(version: Option<&str>, stable: Option<&str>) -> String {
+    match version.filter(|version| is_preview(version) || stable.is_some_and(|stable| stable != *version)) {
         Some(version) => format!("{REPO_PAGE}/releases/tag/v{version}"),
         None => RELEASE_PAGE.to_owned(),
     }
@@ -81,7 +124,8 @@ pub enum Newest {
 
 type Listed = Vec<(String, Option<Vec<String>>)>;
 
-/// The preview versions GitHub's release feed names. The feed has no rate limit, and names no files.
+/// The versions GitHub's release feed names. The feed has no rate limit, and names no files, nor which
+/// of them is a preview: that is what [`preview_release`]'s `after` says.
 async fn from_feed(web: &dyn Web) -> Result<Listed, Cause> {
     static HREF: LazyLock<Regex> = LazyLock::new(|| Regex::new("href=\"([^\"]+)\"").expect("a fixed pattern"));
     let response = ask(web, WebRequest::new("GET", format!("{REPO_PAGE}/releases.atom"), ASK_TIMEOUT)).await?;
@@ -94,7 +138,7 @@ async fn from_feed(web: &dyn Web) -> Result<Listed, Cause> {
     Ok(HREF.captures_iter(&text).filter_map(|found| found[1].strip_prefix(tag.as_str()).map(|version| (version.to_owned(), None))).collect())
 }
 
-/// The same from GitHub's API, which names each release's files too.
+/// The previews GitHub's API names, with each one's files.
 async fn from_api(web: &dyn Web, token: Option<&str>) -> Result<Listed, Cause> {
     let mut request = WebRequest::new("GET", format!("{API_RELEASES}?per_page=30"), ASK_TIMEOUT);
     request.headers.push(("Accept".into(), "application/vnd.github+json".into()));
@@ -119,7 +163,9 @@ async fn from_api(web: &dyn Web, token: Option<&str>) -> Result<Listed, Cause> {
         .collect())
 }
 
-/// The newest preview newer than `after` that has this computer's files.
+/// The newest preview newer than `after` that has this computer's files. `after` is the latest stable
+/// release or a newer installed version, so what is newer than it is published and not the latest: a
+/// preview, also where the answer doesn't say which releases are.
 pub async fn preview_release(web: &dyn Web, token: Option<&str>, after: &str, files: &Files) -> Result<Newest, Cause> {
     let token = token.filter(|token| !token.is_empty());
     let mut list = if token.is_some() { from_api(web, token).await } else { from_feed(web).await };
@@ -129,7 +175,7 @@ pub async fn preview_release(web: &dyn Web, token: Option<&str>, after: &str, fi
     let after = Version::parse(after).map_err(Cause::new)?;
     let mut newer: Vec<(Version, String, Option<Vec<String>>)> = list?
         .into_iter()
-        .filter(|(version, _)| is_preview(version))
+        .filter(|(version, _)| is_released(version))
         .filter_map(|(version, assets)| Some((Version::parse(&version).ok()?, version, assets)))
         .filter(|(parsed, _, _)| *parsed > after)
         .collect();
@@ -168,7 +214,7 @@ where
     match find(if ahead { stable.version.clone() } else { current.to_owned() }).await {
         Ok(Newest::Found(release)) => (release, None),
         Ok(Newest::Missing(version)) => {
-            let rest = if is_preview(current) { "." } else { ", so it stays on stable." };
+            let rest = if on_preview(current, &stable.version) { "." } else { ", so it stays on stable." };
             (stable, Some(format!("Preview {version} has no build for this computer yet{rest}")))
         }
         Ok(Newest::Nothing) => (stable, None),
@@ -185,9 +231,63 @@ const RECORD: &str = "latest.json";
 /// What the record said before each copy this process made, for [`discard_before_preview`].
 static BEFORE: LazyLock<Mutex<HashMap<PathBuf, Option<Vec<u8>>>>> = LazyLock::new(Mutex::default);
 
-fn copy(source: &Path, to: &Path) -> bk_base::Result<()> {
-    let database = source.extension().is_some_and(|kind| kind == "db" || kind == "sqlite");
-    if database {
+/// How many copies are kept: the newest, and the one before it. The data of one person can take more
+/// than a gigabyte, and every move to a preview or from the JavaScript host makes a copy.
+const KEPT: usize = 2;
+
+pub(crate) fn is_database(path: &Path) -> bool {
+    path.extension().is_some_and(|kind| kind == "db" || kind == "sqlite")
+}
+
+/// What a copy of the data holds: the databases and settings files of the folder, the phone link's
+/// settings and pairings, which are in a folder of their own, and `files` beside them.
+pub(crate) fn sources(data_dir: &Path, files: &[PathBuf]) -> std::io::Result<Vec<PathBuf>> {
+    let mut sources: Vec<PathBuf> = std::fs::read_dir(data_dir)?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .map(|entry| entry.path())
+        .filter(|path| is_database(path) || path.extension().is_some_and(|kind| kind == "json"))
+        .collect();
+    sources.sort();
+    sources.push(data_dir.join("link").join("link.json"));
+    sources.extend(files.iter().cloned());
+    sources.retain(|source| source.exists());
+    Ok(sources)
+}
+
+/// The name of a copy: the version it was made from, and when.
+pub(crate) fn copy_name(from: &str, at: &str) -> String {
+    format!("{from}-{}", at.replace([':', '.'], "-"))
+}
+
+/// Names the copy in `path` as the last one.
+pub(crate) fn name_copy(path: &Path, from: &str, to: &str, at: &str) -> bk_base::Result<()> {
+    write_atomic(&path.with_file_name(RECORD), json!({"path": path, "from": from, "to": to, "at": at}).to_string().as_bytes())
+}
+
+/// Takes away the copies that are older than the newest [`KEPT`]. Only a folder that is named as a
+/// copy is looked at, and one that won't go is left: it is never a reason to fail.
+pub(crate) fn prune_copies(root: &Path) {
+    static COPY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:[0-9]+\.[0-9]+\.[0-9]+(?:-preview\.[0-9]+)?|earlier)-([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{3}Z)$")
+            .expect("a fixed pattern")
+    });
+    let Ok(entries) = std::fs::read_dir(root) else { return };
+    let mut copies: Vec<(String, PathBuf)> = entries
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter_map(|entry| Some((COPY.captures(&entry.file_name().to_string_lossy())?[1].to_owned(), entry.path())))
+        .collect();
+    copies.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, old) in copies.into_iter().skip(KEPT) {
+        if let Err(error) = std::fs::remove_dir_all(&old) {
+            tracing::warn!("an old copy of the data in {} was not removed: {error}", old.display());
+        }
+    }
+}
+
+pub(crate) fn copy(source: &Path, to: &Path) -> bk_base::Result<()> {
+    if is_database(source) {
         // One consistent snapshot, with what is still in the write-ahead log.
         let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let said = |error: rusqlite::Error| Error::new(error.to_string());
@@ -201,7 +301,7 @@ fn copy(source: &Path, to: &Path) -> bk_base::Result<()> {
     Ok(())
 }
 
-fn private_folder(path: &Path) -> std::io::Result<()> {
+pub(crate) fn private_folder(path: &Path) -> std::io::Result<()> {
     if path.is_dir() {
         return Ok(());
     }
@@ -216,35 +316,24 @@ fn private_folder(path: &Path) -> std::io::Result<()> {
 pub fn save_before_preview(data_dir: &Path, files: &[PathBuf], from: &str, to: &str) -> bk_base::Result<PathBuf> {
     let at = bk_base::time::iso(bk_base::now_ms());
     let root = data_dir.join(BACKUP_FOLDER);
-    let path = root.join(format!("{from}-{}", at.replace([':', '.'], "-")));
+    let path = root.join(copy_name(from, &at));
     private_folder(&root)?;
     private_folder(&path)?;
     let saved = (|| -> bk_base::Result<()> {
-        let mut sources: Vec<PathBuf> = std::fs::read_dir(data_dir)?
-            .filter_map(|entry| entry.ok())
-            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|kind| kind == "db" || kind == "sqlite" || kind == "json"))
-            .collect();
-        sources.sort();
-        // The phone link's settings and pairings are in a folder of their own.
-        sources.push(data_dir.join("link").join("link.json"));
-        sources.extend(files.iter().cloned());
-        for source in sources {
-            if source.exists()
-                && let Some(name) = source.file_name()
-            {
+        for source in sources(data_dir, files)? {
+            if let Some(name) = source.file_name() {
                 copy(&source, &path.join(name))?;
             }
         }
         let record = root.join(RECORD);
         BEFORE.lock().insert(path.clone(), std::fs::read(&record).ok());
-        write_atomic(&record, json!({"path": path, "from": from, "to": to, "at": at}).to_string().as_bytes())
+        name_copy(&path, from, to, &at)
     })();
     if let Err(error) = saved {
         let _ = std::fs::remove_dir_all(&path);
         return Err(error);
     }
+    prune_copies(&root);
     Ok(path)
 }
 
@@ -265,9 +354,13 @@ pub fn discard_before_preview(path: &Path) -> bk_base::Result<()> {
     }
 }
 
+/// What names the last copy that was made: `{ path, from, to, at }`.
+pub(crate) fn last_copy(data_dir: &Path) -> Option<Value> {
+    serde_json::from_str(&std::fs::read_to_string(data_dir.join(BACKUP_FOLDER).join(RECORD)).ok()?).ok()
+}
+
 /// Where the last copy is, or nothing when none was made or it has been removed.
 pub fn preview_backup_path(data_dir: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(data_dir.join(BACKUP_FOLDER).join(RECORD)).ok()?;
-    let record: Value = serde_json::from_str(&text).ok()?;
+    let record = last_copy(data_dir)?;
     record.text("path").filter(|path| Path::new(path).exists()).map(str::to_owned)
 }

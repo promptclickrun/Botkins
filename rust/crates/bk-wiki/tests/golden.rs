@@ -134,9 +134,12 @@ fn replay(file: &str, name: &str, run: impl Fn(&Value) -> Result<Value, String>)
 }
 
 fn replay_with(file: &str, name: &str, run: impl Fn(&Value) -> Result<Value, String>, post: impl Fn(Value) -> Value) {
-    let all = cases(file, name);
+    replay_cases(file, name, &cases(file, name), run, post);
+}
+
+fn replay_cases(file: &str, name: &str, all: &[Case], run: impl Fn(&Value) -> Result<Value, String>, post: impl Fn(Value) -> Value) {
     let mut wrong = Vec::new();
-    for case in &all {
+    for case in all {
         let got = run(&case.input).map(|value| shrink(post(value)));
         let want = case.output.clone().map(&post);
         if !same(&got, &want) {
@@ -200,7 +203,16 @@ fn pasting() {
     replay_with("pure", "pastedName", |input| Ok(json!(pasted_name(&input[0], &input[1], FIXED_NOW))), stamp);
     replay("pure", "fileUrls", |input| Ok(strings(paths_from_file_urls(text(input).unwrap_or_default()))));
     replay("pure", "plist", |input| Ok(strings(paths_from_plist(text(input).unwrap_or_default()))));
-    replay("pure", "clipboard", |input| {
+    let mut clipboard = cases("pure", "clipboard");
+    // Recorded on a Mac, to which `C:\…` is not a whole path. To Windows, and to the JavaScript there, it is one.
+    if cfg!(windows) {
+        for case in clipboard.iter_mut().filter(|case| case.input[0] == "win32") {
+            if let Some(path) = case.input[1]["FileNameW"].as_str().and_then(|value| value.strip_prefix("latin:")) {
+                case.output = Ok(json!([path]));
+            }
+        }
+    }
+    let run = |input: &Value| {
         let platform = text(&input[0]).unwrap_or_default();
         let formats = input[1].as_object().cloned().unwrap_or_default();
         let read = |format: &str| -> Option<Vec<u8>> {
@@ -214,7 +226,8 @@ fn pasting() {
             })
         };
         Ok(strings(read_clipboard_file_paths(&read, platform, input[2].as_u64().unwrap_or(10) as usize)))
-    });
+    };
+    replay_cases("pure", "clipboard", &clipboard, run, |value| value);
 }
 
 #[test]
@@ -427,18 +440,32 @@ fn wipe(value: Value) -> Value {
     }
 }
 
+/// Every text in a value, changed by `change`.
+fn texts(value: Value, change: &impl Fn(String) -> String) -> Value {
+    match value {
+        Value::String(text) => Value::String(change(text)),
+        Value::Array(items) => Value::Array(items.into_iter().map(|item| texts(item, change)).collect()),
+        Value::Object(map) => Value::Object(map.into_iter().map(|(key, item)| (key, texts(item, change))).collect()),
+        other => other,
+    }
+}
+
 fn hide(value: Value, dir: &Path) -> Value {
     let top = dir.to_string_lossy().into_owned();
     let name = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let parent = dir.parent().map(|parent| parent.to_string_lossy().into_owned()).unwrap_or_default();
-    let text = serde_json::to_string(&value).expect("JSON").replace(&top, "{D}").replace(&name, "{N}").replace(&parent, "{T}");
-    serde_json::from_str(&text).expect("JSON")
+    texts(value, &|text| {
+        let text = text.replace(&top, "{D}").replace(&name, "{N}").replace(&parent, "{T}");
+        // A path inside the folder: `\` on Windows, as the JavaScript joins it there, and `/` in the recorded answers.
+        if cfg!(windows) && text.starts_with("{D}") { text.replace('\\', "/") } else { text }
+    })
 }
 
 #[tokio::test]
 async fn folders_list_and_find_as_the_javascript_did() {
     let made = tempfile::Builder::new().prefix("bk-wiki-files-").tempdir().expect("a folder");
-    let dir = made.path().canonicalize().expect("a real path");
+    // Without Windows' `\\?\` in front, as the app names a folder.
+    let dir = bk_base::os::realpath(made.path()).expect("a real path");
     let put = |path: &str, text: String| {
         let file = dir.join(path);
         std::fs::create_dir_all(file.parent().expect("a parent")).expect("a folder");
@@ -464,11 +491,13 @@ async fn folders_list_and_find_as_the_javascript_did() {
     }
     std::fs::create_dir_all(dir.join("empty")).expect("a folder");
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&dir, dir.join("src/loop")).expect("a link");
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(dir.join("docs"), dir.join("link-to-docs")).expect("a link");
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(dir.join("nowhere"), dir.join("broken")).expect("a link");
+    use std::os::unix::fs::{symlink as link_folder, symlink as link_file};
+    // On Windows a link says what it leads to, and making one takes Developer Mode or an administrator.
+    #[cfg(windows)]
+    use std::os::windows::fs::{symlink_dir as link_folder, symlink_file as link_file};
+    link_folder(&dir, dir.join("src").join("loop")).expect("a link");
+    link_folder(dir.join("docs"), dir.join("link-to-docs")).expect("a link");
+    link_file(dir.join("nowhere"), dir.join("broken")).expect("a link");
     for i in 0..12 {
         put(&format!("many/f{i:02}.bin"), "y".repeat(i));
     }
@@ -482,10 +511,7 @@ async fn folders_list_and_find_as_the_javascript_did() {
         state.push_chat(Chat { id: "c".into(), bot_id: "bot-1".into(), project_id: Some("p1".into()), ..Chat::default() });
     }
     let files = WorkspaceFiles::new(Settings { git: dir.join("no-such-git").to_string_lossy().into_owned(), home: dir.clone(), ..Settings::default() });
-    let prepare = |input: &Value| -> Value {
-        let text = serde_json::to_string(input).expect("JSON").replace("{D}", &dir.to_string_lossy());
-        serde_json::from_str(&text).expect("JSON")
-    };
+    let prepare = |input: &Value| -> Value { texts(input.clone(), &|text| text.replace("{D}", &dir.to_string_lossy())) };
     for (name, list) in [("list", true), ("find", false)] {
         let all = cases("files", name);
         let mut wrong = Vec::new();

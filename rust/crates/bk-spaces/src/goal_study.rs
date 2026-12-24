@@ -9,7 +9,7 @@
 //! [`finish`] turns the model's answer into a [`ChangeSet`]; [`letter_events`] says which `goal.letter` events
 //! follow once the runner promoted the targets.
 
-use std::{collections::HashSet, fs, path::Path};
+use std::{collections::HashSet, fs, path::Path, sync::Arc};
 
 use bk_base::{Json, JsonMut, Result, Value, js, json, time};
 use bk_memory::{
@@ -121,7 +121,8 @@ pub fn has_owner_chat_activity_since(state: &State, ground: &dyn Ground, bot_id:
         if !is_eligible_owner_conversation(ground, chat, bot_id) {
             continue;
         }
-        let messages: Vec<&Message> = chat.messages.iter().collect();
+        // From the end, a page at a time: the newest message mostly answers it. A copy reads pages without keeping them in the workspace.
+        let messages = chat.messages.clone();
         for message in messages.iter().rev() {
             // A bot's or an outside agent's message is not the owner being here.
             if message.role != "user" || json::truthy(&message.field("from")) {
@@ -145,12 +146,13 @@ pub fn has_owner_chat_activity_since(state: &State, ground: &dyn Ground, bot_id:
 /// A bounded list of what the owner and the bot said in chats only the owner reads since `since`, each with a source
 /// that can be verified.
 pub fn collect_owner_chat_excerpts(state: &State, ground: &dyn Ground, bot_id: &str, since: i64, learning: bool, review: Option<ReviewFilter>) -> Vec<Value> {
-    let mut rows: Vec<(i64, Value)> = Vec::new();
+    // Which messages count is told by looking at all of them. Only the newest are cleaned, which is the work: this is done with the state held.
+    let mut rows: Vec<(i64, &Chat, usize, Arc<Message>)> = Vec::new();
     for chat in state.chats() {
         if !is_eligible_owner_conversation(ground, chat, bot_id) {
             continue;
         }
-        let messages: Vec<&Message> = chat.messages.iter().collect();
+        let messages: Vec<Arc<Message>> = chat.messages.scan_from(0).map(|(_, message)| message).collect();
         // Turns that a bot or an outside agent wrote the message for, and the replies to them: an agent's words about
         // the owner are not the owner's, and a reply that quotes them is not evidence either.
         let marked: HashSet<&str> = messages
@@ -177,33 +179,37 @@ pub fn collect_owner_chat_excerpts(state: &State, ground: &dyn Ground, bot_id: &
             if at <= since {
                 continue;
             }
-            let content = message.field("content");
-            let raw = message.text.as_deref().or(content.as_str()).unwrap_or("");
-            let scrubbed = guard::scrub_text(raw, false, &[]);
-            let cleaned = js::head(&scrubbed, MAX_MESSAGE_SNIPPET_CHARS);
-            if cleaned.is_empty() {
-                continue;
-            }
-            let mut row = json!({
-                "ref": format!("chat:{}:{index}", chat.id),
-                "chatId": chat.id,
-                "messageIndex": index,
-                "messageTime": at,
-            });
-            if let Some(run_id) = run_id {
-                row.put("runId", run_id);
-            }
-            let title = if learning { String::new() } else { js::head(&guard::scrub_text(chat.title.as_deref().unwrap_or(""), false, &[]), 80).to_owned() };
-            row.put("chatTitle", title);
-            row.put("role", message.role.as_str());
-            row.put("time", at);
-            row.put("text", cleaned);
-            rows.push((at, row));
+            rows.push((at, chat, index, message.clone()));
         }
     }
-    rows.sort_by_key(|(at, _)| *at);
-    let keep = rows.len().saturating_sub(MAX_CHAT_EXCERPTS);
-    rows.into_iter().skip(keep).map(|(_, row)| row).collect()
+    rows.sort_by_key(|(at, ..)| *at);
+    let excerpt = |(at, chat, index, message): (i64, &Chat, usize, Arc<Message>)| {
+        let content = message.field("content");
+        let raw = message.text.as_deref().or(content.as_str()).unwrap_or("");
+        let scrubbed = guard::scrub_text(raw, false, &[]);
+        let cleaned = js::head(&scrubbed, MAX_MESSAGE_SNIPPET_CHARS);
+        if cleaned.is_empty() {
+            return None;
+        }
+        let mut row = json!({
+            "ref": format!("chat:{}:{index}", chat.id),
+            "chatId": chat.id,
+            "messageIndex": index,
+            "messageTime": at,
+        });
+        if let Some(run_id) = message.run_id.as_deref().filter(|id| !id.is_empty()) {
+            row.put("runId", run_id);
+        }
+        let title = if learning { String::new() } else { js::head(&guard::scrub_text(chat.title.as_deref().unwrap_or(""), false, &[]), 80).to_owned() };
+        row.put("chatTitle", title);
+        row.put("role", message.role.as_str());
+        row.put("time", at);
+        row.put("text", cleaned);
+        Some(row)
+    };
+    let mut kept: Vec<Value> = rows.into_iter().rev().filter_map(excerpt).take(MAX_CHAT_EXCERPTS).collect();
+    kept.reverse();
+    kept
 }
 
 /// Whether a board space is the owner's: no space, a space the owner made, or one that isn't known. With the learning

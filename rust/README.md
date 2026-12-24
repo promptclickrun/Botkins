@@ -13,7 +13,7 @@ The desktop app, on a data folder of its own beside the installed app's:
 ```sh
 cd desktop
 npm ci
-npm run start:rust
+npm start
 ```
 
 The first build takes some minutes. If macOS asks whether `botkins-host` may accept incoming connections, choose Allow, or phones can't reach it. Then open Settings › Phone and scan the code with the phone app. A new build can make macOS ask again.
@@ -94,6 +94,9 @@ BOTKINS_TEST_AGENT=1 node tests/parity/run.mjs --bin-ready --serial --area turns
 node tests/parity/outside-agent.mjs --bin-ready
 node tests/parity/after-start.mjs --bin-ready
 
+# A one-time routine whose host is killed at nineteen moments while it runs, about five minutes
+node tests/parity/once-killed.mjs --bin-ready
+
 # The same data folder opened by one host and then by the other
 node tests/parity/takeover.mjs
 
@@ -102,7 +105,7 @@ node --test --test-concurrency=1 tests/shell/shell.test.mjs tests/link/phone-app
 
 # The desktop app itself on this host (after `npm run build` in desktop/): a chat, an approval, a notification,
 # Quick Chat, a crash and a restart. Its windows are drawn unseen
-node --test tests/shell/app.test.mjs
+node --test --test-concurrency=1 tests/shell/app.test.mjs tests/shell/computer.test.mjs
 
 # The command line at both hosts
 node --test tests/terminal/terminal.test.mjs

@@ -21,7 +21,15 @@ export const FACE_TYPE = {
   read: { size: 17, line: 24, weight: 450, tracking: 0 },
   /** A label, a state or a caption. Use tabular figures for limits and durations. */
   label: { size: 14, line: 18, weight: 520, tracking: 0 },
+  /** A place in the menu. */
+  menu: { size: 22, line: 28, weight: 600, tracking: -0.01 },
 } as const;
+
+/**
+ * Letter spacing in logical units for the size in use. A style's tight spacing is made for large type:
+ * under 30 points it is never tighter than -0.02 em, or the letters run into each other.
+ */
+export const faceTracking = (size: number, tracking: number) => size * (size < 30 ? Math.max(tracking, -0.02) : tracking);
 
 /** The smallest and largest a name is drawn on a band. */
 export const FACE_DISPLAY_RANGE = { min: 34, max: 86 } as const;
@@ -73,6 +81,9 @@ export type FaceRoles = {
   /** The person's own message and its text. */
   bubble: string;
   onBubble: string;
+  /** Send in the bot's chat: a darker shade of its color under white in light, a lighter one under a dark icon in dark. */
+  send: string;
+  onSend: string;
 };
 
 /** What each role must reach, as [role, the colors it is drawn on, ratio, ratio with more contrast]. */
@@ -86,6 +97,7 @@ export const FACE_CONTRAST: readonly [keyof FaceRoles, readonly (keyof FaceRoles
   ["inverse", ["solid"], 4.5, 7],
   ["onSelection", ["selection"], 4.5, 7],
   ["onBubble", ["bubble"], 4.5, 7],
+  ["onSend", ["send"], 4.5, 7],
 ];
 
 /** `color` moved toward `end` only as far as it needs to reach `ratio` on every background. */
@@ -102,6 +114,14 @@ const GLASS = 0.89;
 /** Text on a bot's band: its own ink, or a stronger one at 7:1 when the person asks for more contrast. */
 export const bandInk = ({ fill, ink }: Pick<FaceColors, "fill" | "ink">, more: boolean) =>
   more ? readable(ink, [fill], 7, contrast("#000000", fill) > contrast("#ffffff", fill) ? "#000000" : "#ffffff") : ink;
+
+/** Send's circle and its icon in a bot's chat. The shade moves until the icon reads on it. */
+export function sendColors({ fill, ink }: Pick<FaceColors, "fill" | "ink">, dark: boolean, more = false): { send: string; onSend: string } {
+  const ratio = more ? 7 : 4.5;
+  if (!dark) return { send: readable(mix(fill, "#000000", 0.3), ["#ffffff"], ratio, "#000000"), onSend: "#ffffff" };
+  const send = mix(fill, "#ffffff", 0.3);
+  return { send, onSend: readable(ink, [send], ratio, "#000000") };
+}
 
 const alpha = (hex: string, amount: number) => hex + Math.round(amount * 255).toString(16).padStart(2, "0");
 
@@ -139,6 +159,7 @@ export function faceRoles(colors: Pick<FaceColors, "fill" | "ink" | "wash" | "wa
     onSelection: readable(ink, [selection], text, end),
     bubble,
     onBubble: readable(ink, [bubble], text, end),
+    ...sendColors(colors, dark, more),
   };
 }
 

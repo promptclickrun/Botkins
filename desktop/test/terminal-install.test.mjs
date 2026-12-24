@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -843,6 +843,49 @@ test("the installer and the launcher are plain sh, and the installer checks befo
   assert.ok(page < api && script.slice(page, api).includes('if [ -z "$version" ]; then'));
   assert.doesNotMatch(helper, /api\.github\.com/, "the desktop app's Linux updater asks the release page too");
   assert.match(helper, /fetch\(repo \+ "\/releases\/latest", \{headers, redirect:"manual"/);
+});
+
+/**
+ * install.sh on a made-up computer: `uname`, `sysctl` and `curl` are stand-ins, and `curl` downloads
+ * nothing, it only says what was asked for. Returns how it ended, and the addresses.
+ */
+function installOn(t, { system, machine, sysctl = "exit 1", latest = "0.18.3", args = [] }) {
+  const dir = tempDir(t);
+  const asked = join(dir, "asked");
+  writeFileSync(asked, "");
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  mkdirSync(join(dir, "home"));
+  const tool = (name, body) => writeFileSync(join(bin, name), "#!/bin/sh\n" + body + "\n", { mode: 0o755 });
+  tool("uname", 'if [ "$1" = -s ]; then echo ' + system + "; else echo " + machine + "; fi");
+  tool("sysctl", sysctl);
+  tool("curl", 'for url; do :; done\nprintf \'%s\\n\' "$url" >> "' + asked + '"\ncase $url in */releases/latest) echo "https://github.com/promptclickrun/Botkins/releases/tag/v' + latest + '"; exit 0 ;; esac\nexit 22');
+  const done = spawnSync("sh", [fileURLToPath(new URL("../install/install.sh", import.meta.url)), "--user", ...args], { encoding: "utf8", env: { PATH: bin + ":/usr/bin:/bin", HOME: join(dir, "home"), TMPDIR: dir } });
+  return { status: done.status, stdout: done.stdout, stderr: done.stderr, asked: readFileSync(asked, "utf8").trim().split("\n").filter(Boolean), home: join(dir, "home") };
+}
+
+test("the installer says that 0.18.2 was the last version for Intel Macs, and downloads and changes nothing", { skip }, (t) => {
+  const sentence = "install: 0.18.2 was the last version of Botkins for Intel Macs, so nothing was installed or changed; --version 0.18.2 installs that one.\n";
+  for (const args of [[], ["--version", "0.19.0"], ["--version", "v0.18.3-preview.1"]]) {
+    const run = installOn(t, { system: "Darwin", machine: "x86_64", args });
+    assert.equal(run.status, 1);
+    assert.equal(run.stderr, sentence);
+    assert.equal(run.stdout, "");
+    assert.ok(run.asked.every((url) => url.endsWith("/releases/latest")), run.asked.join("\n"));
+    assert.deepEqual(readdirSync(run.home), []);
+  }
+  // 0.18.2 is still there for them.
+  const last = installOn(t, { system: "Darwin", machine: "x86_64", args: ["--version", "0.18.2"] });
+  assert.match(last.asked[0], /\/v0\.18\.2\/botkins-terminal-0\.18\.2-macos-x64\.tar\.gz$/);
+});
+
+test("a Mac with Apple silicon is not taken for an Intel one, even in a shell under Rosetta, and Linux is as before", { skip }, (t) => {
+  const rosetta = installOn(t, { system: "Darwin", machine: "x86_64", sysctl: "echo 1" });
+  assert.match(rosetta.asked.at(-1), /\/v0\.18\.3\/botkins-terminal-0\.18\.3-macos-arm64\.tar\.gz$/, rosetta.stderr);
+  const arm = installOn(t, { system: "Darwin", machine: "arm64" });
+  assert.match(arm.asked.at(-1), /macos-arm64\.tar\.gz$/);
+  const linux = installOn(t, { system: "Linux", machine: "x86_64" });
+  assert.match(linux.asked.at(-1), /linux-x64\.tar\.gz$/);
 });
 
 test("`botkins doctor` says when the whole computer's install folder is one no update will be installed into", { skip }, async (t) => {

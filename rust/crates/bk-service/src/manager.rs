@@ -704,6 +704,7 @@ impl ServiceManager {
             env: extra,
         })?;
         self.write(&file, &job, 0o644)?;
+        self.let_go(scope).await;
         if options.start {
             self.must_args("launchctl", &["bootstrap", &domain, &self.at(&file).to_string_lossy()], "Loading the service").await?;
             self.run("launchctl", &["enable", &format!("{domain}/{LABEL}")]).await;
@@ -721,16 +722,22 @@ impl ServiceManager {
     // puts that back when it puts the old version back.
 
     /// Takes a launchd job out, changes its file, and loads it again: launchd reads a job's file only when it loads it.
-    async fn load_again(&self, scope: Scope, file: &str, change: impl FnOnce() -> Result<()>) -> Result<()> {
+    /// Waits until launchd has let go of a job that it was asked to take out: `bootout` answers before
+    /// the job's process has ended, and until it has, launchd refuses to load the job again.
+    async fn let_go(&self, scope: Scope) {
         let target = format!("{}/{LABEL}", self.domain(scope));
-        self.run("launchctl", &["bootout", &target]).await;
-        // launchd lets go of a job only when its process has ended, and refuses to load it before that.
         for _ in 0..150 {
             if self.run("launchctl", &["print", &target]).await.code != 0 {
                 break;
             }
             (self.set.pause)(Duration::from_millis(200)).await;
         }
+    }
+
+    async fn load_again(&self, scope: Scope, file: &str, change: impl FnOnce() -> Result<()>) -> Result<()> {
+        let target = format!("{}/{LABEL}", self.domain(scope));
+        self.run("launchctl", &["bootout", &target]).await;
+        self.let_go(scope).await;
         change()?;
         self.must_args("launchctl", &["bootstrap", &self.domain(scope), &self.at(file).to_string_lossy()], "Loading the service").await?;
         self.run("launchctl", &["enable", &target]).await;
@@ -964,6 +971,7 @@ impl ServiceManager {
         if found.kind == Kind::Launchd {
             self.run("launchctl", &["bootout", &format!("{}/{LABEL}", self.domain(found.scope))]).await;
             gone(&found.file)?;
+            self.let_go(found.scope).await;
         } else {
             let mut names = vec![UNIT];
             if found.scope == Scope::System {

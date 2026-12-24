@@ -99,6 +99,7 @@ function ports(extra = {}) {
     quickField: (value, previous) => ({ ...previous, ...value }),
     hold: {
       status: () => ({ hold: true }),
+      pause: (on) => void log.push(["hold.pause", on]),
       apply: (...args) => (log.push(["hold.apply", ...args]), { ok: true }),
       requestPermission: async (kind) => ({ ok: kind === "mic" }),
       deliverTranscript: async (text) => ({ ok: true, inserted: text }),
@@ -227,6 +228,17 @@ test("the window's own calls ask the managers", async (t) => {
   assert.equal(await calls.holdDictateOpenPermissionSettings("mic"), true);
   assert.equal(await calls.holdDictateOpenPermissionSettings("other"), false);
   assert.equal(calls.openFilePage("<b>"), "page-<b>");
+});
+
+test("hold to dictate: a new key is read and named, and the old one is paused meanwhile", async (t) => {
+  const p = ports();
+  t.after(p.done);
+  const { calls } = createOwnCalls(p.ports);
+  assert.deepEqual([calls.holdDictateKeys(["AltLeft", "KeyD"]).label, calls.holdDictateKeys(["AltLeft", "KeyD"]).key], ["Left Option + D", "keys:58+2"]);
+  assert.equal(calls.holdDictateKeys(["KeyD"]).key, null);
+  calls.holdDictatePause(true);
+  calls.holdDictatePause("yes");
+  assert.deepEqual(p.log, [["hold.pause", true], ["hold.pause", false]]);
 });
 
 test("hold to dictate: the phase shows or hides the hud; the transcript is delivered", async (t) => {

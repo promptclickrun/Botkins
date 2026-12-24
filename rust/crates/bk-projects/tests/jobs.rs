@@ -161,8 +161,26 @@ async fn setup_commands_run_only_once_they_were_allowed_and_only_the_list_that_w
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_setup_command_with_quotes_reaches_the_shell_as_it_was_allowed() {
+    let copy = if cfg!(windows) { r#"copy "%BOTKINS_CHECKOUT%\.env" ".env""# } else { r#"cp "$BOTKINS_CHECKOUT/.env" ".env""# };
+    let root = repo(&[(".botkins/worktrees.json", &json!({ "setup": [copy] }).to_string())]);
+    fs::write(root.path().join(".env"), "KEY=1\n").unwrap();
+    let world = World::new(&[("b1", "Nova")]);
+    let project = world.project(root.path()).await;
+    let setup = world.call("projectJobSetup", vec![project.as_str().into()]).await.unwrap();
+    world.call("approveJobSetup", vec![project.as_str().into(), Value::Null, setup.at("hash").clone()]).await.unwrap();
+    let id = start(&world, &project, json!({ "botIds": ["b1"], "prompt": "Go" })).await.remove(0);
+    world.sent(1).await;
+    let made = job(&world, &id);
+    assert_eq!(made.text("setup"), Some("done"), "{made}");
+    assert_eq!(fs::read_to_string(Path::new(&path_of(&made)).join(".env")).unwrap(), "KEY=1\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_setup_that_fails_stops_before_the_prompt_and_start_anyway_sends_it() {
-    let root = repo(&[(".botkins/worktrees.json", r#"{"setup":["echo nope >&2; exit 3"]}"#)]);
+    // The commands are run by the system's own shell: `sh`, and `cmd.exe` on Windows.
+    let fails = if cfg!(windows) { "echo nope>&2& exit 3" } else { "echo nope >&2; exit 3" };
+    let root = repo(&[(".botkins/worktrees.json", &json!({ "setup": [fails] }).to_string())]);
     let world = World::new(&[("b1", "Nova")]);
     let project = world.project(root.path()).await;
     let setup = world.call("projectJobSetup", vec![project.as_str().into()]).await.unwrap();
@@ -244,7 +262,9 @@ async fn a_repositorys_own_merge_program_never_runs() {
     // A merge driver that would leave a mark when it runs.
     let mark = root.path().join("DRIVER_RAN");
     fs::write(root.path().join(".gitattributes"), "a.txt merge=evil\n").unwrap();
-    git(root.path(), &["config", "merge.evil.driver", &format!("touch {} && false", mark.display())]);
+    // git runs a merge program with `sh`, on Windows too: a `\` would be lost there.
+    let named = mark.to_string_lossy().replace('\\', "/");
+    git(root.path(), &["config", "merge.evil.driver", &format!("touch '{named}' && false")]);
     git(root.path(), &["add", ".gitattributes"]);
     git(root.path(), &["commit", "-q", "-m", "attrs"]);
     fs::write(Path::new(&tree).join("a.txt"), "job\n").unwrap();

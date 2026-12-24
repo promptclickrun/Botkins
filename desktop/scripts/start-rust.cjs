@@ -1,8 +1,8 @@
-// The desktop app on the Rust host, beside the installed app: a data folder of its own, that phones
+// `npm start`: the desktop app from this checkout, beside the installed app, on a data folder of its own that phones
 // can be paired with. Nothing of the installed app is read or changed.
 //
-//   npm run start:rust                        the folder "Botkins Rust" beside the installed app's
-//   BOTKINS_DATA_DIR=<folder> npm run start:rust
+//   npm start                                 the folder "Botkins Rust" beside the installed app's
+//   BOTKINS_DATA_DIR=<folder> npm start
 const { realpathSync } = require("node:fs");
 const { homedir } = require("node:os");
 const { join, resolve } = require("node:path");

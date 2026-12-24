@@ -5,8 +5,9 @@
 //! a request that waits for its answer. The words of both are in `bk_proto::session`.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Weak},
+    time::Duration,
 };
 
 use bk_base::{Error, Json, JsonMut, Result, Value, js, json};
@@ -16,6 +17,7 @@ use bk_proto::{
     session::{Told, ToolAnswer, ask, tell},
 };
 use parking_lot::{Mutex, RwLock};
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use crate::{TurnEngine, holder::Holder};
@@ -29,9 +31,10 @@ pub trait Harness: Send + Sync {
     fn call(&self, method: &'static str, params: Value, cancel: CancellationToken) -> BoxFuture<std::result::Result<Value, RpcError>>;
 }
 
-/// Why the harness could not do what it was asked.
+/// Why the harness could not do what it was asked. The second part is what the system said, when the sentence of the first
+/// doesn't say it (see [`Error::cause`]).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Failure(pub RpcError);
+pub struct Failure(pub Box<RpcError>, pub Option<String>);
 
 impl Failure {
     pub fn message(&self) -> &str {
@@ -57,7 +60,7 @@ impl Failure {
 
 impl From<RpcError> for Failure {
     fn from(error: RpcError) -> Self {
-        Self(error)
+        Self(Box::new(error), None)
     }
 }
 
@@ -66,16 +69,20 @@ impl From<Error> for Failure {
         if error.is_system() {
             tracing::warn!(error = error.message(), "a turn met a system error");
         }
-        Self(RpcError { message: error.shown().into(), code: error.code().map(str::to_owned), data: None })
+        let cause = error.cause().map(str::to_owned);
+        Self(Box::new(RpcError { message: error.shown().into(), code: error.code().map(str::to_owned), data: None }), cause)
     }
 }
 
 impl From<Failure> for Error {
     fn from(failure: Failure) -> Self {
-        match failure.0.code {
-            Some(code) => Self::coded(code, failure.0.message),
-            None => Self::new(failure.0.message),
+        let Failure(said, cause) = failure;
+        let said = *said;
+        match said.code {
+            Some(code) => Self::coded(code, said.message),
+            None => Self::new(said.message),
         }
+        .with_cause(cause)
     }
 }
 
@@ -121,6 +128,39 @@ pub(crate) struct Open {
     pub holder: Holder,
     pub tools: RwLock<HashMap<String, Tool>>,
     pub hears: Hears,
+    pub begun: Begun,
+}
+
+/// The calls whose start the harness has told.
+#[derive(Default)]
+pub(crate) struct Begun {
+    calls: Mutex<HashSet<String>>,
+    more: Notify,
+}
+
+/// A start is told before the call asks to act, so it is on its way at most.
+const START_WAIT: Duration = Duration::from_secs(2);
+
+impl Begun {
+    fn note(&self, call: &str) {
+        self.calls.lock().insert(call.to_owned());
+        self.more.notify_waiters();
+    }
+
+    async fn has(&self, call: &str) -> bool {
+        let heard = async {
+            loop {
+                let more = self.more.notified();
+                tokio::pin!(more);
+                more.as_mut().enable();
+                if self.calls.lock().contains(call) {
+                    return;
+                }
+                more.await;
+            }
+        };
+        tokio::time::timeout(START_WAIT, heard).await.is_ok()
+    }
 }
 
 /// What of a session's events is written down.
@@ -221,6 +261,18 @@ impl TurnEngine {
                 };
                 serde_json::to_value(tool_answer(answer)).map_err(Error::from)
             }
+            ask::STARTED => {
+                // What a call does can outlast this process: a start that finds nothing of it would go on as if the call had
+                // never been made. One that only reads can be made again. A disk that takes nothing holds no work up.
+                if !ws.policy().only_reads(params.text("name").unwrap_or_default()) {
+                    let call = params.text("callId").unwrap_or_default();
+                    if !call.is_empty() && !open.begun.has(call).await {
+                        tracing::warn!(call, "a call acts whose start hasn't been heard");
+                    }
+                    ws.store().settle().await;
+                }
+                Ok(true.into())
+            }
             ask::PERMISSION => self.permission(ws, &turn, request, &cancel).await,
             ask::QUESTION => self.question(ws, &turn, request, &cancel).await,
             ask::FORM if turn.is_live() => Ok(ws.asks.form(ws, &turn, request, &cancel).await),
@@ -234,7 +286,7 @@ impl TurnEngine {
             ask::PLUGINS_ALLOWED => Ok(ws.plugins().allowed(&turn).into()),
             _ => Err(Error::new(format!("Unknown method: {method}"))),
         };
-        answered.map_err(|error| Failure::from(error).0)
+        answered.map_err(|error| *Failure::from(error).0)
     }
 
     async fn permission(&self, ws: &Arc<Workspace>, turn: &Arc<Turn>, request: Value, cancel: &CancellationToken) -> Result<Value> {
@@ -294,25 +346,32 @@ impl TurnEngine {
         };
         match method {
             tell::EVENT => match serde_json::from_value::<Told>(params) {
-                Ok(told) => match &open.hears {
-                    Hears::Turn => self.happened(ws, &open, &told),
-                    Hears::Context => self.summed_up(ws, &open, &told),
-                    Hears::Usage(used, heard) => {
-                        if told.kind == "assistant.usage" {
-                            if let Some(heard) = heard {
-                                heard.usage(&told.data, told.agent_id.as_deref());
+                Ok(told) => {
+                    let begun = (told.kind == "tool.execution_start").then(|| told.data.text("toolCallId").unwrap_or_default().to_owned());
+                    match &open.hears {
+                        Hears::Turn => self.happened(ws, &open, &told),
+                        Hears::Context => self.summed_up(ws, &open, &told),
+                        Hears::Usage(used, heard) => {
+                            if told.kind == "assistant.usage" {
+                                if let Some(heard) = heard {
+                                    heard.usage(&told.data, told.agent_id.as_deref());
+                                }
+                                used.lock().push(told.data);
                             }
-                            used.lock().push(told.data);
                         }
+                        Hears::Told(tell) => {
+                            let mut event = json!({"type": told.kind, "data": told.data});
+                            event.set("id", told.id);
+                            event.set("agentId", told.agent_id);
+                            tell(&event);
+                        }
+                        Hears::Nothing => {}
                     }
-                    Hears::Told(tell) => {
-                        let mut event = json!({"type": told.kind, "data": told.data});
-                        event.set("id", told.id);
-                        event.set("agentId", told.agent_id);
-                        tell(&event);
+                    // Behind the rest: it is written down now, in memory.
+                    if let Some(call) = begun {
+                        open.begun.note(&call);
                     }
-                    Hears::Nothing => {}
-                },
+                }
                 Err(error) => tracing::warn!("The harness told something that can't be read: {error}"),
             },
             tell::STEERABLE => self.steerable(ws, &open, params.truthy("steerable")),

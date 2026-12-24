@@ -29,14 +29,14 @@ Pair the phone app, and your team goes with you.
 - **Your computer does the work.** Chats, files, memory and the wiki stay on your disk as plain files.
 - **Your plans do the thinking.** Sign in with the providers you have. Botkins never sees your passwords.
 - **Your rules apply.** You choose what each bot can see, touch and send. Risky steps ask you first.
-- **Your team has character.** Every bot is a Botkin: 30 characters, 8 themes, live animations that show what the bot is doing.
+- **Your team has character.** Every bot has a face: 10 built-in characters, more in Marketplace, 8 themes, live animations that show what the bot is doing.
 
 ## Features
 
 ### Bots that feel like a team
 
 - **Create a bot in seconds.** Start from a template, from your GitHub Copilot agents, or from scratch. Give it a name, a role and instructions.
-- **Make it yours in Bot Studio.** Pick 1 of 30 characters, 7 palettes, 6 eye styles, or 4 colors of your own. The Botkin acts out the work: it thinks, plans, codes, browses, waits and celebrates.
+- **Make it yours in Bot Studio.** Pick 1 of 10 built-in characters (Marketplace has more), 7 palettes, 6 eye styles, or 4 colors of your own. The Botkin acts out the work: it thinks, plans, codes, browses, waits and celebrates.
 - **Give every bot a memory.** Each bot keeps a `MEMORY.md` of durable facts and standing decisions. It reads the file at the start of every chat. You can read, edit or clear it.
 - **Shape how a bot works.** Under **Profile files**, edit `AGENTS.md` (working habits), `USER.md` (who you are), `IDENTITY.md` (name and role), `PERSONALITY.md` (voice, tone and writing style), `TOOLS.md` (device notes) and `PROACTIVE_PREFERENCES.md` (what to bring up or leave out).
 - **Switch personalities.** Create one under **Settings > Personalities** or install one from **Market > Personalities**. Each bot gets a copy you can edit without affecting other bots.
@@ -101,7 +101,7 @@ In a private chat, you can ask Botkins to buy from a [connected ACP merchant](de
 
 ### Use Botkins anywhere
 
-- **macOS, Windows and Linux.** Signed and notarized on Mac. Updates check GitHub Releases.
+- **Mac with Apple silicon, Windows, Linux and Docker.** Linux on x64 and arm64. Signed and notarized on Mac. Updates check GitHub Releases.
 - **Headless servers.** Run Botkins as a service on a computer with no screen, and use it from your phone. One command installs it, and `botkins` operates it from a terminal. See [Run Botkins from a terminal](desktop/docs/terminal.md).
 - **External agents.** Give another agent an Inbox and access to selected bots without adding an owner device. See the [integration directory and tested clients](integrations/README.md).
 - **One-click Azure.** Deploy a VM that runs Botkins with its own relay, then open the pairing link it returns on your phone. It works from a phone, with no SSH key. New deployments include a virtual desktop with Chrome that you can see and control after granting access on your phone. See [Botkins on Azure](deploy/azure/README.md).
@@ -135,7 +135,7 @@ For the full trust model, read the [link host notes](mobile/link-host/README.md)
 
 ## Get started
 
-1. Download the app for your computer from [GitHub Releases](https://github.com/promptclickrun/Botkins/releases/latest).
+1. Download the app for your computer from [GitHub Releases](https://github.com/promptclickrun/Botkins/releases/latest): a Mac with Apple silicon, Windows, or Linux (x64 or arm64). 0.18.2 was the last version for Intel Macs.
 2. Open Botkins. Sign in to ChatGPT, Claude or GitHub Copilot. One is enough.
 3. Add your Copilot agents as bots, or create a new bot.
 4. Say hello.
@@ -148,7 +148,7 @@ You can update the GitHub Copilot SDK without updating Botkins. On your computer
 
 | Component | Getting started |
 | --- | --- |
-| [Desktop](desktop/README.md) · Electron | In `desktop/`, run `npm ci`, then `npm start`. |
+| [Desktop](desktop/README.md) · Electron, with the [host](rust/README.md) in Rust | In `desktop/`, run `npm ci`, then `npm start`. |
 | [Mobile](mobile/README.md) · Expo and React Native | In `mobile/`, run `npm ci`. Run `npm start` for Metro, or `npm run ios` to build for an iOS simulator. |
 | [Relay](mobile/relay/README.md) · Cloudflare Worker | In `mobile/relay/`, run `npm ci` and `npm test`. |
 | [Gadget](gadget/README.md) · ESP32 firmware and its contract | In `gadget/`, run `sh firmware/build-host.sh`, then `node --test tests/*.test.mjs`. |

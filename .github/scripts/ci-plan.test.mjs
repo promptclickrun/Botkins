@@ -21,8 +21,8 @@ test("only affected packages run, including shared source and cross-package move
     ["mobile/relay/package-lock.json", ["desktop", "relay"]],
     ["extension/dom-driver.js", ["desktop"]],
     ["profiles/src/browser.mjs", ["desktop"]],
-    ["desktop/desktop/providers/example.mjs", ["desktop", "runtime"]],
-    ["desktop/Dockerfile", ["desktop", "docker", "image"]],
+    ["desktop/desktop/providers/example.mjs", ["desktop"]],
+    ["desktop/Dockerfile", ["desktop", "image"]],
     [".github/scripts/ci-plan.mjs", ["desktop", "mobile", "relay", "mac"]],
     [".github/workflows/tests.yml", ["desktop", "mobile", "relay", "mac"]],
     ["desktop/docs/SIDE_PANE.md", []],
@@ -30,23 +30,21 @@ test("only affected packages run, including shared source and cross-package move
   assert.deepEqual(checks(["mobile/old.ts", "desktop/new.ts", "docs/demo.png"]), ["desktop", "mobile"]);
 });
 
-test("Mac command coverage is separate from installation and update coverage", () => {
-  assert.deepEqual(checks(["desktop/desktop/terminal/control-chats.mjs"]), ["desktop", "mac"]);
-  assert.deepEqual(checks(["desktop/desktop/terminal/serve.mjs"]), ["desktop", "mac", "terminal"]);
-  assert.deepEqual(checks(["desktop/cli/commands/service.mjs"]), ["desktop", "mac", "terminal"]);
-  for (const path of ["desktop/cli/commands/install.mjs", "desktop/desktop/terminal/units.mjs", "desktop/desktop/terminal/update-install.mjs", "desktop/scripts/package-terminal.mjs", "desktop/test/terminal-e2e/macos-update.sh"]) {
-    const image = path === "desktop/scripts/package-terminal.mjs" ? ["image"] : [];
-    assert.deepEqual(checks([path]), ["desktop", "mac", "terminal", "update", ...image], path);
-  }
+test("the Mac's tests run for what a service, an install or an update is made of", () => {
+  for (const path of ["desktop/desktop/terminal/control-chats.mjs", "desktop/desktop/terminal/serve.mjs", "desktop/cli/commands/service.mjs", "desktop/cli/commands/install.mjs", "desktop/desktop/updates.mjs", "desktop/install/install.sh", "desktop/test/terminal-e2e/run.sh"])
+    assert.deepEqual(checks([path]), ["desktop", "mac"], path);
+  assert.deepEqual(checks(["desktop/scripts/package-terminal.mjs"]), ["desktop", "mac", "image"]);
 });
 
-test("what the published image is made of checks the image, and not the two-container setup", () => {
+test("what the published image is made of checks the image", () => {
   for (const [path, jobs] of [
     ["rust/crates/bk-host/src/main.rs", ["image"]],
     ["rust/Cargo.lock", ["image"]],
     ["desktop/docker/desktop/botkins-desktop", ["desktop", "image"]],
     ["desktop/scripts/stage-app.mjs", ["desktop", "image"]],
-    ["desktop/Dockerfile", ["desktop", "docker", "image"]],
+    ["desktop/Dockerfile", ["desktop", "image"]],
+    ["desktop/docker-compose.yml", ["desktop", "image"]],
+    [".github/scripts/check-image.sh", ["image"]],
     ["rust/README.md", []],
   ]) assert.deepEqual(checks([path]), jobs, path);
 });
@@ -59,8 +57,12 @@ test("a release title only skips version manifests", () => {
   assert.deepEqual(checks([...files, "desktop/src/app.tsx"], { title }), ["desktop"]);
 });
 
-test("quick dispatch runs core suites, full dispatch and nightly include all integrations", () => {
+test("quick dispatch runs core suites, and full dispatch includes all integrations", () => {
   assert.deepEqual(checks([], { manual: true }), ["desktop", "mobile", "relay"]);
   for (const manual of [true, false]) assert.deepEqual(checks([], { manual, full: true }),
-    ["desktop", "mobile", "relay", "mac", "terminal", "update", "docker", "image", "runtime", "full"]);
+    ["desktop", "mobile", "relay", "mac", "image", "full"]);
+});
+
+test("the nightly run tests both apps, the relay, the Mac and the Rust host's Docker image", () => {
+  assert.deepEqual(checks([], { nightly: true }), ["desktop", "mobile", "relay", "mac", "image"]);
 });

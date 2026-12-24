@@ -227,7 +227,7 @@ impl Launcher for ShellLauncher {
         let runtime = tokio::runtime::Handle::try_current().map_err(|error| error.to_string())?;
         let mut command = tokio::process::Command::new(file);
         // Its input stays open for as long as this process lives, so that a watcher beside the tool learns of the end.
-        command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+        command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let _guard = runtime.enter();
         let mut child = command.spawn().map_err(|error| error.to_string())?;
         let input = child.stdin.take();
@@ -260,12 +260,26 @@ impl Launcher for ShellLauncher {
                         (events.error)(&error.to_string());
                     }
                 }
-                _ = stopped => { let _ = child.kill().await; }
+                _ = stopped => end(&mut child).await,
             }
             (events.exit)();
         });
         Ok(Arc::new(TokioProcess(Mutex::new(Some(stop)))))
     }
+}
+
+/// Asks the shell around the tool to end, so that it ends the tool too. Killed outright, it would leave
+/// the tool running, announcing a computer that may no longer answer. (A process that ends without asking
+/// is seen to by the shell itself, which watches for that.)
+async fn end(child: &mut tokio::process::Child) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id() {
+        // SAFETY: kill(2) takes plain integers, and the child is not collected yet, so the number is still its own.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+        let _ = child.wait().await;
+        return;
+    }
+    let _ = child.kill().await;
 }
 
 /// How the announcer is made.

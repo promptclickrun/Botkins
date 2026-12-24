@@ -35,6 +35,17 @@ pub(crate) struct Again {
 /// The code of a turn that never reached its model, because the model is on hold.
 const HELD: &str = "BOTKINS_MODEL_HELD";
 
+/// What a turn's state has when a failure that isn't mended is told in other words than its own.
+const DETAILS: [&str; 3] = ["engineDetail", "filterDetail", "failoverDetail"];
+
+/// What the person is told of a failure.
+pub(crate) fn told<'a>(more: &'a Map, error: &'a Failure) -> &'a str {
+    if is_request_too_large(&error.as_value()) {
+        return "This message or its attachments are too large to send. Remove large files or split it up.";
+    }
+    DETAILS.iter().find_map(|detail| more.text(detail)).unwrap_or_else(|| error.message())
+}
+
 /// What a backup model can do for a turn.
 enum Backup {
     None,
@@ -65,8 +76,9 @@ impl TurnEngine {
         bot: &str,
         holder: &Holder,
     ) -> Option<Again> {
-        turn.state().more.shift_remove("filterDetail");
-        turn.state().more.shift_remove("failoverDetail");
+        for detail in DETAILS {
+            turn.state().more.shift_remove(detail);
+        }
         // Up to the last word: it was saved a moment ago at the latest.
         self.keep_draft(&mut ws.write(), turn, false);
         let checks = turn.run(&ws.read(), |run| run.extra.at("recovery").truthy("proactiveCheck")).unwrap_or(false);
@@ -160,7 +172,8 @@ impl TurnEngine {
         Some(Again { keeps_session: false })
     }
 
-    /// The harness went away under the turn, or lost its conversation: once, it is tried again.
+    /// The harness went away under the turn, or lost its conversation: once, it is tried again. Not when it took a call with
+    /// it that may have changed something: the reply would have it made a second time.
     fn mend_connection(&self, ws: &Workspace, turn: &Turn, error: &Failure) -> Option<Again> {
         static LOST: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"(?i)session is disconnected|session disconnected while waiting for a response|connection (?:got disposed|is closed)")
@@ -172,6 +185,10 @@ impl TurnEngine {
         }
         let gone = ["BOTKINS_PROVIDER_EXIT", failure::SESSION_LOST, "DISCONNECTED"].iter().any(|code| error.is(code)) || LOST.is_match(error.message());
         if !gone {
+            return None;
+        }
+        if let Some(why) = crate::cut_off::taken_along(ws, turn) {
+            turn.state().more.put("engineDetail", why);
             return None;
         }
         self.change_recovery(ws, turn, |recovery| recovery.put("retried", true));
@@ -358,7 +375,8 @@ impl TurnEngine {
         }
         let until = bk_base::time::iso(hold.whole("until").unwrap_or(0));
         let error = Error::coded(HELD, format!("This model{}. It is on hold until {until}.", Self::hold_reason(&hold)));
-        Err(Failure(Failure::from(error).0.with_data(json!({"hold": hold}))))
+        let Failure(said, cause) = Failure::from(error);
+        Err(Failure(Box::new(said.with_data(json!({"hold": hold}))), cause))
     }
 
     /// A limit ran out, or a sign-in ended. The model is put on hold, and a backup that can do what

@@ -462,7 +462,7 @@ pub trait SendWorkspace: Send + Sync {
     fn task_over(&self) -> bool;
     /// The workspace is closing.
     fn closing(&self) -> bool;
-    /// The chat's effective approval setting is "all".
+    /// The chat's approvals are set to Approve all, and they answer for this turn (`modeApproves`).
     fn approves_all(&self) -> bool;
     /// Asks the person; returns the answer's `action` ("approve", "remember", …).
     fn ask(&self, card: Value) -> impl std::future::Future<Output = String> + Send;

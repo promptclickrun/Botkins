@@ -39,7 +39,7 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     let temporary = PathBuf::from(temporary);
     fs::write(&temporary, bytes).map_err(io)?;
     chmod(&temporary, 0o600);
-    fs::rename(&temporary, path).map_err(|error| {
+    bk_base::os::rename(&temporary, path).map_err(|error| {
         let _ = fs::remove_file(&temporary);
         io(error)
     })
@@ -96,7 +96,7 @@ pub fn copy_private(from: &Path, to: &Path) -> Result<()> {
     let temporary = PathBuf::from(temporary);
     fs::copy(from, &temporary).map_err(io)?;
     chmod(&temporary, 0o600);
-    fs::rename(&temporary, to).map_err(|error| {
+    bk_base::os::rename(&temporary, to).map_err(|error| {
         let _ = fs::remove_file(&temporary);
         io(error)
     })

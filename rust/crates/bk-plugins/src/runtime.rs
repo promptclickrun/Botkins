@@ -773,7 +773,7 @@ pub struct Prompts {
     pub agents: Vec<(String, Prompt)>,
 }
 
-// Keep the sanitized reading from this projection. Never parse the original header again, or reopen a path in a projection that a parallel child may already have rebuilt.
+// Keep the sanitized reading from this projection. Never parse the original header again, or open a path in a projection for it.
 fn keep_prompt(prompts: &mut Prompts, kind: Kind, file: &str, plain: &Plain) {
     let agent = kind == Kind::Agent;
     let fields = &plain.fields;
@@ -873,10 +873,19 @@ fn executable(info: &fs::Metadata) -> bool {
     }
 }
 
-/// Writes the session's folder: the files of the plugin that [`handed_on`] says go on, and no others. A link is never followed or
-/// copied. Nothing is counted here: the rule has its own limits, and the catalog refuses a plugin with too many files or too many bytes.
-fn copy_plain_tree(source: &Path, destination: &Path, prompts: &mut Option<Prompts>) {
-    fn walk(source: &Path, destination: &Path, parts: &[&str], prompts: &mut Option<Prompts>) {
+/// One file of a session's folder.
+struct Projected {
+    /// Below the folder, with `/` between the names.
+    path: String,
+    bytes: Vec<u8>,
+    mode: u32,
+}
+
+/// The files of the plugin that [`handed_on`] says go on, and no others, as a session's folder holds them. A link is never followed
+/// or copied. Nothing is counted here: the rule has its own limits, and the catalog refuses a plugin with too many files or too many
+/// bytes.
+fn read_plain_tree(source: &Path, prompts: &mut Option<Prompts>) -> Vec<Projected> {
+    fn walk(source: &Path, parts: &[&str], prompts: &mut Option<Prompts>, files: &mut Vec<Projected>) {
         let from = parts.iter().fold(source.to_path_buf(), |path, part| path.join(part));
         let Some(names) = sorted_names(&from) else { return };
         for name in &names {
@@ -888,9 +897,10 @@ fn copy_plain_tree(source: &Path, destination: &Path, prompts: &mut Option<Promp
             if info.is_dir() {
                 // A folder is entered only when a file in it could go on (not a dot folder, not too deep).
                 if handed_on(&format!("{relative}/x.md"), 0.0) {
-                    walk(source, destination, &next, prompts);
+                    walk(source, &next, prompts, files);
                 }
             } else if info.is_file() && handed_on(&relative, info.len() as f64) {
+                // A file that changed or disappeared during projection is omitted.
                 let Ok(bytes) = fs::read(&from_path) else { continue };
                 // The size is checked again on the bytes that were read: a file can grow after the first look.
                 if !handed_on(&relative, bytes.len() as f64) {
@@ -898,35 +908,177 @@ fn copy_plain_tree(source: &Path, destination: &Path, prompts: &mut Option<Promp
                 }
                 let whole = String::from_utf8_lossy(&bytes);
                 let kind = header_kind(&next, &whole);
-                let to_path = next.iter().fold(destination.to_path_buf(), |path, part| path.join(part));
-                if let Some(parent) = to_path.parent() {
-                    let _ = make_dirs(parent, 0o777);
-                }
                 // (A skill's script keeps the right to be run, as in the copy.)
                 let plain = kind.map(|kind| plain_file(&whole, kind));
                 let mode = if executable(&info) { 0o755 } else { 0o644 };
-                // A file that changed or disappeared during projection is omitted.
-                let written = match &plain {
-                    Some(plain) => write_file(&to_path, plain.text.as_bytes(), mode),
-                    None => write_file(&to_path, &bytes, mode),
-                };
-                if written.is_err() {
-                    continue;
-                }
                 if let (Some(prompts), Some(kind), Some(plain)) = (prompts.as_mut(), kind, &plain)
                     && (kind == Kind::Agent || kind == Kind::Command)
                 {
                     keep_prompt(prompts, kind, name, plain);
                 }
+                let bytes = match plain {
+                    Some(plain) => plain.text.into_bytes(),
+                    None => bytes,
+                };
+                files.push(Projected { path: relative, bytes, mode });
             }
         }
     }
+    let mut files = Vec::new();
     for name in ["skills", "agents", "commands"] {
         // The folder itself must be a real folder too: a link there is not followed.
         if fs::symlink_metadata(source.join(name)).is_ok_and(|top| top.is_dir()) {
-            walk(source, destination, &[name], prompts);
+            walk(source, &[name], prompts, &mut files);
         }
     }
+    files
+}
+
+// ---- The folders of sessions ------------------------------------------------------------------
+
+/// Where, in the data folder, the folders are that sessions read their plugins' skills, agents and commands from: one for each chat.
+const SESSION_FOLDERS: &str = ".botkins-plugin-runtime";
+/// How long a folder that another program holds (a virus scanner, the search indexer) is waited for before it is put in its place.
+const HELD_DELAYS_MS: [u64; 7] = [5, 10, 20, 40, 80, 160, 320];
+
+/// The folder below `root` that holds exactly `files`.
+///
+/// Turns of one chat open their sessions at the same moment (subagents that start together), and a turn that runs reads its folder.
+/// So a folder that was given out is never removed or written again while the host runs. A whole one is used as it is. A new one is
+/// written beside its place and renamed into it when it is whole, so no turn sees half of it, a killed host's neither. One that is no
+/// longer as it was written (a file changed, gone or added) is left to whoever reads it, and the next name is taken.
+fn whole_folder(root: &Path, name: &str, files: &[Projected]) -> Result<PathBuf> {
+    make_dirs(root, 0o700).map_err(|error| io_failure("Could not create", root, &error))?;
+    let mut written: Option<Staged> = None;
+    let mut number = 1;
+    loop {
+        let destination = root.join(if number == 1 { name.to_owned() } else { format!("{name}-{number}") });
+        match fs::symlink_metadata(&destination) {
+            Ok(_) if holds(&destination, files) => return Ok(destination),
+            Ok(_) => number += 1,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let staged = match written.take() {
+                    Some(staged) => staged,
+                    None => write_folder(root, files)?,
+                };
+                match put_in_place(&staged.0, &destination) {
+                    Ok(()) => return Ok(destination),
+                    // Another turn put its own there first: that one is looked at.
+                    Err(_) if fs::symlink_metadata(&destination).is_ok() => written = Some(staged),
+                    Err(error) => return Err(io_failure("Could not create", &destination, &error)),
+                }
+            }
+            Err(error) => return Err(io_failure("Could not read", &destination, &error)),
+        }
+    }
+}
+
+/// A folder that is being written. It is taken away unless it was renamed into its place.
+struct Staged(PathBuf);
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        // (After the rename there is nothing at this name.)
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn write_folder(root: &Path, files: &[Projected]) -> Result<Staged> {
+    // ([`safe_id`] leaves no `~`, so this is the name of no plugin's folder. It is short, for Windows' limit on a path.)
+    let staged = Staged(root.join(format!("~{}", &bk_base::uuid()[..13])));
+    make_dirs(&staged.0, 0o700).map_err(|error| io_failure("Could not create", &staged.0, &error))?;
+    for file in files {
+        let path = file.path.split('/').fold(staged.0.clone(), |path, part| path.join(part));
+        if let Some(parent) = path.parent() {
+            make_dirs(parent, 0o777).map_err(|error| io_failure("Could not create", parent, &error))?;
+        }
+        write_file(&path, &file.bytes, file.mode).map_err(|error| io_failure("Could not write", &path, &error))?;
+    }
+    Ok(staged)
+}
+
+fn put_in_place(staged: &Path, destination: &Path) -> std::io::Result<()> {
+    let mut delays = HELD_DELAYS_MS.iter();
+    loop {
+        let Err(error) = fs::rename(staged, destination) else { return Ok(()) };
+        match delays.next() {
+            Some(delay) if bk_base::os::held(&error) && fs::symlink_metadata(destination).is_err() => {
+                std::thread::sleep(std::time::Duration::from_millis(*delay));
+            }
+            _ => return Err(error),
+        }
+    }
+}
+
+/// Whether `folder` is as [`write_folder`] left it: every file there with these bytes, and nothing beside them that could be taken for
+/// a part of the plugin. What running a skill's script leaves (dot files, `__pycache__`, `node_modules`, what it writes for itself) is
+/// no part of it: Markdown is what is read as instructions, and a new folder for every turn would fill the disk.
+fn holds(folder: &Path, files: &[Projected]) -> bool {
+    fn walk(dir: &Path, prefix: &str, files: &HashMap<&str, &Projected>, found: &mut usize) -> bool {
+        let Ok(entries) = fs::read_dir(dir) else { return false };
+        for entry in entries {
+            let Ok(entry) = entry else { return false };
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || name == "__pycache__" || name == "node_modules" {
+                continue;
+            }
+            // (The kind of the entry itself: a link is not followed, and is neither of the two.)
+            let Ok(kind) = entry.file_type() else { return false };
+            let path = format!("{prefix}{name}");
+            if kind.is_dir() {
+                if !walk(&entry.path(), &format!("{path}/"), files, found) {
+                    return false;
+                }
+            } else {
+                let Some(file) = files.get(path.as_str()) else {
+                    if kind.is_file() && path.starts_with("skills/") && !MARKDOWN.is_match(&name) {
+                        continue;
+                    }
+                    return false;
+                };
+                let same = kind.is_file()
+                    && entry
+                        .metadata()
+                        .is_ok_and(|info| info.len() == file.bytes.len() as u64 && (cfg!(not(unix)) || executable(&info) == (file.mode & 0o111 != 0)))
+                    && fs::read(entry.path()).is_ok_and(|bytes| bytes == file.bytes);
+                if !same {
+                    return false;
+                }
+                *found += 1;
+            }
+        }
+        true
+    }
+    if !fs::symlink_metadata(folder).is_ok_and(|info| info.is_dir()) {
+        return false;
+    }
+    let by_path: HashMap<&str, &Projected> = files.iter().map(|file| (file.path.as_str(), file)).collect();
+    let mut found = 0;
+    walk(folder, "", &by_path, &mut found) && found == by_path.len()
+}
+
+/// Takes away the folders that sessions of an earlier run of the host were given. It is for the host's start, when no turn runs: while
+/// the host runs none is removed, so they go here or would pile up for ever. The next session that wants one makes it again.
+///
+/// The folders are out of the way when this returns; their files are removed on the thread that is returned.
+pub fn clear_session_folders(data: &Path) -> std::thread::JoinHandle<()> {
+    let aside = format!("{SESSION_FOLDERS}-old-");
+    let folders = data.join(SESSION_FOLDERS);
+    if let Err(error) = fs::rename(&folders, data.join(format!("{aside}{}", bk_base::uuid())))
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(%error, "the plugin folders of the last run could not be set aside");
+    }
+    let data = data.to_path_buf();
+    std::thread::spawn(move || {
+        let Ok(entries) = fs::read_dir(&data) else { return };
+        // (Also what a host that ended in the middle of this left.)
+        for entry in entries.flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with(&aside)) {
+            if let Err(error) = fs::remove_dir_all(entry.path()) {
+                tracing::warn!(%error, "an old plugin folder could not be removed");
+            }
+        }
+    })
 }
 
 fn io_failure(what: &str, path: &Path, error: &std::io::Error) -> Error {
@@ -1134,16 +1286,11 @@ pub struct Session {
 
 fn project(plugin: &Value, folder: &str, context: &SessionContext, manifest: Option<&Map>, prompts: &mut Option<Prompts>) -> Result<PathBuf> {
     let id = id_or_empty(plugin.get("id"));
-    let root = context.dir.join(".botkins-plugin-runtime").join(safe_id(&context.chat_id, "session"));
+    let root = context.dir.join(SESSION_FOLDERS).join(safe_id(&context.chat_id, "session"));
+    // The installed copy's folder is named by its revision, so another version of the plugin is another folder here.
     let digest = &sha256_hex(format!("{id}\0{folder}"))[..10];
-    let destination = root.join(format!("{}-{digest}", safe_id(&id, "plugin")));
-    if let Err(error) = fs::remove_dir_all(&destination)
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        return Err(io_failure("Could not clear", &destination, &error));
-    }
-    make_dirs(&destination, 0o700).map_err(|error| io_failure("Could not create", &destination, &error))?;
-    copy_plain_tree(Path::new(folder), &destination, prompts);
+    let name = format!("{}-{digest}", safe_id(&id, "plugin"));
+    let mut files = read_plain_tree(Path::new(folder), prompts);
     let mut safe = Map::new();
     safe.insert("name".to_owned(), json!(safe_id(&id, "plugin")));
     if let Some(version) = manifest.and_then(|manifest| manifest.at("version").as_str()) {
@@ -1152,14 +1299,13 @@ fn project(plugin: &Value, folder: &str, context: &SessionContext, manifest: Opt
     if let Some(description) = manifest.and_then(|manifest| manifest.at("description").as_str()) {
         safe.insert("description".to_owned(), json!(js::head(description, 600)));
     }
-    let path = destination.join("plugin.json");
-    write_file(&path, js::stringify(&Value::Object(safe)).as_bytes(), 0o600).map_err(|error| io_failure("Could not write", &path, &error))?;
-    Ok(destination)
+    files.push(Projected { path: "plugin.json".to_owned(), bytes: js::stringify(&Value::Object(safe)).into_bytes(), mode: 0o600 });
+    whole_folder(&root, &name, &files)
 }
 
 fn values_for(plugin: &Value, folder: &str, context: &SessionContext, settings: Vec<(String, String)>) -> Result<Values> {
-    // Projection folders are rebuilt when a session opens. Durable plugin data must not live below one of them or a refresh would
-    // silently delete a hook's state. Installation identity, not the materialized revision path, owns durable plugin data: updating a
+    // Projection folders are made again for every version of a plugin and go when the host starts. Durable plugin data must not live
+    // below one of them or a refresh would silently delete a hook's state. Installation identity, not the materialized revision path, owns durable plugin data: updating a
     // plugin must keep its memory and settings state.
     let id = id_or_empty(plugin.get("id"));
     let data = context.dir.join(".botkins-plugin-data").join(format!("{}-{}", safe_id(&id, "plugin"), &sha256_hex(&id)[..16]));

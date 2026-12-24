@@ -24,6 +24,10 @@ use crate::failure::{Failure, Outcome};
 pub trait Workspace: Send + Sync + 'static {
     /// The engine called a Botkins tool (`tool.call`).
     async fn tool(&self, session: &str, turn: Option<&str>, call_id: &str, name: &str, args: &Value, cancel: &CancellationToken) -> Outcome<ToolAnswer>;
+    /// A call whose start was told is about to act (`call.started`). It fails when nobody is there who would know of it.
+    async fn started(&self, _session: &str, _turn: &str, _call_id: &str, _name: &str, _cancel: &CancellationToken) -> Outcome<()> {
+        Ok(())
+    }
     /// A permission (`ask.permission`). Answers `{ allow, interactive? }`.
     async fn permission(&self, session: &str, turn: &str, request: &Value, cancel: &CancellationToken) -> Outcome<Value>;
     /// A question (`ask.question`). Answers `{ answer, wasFreeform, answers? }`.
@@ -334,6 +338,10 @@ impl Workspace for PeerWorkspace {
         serde_json::from_value(answer).map_err(|error| Failure::new(format!("The workspace answered a tool call with something unreadable: {error}")))
     }
 
+    async fn started(&self, session: &str, turn: &str, call_id: &str, name: &str, cancel: &CancellationToken) -> Outcome<()> {
+        self.ask(ask::STARTED, json!({ "sessionId": session, "turn": turn, "callId": call_id, "name": name }), cancel).await.map(drop)
+    }
+
     async fn permission(&self, session: &str, turn: &str, request: &Value, cancel: &CancellationToken) -> Outcome<Value> {
         self.ask(ask::PERMISSION, json!({ "sessionId": session, "turn": turn, "request": request }), cancel).await
     }
@@ -454,11 +462,22 @@ pub mod testing {
         LiveCheck(String),
         CacheWarm(Value),
         Changed(String),
-        Tool { name: String, args: Value },
+        /// A call that is about to act.
+        Started {
+            call: String,
+            name: String,
+        },
+        Tool {
+            name: String,
+            args: Value,
+        },
         Permission(Value),
         Question(Value),
         Form(Value),
-        Hook { hook: String, input: Value },
+        Hook {
+            hook: String,
+            input: Value,
+        },
         McpAuth(Value),
         Billing(Value),
         Secrets(Vec<String>),
@@ -477,6 +496,10 @@ pub mod testing {
         pub history: Mutex<Vec<Value>>,
         /// Questions and permissions wait for this when it is set, so a test can steer or stop first.
         pub hold: Mutex<Option<CancellationToken>>,
+        /// What a call that is about to act waits for: its start being saved.
+        pub hold_started: Mutex<Option<CancellationToken>>,
+        /// Nobody is there to know of a call.
+        pub gone: Mutex<bool>,
         pub plugins: Mutex<bool>,
         pub queue: Mutex<VecDeque<Value>>,
         /// What each MCP server lists (`mcp_tools`); a server not in it can't be listed.
@@ -494,6 +517,8 @@ pub mod testing {
                 on_mcp_auth: Mutex::default(),
                 history: Mutex::default(),
                 hold: Mutex::default(),
+                hold_started: Mutex::default(),
+                gone: Mutex::default(),
                 plugins: Mutex::new(true),
                 queue: Mutex::default(),
                 server_tools: Mutex::default(),
@@ -548,6 +573,19 @@ pub mod testing {
             self.waiting(cancel).await?;
             let answer = lock(&self.on_tool).as_ref().map(|answer| answer(args));
             Ok(answer.unwrap_or_else(|| ToolAnswer { content: vec![json!({ "type": "text", "text": "ok" })], is_error: false }))
+        }
+
+        async fn started(&self, _session: &str, _turn: &str, call_id: &str, name: &str, cancel: &CancellationToken) -> Outcome<()> {
+            self.note(Seen::Started { call: call_id.to_owned(), name: name.to_owned() });
+            let hold = lock(&self.hold_started).clone();
+            match hold {
+                Some(hold) => tokio::select! {
+                    _ = hold.cancelled() => Ok(()),
+                    _ = cancel.cancelled() => Err(Failure::coded("CANCELLED", "cancelled")),
+                },
+                None if *lock(&self.gone) => Err(Failure::coded("DISCONNECTED", "The workspace is gone.")),
+                None => Ok(()),
+            }
         }
 
         async fn permission(&self, _session: &str, _turn: &str, request: &Value, cancel: &CancellationToken) -> Outcome<Value> {

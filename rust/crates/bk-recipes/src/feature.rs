@@ -343,9 +343,10 @@ impl Recipes {
         }
         let answer = ws
             .asks
-            .request(
+            .always_ask(
                 ws,
                 Asking { chat: turn.chat_id.clone(), bot: bot.to_owned(), turn: Some(turn.clone()), view, cancel: turn.cancel.clone(), ..Asking::default() },
+                "what everybody can read goes out only after the person read it",
             )
             .await;
         if answer.text("action") != Some("approve") {

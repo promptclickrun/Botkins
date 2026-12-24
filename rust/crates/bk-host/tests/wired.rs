@@ -23,7 +23,7 @@ use bk_host::{
 };
 use bk_ipc::{Handler, Incoming, Options, Peer, RpcError, reply};
 use bk_proto::session::{ask, call as session, tell};
-use bk_state::Bot;
+use bk_state::{Bot, Chat, Message, Run};
 use bk_upkeep::{
     passes::{Cadence, Ctx, Fut, Pass},
     runner::{ModelAsk, RunOptions},
@@ -254,6 +254,113 @@ fn a_question_still_waiting_is_there_after_a_restart() {
             again.ws.asks.guest_ask(&again.ws, other.as_object().unwrap().clone());
             again.stop().await.unwrap();
             assert!(waiting(&host(dir).ws), "the next save dropped the question");
+        });
+    });
+}
+
+/// A computer that shows notifications, and keeps them.
+#[derive(Default)]
+struct Shows(std::sync::Mutex<Vec<Value>>);
+
+impl bk_core::Host for Shows {
+    fn info(&self) -> Value {
+        json!({"version": "0.0.0", "platform": "darwin"})
+    }
+    fn notify(&self, notification: Value) -> bool {
+        self.0.lock().unwrap().push(notification);
+        true
+    }
+    fn can_notify(&self) -> bool {
+        true
+    }
+}
+
+/// A routine that was at work when Botkins closed, and can't go on, leaves its chat unread until the person has seen it. An
+/// alert comes only where the person has alerts on.
+#[test]
+fn a_routine_that_a_restart_cut_off_is_unread_and_alerts_where_it_may() {
+    alone("a_routine_that_a_restart_cut_off_is_unread_and_alerts_where_it_may", |dir| {
+        runtime().block_on(async {
+            const NAMES: [&str; 4] = ["Loud", "Quiet", "Loud script", "Quiet script"];
+            let first = host(dir);
+            add_bot(&first.ws, "pip");
+            {
+                let mut state = first.ws.write();
+                let then = bk_base::now_ms() - 3 * 60 * 60 * 1000;
+                for (at, name) in NAMES.into_iter().enumerate() {
+                    let (chat, run, schedule) = (format!("c{at}"), format!("r{at}"), format!("s{at}"));
+                    let mut entry = json!({"id": schedule, "name": name, "prompt": "Look at the news.", "routine": true, "enabled": true, "recurring": true,
+                        "cadence": {"kind": "daily", "time": "09:00"}, "nextAt": bk_base::now_ms() + 24 * 60 * 60 * 1000});
+                    if name.starts_with("Quiet") {
+                        entry["notify"] = json!(false);
+                    }
+                    let mut held =
+                        Chat { id: chat.clone(), bot_id: "pip".into(), title: Some(name.into()), time: then, schedules: Some(vec![entry]), ..Chat::default() };
+                    held.messages.push(Message {
+                        role: "user".into(),
+                        text: Some("Look at the news.".into()),
+                        run_id: Some(run.clone()),
+                        time: Some(then),
+                        ..Message::default()
+                    });
+                    state.push_chat(held);
+                    let mut working = Run { id: run, chat_id: chat, title: Some(name.into()), time: then, status: "Working".into(), ..Run::default() };
+                    working.extra.insert("trigger".into(), "scheduled".into());
+                    working.extra.insert("scheduleId".into(), schedule.into());
+                    if name.ends_with("script") {
+                        working.extra.insert("scriptRunning".into(), true.into());
+                    } else {
+                        working.extra.insert("recovery".into(), json!({"seenAt": then}));
+                    }
+                    state.add_run(working);
+                }
+            }
+            first.stop().await.unwrap();
+
+            let started = |shows: &Arc<Shows>| assemble(dir, Setting { host: shows.clone(), ..setting() }).unwrap();
+            let listed = |ws: &Arc<Workspace>| -> Vec<(bool, Value)> {
+                let state = ws.read();
+                let row = |at: usize| state.chat(&format!("c{at}")).unwrap();
+                (0..NAMES.len()).map(|at| (bk_core::rules::is_unread(row(at)), row(at).extra.get("unreadFor").cloned().unwrap_or_default())).collect()
+            };
+            let shows = Arc::new(Shows::default());
+            let again = started(&shows);
+            again.start().await;
+            assert!(soon(|| again.ws.read().runs().iter().all(|run| run.status == "Interrupted")).await);
+            assert_eq!(listed(&again.ws), vec![(true, json!("interrupted")); 4], "every one is unread, with alerts or without");
+            assert!(soon(|| shows.0.lock().unwrap().len() >= 2).await, "{:?}", shows.0);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let mut told: Vec<(String, String)> =
+                shows.0.lock().unwrap().iter().map(|shown| (shown["title"].as_str().unwrap().to_owned(), shown["body"].as_str().unwrap().to_owned())).collect();
+            told.sort();
+            assert_eq!(
+                told,
+                [
+                    (
+                        "Pip · Loud".to_owned(),
+                        "Interrupted: Botkins was closed for more than two hours during this reply. Send the message again if it is still needed.".to_owned()
+                    ),
+                    ("Pip · Loud script".to_owned(), "Interrupted: Botkins closed while the script ran.".to_owned()),
+                ],
+                "a routine without alerts gives none"
+            );
+            // The person looks at one. A routine's chat can't be marked unread by hand.
+            call(&again.ws, "setChatFlags", vec![json!("c0"), json!({"unread": false})]).await;
+            call(&again.ws, "setChatFlags", vec![json!("c0"), json!({"unread": true})]).await;
+            let seen = [(false, Value::Null), (true, json!("interrupted")), (true, json!("interrupted")), (true, json!("interrupted"))];
+            assert_eq!(listed(&again.ws), seen);
+            again.stop().await.unwrap();
+
+            // The others wait through the next start, which tells nothing twice.
+            let shows = Arc::new(Shows::default());
+            let last = started(&shows);
+            last.start().await;
+            assert_eq!(listed(&last.ws), seen);
+            call(&last.ws, "markChatsRead", vec![json!(["c1", "c2", "c3"])]).await;
+            assert_eq!(listed(&last.ws), vec![(false, Value::Null); 4]);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(shows.0.lock().unwrap().is_empty(), "{:?}", shows.0);
+            last.stop().await.unwrap();
         });
     });
 }
@@ -807,5 +914,201 @@ fn turns_and_an_outside_agent_do_not_wait_for_each_other() {
             eprintln!("only {} of {} came to their end", done.load(Ordering::SeqCst), works.len());
             std::process::exit(1);
         }
+    });
+}
+
+// ── subagents and the plugins of their chat ─────────────────────────────────────────────────────
+
+const HELPERS: usize = 8;
+
+/// A plugin with enough skills that the folder of a session takes a moment to make.
+fn many_skills(folder: &Path) {
+    let write = |path: String, text: String| {
+        let file = folder.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    write(".claude-plugin/plugin.json".into(), r#"{"name":"crew-tools","version":"1.0.0","description":"Tools."}"#.into());
+    for at in 0..40 {
+        write(format!("skills/skill-{at:02}/SKILL.md"), format!("---\nname: skill-{at:02}\ndescription: Skill {at}\n---\nBody {at}.\n"));
+        write(format!("skills/skill-{at:02}/notes/paper.txt"), "Notes.\n".repeat(200));
+    }
+    write("commands/review.md".into(), "---\ndescription: Review\n---\nReview $ARGUMENTS.\n".into());
+    write("hooks/hooks.json".into(), r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"true"}]}]}}"#.into());
+}
+
+/// Whether what a session was given holds the plugin: every skill in its folder now, and its hook.
+fn has_the_plugin(spec: &Value) -> Result<(), String> {
+    let folders = spec["plugins"].as_array().cloned().unwrap_or_default();
+    let [folder] = folders.as_slice() else { return Err(format!("{} plugin folders", folders.len())) };
+    let folder = Path::new(folder.as_str().unwrap_or_default());
+    let missing = (0..40).filter(|at| !folder.join(format!("skills/skill-{at:02}/SKILL.md")).is_file()).count();
+    if missing > 0 {
+        return Err(format!("{missing} skills are missing from {}", folder.display()));
+    }
+    if spec["pluginHooks"].as_array().is_none_or(|hooks| !hooks.iter().any(|hook| hook == "onPreToolUse")) {
+        return Err("the plugin's hook is missing".into());
+    }
+    Ok(())
+}
+
+/// Done once before the subagents are asked for.
+type First = Box<dyn FnOnce() + Send>;
+
+/// A stand-in harness for a bot that hands its work to eight subagents at once.
+#[derive(Clone, Default)]
+struct Delegates {
+    peer: Arc<std::sync::OnceLock<Peer>>,
+    /// What each session was opened with.
+    opened: Arc<std::sync::Mutex<std::collections::HashMap<String, Value>>>,
+    answers: Arc<std::sync::Mutex<Vec<String>>>,
+    wrong: Arc<std::sync::Mutex<Vec<String>>>,
+    first: Arc<std::sync::Mutex<Option<First>>>,
+}
+
+impl Handler for Delegates {
+    fn request(&self, asked: Incoming, _cancel: CancellationToken) -> bk_ipc::BoxFuture<Result<Box<serde_json::value::RawValue>, RpcError>> {
+        let me = self.clone();
+        Box::pin(async move {
+            let params: Value = asked.parse()?;
+            match asked.method.as_str() {
+                session::OPEN => {
+                    let spec = params["spec"].clone();
+                    me.opened.lock().unwrap().insert(spec["sessionId"].as_str().unwrap_or_default().to_owned(), spec);
+                    reply(&json!({"resumed": false, "harness": "botkins", "model": {}}))
+                }
+                session::SEND => {
+                    let session = params["sessionId"].as_str().unwrap_or_default().to_owned();
+                    let prompt = params["message"]["prompt"].as_str().unwrap_or_default().to_owned();
+                    let spec = me.opened.lock().unwrap().get(&session).cloned().unwrap_or_default();
+                    if prompt.contains("Task:\nHELPER") {
+                        // Read while its brothers and sisters are being started.
+                        for _ in 0..5 {
+                            if let Err(what) = has_the_plugin(&spec) {
+                                me.wrong.lock().unwrap().push(what);
+                            }
+                            tokio::time::sleep(Duration::from_millis(2)).await;
+                        }
+                        return reply(&json!({"text": "Looked."}));
+                    }
+                    // (A helper is given no commands: the bot's own session has the plugin's.)
+                    if spec["pluginCommands"].as_array().is_none_or(|commands| !commands.iter().any(|command| command["name"] == "review")) {
+                        me.wrong.lock().unwrap().push("the plugin's command is missing".into());
+                    }
+                    if let Some(first) = me.first.lock().unwrap().take() {
+                        first();
+                    }
+                    let tasks: Vec<Value> = (0..HELPERS).map(|at| json!({"task": format!("HELPER {at}"), "label": format!("Helper {at}")})).collect();
+                    let used = json!({"sessionId": session, "callId": "delegate", "name": "subagent_run", "args": {"tasks": tasks, "async": false}});
+                    let answer: Value = me.peer.get().unwrap().request(ask::TOOL, &used).await?;
+                    me.answers.lock().unwrap().push(answer["content"][0]["text"].as_str().unwrap_or_default().to_owned());
+                    reply(&json!({"text": "Done."}))
+                }
+                _ => reply(&Value::Null),
+            }
+        })
+    }
+
+    fn event(&self, _: Incoming) -> bk_ipc::BoxFuture<()> {
+        Box::pin(async {})
+    }
+}
+
+/// A host with a bot that has the plugin, its chat, and the stand-in that delegates.
+async fn delegating(dir: &Path) -> (Assembly, String, Delegates) {
+    let host = host(dir);
+    add_bot(&host.ws, "pip");
+    let chat = {
+        let mut state = host.ws.write();
+        state.settings_mut()["providers"] = json!({"openrouter": {"enabled": true}});
+        state.settings_mut()["model"] = scripted();
+        state.settings_mut()["aiSharing"] = json!("allow");
+        let made = bk_core::rules::new_main_chat("pip", "owner");
+        let id = made.id.clone();
+        state.add_chat(made);
+        id
+    };
+    let source = dir.parent().unwrap().join("crew-tools");
+    many_skills(&source);
+    call(&host.ws, "plugins.addFolder", vec![json!(source), json!({"bots": "all"})]).await;
+    let harness = Delegates::default();
+    with_delegates(&host, harness.clone());
+    (host, chat, harness)
+}
+
+fn with_delegates(host: &Assembly, harness: Delegates) {
+    let (ours, theirs) = tokio::io::duplex(1 << 20);
+    let (read, write) = tokio::io::split(ours);
+    let from = FromHarness::new(Arc::downgrade(&host.ws), Arc::downgrade(&host.engine), host.care.disk.clone(), host.harness.clone());
+    let peer = Peer::connect(read, write, from, Options::default());
+    let serves = Serves { ws: Arc::downgrade(&host.ws), plans: host.plans.clone(), scrubbing: host.scrubbing.clone(), link: host.harness.clone() };
+    tokio::spawn(serves.serve(peer, 1));
+    let (read, write) = tokio::io::split(theirs);
+    let held = harness.peer.clone();
+    let _ = held.set(Peer::connect(read, write, harness, Options::default()));
+}
+
+/// Sends a message as the person does and waits until its run is over.
+async fn delegate(host: &Assembly, chat: &str, text: &str) -> bk_state::Run {
+    call(&host.ws, "send", vec![json!(chat), json!(text)]).await;
+    let found = || host.ws.read().runs().iter().find(|run| run.title.as_deref().is_some_and(|held| held.contains(text))).cloned();
+    for _ in 0..3000 {
+        if found().is_some_and(|run| run.status != "Working") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    found().expect("the run")
+}
+
+// A bot that started three subagents at once saw two of them fail within 50 ms: each made the chat's plugin folder again.
+#[test]
+fn subagents_that_start_together_each_get_their_plugins() {
+    alone("subagents_that_start_together_each_get_their_plugins", |dir| {
+        tokio::runtime::Builder::new_multi_thread().worker_threads(HELPERS).enable_all().build().unwrap().block_on(async {
+            let (host, chat, harness) = delegating(dir).await;
+            for round in 0..6 {
+                let run = delegate(&host, &chat, &format!("Round {round}.")).await;
+                assert_eq!(run.status, "Completed", "{run:?}");
+                let answer = harness.answers.lock().unwrap().last().cloned().expect("an answer");
+                let told: Value = serde_json::from_str(&answer).unwrap_or_else(|_| panic!("{answer}"));
+                let done = told["results"].as_array().map_or(0, |all| all.iter().filter(|one| one["status"] == "Done").count());
+                assert_eq!(done, HELPERS, "round {round}: {answer}");
+                assert_eq!(*harness.wrong.lock().unwrap(), Vec::<String>::new(), "round {round}");
+            }
+            // Every session of the chat was given the same folder.
+            let folders: std::collections::HashSet<String> = harness.opened.lock().unwrap().values().map(|spec| spec["plugins"].to_string()).collect();
+            assert_eq!(folders.len(), 1, "{folders:?}");
+        });
+    });
+}
+
+// A subagent that can't start because of this computer: the person reads the plain sentence, the bot is told why.
+#[test]
+fn a_bot_is_told_why_its_subagent_could_not_start() {
+    alone("a_bot_is_told_why_its_subagent_could_not_start", |dir| {
+        runtime().block_on(async {
+            let (host, chat, harness) = delegating(dir).await;
+            // After the bot's own session opened, something that is no folder is where the chat's plugin folders go.
+            let folders = dir.join(".botkins-plugin-runtime").join(&chat);
+            let at = folders.clone();
+            *harness.first.lock().unwrap() = Some(Box::new(move || {
+                std::fs::remove_dir_all(&at).expect("the chat's plugin folders");
+                std::fs::write(&at, "in the way").expect("a file");
+            }));
+            let run = delegate(&host, &chat, "Look around.").await;
+            assert_eq!(run.status, "Completed", "{run:?}");
+            let answer = harness.answers.lock().unwrap().last().cloned().expect("an answer");
+            let told: Value = serde_json::from_str(&answer).unwrap_or_else(|_| panic!("{answer}"));
+            let first = &told["results"][0];
+            assert_eq!(first["status"], "Failed", "{answer}");
+            let error = first["error"].as_str().unwrap_or_default();
+            assert!(error.starts_with("That didn't work on your computer. Could not create "), "{error}");
+            // The folders of this computer are not in it.
+            assert!(error.contains("<path removed>") && !error.contains(&*dir.to_string_lossy()), "{error}");
+            // What the person's screen keeps of it is the plain sentence.
+            let kept = run.extra["agents"][0]["detail"].as_str().unwrap_or_default().to_owned();
+            assert_eq!(kept, "That didn't work on your computer.", "{:?}", run.extra["agents"][0]);
+        });
     });
 }

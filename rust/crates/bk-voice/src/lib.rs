@@ -10,7 +10,6 @@ pub mod desk;
 pub mod digest;
 pub mod feature;
 pub mod history;
-pub mod hold;
 pub mod installer;
 mod jsre;
 pub mod languages;

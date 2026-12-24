@@ -55,7 +55,7 @@ import { headCapabilities, cleanLook, deviceKind, DEVICE_KINDS, LinkStore, perso
 import { qrPath } from "./qr.mjs";
 import { chatSectionsOf, withChatSections, messagePinsMapOf, withMessagePins, authorize, chatPeople, cleanGroup, cleanRole, filterParts, ownerParts, inChat, panelOfFrame, panelView, spaceCan, inviteLink, inviteLookup, MAX_CHAT_PEOPLE, newInviteCode, normalizeCode, OWNER, personOf, sharedBotFlags, teamPeople, viewOf, visible, withBotFlags, withChatFlags, hasAction, roleOfMember, seenItemsOf, spacesViewOf } from "./team.mjs";
 import { pageAllowed, memberPage, memberTree, expandedRole, memberInChat, memberWorkflows, avatarOf, cleanAvatar, ownerApprovalChats, privateProactiveChat, withoutProactiveAlerts } from "./team.mjs";
-import { isRoutineChat } from "./routine-chat.mjs";
+import { isQuietRoutineChat, isRoutineChat } from "./routine-chat.mjs";
 import { getA2uiRendererCapabilities } from "./a2ui.mjs";
 import { Failure, searchDirs } from "./tools.mjs";
 import { ASK_BOT_DESCRIPTION, cleanBotVoice, liveContextOf, liveInstructions, Voice } from "./voice.mjs";
@@ -2439,7 +2439,7 @@ export class LinkHost extends LinkHttp {
     else if (method === "reorderBots") view = { ...view, order: (Array.isArray(args[0]) ? args[0] : []).filter((id) => typeof id === "string").slice(0, 500) };
     else if (method === "setChatFlags") {
       const target = (state.chats ?? []).find((chat) => chat.id === args[0]);
-      const patch = target && isRoutineChat(target) && args[1]?.unread === true ? { ...args[1], unread: false } : args[1];
+      const patch = target && isQuietRoutineChat(target) && args[1]?.unread === true ? { ...args[1], unread: false } : args[1];
       view = withChatFlags(view, String(args[0]), patch, target?.time);
     } else if (method === "markChatsRead") {
       const [ids] = remoteArgs("markChatsRead", args);
@@ -2447,7 +2447,7 @@ export class LinkHost extends LinkHttp {
       let changed = false;
       for (const id of ids) {
         const chat = byId.get(id);
-        if (!chat || isRoutineChat(chat) || !memberInChat(team, chat, principal.memberId)) continue;
+        if (!chat || isQuietRoutineChat(chat) || !memberInChat(team, chat, principal.memberId)) continue;
         const time = Number.isFinite(chat.time) ? chat.time : 0;
         const prev = view.chats[chat.id];
         if (!prev?.unread && prev?.seen === time) continue;

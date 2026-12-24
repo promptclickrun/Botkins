@@ -592,12 +592,12 @@ const TEMPLATES: [(&str, &str); 5] = [
     ("playbooks", include_str!("seed/playbooks.md")),
 ];
 
-#[cfg(test)]
+// Unix only: its one test takes away the right to read a file.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
     /// Pages whose text can't be read any more are known only from an earlier scan.
-    #[cfg(unix)]
     #[test]
     fn scans_at_the_same_time_read_no_page_again() {
         use std::os::unix::fs::PermissionsExt as _;

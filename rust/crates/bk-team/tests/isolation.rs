@@ -57,15 +57,35 @@ fn station(mode: &str) -> (PathBuf, PathBuf) {
     fs::create_dir_all(&dir).expect("a folder");
     let log = dir.join("args.jsonl");
     fs::write(&log, "").expect("a log");
-    let script = dir.join("docker");
     let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-docker.mjs");
+    (program(&dir, &log, mode, &fake), log)
+}
+
+#[cfg(unix)]
+fn program(dir: &Path, log: &Path, mode: &str, fake: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("docker");
     fs::write(&script, format!("#!/bin/sh\nFAKE_ARGS='{}' FAKE_MODE='{mode}' exec node '{}' \"$@\"\n", log.display(), fake.display())).expect("a script");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("executable");
-    }
-    (script, log)
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("executable");
+    script
+}
+
+/// Windows starts no shell script as a program, so tests/stand-in/docker.rs is built once and copied in.
+#[cfg(windows)]
+fn program(dir: &Path, log: &Path, mode: &str, fake: &Path) -> PathBuf {
+    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let built = BUILT.get_or_init(|| {
+        let out = std::env::temp_dir().join(format!("bk-team-docker-{}.exe", std::process::id()));
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stand-in/docker.rs");
+        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let built = Command::new(rustc).args(["--edition", "2024", "-o"]).arg(&out).arg(source).status().expect("rustc");
+        assert!(built.success(), "the stand-in for docker did not build");
+        out
+    });
+    let program = dir.join("docker.exe");
+    fs::copy(built, &program).expect("a program");
+    fs::write(dir.join("station.txt"), format!("{}\n{mode}\n{}\n", log.display(), fake.display())).expect("a station");
+    program
 }
 
 fn calls(log: &Path) -> Value {

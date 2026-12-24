@@ -1,11 +1,12 @@
 // What the JavaScript widget modules answer (widget-art, widget-bindings, widget-icon-catalog, widget-tree,
 // widget-drawing and widget-raster), so the Rust pipeline can be held to it. Big answers are kept as hashes.
+import { pathToFileURL } from "node:url";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { DESKTOP, hash, sections, write } from "./lib.mjs";
 
-const load = (file) => import(path.join(DESKTOP, file));
+const load = (file) => import(pathToFileURL(path.join(DESKTOP, file)).href);
 const run = (fn) => { try { return { out: fn() }; } catch (error) { return { err: error.message }; } };
 
 // A one-pixel PNG.

@@ -481,13 +481,13 @@ impl ClaudeArtifacts {
         .unwrap_or(false)
     }
 
-    /// The approval policy before an upload: a standing grant, or the person's yes once for this chat, or the person's yes now.
+    /// The approval policy before an upload: approvals set to Approve all or a standing grant, attended or not, or the person's yes once for this chat, or the person's yes now.
     async fn ensure_approved(&self, ws: &Arc<Workspace>, turn: &Arc<Turn>, what: &Pending<'_>, cancel: &CancellationToken) -> Result<()> {
         let (bot_name, unattended) = {
             let state = ws.read();
             (state.bot(&turn.speaking()).map(|bot| bot.name.clone()).unwrap_or_default(), Self::is_unattended(turn, &state))
         };
-        if self.has_standing_grant(ws, &turn.speaking()) {
+        if self.has_standing_grant(ws, &turn.speaking()) || bk_core::approval_mode::mode_approves(ws, turn) {
             return Ok(());
         }
         if unattended {
@@ -525,7 +525,7 @@ impl ClaudeArtifacts {
         view.put("botName", bot_name.as_str());
         let reply = ws
             .asks
-            .request(
+            .approval(
                 ws,
                 Asking { chat: turn.chat_id.clone(), bot: turn.speaking(), turn: Some(turn.clone()), view, cancel: cancel.clone(), ..Asking::default() },
             )

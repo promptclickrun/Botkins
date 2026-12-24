@@ -96,7 +96,7 @@ export function useFlowColors(bot?: Bot) {
 
 export function Heading({ children }: { children: string }) {
   const type = useFaceType();
-  return <T accessibilityRole="header" style={[type.title, { fontSize: 21, lineHeight: 26, letterSpacing: -0.4 }]}>{children}</T>;
+  return <T accessibilityRole="header" style={type.title.at(21, 26)}>{children}</T>;
 }
 
 export function Pill({ title, icon: Icon, onPress, disabled, solid, on, busy }: {

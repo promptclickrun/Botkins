@@ -5,11 +5,11 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktop = join(here, "..", "..", "..", "..", "desktop");
-const load = (path) => import(join(desktop, path));
+const load = (path) => import(pathToFileURL(join(desktop, path)).href);
 const { Workspace } = await load("test/starter.mjs");
 const { fakeClient } = await load("test/fake-copilot.mjs");
 const { continuityTextHash } = await load("desktop/continuity-guard.mjs");

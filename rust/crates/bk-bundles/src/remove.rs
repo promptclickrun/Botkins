@@ -128,7 +128,7 @@ fn held(dir: &Path, bot: &str) -> PathBuf {
 fn set_aside(dir: &Path, bot: &str) -> Result<()> {
     let learned = dir.join(LEARNED).join(bot);
     if learned.is_dir() {
-        fs::rename(&learned, held(dir, bot)).map_err(io)?;
+        bk_base::os::rename(&learned, held(dir, bot)).map_err(io)?;
     }
     Ok(())
 }
@@ -152,7 +152,7 @@ fn put_rows(ws: &Arc<Workspace>, rows: &Rows) {
 fn bring_back(dir: &Path, bot: &str) {
     let aside = held(dir, bot);
     if aside.is_dir()
-        && let Err(error) = fs::rename(&aside, dir.join(LEARNED).join(bot))
+        && let Err(error) = bk_base::os::rename(&aside, dir.join(LEARNED).join(bot))
     {
         tracing::error!("What a moved bot had learned stays in {}: {error}", aside.display());
     }

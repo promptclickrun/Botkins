@@ -171,10 +171,14 @@ async fn propose_plugin(core: &Core, used: Use) -> Result<String> {
     let detail = shown.lines.join("\n");
     // Text from the plugin that goes outside the card is made safe and bounded. A key that sends a value back stays exact; only what is shown is changed.
     let name = shown_cut(if bk_base::json::truthy(card.at("name")) { card.at("name") } else { &id }, 80, false);
-    let ask = |view: Map, timeout: Option<Duration>| {
-        let (ws, turn, cancel) = (ws.clone(), turn.clone(), cancel.clone());
-        let bot = bot.clone();
-        async move { ws.asks.request(&ws, Asking { chat: turn.chat_id.clone(), bot, turn: Some(turn.clone()), view, timeout, cancel, ..Asking::default() }).await }
+    let asking = |view: Map, timeout: Option<Duration>| Asking {
+        chat: turn.chat_id.clone(),
+        bot: bot.clone(),
+        turn: Some(turn.clone()),
+        view,
+        timeout,
+        cancel: cancel.clone(),
+        ..Asking::default()
     };
     let mut view = Map::new();
     for (key, value) in [
@@ -185,7 +189,7 @@ async fn propose_plugin(core: &Core, used: Use) -> Result<String> {
     ] {
         view.insert(key.into(), value);
     }
-    let decision = ask(view, None).await;
+    let decision = ws.asks.approval(&ws, asking(view, None)).await;
     still_current()?;
     if decision.text("action") != Some("approve") {
         return Ok(REFUSED.to_owned());
@@ -213,7 +217,7 @@ async fn propose_plugin(core: &Core, used: Use) -> Result<String> {
             view.insert("title".into(), json!(format!("Configure {name}")));
             view.insert("detail".into(), json!(format!("Save these settings for {name} on this computer. The plugin can use them when it runs.")));
             view.insert("fields".into(), Value::Array(rows));
-            let answer = ask(view, Some(SETTINGS_WAIT)).await;
+            let answer = ws.asks.request(&ws, asking(view, Some(SETTINGS_WAIT))).await;
             still_current()?;
             if answer.text("action") != Some("accept") {
                 return Ok("The person dismissed plugin configuration.".to_owned());
@@ -271,7 +275,7 @@ impl HookApprover for TurnApprover {
             cancel: self.turn.cancel.clone(),
             ..Asking::default()
         };
-        let decision = self.ws.asks.request(&self.ws, asking).await;
+        let decision = self.ws.asks.approval(&self.ws, asking).await;
         decision.text("action") == Some("approve")
     }
 
@@ -414,7 +418,7 @@ impl ToolSource for ScriptTools {
         let core = self.0.clone();
         let create = Tool::new(
             "script_command_create",
-            "Propose a script command: a slash command that runs a script on this computer with no model, for a workflow that repeats. The person is shown the command's name and the whole script and decides; nothing is saved until they approve. \
+            "Propose a script command: a slash command that runs a script on this computer with no model, for a workflow that repeats. The person is shown the command's name and the whole script and decides; nothing is saved until they approve. With their approvals set to Approve all it is saved at once. \
              The script is a shell script (PowerShell on Windows) that runs in the chat's project folder, or in your own folder. The words typed after the command's name are in $BOTKINS_ARGS and on standard input. Print what the person should see. \
              Give a name that is not a command already (lowercase letters, numbers and dashes). Using the name of an existing script command proposes a change to it. Never put a secret in the script. \
              For a script that runs on a schedule, use routine_create with `script` (and followUp when you should write the result) instead; a routine or task whose instructions are /name words also runs this command with no model.",
@@ -500,7 +504,7 @@ async fn propose_script(core: &Core, used: Use) -> Result<String> {
         view.insert(key.into(), value);
     }
     let asking = Asking { chat: turn.chat_id.clone(), bot: turn.speaking(), turn: Some(turn.clone()), view, cancel: turn.cancel.clone(), ..Asking::default() };
-    let decision = ws.asks.request(&ws, asking).await;
+    let decision = ws.asks.approval(&ws, asking).await;
     active(&ws, &turn)?;
     if decision.text("action") != Some("approve") {
         return Ok(REFUSED.to_owned());

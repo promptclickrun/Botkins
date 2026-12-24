@@ -224,7 +224,8 @@ pub mod scene {
             if path.is_dir() {
                 walk(root, &path, out);
             } else {
-                let rel = path.strip_prefix(root).expect("inside").to_string_lossy().into_owned();
+                // The answers name a file with `/`, as they were recorded.
+                let rel = path.strip_prefix(root).expect("inside").to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
                 out.insert(rel, Value::from(String::from_utf8_lossy(&std::fs::read(&path).expect("a file")).into_owned()));
             }
         }
@@ -262,7 +263,8 @@ pub mod scene {
         Regex::new(r"\b(?:[a-z]{2,5}_[0-9A-HJKMNP-TV-Z]{26}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b").expect("a pattern")
     });
     static DAY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b20(?:2[6-9]|[3-9]\d)-\d\d-\d\d(?:T[0-9:.]+Z)?").expect("a pattern"));
-    static FOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"[^\s"]*/(?:bk-scene-|\.tmp)[A-Za-z0-9]+"#).expect("a pattern"));
+    // The scene's own folder, and behind it the rest of a Windows path to a file in it.
+    static FOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"[^\s"]*[\\/](?:bk-scene-|\.tmp)[A-Za-z0-9]+((?:\\[^\s"\\]+)*)"#).expect("a pattern"));
     static CLOCK_IN_TEXT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:17[89]\d|1[89]\d\d|[2-9]\d\d\d)\d{9}\b").expect("a pattern"));
 
     /// The same value with each id by the order it appears in, and the times of the day it ran as one word. Nothing before September
@@ -278,7 +280,7 @@ pub mod scene {
                     });
                     format!("<id{}>", at + 1)
                 });
-                let folder = FOLDER.replace_all(&ids, "<folder>");
+                let folder = FOLDER.replace_all(&ids, |found: &regex::Captures| format!("<folder>{}", found[1].replace('\\', "/")));
                 let clock = CLOCK_IN_TEXT.replace_all(&folder, "<now>");
                 *text = DAY.replace_all(&clock, "<today>").into_owned();
             }

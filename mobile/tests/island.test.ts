@@ -83,26 +83,25 @@ test("a finished turn has the same collapsed work in every mode", () => {
   const steer: Message = { role: "user", text: "Aisle seat please", steeredRunId: "r1", time: at(5.5) };
   const answer: Message = { role: "assistant", text: "Alta Air 214 is the pick.", runId: "r1", time: at(130) };
   const items = chatTimeline(input({ messages: [ask, update, steer, answer], runs: { r1: done } }));
-  assert.deepEqual(shape(items), ["user:" + ask.text, "user:Aisle seat please", "assistant:" + answer.text, "fold:Completed · 5 actions · 1 update · 2m 14s"]);
+  assert.deepEqual(shape(items), ["user:" + ask.text, "user:Aisle seat please", "assistant:" + answer.text, "fold:Completed · 6 events · 2m 14s"]);
   const fold = items.at(-1);
   assert.ok(fold?.kind === "fold" && fold.key === "f:r1");
-  assert.equal(fold.spoken, "Completed, 5 actions, 1 update, 2 minutes 14 seconds");
+  assert.equal(fold.line, "Completed · 6 events · 2m 14s");
   assert.deepEqual(fold.entries.map((entry) => entry.kind + ":" + entry.key), ["thought:r:t1", "step:s:a", "step:s:b", "step:s:c", "text:i1", "step:s:d", "person:p2", "step:s:e"]);
-  assert.equal(shape(chatTimeline(input({ messages: [ask, update, steer, answer], runs: { r1: done }, prefs: { work: "full" } }))).at(-1), "fold:Completed · 5 actions · 1 update · 2m 14s");
-  assert.deepEqual(shape(chatTimeline(input({ messages: [ask, update, steer, answer], runs: { r1: done }, prefs: { work: "off" } }))), ["user:" + ask.text, "user:Aisle seat please", "assistant:" + answer.text, "fold:Completed · 5 actions · 1 update · 2m 14s"]);
+  assert.equal(shape(chatTimeline(input({ messages: [ask, update, steer, answer], runs: { r1: done }, prefs: { work: "full" } }))).at(-1), "fold:Completed · 6 events · 2m 14s");
+  assert.deepEqual(shape(chatTimeline(input({ messages: [ask, update, steer, answer], runs: { r1: done }, prefs: { work: "off" } }))), ["user:" + ask.text, "user:Aisle seat please", "assistant:" + answer.text, "fold:Completed · 6 events · 2m 14s"]);
   // Updates off: they stay out of the line's story too.
   const quiet = chatTimeline(input({ messages: [ask, update, answer], runs: { r1: done }, prefs: { work: "lines", updates: false } })).at(-1);
   assert.ok(quiet?.kind === "fold");
   assert.equal(quiet.entries.some((entry) => entry.kind === "text"), false);
 });
 
-test("a failed step is called out in the line", () => {
+test("a failed step is one of the events, and the line says no more about it", () => {
   const failing = run({ status: "Completed", finished: at(62), steps: [step("a", 2), step("b", 3, { status: "Failed" }), step("c", 4)] });
   const answer: Message = { role: "assistant", text: "Fixed it.", runId: "r1", time: at(60) };
   const fold = chatTimeline(input({ messages: [ask, answer], runs: { r1: failing } })).at(-1);
   assert.ok(fold?.kind === "fold");
-  assert.deepEqual([fold.lead, fold.failed, fold.line], ["Completed · 3 actions · 1m 2s", "1 failed", "Completed · 3 actions · 1m 2s · 1 failed"]);
-  assert.equal(fold.spoken, "Completed, 3 actions, 1 minute 2 seconds, 1 failed");
+  assert.equal(fold.line, "Completed · 3 events · 1m 2s");
 });
 
 test("a turn that ended badly says so in its line, and its note keeps Try again under it", () => {
@@ -110,19 +109,18 @@ test("a turn that ended badly says so in its line, and its note keeps Try again 
   const answer: Message = { role: "assistant", text: "Partial answer.", runId: "r1", time: at(10) };
   const stopped = run({ status: "Stopped", finished: at(190), steps, detail: "The computer went offline." });
   const items = chatTimeline(input({ messages: [ask, answer], runs: { r1: stopped } }));
-  assert.deepEqual(shape(items).slice(-2), ["fold:Stopped · 2 actions · 3m 10s", "ended:Stopped (lined) (try again)"]);
+  assert.deepEqual(shape(items).slice(-2), ["fold:Stopped · 2 events · 3m 10s", "ended:Stopped (lined) (try again)"]);
   const fold = items.find((item) => item.kind === "fold");
   assert.ok(fold?.kind === "fold");
   assert.equal(fold.ending, "stopped");
-  assert.equal(fold.spoken, "Stopped, 2 actions, 3 minutes 10 seconds");
 
   const old = run({ status: "Interrupted", steps });
-  assert.equal(chatTimeline(input({ messages: [ask, answer], runs: { r1: old } })).find((item) => item.kind === "fold")?.line, "Needs attention · 2 actions", "no finish time: the outcome alone");
+  assert.equal(chatTimeline(input({ messages: [ask, answer], runs: { r1: old } })).find((item) => item.kind === "fold")?.line, "Failed · 2 events", "no finish time: the outcome alone");
   const failed = chatTimeline(input({ messages: [ask, answer], runs: { r1: run({ status: "Needs you", ending: "failed", finished: at(8), steps }) } }));
-  assert.equal(failed.find((item) => item.kind === "fold")?.line, "Needs attention · 2 actions · 8s");
+  assert.equal(failed.find((item) => item.kind === "fold")?.line, "Failed · 2 events · 8s");
   const done = chatTimeline(input({ messages: [ask, answer], runs: { r1: run({ status: "Completed", finished: at(42), steps }) } })).find((item) => item.kind === "fold");
   assert.ok(done?.kind === "fold");
-  assert.equal(done.line, "Completed · 2 actions · 42s");
+  assert.equal(done.line, "Completed · 2 events · 42s");
   assert.equal(done.ending, undefined);
   // Off: no line, so the note says how it ended itself.
   assert.deepEqual(shape(chatTimeline(input({ messages: [ask, answer], runs: { r1: stopped }, prefs: { work: "off" } }))).slice(-1), ["ended:Stopped (lined) (try again)"]);
@@ -132,7 +130,7 @@ test("a turn whose only activity was an update still has its line, with the upda
   const finished = run({ status: "Completed", finished: at(30) });
   const answer: Message = { role: "assistant", text: "All done.", runId: "r1", time: at(29) };
   const items = chatTimeline(input({ messages: [ask, update, answer], runs: { r1: finished } }));
-  assert.deepEqual(shape(items), ["user:" + ask.text, "assistant:" + answer.text, "fold:Completed · 1 update · 30s"]);
+  assert.deepEqual(shape(items), ["user:" + ask.text, "assistant:" + answer.text, "fold:Completed · 1 event · 30s"]);
   const fold = items.at(-1);
   assert.ok(fold?.kind === "fold");
   assert.deepEqual(fold.entries.map((entry) => entry.kind), ["text"], "the update is in the line, so it reaches the activity view");

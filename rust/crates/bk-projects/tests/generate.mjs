@@ -1,14 +1,14 @@
 // Writes the golden vectors the Rust tests replay: node tests/generate.mjs
 // Every answer comes from the JavaScript modules in desktop/desktop, run as they are.
 import { mkdirSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join, resolve } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const host = resolve(here, "../../../../desktop/desktop");
 const NOW = 1_700_000_000_000;
 Date.now = () => NOW;
-const load = (file) => import(join(host, file));
+const load = (file) => import(pathToFileURL(join(host, file)).href);
 const jobs = await load("jobs.mjs");
 const projects = await load("projects.mjs");
 const coordinator = await load("coordinator.mjs");

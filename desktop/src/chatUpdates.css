@@ -1,0 +1,116 @@
+/* The pill under the face and its panel (ChatUpdates.tsx): one small piece of glass, so it sits in the
+   header's fade and the transcript under it never moves. */
+.face-chat .chathead.face-head .face-updates {
+  all: unset;
+  position: absolute;
+  top: 76px;
+  left: 50%;
+  translate: -50% 0;
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--raised) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+  box-shadow: 0 4px 14px rgb(0 0 0 / .12);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  backdrop-filter: blur(16px) saturate(1.5);
+  color: var(--ink);
+  font-size: calc(12.5px * var(--text-scale));
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: scale 160ms ease;
+}
+.face-chat .chathead.face-head .face-updates:hover { scale: 1.04; }
+.face-chat .chathead.face-head .face-updates:active { scale: .96; }
+.face-chat .chathead.face-head .face-updates:focus-visible { outline: 3px solid var(--band-ink); outline-offset: 2px; }
+.face-chat .chathead.face-head .face-updates[data-needs] { color: var(--warning); }
+
+.messages-wrap > .updates-panel {
+  position: absolute;
+  z-index: 30;
+  top: 108px;
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  flex-direction: column;
+  width: min(480px, calc(100% - 32px));
+  max-height: calc(100% - 124px);
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--raised) 92%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+  box-shadow: 0 24px 60px rgb(0 0 0 / .28);
+  -webkit-backdrop-filter: blur(30px) saturate(1.7);
+  backdrop-filter: blur(30px) saturate(1.7);
+  animation: updates-in 180ms ease;
+}
+.messages-wrap > .updates-panel[hidden] { display: none; }
+.updates-panel:focus-visible { outline: none; }
+/* What waits outside the chat comes first, at the panel's own width. */
+.updates-scroll > .face-attention { width: 100%; margin: 4px 0 8px; }
+@keyframes updates-in {
+  from { opacity: 0; scale: .96; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .messages-wrap > .updates-panel { animation: none; }
+  .face-chat .chathead.face-head .face-updates { transition: none; }
+}
+.updates-panel > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 8px 4px 18px;
+}
+.updates-panel > header h3 { margin: 0; font-size: calc(15px * var(--text-scale)); }
+.updates-panel > header button {
+  all: unset;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.updates-panel > header button:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.updates-panel > header button:focus-visible { outline: 2px solid var(--band-ink); }
+.updates-scroll { overflow-y: auto; padding: 0 12px 12px; }
+.updates-none { margin: 8px 6px; color: var(--muted); }
+
+.update-list { margin: 0; padding: 0; list-style: none; }
+.update-row {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 6px;
+  border-radius: 14px;
+  cursor: pointer;
+}
+.update-row:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.update-row:focus-visible { outline: 2px solid var(--band-ink, var(--ink)); }
+.update-row > svg { flex: none; color: var(--muted); }
+.update-row[data-waiting] > svg,
+.update-row[data-waiting] small { color: var(--warning); }
+.update-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.update-text { display: grid; flex: 1; min-width: 0; line-height: 1.35; }
+.update-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.update-text small { color: var(--muted); font-size: calc(12px * var(--text-scale)); }
+.update-text span { font-size: calc(13px * var(--text-scale)); }
+.update-card { padding: 4px 6px 4px; min-width: 0; }
+/* The list spaces its cards: the message's own margin would leave a hole under one. */
+.update-card article { margin: 0; }
+.pane-updates { padding: 4px 6px 12px; }
+.pane-updates h4 { margin: 12px 6px 4px; font-size: calc(13px * var(--text-scale)); color: var(--muted); }

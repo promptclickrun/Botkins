@@ -1019,7 +1019,7 @@ pub async fn read_diff(path: &Path, file: &Value) -> Result<Value> {
     args.push(file.to_owned());
     let mut text = git::git(&root, &args, true, false).await?.unwrap_or_default();
     if text.is_empty() && target.exists() && real.is_file() {
-        let mut args = git::words(["diff", "--no-ext-diff", "--no-textconv", "--no-index", "--", git::DEV_NULL]);
+        let mut args = git::words(["diff", "--no-ext-diff", "--no-textconv", "--no-index", "--", git::NO_FILE]);
         args.push(file.to_owned());
         text = git::git(&root, &args, true, true).await?.unwrap_or_default();
     }

@@ -29,7 +29,7 @@ use std::{
 };
 
 use bk_base::{Error, Json, Map, Result, Value, js, json, time};
-use bk_care::preview::{Files, Newest, is_preview, with_preview};
+use bk_care::preview::{Files, Newest, OPENS_BACK_TO, is_javascript, is_preview, on_preview, way_back, with_preview};
 use regex::Regex;
 
 use crate::{
@@ -401,7 +401,7 @@ pub struct Switch<'a> {
     pub host: &'a Host,
     pub refresh: &'a dyn Refresh,
     pub shape: &'a Shape,
-    /// From an installed preview to an older stable release.
+    /// To an older release than the installed one.
     pub back: bool,
     /// Called after each step; `false` ends the update there, as a process that was killed would.
     pub after: Option<&'a (dyn Fn(Step) -> bool + Send + Sync)>,
@@ -471,29 +471,28 @@ pub async fn switch_to(options: &Switch<'_>) -> Result<Switched> {
         return Err(Error::new("The version in use isn't one this updater installed."));
     };
     if options.back {
-        if !is_preview(&prior_version) || is_preview(options.version) || !is_newer(&prior_version, options.version)? {
-            return Err(Error::new("Going back needs an installed preview and an older stable release."));
+        if is_preview(options.version) || !is_newer(&prior_version, options.version)? {
+            return Err(Error::new("Going back needs a release that is older than the installed one."));
         }
     } else if !is_newer(options.version, &prior_version)? {
         return Err(Error::new(format!("Botkins {} is not newer than the installed {prior_version}.", options.version)));
     }
-    // Moving between a preview and stable, the version wanted may be the one kept from before.
-    let again = options.back || is_preview(options.version) || is_preview(&prior_version);
-    let kept_before = || target != prior && std::fs::symlink_metadata(&target).is_ok_and(|meta| meta.is_dir());
-    if target.exists() && !(again && kept_before()) {
-        return Err(Error::new(format!("Botkins {} is already unpacked in {}. Remove that folder to install it again.", options.version, target.display())));
+    // The version wanted may be the one kept from before: whoever went back and comes again has it.
+    // What was just verified takes its place, so it doesn't matter what became of it since.
+    if target.exists() && (target == prior || !std::fs::symlink_metadata(&target).is_ok_and(|meta| meta.is_dir())) {
+        return Err(Error::new(format!("Botkins {} can't be unpacked in {}: something else is there.", options.version, target.display())));
     }
     // Everything in the tarball is inside its one folder, and nothing climbs out of it.
     archive::check(options.archive, &top)?;
     let temp = make_temp(install_root)?;
-    let mut run = Run { placed: false, switched: false, saved: None, written: None, problem: None };
+    let mut run = Run { placed: false, switched: false, saved: None, written: None, problem: None, note: None };
     let outcome = proceed(options, &top, &target, &current, &prior, &temp, &mut run).await;
     let result = match outcome {
         Ok(()) => Ok(Switched {
             version: options.version.to_owned(),
             folder: target.clone(),
             previous: prior_version.clone(),
-            note: run.problem.as_ref().map(|problem| format!("{problem} On the computer, `botkins doctor` says what to do.")),
+            note: run.problem.as_ref().map(|problem| format!("{problem} On the computer, `botkins doctor` says what to do.")).or(run.note),
         }),
         // A process that ended leaves what it left: nothing after the step runs.
         Err(error) if error.code() == Some(DIED) => return Err(error),
@@ -548,6 +547,8 @@ struct Run {
     /// badly may have added files all the same, and those go too when the files are put back.
     written: Option<Vec<String>>,
     problem: Option<String>,
+    /// What there is to know of an install that went well.
+    note: Option<String>,
 }
 
 fn make_temp(install_root: &Path) -> Result<PathBuf> {
@@ -595,7 +596,18 @@ async fn proceed(options: &Switch<'_>, top: &str, target: &Path, current: &Path,
     std::fs::rename(temp.join("next"), current)?;
     run.switched = true;
     keep_going(options, Step::Switched)?;
-    let Some(manager) = options.manager else { return Ok(()) };
+    let to_javascript = options.back && is_javascript(options.version);
+    let Some(manager) = options.manager else {
+        // Whoever started it here may still be running it, so it isn't taken away.
+        if to_javascript {
+            run.note = Some(format!(
+                "Before you update from Botkins {} again, delete {}: that version's updater doesn't replace a version that is already there.",
+                options.version,
+                prior.display()
+            ));
+        }
+        return Ok(());
+    };
     if manager.keeps_files() {
         match async {
             run.saved = manager.snapshot()?;
@@ -641,7 +653,12 @@ async fn proceed(options: &Switch<'_>, top: &str, target: &Path, current: &Path,
     keep_going(options, Step::Watched)?;
     // The new version is up and has stayed up: only it and the one before it are kept. This comes
     // after the restart and the watch, so it never holds the service back from starting.
-    let keep = [top.to_owned(), basename(&prior.to_string_lossy())];
+    let mut keep = vec![top.to_owned()];
+    // Not the one that was left for a release of the JavaScript host: that one's updater refuses a version
+    // that is there already, so it could never come to this one again.
+    if !to_javascript {
+        keep.push(basename(&prior.to_string_lossy()));
+    }
     let root = options.install_root.to_path_buf();
     let _ = tokio::task::spawn_blocking(move || prune_versions(&root, &keep)).await;
     keep_going(options, Step::Pruned)?;
@@ -673,6 +690,10 @@ pub const NO_WAY_BACK: &str = "NO_WAY_BACK";
 /// Finds the latest release (`latestRelease` of `updates.mjs`; the host gives the one it has).
 pub trait Latest: Send + Sync {
     fn latest(&self) -> BoxFuture<'_, Result<Release>>;
+    /// The release of that version, with its files.
+    fn named(&self, version: String) -> BoxFuture<'_, Result<Release>> {
+        Box::pin(async move { Err(Error::new(format!("Botkins {version} was not found."))) })
+    }
     /// The newest preview newer than `after` that holds what `files` names (`previewRelease`).
     fn previews(&self, _after: String, _files: Files) -> BoxFuture<'_, Result<Newest>> {
         Box::pin(async { Ok(Newest::Nothing) })
@@ -693,6 +714,10 @@ pub type SaveData<'a> = &'a (dyn Fn(&str, &str) -> Result<PathBuf> + Send + Sync
 
 /// Removes such a copy again, when its preview never ran.
 pub type DiscardData<'a> = &'a (dyn Fn(&Path) -> Result<()> + Send + Sync);
+
+/// Called before going back to a release of the JavaScript host, and with `false` when that didn't go:
+/// it reads the same choice to install by itself, and would soon install what was left again.
+pub type Stay<'a> = &'a (dyn Fn(bool) + Send + Sync);
 
 /// The preview builds switch, for an update.
 pub struct Previews<'a> {
@@ -730,8 +755,9 @@ pub struct Apply<'a> {
     pub key_file: &'a str,
     /// Left out, only stable releases are taken.
     pub preview: Option<Previews<'a>>,
-    /// From an installed preview to the latest stable release.
+    /// To the earlier release that [`way_back`] names, which nobody else does.
     pub back: bool,
+    pub stay: Stay<'a>,
     pub after: Option<&'a (dyn Fn(Step) -> bool + Send + Sync)>,
 }
 
@@ -858,9 +884,13 @@ async fn install(options: &Apply<'_>, layout: Option<&Layout>, found: &mut Optio
         root_owned(options.host, &layout.install_root)?;
     }
     let mut release = options.latest.latest().await?;
+    let stable = release.version.clone();
     if options.back {
-        if !is_preview(&layout.version) || !is_newer(&layout.version, &release.version)? {
-            return Err(Error::coded(NO_WAY_BACK, format!("There is no stable release to go back to from Botkins {}.", layout.version)));
+        let Some(to) = way_back(&layout.version, &stable, OPENS_BACK_TO) else {
+            return Err(Error::coded(NO_WAY_BACK, format!("There is no earlier release to go back to from Botkins {}.", layout.version)));
+        };
+        if to != stable {
+            release = options.latest.named(to).await?;
         }
     } else if options.preview.as_ref().is_some_and(|preview| preview.on) {
         let files = preview_files(options.platform, options.arch);
@@ -892,7 +922,7 @@ async fn install(options: &Apply<'_>, layout: Option<&Layout>, found: &mut Optio
         release::verify(&dir, &name, &layout.folder.join(options.key_file), options.verifier).await?;
         // Before the first preview: no copy of the data, no preview.
         let (mut saved, mut copied) = (None, None);
-        if is_preview(&version) && !is_preview(&layout.version) {
+        if on_preview(&version, &stable) && !on_preview(&layout.version, &stable) {
             let copy =
                 options.preview.as_ref().map_or_else(|| Err(Error::new("nothing here can save one.")), |preview| (preview.save)(&layout.version, &version));
             let folder = copy.map_err(|error| {
@@ -907,6 +937,10 @@ async fn install(options: &Apply<'_>, layout: Option<&Layout>, found: &mut Optio
             layout.version,
             if options.manager.is_some() { " and restarting the service." } else { "." }
         ));
+        let stays = options.back && is_javascript(&version);
+        if stays {
+            (options.stay)(true);
+        }
         let done = switch_to(&Switch {
             archive: &dir.join(&name),
             install_root: &layout.install_root,
@@ -925,6 +959,9 @@ async fn install(options: &Apply<'_>, layout: Option<&Layout>, found: &mut Optio
         })
         .await
         .inspect_err(|error| {
+            if stays {
+                (options.stay)(false);
+            }
             // Once the preview has run on the data, the copy stays. Otherwise each new try would leave another.
             if let (Some(copy), Some(preview), false) = (&copied, &options.preview, is_put_back(error))
                 && let Err(problem) = (preview.discard)(copy)

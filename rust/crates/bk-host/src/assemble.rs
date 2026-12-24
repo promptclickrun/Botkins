@@ -382,6 +382,16 @@ pub fn assemble(dir: &Path, setting: Setting) -> Result<Assembly> {
             let scrubbing = scrubbing.clone();
             Arc::new(move |text| scrubbing.scrub_output(text))
         },
+        // A helper that could not do its work tells the bot what the computer said: no secrets, and none of its folders.
+        explain: {
+            let scrubbing = scrubbing.clone();
+            let folders: Vec<String> =
+                [Some(dir.to_path_buf()), bk_rt::env::home_dir()].into_iter().flatten().map(|folder| folder.to_string_lossy().into_owned()).collect();
+            Arc::new(move |text| {
+                let said = serde_json::Value::String(scrubbing.scrub_output(text));
+                bk_prefs::bot_export::scrub_value(&said, &folders, &mut Vec::new(), "").as_str().unwrap_or_default().to_owned()
+            })
+        },
         ..Ports::default()
     };
     let approving = Arc::downgrade(&workflows);
@@ -859,8 +869,8 @@ impl Assembly {
         }
         // A bot that was on its way to another computer has left before anybody can write to it.
         self.bundles.settle().await;
-        // What a feature's start finds waiting is told after the turns a restart cut off are taken up again.
-        self.engine.hold_drains();
+        // The chats of the turns a restart cut off are theirs before a feature starts, and what a start finds waiting comes after.
+        self.engine.take_up(&self.ws);
         for feature in &features {
             feature.start(&self.ws);
         }

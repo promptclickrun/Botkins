@@ -100,12 +100,12 @@ impl Local {
         let mut touched: Vec<String> = Vec::new();
 
         self.fields(c, &state, marks, held, &mut cut_dirty, cuts);
-        self.chats(c, &state, marks, link_changed || self.first, held, &mut touched, &mut cut_dirty);
+        let chats_changed = self.chats(c, &state, marks, link_changed || self.first, held, &mut touched, &mut cut_dirty);
         let tail_changed = self.viewing.as_ref().map_or(!self.detailed.is_empty(), |id| touched.contains(id));
         let runs_changed = self.runs(c, &state, marks, tail_changed);
         drop(state);
 
-        self.owner_view(c, held, cuts, cut_dirty, &touched, runs_changed || admin_changed, marks.state.chat_list || admin_changed);
+        self.owner_view(c, held, cuts, cut_dirty, &touched, runs_changed || admin_changed, chats_changed || admin_changed);
         self.about(c, held, marks, link_changed);
         self.first = false;
     }
@@ -163,11 +163,11 @@ impl Local {
         }
     }
 
-    /// The chats, each made again only when it changed.
+    /// The chats, each made again only when it changed. Gives whether the list of them did.
     #[allow(clippy::too_many_arguments)]
-    fn chats(&mut self, c: &Ctx<'_>, state: &State, marks: &Marks, all_link: bool, held: &mut Held, touched: &mut Vec<String>, cut_dirty: &mut bool) {
+    fn chats(&mut self, c: &Ctx<'_>, state: &State, marks: &Marks, all_link: bool, held: &mut Held, touched: &mut Vec<String>, cut_dirty: &mut bool) -> bool {
         let all = self.first || all_link || marks.has("bots") || marks.has("settings");
-        let lists = marks.state.chat_list || self.first;
+        let mut lists = marks.state.chat_list || self.first;
         let mut wanted: HashSet<String> = marks.state.chats.iter().cloned().collect();
         let viewing = c.window.clone().flatten();
         let switched = self.viewing != viewing;
@@ -188,8 +188,9 @@ impl Local {
             wanted.extend(busy.iter().cloned());
             wanted.extend(std::mem::replace(&mut self.busy, busy));
         }
+        lists |= is_ahead(state.chats(), &self.chat_at, &wanted, |chat| &chat.id);
         if !(all || lists || !wanted.is_empty()) {
-            return;
+            return false;
         }
         if lists {
             self.chat_at = state.chats().iter().enumerate().map(|(at, chat)| (chat.id.clone(), at)).collect();
@@ -261,6 +262,7 @@ impl Local {
             self.order = state.chats().iter().map(|chat| chat.id.clone()).collect();
         }
         *cut_dirty |= lists;
+        lists
     }
 
     /// The runs that are shown, each made again only when it changed or while it works.
@@ -284,6 +286,7 @@ impl Local {
         if marks.has("live") || marks.has("stream") {
             wanted.extend(self.working.iter().cloned());
         }
+        reorder |= is_ahead(state.runs(), &self.run_at, &wanted, |run| &run.id);
         if reorder {
             self.run_at = state.runs().iter().enumerate().map(|(at, run)| (run.id.clone(), at)).collect();
             self.runs.retain(|id, _| self.run_at.contains_key(id));
@@ -476,6 +479,13 @@ impl Local {
         held.put("phones", json!({ "revision": c.around.phones_revision() }));
         held.put("remote", remote_of(c, hosts));
     }
+}
+
+/// Whether a list is not the one its places (`at`) were noted from, as far as these items go. The changes are taken before the
+/// state is looked at, so something can have come or gone in between that they don't tell of: then every place after it is
+/// another item's.
+fn is_ahead<T>(list: &[T], at: &HashMap<String, usize>, wanted: &HashSet<String>, id: impl Fn(&T) -> &String) -> bool {
+    list.len() != at.len() || wanted.iter().any(|name| at.get(name).is_some_and(|at| list.get(*at).is_none_or(|item| id(item) != name)))
 }
 
 /// The `remote` field when this computer is the one shown.

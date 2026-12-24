@@ -11,12 +11,14 @@ use std::{collections::HashMap, sync::Arc};
 use bk_base::{Json, JsonMut, Map, Result, Value, json};
 use bk_core::{
     BoxFuture, Recipients, Turn, Workspace,
+    approval_mode::approves,
     people::{agent_origin, is_routine_chat},
 };
 use bk_credentials::recipients::{
     Approval, MailReview, People, RecipientGrants, SendRequest, SendWorkspace, can_use_recipient_grants, canonical_recipient_approval_key,
     evaluate_recipient_send_approval, extract_email_send_targets, mode_allows_recipient_send, normalize_recipient_account,
 };
+use bk_state::Run;
 use parking_lot::Mutex;
 
 use crate::{
@@ -85,7 +87,7 @@ impl TurnSend {
         let chat = state.chat(&ctx.turn.chat_id)?;
         let people = ctx.ws.people(&state);
         let run_from_agent = ctx.turn.run(&state, |run| agent_origin(&run.extra).is_some()).unwrap_or(false);
-        let approves_all = bk_core::rules::approval(&state, chat, |chat| ctx.ws.channels().tool_profile(chat)) == "all";
+        let approves_all = approves(&ctx.ws, &state, chat, ctx.turn.run(&state, Run::clone).as_ref(), &ctx.turn.sender);
         Some(Self {
             run_from_agent,
             background: ctx.f.schedule || ctx.f.proactive || ctx.f.upkeep || ctx.f.reaction || is_routine_chat(chat),

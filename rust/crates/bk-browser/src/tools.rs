@@ -260,11 +260,10 @@ async fn call(
                     bot: turn.speaking(),
                     turn: Some(turn.clone()),
                     view: view.as_object().cloned().unwrap_or_default(),
-                    detach: false,
                     timeout: Some(Duration::from_millis(120_000)),
                     cancel: cancel.clone(),
-                    validate: None,
                     device: Some(device),
+                    ..Asking::default()
                 };
                 let answer = ws.asks.request(&ws, asking).await;
                 Ok(answer.text("action") == Some("answer") && answer.text("value") == Some(resume))
@@ -400,7 +399,7 @@ async fn restart(
                     cancel,
                     ..Asking::default()
                 };
-                let answer = ws.asks.request(&ws, asking).await;
+                let answer = ws.asks.approval(&ws, asking).await;
                 check()?;
                 Ok(answer.text("action") == Some("approve") && alive() && facts(&ws, &turn).is_some_and(|now| !now.member && !now.invited))
             }

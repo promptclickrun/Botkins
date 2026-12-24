@@ -1,7 +1,7 @@
 // What a folder's listing and a find by name answer, and the pure ranking behind them.
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { recAsync, rec } from "./lib.mjs";
 import { WorkspaceFiles } from "../../../../../desktop/desktop/workspace-files.mjs";
 import { byFolderThenName, firstAfter, foldersOf, nameScore, rankFound } from "../../../../../desktop/desktop/link/workspace-paths.mjs";
@@ -35,7 +35,12 @@ export async function run() {
   symlinkSync(join(D, "nowhere"), join(D, "broken"));
   for (let i = 0; i < 12; i++) put("many/f" + String(i).padStart(2, "0") + ".bin", "y".repeat(i));
   const here = (value) => (typeof value === "string" ? value.replaceAll("{D}", D) : value);
-  const hide = (value) => JSON.parse(JSON.stringify(value ?? null).replaceAll(D, "{D}").replaceAll(basename(D), "{N}").replaceAll(dirname(D), "{T}"));
+  // In each text rather than in the JSON, where a Windows path's `\` is written twice. A path inside the folder is kept with `/`.
+  const masked = (text) => {
+    const out = text.replaceAll(D, "{D}").replaceAll(basename(D), "{N}").replaceAll(dirname(D), "{T}");
+    return out.startsWith("{D}") ? out.split(sep).join("/") : out;
+  };
+  const hide = (value) => JSON.parse(JSON.stringify(value ?? null), (_, item) => (typeof item === "string" ? masked(item) : item));
   const wipe = (value) => {
     if (Array.isArray(value)) return value.map(wipe);
     if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).filter(([k]) => !["modified", "mtime"].includes(k)).map(([k, v]) => [k, wipe(v)]));

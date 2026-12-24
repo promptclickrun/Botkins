@@ -5,7 +5,12 @@
 //! (tasks, chats, projects, pipelines), what the board asked the engine to send, what it asked of the jobs, and the events it told, with
 //! ids and times normalised, must be the same.
 
-use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, json};
 use bk_core::{Answer, Args, Begin, BoxFuture, Call, Caller, Engine, Event, Headless, Opening, Registry, Sent, Tool, Turn, Use, Workspace};
@@ -50,6 +55,9 @@ impl Names {
 
     fn text(&mut self, value: &str) -> String {
         let value = if self.dir.is_empty() { value.to_owned() } else { value.replace(&self.dir, "<data>") };
+        // A folder inside it has `\` on Windows, as the JavaScript joins it there, and `/` in the recorded answers.
+        static INSIDE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<data>(\\[A-Za-z0-9_-]+)+").expect("a pattern"));
+        let value = INSIDE.replace_all(&value, |found: &regex::Captures| found[0].replace('\\', "/"));
         let mut out = String::new();
         let mut at = 0;
         for found in self.uuid.find_iter(&value) {
@@ -325,6 +333,10 @@ struct Script2 {
     steer_fails: bool,
     /// Turns that end by themselves and have not yet.
     pending: usize,
+    /// Whether of turns that start together the first one ends first, against the recorded order.
+    first_ends_first: bool,
+    /// Resolves when the turn that started last is over.
+    last: Option<tokio::sync::oneshot::Receiver<()>>,
 }
 
 /// A model client that answers from the scenario's rules, as the fake of scenario-js.mjs does.
@@ -473,16 +485,27 @@ impl Scripted {
         let ws = ws.clone();
         // The JavaScript session ends a failed send a little after a plain reply, so two turns started together end in that order.
         // Of turns that start together the JavaScript sessions end the last one first, so a later start ends sooner.
-        let pending = {
+        let (pending, first_ends_first, earlier, over) = {
             let mut inner = self.inner.lock();
             inner.pending += 1;
-            inner.pending - 1
+            let (over, last) = tokio::sync::oneshot::channel::<()>();
+            let earlier = inner.last.replace(last).filter(|_| inner.first_ends_first);
+            (inner.pending as u64 - 1, inner.first_ends_first, earlier, over)
         };
-        let wait = if matches!(ending, Ending::Failed(_)) { 30 } else { 14u64.saturating_sub(3 * pending as u64).max(2) };
+        let wait = match ending {
+            Ending::Failed(_) => 30,
+            _ if first_ends_first => 5,
+            _ => 14u64.saturating_sub(3 * pending).max(2),
+        };
         let me = self.me.clone();
         tokio::spawn(async move {
+            // Its end is waited for and not guessed by the clock: a busy computer runs two timers in either order.
+            if let Some(earlier) = earlier {
+                let _ = earlier.await;
+            }
             tokio::time::sleep(Duration::from_millis(wait)).await;
             finish(&ws, &waiting, ending);
+            drop(over);
             if let Some(me) = me.upgrade() {
                 me.inner.lock().pending -= 1;
             }
@@ -1281,15 +1304,95 @@ fn per_task(step: &Value, sorted: bool) -> Value {
     out
 }
 
-async fn replay(scenario: &Value) -> (usize, Vec<String>, Vec<String>) {
+/// The names (`#7`) of a text.
+fn names_in(text: &str) -> Vec<&str> {
+    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"#\d+").expect("a pattern"));
+    NAME.find_iter(text).map(|found| found.as_str()).collect()
+}
+
+/// A step of a replay in which two tasks finished together, put in the recorded order: either of the two may be the first.
+///
+/// Only two things follow from that order: which task's messages went out first, and the numbers of the names first seen in the step.
+/// The messages of each task stay in their own order, and a name gets one other name for the whole scenario (`renamed`). Everything
+/// else is compared as it is.
+fn in_recorded_order(expected: &Value, got: &Value, known: &HashSet<String>, renamed: &mut HashMap<String, String>) -> Option<Value> {
+    let task_of = |sent: &Value| {
+        let options = sent.at("options");
+        options.text("taskId").or_else(|| options.at("taskResult").text("taskId")).map(str::to_owned)
+    };
+    let (wanted, mut left) = (expected.list("sent"), got.list("sent").to_vec());
+    if wanted.len() != left.len() || wanted.iter().chain(&left).any(|sent| task_of(sent).is_none()) {
+        return None;
+    }
+    let mut sent = Vec::new();
+    for one in wanted {
+        sent.push(left.remove(left.iter().position(|other| task_of(other) == task_of(one))?));
+    }
+    let mut step = got.clone();
+    step.as_object_mut()?.insert("sent".into(), Value::Array(sent.clone()));
+    for (one, other) in wanted.iter().zip(&sent) {
+        let (one, other) = (one.to_string(), other.to_string());
+        let (ours, theirs) = (names_in(&other), names_in(&one));
+        for (ours, theirs) in ours.into_iter().zip(theirs).filter(|(ours, theirs)| ours != theirs) {
+            if known.contains(ours) || known.contains(theirs) {
+                return None;
+            }
+            renamed.insert(ours.to_owned(), theirs.to_owned());
+        }
+    }
+    // The runs of those messages have names too, told apart by their chats.
+    for (chat, held) in step.at("d").at("chats").as_object()? {
+        let chat = renamed.get(chat).unwrap_or(chat);
+        for (ours, theirs) in held.list("messages").iter().zip(expected.at("d").at("chats").at(chat).list("messages")) {
+            if let (Some(ours), Some(theirs)) = (ours.text("runId"), theirs.text("runId"))
+                && ours != theirs
+                && !known.contains(ours)
+                && !known.contains(theirs)
+            {
+                renamed.insert(ours.to_owned(), theirs.to_owned());
+            }
+        }
+    }
+    // One name each: two that became the same would hide a difference.
+    (renamed.values().collect::<HashSet<_>>().len() == renamed.len()).then_some(step)
+}
+
+/// The value with its names changed.
+fn with_names(value: &Value, renamed: &HashMap<String, String>) -> Value {
+    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"#\d+").expect("a pattern"));
+    let text =
+        |text: &str| NAME.replace_all(text, |found: &regex::Captures| renamed.get(&found[0]).cloned().unwrap_or_else(|| found[0].to_owned())).into_owned();
+    match value {
+        Value::String(value) => Value::String(text(value)),
+        Value::Array(items) => Value::Array(items.iter().map(|item| with_names(item, renamed)).collect()),
+        Value::Object(map) => Value::Object(map.iter().map(|(key, item)| (text(key), with_names(item, renamed))).collect()),
+        other => other.clone(),
+    }
+}
+
+async fn replay(scenario: &Value, first_ends_first: bool) -> (usize, Vec<String>, Vec<String>) {
     let mut world = World::new(scenario);
+    world.engine.inner.lock().first_ends_first = first_ends_first;
+    let (mut known, mut renamed) = (HashSet::new(), HashMap::new());
     let (mut steps, mut failures, mut orders) = (0, Vec::new(), Vec::new());
     let name = scenario.text("name").unwrap_or_default();
     for (index, (op, expected)) in scenario.list("steps").iter().zip(scenario.list("trace")).enumerate() {
-        let got = world.step(op).await;
+        let mut got = with_names(&world.step(op).await, &renamed);
         steps += 1;
         let mut found = Vec::new();
         differences("", &per_task(expected, false), &per_task(&got, false), &mut found);
+        if !found.is_empty() {
+            let mut names = renamed.clone();
+            if let Some(step) = in_recorded_order(expected, &got, &known, &mut names) {
+                let (step, mut left) = (with_names(&step, &names), Vec::new());
+                differences("", &per_task(expected, false), &per_task(&step, false), &mut left);
+                if left.is_empty() {
+                    orders.push(format!("{name} #{index} {}: two tasks that finished together did so in the other order", op.text("op").unwrap_or_default()));
+                    (got, found, renamed) = (step, left, names);
+                }
+            }
+        }
+        known.extend(names_in(&expected.to_string()).into_iter().map(str::to_owned));
         if !found.is_empty() {
             // Events raised while the state is held reach the listeners a moment later in the Rust board, so two of one task may swap.
             let mut sorted = Vec::new();
@@ -1334,7 +1437,7 @@ async fn the_rust_board_does_what_the_javascript_board_did() {
         let (scenario, places) = (scenario.clone(), places.clone());
         running.spawn(async move {
             let _place = places.acquire().await.expect("a place");
-            replay(&scenario).await
+            replay(&scenario, false).await
         });
     }
     while let Some(done) = running.join_next().await {
@@ -1350,4 +1453,18 @@ async fn the_rust_board_does_what_the_javascript_board_did() {
         eprintln!("{} steps differ only in the order of fields:\n{}", orders.len(), orders.iter().take(10).cloned().collect::<Vec<_>>().join("\n"));
     }
     assert!(failures.is_empty(), "{} differences:\n{}", failures.len(), failures.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn of_two_tasks_that_finish_together_either_may_be_the_first() {
+    let name = "handoff: any one reviewer is enough, all reviewers are needed";
+    let mut scenario = golden().into_iter().find(|scenario| scenario.text("name") == Some(name)).expect("the scenario");
+    let (steps, failures, orders) = replay(&scenario, true).await;
+    assert_eq!(steps, scenario.list("steps").len());
+    assert!(failures.is_empty(), "{failures:#?}");
+    assert!(orders.iter().any(|order| order.contains("in the other order")), "the tasks did finish in the other order: {orders:?}");
+    // Every other field still counts: one word of one message is a difference.
+    let changed = scenario["trace"][2].to_string().replacen("Result.", "Other result.", 1);
+    scenario["trace"][2] = serde_json::from_str(&changed).expect("JSON");
+    assert!(!replay(&scenario, true).await.1.is_empty());
 }

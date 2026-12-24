@@ -14,7 +14,6 @@ use bk_voice::{
         strip_hidden_chars, truncate_utf8_body,
     },
     history::VoiceTurns,
-    hold::{HOLD_KEY_CHOICES, MAC_HOLD_MONITOR_SCRIPT, hold_dictate_field, permission_prompts},
     languages::display_name,
     rules::{self, clean_bot_voice, effective_live, effective_tts, effective_working},
     speak::{self, Heard, Location, Notes},
@@ -357,28 +356,6 @@ fn digest_text_matches_javascript() {
     // The capability the apps are told of, and the files whose change moves the digest.
     assert_eq!(context::BOT_VOICE_CONTEXT, "bot-voice-context-v1");
     assert_eq!(context::VOICE_CONTEXT_PROFILE_FILES, ["IDENTITY.md", "USER.md", "PROACTIVE_PREFERENCES.md"]);
-}
-
-#[test]
-fn hold_dictate_matches_javascript() {
-    let golden = load("hold");
-    for case in cases(&golden, "field") {
-        let input = case.at("in");
-        let marker = |value: &Value| if value.as_str() == Some("undefined") { None } else { Some(value.clone()) };
-        let (patch, current) = (marker(input.at("patch")), marker(input.at("current")));
-        match (hold_dictate_field(patch.as_ref(), current.as_ref()), outcome(case.at("out"))) {
-            (Ok(got), Ok(want)) => assert_eq!(got.to_value(), *want, "{input}"),
-            (Err(got), Err(want)) => assert_eq!(got.message(), want, "{input}"),
-            (got, want) => panic!("hold field {input}: got {got:?}, want {want:?}"),
-        }
-    }
-    let choices: Vec<Value> = HOLD_KEY_CHOICES
-        .iter()
-        .map(|choice| json!({"id": choice.id, "label": choice.label, "description": choice.description, "keyCodes": choice.key_codes, "altKeyCodes": choice.alt_key_codes}))
-        .collect();
-    assert_eq!(&Value::Array(choices), golden.at("choices"));
-    assert_eq!(MAC_HOLD_MONITOR_SCRIPT, golden.text("script").unwrap());
-    assert_eq!(&permission_prompts(), golden.at("prompts"));
 }
 
 #[test]

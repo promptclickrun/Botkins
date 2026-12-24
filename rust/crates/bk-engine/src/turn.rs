@@ -7,7 +7,7 @@ use std::{sync::Arc, time::Duration};
 
 use bk_base::{Error, Json, JsonMut, Map, Value, js, json, now_ms};
 use bk_core::{AskSession, Event, Turn, Workspace, queued, rules, work::Lane};
-use bk_models::failover::{health_failure, is_request_too_large};
+use bk_models::failover::health_failure;
 use bk_proto::session::{Sent, failure};
 use bk_state::{Message, Run, State};
 use bk_talk::keep_moving::{Chain, Move, Reason, next_move};
@@ -683,8 +683,9 @@ impl TurnEngine {
         let more = turn.state().more.clone();
         let now = now_ms();
         if let Some(run) = state.run_mut(&turn.run_id) {
-            run.extra.shift_remove("recovery");
-            run.extra.shift_remove("stopRequested");
+            for key in ["recovery", "stopRequested", crate::cut_off::OPEN_CALLS] {
+                run.extra.shift_remove(key);
+            }
             match (failed, stopped) {
                 (_, true) => {
                     run.status = "Stopped".into();
@@ -693,13 +694,7 @@ impl TurnEngine {
                 (Some(error), _) => {
                     run.status = "Needs you".into();
                     run.ending.get_or_insert_with(|| ending(error).into());
-                    let detail = more.text("filterDetail").or_else(|| more.text("failoverDetail")).unwrap_or_else(|| error.message());
-                    let large = is_request_too_large(&error.as_value());
-                    run.detail = Some(if large {
-                        "This message or its attachments are too large to send. Remove large files or split it up.".into()
-                    } else {
-                        detail.to_owned()
-                    });
+                    run.detail = Some(crate::failures::told(&more, error).to_owned());
                 }
                 (None, false) => {
                     if run.is_working() {
@@ -769,7 +764,7 @@ impl TurnEngine {
 
     /// Ends a run that has no turn any more, as Stop does or because the program it ran in is gone.
     pub(crate) fn end_orphan(self: &Arc<Self>, ws: &Arc<Workspace>, id: &str, status: &str, ending: &str, detail: &str) {
-        let (chat, next) = {
+        let (chat, next, alone) = {
             let mut state = ws.write();
             let Some(chat) = state.run(id).filter(|run| run.is_working()).map(|run| run.chat_id.clone()) else { return };
             self.settle_plan_turn(&mut state, &chat, id);
@@ -777,7 +772,7 @@ impl TurnEngine {
             let Some((held, run)) = state.chat_and_run_mut(&chat, id) else { return };
             let draft = run.extra.at("recovery").text("draft").unwrap_or_default().to_owned();
             bk_talk::transcript::commit_interim(held, run, &mut bk_talk::Live::kept(draft, None));
-            for key in ["recovery", "stopRequested", "scriptRunning"] {
+            for key in ["recovery", "stopRequested", "scriptRunning", crate::cut_off::OPEN_CALLS] {
                 run.extra.shift_remove(key);
             }
             run.status = status.into();
@@ -793,12 +788,17 @@ impl TurnEngine {
             if loud && !held.extra.truthy("temporary") && !rules::is_routine_chat(held) {
                 held.unread = Some(true);
             }
+            rules::mark_interrupted(held, run);
             self.pause_goal(&mut state, &chat, id);
+            // The chat can have gone on with another turn, whose questions stay.
+            let alone = !self.is_busy(ws, &chat);
             let next = self.next_waiting(ws, &mut state, &chat);
-            (chat, next)
+            (chat, next, alone)
         };
         ws.compute().cancel_run(id);
-        ws.asks.cancel(ws, Some(&chat), false);
+        if alone {
+            ws.asks.cancel(ws, Some(&chat), false);
+        }
         ws.tell(Event::Turn { chat: chat.clone(), run: id.into() });
         self.go_next(ws, &chat, next);
     }

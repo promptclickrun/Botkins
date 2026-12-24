@@ -174,13 +174,18 @@ async fn from_page(web: &dyn Web, mac: bool) -> Result<Release, Cause> {
     let Some(version) = version.filter(|version| tag == format!("v{version}") && !Version::parse(version).is_ok_and(|parsed| parsed.is_prerelease())) else {
         return Err(Cause::new(format!("its release page did not lead to a stable release of Botkins (HTTP {})", page.status)));
     };
+    named_release(web, &version, mac).await
+}
+
+/// A release whose version is known, with the files it holds. `mac` is as in [`latest_release`].
+pub async fn named_release(web: &dyn Web, version: &str, mac: bool) -> Result<Release, Cause> {
     let mut others = vec!["SHA256SUMS.asc".to_owned()];
     if mac {
         others.push("latest-mac.yml".into());
         others.extend(["arm64", "x64", "universal"].map(|arch| format!("Botkins-{version}-{arch}-mac.zip")));
     }
-    let assets = release_files(web, &version, &others, mac).await?;
-    Ok(Release { version, assets })
+    let assets = release_files(web, version, &others, mac).await?;
+    Ok(Release { version: version.to_owned(), assets })
 }
 
 /// The latest stable release. `token` is an optional GitHub sign-in for an authenticated caller,

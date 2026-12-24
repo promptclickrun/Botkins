@@ -67,11 +67,11 @@ test("a typed emoji is sent as soon as there is one", () => {
   assert.equal(firstEmoji("👍🏽x"), "👍🏽");
 });
 
-test("the phone offers the same reactions", { skip: !existsSync(new URL("../../mobile/src/features/chat/messageMenu.ts", import.meta.url)) }, () => {
+test("the phone offers the same quick reactions, and the emoji keyboard for the rest", { skip: !existsSync(new URL("../../mobile/src/features/chat/messageMenu.ts", import.meta.url)) }, () => {
   const phone = readFileSync(new URL("../../mobile/src/features/chat/messageMenu.ts", import.meta.url), "utf8");
   const list = (name) => JSON.parse((new RegExp("export const " + name + " = (\\[[^\\]]*\\])").exec(phone)?.[1] ?? "[]").replace(/,\s*\]$/, "]"));
   assert.deepEqual(list("QUICK_REACTIONS"), QUICK_REACTIONS);
-  assert.deepEqual(list("MORE_REACTIONS"), MORE_REACTIONS);
+  assert.doesNotMatch(phone, /MORE_REACTIONS/);
   assert.equal(QUICK_REACTIONS.length, 11, "two rows of six with the place that opens more");
 });
 

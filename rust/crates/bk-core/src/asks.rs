@@ -49,6 +49,8 @@ pub struct Asking {
     pub validate: Option<Check>,
     /// The device the answer has to come from.
     pub device: Option<String>,
+    /// The tool call that runs only after the answer.
+    pub call: Option<String>,
 }
 
 /// Who answers.
@@ -294,8 +296,9 @@ impl Asks {
 
     // ── asking ──────────────────────────────────────────────────────────────────────────────────
 
-    /// Shows a card and waits for its answer. `{ action: "cancel" }` when the turn ended first.
-    pub async fn request(self: &Arc<Self>, ws: &Arc<Workspace>, asking: Asking) -> Value {
+    /// Shows a card and waits for its answer. `{ action: "cancel" }` when the turn ended first. For
+    /// [`Asks::approval`], [`Asks::always_ask`] and [`Asks::request`] (crate::approval_mode).
+    pub(crate) async fn put_up(self: &Arc<Self>, ws: &Arc<Workspace>, asking: Asking) -> Value {
         self.raise(ws, asking, Raise::default()).await.unwrap_or_else(|_| cancelled())
     }
 
@@ -305,7 +308,7 @@ impl Asks {
     }
 
     async fn raise(self: &Arc<Self>, ws: &Arc<Workspace>, asking: Asking, raise: Raise) -> Result<Value> {
-        let Asking { chat, bot, turn, view, detach, timeout, cancel, validate, device } = asking;
+        let Asking { chat, bot, turn, view, detach, timeout, cancel, validate, device, call } = asking;
         let over = turn.as_ref().is_some_and(|turn| !turn.is_live());
         if over || ws.is_closing() || cancel.is_cancelled() {
             return Ok(cancelled());
@@ -346,10 +349,16 @@ impl Asks {
         {
             resume = keep_batch(ws, batch, &shown, &chat, turn.as_ref())?;
         }
+        let call = call.or_else(|| shown.text("toolCallId").map(str::to_owned));
         let entry = Entry { view: shown.clone(), turn: turn.clone(), validate, device, resume, detached: false, inbox: None, answer: Some(sender) };
         self.open.lock().insert(id.clone(), entry);
         // Whoever stops waiting takes the card away with them.
         let mut guard = Guard { asks: self.clone(), ws: ws.clone(), id: id.clone(), over: false };
+        // After a restart the turn goes on whenever that is: it waits for the person, and the call that asks hasn't run.
+        if let Some(turn) = &turn {
+            let waits = json!({"id": id, "call": call});
+            turn.change_run(&mut ws.write(), |run| run.extra.object_mut("recovery").list_mut("asks").push(waits));
+        }
         if grouped {
             self.keep(ws);
         }
@@ -368,18 +377,31 @@ impl Asks {
         // A dispatched chat can't take a new turn: its question stays with the request that waits.
         let let_go = (detach && !dispatched).then_some(DETACH_AFTER);
         let mut answer = answer;
-        let answered = tokio::select! {
+        let (answered, withdrawn) = tokio::select! {
             biased;
-            answered = &mut answer => answered.unwrap_or_else(|_| cancelled()),
-            () = cancel.cancelled() => cancelled(),
-            () = stopped.cancelled() => cancelled(),
-            () = after(timeout) => cancelled(),
+            answered = &mut answer => (answered.unwrap_or_else(|_| cancelled()), false),
+            () = cancel.cancelled() => (cancelled(), true),
+            () = stopped.cancelled() => (cancelled(), true),
+            () = after(timeout) => (cancelled(), false),
             () = after(let_go) => {
                 self.detach(ws, &id);
-                json!({"action": "detached"})
+                (json!({"action": "detached"}), false)
             }
         };
         guard.over = self.open.lock().get(&id).is_none_or(|entry| entry.detached);
+        if let Some(turn) = turn.as_ref().filter(|_| !ws.is_closing()) {
+            turn.change_run(&mut ws.write(), |run| {
+                let recovery = run.extra.object_mut("recovery");
+                recovery.list_mut("asks").retain(|ask| ask.text("id") != Some(&id));
+                if recovery.list("asks").is_empty() {
+                    recovery.shift_remove("asks");
+                }
+                // The engine went away while it waited: the call it was for was never let through.
+                if let Some(call) = call.filter(|_| withdrawn) {
+                    recovery.list_mut("unasked").push(call.into());
+                }
+            });
+        }
         Ok(answered)
     }
 
@@ -410,8 +432,8 @@ impl Asks {
         ws.mark("asks");
     }
 
-    /// Decides one permission request: Botkins' own rules first, then the person. Gives
-    /// `{ allow, interactive? }`.
+    /// Decides one permission request: Botkins' own rules first, then the person. `toolCallId` names the call that waits for
+    /// it. Gives `{ allow, interactive? }`.
     pub async fn permission(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>, request: Value, cancel: &CancellationToken) -> Result<Value> {
         if !turn.is_live() || ws.is_closing() {
             return Ok(json!({"allow": false}));
@@ -422,7 +444,8 @@ impl Asks {
         match plan_permission(ws, turn, &request)? {
             Planned::Done(answer) => Ok(answer),
             Planned::Ask { view, then } => {
-                let answer = self.request(ws, asking(turn, view, cancel)).await;
+                let call = request.text("toolCallId").map(str::to_owned);
+                let answer = self.always_ask(ws, Asking { call, ..asking(turn, view, cancel) }, "the tool's own rules have decided that it asks").await;
                 conclude(ws, turn, then, &answer, cancel)
             }
         }

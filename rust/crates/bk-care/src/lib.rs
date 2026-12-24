@@ -6,6 +6,7 @@ pub mod disk;
 pub mod feature;
 pub mod feedback;
 pub mod files;
+pub mod moved;
 pub mod perf;
 pub mod platform;
 pub mod preview;

@@ -9,7 +9,10 @@
 use std::sync::Arc;
 
 use bk_base::{Error, Json, Result, Value, js, json, refuse};
-use bk_core::people::{agent_origin, is_routine_chat};
+use bk_core::{
+    approval_mode::approves,
+    people::{agent_origin, is_routine_chat},
+};
 use bk_credentials::recipients::{
     People, SendWorkspace, can_use_recipient_grants_for_card, extract_email_send_targets, is_composio_email_send_tool, mode_allows_recipient_send,
     normalize_recipient_account,
@@ -163,7 +166,7 @@ impl CardSend {
             member: people.access(chat, &bk_core::people::Sender::default()).member,
             owner_only: people.is_owner_only(chat),
             invited: people.of(chat).invited.len(),
-            approves_all: bk_core::rules::approval(&state, chat, |chat| views.ws.channels().tool_profile(chat)) == "all",
+            approves_all: approves(&views.ws, &state, chat, run, &bk_core::people::Sender::default()),
         }
     }
 }

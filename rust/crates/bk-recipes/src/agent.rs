@@ -380,7 +380,7 @@ pub async fn change_recipe(ws: &Arc<Workspace>, market: &RecipeMarketHost, turn:
     }
     let answer = ws
         .asks
-        .request(ws, Asking { chat: chat_id.clone(), bot: bot.to_owned(), turn: Some(turn.clone()), view, cancel: turn.cancel.clone(), ..Asking::default() })
+        .approval(ws, Asking { chat: chat_id.clone(), bot: bot.to_owned(), turn: Some(turn.clone()), view, cancel: turn.cancel.clone(), ..Asking::default() })
         .await;
     if answer.text("action") != Some("approve") {
         return Ok(json!({ "status": "cancelled", "ok": false }));

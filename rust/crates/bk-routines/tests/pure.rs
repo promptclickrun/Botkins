@@ -35,7 +35,13 @@ fn cadences_are_checked_and_compiled_the_same() {
     }
     for case in cadence_cases.list("compile") {
         let now = case.whole("now").expect("a time");
-        let zone = case.at("zone");
+        // A case without a zone takes the zone of the computer it was recorded on. Where this one is in another (on the
+        // Windows runner, where the shell does not hand `TZ` on) that zone is said, and `zones` below tries the default.
+        let recorded = Value::from(case.at("ok").text("timezone").unwrap_or("America/Chicago"));
+        let zone = match case.at("zone") {
+            zone if !bk_base::json::truthy(zone) && recorded.as_str() != Some(&cadence::local_zone()) => &recorded,
+            zone => zone,
+        };
         let got = cadence::compile_cadence(case.at("cadence"), zone, now).map(|compiled| {
             let mut out = json!({"cadence": compiled.cadence, "timezone": compiled.timezone, "recurring": compiled.recurring});
             if let Some(cron) = compiled.cron {

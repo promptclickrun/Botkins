@@ -5,7 +5,8 @@
 //!
 //! What only the desktop shell can do (staging the signed download, restarting into it) is behind
 //! [`Updater`]. Nothing here takes a version, an address or a channel from a caller: what is
-//! installed is the latest signed release (or preview), and nothing else.
+//! installed is the latest signed release (or preview), or the one release that
+//! [`preview::way_back`] names, and nothing else.
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -20,8 +21,9 @@ use parking_lot::Mutex;
 use tokio::{sync::watch, task::JoinHandle};
 
 use crate::{
-    preview::{self, Files, Newest, go_back_warning, is_preview, release_url, with_preview},
-    release::Release,
+    moved,
+    preview::{self, Files, Newest, go_back_warning, is_javascript, is_preview, on_preview, release_url, way_back, with_preview},
+    release::{Release, named_release},
     version::greater,
     web::Net,
 };
@@ -62,9 +64,9 @@ pub trait AutoChoice: Send + Sync {
 /// Linux desktop app's, which an administrator installs apart).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// To a preview, or from one.
+    /// To a preview, or from one with a preview's own name.
     Preview,
-    /// From a preview to the latest stable release.
+    /// To an earlier release.
     Back,
 }
 
@@ -74,8 +76,10 @@ pub struct Restart {
     /// The host chose to: nobody asked just now.
     pub unasked: bool,
     pub version: String,
-    /// From a preview to the latest stable release, which is the older version.
+    /// To the release [`preview::way_back`] names, which is the older version.
     pub back: bool,
+    /// The updater that this install needs, when it isn't the plain one.
+    pub kind: Option<Kind>,
 }
 
 /// What differs between the copies of Botkins that can update.
@@ -87,7 +91,11 @@ pub trait Updater: Send + Sync + 'static {
     fn previews(&self, after: String, files: Files) -> BoxFuture<Result<Newest, String>> {
         Box::pin(async move { preview::preview_release(&Net::new(), None, &after, &files).await.map_err(|cause| cause.message()) })
     }
-    /// Gets the signed download ready. `back` is true for the stable release that takes a preview's place.
+    /// The release of that version, with its files: the one to go back to, when it isn't the latest.
+    fn named(&self, version: String, mac: bool) -> BoxFuture<Result<Release, String>> {
+        Box::pin(async move { named_release(&Net::new(), &version, mac).await.map_err(|cause| cause.message()) })
+    }
+    /// Gets the signed download ready. `back` is true for the earlier release that takes this one's place.
     fn stage(&self, _version: &str, _back: bool) -> BoxFuture<Result<(), InstallError>> {
         Box::pin(async { Ok(()) })
     }
@@ -96,6 +104,11 @@ pub trait Updater: Send + Sync + 'static {
     /// Whether what a copy installed from a tarball needs to update itself is set up.
     fn linux_unit_available(&self, _kind: Option<Kind>) -> BoxFuture<bool> {
         Box::pin(async { true })
+    }
+    /// What to say when the updater that a [`Kind`] of install needs isn't there, when the platform knows more than
+    /// [`UpdateOptions::preview_unit_missing`] does.
+    fn newer_unit(&self) -> Option<String> {
+        None
     }
     /// Why this copy can't be updated in place (App Translocation, a bundle that can't be written), if so.
     fn install_blocker(&self) -> BoxFuture<Option<String>> {
@@ -173,6 +186,11 @@ pub struct UpdateOptions {
     pub preview_unit_missing: Option<String>,
     /// The oldest stable release that is known to open this build's data ([`preview::OPENS_BACK_TO`]).
     pub opens_back_to: Option<String>,
+    /// Whoever does the install switches installing by itself off for a way back that needs it, and on
+    /// again when it doesn't go: it outlives this host, which is ended on the way.
+    pub installer_stays: bool,
+    /// The data folder, for where the data came from and the copy made of it then ([`moved`]).
+    pub data: Option<PathBuf>,
 }
 
 /// Saves a copy of the data before the first preview goes on: (from, to) → the folder it is in.
@@ -197,6 +215,8 @@ impl UpdateOptions {
             backup_path: None,
             preview_unit_missing: None,
             opens_back_to: preview::OPENS_BACK_TO.map(str::to_owned),
+            installer_stays: false,
+            data: None,
         }
     }
 }
@@ -216,6 +236,12 @@ pub struct AppUpdates {
     skipped: Mutex<Option<String>>,
     /// The copy of the data made for a preview that hasn't run yet.
     saved: Mutex<Option<PathBuf>>,
+    /// The latest stable release, as the last check that found one was told.
+    stable: Mutex<Option<String>>,
+    /// The earlier release to go back to, once it was asked about: what a release holds doesn't change.
+    earlier: Mutex<Option<Release>>,
+    /// Installing by itself was switched off for a way back that is under way.
+    stays: Mutex<bool>,
     auto_task: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -240,6 +266,9 @@ impl AppUpdates {
             announced: Mutex::new(None),
             skipped: Mutex::new(None),
             saved: Mutex::new(None),
+            stable: Mutex::new(None),
+            earlier: Mutex::new(None),
+            stays: Mutex::new(false),
             auto_task: Mutex::new(None),
         })
     }
@@ -263,8 +292,8 @@ impl AppUpdates {
     }
 
     /// What a window or a paired phone is shown: the state, with `auto` on a host that can install
-    /// by itself, `preview` (and where the copy of the data is) on one that can take preview builds,
-    /// and `last` when an install has ended here before.
+    /// by itself, `preview` on one that can take preview builds, where the last copy of the data is and
+    /// how the one of this move goes, and `last` when an install has ended here before.
     pub fn status(&self) -> Value {
         let mut status = self.state.lock().clone();
         let last = self.last_install();
@@ -273,9 +302,12 @@ impl AppUpdates {
         }
         if self.options.preview.is_some() {
             status.put("preview", self.wants_preview());
-            if let Some(backup) = self.backup_path() {
-                status.put("backup", backup);
-            }
+        }
+        if let Some(backup) = self.backup_path() {
+            status.put("backup", backup);
+        }
+        if let Some(copy) = self.options.data.as_deref().and_then(moved::shown) {
+            status.put("dataCopy", copy);
         }
         if let Some(Value::Object(mut last)) = last {
             // What a window or a phone is shown of the record is what the contract names; `back` is this computer's own.
@@ -283,6 +315,19 @@ impl AppUpdates {
             status.put("last", Value::Object(last));
         }
         Value::Object(status)
+    }
+
+    /// Whether a version is a preview, as the last check says. Nothing is known before the first.
+    fn on_preview(&self, version: &str) -> bool {
+        is_preview(version) || self.stable.lock().as_deref().is_some_and(|stable| on_preview(version, stable))
+    }
+
+    /// The person has read that no copy of the data could be made, and doesn't want to hear it again.
+    pub fn dismiss_copy(&self) -> Result<Value> {
+        if let Some(data) = &self.options.data {
+            moved::dismiss(data)?;
+        }
+        Ok(self.status())
     }
 
     fn wants_preview(&self) -> bool {
@@ -330,7 +375,8 @@ impl AppUpdates {
 
     /// Before the first preview goes on: a copy of the data, or no preview.
     async fn save_first(&self, to: &str) -> std::result::Result<(), InstallError> {
-        let Some(backup) = self.options.backup.as_ref().filter(|_| is_preview(to) && !is_preview(&self.options.current)) else { return Ok(()) };
+        let first = self.on_preview(to) && !self.on_preview(&self.options.current);
+        let Some(backup) = self.options.backup.as_ref().filter(|_| first) else { return Ok(()) };
         // This copy of Botkins still runs, so the preview an earlier copy was made for never did.
         self.drop_saved();
         let saved = backup(self.options.current.clone(), to.to_owned()).await.map_err(|error| {
@@ -348,17 +394,18 @@ impl AppUpdates {
         }
     }
 
-    /// Where the offered release is downloaded by hand. A preview taken by hand gets the same copy
-    /// of the data first.
-    pub async fn release_page(&self) -> Result<String> {
+    /// Where the offered release is downloaded by hand, or with `back` the earlier one to go back to. A
+    /// preview taken by hand gets the same copy of the data first.
+    pub async fn release_page(&self, back: bool) -> Result<String> {
         let version = {
             let state = self.state.lock();
-            state.at("back").text("version").or_else(|| state.text("latest").filter(|_| state.text("status") == Some("available"))).map(str::to_owned)
+            if back { state.at("back").text("version") } else { state.text("latest").filter(|_| state.text("status") == Some("available")) }.map(str::to_owned)
         };
         if let Some(version) = &version {
             self.save_first(version).await.map_err(|error| Error::new(error.message))?;
         }
-        Ok(release_url(version.as_deref()))
+        let stable = self.stable.lock().clone();
+        Ok(release_url(version.as_deref(), stable.as_deref()))
     }
 
     /// How the last install ended, while it still says something about the copy that runs: an
@@ -527,12 +574,12 @@ impl AppUpdates {
                 (stable.clone(), None)
             };
             let newer = greater(&version, &options.current)?;
-            // An older updater on Linux can neither install a preview nor update from one.
-            let kind = (is_preview(&version) || is_preview(&options.current)).then_some(Kind::Preview);
-            let offer = self.installable(&version, &assets, newer, kind).await;
-            // Switched off on a preview: the latest stable release is older, and going back to it is offered.
-            let behind = !wanted && options.preview.is_some() && is_preview(&options.current) && greater(&options.current, &stable.version)?;
-            let back = if behind { Some(self.back_offer(&stable).await) } else { None };
+            *self.stable.lock() = Some(stable.version.clone());
+            let offer = self.installable(&version, &assets, newer, self.kind(&version)).await;
+            let back = match self.earlier(&stable, wanted) {
+                Some(to) => self.back_offer(&stable, &to).await,
+                None => None,
+            };
             // The switch was turned while this was looking: what it found answers the old choice.
             if self.wants_preview() != wanted {
                 continue;
@@ -542,6 +589,12 @@ impl AppUpdates {
             state.put("current", options.current.as_str());
             state.put("latest", version.as_str());
             state.extend(offer);
+            if newer && self.on_preview(&version) {
+                state.put("latestIsPreview", true);
+            }
+            if self.on_preview(&options.current) {
+                state.put("currentIsPreview", true);
+            }
             if let Some(note) = note {
                 state.put("previewNote", note);
             }
@@ -565,6 +618,23 @@ impl AppUpdates {
             }
         }
         Ok(state)
+    }
+
+    /// The updater that installing `version` needs: the plain one of the earliest releases takes the
+    /// latest stable release only, and doesn't know a preview's own name.
+    fn kind(&self, version: &str) -> Option<Kind> {
+        (self.on_preview(version) || is_preview(&self.options.current)).then_some(Kind::Preview)
+    }
+
+    /// The earlier release that is offered. Two moves have a way back: from a preview, with the switch
+    /// off, and from the release that replaced the JavaScript host, for whoever came from there.
+    fn earlier(&self, stable: &Release, wanted: bool) -> Option<String> {
+        let options = &self.options;
+        options.preview.as_ref()?;
+        let to = way_back(&options.current, &stable.version, options.opens_back_to.as_deref())?;
+        let switched_off = !wanted && to == stable.version;
+        let came_from_there = is_javascript(&to) && options.data.as_deref().is_some_and(|data| moved::came_from(data).is_some());
+        (switched_off || came_from_there).then_some(to)
     }
 
     /// What a preview must hold to be a build for this copy.
@@ -598,25 +668,43 @@ impl AppUpdates {
             offer.put("message", blocker.as_str());
         }
         if options.linux && wanted && linux_compatible && !unit_ready {
-            let newer_unit = options.preview_unit_missing.clone().filter(|_| kind.is_some());
+            let newer_unit = kind.and_then(|_| self.updater.newer_unit().or_else(|| options.preview_unit_missing.clone()));
             offer.put("message", newer_unit.unwrap_or_else(|| self.unit_missing.lock().clone()));
         }
         offer
     }
 
-    /// The way back to the latest stable release: `{ version, canInstall, message?, warning? }`.
-    async fn back_offer(&self, stable: &Release) -> Map {
-        let offer = self.installable(&stable.version, &stable.assets, true, Some(Kind::Back)).await;
+    /// The way back to `to`: `{ version, canInstall, message?, warning? }`. Nothing when what that
+    /// release holds can't be asked just now: it is looked at again at the next check.
+    async fn back_offer(&self, stable: &Release, to: &str) -> Option<Map> {
+        let known = self.earlier.lock().clone().filter(|known| known.version == to);
+        let release = match known {
+            _ if to == stable.version => stable.clone(),
+            Some(known) => known,
+            None => match self.updater.named(to.to_owned(), self.options.mac).await {
+                Ok(release) => self.earlier.lock().insert(release).clone(),
+                Err(why) => {
+                    self.updater.log(&format!("Botkins {to}, to go back to, was not found: {why}"));
+                    return None;
+                }
+            },
+        };
+        let offer = self.installable(&release.version, &release.assets, true, Some(Kind::Back)).await;
         let mut back = Map::new();
-        back.put("version", stable.version.as_str());
+        back.put("version", release.version.as_str());
         back.put("canInstall", offer.yes("canInstall"));
         if let Some(message) = offer.text("message") {
             back.put("message", message);
         }
-        if let Some(warning) = go_back_warning(&self.options.current, &stable.version, self.options.opens_back_to.as_deref(), self.backup_path().as_deref()) {
+        let mut warning = go_back_warning(&self.options.current, &release.version, self.options.opens_back_to.as_deref(), self.backup_path().as_deref());
+        if self.would_leave_again(&release.version) {
+            let data = warning.unwrap_or_else(|| "Your data stays as it is now.".to_owned());
+            warning = Some(format!("{data} Botkins stops installing updates by itself, so that {} stays.", release.version));
+        }
+        if let Some(warning) = warning {
             back.put("warning", warning);
         }
-        back
+        Some(back)
     }
 
     /// Installs the latest release. `after_turn` is what the restart waits for (a bot's turn that
@@ -627,7 +715,7 @@ impl AppUpdates {
         self.begin(after_turn, unasked, false).await
     }
 
-    /// From a preview to the latest stable release, on the person's word. The data is opened as it is.
+    /// To the earlier release that is offered, on the person's word. The data is opened as it is.
     pub async fn go_back(self: &Arc<Self>, after_turn: Option<BoxFuture<()>>) -> Result<Value> {
         self.begin(after_turn, false, true).await
     }
@@ -660,7 +748,7 @@ impl AppUpdates {
     async fn run_install(self: &Arc<Self>, after_turn: Option<BoxFuture<()>>, unasked: bool, back: bool) -> Result<Map> {
         let Value::Object(mut info) = self.look().await? else { refuse!("The update service gave no answer.") };
         let offer = if back { info.at("back").as_object().cloned() } else { Some(info.clone()) };
-        let Some(offer) = offer else { refuse!("There is no stable release to go back to from here.") };
+        let Some(offer) = offer else { refuse!("There is no earlier release to go back to from here.") };
         if !back && info.text("status") == Some("current") {
             return Ok(info);
         }
@@ -701,13 +789,14 @@ impl AppUpdates {
         *self.state.lock() = restarting.clone();
         // Give the tool's turn time to save its reply before the native updater closes the app.
         let this = self.clone();
+        let kind = if back { Some(Kind::Back) } else { self.kind(&version) };
         tokio::spawn(async move {
             if let Some(after_turn) = after_turn {
                 after_turn.await;
             }
             tokio::task::yield_now().await;
             // A preview the host was about to install by itself, with the switch turned off since.
-            if unasked && is_preview(&version) && !this.wants_preview() {
+            if unasked && this.on_preview(&version) && !this.wants_preview() {
                 this.drop_saved();
                 *this.state.lock() = idle_state(&this.options.current);
                 let _ = this.check().await;
@@ -719,16 +808,48 @@ impl AppUpdates {
                 *this.state.lock() = std::mem::take(&mut info);
                 return this.auto_install();
             }
-            if let Err(error) = this.updater.restart(Restart { unasked, version, back }).await {
+            if back {
+                this.stay(&version);
+            }
+            if let Err(error) = this.updater.restart(Restart { unasked, version, back, kind }).await {
                 this.failed_install(&error);
             }
         });
         Ok(restarting)
     }
 
+    /// Whether going back to `to` needs installing by itself switched off: a release of the JavaScript
+    /// host reads the same choice, and would soon install the release that was left again. (With a
+    /// preview left behind, the switch is off and it isn't offered.) The Mac app of those releases
+    /// installs nothing by itself, so there the choice stays as it is.
+    fn would_leave_again(&self, to: &str) -> bool {
+        is_javascript(to) && !self.options.mac && self.options.auto.as_ref().is_some_and(|auto| auto.get())
+    }
+
+    fn stay(&self, to: &str) {
+        if self.would_leave_again(to)
+            && !self.options.installer_stays
+            && let Some(auto) = &self.options.auto
+        {
+            auto.set(false);
+            *self.stays.lock() = true;
+            self.updater.log(&format!("Installing updates by itself is switched off, so that Botkins {to} stays."));
+        }
+    }
+
+    /// Going back did not go: the choice is what it was.
+    fn leave_again(&self) {
+        if std::mem::take(&mut *self.stays.lock())
+            && let Some(auto) = &self.options.auto
+        {
+            auto.set(true);
+        }
+    }
+
     /// The install did not go: the state says so, in words that name no path and no header.
     pub fn failed_install(&self, error: &InstallError) {
         self.drop_saved();
+        self.leave_again();
         let said = (error.code.as_deref() == Some(SAID) && !error.message.is_empty()).then(|| error.message.clone());
         let words = said
             .or_else(|| self.updater.install_failure(error))
@@ -741,6 +862,7 @@ impl AppUpdates {
 
     /// An install that was given up without a word: the update is offered again.
     pub fn offer_again(&self) {
+        self.leave_again();
         let mut state = self.state.lock();
         state.put("status", "available");
         state.put("canInstall", true);

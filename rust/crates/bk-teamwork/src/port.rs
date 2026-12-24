@@ -432,6 +432,9 @@ pub struct Ports {
     pub computer: Arc<dyn Computer>,
     pub peers: Arc<dyn crate::peers::Peers>,
     pub scrub: Scrub,
+    /// What the system said when a helper could not do its work, made fit for the bot that asked: secrets and this computer's
+    /// folders taken out. Left as it is, the bot is told no more than the person.
+    pub explain: Scrub,
 }
 
 struct Nothing;
@@ -459,6 +462,7 @@ impl Default for Ports {
             computer: nothing,
             peers: Arc::new(crate::peers::NoPeers),
             scrub: Arc::new(str::to_owned),
+            explain: Arc::new(|_| String::new()),
         }
     }
 }

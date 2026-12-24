@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { removeChatPlans } from "./chat-plan.mjs";
 import { cpSync, existsSync, lstatSync, rmSync } from "node:fs";
 import { conversations, makeMainChat, retireMainChat } from "./link/main-chat.mjs";
-import { isRoutineChat } from "./link/routine-chat.mjs";
+import { isQuietRoutineChat } from "./link/routine-chat.mjs";
 import { forgetBotSwitches } from "./link/install-bots.mjs";
 import { textField } from "./panels.mjs";
 import { nextLook } from "./looks.mjs";
@@ -308,6 +308,12 @@ export class Agents {
     const chat = this.ws.chat(id);
     const next = {};
     for (const [key, value] of Object.entries(patch ?? {})) {
+      // How far the person has seen the chat's updates ("chat-updates-v1"): a time, which only moves forward.
+      if (key === "updatesSeenAt") {
+        if (!Number.isFinite(value) || value < 0) throw new Error("Invalid chat flag");
+        next[key] = Math.max(value, chat.updatesSeenAt ?? 0);
+        continue;
+      }
       if (!["pinned", "archived", "unread"].includes(key)) throw new Error("Unknown chat flag");
       if (typeof value !== "boolean") throw new Error("Invalid chat flag");
       next[key] = value;
@@ -317,8 +323,9 @@ export class Agents {
       this.assertIdle([chat], "chat");
       retireMainChat(chat);
     }
-    if (isRoutineChat(chat) && next.unread) next.unread = false;
+    if (isQuietRoutineChat(chat) && next.unread) next.unread = false;
     Object.assign(chat, next);
+    if (next.unread === false) delete chat.unreadFor;
     this.ws.save();
     if (next.archived === false) this.ws.inbox?.recover();
   }
@@ -336,6 +343,7 @@ export class Agents {
       const chat = byId.get(id);
       if (chat && chat.unread) {
         chat.unread = false;
+        delete chat.unreadFor;
         changed = true;
       }
     }

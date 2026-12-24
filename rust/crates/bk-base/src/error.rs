@@ -11,6 +11,8 @@ pub struct Error {
     message: String,
     code: Option<String>,
     system: bool,
+    /// What the system said, under a sentence that doesn't say it.
+    cause: Option<String>,
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -20,17 +22,17 @@ pub const SYSTEM_ERROR: &str = "That didn't work on your computer.";
 
 impl Error {
     pub fn new(message: impl Into<String>) -> Self {
-        Self { message: message.into(), code: None, system: false }
+        Self { message: message.into(), code: None, system: false, cause: None }
     }
 
     /// With a code that programs read.
     pub fn coded(code: impl Into<String>, message: impl Into<String>) -> Self {
-        Self { message: message.into(), code: Some(code.into()), system: false }
+        Self { message: message.into(), code: Some(code.into()), system: false, cause: None }
     }
 
     /// For the log only.
     pub fn system(message: impl Into<String>) -> Self {
-        Self { message: message.into(), code: None, system: true }
+        Self { message: message.into(), code: None, system: true, cause: None }
     }
 
     pub fn message(&self) -> &str {
@@ -43,6 +45,19 @@ impl Error {
 
     pub fn is_system(&self) -> bool {
         self.system
+    }
+
+    /// The system's own words, when there are any under this error. A person is not shown them. They are for who can act on
+    /// them (a bot that asked a helper to do something), with secrets and this computer's folders taken out first.
+    pub fn cause(&self) -> Option<&str> {
+        self.cause.as_deref().or_else(|| self.system.then_some(self.message.as_str()))
+    }
+
+    /// The same error, keeping what the system said under it.
+    #[must_use]
+    pub fn with_cause(mut self, cause: Option<String>) -> Self {
+        self.cause = cause;
+        self
     }
 
     /// What a person is told.
