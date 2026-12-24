@@ -45,7 +45,7 @@ pub struct ProfileApi {
 
 impl ProfileApi {
     pub fn new(origin: &str) -> Result<Self, ProfileError> {
-        let client = reqwest::Client::builder()
+        let client = bk_trust::client()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(15))
             .build()

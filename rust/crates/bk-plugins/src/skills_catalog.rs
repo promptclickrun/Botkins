@@ -48,7 +48,7 @@ pub struct HttpSkillsFetch {
 
 impl HttpSkillsFetch {
     pub fn new() -> Result<Self> {
-        let client = reqwest::Client::builder().user_agent("Botkins-skills-catalog/1.0").build().map_err(|error| Error::system(error.to_string()))?;
+        let client = bk_trust::client().user_agent("Botkins-skills-catalog/1.0").build().map_err(|error| Error::system(error.to_string()))?;
         Ok(Self { client })
     }
 }

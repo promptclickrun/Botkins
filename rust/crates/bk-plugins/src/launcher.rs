@@ -84,7 +84,7 @@ pub fn decode_spec(encoded: &str) -> Option<Spec> {
 }
 
 /// What the tool is started with, from the host's environment: the system names, then the plan's names (which a system name is not
-/// asked for twice), then `PYTHONDONTWRITEBYTECODE` unless one is set. A name is found whatever its case.
+/// asked for twice), then the certificate files the person named, then `PYTHONDONTWRITEBYTECODE` unless one is set. A name is found whatever its case.
 pub fn tool_environment(spec: &Spec, host: &[(String, String)]) -> Vec<(String, String)> {
     let value_for = |name: &str| -> Option<&String> {
         host.iter().find(|(key, _)| key == name).or_else(|| host.iter().find(|(key, _)| key.eq_ignore_ascii_case(name))).map(|(_, value)| value)
@@ -109,6 +109,10 @@ pub fn tool_environment(spec: &Spec, host: &[(String, String)]) -> Vec<(String, 
         if let Some(value) = value_for(key) {
             put(key, value);
         }
+    }
+    // The certificate files named for the host. Where its own settings name one, what reached here is theirs.
+    for (name, value) in bk_trust::named_certificates(|name| value_for(name).cloned()) {
+        put(name, &value);
     }
     // The tool runs in the plugin's installed copy, which must stay the files that were reviewed: Python does not write its cache there.
     if !environment.iter().any(|(key, _)| key == "PYTHONDONTWRITEBYTECODE") {
@@ -262,6 +266,21 @@ mod tests {
         assert_eq!(decode_spec(""), None);
         assert_eq!(decode_spec(&URL_SAFE_NO_PAD.encode(r#"{"command":"x","args":[1],"envKeys":[]}"#)), None);
         assert_eq!(decode_spec(&URL_SAFE_NO_PAD.encode(r#"{"command":"x","args":[],"envKeys":["1A"]}"#)), None);
+    }
+
+    #[test]
+    fn a_tool_is_given_the_certificate_files_named_for_the_host() {
+        let spec = Spec { command: "x".into(), args: vec![], env_keys: vec![] };
+        let pairs = |all: &[(&str, &str)]| all.iter().map(|&(name, value)| (name.to_owned(), value.to_owned())).collect::<Vec<_>>();
+        let host = pairs(&[("NODE_EXTRA_CA_CERTS", "/company/extra.pem"), ("SSL_CERT_FILE", "/company/store.pem"), ("SSL_CERT_DIR", ""), ("SECRET", "s")]);
+        assert_eq!(
+            tool_environment(&spec, &host),
+            pairs(&[("NODE_EXTRA_CA_CERTS", "/company/extra.pem"), ("SSL_CERT_FILE", "/company/store.pem"), ("PYTHONDONTWRITEBYTECODE", "1")])
+        );
+        assert_eq!(tool_environment(&spec, &[]), pairs(&[("PYTHONDONTWRITEBYTECODE", "1")]));
+        // Its own settings reach the launcher over the host's, and are kept as they are, empty too.
+        let named = Spec { env_keys: vec!["SSL_CERT_DIR".into()], ..spec };
+        assert_eq!(tool_environment(&named, &pairs(&[("SSL_CERT_DIR", "")])), pairs(&[("SSL_CERT_DIR", ""), ("PYTHONDONTWRITEBYTECODE", "1")]));
     }
 
     #[test]

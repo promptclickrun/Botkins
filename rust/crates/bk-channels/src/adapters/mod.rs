@@ -61,7 +61,7 @@ pub(crate) fn first_of(values: &[&Value], fallback: &str) -> String {
 
 /// A client for the HTTP APIs of the channels. It sends no cookies and follows what the API says.
 pub(crate) fn http_client(timeout: Duration) -> reqwest::Client {
-    reqwest::Client::builder().timeout(timeout).user_agent("botkins").build().unwrap_or_default()
+    bk_trust::client().timeout(timeout).user_agent("botkins").build().unwrap_or_default()
 }
 
 /// `{ ok: false, detail }` for a test that couldn't run.

@@ -14,6 +14,7 @@ bk-base = { path = "../bk-base" }
 bk-core = { path = "../bk-core" }
 bk-state = { path = "../bk-state" }
 bk-teamwork = { path = "../bk-teamwork" }
+bk-trust = { path = "../bk-trust" }
 crc32fast = "1"
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 futures-util = "0.3"

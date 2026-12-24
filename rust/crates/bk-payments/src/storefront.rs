@@ -75,7 +75,7 @@ impl Pinned for Direct {
     fn send<'a>(&'a self, host: &'a str, address: &'a str, request: Request) -> Fut<'a, Result<Reply>> {
         Box::pin(async move {
             let ip: Ipv4Addr = address.parse().map_err(|_| Error::new("Not an address."))?;
-            let client = reqwest::Client::builder()
+            let client = bk_trust::client()
                 .redirect(reqwest::redirect::Policy::none())
                 .no_proxy()
                 .resolve(host, SocketAddr::new(IpAddr::V4(ip), 443))

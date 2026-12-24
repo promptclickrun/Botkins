@@ -143,7 +143,7 @@ pub struct Network {
 
 impl Network {
     pub fn new() -> Result<Arc<Self>, bk_base::Error> {
-        let client = reqwest::Client::builder()
+        let client = bk_trust::client()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(30))
             .build()

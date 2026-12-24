@@ -355,6 +355,7 @@ async fn heard_from(paths: &Paths) {
 /// The workspace of `serve`, which has a log of its own.
 #[cfg(unix)]
 async fn serve_workspace(paths: Paths, run: Run) -> Result<()> {
+    bk_trust::read_ahead();
     let stop = CancellationToken::new();
     tokio::spawn(until_signal(stop.clone()));
     if std::env::var_os("BOTKINS_SUPERVISED").is_some() {
@@ -374,6 +375,8 @@ async fn play(paths: Paths, role: &str, run: Run) -> Result<()> {
         return serve_workspace(paths, run).await;
     }
     bk_rt::init_logging(role);
+    // Read now, so the first message a person sends doesn't wait for a Mac's keychain.
+    bk_trust::read_ahead();
     let stop = CancellationToken::new();
     tokio::spawn(until_signal(stop.clone()));
     if std::env::var_os("BOTKINS_SUPERVISED").is_some() {

@@ -246,7 +246,7 @@ fn coded(error: &Error) -> Option<&str> {
 
 impl McpOAuth {
     pub fn new(setup: Setup) -> Self {
-        let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default();
+        let http = bk_trust::client().redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default();
         Self {
             credentials: setup.credentials,
             open: setup.open,

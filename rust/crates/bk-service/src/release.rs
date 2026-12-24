@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use bk_base::{Error, Result};
-use bk_care::web::{certificate_failure, trusting};
+use bk_trust::certificate_failure;
 use sha2::{Digest, Sha256};
 
 use crate::{fsx, install::BoxFuture};
@@ -32,7 +32,7 @@ pub struct Http {
 
 impl Http {
     pub fn new(user_agent: &str) -> Self {
-        let client = trusting(reqwest::Client::builder()).user_agent(user_agent).timeout(std::time::Duration::from_secs(300)).build().unwrap_or_default();
+        let client = bk_trust::client().user_agent(user_agent).timeout(std::time::Duration::from_secs(300)).build().unwrap_or_default();
         Self { client }
     }
 }

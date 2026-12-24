@@ -86,10 +86,8 @@ pub struct Origin {
 impl Origin {
     pub fn new(url: &str, headers: Vec<(String, String)>, auth: Option<Auth>, timing: Option<Timing>) -> ClientResult<Self> {
         let url = url::Url::parse(url).map_err(|_| ClientError::other("Invalid URL"))?;
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|error| ClientError::other(error.without_url().to_string()))?;
+        let client =
+            bk_trust::client().redirect(reqwest::redirect::Policy::none()).build().map_err(|error| ClientError::other(error.without_url().to_string()))?;
         Ok(Self { client, url, headers, auth, timing, max_body: MAX_BODY })
     }
 

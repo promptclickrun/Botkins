@@ -14,6 +14,7 @@ bk-cards = { path = "../bk-cards" }
 bk-core = { path = "../bk-core" }
 bk-routines = { path = "../bk-routines" }
 bk-state = { path = "../bk-state" }
+bk-trust = { path = "../bk-trust" }
 base64.workspace = true
 crc32fast = "1"
 flate2 = "1"

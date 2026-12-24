@@ -249,7 +249,7 @@ pub struct Web {
 
 impl Web {
     pub fn new() -> Self {
-        let build = |policy| reqwest::Client::builder().redirect(policy).timeout(FETCH_TIMEOUT).build().unwrap_or_default();
+        let build = |policy| bk_trust::client().redirect(policy).timeout(FETCH_TIMEOUT).build().unwrap_or_default();
         Self { follow: build(reqwest::redirect::Policy::default()), manual: build(reqwest::redirect::Policy::none()) }
     }
 }

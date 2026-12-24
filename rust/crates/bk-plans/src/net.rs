@@ -20,7 +20,7 @@ pub struct Net {
 
 impl Net {
     pub fn new() -> Self {
-        let build = |policy| reqwest::Client::builder().redirect(policy).connect_timeout(CONNECT_WAIT).build().unwrap_or_default();
+        let build = |policy| bk_trust::client().redirect(policy).connect_timeout(CONNECT_WAIT).build().unwrap_or_default();
         Self { follow: build(reqwest::redirect::Policy::limited(20)), refuse: build(reqwest::redirect::Policy::none()) }
     }
 
@@ -48,7 +48,10 @@ impl HttpClient for Net {
             let response = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Err(GatewayError::Cancelled),
-                response = outgoing.send() => response.map_err(|error| GatewayError::Message(format!("The service could not be reached: {error}")))?,
+                response = outgoing.send() => response.map_err(|error| {
+                    let why = bk_trust::certificate_failure(&error).map_or_else(|| error.to_string(), |why| format!("{why}."));
+                    GatewayError::Message(format!("The service could not be reached: {why}"))
+                })?,
             };
             let status = response.status().as_u16();
             if refuse && response.status().is_redirection() && response.headers().contains_key(reqwest::header::LOCATION) {
@@ -89,4 +92,19 @@ pub async fn get_json(http: &dyn HttpClient, url: &str, headers: Vec<(String, St
         bytes.extend_from_slice(&chunk);
     }
     serde_json::from_slice(&bytes).map_err(Error::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_certificate_that_is_not_trusted_is_said_to_be_that() {
+        let url = format!("https://{}/", bk_trust::testing::untrusted_server().await);
+        let failed = Net::new().send(HttpRequest::new("GET", url), CancellationToken::new()).await;
+        assert_eq!(
+            failed.err().map(|error| error.to_string()).as_deref(),
+            Some("The service could not be reached: its certificate isn't trusted on this computer.")
+        );
+    }
 }
