@@ -63,8 +63,8 @@ impl Pass for People {
             if !bk_base::json::truthy(change_set.at("privacyTightened")) {
                 return Ok(());
             }
+            ctx.upkeep.links.neighbours.rebuild_people_derived(&[]);
             let _ = with_env(&ctx.upkeep, |env| {
-                let _ = bk_memory::people::rebuild_all_people_indexes(env.ground, None, bk_base::now_ms());
                 bk_memory::recall::rebuild_memory_fts_index(env.ground);
                 Ok(())
             });

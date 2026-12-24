@@ -122,12 +122,9 @@ impl TurnEngine {
     /// A chat as the apps have it, without its messages. Which request of an outside agent it works
     /// on (`externalTaskRequestId`) is for the caller to add: [`bk_core::Tasks::external_requests`].
     pub fn chat_shown(&self, ws: &Workspace, state: &State, chat: &Chat) -> Map {
-        let mut shown = chat.to_map();
         // The transcripts of forks that are not looked at, and what the sessions keep, stay here.
         // Another chat than a bot's main one says of itself that it was summarized.
-        for key in if chat.is_main() { &PRIVATE[..] } else { &["sessions", "savedForks", "pendingReactions", "turnModel"][..] } {
-            shown.shift_remove(*key);
-        }
+        let mut shown = chat.to_map_without(if chat.is_main() { &PRIVATE } else { &["sessions", "savedForks", "pendingReactions", "turnModel"] });
         if supports_goal(chat) {
             shown.put("canGoal", true);
         }

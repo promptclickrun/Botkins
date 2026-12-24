@@ -5,10 +5,9 @@
 use std::sync::LazyLock;
 
 use bk_base::{Json, Map, Value, js, json::json};
-use fancy_regex::Regex;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::jsre::{re, replace_all, test};
+use crate::jsre::{Regex, re, replace_all, test};
 
 /// The file.
 pub const PREFERENCES_FILE: &str = "PROACTIVE_PREFERENCES.md";
@@ -96,8 +95,8 @@ pub struct Block {
 pub fn blocks(text: &str) -> Vec<Block> {
     let mut out = vec![Block { name: None, raw: None, lines: Vec::new() }];
     for line in text.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
-        if let Ok(Some(found)) = HEADING.captures(line) {
-            let name = (found.get(1).map(|m| m.as_str()) == Some("##")).then(|| found.get(2).map(|m| m.as_str().to_owned()).unwrap_or_default());
+        if let Some(found) = HEADING.captures(line) {
+            let name = (found.get(1) == Some("##")).then(|| found.get(2).unwrap_or_default().to_owned());
             out.push(Block { name, raw: Some(line.to_owned()), lines: Vec::new() });
         } else if let Some(last) = out.last_mut() {
             last.lines.push(line.to_owned());
@@ -269,11 +268,11 @@ pub struct Silence {
 
 /// The model's answer read.
 pub fn silence_answer(text: &str, items: &[String]) -> Option<Silence> {
-    let found = ANSWER.captures(js::trim(text)).ok().flatten()?;
-    if found.get(1).is_some_and(|m| m.as_str().eq_ignore_ascii_case("no")) {
+    let found = ANSWER.captures(js::trim(text))?;
+    if found.get(1).is_some_and(|word| word.eq_ignore_ascii_case("no")) {
         return Some(Silence { silence: false, item: None });
     }
-    let item = found.get(2).and_then(|m| m.as_str().parse::<usize>().ok()).and_then(|n| n.checked_sub(1)).and_then(|i| items.get(i)).cloned();
+    let item = found.get(2).and_then(|number| number.parse::<usize>().ok()).and_then(|n| n.checked_sub(1)).and_then(|i| items.get(i)).cloned();
     Some(Silence { silence: true, item })
 }
 
