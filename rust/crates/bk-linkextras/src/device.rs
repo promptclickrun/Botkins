@@ -341,6 +341,23 @@ impl DeviceTools {
             .collect()
     }
 
+    /// The one phone to open a sheet on. A phone that isn't connected doesn't count: an old one stays paired
+    /// after its person moved to a new one. Of several, it is the one with Botkins open.
+    fn phone_in_use(&self, mut phones: Vec<Value>) -> Result<Vec<Value>> {
+        let id = |phone: &Value| phone.text("id").unwrap_or_default().to_owned();
+        phones.retain(|phone| self.host.is_live(&id(phone)));
+        if phones.len() > 1 {
+            phones.retain(|phone| self.host.present(&id(phone)));
+            if phones.len() != 1 {
+                return Err(error("Several connected iPhones allow Messages. Botkins has to be open on just the one to use."));
+            }
+        }
+        if phones.is_empty() {
+            return Err(error("No iPhone that allows Messages is connected. Open Botkins on it and try again."));
+        }
+        Ok(phones)
+    }
+
     /// The tools some phone of `person` allows now: `{ name, description, readOnly, source, parameters }`.
     pub fn tools(&self, bot: Option<&str>, person: &str) -> Vec<Value> {
         let person = person_of(person);
@@ -496,7 +513,7 @@ impl DeviceTools {
         if is_alarm {
             args = alarm_args(tool, &args, &self.phones("alarms", "read", &person), self.host.now())?;
         }
-        let phones = self.candidates(tool, &person, if args.contains_key("deviceId") { None } else { bot });
+        let mut phones = self.candidates(tool, &person, if args.contains_key("deviceId") { None } else { bot });
         let is_apple = apple(&tool.source);
         let chat = chat_id.as_deref().filter(|chat| !chat.is_empty());
         if is_apple {
@@ -531,10 +548,13 @@ impl DeviceTools {
             args.insert("deviceId".into(), selected.at("id").clone());
         }
         let named = bot.is_some_and(|bot| !bot.is_empty());
-        if tool.source == "messages"
-            && (!attended || !named || chat.is_none() || phones.len() != 1 || !self.host.is_live(phones[0].text("id").unwrap_or_default()))
-        {
-            return Err(error("Open a private chat with one Messages-enabled iPhone connected."));
+        if tool.source == "messages" {
+            if !attended || !named || chat.is_none() {
+                return Err(error("Use this iPhone tool in a private chat."));
+            }
+            if !phones.is_empty() {
+                phones = self.phone_in_use(phones)?;
+            }
         }
         let device = phones.iter().find(|phone| (!is_alarm && !is_apple) || args.get("deviceId").is_some_and(|wanted| phone.at("id") == wanted));
         if let Some(device) = device {
