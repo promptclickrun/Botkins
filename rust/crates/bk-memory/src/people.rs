@@ -1198,8 +1198,8 @@ struct Views<'a> {
     domains: Option<Domains>,
 }
 
-/// Held while views are written.
-static WRITING: Mutex<()> = Mutex::new(());
+/// Held while views are written, and while a deleted bot's folder is taken away.
+pub(crate) static WRITING: Mutex<()> = Mutex::new(());
 
 /// Makes the views of these bots and writes those that changed.
 ///

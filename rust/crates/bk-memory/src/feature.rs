@@ -9,6 +9,7 @@
 
 use std::{
     collections::BTreeSet,
+    fs,
     sync::{Arc, Weak},
 };
 
@@ -19,7 +20,8 @@ use parking_lot::Mutex;
 
 use crate::{
     context::{Build, build_personal_context, compose_personal_context},
-    ground::{Alone, Neighbours},
+    files::bot_memory_dir,
+    ground::{Alone, Ground, Neighbours},
     live::{Effects, Kept, Live},
     memory::{Memory, restart_sessions},
     people::rebuild_derived,
@@ -87,6 +89,18 @@ pub fn install_with(ws: &Arc<Workspace>, registry: &mut Registry, links: Links) 
     registry.tools(Arc::new(PeopleTools { me: me.clone() }));
     me.register(registry);
     me
+}
+
+/// Takes away the views that a run made for bots that were deleted while it went on.
+fn clear_deleted(ws: &Workspace, kept: &Kept) {
+    // Held, so that no bot of that id comes meanwhile.
+    let state = ws.read();
+    for bot in kept.bots().iter().filter(|bot| state.bot(&bot.id).is_none()) {
+        let Ok(folder) = bot_memory_dir(ws.dir(), &bot.id) else { continue };
+        let _ = fs::remove_dir_all(folder.join("derived"));
+        // Only when it is empty.
+        let _ = fs::remove_dir(folder);
+    }
 }
 
 /// The text of an argument that stands for `String(value ?? "")`.
@@ -167,8 +181,12 @@ impl Remembers {
             let mut wanted = self.wanted.lock();
             (std::mem::take(&mut wanted.all), std::mem::take(&mut wanted.bots), wanted.asked)
         };
-        let named: Vec<String> = if all { Vec::new() } else { bots.into_iter().collect() };
-        let done = rebuild_derived(&Kept::new(ws), Some(&named), now_ms());
+        let kept = Kept::new(ws);
+        // A bot that was deleted after its views were asked for gets none, or its folder would be back.
+        let there = |id: &String| kept.bot(id).is_some() || bot_memory_dir(ws.dir(), id).is_ok_and(|folder| folder.exists());
+        let named: Vec<String> = if all { Vec::new() } else { bots.into_iter().filter(there).collect() };
+        let done = if all || !named.is_empty() { rebuild_derived(&kept, Some(&named), now_ms()) } else { Ok(Vec::new()) };
+        clear_deleted(ws, &kept);
         match done {
             Ok(_) => {
                 *made = upto;
