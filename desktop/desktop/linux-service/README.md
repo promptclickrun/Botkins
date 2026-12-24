@@ -19,4 +19,12 @@ systemctl daemon-reload
 
 Use **Settings → About → Check for updates** and choose **Install update**, or ask a bot to update the app. The service account can start only the fixed updater unit. The helper fetches the stable public release, verifies the signed checksum, installs the sandbox and atomically replaces the current symlink. The previous version stays on disk. If the new service fails or restarts during the first minute, the helper restores the previous symlink and restarts the old service. Check `journalctl -u botkins-update.service` for the outcome.
 
-**Preview builds** need the template unit `botkins-update@.service`, the helper beside it and the polkit rule above. If you set this up before preview builds existed, install these three again from the new archive with their lines in step 3 (the helper, the template unit and the polkit rule, with your service user in the rule), then run `systemctl daemon-reload`. Keep your `/etc/botkins/update.json`. `botkins-update@preview.service` installs the newest preview or stable release, and `botkins-update@back.service` goes from an installed preview back to the latest stable release. Without them the app still installs stable releases.
+**Preview builds and going back** need the template unit `botkins-update@.service`, the polkit rule above and the helper from 0.18.3 or later. No update of the app replaces these three: they belong to root. A preview is a published release that isn't the latest one yet. `botkins-update@preview.service` installs the newest preview, or the latest release when there is none newer. `botkins-update@back.service` installs the earlier release: the latest one from a preview, else 0.18.2, the last release before the new host. Without them the app still installs the latest release.
+
+The app looks at the installed helper and shows this command when it is too old. Run it as root, with your own install directory:
+
+```sh
+install -m 0644 /opt/botkins/current/resources/app/desktop/linux-service/botkins-update-helper.mjs /usr/local/libexec/botkins-update-helper.mjs
+```
+
+If you set this up before preview builds existed, install the template unit and the polkit rule again too with their lines in step 3 (with your service user in the rule), then run `systemctl daemon-reload`. Keep your `/etc/botkins/update.json`.

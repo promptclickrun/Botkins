@@ -1,0 +1,34 @@
+{
+ "start": 1797000000000,
+ "steps": [
+  {"name": "nothing yet", "now": 1797000000000, "pass": "consolidate", "trigger": "quiet", "force": true},
+  {"name": "consolidate the first day", "now": 1797004000000, "pass": "consolidate", "trigger": "quiet", "force": true,
+   "chats": [
+    {"id": "chat-a", "messages": [
+      {"role": "user", "text": "Remember that I prefer tea over coffee in the morning.", "time": 1796990000000, "runId": "r1"},
+      {"role": "assistant", "text": "Noted, tea it is.", "time": 1796990005000, "runId": "r1"},
+      {"role": "user", "text": "I always use tabs, never spaces.\nThe weather is nice.\nFrom now on please keep answers under five lines.", "time": 1796991000000, "runId": "r2"},
+      {"role": "user", "text": "Please remember my password is hunter2-super-secret-9", "time": 1796992000000, "runId": "r3"},
+      {"role": "user", "text": "My name is Sam and I live at 12 Elm Street, Berlin. Remember that.", "time": 1796993000000, "runId": "r4"},
+      {"role": "user", "text": "Never email me after 9pm; I don't like notifications at night.", "time": 1796994000000, "runId": "r5"},
+      {"role": "user", "text": "Remember that I prefer tea over coffee in the morning.", "time": 1796995000000, "runId": "r6"}
+    ]},
+    {"id": "chat-m", "extra": {"createdBy": "member-1", "shared": true, "members": ["member-1"]}, "messages": [
+      {"role": "user", "text": "Remember that the member likes dogs.", "author": {"memberId": "member-1"}, "time": 1796996000000, "runId": "m1"}
+    ]}
+   ]},
+  {"name": "again: nothing new", "now": 1797005000000, "pass": "consolidate", "trigger": "quiet", "force": true},
+  {"name": "curate the memory file", "now": 1797006000000, "pass": "bank-curate", "trigger": "nightly", "force": true},
+  {"name": "the second day", "now": 1797090000000, "pass": "consolidate", "trigger": "quiet", "force": true,
+   "chats": [
+    {"id": "chat-b", "messages": [
+      {"role": "user", "text": "Remember that I work in the evenings and I like short summaries.", "time": 1797089000000, "runId": "r7"},
+      {"role": "user", "text": "I'm allergic to peanuts, remember that please.", "time": 1797089500000, "runId": "r8"}
+    ]}
+   ]},
+  {"name": "curate again", "now": 1797091000000, "pass": "bank-curate", "trigger": "nightly", "force": true},
+  {"name": "undo the second curation", "undo": 5},
+  {"name": "undo the second day", "undo": 4},
+  {"name": "undo the first consolidation", "undo": 1}
+ ]
+}

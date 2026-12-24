@@ -1,0 +1,47 @@
+[package]
+name = "bk-control"
+description = "The control socket of the Botkins host, and the calls the `botkins` command line makes over it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bk-base = { path = "../bk-base" }
+bk-core = { path = "../bk-core" }
+bk-fleet = { path = "../bk-fleet" }
+bk-linkextras = { path = "../bk-linkextras" }
+bk-methods = { path = "../bk-methods" }
+bk-prefs = { path = "../bk-prefs" }
+bk-projects = { path = "../bk-projects" }
+bk-routines = { path = "../bk-routines" }
+bk-state = { path = "../bk-state" }
+bk-talk = { path = "../bk-talk" }
+bk-tasks = { path = "../bk-tasks" }
+bk-team = { path = "../bk-team" }
+bk-wiki = { path = "../bk-wiki" }
+bytes = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+parking_lot = "0.12"
+qrcode = { version = "0.14", default-features = false }
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "fs"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+tracing.workspace = true
+unicode-normalization = "0.1"
+url = "2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+bk-host = { path = "../bk-host" }
+bk-following = { path = "../bk-following" }
+bk-proactive = { path = "../bk-proactive" }
+tempfile = "3"

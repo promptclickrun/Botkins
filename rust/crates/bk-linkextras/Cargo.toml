@@ -1,0 +1,39 @@
+[package]
+name = "bk-linkextras"
+description = "The smaller things a phone, a gadget or another computer does with this host over the link: sections, pins, typing, uploads, exports, deltas, gadgets and device tools."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+bk-base = { path = "../bk-base" }
+bk-core = { path = "../bk-core" }
+bk-methods = { path = "../bk-methods" }
+bk-state = { path = "../bk-state" }
+bk-team = { path = "../bk-team" }
+emojis = "0.7"
+futures-util = "0.3"
+fancy-regex = "0.14"
+icu_collator = "2"
+indexmap = "2"
+jiff = "0.2"
+parking_lot = "0.12"
+qrcode = { version = "0.14", default-features = false }
+regex = "1"
+ring = "0.17"
+rustix = { version = "1", features = ["fs"] }
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["sync", "rt", "time", "macros", "fs"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+tracing.workspace = true
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+rustix = { version = "1", features = ["fs", "pty"] }
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

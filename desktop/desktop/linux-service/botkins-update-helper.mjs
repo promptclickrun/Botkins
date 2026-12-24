@@ -9,12 +9,20 @@ import { pipeline } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 
+// The app reads this line to see whether the installed helper is new enough for what it offers
+// (rust/crates/bk-host/src/shell.rs). 2: a preview has a release's own name, and the way back also
+// leads to the last release with the JavaScript host. Helpers before 2 don't have the line.
+export const helperVersion = 2;
+
 const repo = "https://github.com/promptclickrun/Botkins";
 const fingerprint = "366DD24D230E9F6BAE3EDE0AEB0AB1B21A7BAA7E";
 const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-// A preview build, taken only when this job is started as botkins-update@preview.service.
+// A preview's own name, as previews had up to 0.18.2. Today a preview is a published release that is
+// not the latest one yet. Either is taken only when this job is started as botkins-update@preview.service.
 const preview = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-preview\.[1-9]\d*$/;
 const versionFolder = /^botkins-desktop-(\d+\.\d+\.\d+(?:-preview\.[1-9]\d*)?)(?:-arm64)?$/;
+// The last release with the JavaScript host: where whoever came from it can go back to.
+const lastJavascript = "0.18.2";
 const fail = message => { throw new Error(message); };
 function rootDirectory(path) {
   for (;;) {
@@ -72,11 +80,11 @@ export function performUpdate({ archive, installRoot, currentLink, service, vers
   const oldVersion = basename(prior).match(versionFolder)?.[1];
   if (dirname(prior) !== installRoot || !oldVersion || !lstatSync(prior).isDirectory()) fail("Invalid current Botkins version directory.");
   if (back) {
-    if (!preview.test(oldVersion) || !stable.test(version) || !newer(oldVersion, version)) fail("Going back needs an installed preview and an older stable release.");
+    if (!stable.test(version) || !newer(oldVersion, version)) fail("Going back needs a release that is older than the installed one.");
   } else if (!newer(version, oldVersion)) fail("The release must be newer than the installed version.");
-  // Moving between a preview and stable, the version wanted may be the one kept from before.
-  const again = back || preview.test(version) || preview.test(oldVersion);
-  if (existsSync(target) && !(again && target !== prior && lstatSync(target).isDirectory())) fail("The requested version directory already exists.");
+  // The version wanted may be the one kept from before: whoever went back and comes again has it.
+  // What was just verified takes its place.
+  if (existsSync(target) && (target === prior || !lstatSync(target).isDirectory())) fail("Something else has the name of the requested version directory.");
   const names = execFile("tar", ["-tzf", archive], {encoding:"utf8", maxBuffer:32 * 1024 * 1024}).trimEnd().split("\n");
   if (names.some(path => path.split("/")[0] !== top || path.split("/").includes(".."))) fail("Unexpected paths in the signed release.");
   const temp = mkdtempSync(join(installRoot, ".update-"));
@@ -139,7 +147,9 @@ export async function verifyRelease(dir, name, keyring, trusted = fingerprint) {
 
 /**
  * The newest preview newer than `after` whose signed checksum list names this computer's tarball,
- * or nothing. Read from the release feed; what is installed is still decided by the signature.
+ * or nothing. Read from the release feed, which has every published release: with the latest one as
+ * `after`, what is newer is published and not the latest. What is installed is still decided by the
+ * signature.
  */
 export async function newestPreview({ after, arch = process.arch, fetcher = fetch, headers }) {
   const feed = await fetcher(repo + "/releases.atom", {headers, signal:AbortSignal.timeout(30_000)});
@@ -147,7 +157,7 @@ export async function newestPreview({ after, arch = process.arch, fetcher = fetc
   const tag = repo + "/releases/tag/v";
   const found = [...(await feed.text()).matchAll(/href="([^"]+)"/g)]
     .flatMap(([, href]) => (href.startsWith(tag) ? [href.slice(tag.length)] : []))
-    .filter(version => preview.test(version) && newer(version, after))
+    .filter(version => (stable.test(version) || preview.test(version)) && newer(version, after))
     .sort((a, b) => (newer(a, b) ? -1 : newer(b, a) ? 1 : 0));
   for (const version of found.slice(0, 5)) {
     const sums = await fetcher(repo + "/releases/download/v" + version + "/SHA256SUMS", {headers, signal:AbortSignal.timeout(30_000)});
@@ -155,8 +165,18 @@ export async function newestPreview({ after, arch = process.arch, fetcher = fetc
   }
 }
 
+/**
+ * The release that `installed` can go back to: the latest one while `installed` is ahead of it, else
+ * the last one with the JavaScript host. Nobody else names a version.
+ */
+export function wayBack(installed, latest) {
+  if (newer(installed, latest)) return latest;
+  if (newer(installed, lastJavascript)) return lastJavascript;
+  fail("There is no earlier release to go back to from Botkins " + installed + ".");
+}
+
 async function main() {
-  // No argument: the latest stable release. The template unit passes --preview or --back.
+  // No argument: the latest release. The template unit passes --preview or --back.
   const mode = process.argv[2];
   if (mode !== undefined && mode !== "--preview" && mode !== "--back") fail("Unknown update mode.");
   const configPath = "/etc/botkins/update.json";
@@ -176,7 +196,8 @@ async function main() {
   const location = page.headers.get("location") ?? "";
   const latest = location.startsWith(repo + "/releases/tag/") ? /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/.exec(location.slice((repo + "/releases/tag/").length))?.[1] : undefined;
   if (!latest) fail("Cannot read the latest public Botkins release. Try again later.");
-  const version = (mode === "--preview" && await newestPreview({after:latest, headers})) || latest;
+  const installed = () => basename(readlinkSync(config.currentLink)).match(versionFolder)?.[1] ?? fail("Invalid current Botkins version directory.");
+  const version = mode === "--back" ? wayBack(installed(), latest) : (mode === "--preview" && await newestPreview({after:latest, headers})) || latest;
   const name = directoryName(version,process.arch) + ".tar.gz";
   const dir = mkdtempSync(join(tmpdir(), "botkins-download-"));
   try {

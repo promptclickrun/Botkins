@@ -284,10 +284,20 @@ test("routeMobileCall routes scoped IDs, explicit addBot hostId, settings calls,
   const settingsRoute = routeMobileCall("setPreferences", [{ theme: "dark" }], ctx);
   assert.deepEqual(settingsRoute, { kind: "single", hostId: "host-b", args: [{ theme: "dark" }] });
 
-  // Suggestions and the typed deployment belong to the computer shown in Settings, never a fallback.
+  // Every choice, key, list and model of Settings › Voice belongs to the computer shown there, never a fallback:
+  // reading and dictation used to be saved on the primary computer, and so was a key.
   for (const [method, args] of [
     ["link.voice.options", ["live", "azure", "my-voice-prod"]],
+    ["link.voice.options", ["tts", "elevenlabs"]],
     ["link.voice.set", [{ live: { provider: "azure", model: "my-voice-prod" } }]],
+    ["link.voice.set", [{ tts: { provider: "elevenlabs", voice: "v1" } }]],
+    ["link.voice.set", [{ stt: { provider: "device" } }]],
+    ["link.voice.set", [{ providers: { openai: { baseUrl: "https://example.com/v1" } } }]],
+    ["link.voice.key", ["openai", "a-key"]],
+    ["link.voice.key", ["openai", null]],
+    ["link.voice.models.install", ["parakeet"]],
+    ["link.voice.models.cancel", ["parakeet"]],
+    ["link.voice.models.remove", ["parakeet"]],
   ] as [string, unknown[]][]) {
     assert.deepEqual(routeMobileCall(method, args, ctx), { kind: "single", hostId: "host-b", args });
     assert.equal(routeMobileCall(method, args, { ...ctx, poolIds: ["host-a"] }).kind, "unavailable");

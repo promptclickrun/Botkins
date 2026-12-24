@@ -3,6 +3,7 @@
 // small "hot" message with only what moves: the live text, thinking, requests and the running turns'
 // steps. This puts a hot message onto the state the window has, keeping every object that did not change.
 import type { Run, State, Step } from "./types";
+import { applyList, positions, sameOrder, type ListChange } from "../shared/windowLists.mjs";
 
 const plain = (value: object) => {
   const proto = Object.getPrototypeOf(value);
@@ -58,6 +59,7 @@ export type HotMessage = {
   fields?: Record<string, unknown>;
   appends?: { name: "streams" | "thinking"; chat: string; from: number; add: string }[];
   runs?: HotRun[];
+  patch?: { set?: Partial<State>; gone?: string[]; lists?: Partial<Record<"chats" | "runs", ListChange>> };
 };
 
 function mergeRun(prev: Run, patch: HotRun): Run | null {
@@ -102,6 +104,19 @@ function mergeRun(prev: Run, patch: HotRun): Run | null {
  * does not fit the state (a turn it names is not there): the caller asks for the whole state.
  */
 export function applyHot(state: State, hot: HotMessage): State | null {
+  if (hot.patch) {
+    const { set, gone, lists } = hot.patch;
+    const next = { ...state, ...set, seq: hot.seq };
+    for (const key of gone ?? []) Reflect.deleteProperty(next, key);
+    for (const key of ["chats", "runs"] as const) {
+      const list = lists?.[key];
+      if (!list) continue;
+      const rows = applyList<State["chats"][number] | Run>(state[key], list);
+      if (!rows) return null;
+      Object.assign(next, { [key]: rows });
+    }
+    return next;
+  }
   const next: Record<string, unknown> = { ...state };
   let changed = false;
   for (const [name, value] of Object.entries(hot.fields ?? {})) {
@@ -131,12 +146,12 @@ export function applyHot(state: State, hot: HotMessage): State | null {
   if (hot.runs?.length) {
     let runs = state.runs;
     for (const patch of hot.runs) {
-      const at = runs.findIndex((run) => run.id === patch.id);
-      if (at < 0) return null;
+      const at = positions(runs).get(patch.id);
+      if (at === undefined) return null;
       const merged = mergeRun(runs[at], patch);
       if (!merged) return null;
       if (merged !== runs[at]) {
-        if (runs === state.runs) runs = [...runs];
+        if (runs === state.runs) runs = sameOrder(runs, runs.slice());
         runs[at] = merged;
       }
     }
@@ -192,7 +207,7 @@ export class WindowState {
   }
 
   /** False when a delta was missed or does not fit: fetch a numbered full snapshot. */
-  hot(hot: HotMessage, observeQueue?: (next: State) => void): boolean {
+  hot(hot: HotMessage, observeQueue?: (next: State) => void, observeState?: (next: State) => void): boolean {
     if (hot.seq <= this.seq) return true;
     const prev = this.current;
     if (!prev || prev.seq !== hot.base || hot.seq !== this.seq + 1) return false;
@@ -201,7 +216,7 @@ export class WindowState {
     this.seq = hot.seq;
     if (next === prev) return true;
     const live = liveChats(prev, next, hot);
-    this.publish(next, !live, next.queued !== prev.queued ? observeQueue : undefined, live ?? undefined);
+    this.publish(next, !live, hot.patch ? observeState : next.queued !== prev.queued ? observeQueue : undefined, live ?? undefined);
     return true;
   }
 
@@ -259,6 +274,7 @@ const sameKeys = (a: Record<string, unknown> | undefined, b: Record<string, unkn
  * it. Null when it changed anything else, which the whole window hears of.
  */
 export function liveChats(prev: State, next: State, hot: HotMessage): LiveChange | null {
+  if (hot.patch) return null;
   for (const key of Object.keys(hot.fields ?? {})) if (key !== "streams" && key !== "thinking") return null;
   const before = prev.streams, after = next.streams;
   if (before !== after && (!sameKeys(before, after) || Object.keys(before).some((id) => !!before[id] !== !!after[id]))) return null;
@@ -269,7 +285,9 @@ export function liveChats(prev: State, next: State, hot: HotMessage): LiveChange
   }
   if (prev.runs !== next.runs) {
     if (prev.runs.length !== next.runs.length) return null;
-    for (let i = 0; i < next.runs.length; i++) {
+    const touched = hot.runs?.map(run => positions(next.runs).get(run.id));
+    for (const i of touched ?? next.runs.keys()) {
+      if (i === undefined) return null;
       const a = prev.runs[i], b = next.runs[i];
       if (a === b) continue;
       if (a.id !== b.id || a.steps !== b.steps) return null;

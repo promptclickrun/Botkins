@@ -1,0 +1,42 @@
+[package]
+name = "bk-window"
+description = "What the app's window shows, sent as small steps, and where each call of its page goes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait = "0.1"
+bk-core = { path = "../bk-core" }
+bk-credentials = { path = "../bk-credentials" }
+bk-fleet = { path = "../bk-fleet" }
+bk-linkclient = { path = "../bk-linkclient" }
+bk-linksync = { path = "../bk-linksync" }
+bk-methods = { path = "../bk-methods" }
+bk-plugins = { path = "../bk-plugins" }
+bk-profile = { path = "../bk-profile" }
+bk-voice = { path = "../bk-voice" }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+bk-engine = { path = "../bk-engine" }
+bk-state = { path = "../bk-state" }
+bk-talk = { path = "../bk-talk" }
+bk-cards = { path = "../bk-cards" }
+bk-base = { path = "../bk-base" }
+bk-team = { path = "../bk-team" }
+bk-proto = { path = "../bk-proto" }
+indexmap = "2"
+parking_lot = "0.12"
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+tracing.workspace = true
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+base64.workspace = true
+bk-linkhost = { path = "../bk-linkhost" }
+libc = "0.2"
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

@@ -8,7 +8,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { Archive, Download, FlaskConical, History, MonitorCog, HardDrive, Pencil, QrCode, RefreshCw, ScreenShare, Undo2, Unplug, Zap, ArrowRightLeft } from "lucide-react-native";
 import { useState } from "react";
 import { Alert, View } from "react-native";
-import { checkHostUpdate, installHostUpdate, setHostUpdateAuto, setHostUpdatePreview } from "@/state/fleet";
+import { checkHostUpdate, dismissHostUpdateCopy, installHostUpdate, setHostUpdateAuto, setHostUpdatePreview } from "@/state/fleet";
 import { renameComputer, setSettingsHost, unpair, wake } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { Badge, brand, Button, Dot, Group, IconTile, Label, Loading, Page, Row, space, T, useTextPrompt, useTheme } from "@/ui";
@@ -21,7 +21,7 @@ import { hostLine, resultLine, stateLabel, stateTone, updateBadge } from "./flee
 import { HostConnection, HostRunning } from "./HostRunning";
 import { PairDeviceSheet } from "./PairDeviceSheet";
 import { linkLabel } from "./shared";
-import { goBackQuestion, installQuestion, lastLine, previewLine, UPDATE_CAPABILITY, updateBusy, updateLine } from "./updates";
+import { copyLine, goBackQuestion, installQuestion, lastLine, previewLine, UPDATE_CAPABILITY, updateBusy, updateLine } from "./updates";
 import { useFleetHosts, useFleetUpdates, useHostMeta } from "./useFleet";
 
 const messageOf = (error: unknown) => (error instanceof Error && error.message ? error.message : "That didn't work. Try again.");
@@ -82,7 +82,7 @@ export function HostPage({ id }: { id: string }) {
   const stateText = inUse && host.state !== "away" ? linkLabel(link, route) : stateLabel(host.state);
 
   const install = () => {
-    const question = installQuestion(host.name, update?.latest, update?.current);
+    const question = installQuestion(host.name, update?.latest, update?.current, update);
     Alert.alert(question.title, question.message, [
       { text: "Cancel", style: "cancel" },
       { text: "Update and restart", onPress: () => void installHostUpdate(host.id) },
@@ -101,6 +101,7 @@ export function HostPage({ id }: { id: string }) {
   };
   const setAuto = (on: boolean) => void setHostUpdateAuto(host.id, on).catch((error) => setProblem(messageOf(error)));
   const setPreview = (on: boolean) => void setHostUpdatePreview(host.id, on).catch((error) => setProblem(messageOf(error)));
+  const dismissCopy = () => void dismissHostUpdateCopy(host.id).catch((error) => setProblem(messageOf(error)));
   const goBack = () => {
     if (!update?.back) return;
     const question = goBackQuestion(host.name, update.back);
@@ -128,6 +129,7 @@ export function HostPage({ id }: { id: string }) {
       },
     });
   const last = lastLine(update?.last);
+  const copied = update ? copyLine(update, host.name) : null;
   const line = problem ?? resultLine(result) ?? updateLine(update);
 
   return (
@@ -184,8 +186,16 @@ export function HostPage({ id }: { id: string }) {
                 {typeof update.preview === "boolean" && (
                   <Row leading={<IconTile icon={FlaskConical} color={colors.ink2} />} title="Preview builds" subtitle={previewLine(update)} subtitleLines={0} toggled={update.preview} disabled={busy} onToggle={setPreview} />
                 )}
-                {!!update.backup && <Row leading={<IconTile icon={Archive} color={colors.ink2} />} title="Data copy" subtitle={"Your data from before the preview, on " + host.name + ": " + update.backup} subtitleLines={0} />}
-                {!!update.back && !!(update.back.message || update.back.warning) && <Row leading={<IconTile icon={Undo2} color={colors.ink2} />} title="Going back to stable" subtitle={[update.back.message, update.back.warning].filter(Boolean).join(" ")} subtitleLines={0} />}
+                {!!copied && (
+                  <Row
+                    leading={<IconTile icon={Archive} color={update.dataCopy?.state === "failed" ? colors.danger : colors.ink2} />}
+                    title="Data copy"
+                    subtitle={copied}
+                    subtitleLines={0}
+                    trailing={update.dataCopy?.state === "failed" ? <Button title="Dismiss" size="sm" variant="secondary" onPress={dismissCopy} /> : undefined}
+                  />
+                )}
+                {!!update.back && !!(update.back.message || update.back.warning) && <Row leading={<IconTile icon={Undo2} color={colors.ink2} />} title="Going back" subtitle={[update.back.message, update.back.warning].filter(Boolean).join(" ")} subtitleLines={0} />}
               </Group>
               {!!update.back?.canInstall && <Button title={"Go back to " + update.back.version} icon={Undo2} variant="secondary" wide disabled={busy} onPress={goBack} />}
               {update.status !== "available" && <Button title="Check for updates" icon={RefreshCw} variant="secondary" wide loading={working} disabled={busy} onPress={() => void check()} />}

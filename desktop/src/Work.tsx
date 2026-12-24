@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import { BriefcaseBusiness, CalendarClock, ChevronLeft, ChevronRight, MessageSquare, X } from "lucide-react";
 import { formatFeedWork, formatWorkingDuration } from "./activityModel";
 import { storySteps } from "./activityStory";
+import { usePanelRows, useRunDetail } from "./windowHistory";
 import { IconStack, WorkSteps } from "./ChatActivity";
 import { shortTime, type PageActions } from "./Pages";
 import { scheduleSummary, upcomingRuns, whenLabel } from "./Routines";
@@ -79,7 +80,7 @@ export function ActivityPage({
   const shown = state.runs.filter((r) => filter === "All" || category.get(r.id) === filter);
   const upcoming = filter === "All" ? upcomingRuns(state) : [];
   const chatBot = (chatId: string) => state.bots.find((b) => b.id === state.chats.find((c) => c.id === chatId)?.botId);
-  const run = selectedId ? state.runs.find((r) => r.id === selectedId) : undefined;
+  const run = useRunDetail(selectedId ? state.runs.find((r) => r.id === selectedId) : undefined);
   // A run that left the list (pruned, hidden) closes its pane.
   useEffect(() => {
     if (selectedId && !run) setSelected(undefined);
@@ -303,10 +304,7 @@ function RunDetail({
   const tokens = run.usage ? run.usage.input + run.usage.output + (run.usage.cacheRead ?? 0) + (run.usage.cacheWrite ?? 0) : undefined;
   const asks = live && kind === "Needs you" ? state.requests.filter((r) => r.chatId === run.chatId && currentRequest(r, inboxDay(Date.now()))) : [];
   // The bot's reply in this run, the last thing it said once the run ended.
-  const reply = state.chats
-    .find((c) => c.id === run.chatId)
-    ?.messages.filter((m) => m.role === "assistant" && !m.interim && m.runId === run.id && m.text.trim())
-    .at(-1)?.text;
+  const reply = usePanelRows(state.chats.find(c => c.id === run.chatId), "reply", run.id).at(-1)?.text;
   const metrics: [string, string][] = [
     ["Steps", String(steps.length)],
     ...(took !== undefined ? [["Time", formatWorkingDuration(took)] as [string, string]] : []),

@@ -115,9 +115,16 @@ function errorText(error: unknown) {
   return { name: field("name"), code: field("code"), message };
 }
 
+/**
+ * Whether the computer (`code: "remote"`) or a provider said it. They name permissions, blocks and things that
+ * aren't available of their own ("is not allowed by config"), which say nothing of the microphone here.
+ */
+const said = (code: string, message: string) => code === "remote" || /^(?:OpenAI|Azure|Gemini|ElevenLabs)\b/.test(message.trim());
+
 function classifyProblem(error: unknown): VoiceProblem | null {
   const { name, code, message } = errorText(error);
   const text = (name + " " + code + " " + message).toLowerCase();
+  if (said(code, message)) return /transcri|recogni|no-speech|didn't catch|couldn't hear|couldn't read that/.test(text) ? "transcribe-failed" : null;
   if (/notallowed|not-allowed|not allowed|securityerror|permission|denied|blocked|e_microphone|access is off|can't use the microphone/.test(text)) return "mic-blocked";
   if (/notfound|no microphone|no input device|devicesnotfound|no audio input|requested device not found/.test(text)) return "no-mic";
   if (/notreadable|trackstart|could not start audio source|audio-capture|e_audio|in use|busy|isn't available|not available|unavailable|couldn't be opened|could not be started|couldn't start the microphone|microphone couldn't start/.test(text)) return "mic-unavailable";
@@ -147,7 +154,7 @@ export function problemLine(error: unknown, where: { micSettings: string }, fall
   const technical = /error invoking|domexception|\bat \S+:\d|[{}<>\r\n]/i.test(plain);
   // Provider permissions are unrelated to microphone access. A deployment name can itself
   // contain words such as "failed" or "NotFound". Keep the host's bounded, plain refusal.
-  const providerRefusal = /^(?:(?:OpenAI|Azure|Gemini) returned [45]\d\d: |Gemini refused the call: |Azure (?:couldn't find the|can't use) deployment )/.test(plain);
+  const providerRefusal = /^(?:(?:OpenAI|Azure|Gemini|ElevenLabs) (?:returned [45]\d\d|refused the call|ended the call): |Azure (?:couldn't find the|can't use) deployment )/.test(plain);
   if (!named && fallback === "start-failed" && providerRefusal) {
     const exception = /\b[A-Za-z]+Error(?:\s|:|$)/i.test(plain);
     return technical || exception || plain.length > 260 ? problemWords(fallback, where) : plain;

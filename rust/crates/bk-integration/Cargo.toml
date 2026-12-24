@@ -1,0 +1,102 @@
+[package]
+name = "bk-integration"
+description = "Adapters for the Botkins workspace and Next harness."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+plans = ["dep:bk-plans"]
+workspace = [
+    "dep:bk-a2ui", "dep:bk-memory-import", "dep:bk-claude-artifacts", "dep:bk-skills",
+    "dep:bk-screen", "dep:bk-care", "dep:bk-simulators",
+    "dep:bk-recipes", "dep:bk-images", "dep:bk-payments", "dep:bk-computer", "dep:bk-peer", "dep:tokio-tungstenite", "dep:bk-node", "dep:bk-bundles", "dep:bk-browser", "dep:bk-checkout",
+    "dep:bk-mac", "dep:bk-connects", "dep:bk-plugins", "dep:bk-voice",
+    "dep:bk-inbox", "dep:bk-mcp", "dep:bk-mcpapps",
+    "dep:bk-channels", "dep:bk-compute", "dep:bk-following", "dep:bk-learning", "dep:bk-proactive", "dep:bk-spaces", "dep:bk-upkeep",
+    "dep:bk-linkextras", "dep:bk-wiki", "dep:bk-workflows", "dep:bk-guests",
+    "dep:bk-cards", "dep:bk-core", "dep:bk-credentials", "dep:bk-projects", "dep:hostname",
+    "dep:bk-engine", "dep:bk-memory", "dep:bk-prefs", "dep:bk-router", "dep:bk-routines", "dep:async-trait",
+    "dep:bk-secure", "dep:bk-state", "dep:bk-talk", "dep:bk-tasks", "dep:bk-team", "dep:bk-teamwork", "dep:bk-tools",
+]
+
+[dependencies]
+base64.workspace = true
+async-trait = { version = "0.1", optional = true }
+hostname = { version = "0.4", optional = true }
+bk-base = { path = "../bk-base" }
+bk-cards = { path = "../bk-cards", optional = true }
+bk-channels = { path = "../bk-channels", optional = true }
+bk-compute = { path = "../bk-compute", optional = true }
+bk-connects = { path = "../bk-connects", optional = true }
+bk-mac = { path = "../bk-mac", optional = true }
+bk-voice = { path = "../bk-voice", optional = true }
+bk-recipes = { path = "../bk-recipes", optional = true }
+bk-images = { path = "../bk-images", optional = true }
+bk-payments = { path = "../bk-payments", optional = true }
+bk-peer = { path = "../bk-peer", optional = true }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"], optional = true }
+bk-checkout = { path = "../bk-checkout", optional = true }
+bk-computer = { path = "../bk-computer", optional = true }
+bk-node = { path = "../bk-node", optional = true }
+bk-bundles = { path = "../bk-bundles", optional = true }
+bk-browser = { path = "../bk-browser", optional = true }
+bk-screen = { path = "../bk-screen", optional = true }
+bk-simulators = { path = "../bk-simulators", optional = true }
+bk-care = { path = "../bk-care", optional = true }
+bk-plugins = { path = "../bk-plugins", optional = true }
+bk-learning = { path = "../bk-learning", optional = true }
+bk-inbox = { path = "../bk-inbox", optional = true }
+bk-proactive = { path = "../bk-proactive", optional = true }
+bk-following = { path = "../bk-following", optional = true }
+bk-spaces = { path = "../bk-spaces", optional = true }
+bk-upkeep = { path = "../bk-upkeep", optional = true }
+bk-claude = { path = "../bk-claude" }
+bk-core = { path = "../bk-core", optional = true }
+bk-credentials = { path = "../bk-credentials", optional = true }
+bk-engine = { path = "../bk-engine", optional = true }
+bk-gateway = { path = "../bk-gateway" }
+bk-guests = { path = "../bk-guests", optional = true }
+bk-linkextras = { path = "../bk-linkextras", optional = true }
+bk-memory = { path = "../bk-memory", optional = true }
+bk-a2ui = { path = "../bk-a2ui", optional = true }
+bk-memory-import = { path = "../bk-memory-import", optional = true }
+bk-claude-artifacts = { path = "../bk-claude-artifacts", optional = true }
+bk-skills = { path = "../bk-skills", optional = true }
+bk-mcp = { path = "../bk-mcp", optional = true }
+bk-mcpapps = { path = "../bk-mcpapps", optional = true }
+bk-models = { path = "../bk-models" }
+bk-next = { path = "../bk-next", features = ["gateway"] }
+bk-plans = { path = "../bk-plans", optional = true }
+bk-prefs = { path = "../bk-prefs", optional = true }
+bk-projects = { path = "../bk-projects", optional = true }
+bk-proto = { path = "../bk-proto" }
+bk-router = { path = "../bk-router", optional = true }
+bk-routines = { path = "../bk-routines", optional = true }
+bk-secure = { path = "../bk-secure", optional = true }
+bk-state = { path = "../bk-state", optional = true }
+bk-talk = { path = "../bk-talk", optional = true }
+bk-tasks = { path = "../bk-tasks", optional = true }
+bk-team = { path = "../bk-team", optional = true }
+bk-teamwork = { path = "../bk-teamwork", optional = true }
+bk-tools = { path = "../bk-tools", optional = true }
+bk-wiki = { path = "../bk-wiki", optional = true }
+bk-workflows = { path = "../bk-workflows", optional = true }
+bytes.workspace = true
+futures-util = { version = "0.3.31", default-features = false, features = ["std"] }
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls", "json", "stream"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util = { version = "0.7", default-features = false, features = ["rt","io"] }
+tracing.workspace = true
+
+parking_lot = "0.12"
+[dev-dependencies]
+anyhow.workspace = true
+async-trait = "0.1"
+axum = { version = "0.8.8", default-features = false, features = ["http1", "json", "tokio"] }
+tempfile = "3"

@@ -16,3 +16,12 @@ export function isKnownHarness(value: string | undefined | null): value is Harne
 export function visibleHarnessPrograms<T extends { id: string }>(programs: readonly T[] | undefined | null): T[] {
   return (programs ?? []).filter((program) => program.id !== "omp");
 }
+
+/**
+ * Whether bots can run on another harness than Botkins' own there. A computer that runs every bot on
+ * that one says so in `settings.harnessOptions`. One that says nothing has the others too.
+ */
+export function hasOtherHarnesses(settings: { harnessOptions?: readonly string[] } | undefined | null): boolean {
+  const options = settings?.harnessOptions;
+  return !options || options.some((id) => id !== "botkins");
+}

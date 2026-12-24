@@ -15,12 +15,12 @@ import { setBotDeviceVoice, usePhoneVoice } from "@/features/voice/prefs";
 import { Choice, Note, type Option, speedLabel, useSpeed, useWorkingSoundSupported } from "@/features/voice/settings/shared";
 import { builtFor } from "@/features/voice/settings/LiveVoice";
 import { liveModelRow } from "@/features/voice/settings/LiveModelField";
-import { useBotVoiceSupported, useLiveVoicePreviewSupported, useVoiceSettings } from "@/features/voice/state";
+import { resolveVoiceHost, useBotVoiceSupported, useLiveVoicePreviewSupported, useVoiceCapability, useVoiceSettings, voiceSettings } from "@/features/voice/state";
 import { canPreviewLiveProvider, type PhoneVoice, phoneLanguage, phoneVoices, previewLiveVoice, previewLocalModel, speakText, stopSpeech, useSpeakingNow } from "@/features/voice/tts";
 import { planBotVibePreview } from "@/features/voice/preview";
 import { VibeShortlist } from "@/features/voice/VibeShortlist";
 import type { VoiceOptionLike, VoiceVibeSuggestion } from "@/features/voice/engines";
-import { useBot, useCapability, useMember, useOnline } from "@/state/hooks";
+import { useBot, useMember, useOnline } from "@/state/hooks";
 import { phoneModelVoices } from "@/features/voice/phone/engine";
 import { useBotLocalPicks, useHost } from "@/features/voice/phone/hooks";
 import { LOCAL_MODELS } from "@/features/voice/settings/LocalModels";
@@ -41,8 +41,8 @@ export default function BotVoice() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const bot = useBot(id);
   const synced = useApp((state) => state.synced);
-  const supported = useBotVoiceSupported();
-  const voice = useVoiceSettings();
+  const supported = useBotVoiceSupported({ botId: id });
+  const voice = useVoiceSettings({ botId: id });
   const online = useOnline();
   if (!bot) return <Sheet title="Voice">{synced ? <EmptyState title="This bot is gone" action="Go back" onAction={() => router.back()} /> : <Loading />}</Sheet>;
   if (!supported)
@@ -73,7 +73,7 @@ function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
   const effective = effectiveTts(voice.tts, own);
   const provider: TtsProvider = effective.provider;
   const onPhone = provider === "device";
-  const options = useVoiceOptions("tts", provider, voice, effective.model);
+  const options = useVoiceOptions("tts", provider, voice, effective.model, { botId: bot.id });
   const local = usePhoneVoice((prefs) => prefs.bots?.[bot.id]);
   const phoneSpeed = usePhoneVoice((prefs) => prefs.speed);
   const [voices, setVoices] = useState<PhoneVoice[] | undefined>();
@@ -111,7 +111,7 @@ function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
   // picked meanwhile is not undone.
   const [speed, setSpeed] = useSpeed(shown, (next) => {
     const now = useApp.getState().parts.bots?.find((item) => item.id === bot.id) ?? bot;
-    if (effectiveTts(useApp.getState().parts.voice?.tts ?? voice.tts, now.voice?.tts).provider === "device") setBotDeviceVoice(bot.id, { speed: next });
+    if (effectiveTts(voiceSettings({ botId: bot.id })?.tts ?? voice.tts, now.voice?.tts).provider === "device") setBotDeviceVoice(bot.id, { speed: next });
     else saveVoice(now, withSection(now.voice, "tts", { speed: next }));
   });
   const voiceOptions: Option[] = onPhone
@@ -120,7 +120,7 @@ function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
       ? listed("Default", (phoneModelVoiceIds ?? []).map((id) => ({ id, name: id })))
       : listed(none, options?.voices ?? []);
   const loadingVoices = onPhone ? voices === undefined : phonePick ? phoneModelVoiceIds === undefined : options === undefined;
-  const previewSupported = useLiveVoicePreviewSupported();
+  const previewSupported = useLiveVoicePreviewSupported({ botId: bot.id });
   const speakingId = useSpeakingNow((state) => state.id);
   const playing = speakingId === "bot-voice-sample";
   const vibePool: VoiceOptionLike[] = useMemo(() => {
@@ -218,8 +218,8 @@ function Live({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
   const own = bot.voice?.live;
   const effective = effectiveLive(voice.live, own);
   const provider: LiveProvider | null = effective.provider;
-  const options = useVoiceOptions("live", provider, voice, effective.model);
-  const previewSupported = useLiveVoicePreviewSupported();
+  const options = useVoiceOptions("live", provider, voice, effective.model, { botId: bot.id });
+  const previewSupported = useLiveVoicePreviewSupported({ botId: bot.id });
   const playing = useSpeakingNow((state) => state.id === "bot-live-voice-sample");
   const lackOf = (item: LiveProvider) => missing("live", item, voice) ?? (builtFor(item) ? null : "Update the app for this one");
   const ready = LIVE_PROVIDERS.filter((item) => item === own?.provider || !lackOf(item));
@@ -289,8 +289,8 @@ function Live({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
  * Settings", a model on this phone, or the computer. Kept on this phone (phone/runLocation.ts).
  */
 function PhoneRun({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
-  const supported = useCapability(LOCAL_MODELS);
-  const host = useHost();
+  const supported = useVoiceCapability(LOCAL_MODELS, { botId: bot.id });
+  const host = useHost(resolveVoiceHost({ botId: bot.id }));
   const dictation = useBotLocalPicks(bot.id, "dictation", voice.providers.local.models, undefined);
   const phoneDictation = dictation.picks.some((item) => item.value.startsWith("phone:"));
   // Reading's model is in Reading aloud above. Dictation has no provider of a bot's own, so its local model is picked here.
@@ -308,7 +308,7 @@ function PhoneRun({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
 
 /** The bot's own working sound in voice mode, over Settings › Voice. "Use default" follows Settings. */
 function Working({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
-  const supported = useWorkingSoundSupported();
+  const supported = useWorkingSoundSupported({ botId: bot.id });
   if (!supported) return null;
   const shared: WorkingLevel = voice.working?.level ?? DEFAULT_WORKING_LEVEL;
   const options: Option[] = [{ value: "", label: "Use default", subtitle: WORKING_LEVEL_NAMES[shared] }, ...WORKING_LEVELS.map((id) => ({ value: id, label: WORKING_LEVEL_NAMES[id] }))];
@@ -341,7 +341,7 @@ function formatDigestTime(iso: string | null): string {
 /** Owner-only read-only view of the compiled voice context digest with manual Rebuild. */
 function VoiceDigest({ bot }: { bot: Bot }) {
   const member = useMember();
-  const supported = useCapability(VOICE_CONTEXT_CAPABILITY);
+  const supported = useVoiceCapability(VOICE_CONTEXT_CAPABILITY, { botId: bot.id });
   const [digest, setDigest] = useState<BotVoiceContext | null>(null);
   const [loading, setLoading] = useState(true);
   const [rebuilding, setRebuilding] = useState(false);

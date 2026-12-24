@@ -131,6 +131,7 @@ import {
   type CopyFormat,
 } from "./shared/messageExport";
 import { ChatFind } from "./ChatFind";
+import { pageBefore, transcript, useHistory, useRunDetails, useTranscriptIndex } from "./windowHistory";
 import { keptUnread } from "./unread";
 import ContextDetails from "./ContextDetails";
 import { chatLine, runningApi, type CostRun } from "./shared/costMeter";
@@ -438,7 +439,7 @@ function ChatViewBody({
   pending,
   onScreen,
   state,
-  chat,
+  chat: tail,
   goalAgent,
   bot,
   back,
@@ -453,7 +454,7 @@ function ChatViewBody({
   discussAlert,
   quotes,
   setQuotes,
-  messageTarget,
+  messageTarget: requestedTarget,
   openProject,
   openTask,
   openWiki,
@@ -515,6 +516,8 @@ function ChatViewBody({
   backTo?: string;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
+  const history = useHistory(tail, workspace, onScreen);
+  const { chat } = history;
   // Two-state follow FSM: content growth never releases follow; only explicit user scroll/wheel/touch/key intent does.
   const followState = useRef<TranscriptFollow>({ mode: "following" });
   const userIntentUntil = useRef(0);
@@ -634,7 +637,9 @@ function ChatViewBody({
   const foldFinishedSteps = state.settings.foldFinishedSteps ?? state.settings.foldTools !== false;
   const islandMode = false;
   // This chat's turns, the same list (and map) while none of them changed: a turn elsewhere leaves them be.
-  const chatRuns = useSameList(useMemo(() => state.runs.filter((r) => r.chatId === chat.id), [state.runs, chat.id]));
+  const summaries = useSameList(useMemo(() => state.runs.filter((r) => r.chatId === chat.id), [state.runs, chat.id]));
+  const [openedRuns, setOpenedRuns] = useState<ReadonlySet<string>>(() => new Set());
+  const chatRuns = useRunDetails(summaries, openedRuns, chat.id, chat.activeFork);
   const runs = useMemo(() => new Map(chatRuns.map((r) => [r.id, r])), [chatRuns]);
   // Settings › Chat › Show usage under replies (synced chatDisplay): a faint line under the last finished reply of each turn.
   const usageLine = state.settings.chatDisplay?.usageLine === true ? (state.settings.chatDisplay.usageLineShows ?? "cost") : null;
@@ -885,13 +890,27 @@ function ChatViewBody({
     });
   }, [paneShown, onScreen, chat.id, paneCovers]);
   const unseen = !paneShown && panels.some((p) => p.unseen);
-  const userCount = useMemo(() => chat.messages.reduce((count, m) => count + (m.role === "user" ? 1 : 0), 0), [chat.messages]);
+  // Paging older rows is not a send. Follow the absolute position of the latest user message.
+  const userCount = useMemo(() => {
+    for (let i = tail.messages.length - 1; i >= 0; --i) if (tail.messages[i].role === "user") return (tail.loaded?.from ?? 0) + i + 1;
+    return 0;
+  }, [tail.messages, tail.loaded?.from]);
   const sentCount = userCount + queued.length + pending.length;
   // Media and cards the chat's replies already show, so a folded update does not show them twice.
   const seenStandalone = useMemo(() => collectReplyMediaAndSurfaces(chat.messages), [chat.messages]);
   const loadedFrom = chat.loaded?.from ?? 0;
   const marker = chat.main ? chat.canvasClear : undefined;
   const [searching, setSearching] = useState(false);
+  const [railVisible, setRailVisible] = useState(false);
+  const outline = useTranscriptIndex(chat, onScreen && searching ? "find" : onScreen && railVisible ? "rail" : undefined);
+  const [localJump, setLocalJump] = useState<{
+    target: { chatId: string; index: number }; fork?: string; requested: typeof requestedTarget;
+  }>();
+  const messageTarget = localJump && localJump.requested === requestedTarget && localJump.fork === chat.activeFork && localJump.target.chatId === chat.id
+    ? localJump.target : requestedTarget;
+  const locate = useCallback((index: number) => {
+    setLocalJump({ target: { chatId: chat.id, index }, fork: chat.activeFork, requested: requestedTarget });
+  }, [chat.id, chat.activeFork, requestedTarget]);
   const openFind = useRef<(() => void) | null>(null);
   // A jump can stay selected after landing. A later clear supersedes that jump.
   const [jump, setJump] = useState({ target: messageTarget, at: marker?.at });
@@ -1002,6 +1021,19 @@ function ChatViewBody({
       ? held
       : computedWindow;
   keptWindow.current = transcriptWindow;
+  // Run placement needs only the summary. Pull steps for mounted rows and let go
+  // of them when they leave the transcript window, even after a long scroll.
+  useEffect(() => {
+    const next = new Set<string>();
+    if (onScreen && chat.loaded?.open) {
+      for (let i = transcriptWindow.start; i < transcriptWindow.end; i++) {
+        const entry = displayEntries[i];
+        const id = entry.kind === "timeline" ? entry.run.id : messageTimelineOwner(entry.message);
+        if (id) next.add(id);
+      }
+    }
+    if (next.size !== openedRuns.size || [...next].some(id => !openedRuns.has(id))) setOpenedRuns(next);
+  }, [displayEntries, transcriptWindow, onScreen, chat.loaded?.open, openedRuns]);
   // While the window slid toward older rows, the end of the scroller is not the end of the chat.
   const hasNewer = useRef(false);
   hasNewer.current = transcriptWindow.hasNewer;
@@ -1099,6 +1131,10 @@ function ChatViewBody({
         scrollToRow(row);
         return;
       }
+      if (anchor.messageIndex < loadedFrom) {
+        locate(anchor.messageIndex);
+        return;
+      }
       // Target sits above the current DOM window: pin its entry index and scroll once mounted.
       const entryIdx = displayEntries.findIndex(
         (entry) =>
@@ -1117,7 +1153,7 @@ function ChatViewBody({
         });
       }
     },
-    [chat.id, chat.messages, chaser, displayEntries, loadedFrom, setFollowState],
+    [chat.id, chat.messages, chaser, displayEntries, loadedFrom, setFollowState, locate],
   );
   // The composer floats over the bottom of the messages. Its height, kept in --compose-room on the
   // middle column, is the room the messages leave at their end, so the newest rests just above it.
@@ -1165,7 +1201,7 @@ function ChatViewBody({
     } else if (followState.current.mode === "following") {
       chaser.snap(el);
     }
-  }, [transcriptWindow.start, transcriptWindow.end, isStagedFirstFrame, chaser]);
+  }, [transcriptWindow.start, transcriptWindow.end, loadedFrom, isStagedFirstFrame, chaser]);
   // Load older rows as the reader nears the top marker (1.5x viewport lookahead): the window grows
   // to its cap (240, or 480 with a selection), then slides, letting go of its newest rows; nearing
   // the bottom marker of a slid window brings them back. The first visible row stays where it is.
@@ -1175,12 +1211,23 @@ function ChatViewBody({
     const cap = selectionActive ? TRANSCRIPT_WINDOW_SELECTION_MAX : TRANSCRIPT_WINDOW_MAX;
     const margin = Math.max(240, Math.round(el.clientHeight * 1.5));
     const observers: IntersectionObserver[] = [];
+    let current = true;
     const watch = (marker: HTMLElement | null, direction: "older" | "newer") => {
       if (!marker) return;
       const io = new IntersectionObserver(
         (entries) => {
           if (!entries.some((entry) => entry.isIntersecting)) return;
           io.disconnect();
+          if (direction === "older" && !transcriptWindow.hasOlder && history.earlier) {
+            void pageBefore(chat, loadedFrom).then(page => {
+              if (!current) return;
+              pendingAnchor.current = captureRowAnchor(el);
+              releasePin();
+              history.prepend(page);
+              setWindowRequest({ size: cap, start: Math.max(0, page.messages.length - TRANSCRIPT_WINDOW_MIN / 2) });
+            }).catch(error => { if (current) setNotice(String(error)); });
+            return;
+          }
           pendingAnchor.current = captureRowAnchor(el);
           releasePin();
           setWindowRequest(slideTranscriptWindow(transcriptWindow, direction, { totalRows: displayEntries.length, cap }));
@@ -1190,10 +1237,10 @@ function ChatViewBody({
       io.observe(marker);
       observers.push(io);
     };
-    if (transcriptWindow.hasOlder) watch(windowSentinelRef.current, "older");
+    if (transcriptWindow.hasOlder || history.earlier) watch(windowSentinelRef.current, "older");
     if (transcriptWindow.hasNewer) watch(newerSentinelRef.current, "newer");
-    return () => observers.forEach((io) => io.disconnect());
-  }, [transcriptWindow, displayEntries.length, isStagedFirstFrame, selectionActive, chat.id, releasePin]);
+    return () => { current = false; observers.forEach((io) => io.disconnect()); };
+  }, [transcriptWindow, displayEntries.length, isStagedFirstFrame, selectionActive, chat.id, chat.activeFork, chat.loaded?.revision, history.earlier, loadedFrom, releasePin]);
   // Selection-safe windowing: monitor active text selection inside the transcript and widen cap up to 480 rows.
   useEffect(() => {
     const onSelectionChange = () => {
@@ -1338,7 +1385,8 @@ function ChatViewBody({
   useEffect(() => {
     if (!messageTarget || messageTarget.index >= loadedFrom) return;
     let current = true;
-    void window.botkins.artifactMessagePage(chat.id, messageTarget.index).then((page) => {
+    const options = chat.loaded?.local ? { before: Math.min(chat.loaded.total, messageTarget.index + 11), fork: chat.activeFork ?? "" } : undefined;
+    void window.botkins.artifactMessagePage(chat.id, messageTarget.index, options).then((page) => {
       if (page && current) setEarlier({ target: messageTarget, fork: chat.activeFork, ...page });
     }).catch((e) => { if (current) setNotice(String(e)); });
     return () => { current = false; };
@@ -1385,16 +1433,7 @@ function ChatViewBody({
   // here, so the earlier pages are fetched first.
   const exportMarkdown = () =>
     void (async () => {
-      let messages = chat.messages;
-      let cursor = loadedFrom;
-      while (cursor > 0) {
-        // Asks for the page that ends just before `cursor` (desktop/main.mjs adds 11 back).
-        const page = await window.botkins.artifactMessagePage(chat.id, Math.max(0, cursor - 11)).catch(() => null);
-        const earlierPart = page ? page.messages.filter((_, i) => page.from + i < cursor) : [];
-        if (!page || !earlierPart.length || page.from >= cursor) break;
-        messages = [...earlierPart, ...messages];
-        cursor = page.from;
-      }
+      const messages = await transcript(chat);
       const botName = (id?: string) => state.bots.find((b) => b.id === id)?.name ?? bot.name;
       const markdown = transcriptMarkdown(
         chat.title,
@@ -1410,7 +1449,7 @@ function ChatViewBody({
       link.download = pdfFileSlug(chat.title, "chat") + ".md";
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
-      setNotice(cursor > 0 ? "Exported the loaded part of the chat" : "Exported Markdown");
+      setNotice("Exported Markdown");
     })().catch((e) => setNotice(e instanceof Error ? e.message : String(e)));
   const forkThread = (index: number) => window.botkins.forkChat(chat.id, index).then(id => openChat?.(id));
   const forkLabel = "Fork from here";
@@ -2550,6 +2589,8 @@ function ChatViewBody({
           openFind={openFind}
           key={marker?.at}
           onSearching={setSearching}
+          indexed={searching ? outline : undefined}
+          locate={locate}
           root={scroller}
           chatId={chat.id}
           onScreen={onScreen}
@@ -2745,7 +2786,7 @@ function ChatViewBody({
               );
             });
           })()}
-          {transcriptWindow.hasOlder && (
+          {(transcriptWindow.hasOlder || history.earlier) && (
             <div ref={windowSentinelRef} className="transcript-window-sentinel" aria-hidden="true" />
           )}
           {/* Keyed by the chat: opening another chat mounts its rows afresh instead of reshaping this chat's. */}
@@ -2896,8 +2937,9 @@ function ChatViewBody({
         />
         <ScrollTimeline
           chatId={chat.id}
-          messages={chat.messages}
-          loadedFrom={loadedFrom}
+          messages={outline ?? chat.messages}
+          loadedFrom={outline ? 0 : loadedFrom}
+          onVisible={setRailVisible}
           scrollerRef={scroller}
           onJump={jumpToTimelineAnchor}
         />

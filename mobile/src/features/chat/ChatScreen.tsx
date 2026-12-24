@@ -59,7 +59,7 @@ import { activeFor, visualTurn, useAssist, stopAssist } from '@/state/assist';
 import { aiAllowed, authorizeAI } from '@/state/aiChoice';
 import { AIOffLine } from '@/features/consent/AIOffLine';
 import { detectClientTimeZone } from "@/state/timezones";
-import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
+import { isUnread } from "../../../link-host/routine-chat.mjs";
 import { effectiveModel, effortLabel, findModel, modelName } from "@/state/models";
 import { AgentChip } from "@/features/projects/AgentChip";
 import { agentFor, coordinatorModel, holdMessageModel, messageAgent, projectAgents, useAgentPicks } from "@/features/projects/projectChat";
@@ -1091,7 +1091,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
       if (archivesWhenLeft(now.parts.chats?.find((item) => item.id === chatId), left)) api.setChatFlags(chatId, { archived: true }).catch(() => {});
     });
   }, [chatId]);
-  const unread = !!chat?.unread && !isRoutineChat(chat) && (!sheet || sheet.live);
+  const unread = isUnread(chat) && (!sheet || sheet.live);
   useEffect(() => {
     if (foreground && chatId && unread && !keptUnread.has(chatId)) api.setChatFlags(chatId, { unread: false }).catch(() => {});
   }, [foreground, chatId, unread]);

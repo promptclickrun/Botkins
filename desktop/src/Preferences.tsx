@@ -1,6 +1,6 @@
 import { saveChatDisplay } from "./chatDisplay";
 import { projectRef, threadProjects } from "./threadProject";
-import { isKnownHarness, visibleHarnessPrograms } from "./shared/harness";
+import { hasOtherHarnesses, isKnownHarness, visibleHarnessPrograms } from "./shared/harness";
 import { pairOfWork, type WorkInChat } from "./shared/workStory";
 import { CACHE_WARMING_HELP, CODE_MODE_HELP, HARNESS_ENGINE_CHOICES, HARNESS_ENGINE_HELP, harnessEngineForHost, harnessEngineOf } from "./shared/harnessEngine";
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
@@ -175,6 +175,8 @@ export function HarnessSettings({
   olderHost,
 }: Props & { setup?: boolean; windows?: boolean; cliSetup?: boolean; computer?: string; hostId?: string; olderHost?: { name: string; id: string } }) {
   const harness: HarnessId = isKnownHarness(settings.harness) ? settings.harness : "botkins";
+  // A computer that runs every bot on Botkins' own harness has nothing to choose.
+  const choosable = hasOtherHarnesses(settings);
   // An older computer reports and accepts "next" and "standard"; show the new names and answer in its own.
   const engine = harnessEngineOf(settings.harnessEngine);
   const toolLoading = settings.toolLoading ?? "auto";
@@ -206,22 +208,24 @@ export function HarnessSettings({
   );
   return (
     <Group title="Harness">
-      <div className="set-row stacked">
-        <div className="set-label">
-          <span className="set-name" id="harness-label">What runs your bots</span>
+      {choosable && (
+        <div className="set-row stacked">
+          <div className="set-label">
+            <span className="set-name" id="harness-label">What runs your bots</span>
+          </div>
+          <div className="harness-list" role="radiogroup" aria-labelledby="harness-label">
+            {option(BOTKINS_HARNESS)}
+            <details className="harness-others" open={othersOpen} onToggle={(e) => setOthersOpen(e.currentTarget.open)}>
+              <summary>
+                Other harnesses
+                {otherSelected && !othersOpen && <span className="harness-in-use">{otherSelected.name} in use</span>}
+              </summary>
+              {others.map(option)}
+            </details>
+          </div>
         </div>
-        <div className="harness-list" role="radiogroup" aria-labelledby="harness-label">
-          {option(BOTKINS_HARNESS)}
-          <details className="harness-others" open={othersOpen} onToggle={(e) => setOthersOpen(e.currentTarget.open)}>
-            <summary>
-              Other harnesses
-              {otherSelected && !othersOpen && <span className="harness-in-use">{otherSelected.name} in use</span>}
-            </summary>
-            {others.map(option)}
-          </details>
-        </div>
-      </div>
-      {harness === "botkins" && engine !== undefined && (
+      )}
+      {choosable && harness === "botkins" && engine !== undefined && (
         <div className="set-row">
           <div className="set-label">
             <span className="set-name">Harness engine</span>
@@ -251,7 +255,7 @@ export function HarnessSettings({
       <div className="set-row">
         <div className="set-label">
           <span className="set-name">Tool loading</span>
-          <small>{TOOL_LOADING_HELP[toolLoading]}</small>
+          <small>{TOOL_LOADING_HELP[toolLoading === "auto" && !choosable ? "deferred" : toolLoading]}</small>
         </div>
         <div className="set-control">
           <Choices
@@ -275,7 +279,7 @@ export function HarnessSettings({
       )}
       <SwitchRow
         label="Keep prompt cache longer"
-        help="With Botkins or Pi, keeps a chat's cache for an hour instead of five minutes where the provider allows it."
+        help={(choosable ? "With Botkins or Pi, keeps" : "Keeps") + " a chat's cache for an hour instead of five minutes where the provider allows it."}
         checked={settings.longPromptCache ?? true}
         onChange={(on) => void change({ longPromptCache: on }).catch(fail)}
       />
