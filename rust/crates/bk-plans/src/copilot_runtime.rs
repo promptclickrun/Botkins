@@ -233,6 +233,9 @@ impl Runtime {
             env.insert(TOKEN_VARIABLE.to_owned(), token.0.clone());
         }
         env.insert("COPILOT_RUNTIME_PROCESS_FILE_LOGGING".to_owned(), "1".to_owned());
+        // The packages carry the runtime without Microsoft's sign-in library (desktop/scripts/stage-app.mjs). It signs in with a
+        // Microsoft work account, and Botkins asks that of no runtime: its sign-in is GitHub's, and it gives it no MCP server.
+        env.insert("COPILOT_ENTRA_DISABLE_ONEAUTH".to_owned(), "1".to_owned());
         env.remove("NODE_DEBUG");
         let mut command = launched(&cli_launch(&launch.file, &args, &env, bk_core::platform()).map_err(|message| failed("EINVAL", message))?);
         command.env_clear().envs(&env).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);

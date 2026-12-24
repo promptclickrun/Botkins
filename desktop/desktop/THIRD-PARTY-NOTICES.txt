@@ -193,9 +193,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-The runtime also brings notices of its own, which stay beside its program, in
-node_modules/@microsoft/copilot-sdk-<system>/prebuilds/<system>/: Unicode.LICENSE.txt, and on a Mac
-and on Windows OneAuthInterop.LICENSE.txt.
+The runtime also brings a notice of its own, which stays beside its program, in
+node_modules/@microsoft/copilot-sdk-<system>/prebuilds/<system>/: Unicode.LICENSE.txt.
 
 The model prices in pricing/prices.json, and the ones refreshed into the data folder, come from
 LiteLLM's model_prices_and_context_window.json (github.com/BerriAI/litellm), MIT License,
