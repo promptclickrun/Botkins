@@ -11,7 +11,7 @@ use std::{
 };
 
 use bk_base::{Json, Value, json};
-use bk_state::{Chat, Docs, Message, Options, Run, State, Step, Store};
+use bk_state::{Chat, Doc, Docs, Message, Options, Run, State, Step, Store};
 
 /// Node with its own SQLite. Tests that need it say so and pass when it isn't there.
 fn node(arguments: &[&str]) -> Option<Vec<u8>> {
@@ -499,4 +499,16 @@ async fn many_threads_change_it_at_once_and_everything_is_there_afterwards() {
     let state = store.read();
     let words: Vec<usize> = state.chat("a").unwrap().messages.iter().map(|message| message.words().parse().unwrap()).collect();
     assert_eq!(words, (0..800).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_document_leaves_out_the_fields_it_is_told_to() {
+    let json = json!({"id": "c1", "botId": "ada", "title": "Tea", "sessions": {"ada": "s1"}, "savedForks": [{"messages": ["long"]}], "folder": "Home"});
+    let chat = Chat::from_map(json.as_object().cloned().expect("an object"));
+    let mut less = chat.to_map();
+    less.shift_remove("title");
+    less.shift_remove("sessions");
+    less.shift_remove("savedForks");
+    assert_eq!(chat.to_map_without(&["title", "sessions", "savedForks", "nothing"]), less);
+    assert_eq!(less.get("folder"), Some(&json!("Home")));
 }

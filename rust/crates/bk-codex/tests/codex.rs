@@ -29,7 +29,7 @@ const here = __dirname;
 if (process.argv[2] === '--version') { console.log('codex-cli 0.200.1'); process.exit(0); }
 const say = (message) => process.stdout.write(JSON.stringify(message) + '\n');
 const tell = (method, params) => say({ method, params });
-let bridge, policy, asked = 0;
+let bridge, policy, asked = 0, copies = 0;
 const waiting = new Map();
 const ask = (method, params) => new Promise((done) => { const id = 's' + ++asked; waiting.set(id, done); say({ id, method, params }); });
 const ended = (threadId, status = 'completed', error) => tell('turn/completed', { threadId, turn: { id: 'turn-1', status, error, durationMs: 5 } });
@@ -40,12 +40,12 @@ const reply = (threadId, text) => {
   const used = { inputTokens: 100, cachedInputTokens: 40, outputTokens: 7, totalTokens: 107 };
   tell('thread/tokenUsage/updated', { threadId, tokenUsage: { total: used, last: used, modelContextWindow: 200000 } });
 };
-async function turn(threadId, text) {
+async function turn(threadId, text, approvals) {
   const command = { id: 'cmd', type: 'commandExecution', command: 'touch made', cwd: '/tmp', status: 'inProgress' };
   if (text.includes('run')) {
     tell('item/started', { threadId, item: command });
     let said = 'unasked';
-    if (policy === 'untrusted') said = (await ask('item/commandExecution/requestApproval', { threadId, itemId: 'cmd', command: command.command, cwd: command.cwd })).decision;
+    if (approvals === 'untrusted') said = (await ask('item/commandExecution/requestApproval', { threadId, itemId: 'cmd', command: command.command, cwd: command.cwd })).decision;
     tell('item/completed', { threadId, item: { ...command, status: said === 'decline' ? 'declined' : 'completed', aggregatedOutput: '' } });
     reply(threadId, said);
   } else if (text.includes('tool')) {
@@ -62,6 +62,10 @@ async function turn(threadId, text) {
     return;
   } else if (text.includes('wait')) {
     return;
+  } else if (text.includes('refuse')) {
+    return ended(threadId, 'failed', { message: 'No access to the model.' });
+  } else if (text.includes('silent')) {
+    // Ends with nothing said.
   } else {
     reply(threadId, 'Hello from Codex.');
   }
@@ -82,8 +86,9 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   }
   if (method === 'turn/start') {
     answer({ turn: { id: 'turn-1' } });
-    return void turn(params.threadId, params.input[0].text);
+    return void turn(params.threadId, params.input[0].text, params.approvalPolicy ?? policy);
   }
+  if (method === 'thread/fork') return answer({ thread: { id: 'copy-' + ++copies } });
   if (method === 'turn/interrupt') { answer({}); return ended(params.threadId, 'interrupted'); }
   if (method === 'thread/unsubscribe') { answer({}); return tell('thread/closed', { threadId: params.threadId }); }
   if (method === 'thread/read') return answer({ thread: { status: { type: 'active' } } });
@@ -164,6 +169,7 @@ impl World {
             "sessionId": "chat-1", "folder": self.path(), "approval": approval, "established": established, "hasReplies": established,
             "model": {"provider": "codex", "model": "gpt-test", "reasoningEffort": "low"},
             "tools": [{"name": "bot_memory", "description": "Remembers.", "parameters": {"type": "object"}}],
+            "mcpServers": {"mail": {"type": "stdio", "command": "mail-server"}},
         }))
         .unwrap();
         let desk = Desk { workspace: self.workspace.clone(), bridge: self.bridge.clone(), data_dir: self.path().join("data"), compute: None };
@@ -185,6 +191,10 @@ async fn say(session: &Arc<dyn AgentSession>, prompt: &str) -> Result<Sent, Fail
     let message = Map::from_iter([("prompt".to_owned(), json!(prompt))]);
     let params = SendParams { session_id: "chat-1".into(), turn: format!("run-{prompt}"), message, timeout_ms: None };
     tokio::time::timeout(Duration::from_secs(30), session.send(params, CancellationToken::new())).await.expect("a turn that ends")
+}
+
+async fn aside(session: &Arc<dyn AgentSession>, question: &str) -> Result<String, Failure> {
+    tokio::time::timeout(Duration::from_secs(30), session.side_question(question)).await.expect("an answer")
 }
 
 fn model() -> Map<String, Value> {
@@ -309,5 +319,51 @@ async fn a_program_that_dies_with_a_call_open_ends_the_turn_and_names_it() {
     assert_eq!(failure.code, None);
     assert_eq!(world.workspace.events("tool.execution_complete")[0].data["success"], false);
     assert_eq!(world.sent("turn/start").len(), 1);
+    agent.stop().await;
+}
+
+#[tokio::test]
+async fn a_side_question_asks_a_copy_of_the_thread_while_a_reply_is_written() {
+    let world = World::new("amazonBedrock").await;
+    let agent = world.agent();
+    // Run everything: the copy still changes nothing.
+    let session = world.open(&agent, "all", false).await;
+    world.session.set(session.clone()).ok().unwrap();
+    let running = session.clone();
+    let turn = tokio::spawn(async move { say(&running, "wait").await });
+    while !world.workspace.log().iter().any(|seen| matches!(seen, Seen::Steerable(turn, true) if turn == "run-wait")) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // What Codex asks of the copy is turned down, and no person is asked.
+    assert_eq!(aside(&session, "run it?").await.unwrap(), "decline");
+    let fork = &world.sent("thread/fork")[0];
+    assert_eq!((fork["threadId"].as_str(), fork["ephemeral"].as_bool(), fork["excludeTurns"].as_bool()), (Some("thr-1"), Some(true), Some(true)));
+    assert_eq!((fork["approvalPolicy"].as_str(), fork["sandbox"].as_str()), (Some("never"), Some("read-only")));
+    // Neither Botkins' tools nor the chat's own servers: the sandbox doesn't hold those.
+    for server in ["mcp_servers.botkins", "mcp_servers.mail"] {
+        assert_eq!(fork["config"][server]["enabled"], false, "{server}");
+    }
+    assert_eq!(fork["config"]["mcp_servers.mail"]["command"], "mail-server");
+    let asked = world.sent("turn/start").pop().unwrap();
+    assert_eq!((asked["threadId"].as_str(), asked["input"][0]["text"].as_str()), (Some("copy-1"), Some("run it?")));
+    assert_eq!((asked["approvalPolicy"].as_str(), asked["sandboxPolicy"]["type"].as_str()), (Some("untrusted"), Some("readOnly")));
+
+    // The conversation has heard nothing of it, and its reply goes on.
+    assert!(session.is_working());
+    assert!(world.sent("turn/interrupt").is_empty());
+    assert!(world.workspace.events("assistant.message_delta").is_empty());
+    assert!(world.workspace.events("assistant.usage").is_empty());
+    assert!(!world.workspace.log().iter().any(|seen| matches!(seen, Seen::Permission(_) | Seen::Started { .. })));
+
+    // What goes wrong is said, and every copy is let go.
+    assert_eq!(aside(&session, "refuse this").await.unwrap_err().message, "No access to the model.");
+    assert_eq!(aside(&session, "stay silent").await.unwrap_err().message, "ChatGPT returned an empty side answer.");
+    let let_go: Vec<Value> = world.sent("thread/unsubscribe").iter().map(|sent| sent["threadId"].clone()).collect();
+    assert_eq!(let_go, ["copy-1", "copy-2", "copy-3"]);
+
+    session.abort();
+    turn.await.unwrap().unwrap();
+    session.close(true).await;
     agent.stop().await;
 }

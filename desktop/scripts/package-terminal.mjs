@@ -11,7 +11,7 @@
 //
 //   bin/              botkins (the command), botkins-host (the host) and bk-exec, from rust/
 //   share/botkins/    what they read: the bundled skills, the design kit, the drivers for the screen and speech,
-//                     and GitHub's runtime for the Copilot plan
+//                     GitHub's runtime for the Copilot plan, and the third-party notices
 //   docker/desktop/   Linux: the private desktop
 //   cli/botkins.mjs   passes on to bin/botkins: the updater of a release before this one starts it with Node.js
 //   package.json      the version, as an updater reads it
@@ -65,10 +65,12 @@ function writePackage(stage) {
 }
 
 /** The Rust host: three programs, and what they read beside them. */
-function stageRust({ stage, system, arch, host, log }) {
+function stageRust({ stage, system, arch, host, modules, log }) {
   host({ platform: system === "macos" ? "darwin" : "linux", arch, destDir: join(stage, "bin"), log });
   const share = join(stage, "share", "botkins");
   stageForHost(share);
+  // The licenses of what the tarball carries, GitHub's Copilot runtime among them.
+  copyFileSync(join(root, "desktop", "THIRD-PARTY-NOTICES.txt"), join(share, "THIRD-PARTY-NOTICES.txt"));
   // The key that an update's signature is checked with.
   cpSync(join(root, "desktop", "linux-service", "botkins-release.asc"), join(stage, "desktop", "linux-service", "botkins-release.asc"));
   mkdirSync(join(stage, "cli"), { recursive: true });
@@ -76,15 +78,17 @@ function stageRust({ stage, system, arch, host, log }) {
   writePackage(stage);
   stageDrivers({ folder: share, system, arch });
   const target = { platform: system === "macos" ? "darwin" : "linux", arch };
-  if (process.env.BOTKINS_SKIP_COPILOT_DOWNLOAD !== "1") withModules(target, (modules) => stageCopilot({ folder: share, modules, ...target }));
+  const copilot = (from) => stageCopilot({ folder: share, modules: from, ...target });
+  if (process.env.BOTKINS_SKIP_COPILOT_DOWNLOAD !== "1") modules ? copilot(modules) : withModules(target, copilot);
 }
 
 /**
  * Builds the tarballs into `out`.
  * @param options.host  Puts the host's programs into a folder. A test gives its own.
+ * @param options.modules  A node_modules with GitHub's Copilot runtime, instead of the locked one. For a test.
  * @returns the names of the files it wrote.
  */
-export function build({ out, only = RELEASE_TARGETS, host = stageHost, log = console.log } = {}) {
+export function build({ out, only = RELEASE_TARGETS, host = stageHost, modules, log = console.log } = {}) {
   mkdirSync(out, { recursive: true });
   const built = [];
   for (const target of only) {
@@ -96,7 +100,7 @@ export function build({ out, only = RELEASE_TARGETS, host = stageHost, log = con
     try {
       mkdirSync(stage, { recursive: true });
       if (system === "linux") cpSync(join(root, "docker", "desktop"), join(stage, "docker", "desktop"), { recursive: true });
-      stageRust({ stage, system, arch, host, log });
+      stageRust({ stage, system, arch, host, modules, log });
       const file = name + ".tar.gz";
       execFileSync("tar", [...tarOwner(), "-czf", join(out, file), "-C", work, name], { stdio: "inherit", env: { ...process.env, COPYFILE_DISABLE: "1" } });
       built.push(file);

@@ -1,6 +1,6 @@
 // A program that speaks the Agent Client Protocol, for the tests: what a prompt's last line says
 // decides what it does. It writes what it heard to $STANDIN_HOME/seen.jsonl.
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -110,11 +110,17 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const env = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME ?? null };
   note({ method, params, ...(method === "initialize" && { env }) });
   if (method === "initialize") {
-    return reply({
+    // A mark is for the one start that finds it.
+    const once = (name) => home && existsSync(join(home, name)) && (rmSync(join(home, name)), true);
+    if (once("fails")) return send({ id, error: { code: -32603, message: "standin couldn't start" } });
+    // A program that hangs doesn't end because its input does: only a kill ends it.
+    if (once("hangs")) return void setTimeout(() => process.exit(0), 300000);
+    const hello = () => reply({
       protocolVersion: 1,
       agentCapabilities: { loadSession: true, mcpCapabilities: { http: true } },
       agentInfo: { name: "standin", title: "Stand-in", version: "1.2.3" },
     });
+    return once("slow") ? void setTimeout(hello, 700) : hello();
   }
   if (method === "session/new") {
     if (existsSync(join(home, "signed-out"))) return send({ id, error: { code: -32000, message: "Authentication required" } });

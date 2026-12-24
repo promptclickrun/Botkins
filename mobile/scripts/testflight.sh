@@ -7,6 +7,7 @@
 # ASC_KEY_ID      an App Store Connect API key's id. Its file is ~/.appstoreconnect/private_keys/AuthKey_<id>.p8.
 # ASC_ISSUER_ID   the issuer id shown above the keys in App Store Connect › Users and Access › Integrations.
 # TEAM_ID         the identifier for the Apple developer team that signs the app.
+# BOTKINS_CARPLAY 1 builds the app with CarPlay. Nothing uploads if the signed app then lacks it.
 #
 # The upload is signed with the "Apple Distribution" certificate in this Mac's keychain and the
 # provisioning profiles named in scripts/ExportOptions.plist: one with HomeKit for the iPhone app,
@@ -26,7 +27,7 @@ cp scripts/ExportOptions.plist "$OUT/ExportOptions.plist"
 /usr/bin/plutil -insert teamID -string "$TEAM_ID" "$OUT/ExportOptions.plist"
 
 npx tsc --noEmit
-node --import tsx --test --test-concurrency=2 "tests/*.test.ts"
+BOTKINS_CARPLAY= node --import tsx --test --test-concurrency=2 "tests/*.test.ts"
 # The Live Activity's pictures come from the design kit.
 node scripts/build-widget-assets.mjs
 # The native project follows app.config.ts (fonts, permissions, the build number, and Apple's
@@ -37,6 +38,13 @@ xcodebuild -workspace ios/Botkins.xcworkspace -scheme Botkins -configuration Rel
   -destination 'generic/platform=iOS' -archivePath "$OUT/Botkins.xcarchive" -derivedDataPath ios/build-release \
   archive DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates \
   -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+if [ "${BOTKINS_CARPLAY:-}" = 1 ]; then
+  APP="$OUT/Botkins.xcarchive/Products/Applications/Botkins.app"
+  codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -q com.apple.developer.carplay-voice-based-conversation &&
+    /usr/bin/plutil -convert xml1 -o - "$APP/Info.plist" | grep -q CPTemplateApplicationSceneSessionRoleApplication ||
+    { echo "BOTKINS_CARPLAY=1, but the signed app has no CarPlay. Not uploaded." >&2; exit 1; }
+fi
 
 xcodebuild -exportArchive -archivePath "$OUT/Botkins.xcarchive" -exportPath "$OUT/upload" \
   -exportOptionsPlist "$OUT/ExportOptions.plist" \

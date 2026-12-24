@@ -10,6 +10,11 @@ const KEYS = "[^\\n]*\\n +takes: [^\\n]*\\n";
 /** What the JavaScript command line says, and what this one says there. */
 const WORDS = [
   ["Checks Node.js, the data folder", "Checks the data folder"],
+  // This host's Copilot SDK and runtime update with Botkins. An older host installs them itself, so the option stays.
+  ["Update a provider CLI or the GitHub Copilot SDK and runtime when idle", "Update a provider CLI when idle"],
+  ["The GitHub Copilot runtime's release channel. Botkins keeps the choice", "The Copilot runtime's release channel, for a host on 0.18.2 or earlier. Botkins keeps the choice"],
+  ["Run `botkins providers update copilot` to update this host's copy of the GitHub Copilot SDK from npm. Botkins uses stable releases in the same major version and leaves global installs alone. On a host that reports the Copilot runtime, the same command also updates the runtime; `--channel prerelease` opts in to preview runtimes and `--channel stable` goes back.", "GitHub Copilot's SDK and runtime update with Botkins. A host on 0.18.2 or earlier installs them itself: there `botkins providers update copilot` updates both, and `--channel prerelease` or `--channel stable` chooses the runtime."],
+  ["Run `botkins providers update copilot` to install available updates when idle.", "They update with Botkins. A host on 0.18.2 or earlier installs them itself, with `botkins providers update copilot`."],
   ["Let the Botkins harness (not Botkins legacy) use the execute tool", "Let bots use the execute tool"],
   ["Keep Botkins harness chats (not Botkins legacy) warm with", "Keep chats warm with"],
   ["The Botkins harness's model meter after each tool round:", "The model meter after each tool round:"],

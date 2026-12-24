@@ -5,10 +5,9 @@ use std::sync::LazyLock;
 
 use bk_base::{Json, js, json::truthy};
 use bk_state::{Chat, Message, Run};
-use fancy_regex::Regex;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::jsre::{re, replace_all};
+use crate::jsre::{Regex, re, replace_all};
 
 /// "from now on", "always", "never": a line that is a standing rule.
 pub static RULE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(from now on|going forward|always|never|stop doing|don'?t ever|do not ever)\b", ""));

@@ -157,6 +157,46 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+GitHub's Copilot SDK and its runtime, for the Copilot plan, are in Botkins' packages. Their packages
+say MIT License and bring no copy of it. This is the license of their public repository,
+github.com/microsoft/copilot-sdk:
+
+@microsoft/copilot-sdk
+@microsoft/copilot-sdk-darwin-arm64
+@microsoft/copilot-sdk-darwin-x64
+@microsoft/copilot-sdk-linux-arm64
+@microsoft/copilot-sdk-linux-x64
+@microsoft/copilot-sdk-linuxmusl-arm64
+@microsoft/copilot-sdk-linuxmusl-x64
+@microsoft/copilot-sdk-win32-arm64
+@microsoft/copilot-sdk-win32-x64
+
+MIT License
+
+Copyright GitHub, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The runtime also brings notices of its own, which stay beside its program, in
+node_modules/@microsoft/copilot-sdk-<system>/prebuilds/<system>/: Unicode.LICENSE.txt, and on a Mac
+and on Windows OneAuthInterop.LICENSE.txt.
+
 The model prices in pricing/prices.json, and the ones refreshed into the data folder, come from
 LiteLLM's model_prices_and_context_window.json (github.com/BerriAI/litellm), MIT License,
 Copyright (c) 2023 Berri AI. The license text is the same as T3 Code's below, with that notice.

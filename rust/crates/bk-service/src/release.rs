@@ -8,6 +8,7 @@
 use std::path::Path;
 
 use bk_base::{Error, Result};
+use bk_care::web::{certificate_failure, trusting};
 use sha2::{Digest, Sha256};
 
 use crate::{fsx, install::BoxFuture};
@@ -31,7 +32,7 @@ pub struct Http {
 
 impl Http {
     pub fn new(user_agent: &str) -> Self {
-        let client = reqwest::Client::builder().user_agent(user_agent).timeout(std::time::Duration::from_secs(300)).build().unwrap_or_default();
+        let client = trusting(reqwest::Client::builder()).user_agent(user_agent).timeout(std::time::Duration::from_secs(300)).build().unwrap_or_default();
         Self { client }
     }
 }
@@ -40,7 +41,8 @@ impl Fetch for Http {
     fn get<'a>(&'a self, url: &'a str, file: &'a Path) -> BoxFuture<'a, std::result::Result<u16, String>> {
         Box::pin(async move {
             use tokio::io::AsyncWriteExt;
-            let mut response = self.client.get(url).send().await.map_err(|error| error.to_string())?;
+            let mut response =
+                self.client.get(url).send().await.map_err(|error| certificate_failure(&error).map_or_else(|| error.to_string(), str::to_owned))?;
             let status = response.status().as_u16();
             if !response.status().is_success() {
                 return Ok(status);

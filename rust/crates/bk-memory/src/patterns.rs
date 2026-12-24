@@ -3,9 +3,7 @@
 
 use std::sync::LazyLock;
 
-use fancy_regex::Regex;
-
-use crate::jsre::re;
+use crate::jsre::{Regex, re};
 
 pub const REDACT: &str = "[redacted]";
 
@@ -229,3 +227,31 @@ pub static INJECTION: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
         ),
     ]
 });
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The guard checks every memory with all of these. One that lands on the slow engine by accident
+    /// makes each check many times longer, and gives the same answers.
+    #[test]
+    fn only_a_pattern_with_a_look_around_runs_on_the_slow_engine() {
+        let slow = |patterns: &mut dyn Iterator<Item = &Regex>| {
+            patterns
+                .filter(|pattern| match pattern {
+                    Regex::Plain(_) => false,
+                    Regex::Around { loose, .. } => {
+                        assert!(loose.is_some(), "a pattern is asked about every text");
+                        true
+                    }
+                })
+                .count()
+        };
+        assert_eq!(slow(&mut SECRET_PATTERNS.iter().map(|(pattern, _)| pattern)), 0);
+        assert_eq!(slow(&mut SECRET_AND_ID.iter().map(|(_, pattern)| pattern)), 0);
+        assert_eq!(slow(&mut INJECTION.iter().map(|(_, pattern)| pattern)), 0);
+        assert_eq!(slow(&mut SENSITIVE.iter().map(|(_, pattern)| pattern)), 1, "the precise place");
+        assert_eq!(slow(&mut FEED_SENSITIVE.iter()), 2, "the two of coordinates");
+        assert_eq!(slow(&mut std::iter::once(&*CARD_CANDIDATE)), 1);
+    }
+}
