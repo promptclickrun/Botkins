@@ -8,7 +8,7 @@ import type { MarketAgent, McpCatalogEntry } from "@/link/types";
 import { Badge, Button, IconTile, radius, Row, space, T, Tap, useTheme } from "@/ui";
 import { agentHref } from "./agents/logic";
 import { BotArt, BrandIcon, useBrandTint } from "./art";
-import { appBadge, asksFirst, cardLine, COMPOSIO_ROW, deliverableLine, entryLine, entryPlan, entryState, jobLine } from "./catalog";
+import { appBadge, asksFirst, cardLine, COMPOSIO_ROW, entryLine, entryPlan, entryState, jobLine } from "./catalog";
 import { CheckBadge } from "./parts";
 
 // Ids are opaque and may hold any character, so they travel as query parameters.
@@ -224,7 +224,7 @@ export const BotCard = memo(function BotCard({ agent, width }: { agent: MarketAg
   );
 });
 
-/** A starter: a tall card with a big art band, its Botkin, its name, its job, what it hands back, and Add. */
+/** A starter: a tall card with a big art band, its Botkin, its name, its job and Add. What it hands back is on its page. */
 export const StarterCard = memo(function StarterCard({ agent, width = CARD.starter.width }: { agent: MarketAgent; width?: number }) {
   const { colors } = useTheme();
   return (
@@ -237,9 +237,6 @@ export const StarterCard = memo(function StarterCard({ agent, width = CARD.start
           </T>
           <T variant="subhead" color="ink2" numberOfLines={2} style={{ minHeight: 40 }}>
             {jobLine(agent)}
-          </T>
-          <T variant="caption" color="muted" numberOfLines={1}>
-            {deliverableLine(agent)}
           </T>
         </View>
       </Tap>

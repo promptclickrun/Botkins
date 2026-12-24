@@ -253,7 +253,7 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
   const toggle = (next: boolean) => { setOpen(next); onVisible?.(next); };
   const actions = [
     ...(project?.folder ? [{ id: "changes", title: "Project changes", subtitle: diff ? diff.added + " lines added · " + diff.removed + " removed" : undefined }] : []),
-    ...(onNew ? [{ id: "new", title: "New thread", subtitle: project ? "In " + project.name : bot ? "With " + bot.name : undefined }] : []),
+    ...(onNew ? [{ id: "new", title: "New thread", subtitle: project ? "In " + project.name : undefined }] : []),
     ...(editChannel ? [{ id: "channel", title: "Edit channel" }] : []),
     ...(!chat.main && canShare && (mine ? teamSize > 1 : place === "invited") ? [{ id: "people", title: invite ? "Invite" : "People in this chat", image: mine ? "person.badge.plus" : "person.2" }] : []),
     // Before the first message the chat can still change its project and mode.
@@ -271,7 +271,7 @@ function ChatMenu({ chat, bot, bots, started, working, projects, settings, onArc
     {prompt.node}
     {open && <ChatOptions
       key={JSON.stringify([chat.hostId, chat.id, chat.activeFork])}
-      contextSummary={used !== undefined ? "Context · " + used + "% used" + (cacheSummary ? " · " + cacheSummary : "") : undefined}
+      contextSummary={used !== undefined ? used + "% of context used" + (cacheSummary ? " · " + cacheSummary : "") : undefined}
       main={chat.main}
       started={started}
       actions={actions}
@@ -325,12 +325,12 @@ function RoutineBanner({ chat }: { chat: ChatSummary }) {
       onPress={() => router.push({ pathname: "/routine/[id]", params: { id: chat.id } })}
       feel="select"
       sink={0.98}
-      accessibilityLabel={"Routine, " + (routine.name ?? chat.title)}
+      accessibilityLabel={"Flow, " + (routine.name ?? chat.title)}
       style={{ marginHorizontal: space.lg, marginBottom: space.sm, minHeight: 44, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.md, borderRadius: radius.md, backgroundColor: colors.infoSoft }}
     >
       <Repeat size={16} color={colors.info} strokeWidth={2.4} />
       <T variant="subhead" weight="600" color="info" numberOfLines={1} style={{ flex: 1 }}>
-        {routine.name ?? "Routine"}
+        {routine.name ?? "Flow"}
       </T>
       <ChevronRight size={16} color={colors.info} strokeWidth={2.4} />
     </Tap>
@@ -413,7 +413,7 @@ function Hello({ chat, bot, bots, projects, settings, onPick, canChooseProject }
           <View style={{ gap: space.sm }}>
             {!!chat.topicChannel.purpose && <T center>{chat.topicChannel.purpose}</T>}
             <T center variant="subhead" color="muted">
-              {group ? "Mention one or more agents with @, or @everyone. " + (bot?.name ?? "The Lead") + " answers when it’s unclear who should help." : (bot?.name ?? "Your agent") + " replies here."}
+              {(bot?.name ?? (group ? "The Lead" : "Your bot")) + (group ? " answers unless you @ someone. Use @everyone to ask them all." : " replies here.")}
             </T>
           </View>
         )}

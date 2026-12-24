@@ -220,7 +220,7 @@ export function KeyedSettings({ provider, keyed, sourceHostId }: { provider: Pro
           Fix what's marked, then save again.
         </T>
       )}
-      <Button title="Save" size="lg" wide loading={saving} disabled={!changed} onPress={() => void save()} />
+      {changed && <Button title="Save" size="lg" wide loading={saving} onPress={() => void save()} />}
     </View>
   );
 }

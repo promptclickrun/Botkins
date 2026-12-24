@@ -148,66 +148,22 @@ export function hostOfOrigin(origin: string): string {
   }
 }
 
-/** Plain summary lines for the five top-level Permissions screen rows. */
+/** How a use of a remembered approval ended, as its pill says it. */
+export const auditOutcomeLabel = (outcome: string): string => outcome.charAt(0).toUpperCase() + outcome.slice(1).replace(/_/g, " ");
+
+/** The rows of Bot access. A subtitle says only what the count beside it does not. */
 export function permissionsRows(overview: PermissionsOverview | null): Array<{
   id: PermissionsSectionId;
   title: string;
   count: number;
-  subtitle: string;
+  subtitle?: string;
 }> {
-  const bots = overview?.bots.count ?? 0;
-  const routines = overview?.routines.count ?? 0;
-  const routinesScoped = overview?.routines.scopedCount ?? 0;
-  const spaces = overview?.spaces.count ?? 0;
-  const spacesScoped = overview?.spaces.scopedCount ?? 0;
-  const recipients = overview?.recipients.count ?? 0;
-  const codes = overview?.codes.count ?? 0;
+  const narrowed = (count = 0) => (count ? `${count} narrowed` : undefined);
   return [
-    {
-      id: "bots",
-      title: "Bots",
-      count: bots,
-      subtitle: overview
-        ? overview.bots.allProjects
-          ? `${bots} ${bots === 1 ? "bot" : "bots"} · All projects enabled`
-          : `${bots} ${bots === 1 ? "bot" : "bots"} · Per-bot project access`
-        : "Project access and per-bot tool policies",
-    },
-    {
-      id: "routines",
-      title: "Routines",
-      count: routines,
-      subtitle: overview
-        ? `${routines} ${routines === 1 ? "routine" : "routines"}${routinesScoped ? ` · ${routinesScoped} narrowed` : ""}`
-        : "Narrow connector scopes for scheduled runs",
-    },
-    {
-      id: "spaces",
-      title: "Spaces",
-      count: spaces,
-      subtitle: overview
-        ? `${spaces} ${spaces === 1 ? "Space" : "Spaces"}${spacesScoped ? ` · ${spacesScoped} narrowed` : ""}`
-        : "Per-Space Read and Write connector limits",
-    },
-    {
-      id: "recipients",
-      title: "Recipients",
-      count: recipients,
-      subtitle: overview
-        ? recipients === 0
-          ? "No standing recipient approvals"
-          : `${recipients} standing ${recipients === 1 ? "approval" : "approvals"}`
-        : "Standing email and iMessage recipient grants",
-    },
-    {
-      id: "codes",
-      title: "Codes",
-      count: codes,
-      subtitle: overview
-        ? codes === 0
-          ? "No active verification codes"
-          : `${codes} active in-memory ${codes === 1 ? "handle" : "handles"}`
-        : "Protected in-memory one-time code handles",
-    },
+    { id: "bots", title: "Bots", count: overview?.bots.count ?? 0, subtitle: overview ? (overview.bots.allProjects ? "All projects" : "Chosen per bot") : undefined },
+    { id: "routines", title: "Flows", count: overview?.routines.count ?? 0, subtitle: narrowed(overview?.routines.scopedCount) },
+    { id: "spaces", title: "Spaces", count: overview?.spaces.count ?? 0, subtitle: narrowed(overview?.spaces.scopedCount) },
+    { id: "recipients", title: "Recipients", count: overview?.recipients.count ?? 0, subtitle: "People bots can write to without asking" },
+    { id: "codes", title: "Verification codes", count: overview?.codes.count ?? 0, subtitle: "One-time codes in use now" },
   ];
 }

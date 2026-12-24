@@ -1,4 +1,4 @@
-// The Tasks pickers ("task-factory-v1"): Project, Filter and Swimlanes as glass pills with menus, not chip rows.
+// The Tasks pickers ("task-factory-v1"): Project, Filter and Group by as glass pills with menus, not chip rows.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createElement as el } from "react";
@@ -85,12 +85,13 @@ test("Filter picker lists All, the built-in presets and saved filters, and the e
   assert.ok(!filterPicker({ presets, active: undefined, empty: false, canSave: false }).actions.some((a) => a.id === "filter-save"));
 });
 
-test("Swimlanes picker shows Lanes: <mode> with a check on the current mode", () => {
+test("Group by picker says how the cards are grouped, with a check on the current one", () => {
   const { swimlanePicker } = load();
   const lanes = swimlanePicker(SWIMLANE_MODES, "assignee");
-  assert.equal(lanes.label, "Lanes: By assignee");
-  assert.equal(lanes.value, "By assignee");
-  assert.deepEqual(lanes.actions.map((a) => a.title), ["None", "By epic", "By assignee", "By priority"]);
+  assert.equal(lanes.label, "By assignee");
+  assert.equal(lanes.value, "Assignee");
+  assert.equal(swimlanePicker(SWIMLANE_MODES, "none").label, "Group by");
+  assert.deepEqual(lanes.actions.map((a) => a.title), ["None", "Epic", "Assignee", "Priority"]);
   assert.deepEqual(on(lanes.actions), ["lanes:assignee"]);
 });
 

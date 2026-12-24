@@ -203,7 +203,7 @@ export function consent(about: { contents: PluginContents; starts?: unknown }, v
 /** A chip over the list: everything, one marketplace, or what is installed. */
 export type PluginChip = { key: string; label: string; marketplace?: string };
 export function pluginChips(marketplaces: PluginMarketplace[] | undefined): PluginChip[] {
-  return [{ key: "all", label: "All" }, ...(marketplaces ?? []).map((market) => ({ key: "m:" + market.id, label: market.name, marketplace: market.id })), { key: "installed", label: "Installed" }];
+  return [{ key: "all", label: "All" }, ...(marketplaces ?? []).map((market) => ({ key: "m:" + market.id, label: market.name, marketplace: market.id })), { key: "installed", label: "Added" }];
 }
 
 /** The quiet line under a plugin's name in a list: its author, else where it comes from. */

@@ -2424,7 +2424,7 @@ export class SecureInputs {
                   ...wfAuditMeta,
                 });
                 throw new Error(
-                  "The Botkins credential vault is locked. Unlock it in Settings › Credentials before using saved credentials.",
+                  "The Botkins credential vault is locked. Unlock it in Settings › Credential Vault before using saved credentials.",
                 );
               }
 
@@ -2597,7 +2597,7 @@ export class SecureInputs {
                   throw new Error("Native secure fill is unavailable on this computer.");
                 }
                 if (typeof this.ws.computerUse?.enabled === "function" && !this.ws.computerUse.enabled()) {
-                  throw new Error("Computer use is off on this computer. Turn it on in Settings › Access.");
+                  throw new Error("Computer use is off on this computer. Turn it on in Settings › Bot access.");
                 }
                 nativeTarget = this.ws.computerUse.resolveCachedSecureTarget(parsedNative);
                 const destNorm = normalizeDestination("native_fill", { app: nativeTarget.app, pid: nativeTarget.pid });

@@ -182,14 +182,6 @@
 .wiki .wiki-nav-foot .btn:disabled {
   opacity: 0.5;
 }
-.wiki .wiki-icon-button.small {
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-}
-.wiki-icon-button:disabled {
-  opacity: 0.45;
-}
 
 /* ------------------------------------------------------------------ main */
 /* The views are .page columns of their own; the pane only scrolls. */
@@ -426,17 +418,11 @@
   padding-top: 22px;
   border-top: 1px solid var(--line);
 }
-.wiki-related:empty {
-  display: none;
-}
 .wiki-related-block > .group,
 .wiki-related-block > ul.group {
   list-style: none;
   margin: 0;
   padding: 0;
-}
-.wiki-related-block > .group-foot {
-  margin-top: 0;
 }
 .wiki .wiki-related-row {
   min-height: 46px;

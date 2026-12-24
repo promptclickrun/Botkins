@@ -10,14 +10,13 @@ import ModelPicker, { ModelBadge } from "./ModelPicker";
 import { pickerHost } from "./ModelPickerHost";
 import { CompactOnResumeSettings } from "./Preferences";
 import { effortLabel, findModel, isConnected, modelName, PROVIDER_NAMES, tokenCount, useModelCatalog, useProviders } from "./providers";
-import { hasModelRouter, RouterRow } from "./RouterSettings";
+import { hasModelRouter, routerSummary } from "./RouterSettings";
 import { SettingsLink } from "./SettingsNavigation";
-import { COMPUTER_USE_MODEL_CAP, MODEL_HELP, MODEL_INHERIT, MODEL_TITLE } from "./shared/computerUseMode";
+import { COMPUTER_USE_MODEL_CAP, MODEL_INHERIT, MODEL_TITLE } from "./shared/computerUseMode";
 import { memberTeam } from "./teamAccess";
-import { Group, SwitchRow } from "./SettingsRows";
+import { Group, More, SwitchRow } from "./SettingsRows";
 import { levelIssue } from "./shared/modelPicker";
 import { fastFlip } from "./thinking";
-import { thinkingStyleOf, thinkingStyles } from "./shared/thinkingScene";
 import { quietLabel, type SectionId } from "./settingsLayout";
 import { BACKDROPS, backdropOf } from "./themes";
 import type { Bot, ModelChoice, ModelHold, Preferences, State } from "./types";
@@ -25,12 +24,11 @@ import type { Bot, ModelChoice, ModelHold, Preferences, State } from "./types";
 /** The owner's Avatar generation model ("avatar-generation-v2", on a computer with Bot Studio's generated avatars). */
 const AVATAR_MODEL_CAPS = ["avatar-generation-v2", "generated-avatars-v1"] as const;
 const AVATAR_MODEL_TITLE = "Avatar generation";
-const AVATAR_MODEL_AUTO = "Automatic";
-const AVATAR_MODEL_HELP = "Bot Studio draws avatars with it. Automatic uses a faster model with Low reasoning on your default model's plan when it can.";
+const AVATAR_MODEL_HELP = "A faster model with Low reasoning, on your default model's plan.";
 
 type Target = {
   scope: "global" | "bot" | "routines" | "subagents" | "computerUse" | "avatar" | "compaction" | "upkeep" | "backup";
-  title: string; value?: ModelChoice; inherited?: ModelChoice; help?: string; bot?: Bot; capability?: string | readonly string[]; ownerOnly?: boolean;
+  title: string; value?: ModelChoice; inherited?: ModelChoice; unset?: string; help?: string; bot?: Bot; capability?: string | readonly string[]; ownerOnly?: boolean;
 };
 
 function PickerSheet({ target, state, bot, close, open }: {
@@ -79,33 +77,37 @@ export function SettingsModels({ page, state, bots, preferences, bot, change, op
   const speed = settings.fastMode ?? "off";
   const fast = info?.fastModes;
   const connected = error ? "Unavailable" : providers ? providers.filter(isConnected).length + " connected" : "Loading…";
-  const global: Target = { scope: "global", title: "Default model", value: choice };
+  const global: Target = { scope: "global", title: "Default model", value: choice, unset: "Not set" };
   const overrides: Target[] = [
-    { scope: "routines", title: "Default routines model", value: settings.routineModel, inherited: choice, capability: "routine-models-v1", help: "Otherwise follows the routine's bot." },
-    { scope: "subagents", title: "Default subagents model", value: settings.subagentModel, capability: "subagent-models-v1", help: "Otherwise follows the parent chat." },
-    { scope: "computerUse", title: MODEL_TITLE, value: settings.computerUseModel, capability: COMPUTER_USE_MODEL_CAP, help: MODEL_HELP, ownerOnly: true },
-    { scope: "avatar", title: AVATAR_MODEL_TITLE, value: settings.avatarModel, capability: AVATAR_MODEL_CAPS, help: AVATAR_MODEL_HELP, ownerOnly: true },
-    { scope: "backup", title: "Backup model", value: settings.backupModel, capability: "model-failover-v1", help: "Takes over at a usage limit or sign-out when it can handle the work." },
-    { scope: "compaction", title: "Default compaction model", value: settings.compactionModel, capability: "compaction-models-v1", help: "Otherwise uses the chat's model to summarize it." },
-    { scope: "upkeep", title: "Default upkeep model", value: settings.upkeepModel, capability: "upkeep-v1", help: "Upkeep and proactive alerts use the bot's low-cost model if you leave this unset." },
+    { scope: "backup", title: "Backup model", value: settings.backupModel, unset: "Off", capability: "model-failover-v1", help: "Takes over at a usage limit or sign-out." },
+    { scope: "routines", title: "Routines model", value: settings.routineModel, inherited: choice, unset: "Bot's model", capability: "routine-models-v1" },
+    { scope: "subagents", title: "Subagents model", value: settings.subagentModel, unset: "Parent chat's model", capability: "subagent-models-v1" },
+    { scope: "computerUse", title: MODEL_TITLE, value: settings.computerUseModel, unset: MODEL_INHERIT, capability: COMPUTER_USE_MODEL_CAP, ownerOnly: true },
+    { scope: "avatar", title: AVATAR_MODEL_TITLE, value: settings.avatarModel, unset: "Automatic", capability: AVATAR_MODEL_CAPS, help: settings.avatarModel ? undefined : AVATAR_MODEL_HELP, ownerOnly: true },
+    { scope: "upkeep", title: "Upkeep model", value: settings.upkeepModel, unset: "Bot's low-cost model", capability: "upkeep-v1", help: "Also decides proactive alerts." },
+    { scope: "compaction", title: "Compaction model", value: settings.compactionModel, unset: "Chat's model", capability: "compaction-models-v1" },
   ];
   const owner = !state.remote?.using?.member && !memberTeam(state);
   const available = overrides.filter((item) => [item.capability ?? []].flat().every(supports) && (!item.ownerOnly || owner));
+  const compaction = available.find((item) => item.scope === "compaction");
+  const backup = available.find((item) => item.scope === "backup");
+  const byTask = available.filter((item) => item !== compaction && item !== backup);
   const count = bots.filter((item) => !item.model).length;
+  // The defaults page lists every bot; the page above it only those that differ.
+  const listed = page === "defaults" ? bots : bots.filter((item) => item.model || item.fastMode);
   const { appearance, notifications } = preferences;
   const backdrop = BACKDROPS.find((item) => item.id === backdropOf(appearance.backdrop));
   const row = (item: Target) => <button type="button" key={item.bot?.id ?? item.scope} className="set-row set-row-link" onClick={() => edit(item)}>
     {item.bot && <BotAvatar bot={item.bot} size={32} />}
     <span className="set-label"><span>{item.title}</span>{item.help && <small>{item.help}</small>}</span>
-    <span className="set-value">{item.value ? <ModelBadge choice={item.value} hostId={hostId} /> : item.scope === "backup" ? "Off" : item.scope === "computerUse" ? MODEL_INHERIT : item.scope === "avatar" ? AVATAR_MODEL_AUTO : "Default"}</span>
+    <span className="set-value">{item.value ? <ModelBadge choice={item.value} hostId={hostId} /> : item.unset ?? "Global default"}</span>
     <ChevronRight size={16} className="set-chevron" />
   </button>;
   const modelDetail = !choice ? "Connect a provider or choose a model" : !info && catalog.loading ? "Loading models…" : !info?.available ? "Saved model unavailable" :
     [providerName, info.contextWindow && tokenCount(info.contextWindow) + " context"].filter(Boolean).join(" · ");
   return <>
-    {page !== "defaults" ? <Group title={page === "general" ? "Team default" : "Default for " + count + (count === 1 ? " bot" : " bots")} aside={
-      <button type="button" className="set-link" onClick={() => open("defaults")}>Manage overrides <ChevronRight size={14} /></button>
-    }>
+    {page === "defaults" && supports("model-failover-v1") && <ModelHolds holds={readHolds ? holds : state.modelHolds ?? []} models={catalog.models} onClear={setHolds} canClear fail={fail} />}
+    {page !== "defaults" ? <Group title={"Default for " + count + (count === 1 ? " bot" : " bots")} footer={page === "general" ? "Bots and chats with their own model keep it." : undefined}>
       <button type="button" className="set-row set-row-link set-default" onClick={() => edit(global)}>
         <span className="set-model-mark"><ModelMark model={choice?.model} name={info?.name} provider={provider} size={26} /></span>
         <span className="set-label"><strong>{choice ? modelName(choice, catalog.models, fallback) : "Choose a model"}</strong><small>{modelDetail}</small></span>
@@ -123,34 +125,28 @@ export function SettingsModels({ page, state, bots, preferences, bot, change, op
             .catch(fail).finally(() => setSavingSpeed(false));
         }} />
       )}
-    </Group> : <Group title="Team">{row(global)}</Group>}
+    </Group> : <Group>{row(global)}{backup && row(backup)}</Group>}
     {(catalog.error || error) && <p role="alert" className="set-foot error-text">{catalog.error || error}</p>}
-    {page === "overview" ? <Group title="Quick settings">
+    {page === "overview" ? <Group>
       <SettingsLink page="account" tile="violet" value={connected} open={open} />
       <SettingsLink page="appearance" tile="rose" value={backdrop?.name + " · " + effortLabel(appearance.theme)} open={open} />
       {notifications && <SettingsLink page="quiet" tile="blue" value={quietLabel(notifications.quietHours)} open={open} />}
     </Group> : <>
-      {page === "defaults" && !!available.length && <Group title="By task">{available.map(row)}</Group>}
-      <Group title={page === "defaults" ? "By bot" : "Overrides"} footer={page === "defaults" ? "Choose ‘Use global default’ to remove a model override." : "Chats and bots with their own model keep it."}>
-        {bots.filter((item) => page === "defaults" || item.id === bot?.id || item.model || item.fastMode).map((item) => row({ scope: "bot", title: item.name, value: item.model, inherited: choice, bot: item,
+      {!!listed.length && <Group title={page === "defaults" ? "By bot" : "Bots with their own"}>
+        {listed.map((item) => row({ scope: "bot", title: item.name, value: item.model, inherited: choice, bot: item,
           help: item.fastMode ? (item.fastMode === "off" ? "Standard speed" : "Fast mode") : undefined }))}
-        {page === "general" && available.filter((item) => item.scope === "routines" || item.scope === "subagents").map(row)}
-        {page === "general" && <SettingsLink page="defaults" open={open} value={count + " following the team"} />}
-        {page === "defaults" && !bots.length && <div className="set-row">No visible bots on this computer.</div>}
-      </Group>
-      {page === "general" && <Group title="More">
-        <SettingsLink page="account" open={open} value={connected} />
-        {supports("provider-usage-v1") && <SettingsLink page="limits" open={open} />}
-        {hasModelRouter(state) && <RouterRow state={state} open={() => open("router")} />}
-        <SettingsLink page="sliders" open={open} value={thinkingStyles.find((item) => item.id === thinkingStyleOf(appearance.thinkingStyle))?.name} />
       </Group>}
-      {page === "defaults" && <>
-        {hasDecisionRouting(state) && <Group><SettingsLink page="decision" open={open} value={state.settings.decisionModel?.model ?? "Off"} /></Group>}
-        {supports("compaction-models-v1") && <Group title="Compaction"><CompactOnResumeSettings settings={preferences} change={change} fail={fail} /></Group>}
+      {page === "general" && <Group>
+        <SettingsLink page="defaults" open={open} />
+        {hasModelRouter(state) ? <SettingsLink page="router" open={open} value={routerSummary(state)} />
+          : hasDecisionRouting(state) && <SettingsLink page="decision" open={open} value={state.settings.decisionModel?.model ?? "Off"} />}
+      </Group>}
+      {page === "defaults" && !!byTask.length && <Group title="By task">{byTask.map(row)}</Group>}
+      {page === "defaults" && (compaction || owner) && <More>
+        {compaction && <Group title="Compaction">{row(compaction)}<CompactOnResumeSettings settings={preferences} change={change} fail={fail} /></Group>}
         {owner && <OrchestrationRules rules={settings.orchestrationRules ?? []} models={catalog.models} bots={bots} supported={supports(ORCHESTRATION_RULES_CAP) && !!window.botkins.previewOrchestration}
           hostName={state.remote?.using?.name} hostId={hostId} save={(orchestrationRules) => change({ orchestrationRules })} />}
-        {supports("model-failover-v1") && <ModelHolds holds={readHolds ? holds : state.modelHolds ?? []} models={catalog.models} onClear={setHolds} canClear fail={fail} />}
-      </>}
+      </More>}
     </>}
     {target && <PickerSheet target={target} bot={bot} state={state} close={() => edit(undefined)} open={open} />}
   </>;

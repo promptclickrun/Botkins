@@ -1,13 +1,13 @@
-import { Activity, ChartColumn, Clock, FolderClosed, Images, Layers, LibraryBig, ListChecks, ListTodo, type LucideIcon, MessagesSquare, Store, Zap } from "lucide-react-native";
+import { Activity, ChartColumn, Hash, Images, Layers, LibraryBig, ListChecks, ListTodo, type LucideIcon, MessagesSquare, Store, Workflow } from "lucide-react-native";
 import type { PlaceId } from "./places";
 
 export const PLACE_ICONS: Record<PlaceId, LucideIcon> = {
   chats: MessagesSquare,
   spaces: Layers,
   market: Store,
-  projects: FolderClosed,
+  projects: Hash,
   tasks: ListChecks,
-  routines: Clock,
+  routines: Workflow,
   activity: Activity,
   files: Images,
   wiki: LibraryBig,

@@ -225,7 +225,7 @@ export function CredentialsSection({
         <T variant="caption" color="muted">
           {isOwner
             ? "Attach saved logins, API keys, or cards for this step. Secret values never enter the model."
-            : "Only the host owner can attach credentials to workflow steps."}
+            : "Only the computer's owner can attach credentials to steps."}
         </T>
       )}
 

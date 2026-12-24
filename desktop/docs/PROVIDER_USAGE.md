@@ -6,7 +6,7 @@ The code is `desktop/providerusage.mjs`. Each provider's adapter reads its own a
 
 ## Settings on the computer and phone
 
-Open **Model providers** and choose a provider for its account, setup, CLI version, model refresh and limits. **Check for updates** checks the installed tools. Installation is a separate action and waits for the provider to be idle. The list counts available models, excluding the virtual Router. **Plans & limits** also opens from **Usage**. A failed refresh marks the last known limits. Refresh stale limits before spending a banked reset. Only confirmation sends the request.
+On the computer, open **Model providers** and choose a provider for its account, next step and limits. Its command, version and **Refresh** are under **More**. The refresh button beside **Your providers** checks every provider's sign-in, models and tools. Installation is a separate action and waits for the provider to be idle. The list counts available models, excluding the virtual Router. **Plans & limits** opens from **Usage**, subscriptions first. An API key takes one line because it is billed by use. A failed refresh marks the last known limits. Refresh stale limits before spending a banked reset. Only confirmation sends the request.
 
 **Usage** shows input and output for today (where supported), 7 days or 30 days. Input includes cache reads and writes. **Full report** keeps the report filters, custom ranges, saved views, prices and export. On the computer, Escape closes the open dialog or returns from **Prices** to the report before leaving the report.
 

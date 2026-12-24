@@ -109,7 +109,7 @@ In a private chat, you can ask Botkins to buy from a [connected ACP merchant](de
 
   [![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Fpromptclickrun%2FBotkins%2Fmain%2Fdeploy%2Fazure%2Fazuredeploy.json/createUIDefinitionUri/https%3A%2F%2Fraw.githubusercontent.com%2Fpromptclickrun%2FBotkins%2Fmain%2Fdeploy%2Fazure%2FcreateUiDefinition.json)
 - **Bring your hosts to another device.** Set up an optional Botkins profile, then sign in on another phone or desktop with a passkey and a trusted-device approval or email code. Botkins links the computers and teams you configure. You can also continue with local pairing and set up a profile later.
-- **Computers and teams.** Pair one Botkins with another, or join a team with an invite code, from the first launch or Settings → All computers, and switch between them from the side menu. The same page shows every computer's version and updates them all at once.
+- **Computers and teams.** Pair one Botkins with another, or join a team with an invite code, from the first launch or Settings → Devices → Computers, and switch between them from the side menu. The same page shows every computer's version and updates them all at once.
 
 ## Privacy and security
 
@@ -175,7 +175,7 @@ See the [full list of events](docs/telemetry.md), the [exact schema](contracts/t
 
 For your phone, get [Botkins for iPhone](https://apps.apple.com/us/app/botkins-your-bots/id6836683371) from the App Store, or join the [Android beta](https://botkins.app/downloads). Then open **Settings → Phone** on your computer and scan the code.
 
-You can update the GitHub Copilot SDK without updating Botkins. On your computer or paired phone, open **Settings → Model providers** and select **Check for updates**. If an update is available, open **GitHub Copilot** and choose **Install when idle**. From a terminal, run [`botkins providers update copilot`](desktop/docs/terminal.md#update-a-model-provider). The update affects only the selected computer's copy of the SDK.
+You can update the GitHub Copilot SDK without updating Botkins. On your computer or paired phone, open **Settings → Model providers** and refresh the list. If an update is available, open **GitHub Copilot** and choose **Install when idle**. From a terminal, run [`botkins providers update copilot`](desktop/docs/terminal.md#update-a-model-provider). The update affects only the selected computer's copy of the SDK.
 
 ## Build from source
 

@@ -142,7 +142,7 @@ function Plugins() {
   let body: ReactNode;
   if (current.key === "installed") {
     const mine = matchInstalled(installed ?? [], asked);
-    body = !installed ? <Loading /> : mine.length ? rows(mine) : <EmptyState icon={Puzzle} title={asked ? "No installed plugins match" : "No plugins installed yet"} />;
+    body = !installed ? <Loading /> : mine.length ? rows(mine) : <EmptyState icon={Puzzle} title={asked ? "No added plugins match" : "No plugins added yet"} />;
   } else if (market?.error) {
     body = <EmptyState icon={Store} title="This marketplace couldn't be read" text={market.error} action="Try again" onAction={() => void loadMarketplaces()} />;
   } else if (!shown) {

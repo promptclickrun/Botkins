@@ -7,7 +7,7 @@ import { router } from "expo-router";
 import { Activity, AlignLeft, Bell, CalendarClock, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Clock, Copy, ExternalLink, FileCode2, FileText, GitFork, ImageDown, Link, type LucideIcon, MailPlus, MessageSquare, Pin, Pencil, PinOff, Reply, Share, SmilePlus, Square, Target, TextCursor, Volume2 } from "lucide-react-native";
 import { type ComponentRef, useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Keyboard, Platform, ScrollView, TextInput, View, type ViewProps } from "react-native";
-import { Button, Group, haptic, radius, Row, space, T, Tap, useTheme } from "@/ui";
+import { Button, Group, haptic, IconButton, radius, Row, space, T, Tap, useTheme } from "@/ui";
 import { dateToDay, dateToTime, dayLabel, dayToDate, InlinePicker, openAndroidPicker, timeToDate } from "@/features/work/bits";
 import { COPY_FORMATS, type CopyFormat } from "./messageExport";
 import { firstEmoji, messageMenuGroups, type MessageMenuTarget, QUICK_REACTIONS, sentLine } from "./messageMenu";
@@ -86,6 +86,8 @@ function Drawer({ target }: { target: MessageMenuTarget }) {
   const [customDate, setCustomDate] = useState(() => defaultCustomReminder().date);
   const [customTime, setCustomTime] = useState(() => defaultCustomReminder().time);
   const [picker, setPicker] = useState<"date" | "time" | null>(null);
+  // A preset sets the reminder by itself. Set reminder shows once a date or time of their own is on the way.
+  const [picking, setPicking] = useState(false);
   const [remindError, setRemindError] = useState("");
   const [savingRemind, setSavingRemind] = useState(false);
   const react = target.actions.react;
@@ -102,10 +104,12 @@ function Drawer({ target }: { target: MessageMenuTarget }) {
     setCustomDate(def.date);
     setCustomTime(def.time);
     setPicker(null);
+    setPicking(false);
     setRemindError("");
     setView("remind");
   };
   const openPicker = (mode: "date" | "time") => {
+    setPicking(true);
     const value = mode === "date" ? dayToDate(customDate) : timeToDate(customTime);
     const apply = (d: Date) => {
       if (mode === "date") setCustomDate(dateToDay(d));
@@ -184,7 +188,7 @@ function Drawer({ target }: { target: MessageMenuTarget }) {
         </Group>
         <View style={{ gap: space.xs }}>
           <T variant="footnote" weight="600" color="muted" style={{ paddingHorizontal: space.xs }}>
-            PICK DATE &amp; TIME
+            Pick a time
           </T>
           <Group>
             <Row
@@ -229,19 +233,19 @@ function Drawer({ target }: { target: MessageMenuTarget }) {
               {remindError}
             </T>
           )}
-          <Button
+          {picking && <Button
             title={savingRemind ? "Setting reminder…" : "Set reminder"}
             wide
             loading={savingRemind}
             disabled={savingRemind}
             onPress={() => void submitReminder({ date: customDate, time: customTime })}
-          />
+          />}
         </View>
-        <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-          {remind.autoDelete === false
-            ? "Creates a one-time routine to remind you about this message."
-            : "Creates a one-time routine that deletes itself after reminding you."}
-        </T>
+        {remind.autoDelete === false && (
+          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+            It stays in your flows.
+          </T>
+        )}
       </ScrollView>
     );
   }
@@ -276,18 +280,18 @@ function Drawer({ target }: { target: MessageMenuTarget }) {
               <Row
                 key={item.id}
                 title={item.label}
-                subtitle={isCopy ? (showFormats ? "Choose a format" : "Hold for formats") : item.subtitle}
+                subtitle={item.subtitle}
                 disabled={item.disabled}
                 leading={<Icon size={20} color={iconColor} strokeWidth={1.9} />}
                 trailing={
-                  isCopy ? (
-                    showFormats
-                      ? <ChevronDown size={16} color={colors.muted} strokeWidth={2.2} />
-                      : <ChevronRight size={16} color={colors.faint} strokeWidth={2.2} />
-                  ) : isActivity || isRemind ? (
+                  isActivity || isRemind ? (
                     <ChevronRight size={16} color={item.tone === "danger" ? colors.danger : colors.faint} strokeWidth={2.2} />
                   ) : undefined
                 }
+                action={isCopy && !item.disabled && (
+                  <IconButton icon={showFormats ? ChevronDown : ChevronRight} size={44} color={colors.muted} label={showFormats ? "Hide copy formats" : "Copy formats"}
+                    accessibilityState={{ expanded: showFormats }} onPress={() => setShowFormats((open) => !open)} style={{ marginRight: -14 /* in line with the other rows' chevrons */ }} />
+                )}
                 onPress={item.disabled ? undefined : () => (isRemind ? openRemind() : run(item.run))}
                 onLongPress={
                   isCopy && !item.disabled

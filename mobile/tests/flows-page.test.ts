@@ -61,6 +61,15 @@ test("one list holds both engines, with no tabs, and a switch pauses the flow's 
   assert.deepEqual(routes, [{ pathname: "/routine/[id]", params: { id: "brief" } }, { pathname: "/workflow/[id]", params: { id: "w1" } }, { pathname: "/routine/[id]", params: { id: "quiet" } }]);
 });
 
+test("a link with a bot opens the list on that bot's flows", async (t) => {
+  const { FlowsPage } = load({ params: { bot: "b" } });
+  const screen = await mount(el(FlowsPage));
+  t.after(screen.unmount);
+  const rows = labels(screen.root.root).filter((l) => l.includes(". "));
+  assert.equal(rows.length, 1);
+  assert.match(rows[0]!, /^Handoff\./);
+});
+
 test("a role with only one of the two sees only those, and can't switch what it can't manage", async (t) => {
   for (const [scope, name] of [["routines", "brief"], ["workflows", "Handoff"]] as const) {
     const { FlowsPage } = load({ perms: { [scope]: ["view"] } });

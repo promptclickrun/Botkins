@@ -14,10 +14,10 @@ import { shownText } from "@/ui/shownText";
 import { signInTool } from "../../tools/signIn";
 import { addsNothing, type Fact, groupHooks, hookFacts, notRunRows, otherFilesRows, showsAll, toolFacts, toolLine } from "./logic";
 
-/** A plugin in a list: its name, one line of what it does, and who made it. "Installed" at the right where it is. */
+/** A plugin in a list: its name, one line of what it does, and who made it. "Added" at the right where it is. */
 export const PluginRow = memo(function PluginRow({ listing, by, installed, onPress }: { listing: PluginListing; by: string; installed: boolean; onPress: () => void }) {
   const { control } = useTheme();
-  const label = [listing.name, listing.description, by, installed ? "Installed" : ""].filter(Boolean).join(", ");
+  const label = [listing.name, listing.description, by, installed ? "Added" : ""].filter(Boolean).join(", ");
   return (
     <Tap onPress={onPress} sink={1} feel="select" hitSlop={0} accessibilityLabel={label}>
       <View style={{ minHeight: control.row, paddingHorizontal: space.lg, paddingVertical: 10, flexDirection: "row", alignItems: "center", gap: space.md }}>
@@ -38,7 +38,7 @@ export const PluginRow = memo(function PluginRow({ listing, by, installed, onPre
         </View>
         {installed && (
           <T variant="footnote" weight="600" color="muted">
-            Installed
+            Added
           </T>
         )}
       </View>

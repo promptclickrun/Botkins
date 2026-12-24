@@ -97,7 +97,8 @@ try {
   await expect(settings.getByText("Added 1 skill.")).toBeVisible({ timeout: 30_000 });
   assert.deepEqual(uploads, [["weather.md", ["pip"]]]);
   // Add from folder: the folder browser lists Cloud's folders, and the one chosen is added there.
-  await settings.getByRole("button", { name: "Add from folder…" }).click();
+  await settings.getByRole("button", { name: "Add skill" }).first().click();
+  await page.getByRole("menuitem", { name: "Add from folder…" }).click();
   const sheet = page.getByRole("dialog").filter({ hasText: "garden" }).last();
   await sheet.getByText("garden", { exact: true }).click();
   await sheet.getByRole("checkbox", { name: /All bots/ }).check();

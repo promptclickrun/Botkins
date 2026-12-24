@@ -217,17 +217,6 @@
 .icon-button.pinned svg {
   fill: currentColor;
 }
-.primary-badge {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 6px;
-  padding: 1px 7px;
-  font-size: calc(11px * var(--text-scale));
-  font-weight: 600;
-  background: var(--active);
-  color: var(--ink);
-  flex-shrink: 0;
-}
 .inline-add {
   display: flex;
   gap: 8px;
@@ -246,28 +235,6 @@
   font-size: calc(12px * var(--text-scale));
 }
 
-/* Save bar: stays at the bottom of the scrolling page while there are unsaved changes. */
-.empty-detail {
-  border-radius: var(--radius);
-  padding: 42px 24px;
-  display: grid;
-  justify-items: center;
-  gap: 8px;
-  text-align: center;
-  color: var(--muted);
-}
-.empty-detail h2 {
-  color: var(--ink);
-  font-family: var(--font-display);
-  font-size: calc(19px * var(--text-scale));
-}
-.empty-detail p {
-  max-width: 380px;
-  font-size: calc(14px * var(--text-scale));
-}
-.empty-detail .primary {
-  margin-top: 8px;
-}
 .linkbutton {
   padding: 0;
   font-weight: 600;

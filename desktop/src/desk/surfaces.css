@@ -80,7 +80,7 @@
 :root :is(.page, .set-page, .wiki-page, .profile-card, .task-drawer, .goal-ws, .voice-detail, .int-section) > .group:not(.bots),
 :root .page .page-section > .group,
 :root .settings-page .set-card,
-:root :is(.profile-card, .botform-card, .usage-card, .app-card, .wf-approval-card, .wiki-section-card, .epic-card, .provider-card, .voice-engine-card, .task-card, .crew-card, .goal-letter-card, .goal-study-card, .feed-brief, .today-panel, .board-panel, .space-note, .a2ui-botkins-card, .chat-card, .request-panel .ask-card, .run-detail) {
+:root :is(.profile-card, .botform-card, .usage-card, .app-card, .wf-approval-card, .wiki-section-card, .epic-card, .provider-card, .task-card, .crew-card, .goal-letter-card, .goal-study-card, .feed-brief, .today-panel, .board-panel, .space-note, .a2ui-botkins-card, .chat-card, .request-panel .ask-card, .run-detail) {
   border-radius: var(--card-radius);
   border-color: var(--desk-line);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--desk-line) 65%, transparent),0 2px 6px #141a2705;
@@ -89,12 +89,12 @@
 :root :is(.group, .set-card) :is(.group-row, .set-row) + :is(.group-row, .set-row) { border-top-color: var(--desk-line); }
 :root :is(.page,.chat-main,.wiki-page,.studio-stage,.set-page) :is(.chip, .set-pill, .run-badge, .task-status, .task-priority, .row-tag) { font-weight: 540; letter-spacing: -.01em; border-radius: 99px; }
 :root :is(.chip.on,.chip[aria-pressed=true],.chat-chip[aria-current=true]) { box-shadow: 0 1px 4px #10142010; }
-:root :is(.work-tabs, .set-views, .usage-tabs, .board-tabs, .int-mem-tabs, .artifacts-filters, .wf-inspector-tabs, .mp-controls) {
+:root :is(.work-tabs, .set-views, .usage-tabs, .board-tabs, .artifacts-filters, .wf-inspector-tabs, .mp-controls) {
   border-radius: 16px;
   border-color: var(--desk-line);
 }
-:root :is(.work-tabs, .set-views, .usage-tabs, .board-tabs, .int-mem-tabs, .artifacts-filters, .wf-inspector-tabs) > button { border-radius: 12px; font-weight: 540; letter-spacing: -.014em; }
-:root :is(.work-tabs, .set-views, .usage-tabs, .board-tabs, .int-mem-tabs, .artifacts-filters, .wf-inspector-tabs) > button:is(.active,.selected,[aria-selected=true]) { font-weight: 635; }
+:root :is(.work-tabs, .set-views, .usage-tabs, .board-tabs, .artifacts-filters, .wf-inspector-tabs) > button { border-radius: 12px; font-weight: 540; letter-spacing: -.014em; }
+:root :is(.work-tabs, .set-views, .usage-tabs, .board-tabs, .artifacts-filters, .wf-inspector-tabs) > button:is(.active,.selected,[aria-selected=true]) { font-weight: 635; }
 :root .settings-page.settings-study { background: var(--desk-ground); --set-edge: var(--desk-line); }
 :root .settings-page.settings-study .set-pane { background: var(--canvas); border-left: 1px solid var(--desk-line); margin: 0; border-radius: 0; box-shadow: none; }
 :root .settings-page.settings-study .set-title { font-size: 1.56rem; font-weight: 690; }
@@ -145,8 +145,8 @@
 :root :is(.welcome-card,.firstrun-card,.firstbot-card,.setup-card) { letter-spacing: -.012em; }
 :root .welcome-art img { object-fit: cover; content: url("./coast.webp"); }
 :root :is(.welcome-card,.firstrun-card,.setup-card) h1 { font-weight: 715; letter-spacing: -.044em; }
-:root :is(.setup-choice,.firstbot-starter,.harness-option,.welcome-action,.welcome-provider-list) { border-color: var(--desk-line); border-radius: 16px; }
-:root :is(.quick-chat-shell,.dictation-capture,.quick-chat-composer,.voice-strip,.voice-perm-card,.voice-engine-card,.quick-chat-input) { border-color: var(--desk-line); border-radius: 21px; }
+:root :is(.setup-choice,.firstbot-starter,.welcome-action,.welcome-provider-list) { border-color: var(--desk-line); border-radius: 16px; }
+:root :is(.quick-chat-shell,.dictation-capture,.quick-chat-composer,.voice-strip,.voice-perm-card,.quick-chat-input) { border-color: var(--desk-line); border-radius: 21px; }
 :root .quick-chat-shell .quick-chat-head { background: var(--desk-ground); border-bottom: 1px solid var(--desk-line); }
 :root .quick-chat-shell .quick-chat-empty-title { letter-spacing: -.035em; font-weight: 660; }
 @media(prefers-reduced-motion:no-preference) {

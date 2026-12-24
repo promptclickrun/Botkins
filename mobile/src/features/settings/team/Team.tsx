@@ -1,6 +1,6 @@
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
-import { Bot, Copy, Eye, Link, Pencil, Plus, Share2, Trash2, UserMinus, UserPlus, Users } from "lucide-react-native";
+import { Bot, Copy, Link, Pencil, Plus, Share2, Trash2, UserMinus, UserPlus, Users } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Alert, Share, View } from "react-native";
 import type { Group as TeamGroup, Invite, JoinRequest, Member, Role } from "@/link/types";
@@ -54,41 +54,41 @@ export default function Team() {
   return (
     <Page title="Team">
       {prompt.node}
-      <Group>
-        <Row leading={<IconTile icon={Users} />} title={team.name} subtitle="Team name" trailing={<Pencil size={17} color={colors.faint} />} disabled={!online} onPress={rename} />
-        {/* Admin mode is this phone's own way of looking: off, it lists what you are part of; it never changes what you may do. */}
-        {typeof admin === "boolean" && (
-          <Row
-            leading={<IconTile icon={Eye} />}
-            title="Admin mode"
-            subtitle="See every member's spaces, bots and chats."
-            subtitleLines={2}
-            toggled={admin}
-            disabled={!online}
-            onToggle={(on) => void attempt(api["link.team.setAdminMode"](on))}
-          />
-        )}
-        {/* A link shows a space to anyone who has it, so members share by link only when the owner says so. */}
-        {spacesOn && (
-          <Row
-            leading={<IconTile icon={Link} />}
-            title="Members may share by link"
-            subtitle="Anyone with a link can look at that space."
-            subtitleLines={2}
-            toggled={team.linkSharing === true}
-            disabled={!online}
-            onToggle={(on) => void attempt(api["link.team.setLinkSharing"](on))}
-          />
-        )}
-      </Group>
-
       <Requests roles={team.roles} requests={team.requests} invites={team.invites} groups={team.groups} online={online} />
-      <Invites roles={team.roles} teamName={team.name} groups={team.groups} invites={team.invites} online={online} />
       <Members roles={team.roles} members={team.members} groups={team.groups} online={online} />
+      <Invites roles={team.roles} teamName={team.name} groups={team.groups} invites={team.invites} online={online} />
       <Groups groups={team.groups} roles={team.roles} online={online} />
       <Roles roles={team.roles} groups={team.groups} online={online} />
       <ExternalAgentsEntry />
       {team.audit && <TeamActivity events={team.audit} />}
+      <View>
+        <Label>Team settings</Label>
+        <Group>
+          <Row title="Name" value={team.name} trailing={<Pencil size={17} color={colors.faint} />} disabled={!online} onPress={rename} />
+          {/* Admin mode is this phone's own way of looking: off, it lists what you are part of; it never changes what you may do. */}
+          {typeof admin === "boolean" && (
+            <Row
+              title="Admin mode"
+              subtitle="See every member's spaces, bots and chats"
+              subtitleLines={2}
+              toggled={admin}
+              disabled={!online}
+              onToggle={(on) => void attempt(api["link.team.setAdminMode"](on))}
+            />
+          )}
+          {/* A link shows a space to anyone who has it, so members share by link only when the owner says so. */}
+          {spacesOn && (
+            <Row
+              title="Members may share by link"
+              subtitle="Anyone with a link can look at that space"
+              subtitleLines={2}
+              toggled={team.linkSharing === true}
+              disabled={!online}
+              onToggle={(on) => void attempt(api["link.team.setLinkSharing"](on))}
+            />
+          )}
+        </Group>
+      </View>
     </Page>
   );
 }
@@ -97,7 +97,7 @@ function Requests({ roles, requests, invites, groups, online }: { roles: Role[];
   const [picked, setPicked] = useState<Record<string, string>>({});
   const groupOf = (request: JoinRequest) => picked[request.id] ?? invites.find((invite) => invite.id === request.inviteId)?.groupId ?? groups[0]?.id ?? "";
   if (!requests.length) {
-    return <View><Label>Requests</Label><T variant="subhead" color="muted" style={{ paddingHorizontal: space.xs }}>No requests waiting</T></View>;
+    return null;
   }
   return (
     <View>
@@ -157,7 +157,7 @@ function Invites({ roles, teamName, groups, invites, online }: { roles: Role[]; 
       <Group>
         <Row leading={<IconTile icon={Users} />} title="Group" subtitle={roleSummary(roles.find((role) => role.id === group?.roleId))} subtitleLines={3} value={group?.name} chevron onPress={() => pickGroup(groups, "Invite group", groupId, setGroupId)} />
         <View style={{ padding: space.lg, gap: space.md }}>
-          <T variant="label" color="muted">Expiry</T>
+          <T variant="label" color="muted">Expires</T>
           <Segmented options={[{ value: "1", label: "1 day" }, { value: "7", label: "7 days" }, { value: "30", label: "30 days" }]} value={days} onChange={setDays} />
           <T variant="label" color="muted">Uses</T>
           <Segmented options={[{ value: "1", label: "1" }, { value: "5", label: "5" }, { value: "25", label: "25" }]} value={uses} onChange={setUses} />
@@ -169,7 +169,7 @@ function Invites({ roles, teamName, groups, invites, online }: { roles: Role[]; 
           <View style={{ alignItems: "center", padding: space.xl, gap: space.md }}>
             <T variant="label" color="muted">Invite code</T>
             <T variant="mono" selectable style={{ fontSize: 30, lineHeight: 38, letterSpacing: 2 }}>{formatCode(created.code)}</T>
-            {created.published === false && <T variant="footnote" color="muted" center>Codes work when Relay is on in the computer's Phone settings.</T>}
+            {created.published === false && <T variant="footnote" color="muted" center>The code works once Use away from home is on, in Settings › Phone on that computer.</T>}
             {/* The same invite as a QR code: the other person scans it from "Join a team". */}
             {!!created.link && <QrCode text={created.link} label="Invite QR code" />}
             {!!created.link && <T variant="footnote" color="muted" center>Scan to join</T>}
@@ -189,7 +189,7 @@ function Invites({ roles, teamName, groups, invites, online }: { roles: Role[]; 
                 key={invite.id}
                 leading={<IconTile icon={Link} />}
                 title={formatCode(invite.code)}
-                subtitle={[groups.find((item) => item.id === invite.groupId)?.name, invite.maxUses - invite.uses + " uses left"].filter(Boolean).join(" · ")}
+                subtitle={[groups.find((item) => item.id === invite.groupId)?.name, invite.maxUses - invite.uses + (invite.maxUses - invite.uses === 1 ? " use left" : " uses left")].filter(Boolean).join(" · ")}
                 // A tap shows this invite's code and QR again, above.
                 onPress={() => setCreated(invite)}
                 action={<IconButton icon={Trash2} label={"Revoke " + formatCode(invite.code)} color={colors.danger} disabled={!online} onPress={() => Alert.alert("Revoke invite?", "This code will stop working.", [
@@ -313,7 +313,7 @@ function Roles({ roles, groups, online }: { roles: Role[]; groups: TeamGroup[]; 
       <Group>
         {roles.map((role) => {
           const uses = groups.filter((group) => group.roleId === role.id).length;
-          return <Row key={role.id} title={role.name} subtitle={uses ? uses + (uses === 1 ? " group" : " groups") : undefined} value={role.bots === "all" ? "All agents" : String(role.bots.length)} chevron disabled={!online} onPress={() => router.push({ pathname: "/settings/team/role", params: { id: role.id } })} />;
+          return <Row key={role.id} title={role.name} subtitle={uses ? uses + (uses === 1 ? " group" : " groups") : undefined} value={role.bots === "all" ? "All bots" : role.bots.length + (role.bots.length === 1 ? " bot" : " bots")} chevron disabled={!online} onPress={() => router.push({ pathname: "/settings/team/role", params: { id: role.id } })} />;
         })}
         <Row leading={<IconTile icon={Plus} />} title="New role" tone="accent" disabled={!online} onPress={() => router.push({ pathname: "/settings/team/role", params: { id: "new" } })} />
       </Group>
@@ -324,26 +324,22 @@ function Roles({ roles, groups, online }: { roles: Role[]; groups: TeamGroup[]; 
 function ExternalAgentsEntry() {
   const supported = useCapability("external-agents-v1");
   return (
-    <View>
-      <Label>External agents</Label>
-      <Group>
-        <Row
-          leading={<IconTile icon={Bot} />}
-          title="External agents"
-          subtitle={supported ? "Each agent has a separate Inbox on this computer." : "Update the app on your computer"}
-          subtitleLines={2}
-          chevron
-          onPress={() => router.push("/settings/team/external")}
-        />
-      </Group>
-    </View>
+    <Group>
+      <Row
+        leading={<IconTile icon={Bot} />}
+        title="External agents"
+        subtitle={supported ? undefined : "Update the app on your computer"}
+        chevron
+        onPress={() => router.push("/settings/team/external")}
+      />
+    </Group>
   );
 }
 
 function TeamActivity({ events }: { events: NonNullable<Extract<import("@/link/types").TeamPart, { roles: Role[] }>["audit"]> }) {
   const [limit, setLimit] = useState(0);
   return <View style={{ gap: space.sm }}>
-    <Label>Team activity</Label>
+    <Label>Activity</Label>
     <Group>
       <Row title={limit ? "Hide activity" : "Show activity"} value={String(events.length)} onPress={() => setLimit(limit ? 0 : 20)} />
       {events.slice(0, limit).map(e => <Row key={e.id} title={e.action + " · " + e.name} subtitle={new Date(e.at).toLocaleString() + (e.target ? " · " + e.target : "")} />)}

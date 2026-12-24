@@ -566,10 +566,10 @@ export function blockedEventFixPlan(
       }
       actions.push({
         id: "dm_pairing",
-        label: "Switch DMs to Pairing",
+        label: "Use Pairing",
         variant: actions.length ? "secondary" : "primary",
         patch: { dm: "pairing" },
-        successToast: "DM policy set to Pairing",
+        successToast: "Direct messages set to Pairing",
       });
       return {
         title: `${who} was blocked`,
@@ -595,10 +595,10 @@ export function blockedEventFixPlan(
       }
       actions.push({
         id: "dm_pairing",
-        label: "Turn on DM Pairing",
+        label: "Use Pairing",
         variant: actions.length ? "secondary" : "primary",
         patch: { dm: "pairing" },
-        successToast: "DM policy set to Pairing",
+        successToast: "Direct messages set to Pairing",
       });
       return {
         title: `${who} was blocked`,
@@ -666,15 +666,15 @@ export function blockedEventFixPlan(
       const nextCap = Math.min(100_000, Math.max(policy.limits.dailyTurnCap * 2, policy.limits.dailyTurnCap + 100));
       return {
         title: `${who} was blocked`,
-        subtitle: `${channelLabel} · Daily cap (${policy.limits.dailyTurnCap})`,
+        subtitle: `${channelLabel} · Daily limit (${policy.limits.dailyTurnCap})`,
         explanation: `This connection reached its daily limit of ${policy.limits.dailyTurnCap} turns.`,
         actions: [
           {
             id: "raise_daily_cap",
-            label: `Raise daily cap to ${nextCap}`,
+            label: `Raise daily limit to ${nextCap}`,
             variant: "primary",
             patch: { limits: { dailyTurnCap: nextCap } },
-            successToast: `Daily cap raised to ${nextCap}`,
+            successToast: `Daily limit raised to ${nextCap}`,
           },
         ],
       };

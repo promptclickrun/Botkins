@@ -69,7 +69,7 @@ export function AppAccounts({ entry, target, open, reload }: Props & { open?: (i
             <span className="plugin-listing-copy"><strong>{entry.name}</strong><small>{entry.description}</small></span>
           </button>
         )}
-        {allowed && <button type="button" className="set-button primary" disabled={disabled || !!waiting} onClick={() => { setError(""); setForm({}); }}>Add account</button>}
+        {allowed && <button type="button" className={"set-button" + (open ? "" : " primary")} disabled={disabled || !!waiting} onClick={() => { setError(""); setForm({}); }}>Add account</button>}
       </div>
       {accountGroups(entry.accounts, owner).map(group => (
         <div className="catalog-account-group" key={group.title}>

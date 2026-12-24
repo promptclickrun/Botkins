@@ -99,9 +99,10 @@ async function chatSettings(t, projects = []) {
     "@react-native-menu/menu": { MenuView: "Menu" }, "react-native": { View: "View" },
     "expo-router": {}, "lucide-react-native": { ChevronsUpDown: "Arrows" },
     "@/state/hooks": { useSettings: () => ({}), usePart: key => key === "meta" ? { you: { kind: "member" }, capabilities: [] } : undefined,
-      useOnline: () => false, useCan: () => false, useThreadProjects: () => projects },
+      useOnline: () => false, useCan: () => false, useCapability: () => false, useThreadProjects: () => projects },
     "@/state/chatPrefs": chat, "@/state/prefs": prefs, "./changes": changes, "./Settings": {}, "@/state/link": {},
-    "@/ui": { Group: "Group", Label: "Label", Row: "Row", Page: "Page", useTheme: () => ({ colors: {} }) },
+    "@/ui": { Group: "Group", Label: "Label", More: "More", Row: "Row", Page: "Page", T: "T", space: {}, useTheme: () => ({ colors: {} }) },
+    "@/features/people/sharing": { SHARE_ITEMS: [], SHARING_HELP: "" },
     // A member sees no Learning group (src/features/settings/Learning.tsx is the owner's).
     "./Learning": { LearningSwitches: "LearningSwitches", useLearningPolicy: () => ({ available: false, on: false }) },
     "../../../../desktop/src/shared/learningConsent": { LEARNING_COPY: { settingsTitle: "Learning" } },
@@ -144,6 +145,9 @@ test("Chat settings no longer offer the Inbox view or what selecting a bot opens
   const { screen } = await chatSettings(t);
   const titles = screen.root.root.findAllByType("Menu").map(m => m.props.title);
   for (const gone of ["Chats in Inbox", "When you select a bot", "Threads side menu"]) assert.ok(!titles.includes(gone), gone);
+  // Voice is the owner's page, so a member keeps the switch here (chatSettings mounts one).
+  assert.equal(screen.root.root.findAllByProps({ title: "Read replies aloud" }).length, 1);
+  assert.equal(screen.root.root.findAllByProps({ title: "Show link previews" }).length, 0, "the computer's own choice");
 });
 
 for (const area of ["appearance", "chat"] as const) {

@@ -3,7 +3,7 @@
 import { Check, History, Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { RichText } from "../RichText";
-import { shortTime } from "../Pages";
+import { shortTime, useAsk } from "../Pages";
 import { isConflict, type ChannelAuthor, type ChannelChange, type ChannelGoal } from "../shared/channel";
 import type { Project } from "../types";
 import { said } from "./ChannelForm";
@@ -32,6 +32,7 @@ export function ChannelGoals({ channelId, goals, edit }: { channelId: string; go
   const [clash, setClash] = useState<{ id: string; text: string; current: ChannelGoal | null }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const dialogs = useAsk();
   const run = async (what: () => Promise<void>) => {
     setBusy(true);
     setError("");
@@ -51,10 +52,13 @@ export function ChannelGoals({ channelId, goals, edit }: { channelId: string; go
     const answer = await api["channelWork.saveGoal"](channelId, { id: goal.id, done: !goal.done, base: goal.updatedAt });
     if (isConflict(answer)) setError("Someone just changed this goal. Look at it again, then check it off.");
   });
-  const remove = (goal: ChannelGoal) => run(async () => {
-    const answer = await api["channelWork.removeGoal"](channelId, goal.id, goal.updatedAt);
-    if (isConflict(answer)) setError("Someone just changed this goal, so it was kept. Look at it again.");
-  });
+  const remove = async (goal: ChannelGoal) => {
+    if (!(await dialogs.ask({ title: "Remove this goal?", body: goal.text, confirm: "Remove goal", danger: true }))) return;
+    await run(async () => {
+      const answer = await api["channelWork.removeGoal"](channelId, goal.id, goal.updatedAt);
+      if (isConflict(answer)) setError("Someone just changed this goal, so it was kept. Look at it again.");
+    });
+  };
   return (
     <section className="channel-block" aria-labelledby="channel-goals">
       <h2 id="channel-goals">Goals</h2>
@@ -83,7 +87,7 @@ export function ChannelGoals({ channelId, goals, edit }: { channelId: string; go
       )}
       {clash && <Clash theirs={clash.current ? clash.current.text : null} mine={clash.text} busy={busy} keep={() => setClash(undefined)}
         use={() => void (clash.current ? save(clash.id, clash.text, clash.current.updatedAt) : add(clash.text))} />}
-      {!goals.length && <p className="channel-quiet">No goals yet. {edit ? "Write down what this channel is for." : ""}</p>}
+      {!goals.length && <p className="channel-quiet">No goals yet.</p>}
       {edit && (
         <form className="channel-line" onSubmit={(e: FormEvent) => { e.preventDefault(); if (text.trim()) void add(text.trim()); }}>
           <input aria-label="New goal" placeholder="Add a goal" maxLength={500} value={text} onChange={(e) => setText(e.target.value)} />
@@ -91,6 +95,7 @@ export function ChannelGoals({ channelId, goals, edit }: { channelId: string; go
         </form>
       )}
       {error && <p className="channel-bad" role="alert">{error}</p>}
+      {dialogs.node}
     </section>
   );
 }
@@ -137,6 +142,8 @@ export function ChannelBrief({ project, byline }: { project: Project; byline: st
   );
 }
 
+/** The changes History shows before "Show more". */
+const FIRST_CHANGES = 5;
 const WHAT = { details: "the channel’s details", goal: "a goal", brief: "the brief" };
 const short = (value: unknown, nameOf: (id: string) => string): string => {
   if (value === null || value === "") return "Nothing";
@@ -148,6 +155,7 @@ const short = (value: unknown, nameOf: (id: string) => string): string => {
 /** Earlier versions of the goals, the Brief and the details, each of which can be put back. */
 export function ChannelHistory({ channelId, nameOf, stamp }: { channelId: string; nameOf: (id: string) => string; /** Changes when the channel does. */ stamp: string }) {
   const [entries, setEntries] = useState<ChannelChange[]>();
+  const [all, setAll] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -173,7 +181,7 @@ export function ChannelHistory({ channelId, nameOf, stamp }: { channelId: string
       <h2 id="channel-history">History</h2>
       {entries?.length ? (
         <ul>
-          {entries.map((e) => (
+          {(all ? entries : entries.slice(0, FIRST_CHANGES)).map((e) => (
             <li key={e.id}>
               <History size={17} aria-hidden="true" />
               <span className="channel-main"><strong>{by(e.author)} {e.before === null || e.before === "" ? "added" : e.after === null ? "removed" : "changed"} {WHAT[e.what]}</strong>
@@ -183,6 +191,7 @@ export function ChannelHistory({ channelId, nameOf, stamp }: { channelId: string
           ))}
         </ul>
       ) : <p className="channel-quiet">{entries ? "Nothing has changed yet." : error ? "" : "Loading…"}</p>}
+      {!all && (entries?.length ?? 0) > FIRST_CHANGES && <button type="button" className="textbutton" onClick={() => setAll(true)}>Show more</button>}
       {error && <p className="channel-bad" role="alert">{error}</p>}
     </section>
   );

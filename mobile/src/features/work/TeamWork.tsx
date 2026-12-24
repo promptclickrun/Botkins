@@ -11,7 +11,8 @@ import { useBots, useCan, useChats, useOnline, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { FaceScroll } from "@/features/bots/FaceScroll";
 import { FacePage } from "@/features/face/FacePage";
-import { Button, EmptyState, Field, Group, IconButton, Label, ReviewSheet, Row, space, T, useTextPrompt, useTheme } from "@/ui";
+import { STATUS_LABEL } from "./bits";
+import { Button, EmptyState, Field, Group, IconButton, Label, More, ReviewSheet, Row, space, T, useTextPrompt, useTheme } from "@/ui";
 
 export default function TeamWork({ tasks = false }: { tasks?: boolean }) {
   const route = useLocalSearchParams<{ projectId?: string; taskId?: string; project?: string; item?: string }>();
@@ -23,16 +24,15 @@ export default function TeamWork({ tasks = false }: { tasks?: boolean }) {
   const shared = useCan("projects", "view");
   const seeTasks = useCan("tasks", "view");
   const project = projects.find((item) => item.id === picked) ?? projects[0];
-  const title = tasks ? "Tasks" : "Projects";
+  const title = tasks ? "Tasks" : "Channels";
   return (
     <FacePage title={title} scroll={false}>
       <FaceScroll>
       {!shared || !project || (tasks && !seeTasks) ? <EmptyState title={"No " + title.toLowerCase() + " shared with your role"} /> : (
         <>
-          <Label>Shared projects</Label>
-          <Group>
+          {projects.length > 1 && <View><Label>Channel</Label><Group>
             {projects.map((p) => <Row key={p.id} title={p.name} trailing={project.id === p.id ? <Check size={18} /> : undefined} onPress={() => pick(p.id)} />)}
-          </Group>
+          </Group></View>}
           {!!project.description && <T variant="subhead" color="muted">{project.description}</T>}
           {tasks ? <SharedTasks key={project.id} project={project} selected={taskId} /> : <>
             {seeTasks && <Group><Row title="Tasks" subtitle="Shared with your role" chevron onPress={() => router.push({ pathname: "/work/tasks", params: { projectId: project.id } } as Href)} /></Group>}
@@ -117,24 +117,12 @@ export function SharedTasks({ project, selected }: { project: Project; selected?
   };
   return (
     <>
-      {propose && <View style={{ gap: space.sm }}>
-        <Label>Propose a task</Label>
-        <Field label="Task" value={title} maxLength={160} onChangeText={setTitle} />
-        <Group>
-          <Row title="Bot" value={bots.find((bot) => bot.id === botId)?.name ?? "Unassigned"} chevron onPress={() => setPicking(!picking)} />
-          {picking && [null, ...bots].map((bot) => <Row key={bot?.id ?? "none"} title={bot?.name ?? "Unassigned"}
-            trailing={botId === (bot?.id ?? null) ? <Check size={18} /> : undefined}
-            onPress={() => { setBot(bot?.id ?? null); setPicking(false); }} />)}
-        </Group>
-        <T variant="footnote" color="muted">Proposed tasks wait in Later until the owner starts them.</T>
-        <Button icon={Plus} title="Propose task" wide disabled={!title.trim() || !online} loading={busy} onPress={() => void submit()} />
-      </View>}
       <Label>Tasks</Label>
       {!tasks.length && <T variant="subhead" color="muted">No tasks yet.</T>}
       {tasks.map((task) => (
         <Group key={task.id}>
           {task.proposedBy && <Row title={"Proposed by " + task.proposedBy} />}
-          <Row title={task.title} subtitle={(bots.find((bot) => bot.id === task.botId)?.name ?? "Unassigned") + " · " + task.status} />
+          <Row title={task.title} subtitle={(bots.find((bot) => bot.id === task.botId)?.name ?? "Unassigned") + " · " + STATUS_LABEL[task.status]} />
           {(!!task.body || !!task.result) && <View style={{ padding: space.lg, gap: space.sm }}>
             {!!task.body && <T variant="subhead">{task.body}</T>}
             {!!task.result && <T variant="callout">{task.result}</T>}
@@ -143,6 +131,17 @@ export function SharedTasks({ project, selected }: { project: Project; selected?
           {review && task.status === "review" && task.sharedReview === true && <SharedReview task={task} online={online} />}
         </Group>
       ))}
+      {propose && <More title="Propose a task"><View style={{ gap: space.sm }}>
+        <Field label="Task" value={title} maxLength={160} onChangeText={setTitle} />
+        <Group>
+          <Row title="Bot" value={bots.find((bot) => bot.id === botId)?.name ?? "Unassigned"} expanded={picking} chevron onPress={() => setPicking(!picking)} />
+          {picking && [null, ...bots].map((bot) => <Row key={bot?.id ?? "none"} title={bot?.name ?? "Unassigned"}
+            trailing={botId === (bot?.id ?? null) ? <Check size={18} /> : undefined}
+            onPress={() => { setBot(bot?.id ?? null); setPicking(false); }} />)}
+        </Group>
+        <T variant="footnote" color="muted">Proposed tasks wait in Later until the owner starts them.</T>
+        <Button icon={Plus} title="Propose task" wide disabled={!title.trim() || !online} loading={busy} onPress={() => void submit()} />
+      </View></More>}
     </>
   );
 }

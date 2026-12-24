@@ -114,12 +114,14 @@ export const shareLine = (totals: UsageTotals) =>
 
 /**
  * The chips of Usage's harness picker: "All harnesses" first, then each harness of the report, and
- * the one picked when this range has none of its turns. None when the computer can't filter.
+ * the one picked when this range has none of its turns. None when the computer can't filter, or when
+ * there is only one harness and nothing picked.
  */
 export function harnessChips(report: Pick<UsageReport, "harnesses" | "byHarness"> | undefined, picked: string): { id: string; label: string }[] {
   if (!report?.harnesses) return [];
   const list = [...report.harnesses];
   if (picked && !list.some((item) => item.id === picked)) list.push({ id: picked, label: report.byHarness?.find((item) => item.harness === picked)?.label ?? picked });
+  if (list.length < 2 && !picked) return [];
   return [{ id: "", label: "All harnesses" }, ...list];
 }
 

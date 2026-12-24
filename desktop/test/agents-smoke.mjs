@@ -231,7 +231,10 @@ try {
   await expect.poll(async () => (await snapshot()).bots[0].name).toBe("Quill");
   await expect(main.locator(".bots-row").first()).toContainText("Quill");
   await menuFor("Quill");
-  await expect(item("Make primary")).toBeDisabled();
+  // The primary has no "Make primary" and can't be hidden.
+  await expect(item("Duplicate")).toBeVisible();
+  await expect(item("Make primary")).toHaveCount(0);
+  await expect(item("Hide")).toHaveCount(0);
   await page.keyboard.press("Escape");
 
   // Chats for the bot page.

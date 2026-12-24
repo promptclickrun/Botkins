@@ -63,9 +63,9 @@ test("a chat's workers: working first, each newest first; the Threads line says 
   ];
   assert.deepEqual(workersOf(list, "c1").map((r) => r.id), ["wait", "run", "old-done"]);
   assert.deepEqual([...workersByChat(list).keys()].sort(), ["c1", "c2"]);
-  assert.equal(chatWorkersLine(workersOf(list, "c1")), "1 worker needs you");
-  assert.equal(chatWorkersLine([row({ id: "x" }), row({ id: "y" })]), "2 workers running");
-  assert.equal(chatWorkersLine([row({ id: "x", status: "done" })]), "1 worker finished");
+  assert.equal(chatWorkersLine(workersOf(list, "c1")), "1 helper needs you");
+  assert.equal(chatWorkersLine([row({ id: "x" }), row({ id: "y" })]), "2 helpers running");
+  assert.equal(chatWorkersLine([row({ id: "x", status: "done" })]), "1 helper finished");
   assert.deepEqual(workersOf(undefined, "c1"), []);
 });
 

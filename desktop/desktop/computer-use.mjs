@@ -1029,7 +1029,7 @@ export class ComputerUse {
    * a vault approval card. Never trusts model-supplied app/window titles.
    */
   resolveCachedSecureTarget(target) {
-    if (!this.enabled()) throw new Error("Computer use is off on this computer. Turn it on in Settings › Access.");
+    if (!this.enabled()) throw new Error("Computer use is off on this computer. Turn it on in Settings › Bot access.");
     if (!target || typeof target !== "object" || Array.isArray(target)) {
       throw new Error("Invalid native secure field target.");
     }
@@ -1308,7 +1308,7 @@ export class ComputerUse {
    */
   async secureSetValue({ pid, window_id, element_token, value, allowForegroundFallback = true }, { botId, botName, signal } = {}) {
     signal = this.#signal(signal);
-    if (!this.enabled()) throw new Error("Computer use is off on this computer. Turn it on in Settings › Access.");
+    if (!this.enabled()) throw new Error("Computer use is off on this computer. Turn it on in Settings › Bot access.");
     if (!Number.isInteger(pid) || pid < 1 || typeof element_token !== "string" || !element_token.trim()) {
       throw new Error("Invalid native secure field target.");
     }

@@ -30,3 +30,7 @@ export function trustHint({ mode }: SourceTrust) {
 export function trustSummary(types?: SourceRecordType[] | null) {
   return types?.length ? types.join(", ") : trustHint(sourceTrust(types));
 }
+
+/** The settings a source has, in the same words on the computer and the phone. */
+export const SOURCE_TRUST_LABEL = "How bots treat this source";
+export const BACKGROUND_SYNC_HELP = "Bots can read this on their own, in flows and upkeep. Off: only in your chats.";

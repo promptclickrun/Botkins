@@ -1,5 +1,5 @@
 // Project subpage: Artifacts (search, newest first, 20 at first then "Show N older",
-// + opens existing attach screen, hold menu offers "Go to chat" and "Remove from channel").
+// + opens existing attach screen, hold menu offers "Open chat" and "Remove from channel").
 import { router } from "expo-router";
 import { Paperclip, Plus } from "lucide-react-native";
 import { useEffect, useMemo, useState } from "react";
@@ -75,7 +75,7 @@ export function ProjectArtifactsContent({ project }: { project: Project }) {
   }
 
   return (
-    <ChannelFrame project={project} title="Artifacts" caption={artifactCount(count)} actions={<IconButton icon={Plus} label="Attach an artifact" variant="soft" size={48} onPress={openAttach} />}>
+    <ChannelFrame project={project} title="Artifacts" caption={count ? artifactCount(count) : undefined} actions={<IconButton icon={Plus} label="Attach an artifact" variant="soft" size={48} onPress={openAttach} />}>
 
       {items === undefined && count > 0 ? (
         <Loading />
@@ -111,7 +111,7 @@ export function ProjectArtifactsContent({ project }: { project: Project }) {
                 <HoldMenu
                   key={artifact.id}
                   actions={[
-                    ...(artifact.chatId ? [{ id: "chat", title: "Go to chat", image: "bubble.left" }] : []),
+                    ...(artifact.chatId ? [{ id: "chat", title: "Open chat", image: "bubble.left" }] : []),
                     { id: "remove", title: "Remove from channel", image: "minus.circle", attributes: { destructive: true } },
                   ]}
                   onPressAction={({ nativeEvent }) => {

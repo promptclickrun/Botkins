@@ -96,7 +96,8 @@ try {
   await entry.press("Enter");
   await expect(page.locator("article.user").last()).toContainText("Use the small example");
   await entry.fill("Use green");
-  await page.getByRole("button", { name: "Queue message" }).click();
+  await page.getByRole("button", { name: "Other ways to send" }).click();
+  await page.getByRole("menuitem", { name: "Queue", exact: true }).click();
   await page.getByRole("button", { name: "Steer now" }).click();
   await expect(page.locator("article.user").last()).toContainText("Use green");
   assert.equal(disk().status, "Working");

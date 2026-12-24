@@ -88,7 +88,7 @@ export function FaceAttention({ bot, mainId, openBot, room, leave = (open) => op
         {others.map(({ botId, count }) => {
           const other = bots.find((entry) => entry.id === botId)!;
           return <Row key={botId} leading={<BotAvatar bot={other} size={32} still state="waiting" />} title={other.name + " needs you"}
-            subtitle={count === 1 ? "1 thing waiting" : count + " things waiting"} chevron onPress={() => leave(() => openBot!(botId))} />;
+            subtitle={count > 1 ? count + " waiting" : undefined} chevron onPress={() => leave(() => openBot!(botId))} />;
         })}
       </AttentionRows>
       <Dismissed items={dismissed} />
@@ -112,7 +112,7 @@ export function HomeAttention() {
   );
 }
 
-/** The items as rows, each to its original, then `children`. */
+/** The items as rows, each to its original, then `children`. Those are never folded: each is a bot that waits for the person. */
 function AttentionRows({ items, first, leave = (open) => open(), children = [] }: { items: PhoneAttention[]; first: number; leave?: (open: () => void) => void; children?: ReactNode[] }) {
   const [all, setAll] = useState(false);
   const canUse = useCan("today", "use");

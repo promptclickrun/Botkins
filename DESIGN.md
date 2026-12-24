@@ -290,6 +290,19 @@ Tapping the face in a chat and holding its band on Home open the same profile. C
 - A guest joins through a private browser link for one channel. It has a preview, expires, can be turned off at any time and shows who is a guest. It gives no control over bots, accounts or the repository.
 - A repository is optional, under Advanced. Keep managed worktrees current with `origin/main`. Never reset a dirty tree, discard work or force-push a shared branch. Pause on a conflict, missing access or network loss, and name the exact step needed. Say **Synced** only when the recorded base is an ancestor of the result and upstream hasn't moved.
 
+### Settings and management pages
+
+One screen has one job. A person should see at a glance where they are, what is set and what they can do. Take away before you add.
+
+- **Order.** Settings lists its pages in four groups on both apps: Intelligence, You, Bots and people, and System. A page that only one app has sits in the group it belongs to. Name the computer only when there is more than one, or when this one isn't reachable.
+- **Name a screen once.** The title says what the page is. The first group doesn't repeat it, and no sentence introduces it.
+- **A row is a name and its value.** Add one short help line only for a cost, a privacy effect, a loss, what will run on the computer, or a name that can't say what it does. Say what an unset row follows in its value, not in a sentence.
+- **Give each setting one home.** Link to it by name from elsewhere. Don't offer it twice.
+- **Everyday first.** Fold expert, rare and diagnostic controls into one `More` at the end of the page ([desktop](desktop/src/SettingsRows.tsx), [phone](mobile/src/ui/More.tsx)), closed until asked. A search for a folded setting opens the fold and goes to it.
+- **Keep empty quiet.** An empty list is one line and the button that adds the first item.
+- **Order actions by use.** In a menu of actions, put related items together and the destructive one last.
+- **Never quiet a problem.** Failures, blocked work, an offline computer and anything waiting for the person stay in sight, outside every fold.
+
 ### Configure it by asking
 
 - A control and its conversational equivalent call the same scoped operation and read back the same state. Never let a choice in one chat become an account-wide change by accident.

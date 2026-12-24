@@ -5,7 +5,8 @@ import { ArrowLeft, Check, Download, LayoutTemplate, Loader2, RotateCcw, ShieldA
 import { Button, SearchField } from "glisse";
 import { GlassTabBar } from "./GlisseUI";
 import A2uiSurfaceView from "./A2uiSurface";
-import { Group } from "./SettingsRows";
+import { useAsk } from "./Pages";
+import { Group, More, ValueRow } from "./SettingsRows";
 import { memberTeam, teamCan } from "./teamAccess";
 import { UpdateHost } from "./UpdateHost";
 import type { MarketRecipeListResult, MarketRecipePreview, MarketRecipeSummary, State } from "./types";
@@ -121,7 +122,7 @@ export default function MarketRecipes({
         id={selectedId}
         isOwner={isOwner}
         remote={state.remote?.using}
-        hostLabel={state.remote?.using?.name || "this host"}
+        hostLabel={state.remote?.using?.name || "this computer"}
         back={() => setSelectedId(undefined)}
         onChanged={() => void loadList(false)}
       />
@@ -141,15 +142,6 @@ export default function MarketRecipes({
         onValueChange={(next) => setMode(next as FilterMode)}
       />
       <div className="market-recipes-toolbar">
-        {isOwner && <>
-          <input hidden ref={chooser} type="file" accept=".recipe.json,.json" onChange={e => {
-            const files = Array.from(e.target.files ?? []);
-            e.target.value = "";
-            if (files.length) window.dispatchEvent(new CustomEvent("studio-files", { detail: files }));
-          }} />
-          <Button onClick={() => chooser.current?.click()}>Import recipe</Button>
-          <Button onClick={() => void api.openLink(studioUrl).catch(err => setError(String(err)))}>Open Card Studio</Button>
-        </>}
         <SearchField aria-label="Search recipes" placeholder="Search recipes, authors, tags" value={query} onValueChange={setQuery} />
       </div>
       {error && (
@@ -170,6 +162,17 @@ export default function MarketRecipes({
           {recipes.map((recipe) => (
             <RecipeCard key={recipe.id} recipe={recipe} onOpen={() => setSelectedId(recipe.id)} />
           ))}
+        </div>
+      )}
+      {isOwner && (
+        <div className="market-recipes-make">
+          <input hidden ref={chooser} type="file" accept=".recipe.json,.json" onChange={e => {
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = "";
+            if (files.length) window.dispatchEvent(new CustomEvent("studio-files", { detail: files }));
+          }} />
+          <Button onClick={() => chooser.current?.click()}>Import recipe</Button>
+          <Button onClick={() => void api.openLink(studioUrl).catch(err => setError(String(err)))}>Open Card Studio</Button>
         </div>
       )}
     </div>
@@ -202,15 +205,6 @@ export function RecipeCard({ recipe, onOpen }: { recipe: MarketRecipeSummary; on
         <span>v{recipe.version}</span>
         {recipe.delisted && <span>· Delisted</span>}
       </div>
-      {recipe.tags.length > 0 && (
-        <div className="market-recipe-tags">
-          {recipe.tags.slice(0, 4).map((tag) => (
-            <span key={tag} className="market-recipe-tag">
-              {tag}
-            </span>
-          ))}
-        </div>
-      )}
     </button>
   );
 }
@@ -236,6 +230,7 @@ export function RecipeDetailView({
   const [error, setError] = useState("");
   const [statusNote, setStatusNote] = useState("");
   const [resetKey, setResetKey] = useState(0);
+  const dialogs = useAsk();
 
   const loadPreview = useCallback(async () => {
     if (typeof api["market.recipePreview"] !== "function") return;
@@ -264,11 +259,11 @@ export function RecipeDetailView({
     setError("");
     try {
       const get = studioApi["market.recipeDraftExport"];
-      if (!get) throw new Error("Update Botkins to edit recipes in Studio.");
+      if (!get) throw new Error("Update Botkins to edit recipes in Card Studio.");
       const envelope = await get(preview.id);
       await api.openLink(studioEditUrl(envelope));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not open this recipe in Studio.");
+      setError(err instanceof Error ? err.message : "Could not open this recipe in Card Studio.");
     } finally { setBusy(false); }
   };
 
@@ -299,17 +294,17 @@ export function RecipeDetailView({
 
   const handleUninstall = async () => {
     if (!preview || typeof api["market.recipeUninstall"] !== "function") return;
-    if (!window.confirm(`Uninstall ${preview.id} from ${hostLabel}? This removes any linked workflow shortcut.`)) return;
+    if ((await dialogs.ask({ title: `Remove “${preview.title}”${remote ? ` from ${hostLabel}` : ""}?`, body: "Cards already sent can no longer start its linked flow.", confirm: "Remove recipe", danger: true })) === null) return;
     setBusy(true);
     setError("");
     setStatusNote("");
     try {
       await api["market.recipeUninstall"](preview.id);
-      setStatusNote(`Removed from ${hostLabel}. Existing cards can no longer request a linked workflow.`);
+      setStatusNote(`Removed from ${hostLabel}. Cards already sent can no longer start its linked flow.`);
       onChanged();
       await loadPreview();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Uninstall failed.");
+      setError(err instanceof Error ? err.message : "Could not remove the recipe.");
     } finally {
       setBusy(false);
     }
@@ -326,7 +321,7 @@ export function RecipeDetailView({
 
       {loading && !preview ? (
         <p className="set-status">
-          <Loader2 size={14} className="spin" aria-hidden="true" /> Verifying signed recipe…
+          <Loader2 size={14} className="spin" aria-hidden="true" /> Loading recipe…
         </p>
       ) : null}
 
@@ -352,16 +347,12 @@ export function RecipeDetailView({
                 <span>By {preview.author.name}</span>
                 <span>·</span>
                 <span>v{preview.version}</span>
-                <span>·</span>
-                <span>{preview.license}</span>
-                <span>·</span>
-                <span className="market-recipe-digest">sha256:{preview.sha256.slice(0, 12)}</span>
               </div>
             </div>
             <div className="market-recipe-detail-actions">
               {isOwner && !preview.updateRequired && (remote && !remote.capabilities?.includes("a2ui-recipe-drafts-v1")
-                ? <UpdateHost name={hostLabel} hostId={remote.id} what="edit recipes in Studio" />
-                : <Button disabled={busy} onClick={() => void edit()}>Edit in Studio</Button>)}
+                ? <UpdateHost name={hostLabel} hostId={remote.id} what="edit recipes in Card Studio" />
+                : <Button disabled={busy} onClick={() => void edit()}>Edit in Card Studio</Button>)}
               {isOwner && !preview.delisted && (
                 <Button
                   variant="filled"
@@ -380,7 +371,7 @@ export function RecipeDetailView({
               )}
               {isOwner && preview.installed && (
                 <Button variant="glass" disabled={busy} icon={<Trash2 size={14} />} onClick={() => void handleUninstall()}>
-                  Uninstall
+                  Remove
                 </Button>
               )}
             </div>
@@ -415,6 +406,14 @@ export function RecipeDetailView({
               <A2uiSurfaceView chatId="preview" surface={preview.surface} preview previewResetKey={resetKey} />
             )}
           </section>
+          <More label="Details">
+            <Group>
+              <ValueRow label="License" value={preview.license} />
+              {preview.tags.length > 0 && <ValueRow label="Tags" value={preview.tags.join(", ")} />}
+              <ValueRow label="Checksum" value={<span className="market-recipe-digest">sha256:{preview.sha256.slice(0, 12)}</span>} />
+            </Group>
+          </More>
+          {dialogs.node}
         </>
       )}
     </div>

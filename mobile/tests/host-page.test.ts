@@ -25,6 +25,7 @@ function load(calls: unknown[][]) {
       api: new Proxy({}, { get: () => () => assert.fail("a call went to the computer Settings is for") }),
     },
     "@/ui": ui,
+    "./Chat": { ChoiceMenu: "ChoiceMenu" },
     "./shared": { InfoRow: ({ title, children }: { title: string; children: unknown }) => el("InfoRow", { title }, children) },
     "./useFleet": { useHostView: (id: string) => views[id] },
   });
@@ -37,11 +38,11 @@ test("Botkins on <name> shows and changes the computer whose page it is", async 
   t.after(page.unmount);
   const row = (title: string) => page.root.root.findAll((node) => node.type === "Row" && node.props.title === title)[0];
   // B's own switches, not A's.
-  assert.equal(row("Keep running with its window closed").props.toggled, false);
-  assert.equal(row("Start when the computer starts").props.toggled, true);
+  assert.equal(row("Keep running when the window is closed").props.toggled, false);
+  assert.equal(row("Run at startup").props.toggled, true);
   assert.equal(row("Computer use on this computer").props.toggled, true);
-  assert.equal(row("Built-in browser on this computer"), undefined, "B has no built-in browser");
-  await act(async () => row("Keep running with its window closed").props.onToggle(true));
+  assert.equal(row("Built-in browser"), undefined, "B has no built-in browser");
+  await act(async () => row("Keep running when the window is closed").props.onToggle(true));
   await act(async () => row("Computer use on this computer").props.onToggle(false));
   assert.deepEqual(calls, [
     ["b", "setPreferences", { background: { keepRunning: true, runAtStartup: true } }],
@@ -57,7 +58,7 @@ test("the built-in browser's switches and Clear data go to that computer", async
   const row = (title: string) => page.root.root.findAll((node) => node.type === "Row" && node.props.title === title)[0];
   await act(async () => row("Keep cookies and logins").props.onToggle(false));
   await act(async () => row("Clear built-in browser data").props.onPress());
-  await act(async () => page.root.root.findAll((node) => node.type === "Segmented")[0]!.props.onChange("headless"));
+  await act(async () => page.root.root.findByProps({ title: "Built-in browser display" }).props.onChange("headless"));
   assert.deepEqual(calls, [
     ["a", "setPreferences", { nativeBrowserPersist: false }],
     ["a", "clearNativeBrowserProfile"],
@@ -102,7 +103,7 @@ test("the screen grant goes over the chosen computer's link, ticket then signatu
 
 test("the computer's page has every section of the old Running page, in order, and /settings/desktop is that page", () => {
   const page = readFileSync(new URL("../src/features/settings/Host.tsx", import.meta.url), "utf8");
-  const order = ["<Label>Status</Label>", 'title="Name"', "<HostConnection", "<ScreenAccess", "<HostRunning", 'title="Storage"', "<Devices", "icon={Unplug}"].map((piece) => page.indexOf(piece));
+  const order = ['accessibilityLabel={"Status: " + stateText}', 'title="Name"', "<HostConnection", "<ScreenAccess", "<HostRunning", 'title="Storage"', "<Devices", "icon={Unplug}"].map((piece) => page.indexOf(piece));
   assert.ok(order.every((at) => at > 0), JSON.stringify(order));
   assert.deepEqual([...order].sort((x, y) => x - y), order, "status, updates, name and addresses, Screen, Running, Storage, Devices, Unpair");
   assert.equal(page.includes('title="Running"'), false, "no row opens a second page for the same settings");

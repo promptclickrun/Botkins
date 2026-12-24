@@ -28,7 +28,7 @@ const ICONS: Record<AttentionKind, LucideIcon> = {
   approval: ShieldCheck, question: CircleHelp, form: CircleHelp, secure: KeyRound, card: CircleHelp, connection: Plug, review: SquareCheck,
   workflow: Workflow, failure: CircleAlert, answer: MessageCircle, update: Newspaper,
 };
-/** Rows shown before "Show more". */
+/** This bot's own rows shown before "Show more". The other bots that wait are always shown. */
 const FIRST = 3;
 
 export type FaceAttentionProps = {
@@ -91,7 +91,7 @@ export function FaceAttention({ state, bot, items, dismissed = [], dismissals, c
   return (
     <section ref={list} className="face-attention face-roles" aria-label="Waiting for you" style={faceVars(colors)} onFocus={() => { held.current = true; }}
       onBlur={(event) => { if (event.relatedTarget) held.current = false; }}>
-      {(shown.length > 0 || others.length > 0) && <ul>
+      {shown.length + others.length > 0 && <ul>
         {shown.map((item) => (
           <Row key={item.key} item={item} state={state} bot={state.bots.find((b) => b.id === item.botId) ?? bot} open={open === item.key}
             toggle={() => setOpen(open === item.key ? undefined : item.key)} openThread={openThread} openTask={openTask} openFlow={openFlow} fail={fail} dismissals={dismissals} />
@@ -101,7 +101,7 @@ export function FaceAttention({ state, bot, items, dismissed = [], dismissals, c
             <div className="face-wait-top">
               <button type="button" className="face-wait-head" onClick={() => openBot?.(other)}>
                 <BotAvatar bot={other} size={28} state="waiting" />
-                <span><strong>{other.name} needs you</strong><small>{count === 1 ? "1 thing waiting" : count + " things waiting"}</small></span>
+                <span><strong>{other.name} needs you</strong>{count > 1 && <small>{count} waiting</small>}</span>
                 <ArrowUpRight size={17} aria-hidden="true" />
               </button>
             </div>
@@ -127,6 +127,9 @@ function Row({ item, state, bot, open, toggle, openThread, openTask, openFlow, f
   const where = [attentionName(item), item.workflow?.workflowName ?? (chat && chat.title !== title ? chat.title : undefined), item.hostName, item.offline && "Offline"].filter(Boolean).join(" · ");
   // A card is answered in the message that holds it, so its row goes straight there.
   const direct = !answersHere(item) && !task && (item.kind === "card" || !!item.chat?.inboxActions?.some((action) => action.key === item.itemId));
+  // A row that is reviewed in place has no other way to where it came from. The rest say "Open chat" or "Open task" inside,
+  // which nobody can press while its computer is offline.
+  const inPlace = item.offline || !!item.request || !!item.workflow || !!item.entry || !!task && canReview(state, task);
   const go = chatId && chat ? () => openThread(chatId, item.at, item.requestId) : task ? () => openTask(task.id) : item.workflow ? openFlow : undefined;
   // A question's draft outlives closing its row. A secret's doesn't.
   const [seen, setSeen] = useState(false);
@@ -140,7 +143,7 @@ function Row({ item, state, bot, open, toggle, openThread, openTask, openFlow, f
           <span><strong>{title}</strong><small>{where}</small></span>
           {direct ? <ArrowUpRight size={17} aria-hidden="true" /> : <ChevronDown className="face-wait-turn" size={17} aria-hidden="true" />}
         </button>
-        {!direct && go && (
+        {!direct && inPlace && go && (
           <button type="button" className="face-wait-go" onClick={go} aria-label={(chat ? "Open in " + chat.title : task ? "Open task " + task.title : "Open flow")} title={chat ? "Open in " + chat.title : task ? "Open task" : "Open flow"}>
             <ArrowUpRight size={17} aria-hidden="true" />
           </button>
@@ -183,7 +186,7 @@ function Body({ item, state, bot, go, fail }: { item: DesktopAttention; state: S
     {text && <p className="face-wait-text">{safeStreamingText(text, true)}</p>}
     <div className="inbox-actions">
       {chat && <button type="button" className="btn soft" onClick={() => void window.botkins.setChatFlags(chat.id, { unread: false }).catch(fail)}>Mark as read</button>}
-      <button type="button" className="btn primary" onClick={go}>Open thread</button>
+      <button type="button" className="btn primary" onClick={go}>Open chat</button>
     </div>
   </>;
 }

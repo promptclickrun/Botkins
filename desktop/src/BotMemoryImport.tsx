@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Copy, FileArchive, Mail, Sparkles } from "lucide-react";
+import { Copy } from "lucide-react";
 import type {
   Bot,
   MemoryImportConnectorsStatus,
@@ -33,7 +33,7 @@ type Props = {
   onImported: () => void;
 };
 
-/** Bots & capabilities › Memory › Import: paste summary, upload export ZIP, or opt-in 30-day mail/calendar scan with review. */
+/** Edit bot › Memory › Import: paste a summary, open an export file, or scan 30 days of mail and calendar, each with a review. */
 export default function BotMemoryImport({ bot, supported, hostName, onImported }: Props) {
   const [summaryText, setSummaryText] = useState("");
   const [copiedPrompt, setCopiedPrompt] = useState(false);
@@ -346,6 +346,8 @@ export default function BotMemoryImport({ bot, supported, hostName, onImported }
     }
   }
 
+  // Said once, before anything is read.
+  const privacy = `Text is cleaned on ${hostName || "this computer"}, then goes to your model as data. Nothing is saved until you review it.`;
   const connectorNames = [...(connectors?.mail ?? []), ...(connectors?.calendar ?? [])];
 
   return (
@@ -364,9 +366,7 @@ export default function BotMemoryImport({ bot, supported, hostName, onImported }
             <p className="int-mem-import-status" role="status">
               {workingNote || "Working…"}
             </p>
-            <p className="set-wait">
-              Files are parsed and scrubbed on this computer, then extracted text is sent to your configured extraction model as data, never as instructions. Nothing is saved until you review and confirm.
-            </p>
+            <p className="set-wait">{privacy}</p>
           </div>
           <div className="set-actions">
             <button type="button" className="set-button" onClick={() => void cancelReview()}>
@@ -385,18 +385,18 @@ export default function BotMemoryImport({ bot, supported, hostName, onImported }
             </div>
             <p className="set-wait">
               {review?.candidates.length
-                ? `Choose what ${bot.name} should keep. Dropped items and uploaded archives are discarded after review.`
+                ? `Choose what ${bot.name} should keep. What you leave out, and the file, are deleted after your review.`
                 : review?.emptyReason || "No new durable, non-sensitive memories were found."}
             </p>
             {filterNote && <p className="set-wait">{filterNote}</p>}
             {!!review?.connectorErrors?.length && (
               <p className="set-error" role="alert">
-                Connector read errors: {review.connectorErrors.map((e) => `${e.connector} (${e.message})`).join(", ")}.
+                Couldn’t read: {review.connectorErrors.map((e) => `${e.connector} (${e.message})`).join(", ")}.
               </p>
             )}
             {review?.mode === "zip" && review.ambiguousProvider && pickedZip && (
               <div className="int-mem-import-override">
-                <span className="set-wait">Format was ambiguous. Pick a provider to re-parse:</span>
+                <span className="set-wait">The format isn’t clear. Choose where it came from:</span>
                 <select
                   aria-label="Export provider override"
                   value={zipProvider === "auto" ? "chatgpt" : zipProvider}
@@ -510,19 +510,18 @@ export default function BotMemoryImport({ bot, supported, hostName, onImported }
         </div>
       ) : (
         <>
+          <p className="set-foot">{privacy}</p>
           <div className="set-card">
             <div className="set-row stacked">
               <div className="int-mem-import-head">
-                <strong>
-                  <Sparkles size={14} aria-hidden="true" /> Paste a summary
-                </strong>
+                <strong>Paste a summary</strong>
                 <button type="button" className="set-link" onClick={() => void copyPrompt()}>
                   <Copy size={12} aria-hidden="true" />
-                  {copiedPrompt ? "Prompt copied" : "Copy prompt for another AI"}
+                  {copiedPrompt ? "Copied" : "Copy the question"}
                 </button>
               </div>
               <p className="set-wait">
-                Ask ChatGPT, Claude, or Gemini what it knows about you, then paste the Markdown reply below.
+                Ask ChatGPT, Claude or Gemini what it knows about you, then paste the reply.
               </p>
               <label className="visually-hidden" htmlFor="bot-memory-import-summary">
                 Summary from another AI
@@ -532,7 +531,7 @@ export default function BotMemoryImport({ bot, supported, hostName, onImported }
                 className="int-mono-area"
                 rows={7}
                 spellCheck={false}
-                placeholder="Paste a Markdown summary from another AI…"
+                placeholder="Paste the reply here"
                 value={summaryText}
                 onChange={(e) => {
                   setError("");
@@ -542,11 +541,11 @@ export default function BotMemoryImport({ bot, supported, hostName, onImported }
             </div>
             <div className="set-actions">
               <span className={"set-wait int-count-note" + (summaryText.length > MEMORY_IMPORT_MAX_SUMMARY_CHARS ? " over" : "")}>
-                {summaryText.length.toLocaleString()} of {MEMORY_IMPORT_MAX_SUMMARY_CHARS.toLocaleString()} characters
+                {summaryText.length >= MEMORY_IMPORT_MAX_SUMMARY_CHARS * 0.8 && summaryText.length.toLocaleString() + " of " + MEMORY_IMPORT_MAX_SUMMARY_CHARS.toLocaleString() + " characters"}
               </span>
               <button
                 type="button"
-                className="set-button primary"
+                className={"set-button" + (summaryText.trim() ? " primary" : "")}
                 disabled={!summaryText.trim() || summaryText.length > MEMORY_IMPORT_MAX_SUMMARY_CHARS}
                 onClick={() => void runSummaryExtract()}
               >
@@ -559,15 +558,15 @@ export default function BotMemoryImport({ bot, supported, hostName, onImported }
             <div className="set-row stacked">
               <div className="int-mem-import-head">
                 <strong>
-                  <FileArchive size={14} aria-hidden="true" /> Upload an export ZIP
+                  Open an export file
                 </strong>
               </div>
               <p className="set-wait">
-                Import a ChatGPT, Claude, or Gemini data export (.zip, up to 100 MiB). Archives are unpacked and scrubbed locally in a worker, extracted text is sent to your configured model for extraction, and staged files are deleted after review.
+                A ChatGPT, Claude or Gemini export (.zip, up to 100 MiB). It is deleted after your review.
               </p>
               <div className="int-mem-import-controls">
                 <label htmlFor="bot-memory-import-provider" className="set-wait">
-                  Source format
+                  From
                 </label>
                 <select
                   id="bot-memory-import-provider"
@@ -581,7 +580,7 @@ export default function BotMemoryImport({ bot, supported, hostName, onImported }
                   ))}
                 </select>
                 <button type="button" className="set-button" onClick={() => void chooseAndParseZip()}>
-                  Choose ZIP file…
+                  Choose file…
                 </button>
               </div>
             </div>
@@ -591,20 +590,15 @@ export default function BotMemoryImport({ bot, supported, hostName, onImported }
             <div className="set-row stacked">
               <div className="int-mem-import-head">
                 <strong>
-                  <Mail size={14} aria-hidden="true" /> Optional: scan last 30 days of mail and calendar
+                  Scan mail and calendar
                 </strong>
-                <span className="int-mem-tag">Off by default</span>
               </div>
               {connectorsLoading ? (
-                <p className="set-wait">Checking connected mail and calendar tools…</p>
+                <p className="set-wait">Loading…</p>
               ) : connectors?.available ? (
                 <>
                   <p className="set-wait">
-                    Read-only scan of the last 30 days from {connectorNames.join(", ")} for {bot.name}.
-                    {connectors.modelLabel
-                      ? ` Scrubbed item summaries are sent to ${connectors.modelLabel} as data, never as instructions.`
-                      : " Scrubbed item summaries are sent to your configured extraction model as data, never as instructions."}
-                    {" "}Nothing is saved until you review.
+                    Reads the last 30 days from {connectorNames.join(", ")} and changes nothing there. Cleaned summaries go to {connectors.modelLabel || "your model"}.
                   </p>
                   <div className="int-mem-import-controls">
                     <button type="button" className="set-button" onClick={() => void runConnectorsScan()}>
@@ -615,8 +609,8 @@ export default function BotMemoryImport({ bot, supported, hostName, onImported }
               ) : (
                 <p className="set-wait">
                   {connectors?.blockedByBackgroundSync?.length
-                    ? `No mail or calendar connectors are enabled for background scan (${connectors.blockedByBackgroundSync.join(", ")} turned off in Background Sync).`
-                    : `No mail or calendar connectors are enabled for ${bot.name}. Connect a mail or calendar tool and enable it for this bot to use this scan.`}
+                    ? `Nothing to scan. Background sync is off for ${connectors.blockedByBackgroundSync.join(", ")}.`
+                    : `Connect a mail or calendar app and turn it on for ${bot.name} to scan it.`}
                 </p>
               )}
             </div>

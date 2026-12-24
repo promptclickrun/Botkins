@@ -30,9 +30,9 @@ const bots = [
   agent({ id: "quill", name: "Quill", role: "Writer", summary: "Drafts posts.", builtIn: false, marketplace: "local", marketplaceName: "Local market", category: "writing", categoryName: "Writing" }),
 ];
 
-test("the Bots chips: All, Starters, Everyday, For builders, then the categories", () => {
-  assert.deepEqual(botChips(bots).map((chip) => chip.label), ["All", "Starters", "Everyday", "For builders", "Productivity", "Engineering", "Writing"]);
-  assert.deepEqual(botChips([bots[0]]).map((chip) => chip.label), ["All", "Everyday", "Productivity"]);
+test("the Bots chips: All, then the categories, the fullest first", () => {
+  assert.deepEqual(botChips(bots).map((chip) => chip.label), ["All", "Productivity", "Engineering", "Writing"]);
+  assert.deepEqual(botChips([bots[0]]).map((chip) => chip.label), ["All", "Productivity"]);
 });
 
 test("Bots search matches name, role, summary and category; a chip narrows; a blank query keeps all", () => {

@@ -1068,7 +1068,7 @@ export class ClaudeArtifacts {
     if (this.hasStandingGrant(bot.id) || modeApproves(this.ws, chat, run, task)) return;
     if (this.isUnattended(run)) {
       throw new Error(
-        `Publishing Claude artifacts from a routine or background run needs a standing grant for ${bot.name}. Enable it in Settings › Claude artifacts (or click Always allow on an approval card in chat).`,
+        `Publishing Claude artifacts from a routine or background run needs a standing grant for ${bot.name}. Enable it in Settings › Runtime › Claude artifacts (or click Always allow on an approval card in chat).`,
       );
     }
     if (this.chatApproved.has(chat.id)) return;

@@ -177,7 +177,7 @@ export class Vault {
       throw new Error(
         this.reason === "installed-app"
           ? "This copy of Botkins can't open the credential vault, which belongs to the installed app. Keys and sign-ins can't be saved from here."
-          : "Botkins can't open its credential vault on this computer, so it can't save this. Reset the vault in Settings › Credentials, then enter your keys again.",
+          : "Botkins can't open its credential vault on this computer, so it can't save this. Reset the vault in Settings › Credential Vault, then enter your keys again.",
       );
     id = id ? this.id(id) : randomUUID();
     if (!id) throw new Error("Invalid vault entry");

@@ -2,23 +2,25 @@
 // panels, folders and access. A project is a channel (src/shared/channel.ts); it has no page of its own.
 import { useMemo, useState, type ReactNode } from "react";
 import { SearchField } from "glisse";
-import { ArrowDown, ArrowUp, CheckSquare, ChevronRight, FolderOpen, Layers, Plus, SquarePen, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, CheckSquare, ChevronRight, FolderOpen, Layers, Plus, SquarePen, Trash2, type LucideIcon } from "lucide-react";
 import { BotAvatar } from "./Avatar";
-import { BrandBot } from "./BrandBots";
 import { Block } from "./Today";
 import { ChatRow, useAsk, type PageActions } from "./Pages";
 import { FolderBrowserSheet } from "./PluginsSettings";
 import { AddChatDialog, chatsToAdd } from "./ProjectExtras";
 import { CloneFields, projectCapability } from "./ProjectFolders";
-import { accessVia, globalAccess, grantOf } from "./access";
+import { accessVia, grantOf } from "./access";
 import { groupProjectChats, PROJECT_PAGE_SIZE } from "./projectLogic";
-import type { Project, ProjectTodo, State } from "./types";
+import { EmptyRow } from "./SettingsRows";
+import type { BotTask, Project, ProjectTodo, State } from "./types";
 import "./records.css";
 import "./workspaces.css";
 import "./projects.css";
 
 const api = window.botkins;
 const plural = (n: number, one: string, many = one + "s") => n + " " + (n === 1 ? one : many);
+/** A channel with fewer chats than this shows them all at a glance, so it offers no search. */
+const SEARCH_FROM = 8;
 
 /** Projects by name. */
 export function sortedProjects(state: State) {
@@ -103,22 +105,20 @@ export function ProjectDelete({ state, project, keepsChat, deleted, fail }: {
   const body = (chats ? "Its " + plural(chats, "chat") + " " + (chats === 1 ? "stays" : "stay") + " with " + (chats === 1 ? "its bot. " : "their bots. ") : "") +
     "Its goals, brief, notes and to-dos are deleted. Nothing in its folders is touched." + (keepsChat ? " The conversation stays a channel." : "");
   return (
-    <Card title={what} note={body}>
-      <div className="actionrow">
-        <button className="danger" onClick={async () => {
-          if (!(await dialogs.ask({ title: (keepsChat ? "Remove shared work from “" : "Delete “") + project.name + "”?", body, confirm: what, danger: true }))) return;
-          try {
-            await api.removeProject(project.id);
-            deleted();
-          } catch (e) {
-            fail(e);
-          }
-        }}>
-          <Trash2 size={15} /> {what}…
-        </button>
-      </div>
+    <div className="actionrow">
+      <button type="button" className="face-pill danger" onClick={async () => {
+        if (!(await dialogs.ask({ title: (keepsChat ? "Remove shared work from “" : "Delete “") + project.name + "”?", body, confirm: what, danger: true }))) return;
+        try {
+          await api.removeProject(project.id);
+          deleted();
+        } catch (e) {
+          fail(e);
+        }
+      }}>
+        <Trash2 size={15} /> {what}…
+      </button>
       {dialogs.node}
-    </Card>
+    </div>
   );
 }
 
@@ -132,7 +132,7 @@ export function ProjectChats({
   state: State;
   project: Project;
   chats: State["chats"];
-  /** For each chat's row menu: pin, rename, archive, "Remove from project" and delete. */
+  /** For each chat's row menu: pin, rename, archive, "Remove from channel" and delete. */
   actions: PageActions;
   openChat: (id: string, messageIndex?: number) => void;
 }) {
@@ -154,22 +154,22 @@ export function ProjectChats({
       <Card
         title="Chats"
         rows
-        note={chats.length ? plural(chats.length, "chat") : "No chats in this channel yet"}
+        note={chats.length ? undefined : "No other chats yet."}
         action={
           <>
-            <button type="button" className="secondary" disabled={!chatsToAdd(state, project).length} onClick={() => setAdding(true)}>
-              <Plus size={14} /> Add a chat…
-            </button>
             {/* The usual New chat dialog, with this channel picked: the bot's own settings decide what it may do. */}
             {actions.newChatIn && (
-              <button type="button" className="primary" onClick={() => actions.newChatIn!(project.id)}>
+              <button type="button" className="secondary" onClick={() => actions.newChatIn!(project.id)}>
                 <SquarePen size={14} /> New chat
               </button>
             )}
+            <button type="button" className="secondary" disabled={!chatsToAdd(state, project).length} onClick={() => setAdding(true)}>
+              <Plus size={14} /> Add a chat…
+            </button>
           </>
         }
       >
-        {chats.length > 0 && (
+        {(chats.length >= SEARCH_FROM || query) && (
           <div className="project-list-tools">
             <SearchField
               className="lg-search-compact project-search-field"
@@ -211,13 +211,7 @@ export function ProjectChats({
 
 export function ProjectPanels({ state, panels }: { state: State; panels: State["panels"] }) {
   if (!panels.length)
-    return (
-      <div className="empty-detail">
-        <BrandBot head="mallow" size={56} />
-        <h2>No panels yet</h2>
-        <p>Ask a bot in one of this channel’s chats for a panel.</p>
-      </div>
-    );
+    return <p className="muted">No panels yet. Ask a bot here for one.</p>;
   return (
     <div className="panel-grid project-panels">
       {panels.map((p) => {
@@ -325,7 +319,7 @@ export function TodoList({ project, fail }: { project: Project; fail: (e: unknow
   );
   return (
     <div className="record-detail">
-      <Card title="To-do" note={plural(open.length, "open item") + (done.length ? " · " + done.length + " done" : "")}>
+      <Card title="To-dos">
         <form
           className="inline-add todo-add"
           onSubmit={(e) => {
@@ -344,7 +338,7 @@ export function TodoList({ project, fail }: { project: Project; fail: (e: unknow
             {open.map(row)}
           </ul>
         ) : (
-          <p className="muted list-note">{done.length ? "Everything's done." : "Nothing to do yet. Bots in this project can add to it too."}</p>
+          <p className="muted list-note">{done.length ? "Everything’s done." : "No to-dos yet. Bots here can add to it too."}</p>
         )}
         {done.length > 0 && (
           <>
@@ -365,29 +359,24 @@ export function TodoList({ project, fail }: { project: Project; fail: (e: unknow
 }
 
 export function ProjectAccess({ state, project, botPage, fail }: { state: State; project: Project; botPage: (id: string) => void; fail: (e: unknown) => void }) {
-  const everyone = globalAccess(state);
+  // On another computer a bot can follow that computer's own choice, so ask for each.
+  if (state.bots.every((b) => accessVia(state, b, project) === "everyone"))
+    return (
+      <Card title="Access">
+        <EmptyRow action={<button type="button" className="secondary" onClick={() => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: "access" }))}>Choose per bot</button>}>Every bot can use every channel.</EmptyRow>
+      </Card>
+    );
   return (
     <div className="record-detail">
       <Card
         title="Access"
         rows
-        note={
-          everyone
-            ? "All bots can use every channel’s work. Choose per bot in Settings › Access."
-            : "Bots with access can chat here and keep the to-do list."
-        }
+        note="Bots with access can chat here and keep the to-do list."
       >
         <ul className="edit-list access-list" aria-label="Bots with access">
           {state.bots.map((b) => {
             const via = accessVia(state, b, project);
-            const reason =
-              via === "everyone"
-                ? "All bots have access"
-                : via === "all"
-                  ? "Has every channel"
-                  : via === "project"
-                    ? "Granted for this channel"
-                    : "No access";
+            // Only a box that can't be changed here says why.
             const locked = via === "everyone" || via === "all";
             return (
               <li key={b.id}>
@@ -405,7 +394,7 @@ export function ProjectAccess({ state, project, botPage, fail }: { state: State;
                 <BotAvatar bot={b} size={28} />
                 <span className="grow">
                   <strong>{b.name}</strong>
-                  <small className={via ? "" : "no-access"}>{reason}</small>
+                  {locked && <small>Has every channel</small>}
                 </span>
                 <button className="icon-button" aria-label={"Open " + b.name} title="Bot page" onClick={() => botPage(b.id)}>
                   <ChevronRight size={16} />
@@ -434,6 +423,7 @@ export function ProjectTasks({
   const [kind, setKind] = useState<"task" | "epic">("task");
   const [attachId, setAttachId] = useState("");
   const [busy, setBusy] = useState(false);
+  const [linking, setLinking] = useState(false);
 
   const allActive = (state.tasks ?? []).filter((t) => t.status !== "archived");
   const inProject = allActive.filter((t) => t.projectId === project.id);
@@ -442,6 +432,21 @@ export function ProjectTasks({
   const unassigned = allActive.filter((t) => !t.projectId);
   const botName = (id?: string | null) => state.bots.find((b) => b.id === id)?.name;
   const epicTitle = (id?: string | null) => allActive.find((e) => e.id === id)?.title;
+
+  const line = (task: BotTask, Icon: LucideIcon, about: string[]) => (
+    <li key={task.id} className="link-row">
+      <button type="button" className="record-row" onClick={() => openTask?.(task.id, project.id)}>
+        <span className="project-tile" aria-hidden="true">
+          <Icon size={15} />
+        </span>
+        <span className="row-main">
+          <span className="row-title">{task.title}</span>
+          <span className="row-sub">{about.filter(Boolean).join(" · ")}</span>
+        </span>
+        <ChevronRight size={15} className="row-chevron" aria-hidden="true" />
+      </button>
+    </li>
+  );
 
   async function addQuick(e: React.FormEvent) {
     e.preventDefault();
@@ -482,6 +487,7 @@ export function ProjectTasks({
         projectId: project.id,
       });
       setAttachId("");
+      setLinking(false);
     } catch (err) {
       fail(err);
     } finally {
@@ -492,36 +498,54 @@ export function ProjectTasks({
   return (
     <div className="record-detail">
       <Card
-        title="Tasks & Epics"
-        note={plural(epics.length, "epic") + " · " + plural(tasks.length, "task")}
+        title="Tasks"
         action={
           openTask && (
             <button type="button" className="secondary" onClick={() => openTask(undefined, project.id)}>
-              Open in Tasks board
+              Open board
             </button>
           )
         }
       >
         <form className="inline-add" onSubmit={(e) => void addQuick(e)}>
-          <select aria-label="Type" value={kind} onChange={(e) => setKind(e.target.value as "task" | "epic")}>
+          <select aria-label="Type" className="record-select" value={kind} onChange={(e) => setKind(e.target.value as "task" | "epic")}>
             <option value="task">Task</option>
             <option value="epic">Epic</option>
           </select>
           <input
             aria-label="New task or epic title"
-            placeholder={kind === "epic" ? "Create an epic in this channel" : "Create a task in this channel"}
+            placeholder={kind === "epic" ? "Add an epic" : "Add a task"}
             maxLength={160}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
           />
-          <button className="primary" disabled={busy || !title.trim()}>
+          <button className="secondary" disabled={busy || !title.trim()}>
             <Plus size={14} /> Add
           </button>
         </form>
-        {unassigned.length > 0 && (
-          <div className="inline-add" style={{ marginTop: 8 }}>
-            <select aria-label="Add an existing task or epic to this channel" value={attachId} onChange={(e) => setAttachId(e.target.value)}>
-              <option value="">Link an existing unassigned task or epic…</option>
+        {!inProject.length && <p className="muted list-note">No tasks yet.</p>}
+        {epics.length > 0 && (
+          <ul className="edit-list" aria-label="Channel epics">
+            {epics.map((ep) => {
+              const kids = allActive.filter((t) => t.kind !== "epic" && t.parentId === ep.id);
+              const done = kids.filter((k) => k.status === "done").length;
+              const lead = botName(ep.orchestratorBotId);
+              return line(ep, Layers, ["Epic", ep.status === "done" ? "Done" : "", kids.length ? done + " of " + kids.length + " done" : "", lead ? "Led by " + lead : ""]);
+            })}
+          </ul>
+        )}
+        {tasks.length > 0 && (
+          <ul className="edit-list" aria-label="Channel tasks">
+            {tasks.map((t) => {
+              const epic = epicTitle(t.parentId);
+              return line(t, CheckSquare, [t.status[0].toUpperCase() + t.status.slice(1), botName(t.botId) ?? "Anyone", epic ? "Epic: " + epic : ""]);
+            })}
+          </ul>
+        )}
+        {unassigned.length > 0 && (linking ? (
+          <div className="inline-add">
+            <select autoFocus aria-label="Add an existing task or epic to this channel" className="record-select" value={attachId} onChange={(e) => setAttachId(e.target.value)}>
+              <option value="">Choose a task or epic</option>
               {unassigned.map((t) => (
                 <option key={t.id} value={t.id}>
                   {(t.kind === "epic" ? "[Epic] " : "") + t.title}
@@ -532,63 +556,9 @@ export function ProjectTasks({
               Link to channel
             </button>
           </div>
-        )}
-      </Card>
-
-      {epics.length > 0 && (
-        <Card title="Epics" rows>
-          <ul className="edit-list" aria-label="Channel epics">
-            {epics.map((ep) => {
-              const kids = allActive.filter((t) => t.kind !== "epic" && t.parentId === ep.id);
-              const done = kids.filter((k) => k.status === "done").length;
-              const orch = botName(ep.orchestratorBotId);
-              return (
-                <li key={ep.id} className="link-row">
-                  <button type="button" className="record-row" onClick={() => openTask?.(ep.id, project.id)}>
-                    <span className="project-tile" aria-hidden="true">
-                      <Layers size={15} />
-                    </span>
-                    <span className="row-main">
-                      <span className="row-title">{ep.title}</span>
-                      <span className="row-sub">
-                        {ep.status === "done" ? "Done · " : ""}
-                        {done}/{kids.length} done{orch ? " · Orch: " + orch : ""}
-                      </span>
-                    </span>
-                    <ChevronRight size={15} className="row-chevron" aria-hidden="true" />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </Card>
-      )}
-
-      <Card title="Tasks" rows note={!tasks.length ? "No tasks in this channel yet." : undefined}>
-        {tasks.length > 0 && (
-          <ul className="edit-list" aria-label="Channel tasks">
-            {tasks.map((t) => {
-              const assignee = botName(t.botId) ?? "Anyone";
-              const parentName = epicTitle(t.parentId);
-              return (
-                <li key={t.id} className="link-row">
-                  <button type="button" className="record-row" onClick={() => openTask?.(t.id, project.id)}>
-                    <span className="project-tile" aria-hidden="true">
-                      <CheckSquare size={15} />
-                    </span>
-                    <span className="row-main">
-                      <span className="row-title">{t.title}</span>
-                      <span className="row-sub">
-                        {[t.status, assignee, parentName ? "Epic: " + parentName : ""].filter(Boolean).join(" · ")}
-                      </span>
-                    </span>
-                    <ChevronRight size={15} className="row-chevron" aria-hidden="true" />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+        ) : (
+          <button type="button" className="textbutton" onClick={() => setLinking(true)}>Link existing…</button>
+        ))}
       </Card>
     </div>
   );

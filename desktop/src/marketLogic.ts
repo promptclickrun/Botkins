@@ -91,18 +91,14 @@ export function orderTemplates(agents: MarketAgent[]) {
   return agents.map((agent, index) => ({ agent, index })).sort((a, b) => rank(a.agent) - rank(b.agent) || a.index - b.index).map((item) => item.agent);
 }
 
-/** A chip on the Bots page: "all", "starters", "everyday", "builder", or "cat:<category id>". */
+/** A chip on the Bots page: "all" or "cat:<category id>". */
 export type BotChip = { key: string; label: string };
 
 const isEveryday = (agent: MarketAgent) => !agent.starter && agent.builtIn && agent.group === "everyday";
 const isBuilder = (agent: MarketAgent) => !agent.starter && agent.builtIn && agent.group === "builder";
 
-/** All, Starters, Everyday and For builders (each only when it holds a bot), then each category by how many it holds. */
+/** All, then each category by how many bots it holds. The sections below are Starters, Everyday and For builders. */
 export function botChips(agents: MarketAgent[]): BotChip[] {
-  const chips: BotChip[] = [{ key: "all", label: "All" }];
-  if (agents.some((agent) => agent.starter)) chips.push({ key: "starters", label: "Starters" });
-  if (agents.some(isEveryday)) chips.push({ key: "everyday", label: "Everyday" });
-  if (agents.some(isBuilder)) chips.push({ key: "builder", label: "For builders" });
   const categories = new Map<string, { name: string; count: number; first: number }>();
   agents.forEach((agent, index) => {
     if (!agent.category) return;
@@ -111,7 +107,7 @@ export function botChips(agents: MarketAgent[]): BotChip[] {
     categories.set(agent.category, seen);
   });
   const sorted = [...categories].sort((a, b) => b[1].count - a[1].count || a[1].first - b[1].first);
-  return [...chips, ...sorted.map(([id, item]) => ({ key: "cat:" + id, label: item.name }))];
+  return [{ key: "all", label: "All" }, ...sorted.map(([id, item]) => ({ key: "cat:" + id, label: item.name }))];
 }
 
 /** The bots a chip keeps. */
@@ -149,9 +145,6 @@ export function botSections(agents: MarketAgent[], options: { query?: string; ch
 
 /** A template's one-line job: its role, unless that only repeats the name; then its summary. */
 export const jobLine = (agent: MarketAgent) => (agent.role && agent.role.trim().toLowerCase() !== agent.name.trim().toLowerCase() ? agent.role : agent.summary);
-
-/** Under a starter's job: what it hands back, else its category. */
-export const deliverableLine = (agent: MarketAgent) => agent.deliverable || agent.categoryName || "";
 
 /** A bot that stops to ask before it acts has an approval step. */
 export const asksFirst = (agent: MarketAgent) => !!agent.approval?.trim();

@@ -1,10 +1,11 @@
+import { MapPin, Plus, User } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Alert, View } from "react-native";
 import { settingsOnline, settingsTarget } from "@/features/settings/SettingsGate";
 import { useHostView } from "@/features/settings/useFleet";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
-import { Field, Group, Label, Loading, Row, Sheet, T } from "@/ui";
+import { Field, Group, IconTile, Loading, Row, Sheet, T } from "@/ui";
 import { Modal } from "@/ui/Modal";
 import { draftError, draftFields, makeDefault, newAddress, removeAddress, saveDraft, walletProfileAccess, type WalletDraft, type WalletProfile } from "../../../../desktop/src/shared/walletProfile";
 
@@ -60,13 +61,12 @@ function Profile({ target, refreshKey }: { target: string; refreshKey: number })
   const address = draft && "id" in draft ? draft : undefined;
   const selected = address?.id === profile.defaultAddressId;
   return <View>
-    <Label>Contact and shipping</Label>
     <Group>
-      <Row title="Contact" subtitle={profile.contact.name || "Name, email and phone"} chevron onPress={() => edit(profile.contact)} />
-      {profile.addresses.map(item => <Row key={item.id} title={item.label || item.line1} titleLines={2}
+      <Row leading={<IconTile icon={User} size={36} />} title="Contact" subtitle={profile.contact.name || "Name, email and phone"} chevron onPress={() => edit(profile.contact)} />
+      {profile.addresses.map(item => <Row key={item.id} leading={<IconTile icon={MapPin} size={36} />} title={item.label || item.line1} titleLines={2}
         subtitle={[item.label && item.line1, item.city, item.country].filter(Boolean).join(", ")} subtitleLines={2}
         value={item.id === profile.defaultAddressId ? "Default" : undefined} chevron onPress={() => { setDefault(false); edit(item); }} />)}
-      <Row title="Add address" tone="accent" onPress={() => edit(newAddress(profile.contact))} />
+      <Row leading={<IconTile icon={Plus} size={36} />} title="Add address" tone="accent" onPress={() => edit(newAddress(profile.contact))} />
     </Group>
     {draft && <Modal visible presentationStyle="pageSheet" onRequestClose={close}>
       <Sheet title={address ? address.id ? "Edit address" : "Add address" : "Edit contact"} onClose={close}

@@ -12,7 +12,6 @@ import { DEFAULT_HARNESS, HARNESSES } from "../desktop/harness/index.mjs";
 import {
   DEFAULT_HARNESS_ENGINE,
   HARNESS_DEFAULTS_VERSION,
-  HARNESS_MIGRATION_NOTICE,
   changeSettings,
   defaultSettings,
 } from "../desktop/preferences.mjs";
@@ -515,12 +514,4 @@ test("the built-in default never gives way; a chosen program is kept even when m
   ws.state.settings.harness = "pi";
   ws.state.settings.harnessPicked = true;
   assert.equal(ws.harness.effective(), "pi", "a choice is kept even without its program");
-});
-
-test("shared desktop/mobile choices and migration notice agree with the host", async () => {
-  const ui = await import("../src/shared/harnessEngine.ts");
-  assert.deepEqual(ui.HARNESS_ENGINE_CHOICES, [{ id: "botkins", name: "Botkins" }, { id: "legacy", name: "Botkins legacy" }]);
-  assert.equal(ui.DEFAULT_HARNESS_ENGINE, DEFAULT_HARNESS_ENGINE);
-  assert.doesNotMatch(JSON.stringify(ui.HARNESS_ENGINE_HELP), /preview|opencode/i);
-  assert.equal(ui.HARNESS_MIGRATION_NOTICE_TEXT, HARNESS_MIGRATION_NOTICE);
 });

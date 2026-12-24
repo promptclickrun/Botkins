@@ -1,4 +1,4 @@
-// The Credentials Manager: what is saved on the computer, what is read from a password manager,
+// Credential Vault: what is saved on the computer, what is read from a password manager,
 // the password managers themselves, and the keys tools use. Values never reach the phone.
 import { router } from "expo-router";
 import { History, Plus, ShieldCheck, ShieldOff, Wrench } from "lucide-react-native";
@@ -7,10 +7,9 @@ import { Alert, View } from "react-native";
 import type { CredentialAuditEntry, CredentialGrant } from "@/link/types";
 import { usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { Badge, brand, Dot, Group, IconTile, Label, Loading, Page, Row, space, T, Tap, useTheme } from "@/ui";
-import { connectorShortLabel, recipientChannelLabel, type RecipientGrant } from "@/features/settings/permissionsShared";
-import { byName, CredentialMark, credentialLine, desktopVault, GateView, KeptNote, loadManagers, ManagerMark, managerBadge, type ToolCredential, useComputerName, useGate, useManagers, useProtonSupport } from "./shared";
-import { LinkWalletSection } from "./LinkWalletSection";
+import { Badge, brand, Dot, Group, IconTile, Label, Loading, More, Page, Row, space, T, Tap, useTheme } from "@/ui";
+import { byName, CredentialMark, credentialLine, desktopVault, GateView, loadManagers, ManagerMark, managerBadge, type ToolCredential, useComputerName, useGate, useManagers, useProtonSupport } from "./shared";
+import { LinkWalletSection, PaymentActivityRow, usePaymentActivity } from "./LinkWalletSection";
 import { WalletProfileSection } from "./WalletProfileSection";
 import { ShopWalletSection } from "./ShopWalletSection";
 import { splitWallet } from "../../../../desktop/src/shared/wallet";
@@ -39,7 +38,7 @@ export default function Credentials() {
   const gate = useGate();
   if (gate === "open") return <Body />;
   return (
-    <Page title="Credentials" caption="Kept on your computer">
+    <Page title="Credential Vault">
       <GateView gate={gate} />
     </Page>
   );
@@ -52,21 +51,19 @@ function Body() {
   const managers = useManagers((state) => state.managers);
   const proton = useProtonSupport();
   const mcp = usePart("mcp");
+  const payments = usePaymentActivity();
   const [toolKeys, setToolKeys] = useState<ToolCredential[] | undefined>(undefined);
   const [grants, setGrants] = useState<CredentialGrant[] | undefined>(undefined);
-  const [recipientGrants, setRecipientGrants] = useState<RecipientGrant[] | undefined>(undefined);
   const [audit, setAudit] = useState<CredentialAuditEntry[] | undefined>(undefined);
   const [refreshing, setRefreshing] = useState(false);
   const [walletRefreshKey, setWalletRefreshKey] = useState(0);
 
   const loadGrantsAndAudit = async () => {
-    const [g, rg, a] = await Promise.all([
+    const [g, a] = await Promise.all([
       attempt(api["link.credentials.grants"]()),
-      api["link.recipients.grants"]().catch(() => undefined),
       attempt(api["link.credentials.audit"]({ limit: 20 })),
     ]);
     if (g) setGrants(g);
-    if (rg) setRecipientGrants(rg);
     if (a) setAudit(a);
   };
 
@@ -93,7 +90,7 @@ function Body() {
 
   const revokeGrant = (grant: CredentialGrant) =>
     Alert.alert(
-      "Revoke access?",
+      "Revoke this approval?",
       grant.destination.startsWith("routine:") ? `${grant.destinationLabel} will stop until you approve the API key again.` : `${grant.botName || grant.botId} will ask again before using ${grant.credentialName || grant.credentialId} on ${grant.destination}.`,
       [
         { text: "Cancel", style: "cancel" },
@@ -109,7 +106,7 @@ function Body() {
     );
 
   const removeToolKey = (entry: ToolCredential) =>
-    Alert.alert("Remove " + entry.label + "?", entry.usedBy ? "Used by " + entry.usedBy : undefined, [
+    Alert.alert("Remove " + entry.label + "?", (entry.usedBy ? entry.usedBy + " can't use it any more. " : "") + "It is deleted from your computer.", [
       { text: "Cancel", style: "cancel" },
       {
         text: "Remove",
@@ -126,23 +123,9 @@ function Body() {
   const linked = remaining.filter((credential) => credential.source !== "vault");
 
   return (
-    <Page title="Credentials" caption="Kept on your computer" onRefresh={reload} refreshing={refreshing}>
+    <Page title="Credential Vault" caption={"Encrypted on " + computer + ". This phone can't show what's saved."} onRefresh={reload} refreshing={refreshing}>
       <View>
-        <Label>Wallet</Label>
-        {!credentials ? <Loading /> : (
-          <Group>
-            {cards.map((credential) => (
-              <Row key={credential.id} leading={<CredentialMark credential={credential} />} title={credential.name} subtitle={credentialLine(credential)} chevron onPress={() => open(credential.id)} />
-            ))}
-            <Row leading={<IconTile icon={Plus} color={colors.accent} size={36} />} title="Add a payment card" tone="accent"
-              onPress={() => router.push({ pathname: "/credentials/[id]", params: { id: "new", kind: "payment-card" } })} />
-          </Group>
-        )}
-      </View>
-      <WalletProfileSection refreshKey={walletRefreshKey} />
-      <ShopWalletSection refreshKey={walletRefreshKey} />
-      <View>
-        <Label>{"Saved on " + computer}</Label>
+        <Label>Saved credentials</Label>
         {!credentials ? (
           <Loading />
         ) : (
@@ -157,12 +140,9 @@ function Body() {
             {saved.map((credential) => (
               <Row key={credential.id} leading={<CredentialMark credential={credential} />} title={credential.name} subtitle={credentialLine(credential)} chevron onPress={() => open(credential.id)} />
             ))}
-            <Row leading={<IconTile icon={Plus} color={colors.accent} size={36} />} title="Add a credential" tone="accent" onPress={() => open("new")} />
+            <Row leading={<IconTile icon={Plus} color={colors.accent} size={36} />} title="Add credential" tone="accent" onPress={() => open("new")} />
           </Group>
         )}
-        <View style={{ marginTop: space.sm }}>
-          <KeptNote text="Encrypted on your computer. This phone can't show them." />
-        </View>
       </View>
 
       {linked.length > 0 && (
@@ -204,9 +184,25 @@ function Body() {
         )}
       </View>
 
+      <View style={{ gap: space.sm }}>
+        <Label style={{ marginBottom: 0 }}>Wallet</Label>
+        {!credentials ? <Loading /> : (
+          <Group>
+            {cards.map((credential) => (
+              <Row key={credential.id} leading={<CredentialMark credential={credential} />} title={credential.name} subtitle={credentialLine(credential)} chevron onPress={() => open(credential.id)} />
+            ))}
+            <Row leading={<IconTile icon={Plus} color={colors.accent} size={36} />} title="Add a payment card" tone="accent"
+              onPress={() => router.push({ pathname: "/credentials/[id]", params: { id: "new", kind: "payment-card" } })} />
+          </Group>
+        )}
+        <WalletProfileSection refreshKey={walletRefreshKey} />
+        <ShopWalletSection refreshKey={walletRefreshKey} />
+        <LinkWalletSection refreshKey={walletRefreshKey} />
+      </View>
+
       {!!grants?.length && (
         <View>
-          <Label>Standing bot grants</Label>
+          <Label>Remembered approvals</Label>
           <Group>
             {grants.map((grant) => {
               const meta = GRANT_META[grant.level] ?? { label: grant.level, tone: "neutral" as const };
@@ -220,7 +216,7 @@ function Body() {
                   trailing={
                     <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
                       <Badge label={meta.label} tone={meta.tone} />
-                      <Tap onPress={() => revokeGrant(grant)} feel="select" accessibilityLabel={`Revoke ${grant.botName || grant.botId} grant`} style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space.sm, marginRight: -space.sm }}>
+                      <Tap onPress={() => revokeGrant(grant)} feel="select" accessibilityLabel={`Revoke ${grant.botName || grant.botId} approval for ${grant.credentialName || grant.credentialId}`} style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space.sm, marginRight: -space.sm }}>
                         <T variant="subhead" weight="600" color="danger">
                           Revoke
                         </T>
@@ -234,92 +230,52 @@ function Body() {
         </View>
       )}
 
-      {!!recipientGrants?.length && (
-        <View>
-          <Label>Standing recipient approvals</Label>
-          <Group>
-            {recipientGrants.map((grant) => (
-              <Row
-                key={grant.id}
-                leading={<IconTile icon={ShieldCheck} color={brand.clay} size={36} />}
-                title={`${grant.botName || grant.botId} · ${grant.recipient}`}
-                subtitle={`${recipientChannelLabel(grant.channel)} · ${connectorShortLabel(grant.connector)}${grant.account ? ` · ${grant.account}` : ""}`}
-                trailing={
-                  <Tap
-                    onPress={() =>
-                      Alert.alert(
-                        "Revoke standing approval?",
-                        `${grant.botName || grant.botId} will ask before sending ${recipientChannelLabel(grant.channel)} messages to ${grant.recipient}.`,
-                        [
-                          { text: "Cancel", style: "cancel" },
-                          {
-                            text: "Revoke",
-                            style: "destructive",
-                            onPress: () =>
-                              void attempt(api["link.recipients.revokeGrant"](grant.id), "Approval revoked").then(() => void loadGrantsAndAudit()),
-                          },
-                        ],
-                      )
+      {(!!toolKeys?.length || !!audit?.length || payments) && (
+        <More>
+          {!!toolKeys?.length && (
+            <View>
+              <Label>Saved for MCP servers</Label>
+              <Group>
+                {toolKeys.map((entry) => (
+                  <Row
+                    key={entry.id}
+                    leading={<IconTile icon={Wrench} color={colors.ink2} size={36} />}
+                    title={entry.label}
+                    subtitle={entry.usedBy ? "Used by " + entry.usedBy : undefined}
+                    trailing={
+                      <Tap onPress={() => removeToolKey(entry)} feel="select" accessibilityLabel={"Remove " + entry.label} style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space.sm, marginRight: -space.sm }}>
+                        <T variant="subhead" weight="600" color="danger">
+                          Remove
+                        </T>
+                      </Tap>
                     }
-                    feel="select"
-                    accessibilityLabel={`Revoke ${grant.botName || grant.botId} approval for ${grant.recipient}`}
-                    style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space.sm, marginRight: -space.sm }}
-                  >
-                    <T variant="subhead" weight="600" color="danger">
-                      Revoke
-                    </T>
-                  </Tap>
-                }
-              />
-            ))}
-          </Group>
-        </View>
+                  />
+                ))}
+              </Group>
+            </View>
+          )}
+          {!!audit?.length && (
+            <View>
+              <Label>Activity</Label>
+              <Group>
+                {audit.slice(0, 10).map((entry) => {
+                  const meta = OUTCOME_META[entry.outcome] ?? { label: entry.outcome, tone: "neutral" as const };
+                  return (
+                    <Row
+                      key={entry.id}
+                      leading={<IconTile icon={History} color={colors.ink2} size={36} />}
+                      title={`${entry.botName || entry.botId} · ${entry.credentialName || entry.credentialId || "Credential"}`}
+                      subtitle={[entry.destination, entry.operation].filter(Boolean).join(" · ")}
+                      trailing={<Badge label={meta.label} tone={meta.tone} />}
+                    />
+                  );
+                })}
+              </Group>
+            </View>
+          )}
+          {payments && <PaymentActivityRow />}
+        </More>
       )}
-
-      {!!audit?.length && (
-        <View>
-          <Label>Credential audit log</Label>
-          <Group>
-            {audit.slice(0, 10).map((entry) => {
-              const meta = OUTCOME_META[entry.outcome] ?? { label: entry.outcome, tone: "neutral" as const };
-              return (
-                <Row
-                  key={entry.id}
-                  leading={<IconTile icon={History} color={colors.ink2} size={36} />}
-                  title={`${entry.botName || entry.botId} · ${entry.credentialName || entry.credentialId || "Credential"}`}
-                  subtitle={`${entry.destination || "—"} · ${entry.operation}`}
-                  trailing={<Badge label={meta.label} tone={meta.tone} />}
-                />
-              );
-            })}
-          </Group>
-        </View>
-      )}
-
-      {!!toolKeys?.length && (
-        <View>
-          <Label>Used by tools</Label>
-          <Group>
-            {toolKeys.map((entry) => (
-              <Row
-                key={entry.id}
-                leading={<IconTile icon={Wrench} color={colors.ink2} size={36} />}
-                title={entry.label}
-                subtitle={entry.usedBy ? "Used by " + entry.usedBy : undefined}
-                trailing={
-                  <Tap onPress={() => removeToolKey(entry)} feel="select" accessibilityLabel={"Remove " + entry.label} style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space.sm, marginRight: -space.sm }}>
-                    <T variant="subhead" weight="600" color="danger">
-                      Remove
-                    </T>
-                  </Tap>
-                }
-              />
-            ))}
-          </Group>
-        </View>
-      )}
-
-      <LinkWalletSection refreshKey={walletRefreshKey} />
     </Page>
   );
 }

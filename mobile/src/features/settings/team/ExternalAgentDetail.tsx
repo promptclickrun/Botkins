@@ -2,7 +2,7 @@
 // 05 Availability, 06 Setup, 09 Access history & confirmed Revoke).
 import * as Clipboard from "expo-clipboard";
 import { router, useLocalSearchParams } from "expo-router";
-import { Check, Copy, Eye, EyeOff, KeyRound, ShieldAlert, Trash2 } from "lucide-react-native";
+import { Check, Copy, Eye, EyeOff, KeyRound, Trash2 } from "lucide-react-native";
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Switch, View } from "react-native";
 import { GateView, useGate } from "@/features/credentials/shared";
@@ -210,7 +210,7 @@ function AgentDetailBody({
   const askRevokeCredential = (credId: string) => {
     Alert.alert(
       `Revoke credential ${credId}?`,
-      "This token and any earlier tokens it replaced will stop working immediately.",
+      "This token and any earlier ones it replaced stop working now, and so does queued work started with them.",
       [
         { text: "Keep credential", style: "cancel" },
         {
@@ -264,7 +264,7 @@ function AgentDetailBody({
           </Group>
 
           <View style={{ gap: space.xs }}>
-            <Label>Bot access</Label>
+            <Label>Which bots</Label>
             <Segmented
               value={mode}
               onChange={(v) => {
@@ -280,7 +280,7 @@ function AgentDetailBody({
             <Group>
               <Row
                 title="Include future bots"
-                subtitle="Explicit denials always win."
+                subtitle={includeFutureBots ? "New bots get the same access." : "New bots start with no access."}
                 trailing={
                   <Switch
                     accessibilityLabel="Include future bots"
@@ -293,7 +293,7 @@ function AgentDetailBody({
               />
             </Group>
             <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-              From {principal.profile.name}’s perspective. Only checked permissions apply.
+              What {principal.profile.name} may do with each. A denied bot stays denied, whatever else is set.
             </T>
             <Group>
               {bots.length === 0 ? (
@@ -346,15 +346,29 @@ function AgentDetailBody({
                   </View>
                 </Group>
               )}
-              <Button
-                title={busy ? "Saving…" : "Save access"}
-                size="lg"
-                wide
-                loading={busy}
-                disabled={!dirty || !online || busy}
-                onPress={() => void savePolicy()}
-              />
+              {dirty && (
+                <Button
+                  title={busy ? "Saving…" : "Save access"}
+                  size="lg"
+                  wide
+                  loading={busy}
+                  disabled={!online || busy}
+                  onPress={() => void savePolicy()}
+                />
+              )}
             </View>
+          )}
+
+          {!revoked && (
+            <Group>
+              <Row
+                title="Revoke access"
+                subtitle="Stops all connections now. Past messages and the record stay."
+                tone="danger"
+                disabled={!online || busy}
+                onPress={askRevokeAgent}
+              />
+            </Group>
           )}
         </>
       )}
@@ -370,13 +384,13 @@ function AgentDetailBody({
             footer={EXTERNAL_OWNER_BOUNDARY_NOTE}
           />
 
-          {!revoked && (
+          {!revoked && dirty && (
             <Button
               title={busy ? "Saving…" : "Save access"}
               size="lg"
               wide
               loading={busy}
-              disabled={!dirty || !online || busy}
+              disabled={!online || busy}
               onPress={() => void savePolicy()}
             />
           )}
@@ -423,7 +437,7 @@ function AgentDetailBody({
             ))}
           </Group>
 
-          <Button title="Refresh activity" disabled={!online || busy || dirty} onPress={() => void refreshExternalAgentDetail(id)} />
+          <Button title="Refresh activity" variant="secondary" disabled={!online || busy || dirty} onPress={() => void refreshExternalAgentDetail(id)} />
           {threadActivity(detail.activity).map(thread => (
             <View key={thread.id} style={{ gap: space.xs }}>
               <Label>{thread.title}</Label>
@@ -514,7 +528,7 @@ function AgentDetailBody({
             <Group>
               <View style={{ padding: space.md, gap: space.sm }}>
                 <T variant="label" color="muted">
-                  Private credential ({issuedToken.credentialId}) — shown once
+                  Private credential ({issuedToken.credentialId}). Shown once.
                 </T>
                 {revealToken ? (
                   <>
@@ -563,6 +577,7 @@ function AgentDetailBody({
               <Button
                 title="Issue credential"
                 icon={KeyRound}
+                variant={issuedToken ? "secondary" : "primary"}
                 size="lg"
                 wide
                 disabled={!online || busy}
@@ -578,16 +593,12 @@ function AgentDetailBody({
               />
             )}
           </View>
-        </>
-      )}
 
-      {tab === "history" && (
-        <>
           <View style={{ gap: space.xs }}>
             <Label>Credentials</Label>
             <Group>
               {detail.credentials.length === 0 ? (
-                <Row title="No credentials" />
+                <Row title="None issued yet" />
               ) : (
                 detail.credentials.map((cred) => (
                   <Row
@@ -614,7 +625,7 @@ function AgentDetailBody({
                     onPress={
                       cred.status === "active" && !revoked && online
                         ? () => {
-                            Alert.alert(cred.id, "Rotate or revoke this credential?", [
+                            Alert.alert(cred.id, "Rotating stops the old token now. You then copy the new one into the agent.", [
                               {
                                 text: "Rotate credential",
                                 onPress: () => {
@@ -639,12 +650,15 @@ function AgentDetailBody({
               )}
             </Group>
           </View>
+        </>
+      )}
 
-          <View style={{ gap: space.xs }}>
-            <Label>Access history</Label>
+      {tab === "history" && (
+        <>
+          <View>
             <Group>
               {detail.audit.length === 0 ? (
-                <Row title="No access history yet" />
+                <Row title="Nothing yet" />
               ) : (
                 detail.audit.map((entry) => (
                   <Row
@@ -658,22 +672,6 @@ function AgentDetailBody({
             </Group>
           </View>
 
-          {!revoked && (
-            <View style={{ gap: space.xs }}>
-              <Label>{`Manage ${principal.profile.name}`}</Label>
-              <Group>
-                <Row
-                  title="Revoke access"
-                  subtitle="Past messages and the audit record stay. Reconnecting requires a new invitation."
-                  subtitleLines={2}
-                  tone="danger"
-                  trailing={<ShieldAlert size={18} color={colors.danger} />}
-                  disabled={!online || busy}
-                  onPress={askRevokeAgent}
-                />
-              </Group>
-            </View>
-          )}
         </>
       )}
     </Page>

@@ -77,7 +77,9 @@ await build({
             export const ProviderInstall = () => null;
             export const ProviderToken = () => null;
             export const ProviderKeyed = () => null;
+            export const useUnfold = () => {};
             export const Group = ({ children }) => ({ type: "div", props: { children } });
+            export const More = ({ children }) => ({ type: "details", props: { children } });
             export const ValueRow = ({ label, value }) => ({ type: "div", props: { children: [label, value] } });
             export const SwitchRow = ({ label, checked, onChange, disabled }) => ({ type: "SwitchRow", props: { label, checked, onChange, disabled, children: label } });
             export const COPILOT_PLANS = "";

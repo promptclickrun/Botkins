@@ -57,7 +57,7 @@ export function WalletProfileRows() {
         <button className="set-button" type="button" disabled={busy} onClick={() => edit(profile.contact)}>Edit contact</button>
       </div>
       <div className="set-row">
-        <span className="set-name">Shipping addresses</span>
+        <div className="set-label"><span className="set-name">Shipping addresses</span></div>
         <button className="set-button" type="button" disabled={busy} onClick={() => edit(newAddress(profile.contact))}>Add address</button>
       </div>
       {profile.addresses.map(address => {

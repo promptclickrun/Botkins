@@ -8,7 +8,7 @@ import { api } from "@/state/link";
 import { past } from "@/state/time";
 import { Badge, Button, Field, Group, Row, space, T, useTheme } from "@/ui";
 import { REPO_POLICY, repoStatus, type ChannelRepo as Repo, type RepoBranch, type RepoPause } from "../../../../desktop/src/shared/channel";
-import { Quiet, Section, useRun, Wrong } from "./bits";
+import { Section, useRun, Wrong } from "./bits";
 
 /** Attaches a repository. Answers with its branches when it has no main and the owner has to choose one. */
 export async function attachRepo(channelId: string, repository: string, base?: string): Promise<string[] | undefined> {
@@ -101,11 +101,11 @@ export function ChannelRepo({ channelId, repo, lead }: { channelId: string; repo
   const { busy, error, run } = useRun();
   const connect = (base?: string) => run(async () => setBranches(await attachRepo(channelId, name.trim(), base)));
   if (!repo) return (
-    <Section title="Repository">
+    <View style={{ gap: space.sm }}>
       <RepoField channelId={channelId} value={name} change={(value) => { setName(value); setBranches(undefined); }} branches={branches} busy={busy} follow={(base) => void connect(base)} />
       {!branches && <Button title="Connect" wide loading={busy} disabled={!name.trim()} onPress={() => void connect()} />}
       <Wrong>{error}</Wrong>
-    </Section>
+    </View>
   );
 
   const status = repoStatus(repo);
@@ -125,7 +125,7 @@ export function ChannelRepo({ channelId, repo, lead }: { channelId: string; repo
   const again = (base: string) => run(async () => setBranches(await attachRepo(channelId, repo.repository, base)));
   const resolve = (branch: RepoBranch) => run(async () => openChat(await api["channelWork.resolveConflict"](channelId, branch.chatId)));
   return (
-    <Section title="Repository" action={<View accessibilityLiveRegion="polite"><Badge label={status.label} tone={TONE[status.tone]} icon={ICON[status.tone]} /></View>}>
+    <Section title="GitHub repository" action={<View accessibilityLiveRegion="polite"><Badge label={status.label} tone={TONE[status.tone]} icon={ICON[status.tone]} /></View>}>
       <Group inset={space.lg + 18 + space.md}>
         <Row title={repo.repository} titleLines={3} subtitleLines={3} leading={<FolderGit2 size={18} color={colors.ink2} />}
           subtitle={"Follows " + repo.base + (repo.syncedAt ? " · last synced " + past(repo.syncedAt) : "")} />
@@ -145,7 +145,6 @@ export function ChannelRepo({ channelId, repo, lead }: { channelId: string; repo
           </View>
         ))}
       </Group>
-      <Quiet>{REPO_POLICY}</Quiet>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
         <Button title="Sync now" icon={RefreshCw} variant="secondary" disabled={still} onPress={() => void run(async () => void await api["channelWork.syncRepo"](channelId))} />
         <Button title="Disconnect" variant="ghost" disabled={still} onPress={detach} />

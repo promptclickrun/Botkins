@@ -22,7 +22,7 @@ export const SWEEP = [0, 1, 2, 3, 6, 12];
 export const CAP = [3, 6, 10, 20];
 export const WATCHES: { id: ProactiveWatch; title: string; subtitle: string }[] = [
   { id: "context", title: "Personal context", subtitle: "Wake when goals, memories or your conversations with this bot change." },
-  { id: "runs", title: "Failed routines and stopped turns", subtitle: "A run that ended needing you, or stopped with steps left" },
+  { id: "runs", title: "Failed flows and stopped replies", subtitle: "A run that ended needing you, or stopped with steps left" },
   { id: "tasks", title: "Tasks waiting on you", subtitle: "In Review or Blocked over four hours" },
   { id: "requests", title: "Unanswered requests", subtitle: "Open for more than 15 minutes" },
 ];

@@ -88,6 +88,19 @@ try {
     await dialog.getByRole("heading", { name, level: 2, exact: true }).first().waitFor();
   };
 
+  /** Picks something from a row's "…" menu. */
+  const rowMenu = async (name, item) => {
+    await settings.getByRole("button", { name: "More for " + name, exact: true }).click();
+    await page.getByRole("menuitem", { name: item, exact: true }).click();
+  };
+  /** Picks a way to add a server or a skill. */
+  const add = async (button, item) => {
+    await settings.getByRole("button", { name: button, exact: true }).first().click();
+    await page.getByRole("menuitem", { name: item, exact: true }).click();
+  };
+  /** Opens what a page folds at its end. */
+  const unfold = (dialog = settings) => dialog.locator("details.set-more > summary").click();
+
   // 1. Skills: create, edit, switch off and on, add from folders, unlink, remove.
   await openSettingsPage("Skills");
   await settings.getByRole("heading", { name: "Skills", level: 2 }).waitFor();
@@ -110,7 +123,7 @@ try {
   let skill = (await skills()).skills.find((s) => s.name === "release-notes");
   assert.equal(skill.editable, true);
   assert.equal(skill.origin, "botkins");
-  await settings.getByRole("button", { name: "Edit release-notes" }).click();
+  await rowMenu("release-notes", "Edit");
   sheet = page.getByRole("dialog", { name: "Edit skill" });
   await expect(sheet.getByRole("textbox", { name: "When to use it" })).toHaveValue("Use when writing release notes.");
   await sheet.getByRole("textbox", { name: "When to use it" }).fill("Use when turning a change list into release notes.");
@@ -138,7 +151,7 @@ try {
   mkdirSync(join(lib, "my-skill"), { recursive: true });
   writeFileSync(join(lib, "my-skill", "SKILL.md"), "---\nname: my-skill\ndescription: A linked test skill.\n---\n\nDo the thing.\n");
   await pick(lib);
-  await settings.getByRole("button", { name: "Add from folder…" }).first().click();
+  await add("Add skill", "Add from folder…");
   const folderSheet = page.getByRole("dialog", { name: "Add skills from folder" });
   await folderSheet.getByRole("checkbox", { name: /All bots/ }).check();
   await folderSheet.getByRole("button", { name: "Choose folder…" }).click();
@@ -150,7 +163,7 @@ try {
   mkdirSync(solo, { recursive: true });
   writeFileSync(join(solo, "SKILL.md"), "---\nname: solo-skill\ndescription: A copied test skill.\n---\n\nDo one thing well.\n");
   await pick(solo);
-  await settings.getByRole("button", { name: "Add from folder…" }).first().click();
+  await add("Add skill", "Add from folder…");
   await folderSheet.getByRole("checkbox", { name: /All bots/ }).check();
   await folderSheet.getByRole("button", { name: "Choose folder…" }).click();
   await expect(settings.getByRole("status").filter({ hasText: "Added the skill" })).toHaveText("Added the skill solo-skill.");
@@ -160,15 +173,22 @@ try {
   assert.equal(list.skills.find((s) => s.name === "my-skill").origin, "folder");
   if (shots) {
     await shot("skills");
-    await settings.getByRole("button", { name: "Edit release-notes" }).click();
+    await rowMenu("release-notes", "Edit");
     await expect(page.getByRole("dialog", { name: "Edit skill" }).getByRole("textbox", { name: "When to use it" })).not.toHaveValue("");
     await shot("skill-sheet");
     await page.getByRole("dialog", { name: "Edit skill" }).getByRole("button", { name: "Cancel" }).click();
   }
+  // Bots lose the folder's skills, so it asks, and Cancel keeps it.
   await settings.getByRole("button", { name: "Remove the folder Team skills" }).click();
+  const unlink = page.getByRole("dialog", { name: "Remove the folder Team skills?" });
+  await expect(unlink).toContainText("The folder itself stays on your computer.");
+  await unlink.getByRole("button", { name: "Cancel" }).click();
+  assert.equal((await skills()).folders.length, 1);
+  await settings.getByRole("button", { name: "Remove the folder Team skills" }).click();
+  await unlink.getByRole("button", { name: "Remove" }).click();
   await expect.poll(async () => (await skills()).folders.length).toBe(0);
   await expect(settings.locator(".int-item", { hasText: "my-skill" })).toHaveCount(0);
-  await settings.getByRole("button", { name: "Remove release-notes" }).click();
+  await rowMenu("release-notes", "Remove…");
   await page.getByRole("dialog", { name: "Remove release-notes?" }).getByRole("button", { name: "Remove" }).click();
   await expect.poll(async () => (await skills()).skills.some((s) => s.name === "release-notes")).toBe(false);
   await expect(settings).toBeVisible();
@@ -176,6 +196,7 @@ try {
 
   // 2. Credentials before anything is saved: how they are protected, and the empty list.
   await openSettingsPage("Credential Vault");
+  await unfold();
   await expect(settings.getByText("No saved credentials")).toBeVisible();
   // The installed app keeps the vault's key in the system keychain. A run on a data folder of its
   // own, which every smoke is, keeps it in a file there, a packaged build too: a test must never
@@ -190,7 +211,7 @@ try {
   await openSettingsPage("MCP servers");
   await expect(settings.getByText("No MCP servers yet")).toBeVisible();
   await shot("mcp-empty");
-  await settings.getByRole("button", { name: "Add server" }).first().click();
+  await add("Add server", "Custom server");
   sheet = page.getByRole("dialog", { name: "Add MCP server" });
   await sheet.getByRole("textbox", { name: /^Name/ }).fill("local-tools");
   await sheet.getByRole("textbox", { name: "Command" }).fill("node");
@@ -217,7 +238,7 @@ try {
   await nowhere("secret-123", "the key");
   await expect(settings.locator(".int-item", { hasText: "local-tools" })).toContainText("node server.js --verbose");
   // Editing shows the name with an empty value; leaving it empty keeps the stored value.
-  await settings.getByRole("button", { name: "Edit local-tools" }).click();
+  await rowMenu("local-tools", "Edit");
   sheet = page.getByRole("dialog", { name: "Edit local-tools" });
   // Keys for a local server go in Keys and settings: a variable name and its value.
   await expect(sheet.getByText("Keys and settings", { exact: true })).toBeVisible();
@@ -238,7 +259,7 @@ try {
   // The window hears of the saved variable a moment after the save, and the sheet shows what the
   // window knew when it opened. So the sheet is opened again until it has the second variable.
   await expect(async () => {
-    await settings.getByRole("button", { name: "Edit local-tools" }).click();
+    await rowMenu("local-tools", "Edit");
     sheet = page.getByRole("dialog", { name: "Edit local-tools" });
     await sheet.getByLabel("Variable 1 name").waitFor();
     if ((await sheet.getByLabel("Variable 2 name").count()) === 0) {
@@ -261,7 +282,7 @@ try {
   await nowhere("secret-123", "the key");
   assert.deepEqual(kept.args, ["server2.js"]);
   // A bad name shows the main process's message in the sheet.
-  await settings.getByRole("button", { name: "Add server" }).first().click();
+  await add("Add server", "Custom server");
   sheet = page.getByRole("dialog", { name: "Add MCP server" });
   await sheet.getByRole("textbox", { name: /^Name/ }).fill("bad name!");
   await sheet.getByRole("checkbox", { name: /All bots/ }).check();
@@ -277,7 +298,7 @@ try {
   await localSwitch.click();
   await expect.poll(async () => (await snap()).mcpServers.find((s) => s.name === "local-tools").enabled).toBe(true);
   // Import pasted JSON: two new servers and one that already exists.
-  await settings.getByRole("button", { name: "Import…" }).first().click();
+  await add("Add server", "Import…");
   sheet = page.getByRole("dialog", { name: "Import MCP servers" });
   await sheet.getByRole("checkbox", { name: /All bots/ }).check();
   await sheet.getByRole("textbox", { name: /^MCP JSON/ }).fill(
@@ -296,11 +317,11 @@ try {
   assert.deepEqual(state.mcpServers.map((s) => s.name), ["local-tools", "github", "docs"]);
   await nowhere("ghp-test-secret", "an imported token");
   await shot("mcp");
-  await settings.getByRole("button", { name: "Remove docs" }).click();
+  await rowMenu("docs", "Remove…");
   await page.getByRole("dialog", { name: "Remove docs?" }).getByRole("button", { name: "Remove" }).click();
   await expect.poll(async () => (await snap()).mcpServers.map((s) => s.name)).toEqual(["local-tools", "github"]);
   if (process.env.BOTKINS_LIVE === "1") {
-    await settings.getByRole("button", { name: "Test github" }).click();
+    await rowMenu("github", "Test connection");
     await expect(settings.locator(".int-item", { hasText: "github" }).locator(".int-note")).not.toContainText("Connecting", { timeout: 30000 });
     console.log("Live test: " + (await settings.locator(".int-item", { hasText: "github" }).locator(".int-note").innerText()));
   }
@@ -308,7 +329,7 @@ try {
 
   // 4. A remote server with an API key in a header of its own, then switched to Bearer, then to None.
   const row = (name) => settings.locator(".int-item", { has: page.getByText(name, { exact: true }) });
-  await settings.getByRole("button", { name: "Add server" }).first().click();
+  await add("Add server", "Custom server");
   sheet = page.getByRole("dialog", { name: "Add MCP server" });
   await sheet.getByRole("textbox", { name: /^Name/ }).fill("tickets");
   await sheet.getByRole("checkbox", { name: /All bots/ }).check();
@@ -328,7 +349,7 @@ try {
   await nowhere("tk-live-998877", "the API key");
   await expect(row("tickets").locator(".int-origin")).toHaveText("Remote · API key");
   // Editing says a key is saved; keeping it sends null, which keeps the stored value.
-  await settings.getByRole("button", { name: "Edit tickets" }).click();
+  await rowMenu("tickets", "Edit");
   sheet = page.getByRole("dialog", { name: "Edit tickets" });
   await expect(sheet.getByRole("combobox", { name: /^Sign in/ })).toHaveValue("key");
   await expect(sheet.getByText("A key is saved.")).toBeVisible();
@@ -337,7 +358,7 @@ try {
   await expect(sheet).toHaveCount(0);
   assert.equal(stored().mcpServers.find((s) => s.name === "tickets").headers["X-API-Key"], tickets.headers["X-API-Key"], "the saved key is kept");
   // Sending the key as Authorization: Bearer needs the key again.
-  await settings.getByRole("button", { name: "Edit tickets" }).click();
+  await rowMenu("tickets", "Edit");
   sheet = page.getByRole("dialog", { name: "Edit tickets" });
   await sheet.getByRole("radio", { name: "Authorization: Bearer <key>" }).check();
   await expect(sheet.getByLabel("Key", { exact: true })).toBeVisible();
@@ -351,7 +372,7 @@ try {
   assert.ok(!vaultText().includes("Bearer tk-live"), "the header value is encrypted");
   // None drops the key: nothing of it is kept.
   const keyRef = tickets.headers.Authorization;
-  await settings.getByRole("button", { name: "Edit tickets" }).click();
+  await rowMenu("tickets", "Edit");
   sheet = page.getByRole("dialog", { name: "Edit tickets" });
   await sheet.getByRole("combobox", { name: /^Sign in/ }).selectOption({ label: "None" });
   await sheet.getByRole("button", { name: "Save server" }).click();
@@ -366,7 +387,7 @@ try {
     globalThis.browserUrls = [];
     shell.openExternal = async (url) => void globalThis.browserUrls.push(url);
   });
-  await settings.getByRole("button", { name: "Add server" }).first().click();
+  await add("Add server", "Custom server");
   sheet = page.getByRole("dialog", { name: "Add MCP server" });
   await sheet.getByRole("textbox", { name: /^Name/ }).fill("words");
   await sheet.getByRole("checkbox", { name: /All bots/ }).check();
@@ -391,7 +412,7 @@ try {
     ipcMain.removeHandler("testMcpServer");
     ipcMain.handle("testMcpServer", () => ({ status: "needs-auth", tools: [] }));
   });
-  await settings.getByRole("button", { name: "Test words" }).click();
+  await rowMenu("words", "Test connection");
   await expect(row("words").getByText("This server needs you to sign in.")).toBeVisible();
   await shot("mcp-needs-auth");
   await row("words").locator(".int-note", { hasText: "needs you to sign in" }).getByRole("button", { name: "Sign in" }).click();
@@ -421,12 +442,12 @@ try {
     if (globalThis.realTest) ipcMain.handle("testMcpServer", globalThis.realTest);
   });
   if (process.env.BOTKINS_LIVE === "1") {
-    await settings.getByRole("button", { name: "Test words" }).click();
+    await rowMenu("words", "Test connection");
     await expect(row("words").locator(".int-note", { hasText: /Connect|tool|sign|connect/ }).last()).not.toContainText("Connecting", { timeout: 60000 });
     console.log("Live test of words: " + (await row("words").locator(".int-note").last().innerText()));
   }
   // Sign out removes the sign-in from the vault.
-  await row("words").getByRole("button", { name: "Sign out" }).click();
+  await rowMenu("words", "Sign out");
   await page.getByRole("dialog", { name: "Sign out of words?" }).getByRole("button", { name: "Sign out" }).click();
   await expect(row("words")).toContainText("Not signed in");
   assert.equal((await credentials()).entries.filter((c) => c.kind === "oauth").length, 0);
@@ -441,7 +462,8 @@ try {
 
   // 6. Credentials: what the vault holds, without values; Remove asks first.
   await openSettingsPage("Credential Vault");
-  // The MCP vault's own list, under the saved credentials phones share (src/SavedCredentials.tsx).
+  // The MCP vault's own list, folded under the saved credentials phones share (src/SavedCredentials.tsx).
+  await unfold();
   const saved = settings.locator("section.set-group", { has: page.getByRole("heading", { name: "Saved for MCP servers" }) });
   await expect(saved.locator(".int-item")).toHaveCount((await credentials()).entries.length);
   const cred = (label) => saved.locator(".int-item", { has: page.getByText(label, { exact: true }) });
@@ -450,7 +472,7 @@ try {
   await expect(cred("local-tools · API_KEY")).toContainText("Changed");
   await expect(cred("words sign-in")).toContainText("Sign-in");
   await expect(cred("words sign-in")).toContainText("Used by words");
-  await expect(settings.getByText("Values are never shown and can't be revealed.", { exact: false })).toBeVisible();
+  await expect(settings.getByText("Values are never shown again, logged or sent to phones.", { exact: false })).toBeVisible();
   assert.equal(await settings.getByRole("button", { name: /reveal|show value/i }).count(), 0);
   await nowhere("secret-123", "the key");
   await shot("credentials");
@@ -467,6 +489,7 @@ try {
   await shot("mcp-needs-key");
   // Removing a sign-in signs out.
   await openSettingsPage("Credential Vault");
+  await unfold();
   await settings.getByRole("button", { name: "Remove words sign-in" }).click();
   await page.getByRole("dialog", { name: "Remove words sign-in?" }).getByRole("button", { name: "Remove" }).click();
   await expect(cred("words sign-in")).toHaveCount(0);
@@ -551,7 +574,7 @@ try {
       await shot(name);
     }
     await openSettingsPage("MCP servers");
-    await settings.getByRole("button", { name: "Edit local-tools" }).click();
+    await rowMenu("local-tools", "Edit");
     await shot("mcp-sheet-min");
     await page.keyboard.press("Escape");
     await size(1190, 830);
@@ -574,6 +597,7 @@ try {
   await again.getByRole("button", { name: "Reset vault…" }).click();
   await page.getByRole("dialog", { name: "Reset the vault?" }).getByRole("button", { name: "Reset vault" }).click();
   await expect(again.getByRole("status").filter({ hasText: "The vault was reset" })).toHaveText("The vault was reset. Enter keys and sign in again in MCP servers.");
+  await unfold(again);
   await expect(again.getByText("No saved credentials")).toBeVisible();
   assert.equal((await credentials()).locked, undefined);
   await openSettingsPage("MCP servers", again);

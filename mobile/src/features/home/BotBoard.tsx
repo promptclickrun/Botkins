@@ -35,7 +35,7 @@ import { type BoardItem, boardItems, DRAG, pickSlot, restingTop, sectionIdOf, sh
 export const AVATAR = 48;
 const INSET = space.lg + AVATAR + space.md;
 
-/** Long-press on a bot: the desktop's bot menu (New chat, Bot page, Mark as read, Pin, Move to section, Make primary, Duplicate, Hide, Delete). */
+/** Long-press on a bot: the desktop's bot menu (New chat, Bot page, Mark as read, Pin, Move to section, Make primary, Hide, Duplicate, Delete…). */
 export function BotMenu({ bot, children }: { bot: Bot; children: ReactNode }) {
   const bots = useBots();
   const chats = useChats();
@@ -59,10 +59,12 @@ export function BotMenu({ bot, children }: { bot: Bot; children: ReactNode }) {
         ...(canView && hasUnread ? [{ id: "read", title: "Mark as read", image: "envelope.open" }] : []),
         // Pinning and hiding are a person's own view; sections and the primary bot are the owner's arrangement.
         ...(canArrange ? [{ id: "pin", title: bot.pinned ? "Unpin" : "Pin", image: bot.pinned ? "pin.slash" : "pin" }] : []),
-        ...(canManage && !member ? [moveToSection(bot, sections), { id: "primary", title: "Make primary", image: "star", attributes: { disabled: primary } }] : []),
+        ...(canManage && !member ? [moveToSection(bot, sections)] : []),
+        ...(canManage && !member && !primary ? [{ id: "primary", title: "Make primary", image: "star" }] : []),
+        // The computer refuses to hide the owner's primary bot.
+        ...(canArrange && !(primary && !member && !bot.hidden) ? [hideAction(bot)] : []),
         ...(canCreate ? [{ id: "duplicate", title: "Duplicate", image: "doc.on.doc" }] : []),
-        ...(canArrange ? [hideAction(bot, primary && !member)] : []),
-        ...(canDelete ? [{ id: "delete", title: "Delete", image: "trash", attributes: { destructive: true, disabled: bots.length < 2 } }] : []),
+        ...(canDelete ? [{ id: "delete", title: "Delete…", image: "trash", attributes: { destructive: true, disabled: bots.length < 2 } }] : []),
       ]}
       onPressAction={({ nativeEvent }) => {
         const event = nativeEvent.event;

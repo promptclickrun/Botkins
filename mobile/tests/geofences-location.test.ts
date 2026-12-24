@@ -167,7 +167,7 @@ test("place validation enforces 20-place OS cap, finite coords, radius bounds, a
   const state: GeofenceState = { enabled: true, boundHostId: "host-1", places: [samplePlace] };
   assert.deepEqual(parseStoredGeofences(serializeGeofences(state)), state);
   assert.equal(parseStoredGeofences(JSON.stringify({ enabled: true, places: [samplePlace] })).enabled, false);
-  assert.equal(placeRowSubtitle(samplePlace), "Enter & exit · 150 m");
+  assert.equal(placeRowSubtitle(samplePlace), "Arriving and leaving · 150 m");
   assert.equal(locationSettingSummary(state, "America/Chicago"), "Chicago · 1 place active");
 });
 
@@ -205,8 +205,10 @@ test("static privacy & battery audits: no continuous GPS APIs, coordinates never
   assert.match(settingsTsx, /"\/settings\/location"/);
   const locationTsx = readFileSync(join(ROOT, "src/features/settings/Location.tsx"), "utf8");
   assert.match(locationTsx, /Linking\.openSettings/);
-  assert.match(locationTsx, /region monitoring/i);
-  assert.match(locationTsx, /continuous GPS/i);
+  // Both the question before it is turned on and the note under it say what it costs and what leaves the phone.
+  assert.equal(locationTsx.match(/without constant GPS/g)?.length, 2);
+  assert.equal(locationTsx.match(/stays on this phone/g)?.length, 2);
+  assert.match(locationTsx, /computer hears only its name, and that you arrived or left/);
   const placeTsx = readFileSync(join(ROOT, "src/features/settings/LocationPlace.tsx"), "utf8");
   assert.match(placeTsx, /Alert\.alert/);
   assert.match(placeTsx, /Delete place/);

@@ -1,10 +1,10 @@
 // Settings › Channels (Screen 1: Channels hub).
 // Owner-only overview: pending pairings & broken connection callouts, connected channels
-// grouped list (no pause switch on the list), and Today activity stats strip linking to Activity.
+// grouped list (no pause switch on the list), and today in one line on the way to Activity.
 import { type Href, router, Stack } from "expo-router";
-import { AlertCircle, Plus, Radio, UserRound } from "lucide-react-native";
+import { AlertCircle, Plus, UserRound } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { View } from "react-native";
 import type { ChannelAuditEntry, ChannelConnection } from "@/link/types";
 import { useOnline, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
@@ -14,13 +14,11 @@ import {
   EmptyState,
   Group,
   IconButton,
-  Label,
   Page,
   radius,
   Row,
   space,
   T,
-  Tap,
   useTheme,
 } from "@/ui";
 import {
@@ -57,9 +55,14 @@ function connectionSubtitle(conn: ChannelConnection, botName: string): string {
   return `${botName} · ${transportDisplay(conn)}`;
 }
 
+/** Today, in a line: turns always, the rest only when there is any. */
+function todayLine({ turns, blocked, newPeople }: ReturnType<typeof computeTodayStats>) {
+  return [`${turns} ${turns === 1 ? "turn" : "turns"} today`, blocked && `${blocked} blocked`, newPeople && `${newPeople} new ${newPeople === 1 ? "person" : "people"}`].filter(Boolean).join(" · ");
+}
+
 export default function Channels() {
   const owner = useIsChannelsOwner();
-  const { colors, dark } = useTheme();
+  const { colors } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const online = useOnline();
   const channels = usePart("channels") ?? [];
@@ -101,25 +104,18 @@ export default function Channels() {
   const openAdd = () => router.push("/settings/channels/add" as Href);
   const openActivity = () => router.push("/settings/channels/activity" as Href);
 
-  const dividerColor = hasBackdrop
-    ? dark
-      ? "rgba(255,255,255,0.12)"
-      : "rgba(15,23,42,0.10)"
-    : colors.line;
-
   return (
     <Page
       title="Channels"
-      caption="Where people reach your bots."
       onRefresh={onRefresh}
       refreshing={refreshing}
     >
       <Stack.Screen
         options={{
-          headerRight: () => (
+          headerRight: !channels.length ? undefined : () => (
             <IconButton
               icon={Plus}
-              label="Add channel"
+              label="Add a channel"
               variant={hasBackdrop ? "glass" : "soft"}
               onPress={openAdd}
             />
@@ -205,7 +201,7 @@ export default function Channels() {
                   <T variant="callout" weight="600" numberOfLines={1}>
                     {`${shortName} is offline`}
                   </T>
-                  <T variant="footnote" color="muted" numberOfLines={1}>
+                  <T variant="footnote" color="muted" numberOfLines={2}>
                     {reason}
                   </T>
                 </View>
@@ -229,76 +225,40 @@ export default function Channels() {
 
       {channels.length === 0 ? (
         <EmptyState
-          icon={Radio}
           title="No channels connected"
-          text="Connect Slack, Telegram, Discord, or iMessage so people can reach your bots."
-          action="Add channel"
+          text="People can reach your bots on Slack, Telegram, Discord and iMessage."
+          action="Add a channel"
           onAction={openAdd}
         />
       ) : (
-        <View>
-          <Label>Connected</Label>
-          <Group inset={space.lg + 38 + space.md}>
-            {channels.map((conn) => {
-              const status = channelStatusMeta(conn);
-              const botName = resolveChannelBotName(conn, bots);
-              return (
-                <Row
-                  key={conn.id}
-                  leading={<ChannelKindTile kind={conn.kind} size={38} />}
-                  title={conn.label}
-                  subtitle={connectionSubtitle(conn, botName)}
-                  trailing={<StatusPill status={status} />}
-                  chevron
-                  onPress={() =>
-                    router.push({
-                      pathname: "/settings/channels/[id]" as any,
-                      params: { id: conn.id },
-                    })
-                  }
-                />
-              );
-            })}
-          </Group>
-        </View>
+        <Group inset={space.lg + 38 + space.md}>
+          {channels.map((conn) => {
+            const status = channelStatusMeta(conn);
+            const botName = resolveChannelBotName(conn, bots);
+            return (
+              <Row
+                key={conn.id}
+                leading={<ChannelKindTile kind={conn.kind} size={38} />}
+                title={conn.label}
+                subtitle={connectionSubtitle(conn, botName)}
+                trailing={<StatusPill status={status} />}
+                chevron
+                onPress={() =>
+                  router.push({
+                    pathname: "/settings/channels/[id]" as any,
+                    params: { id: conn.id },
+                  })
+                }
+              />
+            );
+          })}
+        </Group>
       )}
 
-      {stats && channels.length > 0 && (
-        <View>
-          <Label>Today</Label>
-          <Tap
-            onPress={openActivity}
-            feel="select"
-            sink={0.99}
-            accessibilityLabel={`Today: ${stats.turns} turns, ${stats.blocked} blocked, ${stats.newPeople} new people. Open activity`}
-          >
-            <SurfaceCard style={{ flexDirection: "row" }}>
-              {[
-                { value: String(stats.turns), label: "turns" },
-                { value: String(stats.blocked), label: "blocked" },
-                { value: String(stats.newPeople), label: "new people" },
-              ].map((stat, idx) => (
-                <View
-                  key={stat.label}
-                  style={{
-                    flex: 1,
-                    paddingVertical: space.md,
-                    paddingHorizontal: space.lg,
-                    borderLeftWidth: idx > 0 ? StyleSheet.hairlineWidth : 0,
-                    borderLeftColor: dividerColor,
-                  }}
-                >
-                  <T variant="title2" weight="700" numberOfLines={1}>
-                    {stat.value}
-                  </T>
-                  <T variant="footnote" color="muted" numberOfLines={1}>
-                    {stat.label}
-                  </T>
-                </View>
-              ))}
-            </SurfaceCard>
-          </Tap>
-        </View>
+      {(channels.length > 0 || !!logs?.length) && (
+        <Group>
+          <Row title="Activity" subtitle={stats && channels.length > 0 ? todayLine(stats) : undefined} chevron onPress={openActivity} />
+        </Group>
       )}
     </Page>
   );

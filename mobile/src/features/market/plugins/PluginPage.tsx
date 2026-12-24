@@ -1,7 +1,7 @@
 // A plugin's page: what it is, what it adds and everything it runs on the computer, then Install.
 // Once installed: its status, the computer's own sentence when something is wrong (or when an
 // older computer switched the plugin off), on and off, its settings (with where each value goes), the bots that use it,
-// Update and Remove. A switch-on and a choice of bots send the revision that was on the screen.
+// Update and Uninstall. A switch-on and a choice of bots send the revision that was on the screen.
 import { router, useLocalSearchParams } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { Check, ExternalLink, Puzzle } from "lucide-react-native";
@@ -285,20 +285,20 @@ function RemoveRow({ plugin }: { plugin: InstalledPlugin }) {
   const canRemove = useCan("plugins", "uninstall");
   if (!canRemove) return null;
   const remove = () =>
-    Alert.alert("Remove " + shownText(plugin.name) + "?", "Your bots stop using it. Its settings are removed from your computer.", [
+    Alert.alert("Uninstall " + shownText(plugin.name) + "?", "Its files, settings and tools are deleted from your computer. This can't be undone.", [
       { text: "Cancel", style: "cancel" },
       {
-        text: "Remove",
+        text: "Uninstall",
         style: "destructive",
         onPress: () =>
-          void attempt(pluginCalls.uninstall(plugin.id).then(() => true), "Removed").then((done) => {
+          void attempt(pluginCalls.uninstall(plugin.id).then(() => true), "Uninstalled").then((done) => {
             if (done) router.back();
           }),
       },
     ]);
   return (
     <Group>
-      <Row title="Remove" tone="danger" disabled={!online} onPress={remove} />
+      <Row title="Uninstall" tone="danger" disabled={!online} onPress={remove} />
     </Group>
   );
 }

@@ -158,10 +158,12 @@ try {
   // The editor of the formatter: the whole command, the event's words, conditions on.
   await page.getByRole("button", { name: "Open Format TypeScript after edits" }).click();
   await page.getByRole("heading", { name: "Format TypeScript after edits", level: 3 }).waitFor();
-  const command = page.getByLabel(/Runs in the chat's folder/);
+  const command = page.getByLabel("Command", { exact: true });
   assert.match(await command.inputValue(), /^npx prettier --write/);
-  assert.equal(await page.getByRole("radio", { name: /After a tool runs/ }).isChecked(), true);
-  assert.equal(await page.getByLabel("Tools", { exact: true }).isDisabled(), false);
+  assert.equal(await page.getByLabel("When it runs", { exact: true }).inputValue(), "postToolUse");
+  await page.getByText(/Runs in the chat's folder with your PATH and home folder/).waitFor();
+  // It is limited to some tools and files, so that part is open.
+  assert.equal(await page.getByLabel("Tools", { exact: true }).isVisible(), true);
   assert.equal(await page.getByRole("button", { name: "Save", exact: true }).isDisabled(), true, "nothing changed");
   // Test: inline result, and the history is read again.
   const before = await page.evaluate(() => calls.filter(([n]) => n === "hooks.runs").length);
@@ -207,7 +209,7 @@ try {
   await page.getByText("No hooks yet").waitFor();
   await shot("hooks-empty");
   await page.getByRole("button", { name: "Use the example Keep going until tests pass" }).click();
-  assert.equal(await page.getByLabel("Tools", { exact: true }).isDisabled(), true);
+  assert.equal(await page.getByLabel("Tools", { exact: true }).count(), 0);
   await page.getByText("This command will run on this computer").waitFor();
   assert.equal(await page.getByRole("button", { name: "Test", exact: true }).isDisabled(), true);
   await page.getByRole("button", { name: "Create hook" }).click();
