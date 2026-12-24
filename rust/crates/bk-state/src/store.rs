@@ -226,7 +226,11 @@ impl Drop for Writing<'_> {
 
 /// A connection for reading rows back, and for the tables that features keep for themselves.
 pub(crate) struct Database {
+    /// For the tables that aren't part of the state.
     connection: Mutex<Connection>,
+    /// For what is read back of a history. The state is held meanwhile and everyone waits for it, so
+    /// it never waits for the other connection: a search, or the sum of what is stored, takes seconds.
+    histories: Mutex<Connection>,
     /// More of a history is in memory than always is.
     kept: AtomicBool,
     /// Somebody should look whether it can go.
@@ -234,6 +238,8 @@ pub(crate) struct Database {
     retained: tokio::sync::Notify,
     #[cfg(debug_assertions)]
     page_reads: AtomicU64,
+    #[cfg(debug_assertions)]
+    step_reads: AtomicU64,
     #[cfg(debug_assertions)]
     rests: AtomicU64,
 }
@@ -249,11 +255,14 @@ impl Store {
         let connection = schema::open(&path).map_err(broken)?;
         let database = Arc::new(Database {
             connection: Mutex::new(schema::open(&path).map_err(broken)?),
+            histories: Mutex::new(schema::open(&path).map_err(broken)?),
             kept: AtomicBool::new(false),
             pending: AtomicBool::new(false),
             retained: tokio::sync::Notify::new(),
             #[cfg(debug_assertions)]
             page_reads: AtomicU64::new(0),
+            #[cfg(debug_assertions)]
+            step_reads: AtomicU64::new(0),
             #[cfg(debug_assertions)]
             rests: AtomicU64::new(0),
         });
@@ -288,6 +297,12 @@ impl Store {
     #[cfg(debug_assertions)]
     pub fn message_page_reads(&self) -> u64 {
         self.database.page_reads.load(Ordering::Relaxed)
+    }
+
+    /// The same for the steps of turns.
+    #[cfg(debug_assertions)]
+    pub fn step_page_reads(&self) -> u64 {
+        self.database.step_reads.load(Ordering::Relaxed)
     }
 
     /// How often all histories were looked through for what can go.
@@ -1204,6 +1219,8 @@ impl Source<Step> for Steps {
     }
 
     fn read(&self, from: usize, to: usize) -> Vec<Step> {
+        #[cfg(debug_assertions)]
+        self.database.step_reads.fetch_add(1, Ordering::Relaxed);
         self.database.rows(
             from,
             to,
@@ -1235,7 +1252,7 @@ impl Database {
     /// others keep their place.
     fn rows<T: Default>(&self, from: usize, to: usize, sql: &'static str, of: &str, read: impl Fn(&rusqlite::Row) -> rusqlite::Result<T>) -> Vec<T> {
         let mut rows: Vec<T> = std::iter::repeat_with(T::default).take(to.saturating_sub(from)).collect();
-        let connection = self.connection.lock();
+        let connection = self.histories.lock();
         let number = |at: usize| i64::try_from(at).unwrap_or(i64::MAX);
         let filled = connection.prepare_cached(sql).and_then(|mut statement| {
             let mut found = statement.query((of, number(from), number(to)))?;

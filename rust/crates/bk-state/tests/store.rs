@@ -227,6 +227,41 @@ async fn long_histories_stay_on_disk_until_they_are_read() {
     );
 }
 
+/// A search, or the sum of what is stored, takes seconds on a large workspace. A history is read back while the state is held, so
+/// everyone would wait for them.
+#[tokio::test]
+async fn a_history_is_read_back_while_somebody_works_on_the_tables() {
+    let folder = tempfile::tempdir().unwrap();
+    {
+        let store = open(folder.path());
+        let mut chat = Chat { id: "a".into(), ..Chat::default() };
+        chat.messages = (0..200).map(|at| Message::new("user", format!("message {at}"), at)).collect::<Vec<_>>().into();
+        store.write().add_chat(chat);
+        store.stop().await.unwrap();
+    }
+    let store = open(folder.path());
+    let (begun, begins) = std::sync::mpsc::channel();
+    let (end, ends) = std::sync::mpsc::channel::<()>();
+    let long = {
+        let store = store.clone();
+        std::thread::spawn(move || {
+            store.with(|_| {
+                begun.send(()).unwrap();
+                let _ = ends.recv();
+                Ok(())
+            })
+        })
+    };
+    begins.recv().unwrap();
+    let (said, says) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || said.send(store.read().chat("a").unwrap().messages.get(3).unwrap().words().to_owned()).unwrap());
+    let first = says.recv_timeout(std::time::Duration::from_secs(5));
+    end.send(()).unwrap();
+    long.join().unwrap().unwrap();
+    reader.join().unwrap();
+    assert_eq!(first.as_deref(), Ok("message 3"), "it waited for the other work, and everyone for it");
+}
+
 #[tokio::test]
 async fn a_history_of_a_hundred_thousand_messages_is_left_on_disk_by_work_at_its_end() {
     let folder = tempfile::tempdir().unwrap();
