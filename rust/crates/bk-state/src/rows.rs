@@ -12,7 +12,10 @@
 use std::{
     collections::BTreeSet,
     fmt,
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 /// How many rows are read at once.
@@ -42,6 +45,12 @@ pub enum Touched {
 
 type Page<T> = Arc<Vec<Arc<T>>>;
 
+/// A number no rows had before.
+fn new_version() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
+}
+
 pub struct Rows<T> {
     /// How many rows come before `held`.
     base: usize,
@@ -50,17 +59,25 @@ pub struct Rows<T> {
     held: Vec<Arc<T>>,
     source: Option<Arc<dyn Source<T>>>,
     touched: Touched,
+    version: u64,
 }
 
 impl<T> Default for Rows<T> {
     fn default() -> Self {
-        Self { base: 0, pages: OnceLock::new(), held: Vec::new(), source: None, touched: Touched::No }
+        Self { base: 0, pages: OnceLock::new(), held: Vec::new(), source: None, touched: Touched::No, version: 0 }
     }
 }
 
 impl<T> Clone for Rows<T> {
     fn clone(&self) -> Self {
-        Self { base: self.base, pages: self.pages.clone(), held: self.held.clone(), source: self.source.clone(), touched: self.touched.clone() }
+        Self {
+            base: self.base,
+            pages: self.pages.clone(),
+            held: self.held.clone(),
+            source: self.source.clone(),
+            touched: self.touched.clone(),
+            version: self.version,
+        }
     }
 }
 
@@ -73,14 +90,20 @@ impl<T: fmt::Debug> fmt::Debug for Rows<T> {
 impl<T> From<Vec<T>> for Rows<T> {
     /// New rows: all of them are to be saved.
     fn from(rows: Vec<T>) -> Self {
-        Self { held: rows.into_iter().map(Arc::new).collect(), touched: Touched::All, ..Self::default() }
+        Self { held: rows.into_iter().map(Arc::new).collect(), touched: Touched::All, version: new_version(), ..Self::default() }
     }
 }
 
 impl<T> Rows<T> {
     /// The rows of a document that was read: `count` in all, of which the last are in `held`.
     pub(crate) fn stored(count: usize, held: Vec<T>, source: Arc<dyn Source<T>>) -> Self {
-        Self { base: count.saturating_sub(held.len()), held: held.into_iter().map(Arc::new).collect(), source: Some(source), ..Self::default() }
+        Self {
+            base: count.saturating_sub(held.len()),
+            held: held.into_iter().map(Arc::new).collect(),
+            source: Some(source),
+            version: new_version(),
+            ..Self::default()
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -89,6 +112,14 @@ impl<T> Rows<T> {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Another number after every change, and never one that other rows have. Rows that are read
+    /// from the database or let go of again are the same rows, and so is a clone.
+    ///
+    /// Whoever keeps something made of the rows knows by it whether it still holds.
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     /// The page an earlier row is in, read when this is the first look at it.
@@ -234,6 +265,7 @@ impl<T> Rows<T> {
     }
 
     fn touch(&mut self, index: usize) {
+        self.version = new_version();
         match &mut self.touched {
             Touched::All => {}
             Touched::Some { from: Some(from), .. } if *from <= index => {}
@@ -245,6 +277,7 @@ impl<T> Rows<T> {
     }
 
     fn touch_from(&mut self, index: usize) {
+        self.version = new_version();
         match &mut self.touched {
             Touched::All => {}
             Touched::Some { from, .. } => *from = Some(from.map_or(index, |from| from.min(index))),
@@ -451,6 +484,31 @@ mod tests {
         assert_eq!(source.seen(), [(128, 256), (123, 128), (256, 298)]);
         assert_eq!(rows.in_memory(), held);
         assert!(rows.read_window(301, 123).is_empty());
+    }
+
+    #[test]
+    fn the_version_is_another_one_after_a_change_and_after_nothing_else() {
+        let (mut rows, _source) = rows(300);
+        let mut seen = BTreeSet::from([rows.version(), Rows::from(vec![1]).version()]);
+        assert_eq!(seen.len(), 2, "no two rows have the same");
+        assert_eq!((rows.iter().count(), rows.clone().version()), (300, rows.version()));
+        let before = rows.version();
+        rows.rest(2);
+        assert_eq!((rows.in_memory(), rows.version()), (2, before), "reading and letting go change nothing");
+        let changes: [fn(&mut Rows<usize>); 7] = [
+            |rows| rows.push(300),
+            |rows| *rows.get_mut(299).unwrap() = 7,
+            |rows| *rows.get_mut(3).unwrap() = 7,
+            |rows| *rows.find_last_mut(|row| *row == 7).unwrap() = 8,
+            |rows| rows.insert(280, 9),
+            |rows| rows.remove(0),
+            |rows| rows.truncate(5),
+        ];
+        for (at, change) in changes.iter().enumerate() {
+            change(&mut rows);
+            assert!(seen.insert(rows.version()), "change {at}");
+            rows.take_touched();
+        }
     }
 
     #[test]

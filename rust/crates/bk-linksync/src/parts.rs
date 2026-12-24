@@ -9,6 +9,7 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use bk_base::{Json, JsonMut, Map, Value, js, json};
@@ -73,6 +74,44 @@ pub struct Reasoning {
     pub snapshot: Arc<Value>,
 }
 
+/// How long the state may be held before the log says what for, as `bk_state` says at which place.
+const LONG: Duration = Duration::from_millis(250);
+
+/// What the time went into while the state was held.
+struct Spent {
+    begun: Instant,
+    last: Instant,
+    on: Vec<(&'static str, Duration)>,
+    chats: usize,
+}
+
+impl Spent {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self { begun: now, last: now, on: Vec::new(), chats: 0 }
+    }
+
+    fn on(&mut self, what: &'static str) {
+        let now = Instant::now();
+        self.on.push((what, now - self.last));
+        self.last = now;
+    }
+
+    /// The largest pieces, and the marks that asked for them. Names of fields and counts only.
+    fn over(mut self, marks: &Marks, first: bool, all: usize) {
+        let took = self.begun.elapsed();
+        if took < LONG && !tracing::enabled!(tracing::Level::DEBUG) {
+            return;
+        }
+        self.on.sort_by_key(|(_, took)| std::cmp::Reverse(*took));
+        let pieces: Vec<String> = self.on.iter().take(4).map(|(what, took)| format!("{what} {} ms", took.as_millis())).collect();
+        let why: Vec<&str> =
+            if first { vec!["first"] } else { PLAIN.into_iter().chain(["chats", "runs", "live", "proactive"]).filter(|name| marks.has(name)).collect() };
+        let said = format!("the parts took {} ms: {}; {} of {all} chats, for {}", took.as_millis(), pieces.join(", "), self.chats, why.join(", "));
+        if took < LONG { tracing::debug!("{said}") } else { tracing::warn!("[slow] {said}") }
+    }
+}
+
 /// The fields of the workspace the parts are made of, and when each changed last.
 #[derive(Default)]
 struct Fields {
@@ -89,16 +128,18 @@ impl Fields {
         self.held.insert(name, (self.clock, value));
     }
 
-    fn refresh(&mut self, ws: &Arc<Workspace>, state: &State, marks: &Marks) {
+    fn refresh(&mut self, ws: &Arc<Workspace>, state: &State, marks: &Marks, spent: &mut Spent) {
         let shown = ws.registry().shown();
         for field in shown.iter().filter(|field| !OF_LINK.contains(&field.name)) {
             if !self.held.contains_key(field.name) || field.from.iter().any(|from| marks.has(from)) {
                 self.put(field.name, (field.make)(ws, state));
+                spent.on(field.name);
             }
         }
         for name in PLAIN.into_iter().filter(|name| !shown.iter().any(|field| field.name == *name)) {
             if !self.held.contains_key(name) || marks.has(name) {
                 self.put(name, plain(state, name));
+                spent.on(name);
             }
         }
     }
@@ -278,14 +319,21 @@ impl Parts {
 
         let watched = {
             let state = build.ws.read();
-            self.fields.refresh(build.ws, &state, &build.marks);
+            let mut spent = Spent::new();
+            self.fields.refresh(build.ws, &state, &build.marks, &mut spent);
             if self.first || build.marks.has("asks") {
                 self.mark_requests(build.ws);
             }
             let moved = self.turns.follow(build.ws, &state, &build.marks, self.first);
-            self.build_chats(build, &state, &moved);
+            spent.on("turns");
+            spent.chats = self.build_chats(build, &state, &moved);
+            spent.on("chat rows");
             self.build_runs(build, &state, &moved);
-            self.build_watched(build, &state, &moved)
+            spent.on("run rows");
+            let watched = self.build_watched(build, &state, &moved);
+            spent.on("open chats");
+            spent.over(&build.marks, self.first, state.chats().len());
+            watched
         };
         self.first = false;
 
@@ -312,7 +360,8 @@ impl Parts {
 
     // ── chats and runs ──────────────────────────────────────────────────────────────────────────
 
-    fn build_chats(&mut self, build: &Build<'_>, state: &State, moved: &Moved) {
+    /// Answers how many rows it made.
+    fn build_chats(&mut self, build: &Build<'_>, state: &State, moved: &Moved) -> usize {
         let marks = &build.marks;
         let all = self.first || marks.has("bots") || marks.has("settings");
         let lists = marks.state.chat_list || self.first;
@@ -330,13 +379,15 @@ impl Parts {
             wanted.extend(std::mem::replace(&mut self.busy, busy));
         }
         if !(all || lists || !wanted.is_empty()) {
-            return;
+            return 0;
         }
+        let mut made = 0;
         for chat in state.chats() {
             let id = &chat.id;
             if !(all || wanted.contains(id) || (lists && !self.chats.contains_key(id))) {
                 continue;
             }
+            made += 1;
             if self.first || marks.state.chats.contains(id) {
                 self.inbox.look(chat);
             }
@@ -361,6 +412,7 @@ impl Parts {
             self.fields.put("chatOrder", order.into());
             self.chats_changed = true;
         }
+        made
     }
 
     fn build_runs(&mut self, build: &Build<'_>, state: &State, moved: &Moved) {
