@@ -1,0 +1,729 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://botkins.app/a2ui/catalog/v1.json",
+  "protocolVersion": "1.0",
+  "catalogVersion": 3,
+  "title": "Botkins A2UI Catalog v1",
+  "description": "Botkins native UI components and functions extending the A2UI v1.0 Basic Catalog for avatars, status badges, KPI metrics, progress bars, data charts, tables, task cards, approval cards, one-question-at-a-time question cards, tactile CardDeck containers, HeroArtifact mini-widgets, inline/sheet OptionList pickers, editorial Collapsible disclosure and atmospheric Banner headers, and living-card primitives (ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid).",
+  "catalogId": "https://botkins.app/a2ui/catalog/v1.json",
+  "instructions": "Use the Botkins Catalog alongside the A2UI Basic Catalog by setting catalogId on createSurface or @catalogId on individual components. Prefer Botkins living-card primitives (QuestionCard, CardDeck, HeroArtifact, OptionList, Collapsible, Banner, ScheduleStrip, Checklist, ActionRow, PipelineStepper, TriageList, ControlGrid, CompareCards, SlotGrid, BotAvatar, Badge, StatusBadge, Metric, Progress, Chart, Table, TaskCard, ApprovalCard, NutritionFacts) and editorial Text variants (eyebrow, meta, tabular) for guided multi-question prompts, focus decks, rich card headers, bottom-sheet or inline option pickers, editorial briefs, approvals, pipelines, triage lists, smart-home/habit controls, comparison pickers, slot selectors, and food nutrition labels. When responding to an action or updating progress, mutate the existing surface in place by reusing its surfaceId with updateDataModel or updateComponents instead of creating a duplicate card.",
+  "$defs": {
+    "anyComponent": {
+      "oneOf": [
+        { "$ref": "#/components/BotAvatar" },
+        { "$ref": "#/components/Badge" },
+        { "$ref": "#/components/StatusBadge" },
+        { "$ref": "#/components/Metric" },
+        { "$ref": "#/components/Progress" },
+        { "$ref": "#/components/Chart" },
+        { "$ref": "#/components/Table" },
+        { "$ref": "#/components/TaskCard" },
+        { "$ref": "#/components/ApprovalCard" },
+        { "$ref": "#/components/NutritionFacts" },
+        { "$ref": "#/components/ScheduleStrip" },
+        { "$ref": "#/components/Checklist" },
+        { "$ref": "#/components/ActionRow" },
+        { "$ref": "#/components/PipelineStepper" },
+        { "$ref": "#/components/TriageList" },
+        { "$ref": "#/components/ControlGrid" },
+        { "$ref": "#/components/CompareCards" },
+        { "$ref": "#/components/SlotGrid" },
+        { "$ref": "#/components/CardDeck" },
+        { "$ref": "#/components/HeroArtifact" },
+        { "$ref": "#/components/OptionList" },
+        { "$ref": "#/components/Collapsible" },
+        { "$ref": "#/components/Banner" },
+        { "$ref": "#/components/QuestionCard" }
+      ]
+    },
+    "anyFunction": {
+      "oneOf": [
+        { "$ref": "#/functions/copyToClipboard" },
+        { "$ref": "#/functions/openSpace" },
+        { "$ref": "#/functions/getThemeMode" },
+        { "$ref": "#/functions/computeSummary" }
+      ]
+    },
+    "Tone": {
+      "type": "string",
+      "enum": ["neutral", "positive", "warning", "negative", "accent"],
+      "default": "neutral"
+    },
+    "HeroTone": {
+      "type": "string",
+      "enum": ["lavender", "sage", "peach", "blue", "neutral"],
+      "default": "neutral"
+    },
+    "BannerTone": {
+      "type": "string",
+      "enum": ["dawn", "day", "dusk", "night", "clear", "cloudy", "rain", "lavender", "sage", "peach", "slate"],
+      "default": "day"
+    },
+    "BannerSegmentTone": {
+      "type": "string",
+      "enum": ["work", "accent", "warning", "negative", "muted"],
+      "default": "accent"
+    },
+    "ActionConfirm": {
+      "type": "object",
+      "description": "Inline two-step confirmation specification required before firing destructive, security, or merge actions.",
+      "properties": {
+        "prompt": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "confirmLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "cancelLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "tone": { "$ref": "#/$defs/Tone" }
+      },
+      "required": ["prompt"]
+    },
+    "QuestionOption": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "description": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "badge": { "$ref": "common_types.json#/$defs/DynamicString" }
+      },
+      "required": ["id", "label"]
+    },
+    "QuestionItem": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "prompt": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "description": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "allowCustom": { "type": "boolean", "default": false },
+        "customPlaceholder": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "skippable": { "type": "boolean", "default": true },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 9,
+          "items": { "$ref": "#/$defs/QuestionOption" }
+        }
+      },
+      "required": ["id", "prompt", "options"]
+    }
+  },
+  "components": {
+    "BotAvatar": {
+      "type": "object",
+      "description": "Displays an animated Botkins avatar with optional expression/emote, status badge, name, role subtitle, and tap/click action.",
+      "properties": {
+        "component": { "const": "BotAvatar" },
+        "botId": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "name": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "role": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "status": {
+          "type": "string",
+          "enum": ["idle", "working", "online", "offline", "error"]
+        },
+        "expression": {
+          "description": "Avatar expression or emote animation (e.g. wave, happy, like, love, laugh, sad, completed, thinking, working, coding, browsing, planning, listening, waiting, needs-input, retrying, pending, talking, sleeping, error, idle).",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "state": {
+          "description": "Alias for expression.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "animated": {
+          "description": "Whether to animate the avatar (defaults to true for non-idle expressions or working status).",
+          "$ref": "common_types.json#/$defs/DynamicBoolean"
+        },
+        "action": {
+          "description": "Optional action fired when the avatar is clicked or tapped.",
+          "$ref": "common_types.json#/$defs/Action"
+        },
+        "size": {
+          "type": "string",
+          "enum": ["sm", "md", "lg"],
+          "default": "md"
+        }
+      },
+      "required": ["component", "name"]
+    },
+    "Badge": {
+      "type": "object",
+      "description": "Compact status or category pill badge.",
+      "properties": {
+        "component": { "const": "Badge" },
+        "label": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "tone": { "$ref": "#/$defs/Tone" },
+        "icon": { "$ref": "common_types.json#/$defs/DynamicString" }
+      },
+      "required": ["component", "label"]
+    },
+    "StatusBadge": {
+      "type": "object",
+      "description": "Status pill badge with semantic indicator dot.",
+      "properties": {
+        "component": { "const": "StatusBadge" },
+        "label": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "tone": { "$ref": "#/$defs/Tone" },
+        "pulse": { "$ref": "common_types.json#/$defs/DynamicBoolean" }
+      },
+      "required": ["component", "label"]
+    },
+    "Metric": {
+      "type": "object",
+      "description": "Single KPI metric display with label, value, optional delta/note, and tone.",
+      "properties": {
+        "component": { "const": "Metric" },
+        "label": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "value": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "note": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "delta": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "tone": { "$ref": "#/$defs/Tone" }
+      },
+      "required": ["component", "label", "value"]
+    },
+    "Progress": {
+      "type": "object",
+      "description": "Linear progress indicator showing value out of max with optional right-aligned valueLabel, note, and semantic tone.",
+      "properties": {
+        "component": { "const": "Progress" },
+        "label": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "value": { "$ref": "common_types.json#/$defs/DynamicNumber" },
+        "max": { "$ref": "common_types.json#/$defs/DynamicNumber" },
+        "valueLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "note": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "tone": { "$ref": "#/$defs/Tone" }
+      },
+      "required": ["component", "label", "value", "max"]
+    },
+    "Chart": {
+      "type": "object",
+      "description": "Native bar or line chart rendered from dataModel or inline series.",
+      "properties": {
+        "component": { "const": "Chart" },
+        "kind": {
+          "type": "string",
+          "enum": ["bar", "line"],
+          "default": "bar"
+        },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "labels": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "series": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "items": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "unit": { "$ref": "common_types.json#/$defs/DynamicString" }
+      },
+      "required": ["component", "kind"]
+    },
+    "Table": {
+      "type": "object",
+      "description": "Structured data table with header columns (string[] or {key, label}[]) and data rows (string[][] or object[]).",
+      "properties": {
+        "component": { "const": "Table" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "columns": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "rows": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "emptyText": { "$ref": "common_types.json#/$defs/DynamicString" }
+      },
+      "required": ["component", "columns", "rows"]
+    },
+    "TaskCard": {
+      "type": "object",
+      "description": "Actionable task summary card with priority/status badge, owner, and optional action buttons.",
+      "properties": {
+        "component": { "const": "TaskCard" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "summary": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "status": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "priority": {
+          "type": "string",
+          "enum": ["low", "normal", "high", "urgent"]
+        },
+        "botName": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "due": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "child": { "$ref": "common_types.json#/$defs/Child" },
+        "action": { "$ref": "common_types.json#/$defs/Action" },
+        "actionLabel": { "$ref": "common_types.json#/$defs/DynamicString" }
+      },
+      "required": ["component", "title"]
+    },
+    "ApprovalCard": {
+      "type": "object",
+      "description": "Interactive approval card with title, summary, optional risk badge, and Approve/Reject actions.",
+      "properties": {
+        "component": { "const": "ApprovalCard" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "summary": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "default": "pending"
+        },
+        "risk": {
+          "type": "string",
+          "enum": ["low", "medium", "high"]
+        },
+        "approveLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "rejectLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "approveAction": { "$ref": "common_types.json#/$defs/Action" },
+        "rejectAction": { "$ref": "common_types.json#/$defs/Action" },
+        "child": { "$ref": "common_types.json#/$defs/Child" }
+      },
+      "required": ["component", "title"]
+    },
+    "NutritionFacts": {
+      "type": "object",
+      "description": "FDA-style Nutrition Facts label: product name, servings, serving size, large calories line, % Daily Value rows (bold main nutrients, indented sub-nutrients), a vitamins/minerals block and a footnote.",
+      "properties": {
+        "component": { "const": "NutritionFacts" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "subtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "servings": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "servingSize": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "calories": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "nutrients": {
+          "description": "Rows in label order. Each row: { name, amount?, dailyValue?, indent? (0-2), bold? (defaults to true at indent 0) }. Literal array or {\"@path\"} binding.",
+          "$ref": "common_types.json#/$defs/DynamicValue"
+        },
+        "vitamins": {
+          "description": "Rows shown below the thick rule (vitamin D, calcium, iron, potassium...). Same row shape as nutrients, never bold.",
+          "$ref": "common_types.json#/$defs/DynamicValue"
+        },
+        "footnote": { "$ref": "common_types.json#/$defs/DynamicString" }
+      },
+      "required": ["component", "calories", "nutrients"]
+    },
+    "ScheduleStrip": {
+      "type": "object",
+      "description": "Horizontal scrollable schedule tiles with active selection bound via @path or local state and optional click action.",
+      "properties": {
+        "component": { "const": "ScheduleStrip" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "items": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "activeId": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "action": { "$ref": "common_types.json#/$defs/Action" }
+      },
+      "required": ["component", "items"]
+    },
+    "Checklist": {
+      "type": "object",
+      "description": "Interactive checkable list bound to @path via chat.a2uiPatchData with live doneCount/total header counter, animated strikethrough, and optional trailing pill or action.",
+      "properties": {
+        "component": { "const": "Checklist" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "items": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "showCount": { "$ref": "common_types.json#/$defs/DynamicBoolean" },
+        "action": { "$ref": "common_types.json#/$defs/Action" }
+      },
+      "required": ["component", "items"]
+    },
+    "ActionRow": {
+      "type": "object",
+      "description": "Compact single-line morphing action row with optional inline two-step confirmation for destructive, security, or merge actions.",
+      "properties": {
+        "component": { "const": "ActionRow" },
+        "icon": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "subtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "badge": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "badgeTone": { "$ref": "#/$defs/Tone" },
+        "status": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "$ref": "common_types.json#/$defs/DynamicString" },
+              "labelTemplate": { "$ref": "common_types.json#/$defs/DynamicString" },
+              "variant": { "type": "string", "enum": ["default", "primary", "borderless"] },
+              "tone": { "$ref": "#/$defs/Tone" },
+              "nextStatus": { "type": "string", "enum": ["pending", "confirmed", "dismissed"] },
+              "action": { "$ref": "common_types.json#/$defs/Action" },
+              "confirm": { "$ref": "#/$defs/ActionConfirm" }
+            }
+          }
+        }
+      },
+      "required": ["component", "title"]
+    },
+    "PipelineStepper": {
+      "type": "object",
+      "description": "Responsive multi-stage progress rail live-updatable via updateDataModel for CI/release pipelines and multi-bot orchestration.",
+      "properties": {
+        "component": { "const": "PipelineStepper" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "subtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "steps": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "orientation": { "type": "string", "enum": ["horizontal", "vertical"] }
+      },
+      "required": ["component", "steps"]
+    },
+    "TriageList": {
+      "type": "object",
+      "description": "Structured triage list with avatar/initial badge, title, 1-line TL;DR subtitle, per-row quick action pills, optional inline reply drawer bound to @path, and in-place resolved badge morph.",
+      "properties": {
+        "component": { "const": "TriageList" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "items": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "draftPathPrefix": { "type": "string" }
+      },
+      "required": ["component", "items"]
+    },
+    "ControlGrid": {
+      "type": "object",
+      "description": "2-column responsive interactive device/habit tile grid supporting toggle, slider, stepper, counter, scene pills, and two-step confirmToggle bound to @path via chat.a2uiPatchData.",
+      "properties": {
+        "component": { "const": "ControlGrid" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "columns": { "type": "integer", "minimum": 1, "maximum": 3 },
+        "scenes": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "activeScene": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "tiles": { "$ref": "common_types.json#/$defs/DynamicValue" }
+      },
+      "required": ["component", "tiles"]
+    },
+    "CompareCards": {
+      "type": "object",
+      "description": "2-to-3 column selectable option cards bound to @path with active highlight and live pairing with ActionRow or Button labelTemplate.",
+      "properties": {
+        "component": { "const": "CompareCards" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "options": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "selected": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "labelPath": { "type": "string" },
+        "action": { "$ref": "common_types.json#/$defs/Action" }
+      },
+      "required": ["component", "options"]
+    },
+    "SlotGrid": {
+      "type": "object",
+      "description": "Day-grouped interactive time-slot chip grid with lime active-pill selection bound to @path via chat.a2uiPatchData.",
+      "properties": {
+        "component": { "const": "SlotGrid" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "days": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "selected": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "labelPath": { "type": "string" },
+        "action": { "$ref": "common_types.json#/$defs/Action" }
+      },
+      "required": ["component", "days"]
+    },
+    "CardDeck": {
+      "type": "object",
+      "description": "Tactile step-by-step focus deck with a segmented top progress rail (active pill + completed checkmarks), peeking horizontal card carousel, automatic advance on completion or skip, an All done! completion summary card, and persisted progress via chat.a2uiPatchData.",
+      "properties": {
+        "component": { "const": "CardDeck" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "subtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "activeIndex": { "$ref": "common_types.json#/$defs/DynamicNumber" },
+        "completedPath": { "type": "string" },
+        "autoAdvance": { "$ref": "common_types.json#/$defs/DynamicBoolean" },
+        "allowSkip": { "$ref": "common_types.json#/$defs/DynamicBoolean" },
+        "skipLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "completeTitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "completeSubtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "completeAction": { "$ref": "common_types.json#/$defs/Action" },
+        "completeActionLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "tone": { "$ref": "#/$defs/Tone" },
+        "confirm": { "$ref": "#/$defs/ActionConfirm" },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "$ref": "common_types.json#/$defs/DynamicString" },
+              "icon": { "$ref": "common_types.json#/$defs/DynamicString" },
+              "subtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+              "status": { "$ref": "common_types.json#/$defs/DynamicString" },
+              "skippable": { "$ref": "common_types.json#/$defs/DynamicBoolean" },
+              "child": { "$ref": "common_types.json#/$defs/Child" }
+            },
+            "required": ["id", "label", "child"]
+          }
+        }
+      },
+      "required": ["component", "steps"]
+    },
+    "HeroArtifact": {
+      "type": "object",
+      "description": "Visual mini-widget header for deck steps and cards with pastel/glass tone surfaces across Light, Mesh, and Dark themes.",
+      "properties": {
+        "component": { "const": "HeroArtifact" },
+        "variant": {
+          "type": "string",
+          "enum": [
+            "calendar",
+            "weather",
+            "alert",
+            "receipt",
+            "bill",
+            "pr-checks",
+            "home-scene",
+            "habit-rings",
+            "bot-team",
+            "metric-hero"
+          ]
+        },
+        "tone": { "$ref": "#/$defs/HeroTone" },
+        "eyebrow": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "meta": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "subtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "value": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "delta": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "badge": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "badgeTone": { "$ref": "#/$defs/Tone" },
+        "icon": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "additions": { "$ref": "common_types.json#/$defs/DynamicNumber" },
+        "deletions": { "$ref": "common_types.json#/$defs/DynamicNumber" },
+        "items": { "$ref": "common_types.json#/$defs/DynamicValue" }
+      },
+      "required": ["component", "variant"]
+    },
+    "OptionList": {
+      "type": "object",
+      "description": "Selectable option list supporting inline display or a blurred bottom-sheet (Mobile) / modal popover (Desktop) picker with lime active-pill chips, bound @path updates via chat.a2uiPatchData, and live Button labelTemplate updates.",
+      "properties": {
+        "component": { "const": "OptionList" },
+        "presentation": {
+          "type": "string",
+          "enum": ["inline", "sheet"],
+          "default": "inline"
+        },
+        "title": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "subtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "trigger": { "$ref": "common_types.json#/$defs/Child" },
+        "triggerLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "triggerLabelTemplate": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "triggerVariant": {
+          "type": "string",
+          "enum": ["button", "row"],
+          "default": "button"
+        },
+        "confirmLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "confirmLabelTemplate": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "options": { "$ref": "common_types.json#/$defs/DynamicValue" },
+        "selected": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "labelPath": { "type": "string" },
+        "completeStep": { "$ref": "common_types.json#/$defs/DynamicBoolean" },
+        "tone": { "$ref": "#/$defs/Tone" },
+        "confirm": { "$ref": "#/$defs/ActionConfirm" },
+        "action": { "$ref": "common_types.json#/$defs/Action" }
+      },
+      "required": ["component", "options"]
+    },
+    "Collapsible": {
+      "type": "object",
+      "description": "Zero-LLM inline disclosure container that expands or collapses child content smoothly on tap or click, with optional persistence through chat.a2uiPatchData.",
+      "properties": {
+        "component": { "const": "Collapsible" },
+        "label": {
+          "description": "Header label shown when collapsed (and when expanded unless expandedLabel is set).",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "expandedLabel": {
+          "description": "Optional label shown while expanded.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "defaultOpen": {
+          "description": "Initial open state when openPath is unset or undefined.",
+          "$ref": "common_types.json#/$defs/DynamicBoolean"
+        },
+        "openPath": {
+          "type": "string",
+          "description": "Optional JSON Pointer starting with '/' into dataModel persisted via chat.a2uiPatchData without an LLM turn."
+        },
+        "variant": {
+          "type": "string",
+          "enum": ["subtle", "row", "card"],
+          "default": "subtle"
+        },
+        "child": {
+          "description": "Single child component ID rendered inside the expanded disclosure region.",
+          "$ref": "common_types.json#/$defs/Child"
+        },
+        "children": {
+          "description": "Child component list rendered inside the expanded disclosure region.",
+          "$ref": "common_types.json#/$defs/ChildList"
+        }
+      },
+      "required": ["component", "label"]
+    },
+    "Banner": {
+      "type": "object",
+      "description": "Self-contained atmospheric visual header block with zero external image requests, optional hero metric, up to 3 single-line stats, and an optional segmented density or progress bar with axis labels.",
+      "properties": {
+        "component": { "const": "Banner" },
+        "tone": { "$ref": "#/$defs/BannerTone" },
+        "heroValue": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "heroSubtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "stats": {
+          "description": "Up to 3 compact stats: array of { value, label } or DynamicValue pointer.",
+          "oneOf": [
+            { "$ref": "common_types.json#/$defs/DynamicValue" },
+            {
+              "type": "array",
+              "maxItems": 3,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "value": { "$ref": "common_types.json#/$defs/DynamicString" },
+                  "label": { "$ref": "common_types.json#/$defs/DynamicString" }
+                },
+                "required": ["value", "label"]
+              }
+            }
+          ]
+        },
+        "segments": {
+          "description": "Optional visual density or progress strip segments: array of { startPct, widthPct, tone, label? } or DynamicValue pointer.",
+          "oneOf": [
+            { "$ref": "common_types.json#/$defs/DynamicValue" },
+            {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "startPct": { "type": "number", "minimum": 0, "maximum": 100 },
+                  "widthPct": { "type": "number", "minimum": 0, "maximum": 100 },
+                  "tone": { "$ref": "#/$defs/BannerSegmentTone" },
+                  "label": { "$ref": "common_types.json#/$defs/DynamicString" }
+                },
+                "required": ["startPct", "widthPct", "tone"]
+              }
+            }
+          ]
+        },
+        "axisLabels": {
+          "description": "Optional axis tick labels aligned beneath the segments bar (string[] or DynamicStringList).",
+          "$ref": "common_types.json#/$defs/DynamicStringList"
+        }
+      },
+      "required": ["component"]
+    },
+    "QuestionCard": {
+      "type": "object",
+      "description": "One-question-at-a-time stepped prompt card with interactive step dots, tabular step count (e.g. 1/2), last-step skipped counter, radio options with optional inline custom answer, keyboard navigation (1-9, Enter, Cmd/Ctrl+Enter, arrow keys), answer-preserving Back, Skip, and final Send submission.",
+      "properties": {
+        "component": { "const": "QuestionCard" },
+        "questions": {
+          "description": "Ordered list of 1 to 12 questions (or DynamicValue pointer resolving to the list).",
+          "oneOf": [
+            { "$ref": "common_types.json#/$defs/DynamicValue" },
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 12,
+              "items": { "$ref": "#/$defs/QuestionItem" }
+            }
+          ]
+        },
+        "activeIndex": {
+          "description": "Active zero-based step index (bind via {\"@path\": \"/stepIndex\"} for zero-LLM persistence).",
+          "$ref": "common_types.json#/$defs/DynamicNumber"
+        },
+        "answersPath": {
+          "description": "Optional JSON Pointer starting with '/' where per-question answers persist over chat.a2uiPatchData.",
+          "type": "string"
+        },
+        "status": {
+          "description": "Current card state: pending, submitted, or dismissed.",
+          "$ref": "common_types.json#/$defs/DynamicString"
+        },
+        "allowSkip": { "$ref": "common_types.json#/$defs/DynamicBoolean" },
+        "allowDismiss": { "$ref": "common_types.json#/$defs/DynamicBoolean" },
+        "backLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "skipLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "continueLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "submitLabel": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "submittedTitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "submittedSubtitle": { "$ref": "common_types.json#/$defs/DynamicString" },
+        "submitAction": { "$ref": "common_types.json#/$defs/Action" },
+        "dismissAction": { "$ref": "common_types.json#/$defs/Action" },
+        "confirm": { "$ref": "#/$defs/ActionConfirm" }
+      },
+      "required": ["component", "questions"]
+    }
+  },
+  "functions": {
+    "copyToClipboard": {
+      "type": "object",
+      "description": "Copies text to the user's clipboard after user activation.",
+      "properties": {
+        "@call": { "const": "copyToClipboard" },
+        "args": {
+          "type": "object",
+          "properties": {
+            "text": { "$ref": "common_types.json#/$defs/DynamicString" }
+          },
+          "required": ["text"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "boolean",
+      "allowedCallers": "rendererOnly",
+      "requiresUserActivation": true
+    },
+    "openSpace": {
+      "type": "object",
+      "description": "Navigates the viewer to a Botkins space they can open (by space id or name) and optionally scrolls to and highlights a panel by its key.",
+      "properties": {
+        "@call": { "const": "openSpace" },
+        "args": {
+          "type": "object",
+          "properties": {
+            "space": {
+              "description": "Target space ID (e.g. s_mf5nguxqz5) or space name (e.g. Today).",
+              "$ref": "common_types.json#/$defs/DynamicString"
+            },
+            "panel": {
+              "description": "Optional panel key to scroll to and highlight within the space (e.g. morning-brief).",
+              "$ref": "common_types.json#/$defs/DynamicString"
+            }
+          },
+          "required": ["space"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "void",
+      "allowedCallers": "rendererOnly",
+      "requiresUserActivation": true,
+      "sideEffecting": true
+    },
+    "getThemeMode": {
+      "type": "object",
+      "description": "Returns the renderer's active theme mode ('light' or 'dark').",
+      "properties": {
+        "@call": { "const": "getThemeMode" },
+        "args": {
+          "type": "object",
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call"],
+      "returnType": "string",
+      "allowedCallers": "rendererOrAgent",
+      "requiresUserActivation": false
+    },
+    "computeSummary": {
+      "type": "object",
+      "description": "Agent-callable or renderer-callable function that returns a structured summary object.",
+      "properties": {
+        "@call": { "const": "computeSummary" },
+        "args": {
+          "type": "object",
+          "properties": {
+            "topic": { "$ref": "common_types.json#/$defs/DynamicString" },
+            "includeMetrics": { "$ref": "common_types.json#/$defs/DynamicBoolean" }
+          },
+          "required": ["topic"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["@call", "args"],
+      "returnType": "object",
+      "allowedCallers": "rendererOrAgent",
+      "requiresUserActivation": false
+    }
+  }
+}

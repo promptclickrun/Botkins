@@ -1,0 +1,38 @@
+[package]
+name = "bk-engine"
+description = "Botkins' turns: how a message is sent, waits, becomes a bot's turn, and ends."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bk-a2ui = { path = "../bk-a2ui" }
+bk-base = { path = "../bk-base" }
+bk-core = { path = "../bk-core" }
+bk-methods = { path = "../bk-methods" }
+bk-models = { path = "../bk-models" }
+bk-proto = { path = "../bk-proto" }
+bk-state = { path = "../bk-state" }
+bk-talk = { path = "../bk-talk" }
+bk-team = { path = "../bk-team" }
+bk-teamwork = { path = "../bk-teamwork" }
+emojis = "0.7"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+parking_lot = "0.12"
+pulldown-cmark = { version = "0.13", default-features = false }
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tokio = { workspace = true, features = ["sync", "rt", "time", "macros"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+tracing.workspace = true
+unicode-segmentation = "1"
+
+[dev-dependencies]
+# A voice call beside the bot's work is tested with real turns.
+bk-voice = { path = "../bk-voice" }
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

@@ -1,6 +1,7 @@
 // Slide-over Task Drawer for Desktop: full editable Actor roles (assignee, orchestrator, reviewers + rule),
 // description, working notes, linked thread transcript preview/jump, PR summary, review actions, and history.
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { usePanelRows } from "./windowHistory";
 import { FrostCard } from "./FrostSheet";
 import A2uiSurface from "./A2uiSurface";
 import { statusSurface } from "./shared/statusSurface";
@@ -270,6 +271,7 @@ export function TaskDrawer({
     return cid ? state.chats.find((c) => c.id === cid) : undefined;
   }, [current, state.chats]);
 
+  const recentMessages = usePanelRows(linkedChat, "recent");
   const prUrl = useMemo(() => (current ? extractPrUrl(current) : null), [current]);
   const parentEpic = current?.parentId ? epicMap.get(current.parentId) : undefined;
   const revState = useMemo(() => (current ? reviewProgress(current, parentEpic) : null), [current, parentEpic]);
@@ -411,7 +413,6 @@ export function TaskDrawer({
     }
   }
 
-  const recentMessages = linkedChat?.messages?.filter((m) => m.text?.trim()).slice(-4) ?? [];
 
   // The fields that change place: in sight when the task was started from them, under More otherwise.
   const placed = isNew && "status" in editing && !!((editing as TaskDraft).projectId || (editing as TaskDraft).parentId);

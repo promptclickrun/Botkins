@@ -9,7 +9,7 @@ import type { Bot, CredentialAuditEntry, CredentialGrant } from "./types";
 
 const LEVEL: Record<string, string> = { always: "Always allow", today: "Allow for today", deny: "Always deny", ask: "Ask every time" };
 /** How a use that wasn't allowed ended. The phone says the same (mobile/src/features/bots/BotCredentials.tsx). */
-const OUTCOME: Record<string, string> = { denied: "Denied", cancelled: "Cancelled", origin_mismatch: "Origin blocked", rate_limited: "Rate limited", locked: "Vault locked", ambiguous: "Unclear field", error: "Error" };
+const OUTCOME: Record<string, string> = { allowed_by_mode: "Allowed by Approvals", denied: "Denied", cancelled: "Cancelled", origin_mismatch: "Origin blocked", rate_limited: "Rate limited", locked: "Vault locked", ambiguous: "Unclear field", error: "Error" };
 const openVault = () => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: "Credentials" }));
 
 export default function BotCredentials({ bot }: { bot: Bot }) {

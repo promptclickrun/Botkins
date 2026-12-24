@@ -64,7 +64,8 @@ export function terminalPaths({ root, socket, env = process.env, platform = proc
     logs: join(dir, "logs"),
     logFile: join(dir, "logs", "botkins.log"),
     runDir,
-    socket: resolve(socket || env.BOTKINS_SOCKET || join(runDir, SOCKET_NAME)),
+    // A folder that is named goes with its own socket: the one of the environment is that of the host whose shell this is.
+    socket: resolve(socket || (!root && env.BOTKINS_SOCKET) || join(runDir, SOCKET_NAME)),
     scope,
   };
 }

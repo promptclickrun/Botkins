@@ -244,7 +244,7 @@ export function Permission({ request, danger, room }: { request: AgentRequest; d
           {!!request.credentialSource && <T variant="footnote" color="muted">{"Source vault: " + shownText(request.credentialSource)}</T>}
           {!!request.destination && <T variant="footnote" color="muted">{"Pinned destination: " + shownText(request.destination)}</T>}
           {!!request.operation && <T variant="footnote" color="muted">{"Operation: " + shownText(request.operation)}</T>}
-          <T variant="footnote" color="muted">Destination is pinned; the value never enters the chat.</T>
+          <T variant="footnote" color="muted">{request.covers ? shownText(request.covers) + " The value never enters the chat." : "Destination is pinned; the value never enters the chat."}</T>
         </View>
       )}
       {request.otpGrant && (

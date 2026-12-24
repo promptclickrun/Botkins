@@ -122,6 +122,7 @@ const GRANT_LABEL: Record<string, { label: string; tone: string }> = {
 };
 const OUTCOME_TONE: Record<string, string> = {
   allowed: "ok",
+  allowed_by_mode: "ok",
   used: "ok",
   denied: "warn",
   cancelled: "warn",

@@ -1,0 +1,60 @@
+#!/bin/sh
+# A stand-in for the GitHub CLI that the parity tests put first in PATH. It never reaches GitHub and
+# never opens a browser. GH_FAKE_SIGNED_IN=1 makes it a signed-in one.
+signed=${GH_FAKE_SIGNED_IN:-}
+pull='{"number":7,"title":"Fix the build","url":"https://github.com/acme/widgets/pull/7","state":"OPEN","isDraft":false,"author":{"login":"parity-user"},"headRefName":"fix-build","baseRefName":"main","updatedAt":"2030-01-01T00:00:00Z","createdAt":"2030-01-01T00:00:00Z","body":"Fixes it.","statusCheckRollup":[{"name":"build","conclusion":"SUCCESS","workflowName":"CI","detailsUrl":"https://github.com/acme/widgets/actions/runs/1"}],"reviewDecision":"APPROVED","files":[{"path":"build.txt","additions":2,"deletions":1}],"additions":2,"deletions":1,"changedFiles":1,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","labels":[{"name":"bug","color":"d73a4a"}],"reviewRequests":[{"login":"ada"}],"comments":[{"author":{"login":"ada"},"createdAt":"2030-01-01T00:00:00Z","body":"Looks fine","url":"https://github.com/acme/widgets/pull/7#issuecomment-1"}],"reviews":[{"author":{"login":"ada"},"state":"APPROVED","submittedAt":"2030-01-01T00:00:00Z","body":"Good"}],"commits":[{"oid":"0123456789abcdef","messageHeadline":"Fix","committedDate":"2030-01-01T00:00:00Z","authors":[{"login":"parity-user"}]}]}'
+case "$1 $2" in
+  "auth status")
+    if [ -n "$signed" ]; then
+      echo "github.com"
+      echo "  ✓ Logged in to github.com account parity-user (keyring)"
+      echo "  - Token scopes: 'repo', 'read:org'"
+      exit 0
+    fi
+    echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2
+    exit 1 ;;
+  "auth token")
+    echo "not available" >&2
+    exit 1 ;;
+  "auth login")
+    echo "! First copy your one-time code: ABCD-1234"
+    echo "Press Enter to open github.com in your browser..."
+    sleep 20
+    exit 1 ;;
+  "repo clone")
+    # A clone from a local repository (GH_FAKE_CLONE_FROM), into the last argument. With GH_FAKE_CLONE_BASE, the
+    # repository that was named (the argument before it) is cloned from there, over the ssh stand-in.
+    repo=; last=
+    for arg; do repo=$last; last=$arg; done
+    if [ -n "$signed" ] && [ -n "$GH_FAKE_CLONE_BASE" ]; then
+      GIT_SSH_COMMAND="$GH_FAKE_SSH" GIT_SSH_VARIANT=ssh git clone -q "$GH_FAKE_CLONE_BASE$repo.git" "$last" >/dev/null 2>&1 && exit 0
+      echo "repository not found" >&2
+      exit 1
+    fi
+    if [ -n "$signed" ] && [ -n "$GH_FAKE_CLONE_FROM" ]; then git clone -q "$GH_FAKE_CLONE_FROM" "$last" >/dev/null 2>&1 && exit 0; fi
+    echo "repository not found" >&2
+    exit 1 ;;
+  "repo list")
+    if [ -n "$signed" ]; then echo '[{"nameWithOwner":"acme/widgets","isPrivate":false,"viewerPermission":"WRITE"}]'; exit 0; fi ;;
+  "pr list")
+    if [ -n "$signed" ]; then echo "[$pull]"; exit 0; fi
+    echo "To get started with GitHub CLI, please run:  gh auth login" >&2
+    exit 4 ;;
+  "pr view")
+    if [ -n "$signed" ]; then echo "$pull"; exit 0; fi
+    echo "To get started with GitHub CLI, please run:  gh auth login" >&2
+    exit 4 ;;
+  "api user")
+    if [ -n "$signed" ]; then echo "parity-user"; exit 0; fi ;;
+esac
+if [ "$1" = "api" ] && [ -n "$signed" ]; then
+  case "$*" in
+    *.node_id*) echo R_kgDOParity1; exit 0 ;;
+    *user/repos*) printf 'acme/site\nacme/widgets\nnot a name\n'; exit 0 ;;
+    *labels*) echo '[{"name":"bug","color":"d73a4a","description":"Broken"},{"name":"Bug","color":"000000"}]'; exit 0 ;;
+    *assignees*) echo '[{"login":"ada","type":"User"}]'; exit 0 ;;
+    *files*) echo '[[{"filename":"build.txt","patch":"@@ -1 +1,2 @@\n-old\n+new\n+more"}]]'; exit 0 ;;
+  esac
+fi
+echo "gh: nothing to do here" >&2
+exit 1

@@ -1,0 +1,20 @@
+//! Projects, their jobs in git worktrees, their coordinator and working notes (desktop/projects.mjs and its neighbours).
+pub mod browse;
+pub mod channel_repo;
+pub mod channel_work;
+pub mod clone;
+pub mod coordinator;
+pub mod feature;
+pub mod git;
+pub mod identity;
+pub mod inbox;
+pub mod jobs;
+pub mod lead;
+pub mod notes;
+pub mod others;
+pub mod project_folders;
+pub mod projects;
+pub mod prs;
+mod rx;
+pub mod tools;
+mod util;

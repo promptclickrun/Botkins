@@ -2,7 +2,7 @@
 
 The terminal host runs Botkins as a service. You install, configure and operate it with the `botkins` command. A paired phone can use your bots and, on Linux, view and control a private desktop.
 
-It runs on Linux (x64 and ARM64, with systemd) and on macOS. A small virtual machine with 1 vCPU and 1 GB of memory is sufficient.
+It runs on Linux (x64 and ARM64, with systemd), on Macs with Apple silicon and in Docker. 0.18.2 was the last version for Intel Macs. A small virtual machine with 1 vCPU and 1 GB of memory is sufficient.
 
 - [Install](#install)
 - [Connect an external agent](#connect-an-external-agent)
@@ -73,6 +73,8 @@ curl -fsSL https://github.com/promptclickrun/Botkins/releases/latest/download/in
 The program goes to `~/.local/share/botkins-terminal`, the command to `~/.local/bin/botkins` and the data to `~/.local/share/botkins`. The service is a `systemctl --user` unit. The installer turns lingering on, so the service runs while you are signed out. If your system refuses that, the installer prints the command to run as root.
 
 ### macOS
+
+You need a Mac with Apple silicon. On an Intel Mac, the installer says that 0.18.2 was the last version for Intel Macs, and changes nothing. `--version 0.18.2` installs that one.
 
 Run the same installer. Without `sudo`, it installs a LaunchAgent that runs in your session. With `sudo`, it installs a LaunchDaemon that starts with the Mac and runs as your user.
 
@@ -1259,7 +1261,7 @@ botkins update --check
 sudo botkins update
 ```
 
-`update` installs the latest release. It takes a release only from the releases of the project. It installs a release only if its checksums have a good signature from the Botkins release key. It never installs an unsigned release.
+`update` installs the latest release. An Intel Mac stays on 0.18.2, the last version for it: there, `update` says that the newer release has no build for this system, and changes nothing. It takes a release only from the releases of the project. It installs a release only if its checksums have a good signature from the Botkins release key. It never installs an unsigned release.
 
 Botkins finds the latest release from the release page of the project on GitHub. This needs no account, and GitHub does not limit it for an address. If the page gives no answer, Botkins asks the GitHub API. GitHub answers the API only 60 times in one hour for one address, and many cloud machines share one address. If GitHub refuses the two questions, Botkins tells you to try again later.
 
@@ -1329,7 +1331,7 @@ botkins update --check
 sudo botkins update
 ```
 
-This setting is off by default. You can also change it from a paired phone. A preview build is a new version that is not finished. Its version is like `0.18.1-preview.1`, and it has the same signature checks as a stable release.
+This setting is off by default. You can also change it from a paired phone. A preview build is a new release that is not the latest one yet. It has a plain version, such as `0.18.3`, and the same signature checks. When it becomes the latest release, its files stay the same and nothing is installed again.
 
 Before the first preview, the service copies its databases and settings to `data/before-preview/` in its data folder, and says where.
 
@@ -1353,7 +1355,9 @@ docker compose exec botkins botkins pair
 Compose uses the release image `ghcr.io/promptclickrun/botkins`. The terminal host starts its own virtual Linux desktop inside the container. The workspace, pairings and desktop files live in the `botkins-data` volume. Set `BOTKINS_DESKTOP=off` in `.env` to run the service without starting its desktop.
 
 - To use one release, set `BOTKINS_VERSION` in `.env`, for example `BOTKINS_VERSION=0.17.0`. Without it, Compose uses the latest release.
-- To build the image from this checkout, run `docker compose up -d --build`.
+- To build the image from this checkout, run `docker compose up -d --build`. It needs Docker only. It compiles the host from `rust/`, which takes some minutes and a few GB of memory, so build on a computer that is larger than a small server, or use the release image.
+- The image keeps Node.js, so that bots can run tools that start with `npx` or `node`.
+- In a container, bots cannot use their own browser tools yet. Chromium needs a sandbox that Docker's standard security profile refuses, and Botkins does not start it without one. The browser on the container's desktop, which you use yourself, is Firefox.
 - To update, run `docker compose pull`, then `docker compose up -d`. A container does not update itself. `botkins update` in a container tells you this, and so does a paired phone.
 
 A phone cannot reach the address of a container. Before you start Compose, put the address of the server in `.env`:
@@ -1365,8 +1369,6 @@ BOTKINS_PAIR_ADDRESS=192.168.1.20
 ```
 
 To keep the host key out of the data volume, give it as a Compose secret. The comments in `docker-compose.yml` show the lines.
-
-The separate Electron workspace is available through `docker compose --profile display up -d host workspace`. It has its own workspace and phone-link volumes. Name both services when starting that setup. [Electron display setup](../desktop/README.md)
 
 ### A screen without Docker
 
@@ -1380,7 +1382,7 @@ Botkins starts Xvfb, Openbox and its centered wallpaper under the service accoun
 
 On the paired phone, open **Settings › Screen** and choose **View only** or **View and control**. The phone asks you to confirm the grant. A phone can change the level on the host's own network, or through the server's own relay when `relay.own` is on.
 
-With control enabled, tap or right-click the background for Terminal, Files, Browser and the window list. The window list restores minimized windows. Use **Alt+Tab** to switch windows, **Ctrl+Esc** or **Super+Space** to open the menu over an app, and **Ctrl+Alt+D** or **Super+D** to show the desktop. The same shortcuts work in the default Docker workspace.
+With control enabled, tap or right-click the background for Terminal, Files, Browser and the window list. The window list restores minimized windows. Use **Alt+Tab** to switch windows, **Ctrl+Esc** or **Super+Space** to open the menu over an app, and **Ctrl+Alt+D** or **Super+D** to show the desktop. The same shortcuts work in the Docker image.
 
 The service recognizes an older Botkins-owned Xvnc or Xvfb and opens the new desktop on a fresh display. A personal X11 or Wayland session keeps its own window manager. The virtual screen, workspace and each phone’s saved access level have independent lifetimes.
 

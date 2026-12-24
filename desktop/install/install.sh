@@ -1,6 +1,7 @@
 #!/bin/sh
 # Installs the Botkins terminal host: Botkins as a service on a computer with no screen,
-# set up and run from a terminal. The guide is desktop/docs/terminal.md.
+# set up and run from a terminal. The guide is desktop/docs/terminal.md. It runs on Linux (x64 and
+# arm64) and on Macs with Apple silicon; 0.18.2 was the last version for Intel Macs.
 #
 #   curl -fsSL https://github.com/promptclickrun/Botkins/releases/latest/download/install.sh | sudo sh
 #
@@ -79,6 +80,8 @@ case $(uname -m) in
   aarch64|arm64) arch=arm64 ;;
   *) fail "There is no Botkins build for $(uname -m)." ;;
 esac
+# A shell under Rosetta says x86_64 on a Mac with Apple silicon; the system itself knows better.
+if [ "$system" = macos ] && [ "$arch" = x64 ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then arch=arm64; fi
 if [ "$screen" = managed ] && [ "$system" != linux ]; then fail "--screen requires Linux."; fi
 uid=$(id -u)
 if [ -z "$scope" ]; then
@@ -157,7 +160,12 @@ if [ -z "$version" ]; then
   fi
   [ -n "$version" ] || fail "GitHub didn't name the latest Botkins release. Try again later, or name one: --version <version>."
 fi
-printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || fail "$version is not a release version (such as 0.17.0)."
+# A preview build is installed only when it is named: the latest release is never one.
+printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-preview\.[1-9][0-9]*)?$' || fail "$version is not a release version (such as 0.17.0)."
+# Nothing newer than 0.18.2 has a build for Intel Macs, so nothing is asked for and nothing changes.
+if [ "$system" = macos ] && [ "$arch" = x64 ] && printf '%s\n' "${version%%-*}" | awk -F. '{ exit !($1 > 0 || $2 > 18 || ($2 == 18 && $3 > 2)) }'; then
+  fail "0.18.2 was the last version of Botkins for Intel Macs, so nothing was installed or changed; --version 0.18.2 installs that one."
+fi
 base=${release_url:-https://github.com/$REPO/releases/download}/v$version
 name=botkins-terminal-$version-$system-$arch
 archive=$name.tar.gz
@@ -199,9 +207,15 @@ fi
 
 # ── Node.js ────────────────────────────────────────────────────────────────────────────────────
 
+# A release whose host is a program of its own needs none.
+native=0
+if tar -tzf "$work/$archive" | awk -v host="$name/bin/botkins-host" '$1 == host { found = 1 } END { exit found ? 0 : 1 }'; then native=1; fi
+
 node_ok() { command -v node >/dev/null 2>&1 && [ "$(node -p 'Number(process.versions.node.split(".")[0])' 2>/dev/null || echo 0)" -ge "$NODE_MAJOR" ]; }
 mkdir -p "$prefix"
-if [ "$bundle_node" -eq 0 ] && node_ok; then
+if [ "$native" -eq 1 ] && [ "$bundle_node" -eq 0 ]; then
+  :
+elif [ "$bundle_node" -eq 0 ] && node_ok; then
   say "Using this computer's Node.js $(node -p process.versions.node)."
 elif [ "$bundle_node" -eq 0 ] && [ -x "$prefix/node/bin/node" ] && [ "$("$prefix/node/bin/node" -p 'Number(process.versions.node.split(".")[0])')" -ge "$NODE_MAJOR" ]; then
   say "Using the Node.js already installed for Botkins ($("$prefix/node/bin/node" -p process.versions.node))."

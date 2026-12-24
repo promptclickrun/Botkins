@@ -1,0 +1,30 @@
+[package]
+name = "bk-tools"
+description = "A bot's tool policy: which tools it has in a turn, how it is told of them, and what a turn nobody watches may use."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bk-base = { path = "../bk-base" }
+bk-core = { path = "../bk-core" }
+bk-state = { path = "../bk-state" }
+bk-talk = { path = "../bk-talk" }
+icu_collator = "2"
+indexmap = "2"
+parking_lot = "0.12"
+regex = "1"
+rusqlite = "0.37"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["sync", "rt", "time", "macros"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+tracing.workspace = true
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread"] }

@@ -1,0 +1,242 @@
+{
+ "counts": {
+  "bots": 1,
+  "chats": 5,
+  "messages": 11,
+  "routines": 0,
+  "runs": 5,
+  "runSteps": 1,
+  "tasks": 0,
+  "notes": 0,
+  "projects": 0,
+  "spaces": 0,
+  "panels": 0,
+  "workflows": 0,
+  "workflowRuns": 0,
+  "kvKeys": 1
+ },
+ "rows": {
+  "kv": [
+   [
+    "__schema_version",
+    "2"
+   ],
+   [
+    "settings",
+    "{}"
+   ]
+  ],
+  "bots": [
+   [
+    "bot-1",
+    0,
+    "Milo",
+    "{\"id\":\"bot-1\",\"name\":\"Milo\",\"role\":\"Helper\",\"instructions\":\"\",\"model\":null,\"face\":\"idle\"}"
+   ]
+  ],
+  "chats": [
+   [
+    "chat-1",
+    0,
+    "bot-1",
+    1,
+    0,
+    "{\"id\":\"chat-1\",\"botId\":\"bot-1\",\"title\":\"Chat 1 on\",\"time\":1}"
+   ],
+   [
+    "chat-2",
+    1,
+    "bot-1",
+    1,
+    0,
+    "{\"id\":\"chat-2\",\"botId\":\"bot-1\",\"title\":\"Chat 2\",\"time\":1}"
+   ],
+   [
+    "chat-3",
+    2,
+    "bot-1",
+    1,
+    0,
+    "{\"id\":\"chat-3\",\"botId\":\"bot-1\",\"title\":\"Chat 3\",\"time\":1}"
+   ],
+   [
+    "chat-4",
+    3,
+    "bot-1",
+    1,
+    0,
+    "{\"id\":\"chat-4\",\"botId\":\"bot-1\",\"title\":\"Chat 4\",\"time\":1}"
+   ],
+   [
+    "chat-5",
+    4,
+    "bot-1",
+    1,
+    0,
+    "{\"id\":\"chat-5\",\"botId\":\"bot-1\",\"title\":\"Chat 5\",\"time\":1}"
+   ]
+  ],
+  "messages": [
+   [
+    "chat-1",
+    0,
+    "run-1",
+    "user",
+    1797885715193,
+    "{\"role\":\"user\",\"text\":\"go\",\"time\":1797885715193,\"runId\":\"run-1\"}"
+   ],
+   [
+    "chat-1",
+    1,
+    "run-1",
+    "assistant",
+    1797885715193,
+    "{\"role\":\"assistant\",\"text\":\"I looked. 😀\",\"time\":1797885715193,\"runId\":\"run-1\",\"interim\":true}"
+   ],
+   [
+    "chat-1",
+    2,
+    "run-1",
+    "assistant",
+    1797885715193,
+    "{\"role\":\"assistant\",\"text\":\"And found.\",\"time\":1797885715193,\"runId\":\"run-1\"}"
+   ],
+   [
+    "chat-2",
+    0,
+    "run-2",
+    "user",
+    1797885715193,
+    "{\"role\":\"user\",\"text\":\"go\",\"time\":1797885715193,\"runId\":\"run-2\"}"
+   ],
+   [
+    "chat-2",
+    1,
+    "run-2",
+    "assistant",
+    1797885715193,
+    "{\"role\":\"assistant\",\"text\":\"partial\",\"time\":1797885715193,\"runId\":\"run-2\",\"interim\":true}"
+   ],
+   [
+    "chat-3",
+    0,
+    "run-3",
+    "user",
+    1797885715193,
+    "{\"role\":\"user\",\"text\":\"go\",\"time\":1797885715193,\"runId\":\"run-3\"}"
+   ],
+   [
+    "chat-3",
+    1,
+    "run-3",
+    "assistant",
+    1797885715193,
+    "{\"role\":\"assistant\",\"text\":\"partial\",\"time\":1797885715193,\"runId\":\"run-3\",\"interim\":true}"
+   ],
+   [
+    "chat-4",
+    0,
+    "run-4",
+    "user",
+    1797885715193,
+    "{\"role\":\"user\",\"text\":\"go\",\"time\":1797885715193,\"runId\":\"run-4\"}"
+   ],
+   [
+    "chat-4",
+    1,
+    "run-4",
+    "assistant",
+    1797885715193,
+    "{\"role\":\"assistant\",\"text\":\"partial\",\"time\":1797885715193,\"runId\":\"run-4\",\"interim\":true}"
+   ],
+   [
+    "chat-5",
+    0,
+    "run-5",
+    "user",
+    1797885715193,
+    "{\"role\":\"user\",\"text\":\"go\",\"time\":1797885715193,\"runId\":\"run-5\"}"
+   ],
+   [
+    "chat-5",
+    1,
+    "run-5",
+    "assistant",
+    1797885715193,
+    "{\"role\":\"assistant\",\"text\":\"partial\",\"time\":1797885715193,\"runId\":\"run-5\",\"interim\":true}"
+   ]
+  ],
+  "routines": [],
+  "runs": [
+   [
+    "run-1",
+    0,
+    "chat-1",
+    "Working",
+    1,
+    null,
+    "{\"id\":\"run-1\",\"chatId\":\"chat-1\",\"status\":\"Working\",\"time\":1,\"detail\":\"further\"}"
+   ],
+   [
+    "run-2",
+    1,
+    "chat-2",
+    "Working",
+    1,
+    null,
+    "{\"id\":\"run-2\",\"chatId\":\"chat-2\",\"status\":\"Working\",\"time\":1}"
+   ],
+   [
+    "run-3",
+    2,
+    "chat-3",
+    "Working",
+    1,
+    null,
+    "{\"id\":\"run-3\",\"chatId\":\"chat-3\",\"status\":\"Working\",\"time\":1}"
+   ],
+   [
+    "run-4",
+    3,
+    "chat-4",
+    "Working",
+    1,
+    null,
+    "{\"id\":\"run-4\",\"chatId\":\"chat-4\",\"status\":\"Working\",\"time\":1}"
+   ],
+   [
+    "run-5",
+    4,
+    "chat-5",
+    "Working",
+    1,
+    null,
+    "{\"id\":\"run-5\",\"chatId\":\"chat-5\",\"status\":\"Working\",\"time\":1}"
+   ]
+  ],
+  "run_steps": [
+   [
+    "run-1",
+    "s1",
+    0,
+    "shell",
+    "Running",
+    2,
+    null,
+    "ls",
+    null,
+    "{\"id\":\"s1\",\"name\":\"shell\",\"status\":\"Running\",\"started\":2}"
+   ]
+  ],
+  "tasks": [],
+  "notes": [],
+  "projects": [],
+  "spaces": [],
+  "panels": [],
+  "workflows": [],
+  "workflow_runs": [],
+  "bot_tool_policy": [],
+  "scope_tool_policy": [],
+  "tool_usage": []
+ }
+}

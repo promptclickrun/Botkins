@@ -15,3 +15,13 @@ export function phoneProblem(problem: VoiceProblem): string {
 export function phoneProblemOf(error: unknown, fallback: VoiceProblem = "start-failed"): string {
   return problemLine(error, WHERE, fallback);
 }
+
+/**
+ * Why a live call has a problem. `sound` is what this phone's own microphone or speaker failed with; only that can
+ * be about the microphone. Everything else was said by the computer, the provider or the connection.
+ */
+export function phoneCallProblem(error: unknown, sound?: unknown): string {
+  if (sound) return phoneProblemOf(sound);
+  const { name, message } = error instanceof Error ? error : { name: "", message: String(error ?? "") };
+  return phoneProblemOf({ name, message, code: "remote" });
+}

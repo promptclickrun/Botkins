@@ -271,10 +271,15 @@ test("Linux upgrade keeps the previous version, prunes older ones, and restores 
   assert.equal(activeVersion(),"0.15.7");
   const next = fixture("0.15.8");
   const target = join(root, versionDir("0.15.8"));
-  mkdirSync(target);
-  assert.throws(() => performUpdate({...next,execFile:invoke}), /already exists/);
-  assert.ok(lstatSync(target).isDirectory());
-  rmSync(target,{recursive:true});
+  // A folder of that version may be the one kept from before (preview-builds.test.mjs); anything else is not Botkins' to replace.
+  writeFileSync(target, "not Botkins");
+  assert.throws(() => performUpdate({...next,execFile:invoke}), /Something else has the name/);
+  assert.equal(readFileSync(target,"utf8"), "not Botkins");
+  rmSync(target);
+  symlinkSync(previous, target);
+  assert.throws(() => performUpdate({...next,execFile:invoke}), /Something else has the name/);
+  assert.ok(lstatSync(target).isSymbolicLink());
+  rmSync(target);
   let restarts = 0;
   const unhealthy = (file,args,options) => {
     if (file === "systemctl" && args[0] === "restart") restarts++;

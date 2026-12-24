@@ -1,5 +1,5 @@
-// A stand-in for the project's release pages on GitHub, for test/terminal-e2e/units.sh and
-// macos-update.sh: it answers the two questions an update asks, the way GitHub answers them.
+// A stand-in for the project's release pages on GitHub, for test/terminal-e2e/update-rust.sh:
+// it answers the two questions an update asks, the way GitHub answers them.
 //
 //   node mirror.mjs <folder> <port> [<address>]
 //

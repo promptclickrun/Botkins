@@ -1,0 +1,18 @@
+{
+  "sections": {
+    "retiredThing": {
+      "on": true
+    },
+    "toolsNote": "a key nobody knows"
+  },
+  "grants": [
+    {
+      "id": "bot-1",
+      "fields": {
+        "old": [
+          "x"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+//! Skills, plugins, hooks and what the marketplaces offer.
+pub mod card;
+pub mod catalog_v2;
+pub mod feature;
+pub mod first_party;
+pub mod hook_tools;
+pub mod hooks;
+pub mod install_bots;
+pub mod launcher;
+pub mod plugin_catalog;
+pub mod plugin_files;
+pub mod plugin_sources;
+pub mod plugins;
+pub mod process;
+pub mod reading;
+pub mod runtime;
+pub mod script_commands;
+pub mod shown;
+pub mod skill_format;
+pub mod skill_import;
+pub mod skills_catalog;
+pub mod template_bundle;
+pub mod util;
+pub mod zip;

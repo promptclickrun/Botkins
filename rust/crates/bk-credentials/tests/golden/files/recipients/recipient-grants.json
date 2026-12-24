@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "grants": [
+    {
+      "id": "f9a3bf71-dac0-4fb9-bee3-b3ec0a27e7ff",
+      "botId": "bot-1",
+      "botName": "Helper",
+      "channel": "email",
+      "connector": "gmail",
+      "recipient": "alice@example.com",
+      "account": "me@x.com",
+      "createdAt": 1700000000000,
+      "updatedAt": 1700000000000,
+      "lastUsedAt": 1700000000000,
+      "useCount": 1
+    },
+    {
+      "id": "6ed2376f-7536-4ee4-8eb2-bb91e1a4b774",
+      "botId": "bot-1",
+      "botName": "Helper",
+      "channel": "imessage",
+      "connector": "imessage",
+      "recipient": "+15551234567",
+      "createdAt": 1700000000000,
+      "updatedAt": 1700000000000,
+      "lastUsedAt": null,
+      "useCount": 0
+    }
+  ],
+  "audit": [
+    {
+      "id": "a75157b7-07ca-4186-b807-223a2b3ca62c",
+      "at": 1700000000000,
+      "botId": "bot-1",
+      "botName": "Helper",
+      "channel": "email",
+      "connector": "gmail",
+      "recipient": "alice@example.com",
+      "account": "me@x.com",
+      "outcome": "granted",
+      "grantId": "f9a3bf71-dac0-4fb9-bee3-b3ec0a27e7ff"
+    },
+    {
+      "id": "e116dc8e-7c55-4574-8c10-017cda1d9cd8",
+      "at": 1700000000000,
+      "botId": "bot-1",
+      "botName": "Helper",
+      "channel": "imessage",
+      "connector": "imessage",
+      "recipient": "+15551234567",
+      "outcome": "granted",
+      "grantId": "6ed2376f-7536-4ee4-8eb2-bb91e1a4b774"
+    },
+    {
+      "id": "a1d0503e-549c-4fd2-9251-a5cefaf1ebe9",
+      "at": 1700000000000,
+      "botId": "bot-1",
+      "botName": "Helper",
+      "channel": "email",
+      "connector": "gmail",
+      "recipient": "alice@example.com",
+      "account": "me@x.com",
+      "outcome": "allowed",
+      "grantId": "f9a3bf71-dac0-4fb9-bee3-b3ec0a27e7ff"
+    },
+    {
+      "id": "6e237cc5-7b9f-4485-8ddc-d46c7d916d4d",
+      "at": 1700000000000,
+      "botId": "bot-1",
+      "botName": "Helper",
+      "channel": "email",
+      "connector": "gmail",
+      "recipient": "alice@example.com",
+      "account": "me@x.com",
+      "outcome": "denied",
+      "reason": "no"
+    }
+  ]
+}

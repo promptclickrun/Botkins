@@ -1,0 +1,27 @@
+[package]
+name = "bk-claude-artifacts"
+description = "Claude artifacts for every harness: a bot publishes, reads and lists private artifacts on claude.ai through the person's own Claude Code and sign-in."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bk-base = { path = "../bk-base" }
+bk-claude = { path = "../bk-claude" }
+bk-core = { path = "../bk-core" }
+bk-credentials = { path = "../bk-credentials" }
+bk-methods = { path = "../bk-methods" }
+bk-state = { path = "../bk-state" }
+libc = "0.2"
+parking_lot = "0.12"
+regex = "1"
+serde_json.workspace = true
+sha2.workspace = true
+tempfile = "3"
+tokio = { workspace = true, features = ["sync", "rt", "time", "macros", "process", "io-util"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread"] }

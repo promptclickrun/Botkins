@@ -106,12 +106,21 @@ public final class BotkinsAudioModule: Module {
     }
   }
 
+  /// Asks only when the person hasn't answered yet. Afterwards the system's own record is read: a
+  /// request can come back false for a moment (another call holds the sound, the app is only now in
+  /// front) although the person allows the microphone.
   private func askForMicrophone(_ done: @escaping (Bool) -> Void) {
+    if Self.microphoneAllowed { return done(true) }
     if #available(iOS 17.0, *) {
-      AVAudioApplication.requestRecordPermission { done($0) }
+      AVAudioApplication.requestRecordPermission { _ in done(Self.microphoneAllowed) }
     } else {
-      AVAudioSession.sharedInstance().requestRecordPermission { done($0) }
+      AVAudioSession.sharedInstance().requestRecordPermission { _ in done(Self.microphoneAllowed) }
     }
+  }
+
+  private static var microphoneAllowed: Bool {
+    if #available(iOS 17.0, *) { return AVAudioApplication.shared.recordPermission == .granted }
+    return AVAudioSession.sharedInstance().recordPermission == .granted
   }
 
   /// Sets the session for a call and starts the engine. Called on `queue`.

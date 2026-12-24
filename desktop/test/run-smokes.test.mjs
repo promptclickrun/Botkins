@@ -2,7 +2,20 @@
 // smoke once, and a failure's line says where it failed.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allSmokes, BY_CHANCE, failedStep, LEFT_OUT, leftOut, partOf } from "./run-smokes.mjs";
+import { allSmokes, BY_CHANCE, failedStep, LEFT_OUT, leftOut, partOf, smokeEnv } from "./run-smokes.mjs";
+
+test("signed-out Rust smokes override inherited proxies for both Node and the host", () => {
+  const base = { BOTKINS_HOST: "rust", http_proxy: "http://proxy", NO_PROXY: "*", no_proxy: "*" };
+  const env = smokeEnv(base, false);
+  assert.equal(env.NODE_USE_ENV_PROXY, "1");
+  for (const key of ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"]) assert.equal(env[key], "http://127.0.0.1:9");
+  assert.equal(env.NO_PROXY, "127.0.0.1,localhost,::1");
+  assert.equal(env.no_proxy, env.NO_PROXY);
+  assert.equal(env.BOTKINS_LINK_BIND, "127.0.0.1", "the network doesn't reach a smoke's host");
+  assert.deepEqual(smokeEnv(base, true), base);
+  assert.equal(smokeEnv({ ...base, BOTKINS_HOST: "js" }, false).NODE_USE_ENV_PROXY, undefined);
+  assert.equal(base.NO_PROXY, "*");
+});
 
 test("the lists name smokes that exist, each with a reason", () => {
   const names = allSmokes();

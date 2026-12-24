@@ -9,3 +9,5 @@ test-results/
 src/shared/generated/widget-icons.json
 src/shared/generated/widget-geometry.mjs
 src/shared/generated/widget-drawing.mjs
+# The Botkins host program, staged for the package (scripts/build-host.mjs).
+build/host/
