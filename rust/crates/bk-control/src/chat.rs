@@ -20,12 +20,6 @@ fn is_silent(message: &Value) -> bool {
     message.text("role") == Some("assistant") && message.text("text").is_some_and(|text| js::trim(text) == SILENT)
 }
 
-/// `mayBeSilent`: the reply so far could still turn out to be `[SILENT]`.
-fn may_be_silent(text: &str) -> bool {
-    let start = js::trim_start(text);
-    SILENT.starts_with(start) || (start.starts_with(SILENT) && js::trim_end(start) == SILENT)
-}
-
 /// Whether a request is a permission that an outside agent's turn asked for.
 fn external_permission(req: &Req, request: &Value) -> bool {
     if request.text("kind") != Some("permission") {
@@ -107,7 +101,7 @@ fn chat_view(req: &Req, id: &str, after: &Value) -> Result<Value> {
         }
         None => (String::new(), String::new()),
     };
-    let stream = if may_be_silent(&stream) { String::new() } else { stream };
+    let stream = bk_talk::silent_reply::visible_stream(&stream).into_owned();
     let request_view = request.as_ref().map(|request| {
         let held = request.yes("dispatch") || request.yes("review");
         view([

@@ -378,7 +378,7 @@ impl TurnEngine {
             let routine = !run.extra.at("scheduleId").is_null();
             let reaction = run.extra.truthy("reaction");
             let interim = !routine && bk_talk::transcript::has_committed_interim(chat, run, live);
-            let tail = if empty { live.stream.clone() } else { text.clone() };
+            let tail = bk_talk::silent_reply::spoken(if empty { &live.stream } else { &text }).into_owned();
             let silent = !drafting(run) && bk_talk::silent_reply::is_silent(&tail);
             let reacted = held_reaction(&held.more, &bot);
             let mut nothing = run.extra.truthy("noOutput");
