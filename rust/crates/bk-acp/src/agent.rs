@@ -17,6 +17,7 @@ use bk_plans::{
 use bk_proto::session::Spec;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     client::{CLOSING, Connection, not_installed_message, signed_out, signed_out_message},
@@ -45,7 +46,8 @@ pub fn agents(options: AgentOptions) -> Vec<Arc<dyn Agent>> {
                 cli: finder(program, &options.data_dir, options.machine.clone()),
                 store: SessionStore::open(Some(options.data_dir.join(program.id).join("sessions.json"))),
                 limits: Mutex::new(ReportedLimits::new(Some(limits_file(&options.data_dir, program)))),
-                connections: tokio::sync::Mutex::default(),
+                connections: Mutex::default(),
+                stopped: CancellationToken::new(),
                 bridge: Mutex::default(),
             }))) as Arc<dyn Agent>
         })
@@ -59,9 +61,20 @@ pub(crate) struct Shared {
     pub cli: Arc<ProviderCli>,
     pub store: SessionStore,
     pub limits: Mutex<ReportedLimits>,
-    /// One process for each bot and member folder.
-    pub connections: tokio::sync::Mutex<HashMap<String, Arc<Connection>>>,
+    /// One process for each bot and member folder. The map is locked only to find a key's place, so a program that
+    /// is slow to start holds up only the chats that wait for that one.
+    pub connections: Mutex<HashMap<String, Arc<Place>>>,
+    /// Cancelled when the host stops: what is starting is ended, and nothing more starts.
+    pub stopped: CancellationToken,
     pub bridge: Mutex<Option<Arc<bk_next::bridge::Bridge>>>,
+}
+
+/// Where the process of one key is.
+#[derive(Default)]
+pub(crate) struct Place {
+    /// Held while the program is started, so that two chats at once start one.
+    starting: tokio::sync::Mutex<()>,
+    running: Mutex<Option<Arc<Connection>>>,
 }
 
 /// The key of a conversation's address at the bridge: it stays the same from turn to turn.
@@ -97,13 +110,29 @@ impl Shared {
     /// The process for this bot and member, started when there is none that lives.
     pub async fn connection(&self, desk: &Desk, bot: Option<&str>, shell_home: &Value) -> Outcome<(String, Arc<Connection>)> {
         let key = connection_key(bot, shell_home);
-        let mut connections = self.connections.lock().await;
-        if let Some(connection) = connections.get(&key) {
-            if !connection.rpc.is_closed() && !connection.rpc.has_ended() {
-                return Ok((key, connection.clone()));
+        let place = self.connections.lock().entry(key.clone()).or_default().clone();
+        let found = async {
+            let _one = place.starting.lock().await;
+            let running = place.running.lock().clone();
+            if let Some(connection) = running.filter(|connection| !connection.rpc.is_closed() && !connection.rpc.has_ended()) {
+                return Ok(connection);
             }
-            connections.remove(&key);
-        }
+            // One that fails leaves nothing behind, and the next chat tries again.
+            let connection = self.start(desk, bot, shell_home).await?;
+            *place.running.lock() = Some(connection.clone());
+            Ok::<_, Failure>(connection)
+        };
+        let connection = tokio::select! {
+            // Looked at first, so that nothing starts once the host has stopped.
+            biased;
+            () = self.stopped.cancelled() => return Err(Failure::new(format!("{} was stopped.", self.program.name))),
+            connection = found => connection?,
+        };
+        Ok((key, connection))
+    }
+
+    /// Starts the program for this bot and member. Given up half way, the program is ended.
+    async fn start(&self, desk: &Desk, bot: Option<&str>, shell_home: &Value) -> Outcome<Arc<Connection>> {
         let program = self.program;
         let Some(file) = self.cli.locate().await.map_err(|error| Failure::new(error.message()))? else {
             return Err(Failure::new(not_installed_message(program)));
@@ -120,17 +149,16 @@ impl Shared {
         if let Some(compute) = &desk.compute {
             env = compute.provider_environment(&env);
         }
-        let connection = Connection::open(program, &file, &env, &self.version).await.map_err(|error| {
+        Connection::open(program, &file, &env, &self.version).await.map_err(|error| {
             let failure = self.failure(&error);
             Failure { message: format!("{} couldn't start. {}", program.name, failure.message), ..failure }
-        })?;
-        connections.insert(key.clone(), connection.clone());
-        Ok((key, connection))
+        })
     }
 
-    /// The process of a key, if one runs.
-    pub async fn running(&self, key: &str) -> Option<Arc<Connection>> {
-        self.connections.lock().await.get(key).filter(|connection| !connection.rpc.is_closed()).cloned()
+    /// The process of a key, if one runs. One that is still starting has no conversation yet, and isn't waited for.
+    pub fn running(&self, key: &str) -> Option<Arc<Connection>> {
+        let place = self.connections.lock().get(key)?.clone();
+        place.running.lock().clone().filter(|connection| !connection.rpc.is_closed())
     }
 }
 
@@ -166,7 +194,7 @@ impl Agent for AcpAgent {
         let Some(reference) = record.get("ref").and_then(|value| value.as_str()) else { return };
         let bot = record.get("botId").and_then(|value| value.as_str());
         let key = record.get("agentKey").and_then(|value| value.as_str()).map_or_else(|| connection_key(bot, &Value::Null), str::to_owned);
-        if let Some(connection) = shared.running(&key).await {
+        if let Some(connection) = shared.running(&key) {
             connection.live.lock().remove(reference);
             connection.forget(reference);
             let _ = connection.call("session/close", json!({"sessionId": reference}), CLOSING).await;
@@ -174,9 +202,15 @@ impl Agent for AcpAgent {
     }
 
     async fn stop(&self) {
-        let connections: Vec<_> = self.0.connections.lock().await.drain().map(|(_, connection)| connection).collect();
-        for connection in connections {
-            connection.rpc.close().await;
+        self.0.stopped.cancel();
+        let places: Vec<_> = self.0.connections.lock().drain().map(|(_, place)| place).collect();
+        for place in places {
+            // Free once a start that was under way has let go of its program.
+            let _last = place.starting.lock().await;
+            let connection = place.running.lock().take();
+            if let Some(connection) = connection {
+                connection.rpc.close().await;
+            }
         }
     }
 }

@@ -39,6 +39,8 @@ use crate::{
     wire::{self, BRIDGE, text},
 };
 
+mod side;
+
 /// How long a thread or a turn may take to start: Codex starts the thread's MCP servers then.
 const START: Duration = Duration::from_secs(120);
 /// How long a stopped turn is given to end by itself.
@@ -113,6 +115,36 @@ struct Progress {
 struct Ended {
     status: String,
     error: String,
+}
+
+/// Starts a turn at the speed tier asked for, and without one when Codex doesn't take it. Answers
+/// Codex's answer and the speed the turn has.
+async fn begin(link: &Link, body: Value, tier: Option<(String, String)>, stop: &CancellationToken) -> Outcome<(Value, Option<String>)> {
+    let with = |tier: Option<&str>| {
+        let mut body = body.clone();
+        // Null clears a tier set on this thread before.
+        body["serviceTier"] = json!(tier);
+        body
+    };
+    let mut speed = tier.as_ref().map(|(_, speed)| speed.clone());
+    let started = match link.request("turn/start", with(tier.as_ref().map(|(tier, _)| tier.as_str())), START).await {
+        Ok(started) => started,
+        Err(error) if !stop.is_cancelled() && tier_rejected(&error.message) => {
+            speed = None;
+            let lower = error.message.to_lowercase();
+            let unknown = ["unknown field", "unrecognized field", "unrecognized parameter"].iter().any(|words| lower.contains(words));
+            let again = if unknown {
+                body.clone()
+            } else if tier.is_some() {
+                with(None)
+            } else {
+                return Err(failed(error));
+            };
+            link.request("turn/start", again, START).await.map_err(failed)?
+        }
+        Err(error) => return Err(failed(error)),
+    };
+    Ok((started, speed))
 }
 
 fn told_text(progress: &Progress) -> String {
@@ -329,31 +361,7 @@ impl Session {
         body["approvalPolicy"] = settings.policy;
         body["approvalsReviewer"] = json!(settings.reviewer);
         body["sandboxPolicy"] = settings.sandbox_policy;
-        let with = |tier: Option<&str>| {
-            let mut body = body.clone();
-            // Null clears a tier set on this thread before.
-            body["serviceTier"] = json!(tier);
-            body
-        };
-        let mut speed = tier.as_ref().map(|(_, speed)| speed.clone());
-        let started = match thread.link.request("turn/start", with(tier.as_ref().map(|(tier, _)| tier.as_str())), START).await {
-            Ok(started) => started,
-            Err(error) if !stop.is_cancelled() && tier_rejected(&error.message) => {
-                speed = None;
-                let lower = error.message.to_lowercase();
-                let unknown = ["unknown field", "unrecognized field", "unrecognized parameter"].iter().any(|words| lower.contains(words));
-                let again = if unknown {
-                    body.clone()
-                } else if tier.is_some() {
-                    with(None)
-                } else {
-                    return Err(failed(error));
-                };
-                thread.link.request("turn/start", again, START).await.map_err(failed)?
-            }
-            Err(error) => return Err(failed(error)),
-        };
-        Ok((started, speed))
+        begin(&thread.link, body, tier, stop).await
     }
 
     fn interrupt(&self, thread: &Thread) {
@@ -1031,6 +1039,10 @@ impl AgentSession for Session {
     async fn set_mode(&self, mode: &str) -> Outcome<bool> {
         self.state.lock().mode = if mode == "plan" { "plan".into() } else { "interactive".into() };
         Ok(true)
+    }
+
+    async fn side_question(&self, question: &str) -> Outcome<String> {
+        self.ask_aside(question).await
     }
 
     async fn inventory(&self, _tools: Option<Value>) -> Outcome<Value> {

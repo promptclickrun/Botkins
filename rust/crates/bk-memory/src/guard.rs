@@ -6,7 +6,6 @@
 use std::{collections::HashSet, sync::LazyLock};
 
 use bk_base::{Json, JsonMut, Map, Value, js, json, json::number};
-use fancy_regex::Regex;
 use hmac::{Hmac, KeyInit, Mac};
 use regex::Regex as Plain;
 use sha2::{Digest, Sha256};
@@ -14,7 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     ground::Ground,
     hill::{self, bot_written, fold},
-    jsre::{re, test},
+    jsre::{Regex, re, test},
     patterns::{CARD_CANDIDATE, FEED_SENSITIVE, INJECTION, SECRET_AND_ID, SECRET_PATTERNS, SENSITIVE},
 };
 
@@ -174,7 +173,7 @@ pub fn scrub_text(text: &str, multiline: bool, secrets: &[&str]) -> String {
         out = bk_credentials::credentials::scrub_text(&out, secrets);
     }
     for (pattern, replacement) in SECRET_PATTERNS.iter() {
-        out = pattern.replace_all(&out, *replacement).into_owned();
+        out = pattern.replace_all(&out, replacement).into_owned();
     }
     js::trim(&out).to_owned()
 }
@@ -286,8 +285,8 @@ pub fn extract_direct_fetch_arg_urls(name: &str, input: &Value, out: &mut Vec<St
                     Err(_) => {
                         // A truncated preview: only an explicit "url" field is taken.
                         static EXPLICIT: LazyLock<Regex> = LazyLock::new(|| re(r#""url"\s*:\s*"(https?://[^"]+)""#, "i"));
-                        if let Ok(Some(found)) = EXPLICIT.captures(trimmed)
-                            && let Some(url) = found.get(1).and_then(|url| clean_matched_url(url.as_str()))
+                        if let Some(found) = EXPLICIT.captures(trimmed)
+                            && let Some(url) = found.get(1).and_then(clean_matched_url)
                         {
                             push_unique(out, url);
                         }
@@ -321,8 +320,8 @@ pub fn extract_urls(value: &Value, out: &mut Vec<String>, depth: usize) {
     }
     match value {
         Value::String(text) => {
-            for found in URL_FIND.find_iter(text).flatten() {
-                if let Some(url) = clean_matched_url(found.as_str()) {
+            for found in URL_FIND.find_all(text) {
+                if let Some(url) = clean_matched_url(found) {
                     push_unique(out, url);
                 }
             }
@@ -652,8 +651,8 @@ pub fn find_secret_or_id(text: &str) -> Option<&'static str> {
             return Some(kind);
         }
     }
-    for found in CARD_CANDIDATE.find_iter(text).flatten() {
-        let digits: String = found.as_str().chars().filter(char::is_ascii_digit).collect();
+    for found in CARD_CANDIDATE.find_all(text) {
+        let digits: String = found.chars().filter(char::is_ascii_digit).collect();
         if (13..=19).contains(&digits.len()) && luhn_valid(&digits) {
             return Some("payment-card");
         }

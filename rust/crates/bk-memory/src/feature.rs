@@ -3,21 +3,28 @@
 //! Follows the memory, people and profile handlers of desktop/desktop/runtime.mjs, `setBotContinuityShare` and the people methods of
 //! desktop/desktop/workspace.mjs, and the part of `instructionParts` that builds the personal context.
 //!
-//! Every call that reads or writes files runs on a thread of its own, with the state held for reading. What memory asks of its
+//! Every call that reads or writes files runs on a thread of its own, with the state held for reading. The views of all bots are the
+//! exception, as they take too long for that ([`Remembers::rebuild_people_derived`]). What memory asks of its
 //! neighbours (stale prompts, voice context, a notice to the apps) is kept until the state is let go, and then asked in order.
 
-use std::sync::{Arc, Weak};
+use std::{
+    collections::BTreeSet,
+    fs,
+    sync::{Arc, Weak},
+};
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, now_ms};
 use bk_core::{Call, Feature, Known, Personal, Prompting, Registry, Workspace, rules};
 use bk_state::State;
+use parking_lot::Mutex;
 
 use crate::{
     context::{Build, build_personal_context, compose_personal_context},
-    ground::{Alone, Neighbours},
-    live::{Effects, Live},
+    files::bot_memory_dir,
+    ground::{Alone, Ground, Neighbours},
+    live::{Effects, Kept, Live},
     memory::{Memory, restart_sessions},
-    people::{rebuild_all_domains, rebuild_all_people_indexes},
+    people::rebuild_derived,
     people_ops::{
         Forget, ListOpts, Merge, People, ReadOpts, SearchOpts, Upsert, explain_people_graph, list_people_graph, read_person_page, search_people_graph,
     },
@@ -45,6 +52,26 @@ impl Default for Links {
 pub struct Remembers {
     ws: Weak<Workspace>,
     pub(crate) links: Links,
+    wanted: Mutex<Wanted>,
+    /// The last request whose views are made. Held while views are made: one run at a time, and a later one never ends before an earlier one.
+    made: Mutex<u64>,
+}
+
+/// The bots whose views were asked for and not begun yet.
+#[derive(Default)]
+struct Wanted {
+    all: bool,
+    bots: BTreeSet<String>,
+    /// How many requests there were so far.
+    asked: u64,
+}
+
+impl Wanted {
+    /// No bots named is all of them.
+    fn add(&mut self, bots: &[String]) {
+        self.all |= bots.is_empty();
+        self.bots.extend(bots.iter().cloned());
+    }
 }
 
 /// Puts memory, people and profile files in the host with nothing of the neighbours.
@@ -54,7 +81,7 @@ pub fn install(ws: &Arc<Workspace>, registry: &mut Registry) -> Arc<Remembers> {
 
 /// Puts memory, people and profile files in the host, with what the neighbours give.
 pub fn install_with(ws: &Arc<Workspace>, registry: &mut Registry, links: Links) -> Arc<Remembers> {
-    let me = Arc::new(Remembers { ws: Arc::downgrade(ws), links });
+    let me = Arc::new(Remembers { ws: Arc::downgrade(ws), links, wanted: Mutex::default(), made: Mutex::default() });
     ws.add_feature(me.clone());
     ws.put_personal(me.clone());
     ws.services.put::<Remembers>(me.clone());
@@ -62,6 +89,18 @@ pub fn install_with(ws: &Arc<Workspace>, registry: &mut Registry, links: Links) 
     registry.tools(Arc::new(PeopleTools { me: me.clone() }));
     me.register(registry);
     me
+}
+
+/// Takes away the views that a run made for bots that were deleted while it went on.
+fn clear_deleted(ws: &Workspace, kept: &Kept) {
+    // Held, so that no bot of that id comes meanwhile.
+    let state = ws.read();
+    for bot in kept.bots().iter().filter(|bot| state.bot(&bot.id).is_none()) {
+        let Ok(folder) = bot_memory_dir(ws.dir(), &bot.id) else { continue };
+        let _ = fs::remove_dir_all(folder.join("derived"));
+        // Only when it is empty.
+        let _ = fs::remove_dir(folder);
+    }
 }
 
 /// The text of an argument that stands for `String(value ?? "")`.
@@ -100,6 +139,7 @@ impl Remembers {
     }
 
     /// Does `work` with the state held for reading, then lets it go and does what `work` asked of the neighbours.
+    #[track_caller]
     pub fn reading<R>(&self, ws: &Workspace, work: impl FnOnce(&Live, &Effects) -> R) -> R {
         let fx = Effects::new(&*self.links.neighbours);
         let out = {
@@ -112,6 +152,7 @@ impl Remembers {
     }
 
     /// [`Remembers::reading`], with the state held for changing.
+    #[track_caller]
     pub fn changing<R>(&self, ws: &Workspace, work: impl FnOnce(&mut State, &Effects) -> R) -> R {
         let fx = Effects::new(&*self.links.neighbours);
         let out = {
@@ -122,13 +163,41 @@ impl Remembers {
         out
     }
 
-    /// Makes the people index and the domain views of these bots again, or of all bots (`rebuildPeopleDerived`).
+    /// Makes the people index and the domain views of these bots again, or of all bots (`rebuildPeopleDerived`). They are made when this
+    /// returns. The state is held only to copy the bots and the settings: with many bots and memories the rest takes seconds.
+    /// Requests that come while a run goes on are made together in the next one.
     pub fn rebuild_people_derived(&self, ws: &Workspace, bot_ids: Option<&[String]>) -> Result<()> {
-        self.reading(ws, |live, _| {
-            rebuild_all_people_indexes(live, bot_ids, now_ms()).map_err(fail)?;
-            rebuild_all_domains(live, bot_ids).map_err(fail)?;
-            Ok(())
-        })
+        let mine = {
+            let mut wanted = self.wanted.lock();
+            wanted.add(bot_ids.unwrap_or_default());
+            wanted.asked += 1;
+            wanted.asked
+        };
+        let mut made = self.made.lock();
+        if *made >= mine {
+            return Ok(());
+        }
+        let (all, bots, upto) = {
+            let mut wanted = self.wanted.lock();
+            (std::mem::take(&mut wanted.all), std::mem::take(&mut wanted.bots), wanted.asked)
+        };
+        let kept = Kept::new(ws);
+        // A bot that was deleted after its views were asked for gets none, or its folder would be back.
+        let there = |id: &String| kept.bot(id).is_some() || bot_memory_dir(ws.dir(), id).is_ok_and(|folder| folder.exists());
+        let named: Vec<String> = if all { Vec::new() } else { bots.into_iter().filter(there).collect() };
+        let done = if all || !named.is_empty() { rebuild_derived(&kept, Some(&named), now_ms()) } else { Ok(Vec::new()) };
+        clear_deleted(ws, &kept);
+        match done {
+            Ok(_) => {
+                *made = upto;
+                Ok(())
+            }
+            Err(error) => {
+                // Whoever waits for the same run tries it once more.
+                self.wanted.lock().add(&named);
+                Err(fail(error))
+            }
+        }
     }
 
     /// A bot's per-bot choice to share what it knows ("on", "off", or the default) (`setBotContinuityShare`).
@@ -143,7 +212,7 @@ impl Remembers {
             Value::Bool(false) => Some("off"),
             _ => return Err(Error::new("Continuity sharing must be on, off, or default.")),
         };
-        self.changing(ws, |state, fx| {
+        self.changing(ws, |state, _| {
             {
                 let Some(bot) = state.bot_mut(bot_id) else { return Err(Error::new(format!("Bot not found: {bot_id}"))) };
                 match normalized {
@@ -164,12 +233,14 @@ impl Remembers {
                     }
                 }
             }
-            let live = Live::new(ws, state);
-            let _ = rebuild_all_people_indexes(&live, None, now_ms());
-            let _ = rebuild_all_domains(&live, None);
-            fx.stale_all();
-            Ok(json!({"botId": bot_id, "continuityShare": normalized}))
-        })
+            Ok(())
+        })?;
+        // The sessions are told once the views are made, so that none begins with what is no longer shared.
+        if let Err(error) = self.rebuild_people_derived(ws, None) {
+            tracing::warn!("could not refresh the people index: {error}");
+        }
+        self.links.neighbours.stale_all();
+        Ok(json!({"botId": bot_id, "continuityShare": normalized}))
     }
 
     fn register(self: &Arc<Self>, registry: &mut Registry) {

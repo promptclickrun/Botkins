@@ -3,8 +3,8 @@
 // resources/cua-driver folder, the pinned Phonon runtime (ptts) into resources/ptts, the pinned
 // speech to text runtime (sherpa-onnx) into resources/sherpa and the Botkins host program
 // (scripts/build-host.mjs) into resources/host, before signing & notarization (all sit outside the
-// ASAR). On Windows it then signs the programs among them.
-import { cpSync, existsSync } from "node:fs";
+// ASAR). The third-party notices go into resources. On Windows it then signs the programs.
+import { copyFileSync, cpSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { stageHost } from "./build-host.mjs";
 import { stageCuaDriver } from "./cua-driver.mjs";
@@ -42,6 +42,8 @@ export default async function afterPack(context, { sign } = {}) {
   const targetArch = platform === "darwin" && arch === "universal" ? "arm64" : arch;
   const staged = context.packager?.projectDir && join(context.packager.projectDir, "resources");
   if (staged && existsSync(staged)) cpSync(staged, resourcesDirFor(context), { recursive: true });
+  // The licenses of what the package carries, GitHub's Copilot runtime among them.
+  copyFileSync(new URL("../desktop/THIRD-PARTY-NOTICES.txt", import.meta.url), join(resourcesDirFor(context), "THIRD-PARTY-NOTICES.txt"));
   // The host program is what the app starts (desktop/shell/host-process.mjs). A Mac signs it with the app.
   if (process.env.BOTKINS_SKIP_HOST_BUNDLE === "1") console.log("Skipping the Botkins host (BOTKINS_SKIP_HOST_BUNDLE=1).");
   else stageHost({ platform, arch: targetArch, destDir: join(resourcesDirFor(context), "host"), log: console.log });

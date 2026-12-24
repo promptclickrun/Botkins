@@ -23,6 +23,7 @@ use std::{
 };
 
 use bk_base::{Error, Result, js};
+use bk_care::web::{certificate_failure, trusting};
 use regex::Regex;
 
 use crate::{
@@ -300,7 +301,7 @@ pub struct HttpPage {
 
 impl Default for HttpPage {
     fn default() -> Self {
-        let client = reqwest::Client::builder()
+        let client = trusting(reqwest::Client::builder())
             .user_agent("Botkins-systemd-updater")
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))
@@ -313,7 +314,7 @@ impl Default for HttpPage {
 impl Page for HttpPage {
     fn location<'a>(&'a self, url: &'a str) -> BoxFuture<'a, std::result::Result<String, String>> {
         Box::pin(async move {
-            let answer = self.client.get(url).send().await.map_err(|error| error.to_string())?;
+            let answer = self.client.get(url).send().await.map_err(|error| certificate_failure(&error).map_or_else(|| error.to_string(), str::to_owned))?;
             Ok(answer.headers().get("location").and_then(|value| value.to_str().ok()).unwrap_or("").to_owned())
         })
     }

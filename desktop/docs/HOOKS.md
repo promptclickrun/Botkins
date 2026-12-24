@@ -73,17 +73,17 @@ Each hook keeps its last 50 runs (Botkins' bound on its history file, not on how
 
 ## Where hooks run
 
-Hooks run where plugin hooks run:
+Botkins has one harness, and your hooks run on it as plugin hooks do. What runs depends on the chat's model:
 
-| Harness | Hooks |
+| Model | Hooks |
 | --- | --- |
-| Botkins (default engine) | All events |
-| Botkins legacy engine | All events |
-| Pi | All events. Pi has no subagents of its own |
-| GitHub Copilot | All events, through the Copilot SDK's hook handlers |
-| Claude, Codex, OpenCode, ACP | None. These harnesses use plugin skills only |
+| ChatGPT, Claude and GitHub Copilot plans, OpenCode, OpenRouter, Azure Foundry and OpenAI-compatible endpoints | All events |
+| Grok, Kiro, Antigravity and fx | Only `subagentStart` and `subagentStop`, around Botkins' own subagents |
+| Codex with an OpenAI API key, Amazon Bedrock or Google Cloud | Only `subagentStart` and `subagentStop`, around Botkins' own subagents |
 
-`subagentStart` and `subagentStop` run around Botkins' own subagents (`subagent_run`) on every harness above. A subagent's session runs the other events with its `agentId`, and no session events of its own. A turn without plugin access, such as an outside agent's, runs no hooks.
+The models in the last two rows come with a program that runs its own conversation, so Botkins has no point at which to run the other events. Don't rely on a `preToolUse` guard there.
+
+`subagentStart` and `subagentStop` run around Botkins' own subagents (`subagent_run`) with every model. A subagent's session runs the other events with its `agentId`, and no session events of its own. A turn without plugin access, such as an outside agent's, runs no hooks.
 
 ## Share a hook in a Marketplace
 
@@ -119,6 +119,8 @@ A Marketplace catalog in format version 2 can list hooks next to skills, packs a
 Only these keys are read. A file with other keys, a command with hidden characters, or an event Botkins doesn't have is refused. The person who installs chooses the bots. Botkins reads the file at the catalog's commit, shows the command whole, and installs exactly what was shown, even if the catalog changes after the review. A working example is in [`test/fixtures/hook-marketplace`](../test/fixtures/hook-marketplace).
 
 ## For developers
+
+The host is written in Rust: hooks are in `rust/crates/bk-plugins/src/hooks.rs`, and the harness runs them in `rust/crates/bk-next/src/asks.rs`. The files below are the frozen JavaScript host that it follows.
 
 - Store and runner: `desktop/hooks.mjs`. Hooks are saved in `hooks.json`, runs in `hook-runs.jsonl`, and each hook's folder in `.botkins-hook-data/` in the workspace folder.
 - The command runs through `runHookProcess` and its answer is read by `parseHookOutput` in `desktop/plugin-runtime.mjs`, the same code plugin hooks use.

@@ -294,6 +294,30 @@ async fn a_program_that_dies_ends_the_turn_and_names_the_call() {
 }
 
 #[tokio::test]
+async fn a_session_that_is_thrown_away_leaves_the_chats_own_as_it_was() {
+    let place = Place::new();
+    let rig = rig(&place).await;
+    let chat = rig.open(spec(&place, json!({}))).await;
+    send(&chat, "one").await.unwrap();
+    rig.agents.close("chat-1", false).await;
+
+    // As the host asks for a summary: a session of its own on the same program, with no tools.
+    let apart =
+        json!({"sessionId": "compact-1", "botId": null, "temporary": true, "sourcesOnly": true, "unattended": true, "tools": [], "instructions": "Summarize."});
+    let apart = rig.open(spec(&place, apart)).await;
+    assert_eq!(send(&apart, "two").await.unwrap().text, "Hello two");
+    rig.agents.close("compact-1", true).await;
+    let closed: Vec<Value> = place.heard("session/close").iter().map(|call| call["params"]["sessionId"].clone()).collect();
+    assert_eq!(closed, [json!("s-2")]);
+    assert_eq!(place.heard("initialize").len(), 1, "the same program served it");
+
+    let chat = rig.open(spec(&place, json!({"established": true, "hasReplies": true}))).await;
+    send(&chat, "three").await.unwrap();
+    assert_eq!(place.heard("session/prompt")[2]["params"]["sessionId"], "s-1");
+    rig.stop().await;
+}
+
+#[tokio::test]
 async fn each_bot_and_member_folder_has_its_own_process() {
     let place = Place::new();
     let rig = rig(&place).await;
@@ -342,4 +366,99 @@ async fn the_account_and_models_say_what_to_do() {
     let status = provider(nothing).status().await.unwrap();
     assert_eq!(status["installed"], false);
     assert_eq!(status["message"], "Install Grok (the `grok` command) to use it here.");
+}
+
+/// The processes of the programs that were greeted, in order.
+fn greeted(place: &Place) -> Vec<String> {
+    place.heard("initialize").iter().map(|entry| entry["pid"].to_string()).collect()
+}
+
+async fn until_greeted(place: &Place, count: usize) {
+    let heard = async {
+        while greeted(place).len() < count {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), heard).await.expect("the program is started");
+}
+
+async fn ends(process: &str) {
+    let gone = async {
+        while std::process::Command::new("kill").args(["-0", process]).output().is_ok_and(|done| done.status.success()) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), gone).await.expect("the program that was starting is ended");
+}
+
+/// A spec of another conversation whose program is another one: a member's own home.
+fn members(place: &Place, chat: &str, home: &str) -> Spec {
+    spec(place, json!({"sessionId": chat, "shellHome": {"HOME": home}}))
+}
+
+#[tokio::test]
+async fn a_program_slow_to_start_holds_up_only_its_own_chats() {
+    let place = Place::new();
+    let rig = rig(&place).await;
+    place.mark("hangs");
+    let slow = rig.open(members(&place, "chat-1", "/members/ada")).await;
+    let starting = tokio::spawn({
+        let slow = slow.clone();
+        async move { slow.warm().await }
+    });
+    until_greeted(&place, 1).await;
+
+    let other = rig.open(members(&place, "chat-2", "/members/bea")).await;
+    let sent = tokio::time::timeout(Duration::from_secs(20), send(&other, "two")).await.expect("another program's chat answers");
+    assert_eq!(sent.unwrap().text, "Hello two");
+
+    tokio::time::timeout(Duration::from_secs(10), rig.agents.stop()).await.expect("stop returns");
+    ends(&greeted(&place)[0]).await;
+    assert!(tokio::time::timeout(Duration::from_secs(10), starting).await.expect("the wait ends").unwrap().is_err());
+}
+
+#[tokio::test]
+async fn stopping_a_turn_while_its_program_starts_ends_the_program() {
+    let place = Place::new();
+    let rig = rig(&place).await;
+    place.mark("hangs");
+    let session = rig.open(spec(&place, json!({}))).await;
+    let turn = tokio::spawn({
+        let session = session.clone();
+        async move { send(&session, "one").await }
+    });
+    until_greeted(&place, 1).await;
+    session.abort();
+    assert_eq!(turn.await.unwrap().unwrap().text, "");
+    ends(&greeted(&place)[0]).await;
+    // The next message starts another.
+    assert_eq!(send(&session, "two").await.unwrap().text, "Hello two");
+    rig.stop().await;
+}
+
+#[tokio::test]
+async fn two_chats_of_one_bot_at_once_start_one_program() {
+    let place = Place::new();
+    let rig = rig(&place).await;
+    place.mark("slow");
+    let one = rig.open(members(&place, "chat-1", "/members/ada")).await;
+    let two = rig.open(members(&place, "chat-2", "/members/ada")).await;
+    let (first, second) = tokio::join!(send(&one, "one"), send(&two, "two"));
+    assert_eq!((first.unwrap().text.as_str(), second.unwrap().text.as_str()), ("Hello one", "Hello two"));
+    assert_eq!(greeted(&place).len(), 1);
+    rig.stop().await;
+}
+
+#[tokio::test]
+async fn a_start_that_failed_is_tried_again_by_the_next_chat() {
+    let place = Place::new();
+    let rig = rig(&place).await;
+    place.mark("fails");
+    let one = rig.open(spec(&place, json!({}))).await;
+    let failure = send(&one, "one").await.unwrap_err();
+    assert!(failure.message.contains("Grok couldn't start."), "{}", failure.message);
+    let two = rig.open(spec(&place, json!({"sessionId": "chat-2"}))).await;
+    assert_eq!(send(&two, "two").await.unwrap().text, "Hello two");
+    assert_eq!(greeted(&place).len(), 2);
+    rig.stop().await;
 }
