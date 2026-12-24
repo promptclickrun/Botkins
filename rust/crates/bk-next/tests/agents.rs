@@ -243,3 +243,29 @@ async fn the_engine_hears_what_an_agent_said_in_its_absence_once() {
     rig.send("chat", "t5", "five").await.unwrap();
     assert!(!prompt(2).contains("said-meanwhile"), "told once");
 }
+
+/// An agent whose program never says whether it answers.
+struct Stuck;
+
+#[async_trait]
+impl Agent for Stuck {
+    fn id(&self) -> &str {
+        "codex"
+    }
+    async fn runs(&self, _model: &Map<String, Value>) -> bool {
+        std::future::pending().await
+    }
+    async fn open(&self, _spec: Spec, _desk: Desk) -> Outcome<Arc<dyn AgentSession>> {
+        std::future::pending().await
+    }
+    async fn delete(&self, _id: &str) {}
+    async fn stop(&self) {}
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_list_of_plans_does_not_wait_on_a_stuck_agent() {
+    let agents = Agents::new(vec![Arc::new(Stuck)]);
+    let before = json!([{"id": "codex", "name": "ChatGPT", "connected": false, "message": "Not signed in."}]);
+    let listed = tokio::time::timeout(std::time::Duration::from_secs(16), agents.connected(before.clone())).await;
+    assert_eq!(listed.expect("the list, within the fifteen seconds that a list of models has"), before);
+}

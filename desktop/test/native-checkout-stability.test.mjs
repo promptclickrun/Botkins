@@ -67,6 +67,9 @@ async function checkout(t, { wallet = false, hydrate = '', summary, sidebar = fa
     assert.ok(!reply.exceptionDetails);
     return reply.result.value;
   };
+  // Opening returns once the page itself is quiet, while a frame of another origin may still be loading. The page
+  // counts as navigating until that frame is there, and a checkout is not read then: wait for what the engine knows.
+  for (let waited = 0; tab.paymentNavigating && waited < 3000; waited++) await new Promise(resolve => setTimeout(resolve, 10));
   const activity = async () => ({ loads, ...await simulate('({ edits, clicks })') });
   const args = { tabId, origin, credentialType: 'card', wallet };
   const inspect = (phase = 'review', walletTarget) => engine.paymentInspect({ ...args, phase, walletTarget });

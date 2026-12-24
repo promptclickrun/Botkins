@@ -355,22 +355,23 @@ test("over WebRTC only a refused microphone is blamed on the phone's Settings", 
 
 test("OpenAI socket: the bot thinks while the tool runs", async () => {
   const h = harness();
-  // It runs until it is let go, however busy the machine is.
-  let finish!: (answer: string) => void;
-  const tools = (name: string, args: Record<string, unknown>) => {
+  // The tool runs until the test lets it answer: one that only takes a moment may be done before it is looked at.
+  let answer!: (text: string) => void;
+  const tool = (name: string, args: Record<string, unknown>) => {
     h.calls.push({ name, args });
-    return new Promise<string>((resolve) => { finish = resolve; });
+    return new Promise<string>((resolve) => (answer = resolve));
   };
-  const transport = new OpenAISocketTransport({ url: "wss://x", token: "ek_1", session: { type: "session.update", session: {} } }, h.audio, h.connect, tools);
+  const transport = new OpenAISocketTransport({ url: "wss://x", token: "ek_1", session: { type: "session.update", session: {} } }, h.audio, h.connect, tool);
   const seen = watch(transport);
   const started = transport.start();
   h.sockets[0]!.open();
   await started;
   h.sockets[0]!.receive({ type: "response.done", response: { status: "completed", output: [{ type: "function_call", call_id: "c9", name: "ask_bot", arguments: '{"message":"hi"}' }] } });
-  await tick(1);
+  await tick();
   assert.equal(transport.status, "thinking");
-  finish("The bot says hi.");
-  await tick(1);
+  assert.equal(h.sockets[0]!.types().includes("response.create"), false, "nothing is asked of the voice before the tool answered");
+  answer("The bot says hi.");
+  await tick();
   assert.ok(seen.statuses.includes("thinking"));
   assert.equal(transport.status, "listening");
   assert.deepEqual(h.calls, [{ name: "ask_bot", args: { message: "hi" } }]);

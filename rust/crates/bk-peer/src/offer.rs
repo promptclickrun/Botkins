@@ -12,6 +12,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use parking_lot::Mutex;
 use rtc::{peer_connection::configuration::setting_engine::SctpMaxMessageSize, rtp_transceiver::rtp_sender::RtpCodecKind};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio_util::sync::CancellationToken;
@@ -69,12 +70,21 @@ pub struct Line {
     shared: Arc<Shared>,
 }
 
+/// What was given to the line and the other side has not taken. A text moves from the one to the other in one step,
+/// so that it is never counted twice or not at all.
+#[derive(Default)]
+struct Held {
+    /// Still waiting here.
+    queued: usize,
+    /// In the stack, as it last said.
+    outstanding: usize,
+}
+
 /// What the connection's handler, the two tasks and the holder share.
 struct Shared {
     events: mpsc::UnboundedSender<LineEvent>,
     open: AtomicBool,
-    queued: AtomicUsize,
-    outstanding: AtomicUsize,
+    held: Mutex<Held>,
     /// Held while what is outstanding is asked and noted, so that an older answer never lands last.
     counting: tokio::sync::Mutex<()>,
     /// The room left for what has come and was not read.
@@ -122,8 +132,7 @@ impl WebRtc {
         let shared = Arc::new(Shared {
             events,
             open: AtomicBool::new(false),
-            queued: AtomicUsize::new(0),
-            outstanding: AtomicUsize::new(0),
+            held: Default::default(),
             counting: Default::default(),
             unread: Arc::new(Semaphore::new(self.held())),
             cap: self.held(),
@@ -208,7 +217,19 @@ async fn read(channel: Arc<dyn DataChannel>, shared: Arc<Shared>) {
 /// Notes how much the other side has not taken.
 async fn count(channel: &Arc<dyn DataChannel>, shared: &Shared) {
     let _counting = shared.counting.lock().await;
-    shared.outstanding.store(channel.outstanding_bytes().await.unwrap_or(0), Ordering::Relaxed);
+    let outstanding = channel.outstanding_bytes().await.unwrap_or(0);
+    shared.held.lock().outstanding = outstanding;
+}
+
+/// Gives one waiting text to the stack.
+async fn hand(channel: &Arc<dyn DataChannel>, shared: &Shared, text: &str) -> Result<(), webrtc::error::Error> {
+    let _counting = shared.counting.lock().await;
+    channel.send_text(text).await?;
+    let outstanding = channel.outstanding_bytes().await.unwrap_or(0);
+    let mut held = shared.held.lock();
+    held.outstanding = outstanding;
+    held.queued -= text.len();
+    Ok(())
 }
 
 /// Sends what waits, in order, and closes the connection when the line ends.
@@ -221,18 +242,11 @@ async fn write_out(pc: Arc<dyn PeerConnection>, channel: Arc<dyn DataChannel>, m
         };
         // Nobody holds the line any more.
         let Some(text) = text else { break };
-        // Counted as outstanding before it stops counting as queued.
-        let sending = async {
-            channel.send_text(&text).await?;
-            count(&channel, &shared).await;
-            Ok::<_, webrtc::error::Error>(())
-        };
         tokio::select! {
             biased;
             () = shared.closed.cancelled() => break,
-            sent = sending => if sent.is_err() { break },
+            sent = hand(&channel, &shared, &text) => if sent.is_err() { break },
         }
-        shared.queued.fetch_sub(text.len(), Ordering::Relaxed);
     }
     shared.end();
     let _ = pc.close().await;
@@ -248,19 +262,24 @@ impl Line {
 
     /// Queues one text. False when the line isn't open, the text is more than the other side takes, or
     /// with it more than the line holds would wait to be taken.
-    #[allow(deprecated)] // `try_update` is newer than the oldest Rust this builds with.
     pub fn send(&self, text: &str) -> bool {
         if !self.is_open() || text.len() > self.shared.most.load(Ordering::Relaxed) {
             return false;
         }
-        let outstanding = self.shared.outstanding.load(Ordering::Relaxed);
-        let room = |queued: usize| queued.checked_add(text.len()).filter(|queued| queued.saturating_add(outstanding) <= self.shared.cap);
-        self.shared.queued.try_update(Ordering::Relaxed, Ordering::Relaxed, room).is_ok() && self.write.send(text.to_owned()).is_ok()
+        {
+            let mut held = self.shared.held.lock();
+            if held.queued.saturating_add(held.outstanding).saturating_add(text.len()) > self.shared.cap {
+                return false;
+            }
+            held.queued += text.len();
+        }
+        self.write.send(text.to_owned()).is_ok()
     }
 
     /// What was given to it that the other side has not taken.
     pub fn buffered(&self) -> usize {
-        self.shared.queued.load(Ordering::Relaxed) + self.shared.outstanding.load(Ordering::Relaxed)
+        let held = self.shared.held.lock();
+        held.queued + held.outstanding
     }
 
     pub fn is_open(&self) -> bool {

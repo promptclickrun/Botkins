@@ -408,7 +408,9 @@ export default [
       await own(h, "inviteToChat", chatBId, ids.Bob);
       await own(h, "chatPeople", chatId);
       await own(h, "chatPeople", chatBId);
-      await h.part("chats", (chats) => chats.find((one) => one.id === chatId)?.invited?.length === 2);
+      // Both chats: the last invites went to the second one, and a part may arrive with the first chat's alone.
+      const invited = (chats, id) => chats.find((one) => one.id === id)?.invited?.length;
+      await h.part("chats", (chats) => invited(chats, chatId) === 2 && invited(chats, chatBId) === 1);
       for (const phone of [ann, bob, cy]) await phone.keepParts("sees", ["chats", "team"]);
       // Members invite and remove: the starter's own, the invited may leave.
       const annsChat = await ann.call("createChat", adaId);

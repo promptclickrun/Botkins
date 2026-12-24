@@ -25,4 +25,4 @@ tracing.workspace = true
 [dev-dependencies]
 futures-util = "0.3"
 tempfile = "3"
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "test-util"] }

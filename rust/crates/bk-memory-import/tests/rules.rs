@@ -81,6 +81,10 @@ struct World {
 }
 
 fn world_with(registry: &mut Registry, install_calls: bool) -> World {
+    world_set(registry, install_calls, Options::default())
+}
+
+fn world_set(registry: &mut Registry, install_calls: bool, options: Options) -> World {
     let dir = tempfile::tempdir().expect("a folder");
     let owner = dir.path().join("memory").join("@owner");
     std::fs::create_dir_all(&owner).expect("a folder");
@@ -105,7 +109,7 @@ fn world_with(registry: &mut Registry, install_calls: bool) -> World {
     let memory = bk_memory::install(&ws, registry);
     let clock = Arc::new(AtomicI64::new(1_700_000_000_000));
     let tick = clock.clone();
-    let options = Options { now: Some(Arc::new(move || tick.load(Ordering::SeqCst))), ..Options::default() };
+    let options = Options { now: Some(Arc::new(move || tick.load(Ordering::SeqCst))), ..options };
     let upkeep = common::upkeep(&ws);
     let importer = if install_calls { install(&ws, registry, memory.clone(), upkeep, options) } else { Importer::new(&ws, memory.clone(), upkeep, options) };
     World { dir, ws, importer, memory, model, clock }
@@ -291,25 +295,25 @@ async fn only_what_is_picked_is_remembered_and_a_cancelled_review_remembers_noth
 
 #[tokio::test(flavor = "current_thread")]
 async fn an_archive_is_read_off_the_thread_that_answers_calls() {
-    let world = world();
+    // The reading says that it began, and waits for a word that only the runtime of the calls can send. A reading on that
+    // runtime's own thread would wait for it in vain. Nothing here depends on which thread is quicker.
+    let (began, mut beginning) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let (go, held) = std::sync::mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let before_reading = Arc::new(move || {
+        let _ = began.send(());
+        held.lock().recv_timeout(Duration::from_secs(60)).expect("the runtime that answers calls went on while the archive was read");
+    });
+    let world = world_set(&mut Registry::default(), false, Options { before_reading: Some(before_reading), ..Options::default() });
     upload(&world, "pip", UP_A, "bomb.zip", &fixture("bomb"), 4).expect("uploaded");
-    let done = Arc::new(AtomicBool::new(false));
-    let turns = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let (flag, count) = (done.clone(), turns.clone());
-    let ticker = async move {
-        while !flag.load(Ordering::SeqCst) {
-            count.fetch_add(1, Ordering::SeqCst);
-            tokio::task::yield_now().await;
-        }
+    let input = json!({"mode": "zip", "uploadId": UP_A});
+    let parse = world.importer.parse(Some("pip"), &input, false);
+    let meanwhile = async {
+        beginning.recv().await.expect("the reading began");
+        go.send(()).expect("the reading waits");
     };
-    let parse = async {
-        let result = world.importer.parse(Some("pip"), &json!({"mode": "zip", "uploadId": UP_A}), false).await;
-        done.store(true, Ordering::SeqCst);
-        result
-    };
-    let (result, ()) = tokio::join!(parse, ticker);
+    let (result, ()) = tokio::join!(parse, meanwhile);
     assert!(result.expect_err("a bomb").message().contains("possible ZIP bomb"));
-    assert!(turns.load(Ordering::SeqCst) > 0, "the runtime that answers calls went on while the archive was read");
     assert!(world.model.seen.lock().is_empty(), "a refused archive reaches no model");
 }
 
