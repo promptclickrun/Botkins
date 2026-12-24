@@ -102,12 +102,19 @@ pub fn is_model_request(url: &str) -> bool {
 }
 
 /// Headers that sign a request to Copilot's model API, and where they were borrowed from.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Lent {
     pub url: String,
     pub headers: BTreeMap<String, String>,
     /// When it was borrowed (ms since 1970).
     pub at: i64,
+}
+
+/// The headers sign as the person: their names are shown, never their values.
+impl std::fmt::Debug for Lent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Lent").field("url", &self.url).field("headers", &self.headers.keys().collect::<Vec<_>>()).field("at", &self.at).finish()
+    }
 }
 
 /// What GitHub chose for "Auto".
@@ -186,6 +193,8 @@ struct Kept {
     lent: Option<Lent>,
     endpoints: Option<(HashMap<String, CopilotApi>, i64)>,
     auto: Option<Auto>,
+    /// How often what was borrowed was let go of.
+    forgotten: u64,
 }
 
 /// The relay's caching: borrowed headers used for [`LENT_FOR_MS`], one borrow at a time, the list of
@@ -251,11 +260,21 @@ impl<B: Borrow> RelayInner<B> {
         {
             return Ok(lent);
         }
-        let (url, headers) = self.borrow.borrow(model).await?;
-        let lent = Lent { url, headers, at: (self.now)() };
-        self.kept().lent = Some(lent.clone());
-        self.epoch.fetch_add(1, Ordering::SeqCst);
-        Ok(lent)
+        let mut again = 0;
+        loop {
+            let before = self.kept().forgotten;
+            let (url, headers) = self.borrow.borrow(model.clone()).await?;
+            let lent = Lent { url, headers, at: (self.now)() };
+            let mut kept = self.kept();
+            // Let go of while it was borrowed (a sign-out, another account): it isn't used, and is borrowed again.
+            if kept.forgotten != before && again < 3 {
+                again += 1;
+                continue;
+            }
+            kept.lent = Some(lent.clone());
+            self.epoch.fetch_add(1, Ordering::SeqCst);
+            return Ok(lent);
+        }
     }
 
     async fn auto(&self, fresh: bool) -> Result<Auto, LendError> {
@@ -366,6 +385,7 @@ impl<B: Borrow> CopilotLending for CopilotRelay<B> {
         let mut kept = self.inner.kept();
         kept.lent = None;
         kept.auto = None;
+        kept.forgotten += 1;
     }
 
     fn auto(&self, fresh: bool) -> LendFuture<Auto> {

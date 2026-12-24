@@ -50,6 +50,41 @@ pub struct RunOptions {
     pub supervise_commands: bool,
     /// The agents that run a conversation themselves.
     pub agents: Vec<Arc<dyn crate::agents::Agent>>,
+    /// Asks the workspace. Give the same to what needs it and is put together before the link is there.
+    pub asks: Asks,
+}
+
+/// Requests to the workspace over the link the role holds.
+#[derive(Clone)]
+pub struct Asks(Arc<watch::Sender<Option<bk_ipc::Peer>>>);
+
+impl Default for Asks {
+    fn default() -> Self {
+        Self(Arc::new(watch::channel(None).0))
+    }
+}
+
+impl std::fmt::Debug for Asks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Asks").finish_non_exhaustive()
+    }
+}
+
+impl Asks {
+    /// The link is there: what waited for it is asked now.
+    pub fn connected(&self, peer: bk_ipc::Peer) {
+        self.0.send_replace(Some(peer));
+    }
+
+    /// Asks the workspace and waits for its answer, after waiting for the link when it isn't there yet.
+    pub async fn ask(&self, method: &str, params: &Value) -> Result<Value, bk_ipc::RpcError> {
+        let mut there = self.0.subscribe();
+        let peer = there.wait_for(Option::is_some).await.ok().and_then(|peer| peer.clone());
+        match peer {
+            Some(peer) => peer.request(method, params).await,
+            None => Err(bk_ipc::RpcError::disconnected()),
+        }
+    }
 }
 
 impl Default for RunOptions {
@@ -61,6 +96,7 @@ impl Default for RunOptions {
             billing: Billing::default(),
             supervise_commands: false,
             agents: Vec::new(),
+            asks: Asks::default(),
         }
     }
 }
@@ -92,6 +128,7 @@ pub async fn run_with_launcher(
             result.map_err(|error| Failure::new(error.message))?,
     };
     bk_rt::look::while_waiting(&peer);
+    options.asks.connected(peer.clone());
     // Also close on an installation/startup error. The handler holds the host, whose workspace
     // in turn holds a peer. Dropping this local handle alone cannot end that connection.
     struct Connected(bk_ipc::Peer);

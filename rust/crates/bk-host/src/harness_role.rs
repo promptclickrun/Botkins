@@ -20,21 +20,15 @@ use bk_next::{
     host::Launcher,
     keys::Keys,
     plans::{ModelSource, Plans},
-    serve::{self, RunOptions},
+    serve::{self, Asks, RunOptions},
     workspace::Billing,
 };
 use bk_plans::{
-    copilot_cli::Shipped,
-    copilot_runtime::Lender,
     held::Held,
     net::Net,
     opencode_server::{Server, Settings},
     provider::Provider,
-    providers::{
-        claude::Claude,
-        copilot::{self as copilot_plan, Copilot},
-        opencode::OpenCode,
-    },
+    providers::{claude::Claude, opencode::OpenCode},
     resolver::{CliOptions, ProviderCli},
 };
 use bk_rt::RoleContext;
@@ -44,14 +38,12 @@ use tokio_util::sync::CancellationToken;
 pub struct HarnessRole {
     pub connect_patience: Duration,
     pub download_engine: bool,
-    /// A data folder named by hand, for a trial: Copilot never uses the sign-in in the keychain.
-    pub trial: bool,
 }
 
 impl Default for HarnessRole {
     fn default() -> Self {
         let defaults = RunOptions::default();
-        Self { connect_patience: defaults.connect_patience, download_engine: defaults.download_engine, trial: false }
+        Self { connect_patience: defaults.connect_patience, download_engine: defaults.download_engine }
     }
 }
 
@@ -64,6 +56,14 @@ fn catalog(provider: Arc<dyn Provider>) -> ModelSource {
             }
             provider.models().await.unwrap_or_default()
         })
+    })
+}
+
+/// The Copilot plan's models: the workspace's runtime lists them.
+fn copilot_models(asks: Asks) -> ModelSource {
+    Arc::new(move |refresh| {
+        let asks = asks.clone();
+        Box::pin(async move { copilot::models(asks, refresh).await })
     })
 }
 
@@ -137,14 +137,8 @@ pub async fn run_with(
     let tools = Arc::new(ClaudeTools::default());
     let notices = Billing::default();
     let seam = claude_plan(claude.clone(), claude_cli, tools.clone(), folder.clone(), notices.clone());
-    // The workspace signs Copilot in; this process follows it, and gets a pasted token with the keys.
-    let pasted = {
-        let keys = keys.clone();
-        Arc::new(move || keys.get("copilot"))
-    };
-    let copilot_host = copilot_plan::Host { shipped: Shipped::find(), trial: options.trial, token: Some(pasted), follows_account: true };
-    let copilot = Arc::new(Copilot::new(cli("copilot"), Some(data.join("copilot")), Some(data.clone()), copilot_host));
-    let lender = Arc::new(Lender::new(copilot.lending()));
+    // The workspace holds the one Copilot runtime; this process asks it over the role's link.
+    let asks = Asks::default();
     let opencode_cli = cli("opencode");
     let server = Server::new(opencode_cli.clone(), Settings::new(data.join("opencode")));
     let opencode = Arc::new(OpenCode::new(opencode_cli, server.clone()));
@@ -152,7 +146,7 @@ pub async fn run_with(
     let allowed = std::env::var("BOTKINS_PROVIDERS").unwrap_or_default();
     let enabled = |name: &str| allowed.trim().is_empty() || allowed.split(',').any(|id| id.trim() == name);
     let setup = harness::setup(
-        enabled("copilot").then(|| copilot::relay(lender.clone(), Net::shared())),
+        enabled("copilot").then(|| copilot::relay(asks.clone(), Net::shared())),
         enabled("claude").then(|| seam.plan()),
         enabled("opencode").then(|| relay.clone() as _),
     );
@@ -174,10 +168,11 @@ pub async fn run_with(
         billing: notices,
         supervise_commands: true,
         agents,
+        asks: asks.clone(),
     };
     let plans = Plans::with_setup(gateway, options.keys.clone(), options.billing.clone(), setup)
         .with_models("claude", catalog(claude.clone()))
-        .with_models("copilot", catalog(copilot.clone()))
+        .with_models("copilot", copilot_models(asks))
         .with_models("opencode", catalog(opencode));
     let (plans, launcher) = configure(plans);
     let result = match launcher {
@@ -188,8 +183,6 @@ pub async fn run_with(
     plans.shutdown().await;
     relay.shutdown().await;
     server.stop().await;
-    lender.stop().await;
-    copilot.stop().await;
     seam.stop().await;
     tools.shutdown().await;
     claude.stop().await;

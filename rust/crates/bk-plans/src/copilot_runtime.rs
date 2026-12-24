@@ -27,7 +27,7 @@ use std::{
     process::Stdio,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicI64, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -109,10 +109,17 @@ pub struct Launch {
 }
 
 /// The address and headers of one borrowed request.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Borrowed {
     pub url: String,
     pub headers: BTreeMap<String, String>,
+}
+
+/// The headers sign as the person: their names are shown, never their values.
+impl std::fmt::Debug for Borrowed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Borrowed").field("url", &self.url).field("headers", &self.headers.keys().collect::<Vec<_>>()).finish()
+    }
 }
 
 /// Whether a request the runtime makes is one to a model, not a listing or a lookup.
@@ -137,6 +144,8 @@ struct Exchange {
 }
 
 struct Inner {
+    /// Tells this runtime from the one before it.
+    id: u64,
     /// The program that was started.
     program: String,
     stdin: tokio::sync::Mutex<Option<ChildStdin>>,
@@ -207,6 +216,11 @@ impl Runtime {
         }
     }
 
+    /// A number no other runtime of this process has.
+    pub fn id(&self) -> u64 {
+        self.0.id
+    }
+
     /// The program that was started.
     pub fn program(&self) -> &str {
         &self.0.program
@@ -244,7 +258,9 @@ impl Runtime {
         let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
         let (done, exited) = watch::channel(false);
         let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().map_err(|error| failed("EINVAL", error.to_string()))?;
+        static STARTED: AtomicU64 = AtomicU64::new(1);
         let inner = Arc::new(Inner {
+            id: STARTED.fetch_add(1, Ordering::SeqCst),
             program: launch.file.clone(),
             stdin: tokio::sync::Mutex::new(stdin),
             pending: Mutex::default(),
@@ -472,7 +488,8 @@ impl Runtime {
             // The runtime answers a send once it has accepted the message, then makes the request.
             Ok(_) => match tokio::time::timeout(BORROW_LIMIT, receive).await {
                 Ok(Ok(lent)) => Ok(lent),
-                _ => Err(failed("ETIMEDOUT", "GitHub Copilot didn't start the request in time.")),
+                Ok(Err(_)) => Err(RpcError::exit("The Copilot runtime stopped.")),
+                Err(_) => Err(failed("ETIMEDOUT", "GitHub Copilot didn't start the request in time.")),
             },
             Err(error) => Err(error),
         };
@@ -502,6 +519,8 @@ impl Inner {
         for waiting in waiting {
             let _ = waiting.send(Err(RpcError::exit("The Copilot runtime stopped.")));
         }
+        // A borrow that waits for the runtime to make its request won't get one.
+        self.waiting.lock().clear();
     }
 
     /// Writes one message. Stopping the runtime ends a write that is waiting for room in the pipe.
@@ -810,89 +829,87 @@ async fn respond_error(inner: &Arc<Inner>, request: &str, message: &str) -> Resu
     inner.chunk(request, json!({ "data": "", "end": true, "error": { "message": message } })).await
 }
 
-/// How a program is found and how it is started, for [`Lender`].
-pub trait Starts: Send + Sync + 'static {
-    /// What starts a runtime that lends its requests. Called again after the runtime stops.
-    fn launch(&self) -> bk_core::BoxFuture<Result<Launch, bk_base::Error>>;
-    /// What the runtime's sign-in rests on. When it changes, the runtime is started again.
-    fn stamp(&self) -> String {
-        String::new()
-    }
+/// Where a borrow gets its runtime: the host's one.
+pub trait Slot: Send + Sync {
+    /// The runtime that runs, or a new one.
+    fn runtime(&self) -> bk_core::BoxFuture<Result<Runtime, bk_base::Error>>;
 }
 
-/// The runtime that lends one request's sign-in, started on first use. Implements what
+/// Lends one request's sign-in at a time from the host's runtime. Implements what
 /// `bk_gateway::copilot::Borrow` asks: the headers that sign a request to the model API.
-pub struct Lender<S: Starts> {
-    starts: S,
-    state: tokio::sync::Mutex<Lending>,
-}
-
+///
+/// One session serves several borrows: a session started soon after another closed is slow to begin,
+/// and it is replaced after a while. A session that failed is not used again.
 #[derive(Default)]
-struct Lending {
-    runtime: Option<Runtime>,
-    session: Option<(String, usize)>,
-    /// The sign-in the runtime was started with.
-    stamp: String,
+pub struct Lender {
+    /// One borrow at a time.
+    turn: tokio::sync::Mutex<()>,
+    session: Mutex<Option<Session>>,
+    /// Counts sign-ins and sign-outs: what was borrowed across one is not used.
+    generation: AtomicU64,
 }
 
-impl<S: Starts> Lender<S> {
-    /// A lender that starts its runtime the way `starts` says.
-    pub fn new(starts: S) -> Self {
-        Self { starts, state: tokio::sync::Mutex::new(Lending::default()) }
+struct Session {
+    runtime: u64,
+    generation: u64,
+    id: String,
+    uses: usize,
+}
+
+impl Lender {
+    /// Borrows one request's address and headers for `model`. A borrow costs nothing, so one that was
+    /// lost is made again: once when the runtime ended under it, and after a sign-in or sign-out, so
+    /// that the answer is the account that is signed in now.
+    pub async fn borrow(&self, slot: &dyn Slot, model: Option<&str>) -> Result<Borrowed, bk_base::Error> {
+        let _turn = self.turn.lock().await;
+        let (mut died, mut changed) = (false, 0);
+        loop {
+            let generation = self.generation.load(Ordering::SeqCst);
+            let runtime = slot.runtime().await?;
+            let outcome = self.once(&runtime, generation, model).await;
+            if self.generation.load(Ordering::SeqCst) != generation && changed < 3 {
+                changed += 1;
+                continue;
+            }
+            if outcome.is_err() && runtime.is_closed() && !died {
+                died = true;
+                continue;
+            }
+            return outcome.map_err(|error| bk_base::Error::new(error.message));
+        }
     }
 
-    /// Borrows one request's address and headers for `model`. One borrow runs at a time. One session
-    /// serves several borrows: a session started soon after another closed is slow to begin, and it
-    /// is replaced after a while. A session that failed is not used again.
-    pub async fn borrow(&self, model: Option<&str>) -> Result<Borrowed, bk_base::Error> {
-        let mut state = self.state.lock().await;
-        let stamp = self.starts.stamp();
-        if state.stamp != stamp
-            && let Some(old) = state.runtime.take()
-        {
-            tokio::spawn(async move { old.stop().await });
-        }
-        let runtime = match state.runtime.clone().filter(|runtime| !runtime.is_closed()) {
-            Some(runtime) => runtime,
-            None => {
-                let launch = self.starts.launch().await?;
-                let runtime = Runtime::start(&launch).await.map_err(|error| bk_base::Error::new(error.message))?;
-                state.runtime = Some(runtime.clone());
-                state.session = None;
-                state.stamp = stamp;
-                runtime
+    async fn once(&self, runtime: &Runtime, generation: u64, model: Option<&str>) -> Result<Borrowed, RpcError> {
+        let kept = self.session.lock().take();
+        let session = match kept {
+            Some(kept) if kept.runtime == runtime.id() && kept.generation == generation && kept.uses < BORROWS_PER_SESSION => kept,
+            old => {
+                // Another runtime's session went with it.
+                if let Some(old) = old.filter(|old| old.runtime == runtime.id()) {
+                    let runtime = runtime.clone();
+                    tokio::spawn(async move { runtime.delete_session(&old.id).await });
+                }
+                Session { runtime: runtime.id(), generation, id: runtime.open_session(model).await?, uses: 0 }
             }
         };
-        if state.session.as_ref().is_some_and(|(_, uses)| *uses >= BORROWS_PER_SESSION)
-            && let Some((old, _)) = state.session.take()
-        {
+        let id = session.id.clone();
+        // Kept before it is used, so that a stop finds it.
+        *self.session.lock() = Some(Session { uses: session.uses + 1, ..session });
+        let lent = runtime.borrow(&id, model).await;
+        if lent.is_err() && self.session.lock().take_if(|held| held.id == id).is_some() {
             let runtime = runtime.clone();
-            tokio::spawn(async move { runtime.delete_session(&old).await });
+            tokio::spawn(async move { runtime.delete_session(&id).await });
         }
-        if state.session.is_none() {
-            let id = runtime.open_session(model).await.map_err(|error| bk_base::Error::new(error.message))?;
-            state.session = Some((id, 0));
-        }
-        let Some((session, uses)) = state.session.as_mut() else { return Err(bk_base::Error::new("GitHub Copilot didn't start a session.")) };
-        *uses += 1;
-        let session = session.clone();
-        match runtime.borrow(&session, model).await {
-            Ok(lent) => Ok(lent),
-            Err(error) => {
-                state.session = None;
-                let runtime = runtime.clone();
-                tokio::spawn(async move { runtime.delete_session(&session).await });
-                Err(bk_base::Error::new(error.message))
-            }
-        }
+        lent
     }
 
-    /// Stops the runtime.
-    pub async fn stop(&self) {
-        let mut state = self.state.lock().await;
-        state.session = None;
-        if let Some(runtime) = state.runtime.take() {
-            runtime.stop().await;
-        }
+    /// The sign-in changed: the next borrow, and one that runs, asks anew.
+    pub fn forget(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The session this runtime holds for borrows, to delete before it is stopped.
+    pub fn take_session(&self, runtime: u64) -> Option<String> {
+        self.session.lock().take_if(|held| held.runtime == runtime).map(|held| held.id)
     }
 }

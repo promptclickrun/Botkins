@@ -99,4 +99,5 @@ parking_lot = "0.12"
 anyhow.workspace = true
 async-trait = "0.1"
 axum = { version = "0.8.8", default-features = false, features = ["http1", "json", "tokio"] }
+bk-ipc = { path = "../bk-ipc" }
 tempfile = "3"

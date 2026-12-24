@@ -407,7 +407,7 @@ impl Handler for UsesTools {
 fn with_harness(host: &Assembly, harness: UsesTools) {
     let (ours, theirs) = tokio::io::duplex(1 << 20);
     let (read, write) = tokio::io::split(ours);
-    let from = FromHarness::new(Arc::downgrade(&host.ws), Arc::downgrade(&host.engine), host.care.disk.clone(), host.harness.clone());
+    let from = FromHarness::new(Arc::downgrade(&host.ws), Arc::downgrade(&host.engine), host.care.disk.clone(), host.harness.clone(), host.plans.copilot());
     let peer = Peer::connect(read, write, from, Options::default());
     let serves = Serves { ws: Arc::downgrade(&host.ws), plans: host.plans.clone(), scrubbing: host.scrubbing.clone(), link: host.harness.clone() };
     tokio::spawn(serves.serve(peer, 1));
@@ -1039,7 +1039,7 @@ async fn delegating(dir: &Path) -> (Assembly, String, Delegates) {
 fn with_delegates(host: &Assembly, harness: Delegates) {
     let (ours, theirs) = tokio::io::duplex(1 << 20);
     let (read, write) = tokio::io::split(ours);
-    let from = FromHarness::new(Arc::downgrade(&host.ws), Arc::downgrade(&host.engine), host.care.disk.clone(), host.harness.clone());
+    let from = FromHarness::new(Arc::downgrade(&host.ws), Arc::downgrade(&host.engine), host.care.disk.clone(), host.harness.clone(), host.plans.copilot());
     let peer = Peer::connect(read, write, from, Options::default());
     let serves = Serves { ws: Arc::downgrade(&host.ws), plans: host.plans.clone(), scrubbing: host.scrubbing.clone(), link: host.harness.clone() };
     tokio::spawn(serves.serve(peer, 1));

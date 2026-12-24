@@ -132,6 +132,11 @@ pub mod ask {
     /// `[{ name, description?, annotations? }]`, or null when the server can't be listed in time. Optional:
     /// a workspace without it makes the menu list only the tools a session has already seen.
     pub const MCP_TOOLS: &str = "mcp.tools";
+    /// The address and headers that sign one request to Copilot's model API: `{ model? }`. The workspace holds the
+    /// Copilot runtime. Answers `{ url, headers }`; the headers sign as the person and are never written anywhere.
+    pub const COPILOT_LEND: &str = "copilot.lend";
+    /// The models of the person's Copilot plan, as the workspace's runtime lists them: `{ refresh? }`. Answers a list.
+    pub const COPILOT_MODELS: &str = "copilot.models";
 }
 
 /// What the harness tells the workspace. Nobody answers. Those of one session come in order.

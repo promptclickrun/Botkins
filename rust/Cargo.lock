@@ -1245,6 +1245,7 @@ dependencies = [
  "bk-guests",
  "bk-images",
  "bk-inbox",
+ "bk-ipc",
  "bk-learning",
  "bk-linkextras",
  "bk-mac",
