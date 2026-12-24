@@ -1,0 +1,2 @@
+# What the Docker image does not take from here (desktop/Dockerfile copies the sources only).
+target

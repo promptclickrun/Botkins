@@ -1,0 +1,32 @@
+[package]
+name = "bk-spaces"
+description = "Spaces, the Feed, Ideas and Goals of the board, panel snapshots and the folders of goals."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bk-base = { path = "../bk-base" }
+bk-cards = { path = "../bk-cards" }
+bk-core = { path = "../bk-core" }
+bk-memory = { path = "../bk-memory" }
+bk-routines = { path = "../bk-routines" }
+bk-state = { path = "../bk-state" }
+bk-team = { path = "../bk-team" }
+bk-teamwork = { path = "../bk-teamwork" }
+flate2 = "1"
+parking_lot = "0.12"
+regex = "1"
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["sync", "rt", "time", "macros"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+tracing.workspace = true
+url = "2"
+
+[dev-dependencies]
+base64.workspace = true
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

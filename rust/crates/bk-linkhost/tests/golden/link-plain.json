@@ -1,0 +1,259 @@
+{
+ "version": 1,
+ "serverId": "oUbe5j1oaoqydlCW",
+ "publicKey": "U2AVDZIbjcxwjVD4K4YwBmsbkqeCZaVhl1STu58mtSs",
+ "privateKey": "QD3nCCWQhhl-FqbCmiIpqT6u0S_5yWJVhvIXmaO1338",
+ "port": 47610,
+ "enabled": false,
+ "name": "",
+ "devices": [
+  {
+   "id": "aeV37sVNy_2c",
+   "name": "Phone",
+   "person": "Colt",
+   "platform": "ios",
+   "kind": "phone",
+   "publicKey": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk",
+   "createdAt": 1797901976877,
+   "lastSeenAt": 1797901976877
+  },
+  {
+   "id": "MuSvY0QMXV-x",
+   "name": "Sam's phone",
+   "platform": "android",
+   "kind": "phone",
+   "publicKey": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg",
+   "memberId": "m_sam0000001",
+   "createdAt": 1797901976877,
+   "lastSeenAt": 1797901976877
+  }
+ ],
+ "looks": {},
+ "screen": "off",
+ "push": {},
+ "sources": {},
+ "profiles": {
+  "owner": null,
+  "members": {}
+ },
+ "team": {
+  "name": "My team",
+  "roles": [
+   {
+    "id": "r_guest",
+    "name": "Guest",
+    "perms": {
+     "agents": [
+      "view",
+      "chat"
+     ],
+     "today": [
+      "view"
+     ],
+     "skills": [
+      "read",
+      "use"
+     ],
+     "mcp": [
+      "view",
+      "use"
+     ],
+     "plugins": [
+      "view",
+      "use"
+     ],
+     "settings": [],
+     "chats": [
+      "view",
+      "create",
+      "invite",
+      "control",
+      "manage",
+      "delete",
+      "export",
+      "upload",
+      "voice"
+     ],
+     "routines": [
+      "view"
+     ],
+     "workflows": [
+      "view"
+     ],
+     "projects": [],
+     "tasks": [],
+     "wiki": []
+    },
+    "bots": []
+   },
+   {
+    "id": "r_collab",
+    "name": "Collaborator",
+    "perms": {
+     "agents": [
+      "view",
+      "chat",
+      "create",
+      "manage"
+     ],
+     "today": [
+      "view",
+      "use",
+      "create",
+      "manage"
+     ],
+     "skills": [
+      "read",
+      "use",
+      "create",
+      "manage"
+     ],
+     "mcp": [
+      "view",
+      "use"
+     ],
+     "plugins": [
+      "view",
+      "use"
+     ],
+     "settings": [],
+     "chats": [
+      "view",
+      "create",
+      "invite",
+      "control",
+      "manage",
+      "delete",
+      "export",
+      "upload",
+      "voice"
+     ],
+     "routines": [
+      "view",
+      "use",
+      "create",
+      "manage"
+     ],
+     "workflows": [
+      "view",
+      "use",
+      "approve",
+      "create",
+      "manage"
+     ],
+     "projects": [],
+     "tasks": [],
+     "wiki": []
+    },
+    "bots": "all"
+   },
+   {
+    "id": "r_admin",
+    "name": "Admin",
+    "perms": {
+     "agents": [
+      "view",
+      "chat",
+      "create",
+      "manage",
+      "delete"
+     ],
+     "today": [
+      "view",
+      "use",
+      "create",
+      "manage",
+      "delete"
+     ],
+     "skills": [
+      "read",
+      "use",
+      "create",
+      "manage",
+      "delete"
+     ],
+     "mcp": [
+      "view",
+      "use",
+      "create",
+      "manage",
+      "delete"
+     ],
+     "plugins": [
+      "view",
+      "use",
+      "install",
+      "manage",
+      "uninstall"
+     ],
+     "settings": [
+      "view",
+      "manage"
+     ],
+     "chats": [
+      "view",
+      "create",
+      "invite",
+      "control",
+      "manage",
+      "delete",
+      "export",
+      "upload",
+      "voice"
+     ],
+     "routines": [
+      "view",
+      "use",
+      "create",
+      "manage",
+      "delete"
+     ],
+     "workflows": [
+      "view",
+      "use",
+      "approve",
+      "create",
+      "manage",
+      "delete"
+     ],
+     "projects": [
+      "view",
+      "contribute",
+      "deleteTodo",
+      "files"
+     ],
+     "tasks": [
+      "view",
+      "create",
+      "review"
+     ],
+     "wiki": [
+      "view",
+      "manage"
+     ]
+    },
+    "bots": "all"
+   }
+  ],
+  "groups": [
+   {
+    "id": "g_everyone",
+    "name": "Everyone",
+    "roleId": "r_guest"
+   }
+  ],
+  "members": [],
+  "invites": [],
+  "requests": [],
+  "chats": {},
+  "views": {},
+  "spaces": {},
+  "spaceCopies": [],
+  "linkSharing": false
+ },
+ "relay": {
+  "enabled": true,
+  "url": "https://relay.botkins.app",
+  "key": null
+ }
+}

@@ -1,0 +1,313 @@
+//! Codex's own program running a chat, against a stand-in that speaks its app server's protocol.
+// The stand-in is started through a shell script.
+#![cfg(unix)]
+#![allow(clippy::result_large_err)]
+
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
+
+use bk_codex::{CodexAgent, Options};
+use bk_next::{
+    agents::{Agent, AgentSession, Agents, Desk},
+    bridge::{Bridge, BridgeCall, ToolHandler},
+    failure::Failure,
+    workspace::testing::{Scripted, Seen},
+};
+use bk_plans::resolver::{CliOptions, ProviderCli};
+use bk_proto::session::{Send as SendParams, Sent, Spec, ToolAnswer};
+use serde_json::{Map, Value, json};
+use tokio_util::sync::CancellationToken;
+
+const FAKE: &str = r#"
+const fs = require('node:fs');
+const here = __dirname;
+if (process.argv[2] === '--version') { console.log('codex-cli 0.200.1'); process.exit(0); }
+const say = (message) => process.stdout.write(JSON.stringify(message) + '\n');
+const tell = (method, params) => say({ method, params });
+let bridge, policy, asked = 0;
+const waiting = new Map();
+const ask = (method, params) => new Promise((done) => { const id = 's' + ++asked; waiting.set(id, done); say({ id, method, params }); });
+const ended = (threadId, status = 'completed', error) => tell('turn/completed', { threadId, turn: { id: 'turn-1', status, error, durationMs: 5 } });
+const reply = (threadId, text) => {
+  tell('item/started', { threadId, item: { id: 'msg', type: 'agentMessage', text: '' } });
+  tell('item/agentMessage/delta', { threadId, itemId: 'msg', delta: text });
+  tell('item/completed', { threadId, item: { id: 'msg', type: 'agentMessage', text } });
+  const used = { inputTokens: 100, cachedInputTokens: 40, outputTokens: 7, totalTokens: 107 };
+  tell('thread/tokenUsage/updated', { threadId, tokenUsage: { total: used, last: used, modelContextWindow: 200000 } });
+};
+async function turn(threadId, text) {
+  const command = { id: 'cmd', type: 'commandExecution', command: 'touch made', cwd: '/tmp', status: 'inProgress' };
+  if (text.includes('run')) {
+    tell('item/started', { threadId, item: command });
+    let said = 'unasked';
+    if (policy === 'untrusted') said = (await ask('item/commandExecution/requestApproval', { threadId, itemId: 'cmd', command: command.command, cwd: command.cwd })).decision;
+    tell('item/completed', { threadId, item: { ...command, status: said === 'decline' ? 'declined' : 'completed', aggregatedOutput: '' } });
+    reply(threadId, said);
+  } else if (text.includes('tool')) {
+    const item = { id: 'mcp', type: 'mcpToolCall', server: 'botkins', tool: 'bot_memory', arguments: { note: 'tea' }, status: 'inProgress' };
+    tell('item/started', { threadId, item });
+    const answer = await fetch(bridge.url, { method: 'POST', headers: { ...bridge.http_headers, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: item.tool, arguments: item.arguments } }) });
+    const { result } = await answer.json();
+    tell('item/completed', { threadId, item: { ...item, status: 'completed', result } });
+    reply(threadId, result.content[0].text);
+  } else if (text.includes('die')) {
+    tell('item/started', { threadId, item: command });
+    setTimeout(() => process.exit(1), 100);
+    return;
+  } else if (text.includes('wait')) {
+    return;
+  } else {
+    reply(threadId, 'Hello from Codex.');
+  }
+  ended(threadId);
+}
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, method, params, result } = JSON.parse(line);
+  fs.appendFileSync(here + '/log.jsonl', line + '\n');
+  if (!method) { waiting.get(id)?.(result); return; }
+  if (id === undefined) return;
+  const answer = (value) => say({ id, result: value });
+  if (method === 'initialize') return answer({ userAgent: 'botkins/9.8.7 (stand-in)' });
+  if (method === 'account/read') return answer(JSON.parse(fs.readFileSync(here + '/account.json', 'utf8')));
+  if (method === 'model/list') return answer({ data: [{ id: 'gpt-test', model: 'gpt-test', displayName: 'GPT Test', isDefault: true, supportedReasoningEfforts: [] }] });
+  if (method === 'thread/start' || method === 'thread/resume') {
+    bridge = params.config['mcp_servers.botkins']; policy = params.approvalPolicy;
+    return answer({ thread: { id: params.threadId ?? 'thr-1' } });
+  }
+  if (method === 'turn/start') {
+    answer({ turn: { id: 'turn-1' } });
+    return void turn(params.threadId, params.input[0].text);
+  }
+  if (method === 'turn/interrupt') { answer({}); return ended(params.threadId, 'interrupted'); }
+  if (method === 'thread/unsubscribe') { answer({}); return tell('thread/closed', { threadId: params.threadId }); }
+  if (method === 'thread/read') return answer({ thread: { status: { type: 'active' } } });
+  answer({});
+});
+"#;
+
+fn node() -> PathBuf {
+    let found = std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|folder| folder.join("node")).find(|file| file.is_file()));
+    found.unwrap_or_else(|| PathBuf::from("/opt/homebrew/bin/node"))
+}
+
+struct World {
+    folder: tempfile::TempDir,
+    workspace: Arc<Scripted>,
+    bridge: Arc<Bridge>,
+    session: Arc<OnceLock<Arc<dyn AgentSession>>>,
+}
+
+struct Handler(Arc<OnceLock<Arc<dyn AgentSession>>>);
+
+impl ToolHandler for Handler {
+    fn call(&self, call: BridgeCall, cancel: CancellationToken) -> futures_util::future::BoxFuture<'static, ToolAnswer> {
+        let session = self.0.get().cloned().expect("a session");
+        Box::pin(async move { session.bridge_call(call, cancel).await })
+    }
+}
+
+impl World {
+    async fn new(account: &str) -> World {
+        let folder = tempfile::tempdir().unwrap();
+        let script = folder.path().join("codex");
+        fs::write(&script, format!("#!{}\n{FAKE}", node().display())).unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::create_dir(folder.path().join("home")).unwrap();
+        let session: Arc<OnceLock<Arc<dyn AgentSession>>> = Arc::default();
+        let bridge = Arc::new(Bridge::start(Arc::new(Handler(session.clone()))).await.unwrap());
+        let world = World { folder, workspace: Scripted::new(), bridge, session };
+        world.account(account);
+        world
+    }
+
+    fn path(&self) -> &Path {
+        self.folder.path()
+    }
+
+    /// What `account/read` answers from now on; the sign-in file changes as it does with Codex's.
+    fn account(&self, kind: &str) {
+        let account = match kind {
+            "out" => json!({"account": null, "requiresOpenaiAuth": true}),
+            "own" | "own and a plan" => json!({"account": null, "requiresOpenaiAuth": false}),
+            "chatgpt in the keychain" => json!({"account": {"type": "chatgpt"}, "requiresOpenaiAuth": true}),
+            kind => json!({"account": {"type": kind}, "requiresOpenaiAuth": true}),
+        };
+        fs::write(self.path().join("account.json"), account.to_string()).unwrap();
+        let file = self.path().join("home/auth.json");
+        match kind {
+            "chatgpt" | "own and a plan" => fs::write(file, r#"{"tokens":{"access_token":"made-up","account_id":"one"}}"#).unwrap(),
+            "chatgpt in the keychain" => drop(fs::remove_file(file)),
+            kind => fs::write(file, kind).unwrap(),
+        }
+    }
+
+    fn agent(&self) -> CodexAgent {
+        let script = self.path().join("codex").to_string_lossy().into_owned();
+        let mut options = CliOptions::new("codex", Some(&self.path().join("data")));
+        options.override_path = Some(Arc::new(move || Some(script.clone())));
+        CodexAgent::new(Options {
+            cli: ProviderCli::new(options),
+            home: Some(self.path().join("home")),
+            data_dir: Some(self.path().join("data")),
+            version: "1.0.0".into(),
+        })
+    }
+
+    async fn open(&self, agent: &CodexAgent, approval: &str, established: bool) -> Arc<dyn AgentSession> {
+        let spec: Spec = serde_json::from_value(json!({
+            "sessionId": "chat-1", "folder": self.path(), "approval": approval, "established": established, "hasReplies": established,
+            "model": {"provider": "codex", "model": "gpt-test", "reasoningEffort": "low"},
+            "tools": [{"name": "bot_memory", "description": "Remembers.", "parameters": {"type": "object"}}],
+        }))
+        .unwrap();
+        let desk = Desk { workspace: self.workspace.clone(), bridge: self.bridge.clone(), data_dir: self.path().join("data"), compute: None };
+        agent.open(spec, desk).await.unwrap()
+    }
+
+    /// What Codex was sent for this method, the newest last.
+    fn sent(&self, method: &str) -> Vec<Value> {
+        let log = fs::read_to_string(self.path().join("log.jsonl")).unwrap_or_default();
+        log.lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|line| line["method"] == method)
+            .map(|line| line["params"].clone())
+            .collect()
+    }
+}
+
+async fn say(session: &Arc<dyn AgentSession>, prompt: &str) -> Result<Sent, Failure> {
+    let message = Map::from_iter([("prompt".to_owned(), json!(prompt))]);
+    let params = SendParams { session_id: "chat-1".into(), turn: format!("run-{prompt}"), message, timeout_ms: None };
+    tokio::time::timeout(Duration::from_secs(30), session.send(params, CancellationToken::new())).await.expect("a turn that ends")
+}
+
+fn model() -> Map<String, Value> {
+    Map::from_iter([("provider".to_owned(), json!("codex")), ("model".to_owned(), json!("gpt-test"))])
+}
+
+#[tokio::test]
+async fn the_sign_in_alone_says_who_answers() {
+    let world = World::new("chatgpt").await;
+    let agent = world.agent();
+    assert!(!agent.runs(&model()).await, "a ChatGPT plan stays on the gateway");
+    assert!(agent.models().await.is_none());
+    assert!(!agent.runs(&Map::from_iter([("provider".to_owned(), json!("claude"))])).await);
+    for (kind, runs) in
+        [("apiKey", true), ("out", false), ("amazonBedrock", true), ("gcp", true), ("own and a plan", false), ("own", true), ("chatgpt in the keychain", true)]
+    {
+        world.account(kind);
+        assert_eq!(agent.runs(&model()).await, runs, "{kind}");
+    }
+    let asked = world.sent("account/read").len();
+    assert!(agent.runs(&model()).await);
+    assert_eq!(world.sent("account/read").len(), asked, "kept until the sign-in changes");
+    agent.changed();
+    assert!(agent.runs(&model()).await);
+    assert_eq!(world.sent("account/read").len(), asked + 1);
+    // What the harness reports: Codex's own list ahead of the gateway's, and the plan as connected.
+    let agents = Agents::new(vec![Arc::new(agent)]);
+    let gateway = json!([{"provider": "claude", "id": "other", "available": true}]);
+    let listed = agents.listed(gateway).await;
+    assert_eq!((listed[0]["provider"].as_str(), listed[0]["id"].as_str(), listed[0]["source"].as_str()), (Some("codex"), Some("gpt-test"), Some("chatgpt")));
+    assert_eq!((listed[0]["available"].as_bool(), listed[0]["recommended"].as_bool(), listed[1]["id"].as_str()), (Some(true), Some(true), Some("other")));
+    let plans = agents.connected(json!([{"id": "codex", "name": "ChatGPT", "connected": false, "message": "Codex is set up with an API key."}])).await;
+    assert_eq!((plans[0]["connected"].as_bool(), plans[0]["description"].as_str()), (Some(true), Some("Use models from ChatGPT.")));
+    assert!(plans[0].get("message").is_none());
+    agents.stop().await;
+}
+
+#[tokio::test]
+async fn a_chat_streams_asks_uses_botkins_tools_and_stops() {
+    let world = World::new("apiKey").await;
+    let agent = world.agent();
+    let session = world.open(&agent, "ask", false).await;
+    world.session.set(session.clone()).ok().unwrap();
+    let asked = json!({"role": "user", "text": "hello", "time": 1});
+    *world.workspace.history.lock().unwrap() = vec![asked.clone()];
+
+    assert_eq!(say(&session, "hello").await.unwrap().text, "Hello from Codex.");
+    assert_eq!(world.workspace.events("assistant.message_delta")[0].data["deltaContent"], "Hello from Codex.");
+    let usage = &world.workspace.events("assistant.usage")[0].data;
+    assert_eq!((usage["inputTokens"].as_u64(), usage["cacheReadTokens"].as_u64(), usage["metered"].as_bool()), (Some(60), Some(40), Some(true)));
+    let start = &world.sent("thread/start")[0];
+    assert_eq!((start["approvalPolicy"].as_str(), start["sandbox"].as_str()), (Some("untrusted"), Some("read-only")));
+
+    // Allowed: the card comes first, and the start is saved before the yes.
+    assert_eq!(say(&session, "run").await.unwrap().text, "accept");
+    let log = world.workspace.log();
+    let card = log.iter().position(|seen| matches!(seen, Seen::Permission(_))).unwrap();
+    assert!(log[card..].iter().any(|seen| matches!(seen, Seen::Started { call, .. } if call == "cmd")));
+    let Seen::Permission(card) = &log[card] else { unreachable!() };
+    assert_eq!((card["kind"].as_str(), card["toolCallId"].as_str()), (Some("shell"), Some("cmd")));
+
+    *world.workspace.on_permission.lock().unwrap() = Some(Box::new(|_| json!({"allow": false})));
+    assert_eq!(say(&session, "run again").await.unwrap().text, "decline");
+
+    assert_eq!(say(&session, "tool").await.unwrap().text, "ok");
+    assert!(world.workspace.log().iter().any(|seen| matches!(seen, Seen::Tool { name, args } if name == "bot_memory" && args["note"] == "tea")));
+
+    let stopping = session.clone();
+    let turn = tokio::spawn(async move { say(&stopping, "wait").await });
+    while !world.workspace.log().iter().any(|seen| matches!(seen, Seen::Steerable(turn, true) if turn == "run-wait")) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    session.abort();
+    turn.await.unwrap().unwrap();
+    assert_eq!(world.sent("turn/interrupt").len(), 1);
+    assert!(!session.is_working());
+
+    // Closed and opened again by a host that started anew: the same thread, told what another model
+    // answered in between and nothing it has heard itself.
+    session.close(false).await;
+    agent.stop().await;
+    *world.workspace.history.lock().unwrap() = vec![
+        asked,
+        json!({"role": "assistant", "text": "heard by the thread", "time": 2}),
+        json!({"role": "user", "text": "asked of another model", "time": 3}),
+        json!({"role": "assistant", "text": "its answer", "time": 4}),
+        json!({"role": "user", "text": "hello", "time": 5}),
+    ];
+    let agent = world.agent();
+    let again = world.open(&agent, "ask", true).await;
+    assert!(again.opened().resumed);
+    say(&again, "hello").await.unwrap();
+    let words = world.sent("turn/start").last().unwrap()["input"][0]["text"].as_str().unwrap().to_owned();
+    assert!(words.contains("asked of another model") && words.contains("its answer") && !words.contains("heard by the thread"), "{words}");
+    assert_eq!(world.sent("thread/resume")[0]["threadId"], "thr-1");
+    assert_eq!(world.sent("thread/start").len(), 1);
+    again.close(true).await;
+    agent.stop().await;
+}
+
+#[tokio::test]
+async fn run_everything_asks_nothing() {
+    let world = World::new("apiKey").await;
+    let agent = world.agent();
+    let session = world.open(&agent, "all", false).await;
+    assert_eq!(say(&session, "run").await.unwrap().text, "unasked");
+    assert!(!world.workspace.log().iter().any(|seen| matches!(seen, Seen::Permission(_))));
+    // What Codex did by itself is still on record.
+    assert!(world.workspace.log().iter().any(|seen| matches!(seen, Seen::Started { call, .. } if call == "cmd")));
+    assert_eq!(world.sent("thread/start")[0]["sandbox"], "danger-full-access");
+    agent.stop().await;
+}
+
+#[tokio::test]
+async fn a_program_that_dies_with_a_call_open_ends_the_turn_and_names_it() {
+    let world = World::new("apiKey").await;
+    let agent = world.agent();
+    let session = world.open(&agent, "all", false).await;
+    let failure = say(&session, "die").await.unwrap_err();
+    assert!(failure.message.contains("touch made") && failure.message.contains("may have been done"), "{}", failure.message);
+    // No code, so that the workspace doesn't send it again by itself.
+    assert_eq!(failure.code, None);
+    assert_eq!(world.workspace.events("tool.execution_complete")[0].data["success"], false);
+    assert_eq!(world.sent("turn/start").len(), 1);
+    agent.stop().await;
+}

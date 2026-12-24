@@ -1,0 +1,27 @@
+name: Two tests
+on:
+  push:
+    branches: ["two-tests"]
+permissions:
+  contents: read
+jobs:
+  two:
+    name: The replayed tests that were red (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest] }
+    timeout-minutes: 40
+    env: { TZ: America/Chicago }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: (cd desktop && npm ci --ignore-scripts --no-audit --no-fund && node scripts/build-widget-icons.mjs) && (cd mobile && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Record the JavaScript host's answers on this system
+        run: |
+          cd rust
+          for crate in bk-gateway bk-secure; do (cd crates/$crate && for one in tests/generate*.mjs; do node "$one"; done); done
+          git status --short
+      - run: cd rust && cargo test --locked --no-fail-fast -p bk-gateway -p bk-secure

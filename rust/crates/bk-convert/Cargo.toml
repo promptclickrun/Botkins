@@ -1,0 +1,29 @@
+[package]
+name = "bk-convert"
+description = "Moving bots with their chats, memory, routines and goals from one of the person's computers to another."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Only for the tests that end a process at a named step. Nothing turns it on in a build of the app.
+crash-points = []
+
+[dependencies]
+async-trait = "0.1"
+base64.workspace = true
+bk-base = { path = "../bk-base" }
+flate2 = "1"
+icu_collator = "2"
+indexmap = "2"
+parking_lot = "0.12"
+regex = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros", "test-util"] }
+tempfile = "3"

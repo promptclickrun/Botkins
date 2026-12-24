@@ -53,6 +53,176 @@ const same = (a, b) => typeof a === "string" && typeof b === "string" && a.lengt
 const fold = (value) => String(value ?? "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 const guestLink = /https?:\/\/[^\s<>()"']+\/g#[^\s<>()"']+/gi;
 
+// ── What a guest never learns: the folders of this computer ──
+// Of every path on it only the name at its end is left. The detector that makes paths into links (path-detector.mjs)
+// holds back where it is unsure; this one does the reverse, and reads code and link targets too.
+const WEB = /(?:https?|wss?|ftp|mailto|tel):[^\s<>"'`]*|www\.[^\s<>"'`]*|(?<![a-z0-9.-])[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::[0-9]+)?\/[^\s<>"'`]*/gi;
+// Where a path starts: a file address (an editor's links too), a drive, a network share, a home folder, or the root.
+const ROOT = /(?:file:|(?:vscode(?:-insiders)?|vscodium|cursor|windsurf|zed):\/\/file)[\\/]+|(?:\$\{?HOME\}?|%USERPROFILE%)[\\/]+|[a-z]:[\\/]+|\\{2,}|~[\\/]+|\//gi;
+const WORD = /[^\\/"`<>|*?“” \u00a0\u202f\t\r\n]*/y;
+const SPACES = /[ \u00a0\u202f]*/y;
+const SEPARATORS = /[\\/]*/y;
+// What a "/" is joined to when it starts no path: "and/or", "3/4", "./src", "$/hour". Scripts that write no spaces
+// between words are not here, so a path right after one is still found.
+const JOINED = /[A-Za-z0-9\u00c0-\u024f\u0370-\u04ff._~\/\\%+&#$)\]}-]/;
+// A folder's name with spaces in it: "Application Support", "Google Drive - Home".
+const TITLED = /^(?:[\p{Lu}\p{Lt}\p{N}(&+#_[]|[-–—]$)/u;
+// What follows such a name ends in a file's name, so the words before it were a folder's.
+const FILE_NEXT = /^[\\/](?:[^ \t\r\n\\/"`<>|*?]+(?: [^ \t\r\n\\/"`<>|*?]+){0,2}[\\/]){0,6}[^ \t\r\n\\/"`<>|*?]+\.[a-z0-9]{1,8}(?:[^a-z0-9]|$)/i;
+const CLOSING = { '"': '"', "'": "'", "`": "`", "<": ">", "“": "”", "‘": "’" };
+const OPEN = "([{";
+const SHUT = ")]}";
+const ENDING = ",;:.!?>\"'`’”";
+const past = (pattern, text, at) => ((pattern.lastIndex = at), at + (pattern.exec(text)?.[0].length ?? 0));
+
+/** Says whether the quote or bracket that opened before a path closes after `end`, on the same line. Looked for once. */
+function closer(text, mark) {
+  let close = -2;
+  let eol = -2;
+  return (end) => {
+    if (!mark) return false;
+    if (close !== -1 && close < end) close = text.indexOf(mark, end);
+    if (eol !== -1 && eol < end) eol = text.indexOf("\n", end);
+    return close >= 0 && (eol < 0 || eol > close);
+  };
+}
+
+/** A word without what ends the sentence or the bracket it stands in: "plan.md)," is "plan.md", "(v1.2)" stays. */
+function bare(word) {
+  const spare = [0, 0, 0];
+  for (const c of word) {
+    if (OPEN.includes(c)) spare[OPEN.indexOf(c)]--;
+    if (SHUT.includes(c)) spare[SHUT.indexOf(c)]++;
+  }
+  let end = word.length;
+  for (; end; end--) {
+    const c = word[end - 1];
+    if (ENDING.includes(c)) continue;
+    if (!(spare[SHUT.indexOf(c)] > 0)) break;
+    spare[SHUT.indexOf(c)]--;
+  }
+  return word.slice(0, end);
+}
+
+/**
+ * Counts in `open` the brackets that stand open after `text[from..to]`, line by line. Says whether one closes there that
+ * was not opened in it and stands open `around`.
+ */
+function count(open, text, from, to, around) {
+  for (let at = from; at < to; at++) {
+    if (text[at] === "\n") open.fill(0);
+    const opens = OPEN.indexOf(text[at]);
+    if (opens >= 0) open[opens]++;
+    const shuts = SHUT.indexOf(text[at]);
+    if (shuts < 0) continue;
+    if (open[shuts]) open[shuts]--;
+    else if (around?.[shuts]) return true;
+  }
+  return false;
+}
+
+/** Where the folder name that starts at `from`, and has a space at `space`, ends: -1 when it goes no further than that. */
+function spacedName(text, from, space, windows, closes, folders, leaves) {
+  // "run.sh input/data" is a file and what follows it, not a folder.
+  if (!windows && /\.[a-z0-9]{1,6}$/i.test(bare(text.slice(from, space)))) return -1;
+  let at = space;
+  let titled = true;
+  for (let words = 2; words <= 8; words++) {
+    const start = past(SPACES, text, at);
+    const end = past(WORD, text, start);
+    if (start === at || end === start) return -1;
+    titled &&= TITLED.test(text.slice(start, end));
+    at = end;
+    if (text[end] !== "/" && text[end] !== "\\") continue;
+    const name = text.slice(from, end);
+    // No name runs on past the bracket that the whole path stands in.
+    if (leaves(end)) return -1;
+    if (windows || text[end] === "\\") return end;
+    // In quotes or code, below a folder or two, everything up to the next "/" is the folder's name.
+    if (folders >= 2 && !/ [-~]/.test(name) && closes(end)) return end;
+    if (/[.,;:!?] /.test(name)) return -1;
+    return titled || (words <= 3 && FILE_NEXT.test(text.slice(end, end + 300))) ? end : -1;
+  }
+  return -1;
+}
+
+export function withoutFolders(text) {
+  const web = [...text.matchAll(WEB)].map((m) => [m.index, m.index + m[0].length]);
+  let out = "";
+  let done = 0;
+  let w = 0;
+  const around = [0, 0, 0]; // the brackets that stand open before a path, on its line
+  let counted = 0;
+  ROOT.lastIndex = 0;
+  for (let match; (match = ROOT.exec(text)); ) {
+    const at = match.index;
+    const root = match[0];
+    const before = at ? text[at - 1] : "";
+    const posix = root === "/";
+    const share = root.startsWith("\\");
+    // A candidate turned down takes nothing with it: the "A:/" in "MEDIA:/" still leaves the "/" to be found.
+    // Nothing starts inside a run of backslashes, so a long one is passed over whole.
+    ROOT.lastIndex = at + (share ? root.length : 1);
+    while (w < web.length && web[w][1] <= at) w++;
+    if (w < web.length && web[w][0] <= at) continue;
+    if (posix) {
+      let j = at - 1;
+      while (j >= 0 && (text[j] === "*" || text[j] === "_")) j--;
+      // A compiler's "-I/usr/include" is a path all the same.
+      const flag = /(?:^|[^A-Za-z0-9-])-[A-Za-z]$/.test(text.slice(Math.max(0, at - 3), at));
+      if ((!flag && j >= 0 && JOINED.test(text[j])) || !/^[^\s\\/"'`<>|*?]/.test(text.slice(at + 1, at + 2))) continue;
+    } else if (share) {
+      if (/[A-Za-z0-9\\]/.test(before) || !/^[A-Za-z0-9._$-]+\\/.test(text.slice(at + root.length, at + root.length + 260))) continue;
+    } else if (/[A-Za-z0-9]/.test(before)) continue;
+    const windows = share || root.includes("\\") || /^[a-z]:/i.test(root);
+    const closes = closer(text, CLOSING[before]);
+    let from = at + root.length;
+    let folders = 0;
+    let first = "";
+    let last = [from, from];
+    let end;
+    count(around, text, counted, at);
+    counted = at;
+    const inside = [0, 0, 0]; // and those opened in the path itself
+    let scanned = at;
+    const leaves = (to) => count([...inside], text, from, to, around);
+    for (;;) {
+      end = past(WORD, text, from);
+      if (end === from) break;
+      let stop = end;
+      if (text[stop] === " " || text[stop] === "\u00a0" || text[stop] === "\u202f") {
+        count(inside, text, scanned, from);
+        scanned = from;
+        stop = spacedName(text, from, end, windows, closes, folders, leaves);
+      }
+      if (text[stop] !== "/" && text[stop] !== "\\") break;
+      if (!folders++) first = text.slice(from, stop);
+      last = [from, stop];
+      from = past(SEPARATORS, text, stop);
+    }
+    // Punctuation alone is no name: the path ended with its last folder.
+    const named = !/^[.,;:!?)\]}>'’]*$/.test(text.slice(from, end));
+    ROOT.lastIndex = Math.max(end, at + root.length);
+    if (folders + (named ? 1 : 0) < (posix || share ? 2 : 1)) continue;
+    // "MEDIA:" before a path says to show the file, and goes with its folder.
+    const media = /MEDIA: ?["'`]?$/.exec(text.slice(Math.max(done, at - 9), at))?.[0] ?? "";
+    // A home folder's own name is the name of the person's account.
+    const home = folders + (named ? 1 : 0) === 2 && /^(?:users|home)$/i.test(first);
+    const name = text.slice(from, end);
+    out += text.slice(done, at - media.length) + (home ? "~" + name.slice(bare(name).length) : named ? name : text.slice(...last));
+    // "Work/*" keeps its "/"; a path that merely ends in one loses it.
+    done = named ? end : /^[*?<]/.test(text[from] ?? "") ? last[1] : from;
+    const quote = /["'`]$/.exec(media)?.[0];
+    const closed = quote ? text.indexOf(quote, done) : -1;
+    if (closed >= 0 && !text.slice(done, closed).includes("\n")) {
+      out += text.slice(done, closed);
+      done = closed + 1;
+    }
+    ROOT.lastIndex = Math.max(ROOT.lastIndex, done);
+  }
+  return out + text.slice(done);
+}
+
 /**
  * A refusal the guest's page has words for. `code`: off, expired, archived, gone, full, name, read, slow, busy, bad, or
  * files: what was uploaded is not here any more, so it has to be uploaded again.
@@ -299,7 +469,7 @@ export class Guests {
     let key;
     if (!guest) {
       const wanted = guestName(name);
-      if (!wanted) return { ask: true, channel: { title: channel.title, purpose: channel.purpose }, access: link.access, suggested: link.guests.length ? "" : link.name };
+      if (!wanted) return { ask: true, channel: { title: this.clean(channel.title, 200), purpose: this.clean(channel.purpose, 2000) }, access: link.access, suggested: link.guests.length ? "" : link.name };
       this.freeName(channel, link, wanted);
       if (link.guests.length >= MAX_GUESTS) refuse("full");
       key = randomBytes(24).toString("base64url");
@@ -369,8 +539,7 @@ export class Guests {
    */
   clean(text, limit = MESSAGE_CHARS) {
     let out = String(this.ws.scrubOutput?.(String(text ?? "")) ?? "").replace(guestLink, "[guest link]");
-    for (const { start, end, path } of findPathSpans(out).reverse()) out = out.slice(0, start) + (basename(path) || "a folder") + out.slice(end);
-    out = out.replace(/^\s*MEDIA:.*$/gim, "").replace(/\n{3,}/g, "\n\n").trim();
+    out = withoutFolders(out).replace(/^\s*MEDIA:.*$/gim, "").replace(/\n{3,}/g, "\n\n").trim();
     return out.length > limit ? out.slice(0, limit) + "…" : out;
   }
   /** The channel's files: those sent or shown in its conversation, and those a person put on its list. Not what a tool touched. */
@@ -440,7 +609,7 @@ export class Guests {
     return personName(this.ws.teamOf?.(), author?.memberId ?? "owner") || agentText(author?.name, 60) || (author?.memberId ? "Member" : "Owner");
   }
   fileView(link, { info, artifact }) {
-    return { id: this.handle(link, "file", artifact.id), name: artifact.title || info.name, kind: info.kind, mime: info.mime, size: info.size };
+    return { id: this.handle(link, "file", artifact.id), name: this.clean(artifact.title || info.name, 200), kind: info.kind, mime: info.mime, size: info.size };
   }
   view(link, guest) {
     const channel = channelOf(this.ws, link.ref) ?? refuse("gone");
@@ -450,7 +619,7 @@ export class Guests {
     const working = active && !active.ended ? ws.state.bots.find((b) => b.id === (active.speaker ?? channel.chat.botId))?.name : undefined;
     const ids = this.botIds(channel);
     return {
-      channel: { title: channel.title, purpose: this.clean(channel.purpose, 2000) },
+      channel: { title: this.clean(channel.title, 200), purpose: this.clean(channel.purpose, 2000) },
       you: { name: guest.name, access: link.access, expiresAt: link.expiresAt },
       bots: ids.map((id) => ws.state.bots.find((b) => b.id === id && !b.hidden)).filter(Boolean).map((b) => ({ name: b.name, ...(b.look && { look: { head: b.look.head, palette: b.look.palette } }) })),
       messages: this.messages(link, guest, channel, files),

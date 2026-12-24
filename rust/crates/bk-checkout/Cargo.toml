@@ -1,0 +1,30 @@
+[package]
+name = "bk-checkout"
+description = "Checkout pages for the bots: private fills, the proof of an order before it is paid, Link and Shop checkouts in the browser."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait = "0.1"
+bk-base = { path = "../bk-base" }
+bk-browser = { path = "../bk-browser" }
+bk-core = { path = "../bk-core" }
+bk-payments = { path = "../bk-payments" }
+bk-secure = { path = "../bk-secure" }
+bk-state = { path = "../bk-state" }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+parking_lot = "0.12"
+regex = "1"
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["sync", "rt", "time", "macros"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+url = "2"
+zeroize = "1"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

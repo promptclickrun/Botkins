@@ -1,16 +1,22 @@
 #!/usr/bin/env node
-// Checks that a release is whole, before it becomes the latest one.
+// Checks that a release is whole, before it is published and before it becomes the latest one.
 //
 //   node scripts/check-release.mjs [version] [--dir <folder>]… [--platforms <list>] [--json]
 //
-// Every copy of Botkins looks for its update in the latest release: the desktop app, a Linux
+// Every copy of Botkins looks for its update in a published release: the desktop app, a Linux
 // tarball under systemd, and the terminal host (`botkins update`, and the one-line installer at
 // releases/latest/download/install.sh). A release that is missing one file leaves one of them
 // with "no build for this system". So a release is made as a draft, this check is run on the
 // draft, and the draft is published only when it passes.
 //
-// A preview build is a prerelease versioned 1.2.3-preview.1, taken only by a copy with "Preview
-// builds" switched on. It may be for some platforms only, which its notes name on one line:
+// From 0.18.3 on a version is plain (0.18.3) and has two lanes, which GitHub's `prerelease` flag
+// tells apart: it is published as a prerelease (the preview lane), and later promoted to the
+// latest release (the stable lane, scripts/promote.mjs) with the very same files. Every such
+// release has every platform. Up to 0.18.2 a plain version was never a prerelease, and Intel Macs
+// still had a build.
+//
+// A preview build of the old kind is a prerelease versioned 1.2.3-preview.1. No new ones are made.
+// It may be for some platforms only, which its notes name on one line:
 //   Platforms: mac-app, windows-app, linux-app-x64, terminal-linux-x64, docker
 // It is checked against those (--platforms a,b for folders, which have no notes).
 //
@@ -24,6 +30,9 @@
 //   - SHA256SUMS carries a good signature from the Botkins release key (the fingerprint the
 //     updaters and install.sh trust);
 //   - latest-mac.yml is for this version, and install.sh trusts the same key.
+//
+// The Docker image is not a file of the release, so it is looked for where it is published:
+// scripts/promote.mjs and .github/workflows/release.yml.
 //
 // It exits 0 when the release is whole, 1 when it is not, and 2 when it could not be read.
 import { execFileSync } from "node:child_process";
@@ -41,8 +50,23 @@ const STABLE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 // The same form desktop/desktop/updates.mjs takes. Written out here: the release check installs no packages.
 const PREVIEW = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-preview\.[1-9]\d*$/;
 const TERMINAL = ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64"];
+/** Every platform there has been: the names a "Platforms:" line may use. */
 export const PLATFORMS = ["mac-app", "windows-app", "linux-app-x64", "linux-app-arm64", ...TERMINAL.map((target) => "terminal-" + target), "docker"];
+/** The last release with a build for Intel Macs, and the last whose plain version was never a prerelease. */
+export const INTEL_MAC_LAST = "0.18.2";
 export const isPreview = (version) => PREVIEW.test(version);
+export const isStable = (version) => STABLE.test(version);
+/** Negative, zero or positive as the plain version `a` is older than, the same as or newer than `b`. */
+export function compareVersions(a, b) {
+  const [left, right] = [a, b].map((version) => version.split(".").map(Number));
+  return left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
+}
+/** Whether a release has the preview lane and the stable lane: a plain version from 0.18.3 on. */
+export const hasLanes = (version) => STABLE.test(version) && compareVersions(version, INTEL_MAC_LAST) > 0;
+/** The platforms that every plain release of `version` has, on both lanes. */
+export const platformsFor = (version) => (hasLanes(version) ? PLATFORMS.filter((platform) => platform !== "terminal-macos-x64") : PLATFORMS);
+/** The lane of a release as GitHub tells it, or "draft" while it is on none. */
+export const laneOf = (release) => (release.draft ? "draft" : release.prerelease ? "preview" : "stable");
 /** The platforms a release's notes name, or [] when they name none. */
 export const notedPlatforms = (notes) => (/^Platforms:[ \t]*(.+?)[ \t]*$/im.exec(notes ?? "")?.[1] ?? "").split(",").map((one) => one.trim()).filter(Boolean);
 
@@ -68,8 +92,8 @@ function releaseFiles(version) {
 }
 
 /**
- * Every file a release of `version` must have. A stable release has every platform; a preview
- * has the ones it names.
+ * Every file a release of `version` must have. A plain release has every platform of its time; a
+ * preview has the ones it names.
  * @returns [{ name, signed, use }]: `signed` files must be in SHA256SUMS; `use` says who needs the file.
  */
 export function expectedFiles(version, platforms) {
@@ -80,8 +104,9 @@ export function expectedFiles(version, platforms) {
     const unknown = platforms.filter((one) => !PLATFORMS.includes(one));
     if (unknown.length) throw new Error("The \"Platforms:\" line names " + unknown.join(", ") + ". The names are: " + PLATFORMS.join(", ") + ".");
   }
+  const wanted = preview ? [...platforms] : [...platformsFor(version), "installer"];
   return releaseFiles(version)
-    .filter(({ platform }) => !preview || !platform || platforms.includes(platform))
+    .filter(({ platform }) => !platform || wanted.includes(platform))
     .map(({ name, signed, use }) => ({ name, signed, use }));
 }
 
@@ -113,6 +138,10 @@ export function checkFiles({ version, files, sums, platforms }) {
     return [error.message];
   }
   const problems = expected.filter(({ name }) => !files.has(name)).map(({ name, use }) => name + " is missing. It is needed for " + use + ".");
+  // A build for Intel Macs would be offered to them, and there is no such build any more.
+  if (hasLanes(version)) {
+    problems.push(...releaseFiles(version).filter(({ name, platform }) => platform === "terminal-macos-x64" && files.has(name)).map(({ name }) => name + " is for Intel Macs, and " + INTEL_MAC_LAST + " was the last version for them."));
+  }
   // A preview's build for a platform it doesn't name would still be offered to that platform.
   if (PREVIEW.test(version)) {
     const named = new Set(expected.map(({ name }) => name));
@@ -196,7 +225,7 @@ export function readGitHub(version, dir, gh = (args) => execFileSync("gh", args,
   const files = new Map(release.assets.map((asset) => [asset.name, /^sha256:[a-f0-9]{64}$/.test(asset.digest ?? "") ? asset.digest.slice(7) : undefined]));
   const small = SMALL.filter((name) => files.has(name));
   if (small.length) gh(["release", "download", "v" + version, "--repo", REPO, "--dir", dir, "--clobber", ...small.flatMap((name) => ["--pattern", name])]);
-  return { files, paths: new Map(small.map((name) => [name, join(dir, name)])), where: release.draft ? "a draft on GitHub" : release.prerelease ? "a prerelease on GitHub" : "published on GitHub", prerelease: release.prerelease === true, notes: release.body ?? "" };
+  return { files, paths: new Map(small.map((name) => [name, join(dir, name)])), where: release.draft ? "a draft on GitHub" : release.prerelease ? "a prerelease on GitHub" : "published on GitHub", lane: laneOf(release), prerelease: release.prerelease === true, notes: release.body ?? "", release };
 }
 
 /** The files in `dirs`, each hashed. */
@@ -223,13 +252,16 @@ async function main() {
   try {
     const found = values.dir ? await readFolders(values.dir) : readGitHub(version, temp);
     const preview = isPreview(version);
-    const platforms = preview ? (values.platforms ? notedPlatforms("Platforms: " + values.platforms) : notedPlatforms(found.notes)) : undefined;
-    const problems = checkRelease({ version, files: found.files, paths: found.paths, platforms });
+    const platforms = preview ? (values.platforms ? notedPlatforms("Platforms: " + values.platforms) : notedPlatforms(found.notes)) : isStable(version) ? platformsFor(version) : undefined;
+    const problems = checkRelease({ version, files: found.files, paths: found.paths, platforms: preview ? platforms : undefined });
     if (preview && found.prerelease === false) problems.push("The release is not marked as a prerelease. A preview must be, or it becomes the latest release and no copy can read it.");
-    if (!preview && found.prerelease) problems.push("The release is marked as a prerelease. No copy of Botkins updates to a stable version marked as one.");
-    if (values.json) console.log(JSON.stringify({ version, where: found.where, ok: problems.length === 0, problems, ...(preview && { platforms }) }));
-    else if (problems.length) console.log("Botkins " + version + " (" + found.where + ") is not whole:\n\n" + problems.map((problem) => "  - " + problem).join("\n") + (preview ? "\n\nDo not publish it." : "\n\nDo not publish it as the latest release."));
-    else console.log("Botkins " + version + " (" + found.where + ") is whole: " + expectedFiles(version, platforms).length + " files and signed checksums that match" + (preview ? ", for " + platforms.join(", ") + "." : ", and an installer and a Mac manifest for this version."));
+    if (!preview && !hasLanes(version) && found.prerelease) problems.push("The release is marked as a prerelease. No copy of Botkins updates to a stable version marked as one.");
+    const lane = { draft: "not on a lane yet", preview: "on the preview lane", stable: "on the stable lane" }[found.lane];
+    const what = "Botkins " + version + " (" + found.where + (lane ? ", " + lane : "") + ")";
+    const refusal = preview ? "Do not publish it." : !hasLanes(version) ? "Do not publish it as the latest release." : { preview: "Do not promote it.", stable: "It is already out. The next version has to put this right." }[found.lane] ?? "Do not publish it.";
+    if (values.json) console.log(JSON.stringify({ version, where: found.where, ...(found.lane && { lane: found.lane }), ok: problems.length === 0, problems, ...(platforms && { platforms }) }));
+    else if (problems.length) console.log(what + " is not whole:\n\n" + problems.map((problem) => "  - " + problem).join("\n") + "\n\n" + refusal);
+    else console.log(what + " is whole: " + expectedFiles(version, platforms).length + " files and signed checksums that match" + (preview ? ", for " + platforms.join(", ") + "." : ", and an installer and a Mac manifest for this version.") + (hasLanes(version) ? " The Docker image is not one of the files, and was not looked for here." : ""));
     process.exitCode = problems.length ? 1 : 0;
   } finally {
     rmSync(temp, { recursive: true, force: true });

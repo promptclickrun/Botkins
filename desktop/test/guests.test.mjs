@@ -96,6 +96,33 @@ test("only the link's own secret opens it, and a guest says who they are first",
   assert.ok(ws.guests.list(id).links[0].lastVisitAt);
 });
 
+test("a guest is told no folder of this computer", (t) => {
+  const { ws, dir } = setup(t);
+  const id = ws.createTopicChannel(["pip"], "Plans in /Users/ann/Work/shop", "See /Users/ann/Work/brief.md");
+  const path = join(dir, "notes.txt");
+  writeFileSync(path, "x");
+  ws.artifacts.record(path, { botId: "pip", chatId: id, source: "upload", title: "Export of /Users/ann/Work/list" });
+  const said = [
+    "[plan](/Users/ann/Work/plan.md)", "file:///Users/ann/x.pdf", "C:\\Users\\Ann\\x.pdf", "\\\\server\\share\\x", "/Users/ann/My Work/plan.md", "`/Users/ann/Work/a.md`",
+    "MEDIA:/Users/ann/Work/b.png", "Here: MEDIA:/Users/ann/My Work/c.png done",
+    // The bracket of the link ends the file's name, so the words after it stay.
+    "See [the plan](/Users/ann/My Shop/plan.md) and C:\\Users\\ann\\Shop\\floor.pdf.", "(see /Users/ann/Work) and /Users/ann/b.txt",
+    // Stays as it is.
+    "https://example.com/a/b, 3/4, and/or, `a/b`",
+  ];
+  ws.chat(id).messages.push(...said.map((text) => ({ role: "assistant", botId: "pip", text, time: 1 })));
+  const { url } = ws.guests.create(id);
+  // The question for a name already shows what the channel is for.
+  const asked = enter(ws, url);
+  assert.deepEqual(asked.channel, { title: "Plans in shop", purpose: "See brief.md" });
+  const { view } = ws.guests.call(visit(ws, url), "view");
+  assert.deepEqual(view.channel, asked.channel);
+  assert.deepEqual(view.files.map((f) => f.name), ["Export of list"]);
+  assert.deepEqual(view.messages.map((m) => m.text), ["[plan](plan.md)", "x.pdf", "x.pdf", "x", "plan.md", "`a.md`", "b.png", "Here: c.png done", "See [the plan](plan.md) and floor.pdf.", "(see Work) and b.txt", "https://example.com/a/b, 3/4, and/or, `a/b`"]);
+  const all = JSON.stringify(view);
+  for (const hidden of ["/Users/", "Users\\\\", "server", "ann/", "My Work", "file:"]) assert.ok(!all.includes(hidden), hidden);
+});
+
 test("a guest reads this channel and nothing else", (t) => {
   const { ws, id, chat, dir } = setup(t);
   const other = ws.createTopicChannel(["pip"], "Family money", PRIVATE);

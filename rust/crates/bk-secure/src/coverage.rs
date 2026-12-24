@@ -1,0 +1,320 @@
+//! What a lasting choice about a saved credential covers: "Always allow", "Allow for today" and
+//! "Always deny" on its card.
+//!
+//! A web request: every request with that credential to the site, by any of the request operations.
+//! A command: that program with any arguments. A program that runs scripts is only as good as the
+//! script, so there it is the script file as it is now, with any arguments; without one (`-c`), and
+//! for a program whose purpose is to start others, it is the exact command. A page fill stays with
+//! the page's origin.
+//!
+//! The choices of older versions (one origin and one operation, or one exact command) keep working:
+//! their keys are looked up first.
+
+use std::path::{Path, PathBuf};
+
+use bk_base::{Map, Result, js, json};
+use bk_credentials::{
+    domain::request_site,
+    grants::{Also, Destination, REQUEST_OPERATIONS, SITE_OPERATION, safe_text, site_destination},
+};
+use sha2::{Digest, Sha256};
+
+use crate::plan::ExecSpec;
+
+/// The largest file taken for a script.
+const MAX_SCRIPT: u64 = 32 * 1024 * 1024;
+
+/// A script an interpreter is given, as it was when it was looked at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Script {
+    /// Its real path.
+    pub path: String,
+    pub sha256: String,
+    /// How many arguments come before it. They belong to the interpreter.
+    pub before: usize,
+}
+
+/// What a lasting choice covers, and where it is kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Coverage {
+    pub destination: String,
+    pub operation: String,
+    pub label: String,
+    /// The end of "A choice for today or for always covers …".
+    pub words: String,
+    /// The other choices that decide about the same use.
+    pub also: Vec<Also>,
+}
+
+impl Coverage {
+    /// The sentence on the card.
+    pub fn sentence(&self) -> String {
+        format!("A choice for today or for always covers {}", self.words)
+    }
+}
+
+/// Programs that run code they are given. Names that begin with one count too (`python3.14`).
+const INTERPRETERS: &[&str] = &[
+    "python", "pypy", "node", "deno", "bun", "tsx", "ts-node", "ruby", "jruby", "perl", "php", "lua", "uv", "mksh", "oksh", "yash", "elvish", "xonsh", "rbash",
+    "pwsh", "rscript", "julia", "tclsh", "guile", "racket", "groovy", "scala", "elixir", "escript", "swift", "ghci", "runghc", "irb", "gawk", "mawk", "sbcl",
+];
+
+/// Programs whose purpose is to start another program, which then has the credential too.
+const LAUNCHERS: &[&str] = &[
+    "npx",
+    "npm",
+    "pnpm",
+    "pnpx",
+    "yarn",
+    "bunx",
+    "corepack",
+    "uvx",
+    "pipx",
+    "poetry",
+    "pipenv",
+    "conda",
+    "mamba",
+    "volta",
+    "fnm",
+    "mise",
+    "asdf",
+    "direnv",
+    "docker",
+    "podman",
+    "nerdctl",
+    "docker-compose",
+    "java",
+    "dotnet",
+    "go",
+    "cargo",
+    "make",
+    "gmake",
+    "ninja",
+    "just",
+    "task",
+    "rake",
+    "bundle",
+    "gradle",
+    "mvn",
+    "ant",
+    "ssh",
+    "mosh",
+    "op",
+    "doppler",
+    "infisical",
+    "aws-vault",
+    "chamber",
+    "teller",
+    "dotenv",
+    "dotenvx",
+    "nice",
+    "ionice",
+    "time",
+    "timeout",
+    "gtimeout",
+    "watch",
+    "parallel",
+    "stdbuf",
+    "setsid",
+    "script",
+    "caffeinate",
+    "arch",
+    "open",
+    "launchctl",
+    "systemd-run",
+    "at",
+    "batch",
+    "busybox",
+    "toybox",
+    "gdb",
+    "lldb",
+    "strace",
+    "dtruss",
+    "xcrun",
+    "tar",
+    "gtar",
+    "vim",
+    "nvim",
+    "vi",
+    "emacs",
+    "ed",
+    "sqlite3",
+    "concurrently",
+    "nodemon",
+    "pm2",
+    "nx",
+    "turbo",
+];
+
+/// The name of a program without what follows a dot at its end on Windows or in a package's script.
+fn name_of(path: &str) -> String {
+    let lower = path.rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
+    [".exe", ".cmd", ".bat", ".com"].iter().find_map(|end| lower.strip_suffix(end)).map_or(lower.clone(), str::to_owned)
+}
+
+/// `npm-cli.js` is npm, and `node22` is node.
+fn is_launcher(name: &str) -> bool {
+    let stem = name.strip_suffix("-cli.js").unwrap_or(name);
+    LAUNCHERS.contains(&stem) || LAUNCHERS.contains(&stem.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-')))
+}
+
+fn interpreter(name: &str) -> Option<&'static str> {
+    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-'));
+    // A longer name that begins like one ("python3.14t", "ruby-build") is treated as one: at worst it asks more.
+    let long = ["python", "pypy", "node", "ruby", "perl", "php", "lua"];
+    INTERPRETERS.iter().find(|known| **known == stem).or_else(|| long.iter().find(|known| name.starts_with(**known))).copied()
+}
+
+/// Whether an option before the script changes nothing about which code runs. Any other option keeps
+/// the choice to the exact command: `-c` and `-e` are code themselves, `-r` and `--import` load some.
+fn harmless(family: &str, option: &str) -> bool {
+    match family {
+        "python" | "pypy" => ["-u", "-B", "-I", "-s", "-S", "-E", "-O", "-OO", "-b", "-bb", "-q", "-P"].contains(&option),
+        "node" => {
+            ["--no-warnings", "--no-deprecation", "--enable-source-maps", "--trace-warnings", "--use-system-ca", "--use-env-proxy"].contains(&option)
+                || ["--experimental-strip-types", "--experimental-transform-types"].contains(&option)
+                || option.starts_with("--max-old-space-size=")
+        }
+        "deno" => ["-A", "-q", "--quiet", "--no-prompt", "--no-check"].contains(&option) || option.starts_with("--allow-"),
+        "ruby" | "jruby" => ["-w", "-W0", "-W1", "-W2"].contains(&option),
+        "perl" => ["-w", "-T", "-t"].contains(&option),
+        "php" => ["-q", "-f"].contains(&option),
+        "uv" => ["-q", "--quiet", "--no-project", "--no-sync", "--frozen", "--locked", "--offline", "--isolated", "--script", "-s"].contains(&option),
+        _ => false,
+    }
+}
+
+/// A file's digest, or nothing when it isn't a regular file that can be read.
+fn digest_of(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_SCRIPT {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_SCRIPT + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MAX_SCRIPT).then(|| hex(&bytes))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The script that a command runs: the first argument that isn't one of the interpreter's harmless
+/// options, when that is a file. `names` are the program as it was asked for and what it resolved to.
+pub fn script_of(names: [&str; 2], args: &[String], cwd: Option<&str>) -> Option<Script> {
+    let names = names.map(name_of);
+    if names.iter().any(|name| is_launcher(name)) {
+        return None;
+    }
+    let family = names.iter().find_map(|name| interpreter(name))?;
+    let mut before = 0;
+    let runs = args.first().is_some_and(|first| first == "run");
+    match family {
+        "uv" if !runs => return None,
+        "uv" | "deno" | "bun" if runs => before = 1,
+        _ => {}
+    }
+    while args.get(before).is_some_and(|arg| arg.starts_with('-')) {
+        if !harmless(family, &args[before]) {
+            return None;
+        }
+        before += 1;
+    }
+    let given = Path::new(args.get(before)?);
+    let path: PathBuf = match cwd {
+        _ if given.is_absolute() => given.into(),
+        Some(cwd) => Path::new(cwd).join(given),
+        None => std::env::current_dir().ok()?.join(given),
+    };
+    let real = bk_base::os::realpath(&path).ok()?;
+    Some(Script { sha256: digest_of(&real)?, path: real.to_str()?.to_owned(), before })
+}
+
+/// Whether the script is still the one that was looked at.
+pub fn is_unchanged(script: &Script) -> bool {
+    let path = Path::new(&script.path);
+    bk_base::os::realpath(path).is_ok_and(|real| real == path) && digest_of(path).as_deref() == Some(script.sha256.as_str())
+}
+
+/// A web request to `origin` by one of the request operations.
+pub fn web(bot: &str, origin: &str, operation: &str) -> Coverage {
+    let (name, label) = match request_site(origin) {
+        Some(site) if site.below => (site.name.clone(), format!("{} and its subdomains", site.name)),
+        Some(site) => (site.name.clone(), site.name),
+        None => (origin.to_owned(), origin.to_owned()),
+    };
+    let destination = site_destination(&name);
+    let mut also = vec![Also { destination: destination.clone(), operation: SITE_OPERATION.to_owned(), deny_only: false }];
+    // An older "Always deny" was for one operation at this origin. It holds for the others too.
+    also.extend(REQUEST_OPERATIONS.iter().filter(|other| **other != operation).map(|other| Also {
+        destination: origin.to_owned(),
+        operation: (*other).to_owned(),
+        deny_only: true,
+    }));
+    Coverage { words: format!("any web request {bot} makes with this credential to {label}."), destination, operation: SITE_OPERATION.to_owned(), label, also }
+}
+
+/// A command, asked for as `command`. `exact` is the key and the label of the exact one.
+pub fn command(bot: &str, command: &str, spec: &ExecSpec, exact: &Destination) -> Coverage {
+    let names = [command, spec.resolved_path.as_str()].map(name_of);
+    let kept = |identity: Map, label: String, words: String| {
+        let digest = hex(js::stringify(&json::Value::Object(identity)).as_bytes());
+        let destination = format!("exec:{}@sha256:{}:{}", spec.resolved_path, js::head(&spec.exe_sha256, 16), &digest[..16]);
+        let also = vec![Also { destination: destination.clone(), operation: "env_exec".to_owned(), deny_only: false }];
+        Coverage { destination, operation: "env_exec".to_owned(), label: safe_text(&label, 160), words, also }
+    };
+    let mut identity = Map::new();
+    identity.insert("covers".into(), "any arguments".into());
+    identity.insert("envVar".into(), spec.env_var.as_str().into());
+    if let Some(script) = &spec.script {
+        identity.insert("before".into(), spec.args[..script.before.min(spec.args.len())].to_vec().into());
+        identity.insert("script".into(), script.path.as_str().into());
+        identity.insert("scriptSha256".into(), script.sha256.as_str().into());
+        return kept(
+            identity,
+            format!("{} with {}, any arguments [{}]", script.path, names[1], spec.env_var),
+            format!("{bot} running {} with this credential, with any arguments. If the file changes, it asks again.", script.path),
+        );
+    }
+    if names.iter().any(|name| is_launcher(name) || interpreter(name).is_some()) {
+        return Coverage {
+            destination: exact.key.clone(),
+            operation: "env_exec".to_owned(),
+            label: exact.label.clone(),
+            words: "only this exact command, with these arguments.".to_owned(),
+            also: Vec::new(),
+        };
+    }
+    kept(
+        identity,
+        format!("{}, any arguments [{}]", spec.resolved_path, spec.env_var),
+        format!("{bot} running {} with this credential, with any arguments.", spec.resolved_path),
+    )
+}
+
+/// A fill: the exact page origin, or the app.
+pub fn fill(bot: &str, destination: &str, label: &str, operation: &str) -> Coverage {
+    let submits = if operation == "page_fill_submit" { " and submitting the form" } else { "" };
+    Coverage {
+        destination: destination.to_owned(),
+        operation: operation.to_owned(),
+        label: label.to_owned(),
+        words: format!("{bot} filling in this credential{submits} on {label} only."),
+        also: Vec::new(),
+    }
+}
+
+/// The script of a spec that is read again, held to what was approved.
+pub(crate) fn held(input: &json::Value) -> Result<Option<Script>> {
+    use bk_base::Json;
+    let given = input.at("script");
+    let (Some(path), Some(sha256)) = (given.text("path"), given.text("sha256")) else { return Ok(None) };
+    let before = given.whole("before").and_then(|before| usize::try_from(before).ok()).unwrap_or(0);
+    let script = Script { path: path.to_owned(), sha256: sha256.to_owned(), before };
+    if !is_unchanged(&script) {
+        bk_base::refuse!("The script changed since approval; re-approval required.");
+    }
+    Ok(Some(script))
+}

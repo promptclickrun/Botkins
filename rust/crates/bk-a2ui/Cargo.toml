@@ -1,0 +1,23 @@
+[package]
+name = "bk-a2ui"
+description = "The interactive cards a bot puts in a chat: what a card may hold, how messages change it, and what the model is told."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bk-base = { path = "../bk-base" }
+fancy-regex = "0.14"
+jiff = "0.2"
+regex = "1"
+serde_json.workspace = true
+tracing.workspace = true
+unicode-ident = "1"
+url = "2"
+
+[dev-dependencies]
+# Numbers in the golden files must read back to the same double the JavaScript wrote.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+tokio = { workspace = true, features = ["rt", "macros"] }

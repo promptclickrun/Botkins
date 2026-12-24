@@ -6,13 +6,27 @@ import { test } from "node:test";
 import { LinkHost } from "../link-host/index.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
 import { type FetchLike, LinkClient, LinkError, pair, profileConnect } from "../src/link/client";
-import type { ProfileHost } from "../src/link/profile";
+import { profileApi, ProfileError, type ProfileHost } from "../src/link/profile";
 
 const response = (status: number, body: unknown): Awaited<ReturnType<FetchLike>> => ({
   ok: status >= 200 && status < 300,
   status,
   json: async () => body,
   arrayBuffer: async () => new TextEncoder().encode(JSON.stringify(body)).buffer,
+});
+
+test("an answer of the profile service that breaks off is an error, not a profile without a name and a picture", async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  const answers = async (body: () => Promise<unknown>) => {
+    globalThis.fetch = (async () => ({ ok: true, status: 200, json: body })) as unknown as typeof fetch;
+    return profileApi.home("token").then((home) => home, (error: unknown) => error);
+  };
+  // The body stopped on the way (the network changed, or the time ran out while it was read).
+  assert.ok(await answers(async () => { throw new SyntaxError("Unexpected end of JSON input"); }) instanceof ProfileError);
+  for (const odd of [{}, null, "ok", { hosts: [] }]) assert.ok(await answers(async () => odd) instanceof ProfileError, JSON.stringify(odd));
+  const profile = { id: "p", name: "Alex", email: "a@example.com", avatar: "🦊" };
+  assert.deepEqual(await answers(async () => ({ profile })), { profile, hosts: [], devices: [], pending: [] });
 });
 
 test("binds an owner profile and connects with a fresh encrypted device", async (t) => {
