@@ -26,9 +26,12 @@ const API = "/repos/promptclickrun/Botkins";
 const HOME = "https://github.com" + REPO;
 
 const published = () => JSON.parse(readFileSync(join(folder, "releases.json"), "utf8"));
-/** 1 when a is the later version. */
+/** 1 when a is the later version. A preview, "1.2.3-preview.1", comes before the release of its number. */
 const order = (a, b) => {
-  const parts = (version) => version.split(".").map(Number);
+  const parts = (version) => {
+    const [core, preview] = version.split("-preview.");
+    return [...core.split(".").map(Number), preview === undefined ? Infinity : Number(preview)];
+  };
   const [x, y] = [parts(a), parts(b)];
   const at = x.findIndex((part, i) => part !== y[i]);
   return at < 0 ? 0 : x[at] > y[at] ? 1 : -1;
@@ -97,10 +100,10 @@ createServer({ cert: readFileSync(cert), key: readFileSync(key) }, (request, res
       if (!reading) return missing();
       if (rest === "") return send(200, JSON.stringify(newestFirst().map(asApi)), "application/json");
       if (rest === "/latest") return latest() ? send(200, JSON.stringify(asApi(latest())), "application/json") : missing();
-      const tag = /^\/tags\/v(\d+\.\d+\.\d+)$/.exec(rest);
+      const tag = /^\/tags\/v(\d+\.\d+\.\d+(?:-preview\.\d+)?)$/.exec(rest);
       return tag && find(tag[1]) ? send(200, JSON.stringify(asApi(find(tag[1]))), "application/json") : missing();
     }
-    const asset = /^\/_assets\/v(\d+\.\d+\.\d+)\/([^/]+)$/.exec(path);
+    const asset = /^\/_assets\/v(\d+\.\d+\.\d+(?:-preview\.\d+)?)\/([^/]+)$/.exec(path);
     if (host === "github.com" && asset) {
       const file = reading && fileOf(asset[1], asset[2]);
       if (!file) return missing();
@@ -114,9 +117,9 @@ createServer({ cert: readFileSync(cert), key: readFileSync(key) }, (request, res
       if (rest === "/releases/latest") return latest() ? to(HOME + "/releases/tag/v" + latest().version) : missing();
       const download = /^\/releases\/latest\/download\/([^/]+)$/.exec(rest);
       if (download) return latest() ? to(HOME + "/releases/download/v" + latest().version + "/" + download[1]) : missing();
-      const file = /^\/releases\/download\/v(\d+\.\d+\.\d+)\/([^/]+)$/.exec(rest);
+      const file = /^\/releases\/download\/v(\d+\.\d+\.\d+(?:-preview\.\d+)?)\/([^/]+)$/.exec(rest);
       if (file) return fileOf(file[1], file[2]) ? to("https://github.com/_assets/v" + file[1] + "/" + file[2]) : missing();
-      const tag = /^\/releases\/tag\/v(\d+\.\d+\.\d+)$/.exec(rest);
+      const tag = /^\/releases\/tag\/v(\d+\.\d+\.\d+(?:-preview\.\d+)?)$/.exec(rest);
       return tag && find(tag[1]) ? send(200, "<!DOCTYPE html><title>Botkins " + tag[1] + "</title>", "text/html") : missing();
     }
     return void passOn(request, response, host).catch(() => response.destroy());

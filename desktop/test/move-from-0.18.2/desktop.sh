@@ -5,6 +5,8 @@
 # checkout.
 #
 #   desktop.sh install | lanes | update | back | forward | later | again | cut <download|unpack|restart>
+#   desktop.sh by-hand <tar.gz> | by-update <tar.gz> | released-line | go-back-line <version> <latest release>
+#   desktop.sh go-back-undone <on|off>   going back that the updater undoes, with automatic updates on or off before
 . "$(dirname "$0")/lib.sh"
 . "$here/app.sh"
 
@@ -350,6 +352,246 @@ power_cut() {
   say "One working version, $expected, after the cut."
 }
 
+# ── The line that installs the newer updater, and then the app's own button that goes back ──────
+# For packages built from a checkout. These start on 0.18.2 with the helper and units that came with it.
+
+# What the app tells an administrator to run, out of a message of $answer.
+the_line() {
+  local words
+  words=$(json "$1" <<< "$answer")
+  printf '%s' "${words#*An administrator installs it with: }"
+}
+checks_that_folder() { say "Its linux-service folder: $(ls "/opt/botkins/current/$SERVICE_DIR" | tr '\n' ' ')"; }
+
+# The package in $1 put over the installed one by hand, as linux-service/README.md says.
+by_hand() {
+  step "Botkins $NEW from its tar.gz, over $(basename "$(current)"), as linux-service/README.md says"
+  app_stop
+  sudo tar --no-same-owner -xzf "$1" -C /opt/botkins
+  sudo ln -sfn "/opt/botkins/botkins-desktop-$NEW$SUFFIX" /opt/botkins/current
+  sudo chown root:root /opt/botkins/current/chrome-sandbox
+  sudo chmod 4755 /opt/botkins/current/chrome-sandbox
+  app_start "$NEW"
+  snapshot 2-new
+  same 1-old 2-new --added --hosts
+  checks_that_folder
+}
+
+# The package in $1 installed by the old helper on the computer, which is what the Update button starts.
+# It is signed with a key made for this run, so for this once the helper and its key are the run's own.
+by_update() {
+  local started fingerprint release=$MOVE/releases/v$NEW
+  step "Botkins $NEW, installed over $(basename "$(current)") by the helper that is on the computer"
+  mkdir -m 700 "$MOVE/gnupg"
+  GNUPGHOME=$MOVE/gnupg gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-generate-key "Botkins move test key <move@example.invalid>" ed25519 sign 2d 2> /dev/null
+  GNUPGHOME=$MOVE/gnupg gpg --batch --yes --armor --output "$MOVE/run-key.asc" --export
+  fingerprint=$(GNUPGHOME=$MOVE/gnupg gpg --batch --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10; exit }')
+  mkdir -p "$release"
+  cp "$1" "$release/botkins-desktop-$NEW$SUFFIX.tar.gz"
+  (cd "$release" && sha256sum botkins-desktop-* > SHA256SUMS)
+  GNUPGHOME=$MOVE/gnupg gpg --batch --yes --pinentry-mode loopback --passphrase '' --armor --detach-sign --output "$release/SHA256SUMS.asc" "$release/SHA256SUMS"
+  GNUPGHOME=$MOVE/gnupg gpgconf --kill gpg-agent || true
+  sudo gpg --batch --yes --homedir "$MOVE/gnupg-root" --dearmor --output /etc/botkins/release.gpg "$MOVE/run-key.asc"
+  sudo sed -i "s/$REAL_KEY/$fingerprint/" /usr/local/libexec/botkins-update-helper.mjs
+  publish "$OLD" 0.18.3 "$NEW"
+  hijack_on
+  started=$(helper_started)
+  as_app systemctl --no-ask-password start --no-block botkins-update.service
+  helper_ran "$started"
+  [ "$(helper_result)" = success ] || { logs; fail "The old helper did not install $NEW."; }
+  [ "$(current)" = "/opt/botkins/botkins-desktop-$NEW$SUFFIX" ] || fail "current is $(current)."
+  hijack_off
+  # The computer's own release key again: what is gone back to is checked against it.
+  sudo gpg --batch --yes --homedir "$MOVE/gnupg-root" --dearmor --output /etc/botkins/release.gpg "$MOVE/releases/v$OLD/botkins-release.asc"
+  app_up "$NEW"
+  snapshot 2-new
+  same 1-old 2-new --added --hosts
+  checks_that_folder
+}
+
+# What a released version with no such folder tells an administrator, and what comes of doing it.
+released_line() {
+  local answer line
+  app_up "$NEW"
+  step "Botkins $NEW as it was released: the line that it shows, run"
+  look
+  say "Going back: $(json .back <<< "$answer")"
+  line=$(the_line '.back?.message')
+  # A release asks the real GitHub, which now and then answers a shared address with nothing.
+  [[ $line == "sudo install "* ]] || { finding "Botkins $NEW showed no line to run: $answer"; return 0; }
+  say "\$ $line"
+  if bash -c "$line"; then fail "The line worked, on a release whose package has no such folder."; fi
+  say "It fails, as on a person's computer."
+}
+
+# Waits for the job that goes back to end, when it was started after $1; $2 is "undone" where it has to fail. systemd
+# forgets an instance of a template once it has ended well, its start time and result with it, so its journal is what
+# says how it went.
+back_ran() {
+  local unit=botkins-update@back.service said
+  within 720 bash -c "sudo journalctl --no-pager -o cat --since '$1' -u $unit | grep -qE '^Finished |Failed with result'" || { logs; fail "The job that goes back did not run to an end."; }
+  said=$(sudo journalctl --no-pager -o cat --since "$1" -u "$unit")
+  printf '%s\n' "$said" | grep -v -E '^ +at |^file:|^ *throw |^ *\^|^Node\.js ' | tail -n 8
+  if [ "${2:-}" = undone ]; then
+    # The updater sees the restart by hand as another InvocationID, or its `is-active` meets the service while
+    # it is stopping. Either way its health check fails and it puts the version before back.
+    grep -qE "The new Botkins service restarted during its health check|Command failed: systemctl is-active --quiet botkins\.service" <<< "$said" && grep -q "Failed with result" <<< "$said" || { logs; fail "The updater did not put the version before back."; }
+  else
+    grep -q "^Finished " <<< "$said" || { logs; fail "The job that goes back failed."; }
+  fi
+}
+
+# The app says which line to run, that line is run as it is, and the app's button goes back to $1.
+# $2 is the latest release while this runs.
+go_back_line() {
+  local earlier=$1 stable=$2 next answer line pressed since automatic=false from=/opt/botkins/current/$SERVICE_DIR
+  # A preview after both. Only the stand-in GitHub ever has it, as a name and a list of files.
+  next=${NEW%.*}.$((${NEW##*.} + 1))-preview.1
+  [ "$(current)" = "/opt/botkins/botkins-desktop-$NEW$SUFFIX" ] || fail "This step starts on $NEW."
+  mkdir -p "$MOVE/releases/v$next"
+  printf '%064d  botkins-desktop-%s.tar.gz\n' 0 "$next$SUFFIX" > "$MOVE/releases/v$next/SHA256SUMS"
+  : > "$MOVE/releases/v$next/SHA256SUMS.asc"
+  local releases=("$OLD" 0.18.3)
+  [ "$stable" = 0.18.3 ] || releases+=("$stable")
+  publish "${releases[@]}" "$next:prerelease"
+  hijack_on
+  app_start "$NEW"
+  auto_switch false
+
+  step "Something is written under $NEW"
+  chats Nova "Written under the Rust version"
+  bk tasks add "Under Rust" --bot Nova --project Site
+  sleep 20
+  snapshot 3-new
+
+  step "What $NEW says of going back, with the helper that is on the computer"
+  ! grep -q helperVersion /usr/local/libexec/botkins-update-helper.mjs || fail "The helper here is not an old one."
+  look
+  say "Going back: $(json .back <<< "$answer")"
+  [ "$(json '.back?.version' <<< "$answer")" = "$earlier" ] || fail "Going back to $earlier is not offered: $answer"
+  [ "$(json '.back?.canInstall' <<< "$answer")" != true ] || fail "A button to go back is offered, which the old helper cannot do."
+  line=$(the_line '.back?.message')
+  [[ $line == "sudo install -m 0644 $from/botkins-update-helper.mjs /usr/local/libexec/botkins-update-helper.mjs" ]] || fail "No line to run: $line"
+
+  step "A preview, before the line"
+  preview_switch true
+  look
+  [ "$(json .latest <<< "$answer")" = "$next" ] && [ "$(json .canInstall <<< "$answer")" != true ] && [[ $(json .message <<< "$answer") == *"$line"* ]] || fail "The preview $next is not refused with the line: $answer"
+  preview_switch false
+
+  step "The line, run as the app shows it"
+  say "\$ $line"
+  bash -c "$line" || fail "The line that the app shows does not work."
+  grep -q "^export const helperVersion = " /usr/local/libexec/botkins-update-helper.mjs || fail "The helper is still the old one."
+
+  step "The preview, after the line"
+  preview_switch true
+  look
+  [ "$(json .latest <<< "$answer")" = "$next" ] && [ "$(json .canInstall <<< "$answer")" = true ] || fail "The preview $next is not offered: $answer"
+  preview_switch false
+  look
+  [ "$(json .latest <<< "$answer")" != "$next" ] || fail "With preview builds off, $next is offered: $answer"
+
+  step "The button, pressed once"
+  publish "${releases[@]}"
+  # With automatic updates on, going back says that it switches them off.
+  if [ "$NEW" = "$stable" ]; then automatic=true; auto_switch true; fi
+  look
+  [ "$(json '.back?.version' <<< "$answer")" = "$earlier" ] && [ "$(json '.back?.canInstall' <<< "$answer")" = true ] || fail "With the newer helper there is no button to go back: $answer"
+  # While $NEW is not the latest release, the helper asks the real GitHub. Else only the stand-in calls it
+  # the latest, and has $earlier as it was published. Either way the computer's own release key checks it.
+  [ "$NEW" = "$stable" ] || hijack_off
+  since=$(now)
+  pressed=$(press_back) || { logs; fail "The window did not take the press."; }
+  say "$pressed"
+  [ "$(json .pressed <<< "$pressed")" = "Go back to $earlier" ] || { logs; fail "There is no button \"Go back to $earlier\" in Settings."; }
+  [[ $(json .asked <<< "$pressed") == *"Go back to Botkins $earlier and restart?"* ]] || fail "The press was not asked about first."
+  [ "$automatic" = false ] || [[ $(json .asked <<< "$pressed") == *"stops installing updates by itself"* ]] || fail "The question does not say that automatic updates end."
+  back_ran "$since"
+  [ "$(current)" = "/opt/botkins/botkins-desktop-$earlier$SUFFIX" ] || { logs; fail "current is $(current)."; }
+  app_up "$earlier"
+  [ "$(systemctl is-active botkins.service)" = active ] || fail "The service is not up."
+  say "botkins.service is $(systemctl is-active botkins.service) and runs Botkins $(version_of); current -> $(current)"
+
+  step "$earlier has everything, and is used"
+  snapshot 4-back
+  same 3-new 4-back --hosts
+  # The first snapshot is 0.18.2's. 0.18.3 drops preferences.harness and harnessEngine itself, as every host after
+  # 0.18.2 does (one harness, so no choice is shown), so --hosts leaves them out of the comparison with it.
+  local hosts=()
+  [ "$earlier" = "$OLD" ] || hosts=(--hosts)
+  same 1-old 4-back --added "${hosts[@]}"
+  says_in_chats 4-back "Said before the update"
+  says_in_chats 4-back "Written under the Rust version"
+  grep -q '"Under Rust"' "$MOVE/snap/4-back/tasks.json" || fail "The task made under $NEW is not there."
+  say "Bots: $(node -e 'const v=JSON.parse(require("fs").readFileSync(process.argv[1]));console.log((Array.isArray(v)?v:v.bots).map(b=>b.name).join(", "))' "$MOVE/snap/4-back/bots.json"); chats: $(ls "$MOVE/snap/4-back"/messages-*.json | wc -l); the task made under $NEW is there."
+  chats Nova "Said after going back"
+  phone_chats "And from the phone, after going back"
+  sleep 60
+  [ "$(json .auto <<< "$(update_status)")" = false ] || fail "Automatic updates are on, on $earlier: $(update_status)"
+  say "Automatic updates are off on $earlier."
+  version_is "$earlier" && [ "$(current)" = "/opt/botkins/botkins-desktop-$earlier$SUFFIX" ] || fail "$earlier did not stay."
+
+  step "A preview, on $earlier"
+  # 0.18.2 trusts the stand-in's certificate and is shown the preview. The released 0.18.3 does not, so it
+  # asks the real GitHub, which has no preview after it.
+  if [ "$earlier" = "$OLD" ]; then
+    publish "${releases[@]}" "$next:prerelease"
+    hijack_on
+  else
+    hijack_off
+  fi
+  app_start "$earlier"
+  preview_switch true
+  look
+  [ "$earlier" != "$OLD" ] || { [ "$(json .latest <<< "$answer")" = "$next" ] && [ "$(json .canInstall <<< "$answer")" = true ]; } || fail "$earlier is not offered the preview $next: $answer"
+  preview_switch false
+  hijack_off
+}
+
+# Going back that the updater undoes. The service is restarted while the updater watches $OLD come up, so it takes
+# $OLD for a version that didn't stay up and puts $NEW back. Automatic updates are then as they were before the
+# press ($1: on or off).
+go_back_undone() {
+  local were=$1 wanted=false answer pressed since before
+  [ "$were" = off ] || wanted=true
+  [ "$(current)" = "/opt/botkins/botkins-desktop-$NEW$SUFFIX" ] || fail "This step starts on $NEW."
+  publish "$OLD" 0.18.3 "$NEW"
+  hijack_on
+  app_start "$NEW"
+  auto_switch "$wanted"
+  auto_is() { [ "$(json .auto <<< "$(update_status)")" = "$wanted" ]; }
+  auto_is || fail "Automatic updates could not be switched $were: $(update_status)"
+  step "Go back with automatic updates $were, and restart the service while the updater watches $OLD"
+  snapshot 5-before
+  look
+  [ "$(json '.back?.version' <<< "$answer")" = "$OLD" ] && [ "$(json '.back?.canInstall' <<< "$answer")" = true ] || fail "No button to go back to $OLD: $answer"
+  since=$(now)
+  before=$(systemctl show botkins.service -p InvocationID --value)
+  pressed=$(press_back) || { logs; fail "The window did not take the press."; }
+  say "$pressed"
+  [ "$(json .pressed <<< "$pressed")" = "Go back to $OLD" ] || { logs; fail "There is no button \"Go back to $OLD\" in Settings."; }
+  # The updater has switched to $OLD and started it: from here it watches for a minute.
+  within 600 bash -c "[ \"\$(sudo readlink /opt/botkins/current)\" = /opt/botkins/botkins-desktop-$OLD$SUFFIX ] && [ \"\$(systemctl show botkins.service -p InvocationID --value)\" != $before ] && systemctl is-active -q botkins.service" || { logs; fail "The updater never started $OLD."; }
+  sleep 10
+  say "$OLD is started and watched. The service is restarted once, by hand."
+  sudo systemctl restart botkins.service
+  back_ran "$since" undone
+  [ "$(current)" = "/opt/botkins/botkins-desktop-$NEW$SUFFIX" ] || { logs; fail "current is $(current)."; }
+  app_up "$NEW"
+  [ "$(systemctl is-active botkins.service)" = active ] || fail "The service is not up."
+  say "botkins.service is $(systemctl is-active botkins.service) and runs Botkins $(version_of); current -> $(current)"
+  within 60 auto_is || fail "Automatic updates were $were before the press, and with $NEW back they are not: $(update_status)"
+  sleep 30
+  auto_is || fail "Automatic updates did not stay $were: $(update_status)"
+  say "Automatic updates are $were on $NEW, as before the press: $(update_status)"
+  snapshot 6-undone
+  same 5-before 6-undone --added --hosts
+  says_in_chats 6-undone "Said before the update"
+  chats Nova "Said after the go-back was undone"
+  hijack_off
+}
+
 action=$1
 shift
 case $action in
@@ -361,6 +603,11 @@ case $action in
   later) later ;;
   again) again ;;
   cut) power_cut "$@" ;;
+  by-hand) by_hand "$@" ;;
+  by-update) by_update "$@" ;;
+  released-line) released_line ;;
+  go-back-line) go_back_line "$@" ;;
+  go-back-undone) go_back_undone "$@" ;;
   logs) logs ;;
   *) fail "Unknown step $action" ;;
 esac
