@@ -582,7 +582,7 @@ async fn a_late_answer_reaches_a_chatgpt_voice_though_the_persons_last_words_nev
         ..LiveRequest::default()
     };
     let id = rig.voice.live(request).await.unwrap().text("id").unwrap().to_owned();
-    desk.note_session(&id, &json!("c1"), None, None).await;
+    desk.note_session(&id, &json!("c1"), None, None, false).await;
     let person =
         |text: &'static str, is_final: bool| desk.heard(&id, text, is_final, Said { role: "user", item: None, replace: false, started: false, run_id: None });
 
