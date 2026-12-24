@@ -617,6 +617,105 @@ async fn whoever_came_from_the_javascript_host_can_go_back_to_its_last_release_b
     assert!(later.updates.status().get("back").is_none());
 }
 
+/// A host on Linux over `data`, as each start makes one, with `auto` as the choice that is kept in the data.
+fn started(current: &str, data: &Path, auto: &Arc<Switch>) -> Rig {
+    let (folder, choice) = (data.to_owned(), auto.clone());
+    rig(current, false, Mac::new(current, current), |options| {
+        (options.mac, options.linux) = (false, true);
+        options.data = Some(folder);
+        options.opens_back_to = Some("0.18.0".into());
+        options.auto = Some(choice);
+    })
+}
+
+/// The host of `version` opened the data: it writes its version into it.
+fn had_by(data: &Path, version: &str) {
+    let db = rusqlite::Connection::open(data.join("workspace.db")).unwrap();
+    db.execute_batch("CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT)").unwrap();
+    db.execute("INSERT OR REPLACE INTO kv VALUES ('__tool_catalog_version', ?)", [version]).unwrap();
+}
+
+/// Goes back from 0.18.4 to 0.18.2: the updater has the job, and the restart ends this host before it hears of it.
+async fn left(auto: &Arc<Switch>) -> (tempfile::TempDir, Rig) {
+    let data = moved_data();
+    had_by(data.path(), "0.18.4");
+    let host = started("0.18.4", data.path(), auto);
+    host.updates.check().await.unwrap();
+    host.updates.go_back(None).await.unwrap();
+    settle().await;
+    assert_eq!(host.mac.restarts(), [("0.18.2".to_owned(), true)]);
+    assert!(!auto.get(), "off, so that 0.18.2 stays");
+    (data, host)
+}
+
+/// As if going back had been asked for `minutes` ago.
+fn ago(data: &Path, minutes: i64) {
+    let file = data.join("went-back.json");
+    let mut left: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    left["at"] = json!(left.at("at").as_i64().unwrap() - minutes * 60_000);
+    std::fs::write(file, left.to_string()).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_went_back_keeps_automatic_updates_off() {
+    let auto = Arc::new(Switch(AtomicBool::new(true)));
+    let (data, _) = left(&auto).await;
+    // 0.18.2 stayed. Weeks later the person updates by hand, and sees the choice as 0.18.2 showed it.
+    had_by(data.path(), "0.18.2");
+    ago(data.path(), 30 * 24 * 60);
+    started("0.18.4", data.path(), &auto);
+    assert!(!auto.get());
+    had_by(data.path(), "0.18.4");
+    started("0.18.4", data.path(), &auto);
+    assert!(!auto.get(), "nor at the start after that");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_going_back_that_fails_before_or_after_the_restart_leaves_automatic_updates_on() {
+    // Before: the host still runs, and hears of it.
+    let auto = Arc::new(Switch(AtomicBool::new(true)));
+    let (data, host) = left(&auto).await;
+    host.updates.failed_install(&InstallError::new("the job failed"));
+    assert!(auto.get());
+    // The person switches it off after that, which no start undoes.
+    host.updates.set_auto(&json!(false)).unwrap();
+    started("0.18.4", data.path(), &auto);
+    assert!(!auto.get());
+
+    // After: 0.18.2 had the data for a moment, didn't stay up, and the updater put 0.18.4 back.
+    let auto = Arc::new(Switch(AtomicBool::new(true)));
+    let (data, _) = left(&auto).await;
+    had_by(data.path(), "0.18.2");
+    started("0.18.4", data.path(), &auto);
+    assert!(auto.get());
+    // Once: what the person chooses from now on stays.
+    auto.set(false);
+    started("0.18.4", data.path(), &auto);
+    assert!(!auto.get());
+
+    // After: 0.18.2 never came as far as the data, and the computer was off until the next day.
+    let auto = Arc::new(Switch(AtomicBool::new(true)));
+    let (data, _) = left(&auto).await;
+    ago(data.path(), 24 * 60);
+    started("0.18.4", data.path(), &auto);
+    assert!(auto.get());
+}
+
+#[tokio::test(start_paused = true)]
+async fn automatic_updates_that_were_off_stay_off_however_going_back_ends() {
+    let auto = Arc::new(Switch(AtomicBool::new(false)));
+    // It went, it failed at once, and it failed after the restart, with and without 0.18.2 on the data.
+    for (failed_at_once, had_last) in [(false, "0.18.2"), (true, "0.18.4"), (false, "0.18.4")] {
+        let (data, host) = left(&auto).await;
+        if failed_at_once {
+            host.updates.failed_install(&InstallError::new("the job failed"));
+        }
+        had_by(data.path(), had_last);
+        started("0.18.4", data.path(), &auto);
+        assert!(!auto.get(), "{failed_at_once} {had_last}");
+    }
+}
+
 // ── the copy ────────────────────────────────────────────────────────────────────────────────────
 
 fn names(folder: &Path) -> Vec<String> {
