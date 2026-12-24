@@ -32,6 +32,7 @@ pub struct Hub {
     /// The requests from other computers that are being answered, by id of their receipt.
     pub(crate) dispatching: Mutex<HashMap<String, Arc<dispatch::Task>>>,
     pub(crate) subs: Mutex<HashMap<String, Vec<Arc<subagents::Sub>>>>,
+    glances: rows::Glances,
 }
 
 impl Hub {
@@ -44,6 +45,7 @@ impl Hub {
             subs: Mutex::new(HashMap::new()),
             dispatching: Mutex::new(HashMap::new()),
             locks: Mutex::new(HashMap::new()),
+            glances: rows::Glances::default(),
         })
     }
 }
