@@ -1262,7 +1262,7 @@ export class NodeHost {
     if (COMPUTER_OPERATIONS.has(jobOp)) {
       const cu = this.computerUseAdapter();
       if (!cu) {
-        throw new Error("Native computer use is off on this node. Turn it on in Settings › Access.");
+        throw new Error("Native computer use is off on this node. Turn it on in Settings › Bot access.");
       }
       let cuParams = jobOp === "computer.apps"
         ? normalizeAppsArgs(params && typeof params === "object" ? params : {})
@@ -1379,7 +1379,7 @@ export class NodeHost {
       if (!this.enabled) throw new Error("Node host mode is not enabled on this computer.");
       if (this.paused) throw new Error("This node host is paused.");
       if (!this.ws.simulators?.enabled?.()) {
-        throw new Error("Device simulators are off on this node host. Enable them in Settings › Simulators.");
+        throw new Error("Device simulators are off on this node host. Enable them in Settings › Bot access.");
       }
       const action = String(payload?.action ?? "");
       if (["boot", "shutdown", "input"].includes(action)) {

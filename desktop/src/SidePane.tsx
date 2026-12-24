@@ -4,6 +4,7 @@
 // turn's activity) lies over that for a while, and closing it gives the same thing back, with its
 // zoom, selection and scroll. Panels live in the chat's state, so a phone sees the same ones; what
 // the person does with them goes back through sidePane(). The rules are in desk/workPane.ts.
+import { revealWord } from "./revealWord";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { Activity, AppWindow, ArrowLeft, ArrowRight, AtSign, ChevronDown, Ellipsis, ExternalLink, File, FileAudio, FileImage, FileText, FileVideo, Folder, GitFork, GitPullRequest, Globe, Info, Layers, ListChecks, Maximize2, Monitor, MonitorUp, Pin, PinOff, Pencil, RotateCw, Smartphone, Table2, Trash2, TriangleAlert, Users, WrapText, X, type LucideIcon } from "lucide-react";
@@ -145,7 +146,7 @@ const VIEWS: Record<WorkItem | WorkDetailId, { title: string; icon: LucideIcon }
   chat: { title: "Chat details", icon: Info },
   plan: { title: "Plan", icon: ListChecks },
   activity: { title: "Activity", icon: Activity },
-  crew: { title: "Crew", icon: Users },
+  crew: { title: "Agents in this turn", icon: Users },
   route: { title: "Route", icon: GitFork },
   agents: { title: "Agents", icon: Users },
   hosted: { title: "Details", icon: Info },
@@ -787,7 +788,7 @@ function FileActions({ state, file: { item, local }, openChat }: { state: State;
     <button type="button" className="work-action" onClick={open}><ExternalLink size={15} aria-hidden="true" /><span>{item.url ? "Open on claude.ai" : "Open"}</span></button>
     <button type="button" className="work-action icon" aria-haspopup="menu" aria-label={"More for " + item.name} title="More" onClick={(e) => menu.show(e, item.name, [
       ...(item.url || local ? [] : [{ label: "Save a copy…", icon: FileText, run: () => run(artifactApi().artifactCopy(item.id, "save")) }]),
-      ...(away || item.url ? [] : [{ label: "Show in folder", icon: Folder, run: () => run(artifactApi().openChatPath(item.path, "reveal")) }]),
+      ...(away || item.url ? [] : [{ label: revealWord(), icon: Folder, run: () => run(artifactApi().openChatPath(item.path, "reveal")) }]),
       ...(item.chatId && openChat && !local ? [{ label: "Go to message", icon: Info, run: () => openChat(item.chatId!, item.messageIndex) }] : []),
       ...(canAddToProject(state) && !local ? [{ label: "Add to a project…", icon: Layers, run: () => setAdding(true) }] : []),
     ])}><Ellipsis size={17} aria-hidden="true" /></button>
@@ -933,14 +934,9 @@ function ArtifactsPanel({ bot, chat, state, openChat, view }: { bot: Bot; chat: 
       onSelect={() => item.kind === "folder" ? enterFolder(item) : show(item)}
       onHover={item.kind === "folder" ? (on) => (on ? prefetch(item) : prefetcher.leave(item.id)) : undefined}
       onOpen={() => open(item)}
-      onReveal={elsewhere(item) ? undefined : () => reveal(item)}
-      onSave={item.url ? undefined : () => save(item)}
-      onChat={item.chatId && openChat ? () => openChat(item.chatId!, item.messageIndex) : undefined}
-      onProject={projectsOffered ? () => setToProject(item) : undefined}
-      onContextMenu={(event) => {
-        event.preventDefault();
+      onMenu={(x, y) => {
         setSelected(item);
-        setContextMenu({ item, x: event.clientX, y: event.clientY });
+        setContextMenu({ item, x, y });
       }}
     />
   ));
@@ -961,7 +957,8 @@ function ArtifactsPanel({ bot, chat, state, openChat, view }: { bot: Bot; chat: 
             </button>
           ))}
         </div>
-        <button type="button" className="pane-tool" onClick={() => { artifactPages.clear(); void reload(true, true); }} aria-label="Refresh artifacts" title="Refresh"><RotateCw size={16} aria-hidden="true" /></button>
+        {/* The list reads itself again when its computer says something changed; an older one doesn't say. */}
+        {(error || state.artifacts?.revision === undefined) && <button type="button" className="pane-tool" onClick={() => { artifactPages.clear(); void reload(true, true); }} aria-label="Refresh artifacts" title="Refresh"><RotateCw size={16} aria-hidden="true" /></button>}
       </div>
       {folder && <button type="button" className="artifact-back" onClick={() => setFolder(null)}>‹ All artifacts <span>{folder.name}</span></button>}
       {error ? <p className="pane-empty">{error}</p> : loading && !items.length ? <LoadingGrid compact label={folder ? "Opening " + folder.name : "Loading artifacts"} /> : !items.length ? <p className="pane-empty">{folder ? "Nothing in this folder." : "No artifacts yet."}</p> : <ul className="artifact-list">{rows}</ul>}
@@ -972,6 +969,7 @@ function ArtifactsPanel({ bot, chat, state, openChat, view }: { bot: Bot; chat: 
           onClose={() => setContextMenu(null)}
           onOpen={() => { open(contextMenu.item); setContextMenu(null); }}
           onPreview={contextMenu.item.kind === "folder" ? undefined : () => { show(contextMenu.item); setContextMenu(null); }}
+          onChat={contextMenu.item.chatId && openChat ? () => { openChat(contextMenu.item.chatId!, contextMenu.item.messageIndex); setContextMenu(null); } : undefined}
           onReveal={elsewhere(contextMenu.item) ? undefined : () => { reveal(contextMenu.item); setContextMenu(null); }}
           onSave={contextMenu.item.url ? undefined : () => { save(contextMenu.item); setContextMenu(null); }}
           onProject={projectsOffered ? () => { setToProject(contextMenu.item); setContextMenu(null); } : undefined}
@@ -982,7 +980,7 @@ function ArtifactsPanel({ bot, chat, state, openChat, view }: { bot: Bot; chat: 
   );
 }
 
-function ArtifactRow({ item, selected, host, local, onSelect, onHover, onOpen, onReveal, onSave, onChat, onProject, onContextMenu }: { item: Artifact; selected: boolean; host: string; local: boolean; onSelect: () => void; onHover?: (on: boolean) => void; onOpen: () => void; onReveal?: () => void; onSave?: () => void; onChat?: () => void; onProject?: () => void; onContextMenu: (event: React.MouseEvent<HTMLLIElement>) => void }) {
+function ArtifactRow({ item, selected, host, local, onSelect, onHover, onOpen, onMenu }: { item: Artifact; selected: boolean; host: string; local: boolean; onSelect: () => void; onHover?: (on: boolean) => void; onOpen: () => void; /** Everything else to do with it, at a point on screen: a right-click, or the button at the row's end. */ onMenu: (x: number, y: number) => void }) {
   const Icon = artifactIcon(item);
   const [thumbnail, setThumbnail] = useState<string | null>(null);
   useEffect(() => {
@@ -991,7 +989,7 @@ function ArtifactRow({ item, selected, host, local, onSelect, onHover, onOpen, o
     void loadThumbnailUrl(item, host, local, 160).then((url) => { if (live) setThumbnail(url); });
     return () => { live = false; };
   }, [item, host, local]);
-  return <li className={selected ? "selected" : ""} onDoubleClick={onOpen} onContextMenu={onContextMenu}>
+  return <li className={selected ? "selected" : ""} onDoubleClick={onOpen} onContextMenu={(event) => { event.preventDefault(); onMenu(event.clientX, event.clientY); }}>
     <button type="button" className="artifact-row" onClick={onSelect} onPointerEnter={onHover && (() => onHover(true))} onPointerLeave={onHover && (() => onHover(false))} onFocus={onHover && (() => onHover(true))} onBlur={onHover && (() => onHover(false))}>
       {thumbnail ? <img src={thumbnail} alt="" className="artifact-thumb" /> : <Icon size={22} aria-hidden="true" className="artifact-icon" />}
       <span className="artifact-copy">
@@ -999,12 +997,17 @@ function ArtifactRow({ item, selected, host, local, onSelect, onHover, onOpen, o
         <small>{[artifactSourceLabel[item.source], readableSize(item.size), readableTime(item.time), item.chatTitle].filter(Boolean).join(" · ")}</small>
       </span>
     </button>
-    {selected && <div className="artifact-actions"><button type="button" onClick={onOpen}>{item.url ? "Open on claude.ai" : "Open"}</button>{onSave && item.kind !== "folder" && <button type="button" onClick={onSave}>Save a copy…</button>}{onReveal && <button type="button" onClick={onReveal}>Show in folder</button>}{onChat && <button type="button" onClick={onChat}>Go to message</button>}{onProject && <button type="button" onClick={onProject}>Add to a project…</button>}</div>}
+    <button type="button" className="pane-tool artifact-options" aria-haspopup="menu" aria-label={"Options for " + item.name} title="Options"
+      onClick={(event) => { const at = event.currentTarget.getBoundingClientRect(); onMenu(at.left, at.bottom); }} onDoubleClick={(event) => event.stopPropagation()}>
+      <Ellipsis size={16} aria-hidden="true" />
+    </button>
   </li>;
 }
 
-function ArtifactMenu({ menu, onClose, onOpen, onPreview, onReveal, onSave, onProject }: { menu: { item: Artifact; x: number; y: number }; onClose: () => void; onOpen: () => void; onPreview?: () => void; onReveal?: () => void; onSave?: () => void; onProject?: () => void }) {
+function ArtifactMenu({ menu, onClose, onOpen, onPreview, onChat, onReveal, onSave, onProject }: { menu: { item: Artifact; x: number; y: number }; onClose: () => void; onOpen: () => void; onPreview?: () => void; onChat?: () => void; onReveal?: () => void; onSave?: () => void; onProject?: () => void }) {
   const box = useRef<HTMLDivElement>(null);
+  // What had the focus gets it back: the button at the row's end, for someone on the keyboard.
+  const from = useRef(document.activeElement as HTMLElement | null).current;
   const [pos, setPos] = useState<{ left: number; top: number }>();
   // On the body, so the side pane's own scroll and glass can't clip it; flipped to stay in the window.
   useLayoutEffect(() => {
@@ -1025,12 +1028,24 @@ function ArtifactMenu({ menu, onClose, onOpen, onPreview, onReveal, onSave, onPr
       window.removeEventListener("blur", onClose);
     };
   }, [onClose]);
-  return createPortal(<div ref={box} className="artifact-menu" role="menu" aria-label={menu.item.name} style={pos ?? { left: menu.x, top: menu.y }} onContextMenu={(event) => event.preventDefault()}>
-    <button type="button" role="menuitem" onClick={onOpen}>Open</button>
-    <button type="button" role="menuitem" onClick={() => { void navigator.clipboard?.writeText(menu.item.path); onClose(); }}>Copy path</button>
-    {onSave && menu.item.kind !== "folder" && <button type="button" role="menuitem" onClick={onSave}>Save a copy…</button>}
-    {onReveal && <button type="button" role="menuitem" onClick={onReveal}>Show in folder</button>}
+  const keys = (event: KeyboardEvent<HTMLDivElement>) => {
+    const list = [...box.current!.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
+    const at = list.indexOf(document.activeElement as HTMLButtonElement);
+    const next = { ArrowDown: (at + 1) % list.length, ArrowUp: at - 1, Home: 0, End: -1 }[event.key];
+    if (next !== undefined) list.at(next)?.focus();
+    else if (event.key === "Escape" || event.key === "Tab") { onClose(); from?.focus(); }
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  return createPortal(<div ref={box} className="artifact-menu" role="menu" aria-label={menu.item.name} style={pos ?? { left: menu.x, top: menu.y }} onKeyDown={keys} onContextMenu={(event) => event.preventDefault()}>
+    <button type="button" role="menuitem" onClick={onOpen}>{menu.item.url ? "Open on claude.ai" : "Open"}</button>
     {onPreview && <button type="button" role="menuitem" onClick={onPreview}>Preview here</button>}
+    {onChat && <button type="button" role="menuitem" onClick={onChat}>Go to message</button>}
+    <hr role="separator" />
+    {onSave && menu.item.kind !== "folder" && <button type="button" role="menuitem" onClick={onSave}>Save a copy…</button>}
+    {onReveal && <button type="button" role="menuitem" onClick={onReveal}>{revealWord()}</button>}
+    <button type="button" role="menuitem" onClick={() => { void navigator.clipboard?.writeText(menu.item.path); onClose(); from?.focus(); }}>Copy path</button>
     {onProject && <button type="button" role="menuitem" onClick={onProject}>Add to a project…</button>}
   </div>, document.body);
 }

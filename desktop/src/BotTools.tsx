@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import type { Bot, BotToolFamilySummary, BotToolSetting, BotToolsSummary } from "./types";
-import { Group, errorText } from "./SettingsRows";
+import { EmptyRow, Group, errorText } from "./SettingsRows";
 import { LoadingGrid } from "./LoadingGrid";
+import "./integrations.css";
 import "./bot-tools.css";
 
 const api = window.botkins;
@@ -13,27 +14,12 @@ const CHOICES: { value: BotToolSetting; label: string }[] = [
   { value: "off", label: "Off" },
 ];
 
-function familySubtitle(family: BotToolFamilySummary): string {
-  const { total, always, deferred, off } = family.counts;
-  if (total === 0) {
-    if (family.setting === "always") return "Always";
-    if (family.setting === "deferred") {
-      return family.autoEnabledByLink ? "On demand · Turned on by connecting Link" : "On demand";
-    }
-    if (family.setting === "off") return "Off";
-    return "No tools";
-  }
-  if (always === total) return "Always";
-  if (deferred === total) {
-    return family.autoEnabledByLink ? "On demand · Turned on by connecting Link" : "On demand";
-  }
-  if (off === total) return "Off";
-  const parts: string[] = [];
-  if (always) parts.push(`${always} always`);
-  if (deferred) parts.push(`${deferred} on demand`);
-  if (off) parts.push(`${off} off`);
-  return parts.join(" · ");
+/** The one setting all of a group's tools share, or undefined when they differ. */
+function sharedSetting({ counts, setting }: BotToolFamilySummary): BotToolSetting | undefined {
+  if (!counts.total) return setting ?? undefined;
+  return CHOICES.find(({ value }) => counts[value] === counts.total)?.value;
 }
+const stateWord = (family: BotToolFamilySummary) => CHOICES.find((choice) => choice.value === sharedSetting(family))?.label ?? (family.counts.total ? "Mixed" : "No tools");
 
 function applyOptimistic(
   summary: BotToolsSummary,
@@ -113,12 +99,13 @@ function SettingControl({
   );
 }
 
-/** Per-bot Tools settings: grouped family list with counts/chevrons, drilling into per-tool Always / On demand / Off controls. */
+/** Edit bot › Tool loading: each group of tools with its state, opening on Always, On demand or Off for each tool. */
 export default function BotTools({ bot, supported = true }: { bot: Bot; supported?: boolean }) {
   const [summary, setSummary] = useState<BotToolsSummary | null>(null);
   const [selectedFamily, setSelectedFamily] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState("");
 
   useEffect(() => {
     setSelectedFamily(null);
@@ -166,13 +153,13 @@ export default function BotTools({ bot, supported = true }: { bot: Bot; supporte
   if (!supported) {
     return (
       <p className="set-status" role="status">
-        Update the app on this computer to manage per-bot tool policy.
+        Update the app on that computer to change this.
       </p>
     );
   }
 
   if (loading && !summary) {
-    return <LoadingGrid label="Loading tools" caption="Loading tools…" />;
+    return <LoadingGrid compact label="Loading tools" />;
   }
 
   const activeFamily = selectedFamily
@@ -180,16 +167,7 @@ export default function BotTools({ bot, supported = true }: { bot: Bot; supporte
     : null;
 
   if (activeFamily) {
-    const familyUniform: BotToolSetting | null =
-      activeFamily.counts.total === 0
-        ? activeFamily.setting
-        : activeFamily.counts.always === activeFamily.counts.total
-          ? "always"
-          : activeFamily.counts.deferred === activeFamily.counts.total
-            ? "deferred"
-            : activeFamily.counts.off === activeFamily.counts.total
-              ? "off"
-              : activeFamily.setting;
+    const familyUniform = sharedSetting(activeFamily) ?? activeFamily.setting;
 
     return (
       <>
@@ -205,29 +183,21 @@ export default function BotTools({ bot, supported = true }: { bot: Bot; supporte
             onClick={() => setSelectedFamily(null)}
           >
             <ChevronLeft size={15} aria-hidden="true" />
-            Tools
+            Tool loading
           </button>
-          <span className="bot-tools-header-count">
-            {activeFamily.counts.total === 0
-              ? "Family policy"
-              : `${activeFamily.counts.total} ${activeFamily.counts.total === 1 ? "tool" : "tools"}`}
-          </span>
         </div>
 
-        <Group
-          title={activeFamily.label}
-          footer="Always loads it every turn. On demand loads it when needed. Off hides it from this bot."
-        >
+        <Group title={activeFamily.label}>
           {activeFamily.tools.length !== 1 && (
             <div className="set-row">
               <div className="set-label">
-                <span className="set-name">Family default</span>
+                <span className="set-name">All of {activeFamily.label}</span>
                 <small>
                   {activeFamily.id === "teamwork" && activeFamily.tools.some(tool => tool.name === "active_work")
                     ? "Turn on active_work and work_interject individually. Off blocks both."
                     : activeFamily.autoEnabledByLink
                     ? "Set to On demand when you connected Link. Changing it here applies to this bot only."
-                    : `Applies to every tool in ${activeFamily.label} without a custom override.`}
+                    : "Tools you set yourself keep their own choice."}
                 </small>
               </div>
               <div className="set-control">
@@ -259,7 +229,9 @@ export default function BotTools({ bot, supported = true }: { bot: Bot; supporte
     );
   }
 
-  const families = summary?.families ?? [];
+  const q = query.trim().toLowerCase();
+  const all = summary?.families ?? [];
+  const families = q ? all.filter((family) => [family.label, ...family.tools.map((tool) => tool.name)].some((name) => name.toLowerCase().includes(q))) : all;
   return (
     <>
       {error && (
@@ -267,14 +239,16 @@ export default function BotTools({ bot, supported = true }: { bot: Bot; supporte
           {error}
         </div>
       )}
-      <Group
-        title="Tools"
-        footer={`Choose which tool families ${bot.name} loads on every turn, loads on demand, or leaves off.`}
-      >
+      <p className="set-foot bot-tools-lead">Always loads every turn. On demand loads when needed. Off hides it from this bot.</p>
+      {all.length > 8 && (
+        <label className="int-filter bot-tools-filter">
+          <Search size={15} aria-hidden="true" />
+          <input type="search" aria-label="Filter tools" placeholder="Filter" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </label>
+      )}
+      <Group>
         {!families.length ? (
-          <div className="set-row">
-            <small>No tools found in the catalog.</small>
-          </div>
+          <EmptyRow>{q ? "Nothing matches." : "No tools found."}</EmptyRow>
         ) : (
           families.map((family) => (
             <button
@@ -285,10 +259,10 @@ export default function BotTools({ bot, supported = true }: { bot: Bot; supporte
             >
               <div className="set-label">
                 <span className="set-name">{family.label}</span>
-                <small>{familySubtitle(family)}</small>
+                {family.autoEnabledByLink && <small>Turned on by connecting Link</small>}
               </div>
               <div className="bot-tools-family-meta">
-                <span>{family.counts.total}</span>
+                <span>{stateWord(family)}</span>
                 <ChevronRight size={16} aria-hidden="true" />
               </div>
             </button>

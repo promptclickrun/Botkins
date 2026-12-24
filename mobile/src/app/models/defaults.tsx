@@ -1,1 +1,1 @@
-export { ModelDefaults as default } from "@/features/models/Providers";
+export { ModelDefaults as default } from "@/features/settings/General";

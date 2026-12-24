@@ -171,7 +171,7 @@ export default function WorkerThread() {
       detail === undefined && !failed
         ? [{ key: "loading", kind: "note", text: "Loading…" }]
         : detail === null
-          ? [{ key: "gone", kind: "note", text: "This worker's record is gone." }]
+          ? [{ key: "gone", kind: "note", text: "This helper’s record is gone." }]
           : [];
     if (tools) {
       if (state.length || !detail) return state;
@@ -182,14 +182,14 @@ export default function WorkerThread() {
     if (state.length || !detail) return [...requests.map((request) => ({ key: "request-" + request.id, kind: "request" as const, request })), ...state];
     const out: Entry[] = items.map((item) => ({ key: item.key, kind: "chat" as const, item }));
     for (const request of requests) out.push({ key: "request-" + request.id, kind: "request", request });
-    if (!items.length && !working) out.push({ key: "empty", kind: "note", text: "Nothing was recorded for this worker." });
+    if (!items.length && !working) out.push({ key: "empty", kind: "note", text: "Nothing was recorded for this helper." });
     return out;
   }, [row, detail, failed, tools, toolSteps, items, requests, working]);
 
   if (!row)
     return (
-      <Page title="Worker">
-        <EmptyState icon={CircleDashed} title="This worker is no longer listed" action="Open parent chat" onAction={() => openChat(chatId)} />
+      <Page title="Helper">
+        <EmptyState icon={CircleDashed} title="This helper is no longer listed" action="Open parent chat" onAction={() => openChat(chatId)} />
       </Page>
     );
 
@@ -291,9 +291,9 @@ export default function WorkerThread() {
       {failed && (
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm, paddingHorizontal: space.md, paddingVertical: space.xs + 2, borderRadius: radius.sm, backgroundColor: colors.dangerSoft }}>
           <T variant="footnote" color="danger" style={{ flex: 1 }}>
-            Couldn't refresh worker details.
+            Couldn’t refresh this helper.
           </T>
-          <Tap onPress={retry} accessibilityRole="button" accessibilityLabel="Retry loading worker details" hitSlop={8}>
+          <Tap onPress={retry} accessibilityRole="button" accessibilityLabel="Retry loading this helper" hitSlop={8}>
             <T variant="footnote" weight="600" color="danger">
               Retry
             </T>
@@ -349,7 +349,7 @@ export default function WorkerThread() {
           // The message box rides up with the keyboard, and sits on the keyboard without the home indicator's gap.
           <KeyboardStickyView offset={{ opened: insets.bottom }}>
             <View style={{ paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: insets.bottom + space.sm, gap: space.sm }}>
-              {canStop && <Button title={row.kind === "mcp" ? "Request stop" : "Stop worker"} variant="danger" size="sm" wide onPress={() => confirmStop(row.chatId, row.id, row.label, row.kind === "mcp" ? "mcp" : "helper")} />}
+              {canStop && <Button title={row.kind === "mcp" ? "Request stop" : "Stop helper"} variant="danger" size="sm" wide onPress={() => confirmStop(row.chatId, row.id, row.label, row.kind === "mcp" ? "mcp" : "helper")} />}
               {canWrite ? (
                 <WorkerMessageBox key={row.id} row={row} working={working} send={send} colors={chatBot && sendColors(faceColors(lookOf(chatBot), colorOf(chatBot)), dark, contrast)} />
               ) : needsUpdate ? (

@@ -6,13 +6,15 @@
   justify-content: space-between;
   gap: 10px;
 }
-.usage .limits-top h3 {
+.limits-top h3 {
   margin: 0;
 }
-.limits-top .secondary {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.limits-top small {
+  flex: 1;
+  color: var(--muted);
+}
+.limits-top h3 + small {
+  text-align: right;
 }
 .limits-top .spin {
   animation: limits-spin 0.9s linear infinite;

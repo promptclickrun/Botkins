@@ -553,6 +553,9 @@ dialog p {
   font-weight: 500;
 }
 .slash-menu small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
   margin-top: 2px;
   font-weight: 400;
@@ -864,12 +867,6 @@ article.user a {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
-}
-.bubble-preview {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 0 12px;
-  background: var(--canvas);
 }
 .preference-section .secondary {
   justify-self: start;

@@ -19,7 +19,7 @@ export default function BubbleColor() {
   const appearance = useSettings()?.appearance;
   const bubble = isAgent ? appearance?.agentBubble : appearance?.bubble;
   const [hex, setHex] = useState<string>();
-  const title = isAgent ? "Default agent bubble color" : "Bubble color";
+  const title = isAgent ? "Default bubble color" : "Bubble color";
   if (bubble === undefined)
     return (
       <Sheet title={title}>

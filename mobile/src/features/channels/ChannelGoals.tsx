@@ -37,7 +37,7 @@ export function ChannelGoals({ channelId, goals, edit }: { channelId: string; go
   });
   const remove = (goal: ChannelGoal) => Alert.alert("Remove this goal?", goal.text, [
     { text: "Cancel", style: "cancel" },
-    { text: "Remove", style: "destructive", onPress: () => void run(async () => {
+    { text: "Remove goal", style: "destructive", onPress: () => void run(async () => {
       const answer = await api["channelWork.removeGoal"](channelId, goal.id, goal.updatedAt);
       if (isConflict(answer)) setError("Someone just changed this goal, so it was kept. Look at it again.");
     }) },
@@ -81,7 +81,7 @@ export function ChannelGoals({ channelId, goals, edit }: { channelId: string; go
       )}
       {clash && <Clash theirs={clash.current ? clash.current.text : null} mine={clash.text} busy={busy} keep={() => setClash(undefined)}
         use={() => void (clash.current ? save(clash.id, clash.text, clash.current.updatedAt) : add(clash.text, () => setClash(undefined)))} />}
-      {!goals.length && <Quiet>{"No goals yet." + (edit ? " Write down what this channel is for." : "")}</Quiet>}
+      {!goals.length && <Quiet>No goals yet.</Quiet>}
       {edit && (
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
           <Field accessibilityLabel="New goal" placeholder="Add a goal" maxLength={500} value={text} onChangeText={setText} returnKeyType="done" onSubmitEditing={addText} containerStyle={{ flex: 1 }} />
@@ -137,7 +137,7 @@ const short = (value: unknown, nameOf: (id: string) => string): string => {
   const v = value as { text?: string; done?: boolean; title?: string; purpose?: string; botIds?: string[]; leadId?: string };
   return [v.text, v.done && "Reached", v.title, v.purpose, v.botIds?.map(nameOf).join(", "), v.leadId && "Lead: " + nameOf(v.leadId)].filter(Boolean).join(" · ").slice(0, 160) || "Nothing";
 };
-const SHOWN = 8;
+const SHOWN = 5;
 
 /** Earlier versions of the goals, the Brief and the details, each of which can be put back. */
 export function ChannelHistory({ channelId, nameOf, stamp }: { channelId: string; nameOf: (id: string) => string; /** Changes when the channel does. */ stamp: string }) {

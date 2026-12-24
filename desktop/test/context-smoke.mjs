@@ -89,7 +89,8 @@ try {
   const options = page.locator(".chathead-tools").getByRole("button", { name: "Chat options" });
   const openContext = async () => {
     await options.click();
-    const row = page.getByRole("menuitem", { name: "Context window", exact: true });
+    await page.getByRole("menuitem", { name: "More", exact: true }).click();
+    const row = page.getByRole("menuitem", { name: /^Context window/ });
     await expect(row).toContainText("38% used");
     await row.click();
   };

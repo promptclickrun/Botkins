@@ -75,6 +75,7 @@ export default function ProactiveSetup({
               <input type="checkbox" checked={draft.people[who.id]?.on === true} onChange={(e) => person(who.id, { on: e.target.checked })} />
               <span>
                 {who.name} {who.you && <small>You</small>}
+                {entry?.people?.[who.id] && !draft.people[who.id]?.on && <small>Saving removes these alerts and what {bot.name} learned from them.</small>}
               </span>
             </label>
           ))}

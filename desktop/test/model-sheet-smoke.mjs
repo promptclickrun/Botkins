@@ -1,6 +1,7 @@
 // The model and reasoning sheet (src/ModelPicker.tsx) in the production renderer with sample data: a chat's sheet
-// from its header, how it is laid out, the five thinking sliders, what Apply writes, and narrow and dark
-// windows. settings-smoke covers the bot and global sheets. No live provider is used.
+// from its header, how it is laid out, its maker's mark, an old level the new model lacks, the five thinking
+// sliders, what Apply writes, and narrow and dark windows. settings-smoke covers the bot and global sheets. No live
+// provider is used.
 //
 //   xvfb-run -a node test/model-sheet-smoke.mjs
 //   BOTKINS_MODEL_SHOTS=<folder> xvfb-run -a node test/model-sheet-smoke.mjs   also saves screenshots
@@ -74,7 +75,10 @@ try {
   await page.locator(".face-band").first().click();
   const button = page.getByRole("button", { name: /^Model: / });
   await button.waitFor();
-  await expect(button).toHaveAccessibleName(/Gemini 3 Pro/);
+  // Gemini through Copilot: Google's generic mark, never GitHub's.
+  await expect(button.locator('.provider-icon[data-provider="copilot"]')).toHaveCount(0);
+  await expect(button.locator('[data-maker="Google"]')).toHaveCount(1);
+  await expect(button).toHaveAccessibleName(/Gemini 3 Pro.*made by Google/);
   const sheet = page.locator("dialog.model-dialog");
   const slider = sheet.getByRole("slider", { name: "Reasoning" });
   const apply = sheet.getByRole("button", { name: "Apply to this chat" });
@@ -92,11 +96,38 @@ try {
   };
   await button.click();
   await expect(sheet.getByRole("heading", { name: "This chat" })).toBeVisible();
-  await expect(sheet).toContainText("Global default");
+  await expect(sheet.locator(".mp-card")).toContainText("Global default");
+  await expect(sheet.getByRole("option", { name: /Gemini 3 Pro/ })).toHaveAttribute("aria-selected", "true");
+  assert.equal(await sheet.getByRole("button", { name: /^(Bot|Global) default$/ }).count(), 0, "one target per sheet");
+  await expect(sheet).not.toContainText(/% of .* left/);
   await expect(slider).toHaveAttribute("aria-valuetext", "High");
   await page.waitForTimeout(400);
   await laidOut("as it opens");
   await shoot("chat");
+
+  // Dark: the provider marks and the Fast switch stay readable on the sheet.
+  await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "dark" } }));
+  await page.locator('html[data-mode="dark"]').waitFor();
+  await expect.poll(() => sheet.evaluate((el) => {
+    const lum = (node, prop) => { const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true }); c.fillStyle = getComputedStyle(node)[prop]; c.fillRect(0, 0, 1, 1);
+      const [r, g, b] = [...c.getImageData(0, 0, 1, 1).data].map((v) => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+    const ratio = (a, b) => (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+    const page = lum(el.querySelector(".model-picker"), "backgroundColor"), fast = el.querySelector(".ts-fast-btn");
+    return Math.min(ratio(lum(el.querySelector(".mp-chip"), "color"), page), fast ? ratio(lum(fast, "color"), lum(fast, "backgroundColor")) : 21, ratio(lum(el.querySelector(".mp-name"), "color"), page));
+  })).toBeGreaterThan(4.5);
+  await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
+
+  // High isn't one of the new model's levels: it says so, offers only what there is, and waits.
+  await sheet.getByRole("button", { name: "ChatGPT" }).click();
+  await sheet.getByRole("option", { name: /GPT-5.5 mini/ }).click();
+  await expect(sheet.getByRole("alert")).toHaveText("GPT-5.5 mini has no High reasoning. Choose Low or Medium.");
+  await expect(slider).toHaveAttribute("aria-valuemax", "1");
+  await expect(apply).toBeDisabled();
+  await expect(sheet).toContainText("Not applied yet");
+  await shoot("level-gone");
+  await slider.press("End");
+  await expect(slider).toHaveAttribute("aria-valuetext", "Medium");
+  await expect(sheet.getByRole("alert")).toHaveCount(0);
 
   // Each of the five sliders draws its own scene here, and is dragged and stepped the same way.
   const scenes = new Set();

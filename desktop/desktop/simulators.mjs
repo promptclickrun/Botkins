@@ -919,7 +919,7 @@ export class DeviceSimulators {
 
   async list({ hostId = "all" } = {}) {
     if (!this.enabled()) {
-      throw new Error("Device simulators are disabled. Enable them in Settings › Access.");
+      throw new Error("Device simulators are disabled. Enable them in Settings › Bot access.");
     }
     const target = (await this.resolveHostId(hostId)) || "all";
     if (target === LOCAL_HOST_ID) {
@@ -964,7 +964,7 @@ export class DeviceSimulators {
 
   async boot({ hostId, deviceId, platform } = {}) {
     if (!this.enabled()) {
-      throw new Error("Device simulators are disabled. Enable them in Settings › Access.");
+      throw new Error("Device simulators are disabled. Enable them in Settings › Bot access.");
     }
     const resolved = await this.resolveExecutionTarget({ hostId, deviceId, platform });
     const target = resolved.hostId;
@@ -1027,7 +1027,7 @@ export class DeviceSimulators {
 
   async shutdown({ hostId, deviceId, platform } = {}) {
     if (!this.enabled()) {
-      throw new Error("Device simulators are disabled. Enable them in Settings › Access.");
+      throw new Error("Device simulators are disabled. Enable them in Settings › Bot access.");
     }
     const resolved = await this.resolveExecutionTarget({ hostId, deviceId, platform });
     const target = resolved.hostId;
@@ -1297,7 +1297,7 @@ export class DeviceSimulators {
   /** Captures one size-bounded frame (<= 512 KiB) for streaming over Link / Node Host or screenshots. */
   async frame({ hostId, deviceId, platform, maxWidth = DEFAULT_FRAME_MAX_WIDTH, quality = DEFAULT_FRAME_QUALITY } = {}) {
     if (!this.enabled()) {
-      throw new Error("Device simulators are disabled. Enable them in Settings › Access.");
+      throw new Error("Device simulators are disabled. Enable them in Settings › Bot access.");
     }
     const resolved = await this.resolveExecutionTarget({ hostId, deviceId, platform });
     const target = resolved.hostId;
@@ -1431,7 +1431,7 @@ export class DeviceSimulators {
     if (tools.installing) return { inputMode: "preparing" };
     return {
       inputMode: "unavailable",
-      inputError: this.nativeError || tools.error || "Install simulator tools in Settings > Access on the Mac running this simulator.",
+      inputError: this.nativeError || tools.error || "Install simulator tools in Settings › Bot access on the Mac running this simulator.",
     };
   }
 
@@ -1559,7 +1559,7 @@ export class DeviceSimulators {
   /** Sends validated pointer/swipe/text/hardware input to a simulator/emulator. */
   async input({ hostId, deviceId, platform, action } = {}) {
     if (!this.enabled()) {
-      throw new Error("Device simulators are disabled. Enable them in Settings › Access.");
+      throw new Error("Device simulators are disabled. Enable them in Settings › Bot access.");
     }
     const resolved = await this.resolveExecutionTarget({ hostId, deviceId, platform });
     const target = resolved.hostId;
@@ -1700,7 +1700,7 @@ export class DeviceSimulators {
 
   /** Opens or updates a `kind: "device"` tab in a chat's Side Pane (used by Desktop/Phone UI). */
   async openInChat(chatIdOrOptions, maybeOptions) {
-    if (!this.enabled()) throw new Error("Device simulators are turned off. Enable them in Settings › Simulators.");
+    if (!this.enabled()) throw new Error("Device simulators are turned off. Enable them in Settings › Bot access.");
     const isObj = chatIdOrOptions && typeof chatIdOrOptions === "object";
     const opts = isObj ? chatIdOrOptions : (maybeOptions ?? {});
     const chatId = isObj ? chatIdOrOptions.chatId : chatIdOrOptions;
@@ -1810,7 +1810,7 @@ export class DeviceSimulators {
   /** Handles incoming `simulator.rpc` from an owner-verified peer computer (Node Host mode). */
   async handleNodeRpc(payload = {}) {
     if (!this.enabled()) {
-      throw new Error("Device simulators are off on this node host. Enable them in Settings › Simulators.");
+      throw new Error("Device simulators are off on this node host. Enable them in Settings › Bot access.");
     }
     const action = String(payload?.action ?? "").trim();
     if (action === "status") return this.status();
@@ -1860,14 +1860,14 @@ export class DeviceSimulators {
         throw new Error("This turn is no longer active");
       }
       if (!this.agentControlEnabled()) {
-        throw new Error("Simulator agent control is turned off in Settings › Simulators.");
+        throw new Error("Simulator agent control is turned off in Settings › Bot access.");
       }
     };
 
     const tc = this.toolchainInfo();
     const agentHint = tc.agentDeviceBin
       ? `Local agent-device CLI: ${tc.agentDeviceBin}`
-      : "Install simulator toolchain in Settings › Simulators for local agent-device CLI.";
+      : "Install simulator toolchain in Settings › Bot access for local agent-device CLI.";
 
     const activeChatDevice = () => {
       const pane = this.ws.sidepane.pane(chat);

@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { BotAvatar } from "./Avatar";
+import { More } from "./SettingsRows";
 import Skeleton from "./Skeleton";
 import { RichText, type LinkRenderer } from "./RichText";
 import { UpdateHost } from "./UpdateHost";
@@ -204,8 +205,8 @@ export default function ProjectNotebook({ state, project, access, openTask, open
   if (!access.supported) {
     return (
       <div className="studio-directory nb">
-        <div className="studio-dir-head"><h1>Notebook</h1></div>
-        <UpdateHost name={access.host?.name ?? "this computer"} what="use the project Notebook" hostId={access.host?.id} />
+        <h1 className="visually-hidden">Notes</h1>
+        <UpdateHost name={access.host?.name ?? "this computer"} what="use this channel's notes" hostId={access.host?.id} />
       </div>
     );
   }
@@ -224,16 +225,23 @@ export default function ProjectNotebook({ state, project, access, openTask, open
 
   return (
     <div className="studio-directory nb">
+      <h1 className="visually-hidden">Notes</h1>
       <div className="studio-dir-head nb-head">
-        <h1>Notebook</h1>
+        <div className="nb-switch" role="tablist" aria-label="Notes views" onKeyDown={onSwitchKey}>
+          {NOTEBOOK_VIEWS.map((v) => (
+            <button key={v.value} type="button" role="tab" id={"nb-tab-" + v.value} aria-selected={view === v.value} aria-controls="nb-panel" tabIndex={view === v.value ? 0 : -1} onClick={() => setView(v.value)}>
+              {v.label}
+            </button>
+          ))}
+        </div>
         <div className="studio-dir-actions nb-tools">
           <form className="nb-search" role="search" onSubmit={runSearch}>
             <Search size={16} className="studio-muted-icon" aria-hidden="true" />
             <input
               type="search"
               value={search}
-              placeholder="Search notebook"
-              aria-label="Search notebook"
+              placeholder="Search"
+              aria-label="Search notes"
               onChange={(e) => {
                 setSearch(e.target.value);
                 if (!e.target.value && filters.query) setFilter({ query: "" });
@@ -249,21 +257,10 @@ export default function ProjectNotebook({ state, project, access, openTask, open
           <button type="button" className={"pw-icon nb-icon" + (showFilters || active ? " on" : "")} aria-pressed={showFilters} aria-label="Filters" title="Filters" onClick={() => setShowFilters(!showFilters)}>
             <SlidersHorizontal size={17} aria-hidden="true" />
           </button>
-          <button type="button" className="pw-icon nb-icon" aria-label="Refresh notebook" title="Refresh" disabled={loading} onClick={refresh}>
-            <RefreshCw size={16} aria-hidden="true" />
-          </button>
-          <button type="button" className="studio-btn-primary" onClick={() => setComposer({ draft: emptyDraft() })}>
+          <button type="button" className="studio-pill-btn" onClick={() => setComposer({ draft: emptyDraft() })}>
             <Plus size={15} aria-hidden="true" />Add note
           </button>
         </div>
-      </div>
-
-      <div className="nb-switch" role="tablist" aria-label="Notebook views" onKeyDown={onSwitchKey}>
-        {NOTEBOOK_VIEWS.map((v) => (
-          <button key={v.value} type="button" role="tab" id={"nb-tab-" + v.value} aria-selected={view === v.value} aria-controls="nb-panel" tabIndex={view === v.value ? 0 : -1} onClick={() => setView(v.value)}>
-            {v.label}
-          </button>
-        ))}
       </div>
 
       {showFilters && (
@@ -274,6 +271,9 @@ export default function ProjectNotebook({ state, project, access, openTask, open
           <FilterSelect label="Task" value={filters.task ?? ""} onChange={(v) => setFilter({ task: v || undefined })} options={[{ value: "", label: "All tasks" }, ...tasks.map((t) => ({ value: t.id, label: t.title }))]} />
           <FilterSelect label="Date" value={filters.range} onChange={(v) => setFilter({ range: v as DateRange })} options={DATE_RANGES} />
           {active && <button type="button" className="studio-link-btn" onClick={clearFilters}>Clear</button>}
+          <button type="button" className="studio-link-btn" disabled={loading} onClick={refresh}>
+            <RefreshCw size={14} aria-hidden="true" />Refresh
+          </button>
         </div>
       )}
       {!showFilters && active && (
@@ -292,18 +292,18 @@ export default function ProjectNotebook({ state, project, access, openTask, open
 
       {error && (
         <div className="studio-inline-error nb-error" role="alert">
-          <span>Couldn't read the notebook. {error}</span>
+          <span>Couldn't read the notes. {error}</span>
           <button type="button" className="studio-pill-btn" onClick={refresh}>Try again</button>
         </div>
       )}
 
       <div id="nb-panel" role="tabpanel" aria-labelledby={"nb-tab-" + view} aria-busy={loading || undefined}>
         {error && !page ? null : loading && !page ? (
-          <Skeleton rows={4} avatar={28} lines={2} label="Loading notebook" />
+          <Skeleton rows={4} avatar={28} lines={2} label="Loading notes" />
         ) : view === "overview" ? (
-          <Overview notes={notes} filtered={active} noteProps={noteProps} journal={() => setView("journal")} add={() => setComposer({ draft: emptyDraft() })} />
+          <Overview notes={notes} filtered={active} noteProps={noteProps} journal={() => setView("journal")} />
         ) : view === "journal" ? (
-          <Journal notes={notes} filtered={active} noteProps={noteProps} add={() => setComposer({ draft: emptyDraft() })} />
+          <Journal notes={notes} filtered={active} noteProps={noteProps} />
         ) : (
           <WikiView state={state} project={project} access={access} page={page} noteProps={noteProps} openWiki={openWiki} reload={refresh} />
         )}
@@ -317,15 +317,8 @@ export default function ProjectNotebook({ state, project, access, openTask, open
   );
 }
 
-function Nothing({ filtered, add }: { filtered: boolean; add: () => void }) {
-  if (filtered) return <p className="studio-empty">No notes match these filters.</p>;
-  return (
-    <div className="studio-empty nb-empty">
-      <p className="nb-empty-title">Nothing noted yet</p>
-      <p>Bots note blockers, decisions, handoffs and findings as they work. You can add your own.</p>
-      <span><button type="button" className="studio-pill-btn" onClick={add}><Plus size={14} aria-hidden="true" />Add note</button></span>
-    </div>
-  );
+function Nothing({ filtered }: { filtered: boolean }) {
+  return <p className="studio-empty">{filtered ? "No notes match these filters." : "No notes yet. Bots add blockers, decisions and findings as they work."}</p>;
 }
 
 const withCurrent = (list: string[], current?: string) => (current && !list.includes(current) ? [current, ...list] : list);
@@ -361,10 +354,10 @@ type NoteProps = {
   resolve: (note: NotebookNote, reason: string) => Promise<void>;
 };
 
-function Overview({ notes, filtered, noteProps, journal, add }: { notes: NotebookNote[]; filtered: boolean; noteProps: NoteProps; journal: () => void; add: () => void }) {
+function Overview({ notes, filtered, noteProps, journal }: { notes: NotebookNote[]; filtered: boolean; noteProps: NoteProps; journal: () => void }) {
   const groups = overviewGroups(notes);
   const [blockers, decisions, handoffs, findings] = groups;
-  if (groups.every((g) => !g.notes.length)) return <Nothing filtered={filtered} add={add} />;
+  if (groups.every((g) => !g.notes.length)) return <Nothing filtered={filtered} />;
   const section = (g: (typeof groups)[number]) =>
     g.notes.length > 0 && (
       <section key={g.kind} className="nb-section" aria-label={g.title}>
@@ -387,12 +380,12 @@ function Overview({ notes, filtered, noteProps, journal, add }: { notes: Noteboo
   );
 }
 
-function Journal({ notes, filtered, noteProps, add }: { notes: NotebookNote[]; filtered: boolean; noteProps: NoteProps; add: () => void }) {
+function Journal({ notes, filtered, noteProps }: { notes: NotebookNote[]; filtered: boolean; noteProps: NoteProps }) {
   const days = journalDays(notes);
   return (
     <div className="nb-journal">
       {days.length === 0 ? (
-        <Nothing filtered={filtered} add={add} />
+        <Nothing filtered={filtered} />
       ) : (
         days.map((day) => (
           <section key={day.key} className="nb-day" aria-label={dayTitle(day.time)}>
@@ -469,7 +462,7 @@ function WikiView({ state, project, access, page, noteProps, openWiki, reload }:
       <div className="nb-wiki-empty">
         {access.wikiHere ? (
           <div className="studio-empty nb-empty">
-            <p className="nb-empty-title">No wiki page for this project yet</p>
+            <p className="nb-empty-title">No wiki page for this channel yet</p>
             <p>Create a page in the shared wiki. Suggested notes stay here until you add them.</p>
             {access.wikiCreate && (
               <span><button type="button" className="studio-pill-btn" disabled={creating} onClick={() => void create()}><Plus size={14} aria-hidden="true" />{creating ? "Creating…" : "Create page"}</button></span>
@@ -484,7 +477,7 @@ function WikiView({ state, project, access, page, noteProps, openWiki, reload }:
 
   return (
     <div className="nb-library">
-      <nav className="nb-index" aria-label="Project wiki pages">
+      <nav className="nb-index" aria-label="Channel wiki pages">
         <ul>
           {pages.map((p) => (
             <li key={p.path}>
@@ -541,7 +534,7 @@ function WikiView({ state, project, access, page, noteProps, openWiki, reload }:
 function ElsewhereWiki() {
   return (
     <div className="studio-empty nb-empty">
-      <p className="nb-empty-title">This project's wiki is on another computer</p>
+      <p className="nb-empty-title">This channel's wiki is on another computer</p>
       <p>Choose that computer to read and edit its pages.</p>
     </div>
   );
@@ -687,7 +680,7 @@ function Revisions({ project, id }: { project: string; id: string }) {
 function NoteComposer({ composer, topics, change, save, cancel }: { composer: Composer; topics: string[]; change: (c: Composer) => void; save: (e: FormEvent) => void; cancel: () => void }) {
   const { draft } = composer;
   const set = (patch: Partial<NoteDraft>) => change({ ...composer, draft: { ...draft, ...patch }, error: undefined });
-  const [links, setLinks] = useState(() => !!(draft.branch || draft.pr || draft.commit || draft.artifact));
+  const rest = !!(draft.topic || draft.branch || draft.pr || draft.commit || draft.artifact || draft.suggestWiki);
   const left = NOTE_MAX - draft.text.trim().length;
   return (
     <form className="studio-card nb-composer" aria-label={composer.replaces ? "Edit note" : "Add note"} onSubmit={save}>
@@ -703,27 +696,25 @@ function NoteComposer({ composer, topics, change, save, cancel }: { composer: Co
       <label className="nb-field wide">
         <span>Note</span>
         <textarea aria-label="Note" value={draft.text} rows={3} maxLength={NOTE_MAX + 50} autoFocus onChange={(e) => set({ text: e.target.value })} />
-        <small className={"nb-count" + (left < 0 ? " over" : "")} aria-live="polite">{left} left</small>
+        {left < 100 && <small className={"nb-count" + (left < 0 ? " over" : "")} aria-live="polite">{left} left</small>}
       </label>
-      <label className="nb-field wide">
-        <span>Topic</span>
-        <input type="text" value={draft.topic} maxLength={TOPIC_MAX} placeholder="Route map" list="nb-topics" onChange={(e) => set({ topic: e.target.value })} />
-        <datalist id="nb-topics">{topics.map((t) => <option key={t} value={t} />)}</datalist>
-      </label>
-      {links ? (
+      <More open={rest}>
+        <label className="nb-field wide">
+          <span>Topic</span>
+          <input type="text" value={draft.topic} maxLength={TOPIC_MAX} placeholder="Route map" list="nb-topics" onChange={(e) => set({ topic: e.target.value })} />
+          <datalist id="nb-topics">{topics.map((t) => <option key={t} value={t} />)}</datalist>
+        </label>
         <div className="nb-link-fields">
           <label className="nb-field"><span>Branch</span><input type="text" value={draft.branch} onChange={(e) => set({ branch: e.target.value })} /></label>
           <label className="nb-field"><span>Pull request</span><input type="text" value={draft.pr} placeholder="42 or a link" onChange={(e) => set({ pr: e.target.value })} /></label>
           <label className="nb-field"><span>Commit</span><input type="text" value={draft.commit} onChange={(e) => set({ commit: e.target.value })} /></label>
           <label className="nb-field"><span>Artifact</span><input type="text" value={draft.artifact} onChange={(e) => set({ artifact: e.target.value })} /></label>
         </div>
-      ) : (
-        <button type="button" className="studio-link-btn nb-add-links" onClick={() => setLinks(true)}><Plus size={14} aria-hidden="true" />Branch, PR or artifact</button>
-      )}
-      <label className="nb-check">
-        <input type="checkbox" checked={draft.suggestWiki} onChange={(e) => set({ suggestWiki: e.target.checked })} />
-        <span>Suggest for the wiki<small className="nb-quiet">It shows beside the project's wiki. Nothing is published until you edit the page.</small></span>
-      </label>
+        <label className="nb-check">
+          <input type="checkbox" checked={draft.suggestWiki} onChange={(e) => set({ suggestWiki: e.target.checked })} />
+          <span>Suggest for the wiki<small className="nb-quiet">Nothing is published until you edit the page.</small></span>
+        </label>
+      </More>
       {composer.error && <p className="nb-form-error" role="alert">{composer.error}</p>}
       <div className="nb-composer-actions">
         <button type="button" className="studio-pill-btn" onClick={cancel}>Cancel</button>

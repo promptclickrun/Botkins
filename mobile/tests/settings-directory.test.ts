@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { allowsRoute, directory, destinations, settingsResults } from "../src/features/settings/directory";
+import { allowsRoute, directory, destinations, hrefOf, settingsResults } from "../src/features/settings/directory";
 import { act, createElement } from "react";
 import { create } from "zustand";
 import { mount, phoneModule } from "./render-phone";
@@ -20,13 +20,21 @@ test("a search opens the leaf, and clearing it restores the grouped home", () =>
   assert.equal(first("dictation"), "/settings/voice/dictation");
   assert.equal(first("storage"), "/settings/storage");
   assert.equal(first("geofences"), "/settings/location");
-  assert.equal(first("Botkins legacy"), "/settings/harness");
+  for (const name of ["Harness", "Runtime", "Tools and context"]) assert.equal(first(name), "/settings/harness", name);
+  assert.equal(first("Botkins legacy"), undefined);
   assert.equal(first("not a setting"), undefined);
   const routines = settingsResults(pages, "routines")[0].rows;
   assert.equal(new Set(routines.map(item => item.key)).size, routines.length);
   const home = settingsResults(pages, " ");
-  assert.deepEqual(home.map(group => group.label), ["Preferences", "Workspace", "Intelligence", "Account"]);
-  assert.deepEqual(home[0].rows.slice(0, 4).map(row => row.title), ["Appearance", "Chat", "Voice", "Notifications"]);
+  assert.deepEqual(home.map(group => group.label), ["Intelligence", "You", "Bots and people", "System"]);
+  assert.deepEqual(home[1].rows.slice(0, 4).map(row => row.title), ["Appearance", "Chat", "Voice", "Notifications"]);
+});
+
+test("a search that names a setting opens its page with More unfolded", () => {
+  const row = (q: string) => settingsResults(directory(owner), q)[0].rows[0];
+  assert.deepEqual(hrefOf(row("Keep prompt cache longer")), { pathname: "/settings/harness", params: { more: "1" } });
+  assert.equal(hrefOf(row("Storage")), "/settings/storage");
+  assert.deepEqual(hrefOf(row("Backup model")), { pathname: "/chat/model", params: { scope: "backup" } });
 });
 
 test("everyday words lead to the right settings, with the same visibility rules as the full list", () => {
@@ -43,9 +51,11 @@ test("everyday words lead to the right settings, with the same visibility rules 
 test("role, platform and capability restrictions also apply to deep results", () => {
   const member = directory({ ...owner, owner: false, manage: false, tools: false, ios: false });
   const older = directory({ ...owner, capabilities: [], quiet: false });
-  for (const term of ["quiet hours", "backup model", "apple watch", "approvals", "credential vault", "mcp servers", "dictation", "storage"]) {
+  for (const term of ["quiet hours", "backup model", "apple watch", "credential vault", "mcp servers", "dictation", "storage"]) {
     assert.deepEqual(settingsResults(member, term), [], term);
   }
+  // A member's phone can tell them about approvals. The page that sets them stays the owner's.
+  assert.deepEqual(settingsResults(member, "approvals").flatMap(group => group.rows).map(row => row.key), ["notifications"]);
   assert.ok(settingsResults(member, "skills").length);
   for (const term of ["quiet hours", "backup model", "botkins router", "dictation"]) assert.deepEqual(settingsResults(older, term), [], term);
   assert.equal(destinations(older, "advanced").some(row => row.href === "/settings/about"), true);
@@ -138,7 +148,7 @@ test("an offline Settings target keeps phone opt-outs usable without the primary
     "@/device/geofences": { getGeofencePermissionStatus: async () => "granted", syncPhoneGeofences: async ({ enabled }: { enabled: boolean }) => { monitored.push(enabled); } },
   }).default;
   const page = (name: string, screen: typeof Location) => mount(gate.settingsLayout({ route: { name }, children: createElement(screen) }));
-  for (const [name, screen, label] of [["notifications", Notifications, "Notifications"], ["location", Location, "Monitor places on this phone"]] as const) {
+  for (const [name, screen, label] of [["notifications", Notifications, "On this phone"], ["location", Location, "Monitor places on this phone"]] as const) {
     const { root, unmount } = await page(`settings/${name}`, screen);
     assert.deepEqual(root.root.findAllByType(list.Row).map(row => row.props.title), [label]);
     for (const fail of [true, false]) {

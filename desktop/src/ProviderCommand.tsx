@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, RefreshCw } from "lucide-react";
-import type { HarnessStatus, ProviderStatus } from "./types";
+import type { ProviderStatus } from "./types";
 import { useAsk } from "./Pages";
+import { useUnfold } from "./SettingsRows";
 import { ProviderInstall } from "./ProviderSetup";
 import { UpdateHost } from "./UpdateHost";
 import { plainError } from "./providers";
@@ -22,7 +23,7 @@ import {
 const api = window.botkins;
 
 /**
- * The command scan of one provider or harness on the Settings computer ("provider-cli-setup-v1").
+ * The command scan of one provider on the Settings computer ("provider-cli-setup-v1").
  * `scan` is undefined until the first answer and null when the provider has no separate command
  * or the computer is older. Mount it under the Settings tree that is keyed by the computer
  * (Settings.tsx HostSettings): a new computer unmounts it, and nothing pending is sent after that.
@@ -77,7 +78,7 @@ export function useProviderCli(id: string, supported: boolean, hostId: string) {
 type ProviderCli = ReturnType<typeof useProviderCli>;
 
 /**
- * A provider's or harness's tool: scanned first, Install offered only when the command is missing,
+ * A provider's tool: scanned first, Install offered only when the command is missing,
  * then the selected copy, the others found, a typed path and outside access. An older computer keeps
  * the provider's own install status.
  */
@@ -91,7 +92,7 @@ export function ProviderTool({
   olderHost,
   onChanged,
 }: {
-  provider: Pick<ProviderStatus | HarnessStatus, "id" | "name" | "installed" | "message" | "install"> & { starting?: boolean };
+  provider: Pick<ProviderStatus, "id" | "name" | "installed" | "message" | "install"> & { starting?: boolean };
   hostId: string;
   /** The computer advertises "provider-cli-setup-v1". */
   supported: boolean;
@@ -102,11 +103,13 @@ export function ProviderTool({
   computer: string;
   /** A remote computer without "provider-cli-setup-v1": Update instead of the command's choices. */
   olderHost?: { name: string; id: string };
-  /** Reads the provider's or harness's status again after a change. */
+  /** Reads the provider's status again after a change. */
   onChanged: () => Promise<unknown>;
 }) {
   const cli = useProviderCli(provider.id, supported, hostId);
   const missing = !cli.busy && !cli.problem && offersInstall(cli.scan, provider.installed);
+  // A copy that is gone or can't run needs a choice, even while the provider still answers another way.
+  useUnfold(cli.problem || cli.scan?.state === "broken" || cli.scan?.state === "incompatible");
   useEffect(() => {
     if (cli.scan && (cli.scan.state === "ready") !== provider.installed) void onChanged();
   }, [cli.scan]);
@@ -155,7 +158,7 @@ export function ProviderCommand({ cli, computer, onChanged }: { cli: ProviderCli
           </small>
         ) : (
           <small className="provider-quiet" role="status">
-            <LoaderCircle size={13} className="spin" aria-hidden="true" /> Looking for the command on {computer}…
+            <LoaderCircle size={13} className="spin" aria-hidden="true" /> Looking for the command on {computer === "This computer" ? "this computer" : computer}…
           </small>
         )}
         {problem && <div className="provider-cli-actions">{checkAgain}</div>}

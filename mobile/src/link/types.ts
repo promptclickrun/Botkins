@@ -2462,7 +2462,7 @@ export type Preferences = {
   toolLoading?: "auto" | "always" | "deferred";
   /** The Botkins harness's model meter ("usage-cost-v2"): auto (frontier models), on or off. */
   modelMeter?: "auto" | "on" | "off";
-  /** The engine that runs the Botkins harness: botkins (the default) or legacy. An older computer says next or standard (read through harnessEngineOf). Missing on an older computer. */
+  /** The engine that runs the Botkins harness: botkins (the default) or legacy. An older computer says next or standard. Missing on an older computer. */
   harnessEngine?: import("../../../desktop/src/shared/harnessEngine").HarnessEngineValue;
   harnessPicked?: boolean;
   harnessEnginePicked?: boolean;

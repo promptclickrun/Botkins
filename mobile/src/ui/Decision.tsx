@@ -52,6 +52,9 @@ export function DecisionBackdrop({ children }: { children: ReactNode }) {
   return <Target.Provider value={target}><BlurTargetView ref={target} style={{ flex: 1 }}>{children}</BlurTargetView></Target.Provider>;
 }
 
+/** How solid a sheet over a chat is. Its words must read over any words behind it, so only a hint shows through. */
+export const SHEET_FILL = 0.95;
+
 export function FrostLayer({ hidden, source }: { hidden?: boolean; source?: React.RefObject<ViewInstance | null> }) {
   const { colors, dark } = useTheme();
   const target = useContext(Target);
@@ -60,7 +63,7 @@ export function FrostLayer({ hidden, source }: { hidden?: boolean; source?: Reac
   return <View pointerEvents="none" style={StyleSheet.absoluteFill}>
     {!solid && <BlurView style={StyleSheet.absoluteFill} tint={dark ? "dark" : "light"} intensity={17}
       blurTarget={source ?? target} blurReductionFactor={1} blurMethod="dimezisBlurViewSdk31Plus" />}
-    <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.raised, opacity: solid ? 1 : 0.52 }]} />
+    <View testID="frost-fill" style={[StyleSheet.absoluteFill, { backgroundColor: colors.raised, opacity: solid ? 1 : SHEET_FILL }]} />
   </View>;
 }
 

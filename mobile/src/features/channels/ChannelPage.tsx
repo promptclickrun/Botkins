@@ -1,6 +1,7 @@
 // Everything a channel holds, in its Lead's color: who is in it, its goals and Brief, and behind the tabs its chats,
 // work, notes, wiki and files, with the settings last. A project is a channel (desktop/src/shared/channel.ts), so an
-// old project link opens here. A topic channel gets its project the first time it needs one (channelWork.grow).
+// old project link opens here. A topic channel gets its project the first time it needs one (channelWork.grow); until then
+// its page is About alone, with no tabs over nothing.
 import { router, useIsFocused, useNavigation } from "expo-router";
 import { MessageCircle, Pencil, UserPlus } from "lucide-react-native";
 import { type ReactNode, useEffect, useState } from "react";
@@ -22,7 +23,7 @@ import { parseScopedId, scopeId } from "@/state/unified";
 import { Badge, BotAvatar, Button, EmptyState, Group, IconButton, Loading, radius, Row, space, T, Tap, TwoUp, useTheme } from "@/ui";
 import { channelMembers, type ChannelGuest, type ChannelView } from "../../../../desktop/src/shared/channel";
 import { faceColors } from "../../../../desktop/src/shared/face";
-import { Section } from "./bits";
+import { Quiet, Section } from "./bits";
 import { ChannelBrief, ChannelGoals } from "./ChannelGoals";
 import { ChannelShared } from "./ChannelShared";
 import { channelLook, useChannel, useChannelHost } from "./data";
@@ -112,7 +113,7 @@ function Channel({ channel, tab: first, guests, invite }: ChannelPageProps & { c
   };
 
   const mayEdit = member ? canEditTopic : !!project || canEditTopic;
-  const tabs = member ? TABS.filter(([id]) => id === "about" || (id === "work" && project && seeProjects)) : TABS;
+  const tabs = !project ? [] : member ? TABS.filter(([id]) => id === "about" || (id === "work" && seeProjects)) : TABS;
   const shown = tabs.some(([id]) => id === tab) ? tab : "about";
   const goals = project?.goals ?? [];
   return (
@@ -147,21 +148,19 @@ function Channel({ channel, tab: first, guests, invite }: ChannelPageProps & { c
             </View>
           )}
         </TwoUp>
+        {!project && !member && (
+          <View style={{ gap: space.md }}>
+            <Quiet>{shared ? "Give this channel a place for chats, tasks, notes and files. The conversation stays as it is." : "Update Botkins on this channel’s computer to keep shared work here."}</Quiet>
+            {shared && canEditTopic && <Button title="Add shared work" variant="secondary" loading={growing} disabled={!live} style={{ alignSelf: "flex-start" }} onPress={() => void grow()} />}
+          </View>
+        )}
       </View>
-      {shown === "about" ? null : !project ? (
-        growing ? <Loading /> : <EmptyState title={NOTHING[shown]}
-          text={shared ? "Give this channel a place for chats, tasks, notes and files. The conversation stays as it is." : "Update Botkins on this channel’s computer to keep shared work here."}
-          action={shared && live ? "Add shared work" : undefined} onAction={() => void grow()} />
-      ) : member ? <TeamShared project={project} /> : (
+      {shown === "about" || !project ? null : member ? <TeamShared project={project} /> : (
         <ChannelShared channel={channel} project={project} tab={shown} host={host} shared={shared} chatOn={chatOn} live={live} lead={lead?.name} keepsChat={!!chat?.topicChannel} />
       )}
     </FacePage>
   );
 }
-
-const NOTHING: Record<Exclude<ChannelTab, "about">, string> = {
-  chats: "One conversation so far", work: "No tasks yet", notes: "No notes yet", files: "No files yet", settings: "No settings yet",
-};
 
 /** What the owner shared with a teammate's role: the checklist, their chats and files, and the tasks. */
 function TeamShared({ project }: { project: Project }) {

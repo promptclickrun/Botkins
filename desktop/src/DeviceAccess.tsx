@@ -1,10 +1,10 @@
 // What this computer's system lets Botkins use: the first run's second step, and Settings › Device
 // access. Only what applies on this system is listed (desktop/computer-access.mjs), all of it optional.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Accessibility, ArrowRight, Bell, Check, HardDrive, LoaderCircle, MessageSquare, Mic, ScreenShare } from "lucide-react";
+import { Accessibility, ArrowRight, Bell, Check, ChevronRight, HardDrive, LoaderCircle, MessageSquare, Mic, ScreenShare } from "lucide-react";
 import { AIConsentBody } from "./AIConsent";
 import { FirstRunFrame, type OtherPath } from "./FirstRun";
-import { Group, errorText } from "./SettingsRows";
+import { Group, Sheet, errorText } from "./SettingsRows";
 import { ACCESS_WORDS, accessButton } from "./deviceAccessRows";
 import type { ComputerAccess, State } from "./types";
 import "./consent.css";
@@ -131,17 +131,38 @@ export function AccessStep({ finish, other }: { finish: () => Promise<unknown>; 
 /** Settings › Device access: AI sharing in this window, and this computer's own permissions. */
 export default function DeviceAccessSettings({ state }: { state: State }) {
   const { rows, failed, setRows } = useComputerAccess();
+  const [open, setOpen] = useState(false);
   const choice = state.settings.aiSharing;
   return (
     <>
-      <Group title="AI sharing" footer={choice === "allow" ? "Allowed on this computer." : "Off. Bots on this computer can't answer, and nothing you write here is sent."}>
-        <div className="consent-settings">
-          <AIConsentBody current={choice} />
-        </div>
-      </Group>
+      {choice ? (
+        <Group>
+          <button type="button" className="set-row set-row-link" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+            <span className="set-label">
+              <span className="set-name">AI sharing</span>
+              <small>{choice === "allow" ? "What AI providers can receive from this computer" : "Off. Bots on this computer can't answer, and nothing you write here is sent."}</small>
+            </span>
+            <span className="set-value">{choice === "allow" ? "Allowed" : "Off"}</span>
+            <ChevronRight className="set-chevron" size={16} aria-hidden="true" />
+          </button>
+        </Group>
+      ) : (
+        <Group title="AI sharing">
+          <div className="consent-settings">
+            <AIConsentBody />
+          </div>
+        </Group>
+      )}
+      {open && (
+        <Sheet title="AI sharing" close={() => setOpen(false)} submit={() => setOpen(false)} footer={<button type="button" className="set-button" onClick={() => setOpen(false)}>Close</button>}>
+          <div className="consent-settings">
+            <AIConsentBody current={choice} done={() => setOpen(false)} />
+          </div>
+        </Sheet>
+      )}
       {failed && <p role="alert">Botkins couldn't check this computer's permissions.</p>}
       {!!rows?.length && (
-        <Group title="This computer" footer="Everything here is optional.">
+        <Group title="This computer">
           <AccessRows rows={rows} setRows={setRows} />
         </Group>
       )}

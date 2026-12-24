@@ -91,8 +91,8 @@ test("LinkWalletSection URL host allowlist and capability/computer-switch store 
   assert.match(src, /onComputerChange\(/);
   assert.match(src, /ALLOWED_LINK_HOSTS/);
   assert.match(src, /thirty_day/);
-  assert.match(src, /Payment audit log/);
-  assert.match(src, /Agent payment tools/);
+  assert.match(src, /Payment activity/);
+  assert.match(src, /Payment tools/);
   assert.match(src, /Set to On demand when you connected Link/);
   assert.match(src, /<Modal/);
   assert.match(src, /vaultLocked/);

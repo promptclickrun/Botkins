@@ -6,10 +6,10 @@ export type PlaceId = "chats" | "spaces" | "market" | "projects" | "tasks" | "ro
 export const PLACES: readonly { id: PlaceId; title: string; route: string }[] = [
   { id: "chats", title: "Threads", route: "/chats" },
   { id: "spaces", title: "Spaces", route: "/spaces" },
-  { id: "market", title: "Market", route: "/market" },
+  { id: "market", title: "Marketplace", route: "/market" },
   { id: "projects", title: "Channels", route: "/channels" },
   { id: "tasks", title: "Tasks", route: "/work/tasks" },
-  { id: "routines", title: "Routines", route: "/work/routines" },
+  { id: "routines", title: "Flows", route: "/work/routines" },
   { id: "activity", title: "Activity", route: "/work/activity" },
   { id: "files", title: "Files", route: "/artifacts" },
   { id: "wiki", title: "Wiki", route: "/wiki" },

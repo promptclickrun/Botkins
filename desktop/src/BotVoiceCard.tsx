@@ -5,10 +5,10 @@
 // The phone has the same card (mobile/src/features/bots/BotVoice.tsx), in the same words.
 import { useEffect, useRef, useState } from "react";
 import { Play, RotateCw, Square } from "lucide-react";
-import { botDeviceVoices, botVoiceSummary, effectiveLive, effectiveTts, LIVE_NAMES, providerLack, setBotDeviceVoice, tidyVoice, TTS_NAMES, unpinIfBare, withProvider, withSection, withWorking } from "./botVoice";
+import { botDeviceVoices, effectiveLive, effectiveTts, LIVE_NAMES, providerLack, setBotDeviceVoice, tidyVoice, TTS_NAMES, unpinIfBare, withProvider, withSection, withWorking } from "./botVoice";
 import { DEFAULT_WORKING_LEVEL, WORKING_LEVEL_NAMES, WORKING_LEVELS, type WorkingLevel } from "./shared/workingSound";
 import type { Bot, BotVoice, BotVoiceContext, DeskVoiceSettings, LiveProvider, TtsProvider } from "./types";
-import { errorText } from "./SettingsRows";
+import { More, errorText } from "./SettingsRows";
 import { useOptions } from "./VoiceSettings";
 import { LiveModelField } from "./LiveModelField";
 import { canPreviewLiveProvider, previewLiveVoice, readAloud, stopReading, systemVoices, useReading } from "./voice";
@@ -58,7 +58,7 @@ function formatDigestTime(iso: string | null): string {
 }
 
 /** Read-only compiled voice digest section with manual rebuild trigger (owner-only). */
-function VoiceDigestSection({ botId }: { botId: string }) {
+function VoiceDigestSection({ botId, name }: { botId: string; name: string }) {
   const [digest, setDigest] = useState<BotVoiceContext | null>(null);
   const [loading, setLoading] = useState(true);
   const [rebuilding, setRebuilding] = useState(false);
@@ -121,22 +121,19 @@ function VoiceDigestSection({ botId }: { botId: string }) {
     : [];
   const shownError = error || digest?.lastError || "";
   return (
-    <fieldset className="bot-voice-digest-section">
-      <legend>What your bot knows in voice</legend>
-      <small className="muted">
-        Compiled brief sent to live voice calls from this bot&apos;s identity, user profile, preferences, and memory. Rebuilds automatically when those files change.
-      </small>
+    <More label={"What " + name + " knows in voice"} value={shownError ? "Couldn’t be rebuilt" : undefined}>
+      <div className="bot-voice-digest-section">
       {loading ? (
-        <small className="muted">Reading voice digest…</small>
+        <small className="muted">Loading…</small>
       ) : digest?.body ? (
         <>
           {metaParts.length > 0 && <small className="muted bot-voice-digest-meta">{metaParts.join(" · ")}</small>}
-          <pre className="bot-voice-digest" aria-label="What your bot knows in voice">
+          <pre className="bot-voice-digest" aria-label="What it knows in voice">
             {digest.body}
           </pre>
         </>
       ) : (
-        <small className="muted">Not built yet. Live voice uses IDENTITY.md and USER.md until the first digest is built.</small>
+        <small className="muted">Not built yet. Until then live voice uses IDENTITY.md and USER.md.</small>
       )}
       <div className="bot-voice-actions">
         <button type="button" className="secondary" disabled={loading || rebuilding} onClick={() => void rebuild()}>
@@ -145,7 +142,8 @@ function VoiceDigestSection({ botId }: { botId: string }) {
         </button>
       </div>
       {shownError && <p className="field-error" role="alert">{shownError}</p>}
-    </fieldset>
+      </div>
+    </More>
   );
 }
 
@@ -203,12 +201,12 @@ export default function BotVoiceCard({ bot, showVoiceContext = false }: { bot: B
   }
   if (!shared || !tts || !live)
     return (
-      <section className="profile-card bot-voice" aria-labelledby="bot-voice-title">
-        <h2 id="bot-voice-title">Voice</h2>
+      <section className="profile-card bot-voice" aria-label={bot.name + "'s voice"}>
         <p className="muted">{error ? "Couldn't read the voice settings. " + error : "Reading the voice settings…"}</p>
       </section>
     );
   const onComputer = tts.provider === "device";
+  const voices: Item[] = onComputer ? systems : ttsOptions.options.voices;
   const none = (same: boolean) => (same ? "Same as Settings" : "Default");
   const ttsItems = TTS_ORDER.map((id) => {
     const lack = providerLack("tts", id, shared);
@@ -228,9 +226,7 @@ export default function BotVoiceCard({ bot, showVoiceContext = false }: { bot: B
     if (reading.key === LIVE_SAMPLE_KEY) stopReading();
   };
   return (
-    <section className="profile-card bot-voice" aria-labelledby="bot-voice-title">
-      <h2 id="bot-voice-title">Voice</h2>
-      <p className="muted">{botVoiceSummary(own, shared)}</p>
+    <section className="profile-card bot-voice" aria-label={bot.name + "'s voice"}>
       <fieldset>
         <legend>Reading aloud</legend>
         <Pick
@@ -245,12 +241,12 @@ export default function BotVoiceCard({ bot, showVoiceContext = false }: { bot: B
         {!onComputer && ttsOptions.options.models.length > 0 && (
           <Pick label="Model" value={own?.tts?.model ?? ""} empty={none(tts.provider === shared.tts.provider)} items={ttsOptions.options.models.filter((item) => item.id)} change={(model) => save(unpinIfBare(withSection(own, "tts", { ...(model ? { provider: own?.tts?.provider ?? tts.provider ?? undefined } : {}), model: model || undefined }), "tts", shared.tts.provider))} />
         )}
-        {(onComputer ? systems : ttsOptions.options.voices).length > 0 && (
+        {voices.length > 0 && (
           <Pick
             label="Voice"
             value={onComputer ? (local?.voice ?? "") : (own?.tts?.voice ?? "")}
             empty={onComputer ? "Default" : none(tts.provider === shared.tts.provider)}
-            items={onComputer ? systems : ttsOptions.options.voices}
+            items={voices}
             change={(voice) => {
               if (onComputer) {
                 setBotDeviceVoice(bot.id, { voice: voice || undefined });
@@ -269,12 +265,19 @@ export default function BotVoiceCard({ bot, showVoiceContext = false }: { bot: B
           </label>
         )}
         {onComputer ? <small className="muted">Voice and speed are saved on this computer.</small> : tts.provider === "gemini" ? <small className="muted">Gemini reads at its own speed.</small> : null}
-        <VibeShortlist
+        <div className="bot-voice-actions">
+          <button type="button" className="secondary" aria-label={playing ? "Stop the sample" : "Play a sample"} onClick={() => void readAloud(SAMPLE_KEY, SAMPLE, bot.id)}>
+            {playing ? <Square size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
+            {playing ? "Stop" : "Play a sample"}
+          </button>
+        </div>
+        {readingError && <small className="error-text" role="alert">{readingError}</small>}
+        {voices.length > 0 && <VibeShortlist
           compact
           title="Suggest a voice by vibe"
           provider={tts.provider}
           activeVoice={onComputer ? (local?.voice ?? "") : (own?.tts?.voice ?? tts.voice ?? "")}
-          availableVoices={onComputer ? systems : ttsOptions.options.voices}
+          availableVoices={voices}
           settings={shared}
           onPick={(suggestion) => {
             if (suggestion.provider === "device") {
@@ -298,14 +301,7 @@ export default function BotVoiceCard({ bot, showVoiceContext = false }: { bot: B
               ),
             );
           }}
-        />
-        <div className="bot-voice-actions">
-          <button type="button" className="secondary" aria-label={playing ? "Stop the sample" : "Play a sample"} onClick={() => void readAloud(SAMPLE_KEY, SAMPLE, bot.id)}>
-            {playing ? <Square size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
-            {playing ? "Stop" : "Play sample"}
-          </button>
-        </div>
-        {readingError && <small className="error-text" role="alert">{readingError}</small>}
+        />}
       </fieldset>
       <fieldset>
         <legend>Live voice</legend>
@@ -353,26 +349,25 @@ export default function BotVoiceCard({ bot, showVoiceContext = false }: { bot: B
               onClick={() => void previewLiveVoice(LIVE_SAMPLE_KEY, { provider: live.provider!, ...(live.voice && { voice: live.voice }), botId: bot.id })}
             >
               {livePlaying ? <Square size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
-              {livePlaying ? "Stop" : "Play sample"}
+              {livePlaying ? "Stop" : "Play a sample"}
             </button>
           </div>
         )}
         {liveError && <small className="error-text" role="alert">{liveError}</small>}
-        <small className="muted">Keys and sign-ins are set in Settings › Voice.</small>
+        {showVoiceContext && !!live.provider && <small className="muted">Live calls send {LIVE_NAMES[live.provider]} a brief from {bot.name}’s identity, your profile, preferences and memory.</small>}
       </fieldset>
       <fieldset>
-        <legend>Working sound</legend>
         <Pick
-          label="While it works"
+          label="Working sound"
           value={own?.working ?? ""}
-          empty={"Use default (" + WORKING_LEVEL_NAMES[shared.working?.level ?? DEFAULT_WORKING_LEVEL] + ")"}
+          empty={"Same as Settings (" + WORKING_LEVEL_NAMES[shared.working?.level ?? DEFAULT_WORKING_LEVEL] + ")"}
           items={WORKING_LEVELS.map((id) => ({ id, name: WORKING_LEVEL_NAMES[id] }))}
           change={(level) => save(withWorking(own, (level || undefined) as WorkingLevel | undefined))}
         />
-        <small className="muted">Plays in voice mode while this bot works on a reply. Its choice wins over Settings › Voice.</small>
+        <small className="muted">Plays in voice mode while it works on a reply.</small>
       </fieldset>
-      {showVoiceContext && <VoiceDigestSection botId={bot.id} />}
       {error && <p className="field-error" role="alert">{error}</p>}
+      {showVoiceContext && <VoiceDigestSection botId={bot.id} name={bot.name} />}
     </section>
   );
 }

@@ -17,7 +17,7 @@ import { ModelProvider, ProviderSession } from "../desktop/providers/provider.mj
 import { migrateChatSessions } from "../desktop/providers/sessions.mjs";
 import { createRuntime } from "../desktop/runtime.mjs";
 import { headlessHost } from "../desktop/host/headless.mjs";
-import { isKnownHarness, KNOWN_HARNESS_IDS, OMP_MIGRATED_NOTICE, visibleHarnessPrograms } from "../src/shared/harness.ts";
+import { OMP_MIGRATED_NOTICE } from "../src/shared/harness.ts";
 import { Workspace, starterBots } from "./starter.mjs";
 import { fakeClient } from "./fake-copilot.mjs";
 
@@ -538,28 +538,12 @@ test("wire compatibility: harnessField and setPreferences/changeSettings map omp
   assert.equal(wsNoBotkins.state.settings.ompMigrated, true);
 });
 
-test("older host reporting omp is hidden by shared desktop/phone harness helpers", async () => {
+test("both apps show the OMP notice of an older host, and neither offers a program", async () => {
   assert.equal(OMP_MIGRATED_NOTICE, NOTICE);
-  assert.deepEqual([...KNOWN_HARNESS_IDS], ["botkins", "provider", "copilot", "pi"]);
-  assert.equal(isKnownHarness("omp"), false);
-  assert.equal(isKnownHarness("pi"), true);
-  assert.equal(isKnownHarness("botkins"), true);
-  assert.deepEqual(
-    visibleHarnessPrograms([
-      { id: "pi", name: "Pi", installed: true },
-      { id: "omp", name: "OMP", installed: false },
-    ]).map((program) => program.id),
-    ["pi"],
-  );
   const prefsSource = readFileSync(join(DESKTOP_ROOT, "src/Preferences.tsx"), "utf8");
-  assert.ok(prefsSource.includes("visibleHarnessPrograms"), "Desktop Settings filters older-host harness programs");
-  assert.doesNotMatch(prefsSource, /id:\s*"omp"/, "Desktop Settings does not offer omp");
-  assert.match(prefsSource, /id:\s*"pi"/, "Desktop Settings retains Pi");
+  assert.doesNotMatch(prefsSource, /id:\s*"(omp|pi)"/, "Desktop Settings offers no harness program");
   const settingsSource = readFileSync(join(DESKTOP_ROOT, "src/Settings.tsx"), "utf8");
   assert.ok(settingsSource.includes("OMP_MIGRATED_NOTICE"), "Desktop Settings renders the OMP migration notice");
-  const mobileHarnessSource = readFileSync(join(REPO_ROOT, "mobile/src/features/settings/Harness.tsx"), "utf8");
-  assert.ok(mobileHarnessSource.includes("visibleHarnessPrograms"), "Phone Settings filters older-host harness programs");
-  assert.ok(mobileHarnessSource.includes("OMP_MIGRATED_NOTICE"), "Phone Settings renders the OMP migration notice");
   const mobileSettingsSource = readFileSync(join(REPO_ROOT, "mobile/src/features/settings/Settings.tsx"), "utf8");
   assert.ok(mobileSettingsSource.includes("OMP_MIGRATED_NOTICE"), "Phone Settings home renders the OMP migration notice");
 });
@@ -589,7 +573,6 @@ test("repo-wide grep guard: no user-facing string mentions OMP outside the migra
     // Allowed 3: non-user-facing code filtering/normalizing retired "omp" from older hosts or comments on types.
     if (
       (rel === "desktop/src/shared/harness.ts" ||
-        rel === "mobile/src/features/settings/harnessChoices.ts" ||
         rel === "desktop/desktop/terminal/control-prefs.mjs" ||
         rel === "desktop/src/types.ts" ||
         rel === "mobile/src/link/types.ts") &&

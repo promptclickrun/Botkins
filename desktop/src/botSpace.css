@@ -204,8 +204,48 @@ label.face-row {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+/* Holds its height while there is nothing to save, so the page doesn't jump at the first word. */
+.bot-edit-detail .profile-edit .profile-save {
+  min-height: 44px;
+}
 .bot-edit-detail .profile-save {
   margin-top: 20px;
+}
+/* Edit bot's fold reads as one more group of rows. */
+.bot-edit > .set-more {
+  margin-top: 28px;
+}
+.bot-edit > .set-more > summary {
+  justify-content: flex-start;
+  gap: 8px;
+  width: fit-content;
+  padding: 0 12px 0 0;
+  background: none;
+  font: 760 calc(22px * var(--text-scale)) / 1.15 var(--face-display);
+  letter-spacing: -.03em;
+}
+.bot-edit > .set-more > .set-more-body {
+  padding-top: 0;
+}
+.bot-apps {
+  display: grid;
+  gap: 24px;
+}
+.bot-edit-detail .set-group-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0 4px;
+}
+.bot-edit-detail .set-group-heading h3 {
+  margin: 0;
+  font: 680 calc(15px * var(--text-scale)) / 1.35 var(--face-display);
+}
+.bot-edit-detail .set-group-heading .set-link {
+  font-size: calc(13px * var(--text-scale));
+}
+.bot-edit-detail .set-label {
+  font-size: calc(14px * var(--text-scale));
 }
 .bot-edit-detail {
   display: grid;

@@ -113,7 +113,7 @@ test("the legacy limits link opens Plans without requesting a usage report", asy
   await unmount();
 });
 
-test("Usage, Model providers and the widget open Plans & limits through the owner-only Settings gate", async (t) => {
+test("Usage and the widget open Plans & limits through the owner-only Settings gate", async (t) => {
   const capabilities = ["provider-usage-v1"];
   const { Usage, pushed, calls, app, imports } = load(legacy, capabilities);
   const meta = { serverId: "h1", capabilities, you: { kind: "owner" } };
@@ -127,19 +127,13 @@ test("Usage, Model providers and the widget open Plans & limits through the owne
     },
   };
   const { settingsLayout } = phoneModule("../src/features/settings/SettingsGate", { ...shared, "@/ui/List": { WrapRows: createContext(false) } });
-  const Providers = phoneModule("../src/features/models/Providers", {
-    ...shared, "./Router": { RouterEntryRow: "RouterEntryRow", DecisionEntryRow: "DecisionEntryRow" }, "@/features/settings/Chat": {},
-    "./shared": { defaultProviderOf: () => undefined, describeChoice: () => ({ label: "Default" }) },
-  }).default;
   const OpenUsage = phoneModule("../src/features/open/OpenUsage", { ...shared, "./opening": { switchToHost: async () => {}, showStart() {} } }).default;
-  for (const source of [Usage, Providers]) {
-    const screen = await mount(el(source));
-    await act(async () => screen.root.root.findByProps({ title: "Plans & limits" }).props.onPress());
-    await screen.unmount();
-  }
+  const screen = await mount(el(Usage as never));
+  await act(async () => screen.root.root.findByProps({ title: "Plans & limits" }).props.onPress());
+  await screen.unmount();
   const widget = await mount(el(OpenUsage));
   await widget.unmount();
-  assert.deepEqual(pushed, Array(3).fill("/settings/limits"));
+  assert.deepEqual(pushed, Array(2).fill("/settings/limits"));
   const route = { name: "settings/limits" };
   const Plans = phoneModule("../src/app/settings/limits", { "@/features/settings/Limits": imports["./Limits"] }).default;
   const destination = () => settingsLayout({ route, children: el(Plans) });
@@ -209,7 +203,7 @@ test("the phone report checks limits and export permissions on the computer sele
 });
 
 test("report filters never offer another computer's bots or harnesses while a request waits or fails", async (t) => {
-  const { FullReport, reports, calls, pushed } = load({ ...legacy, bots: [{ id: "a", name: "Bot of A" }], harnesses: [{ id: "a", label: "Harness of A" }] }, ["usage-cost-v2"], undefined, false, ["h1", "h2"]);
+  const { FullReport, reports, calls, pushed } = load({ ...legacy, bots: [{ id: "a", name: "Bot of A" }], harnesses: [{ id: "a", label: "Harness of A" }, { id: "b", label: "Another of A" }] }, ["usage-cost-v2"], undefined, false, ["h1", "h2"]);
   let fail!: () => void;
   reports.set("h2", new Promise<undefined>((resolve) => { fail = () => resolve(undefined); }));
   const screen = await mount(el(FullReport));
@@ -218,7 +212,7 @@ test("report filters never offer another computer's bots or harnesses while a re
   const pick = menuPicker(tree);
   const chips = () => tree.findAll((n) => (n.type as unknown) === "Chip").map((n) => n.props.label);
   await pick("h1");
-  assert.deepEqual(chips(), ["All harnesses", "Harness of A", "All bots", "Bot of A"]);
+  assert.deepEqual(chips(), ["All harnesses", "Harness of A", "Another of A", "All bots", "Bot of A"]);
   await act(async () => tree.findByProps({ label: "Harness of A" }).props.onPress());
   await act(async () => tree.findByProps({ label: "Bot of A" }).props.onPress());
   assert.deepEqual(calls.at(-1), [7, { harness: "a", botId: "a" }, "h1"]);

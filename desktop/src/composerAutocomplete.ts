@@ -213,9 +213,13 @@ export function buildMentionOptions({
   return out;
 }
 
+/** The order "/" lists its kinds in, and the headings over them (Composer.tsx). */
+export const SLASH_KINDS: readonly Capability["kind"][] = ["Command", "Skill", "Tool"];
+
 /**
  * Filters and ranks slash menu options (commands, skills, script commands, and tools).
- * Mid-prompt (`atStart === false`) offers only Skills and Tools (unless choosing a subcommand).
+ * Equal matches are listed as commands, then skills, then tools, as on the phone. Mid-prompt
+ * (`atStart === false`) offers only Skills and Tools (unless choosing a subcommand).
  */
 export function filterSlashOptions(
   options: Capability[],
@@ -242,7 +246,7 @@ export function filterSlashOptions(
             t?.toLowerCase().includes(q),
           )),
     )
-    .sort((a, b) => rank(a) - rank(b));
+    .sort((a, b) => rank(a) - rank(b) || SLASH_KINDS.indexOf(a.kind) - SLASH_KINDS.indexOf(b.kind));
 }
 
 /**

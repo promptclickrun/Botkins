@@ -65,4 +65,4 @@ export function errorText(text) {
  * plan has room (Pi's own prompt did, until the extension left a section out: extension.mjs). So
  * when one is refused for extra usage, the person is told where else their plan answers.
  */
-export const EXTRA_USAGE = " If your Claude plan still has room, Claude may have counted this chat as extra usage because of what it was sent. The Copilot SDK harness (Settings › General › Harness) also answers on your plan.";
+export const EXTRA_USAGE = " If your Claude plan still has room, Claude may have counted this chat as extra usage because of what it was sent. The Copilot SDK harness (Settings › Runtime) also answers on your plan.";

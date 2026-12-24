@@ -9,9 +9,9 @@ import { useState } from "react";
 import { View } from "react-native";
 import { api, attempt } from "@/state/link";
 import { ago } from "@/state/time";
-import { brand, Button, EmptyState, Group, IconButton, IconTile, Label, Page, Row, Skeleton, space, T, useTheme } from "@/ui";
+import { Button, EmptyState, Group, IconButton, Label, Page, Row, Skeleton, space, T } from "@/ui";
 import { keepHook, loadHooks, useHookBots, useHooks, useHostName } from "./data";
-import { HOOK_STARTERS, type Hook, hookConditionsLine, hookEventLabel, hookRowLines, hooksTitle } from "./model";
+import { HOOK_STARTERS, type Hook, hookRowLines, hooksTitle } from "./model";
 import { OutcomeBadge } from "./parts";
 
 export const hookHref = (id: string) => ({ pathname: "/hooks/[id]", params: { id } }) as const;
@@ -27,7 +27,6 @@ export function HooksUnavailable({ gate, where, what = "set up hooks from here" 
 }
 
 export default function Hooks() {
-  const { colors } = useTheme();
   const { gate, online, hooks, error } = useHooks();
   const where = useHostName();
   const bots = useHookBots(undefined, () => {});
@@ -50,7 +49,7 @@ export default function Hooks() {
   );
 
   return (
-    <Page title="Hooks" caption={"Commands that run on " + where + " at chat events"} onRefresh={gate === "open" ? loadHooks : undefined}>
+    <Page title="Hooks" caption={"A hook runs a command on " + where + " when something happens in a chat. It runs with your account's access."} onRefresh={gate === "open" ? loadHooks : undefined}>
       {add}
       {gate !== "open" ? (
         <HooksUnavailable gate={gate} where={where} />
@@ -65,30 +64,27 @@ export default function Hooks() {
       ) : hooks.length === 0 ? (
         <>
           <EmptyState
-            icon={Webhook}
             title="No hooks yet"
-            text="Format files after a bot edits them, block risky changes or remind a bot to run the tests."
             action="New hook"
             onAction={() => router.push(newHookHref())}
             style={{ paddingVertical: space.xl }}
           />
           <View>
-            <Label>Start from an example</Label>
+            <Label>Examples</Label>
             <Group>
               {HOOK_STARTERS.map((starter) => (
                 <Row
                   key={starter.id}
-                  leading={<IconTile icon={Webhook} color={brand.clay} size={36} />}
                   title={starter.name}
                   titleLines={2}
-                  subtitle={[[hookEventLabel(starter.event), hookConditionsLine({ tools: starter.tools, files: starter.files })].filter(Boolean).join(" · "), starter.description].join("\n")}
-                  subtitleLines={6}
-                  trailing={<Button title="Use" variant="secondary" size="sm" accessibilityLabel={"Use the example " + starter.name} onPress={() => router.push(newHookHref(starter.id))} />}
+                  subtitle={starter.description}
+                  subtitleLines={4}
+                  action={<Button title="Use" variant="secondary" size="sm" accessibilityLabel={"Use the example " + starter.name} onPress={() => router.push(newHookHref(starter.id))} />}
                 />
               ))}
             </Group>
             <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, paddingTop: space.sm }}>
-              Nothing is saved or run until you review the hook and save it.
+              Nothing runs until you review and save it.
             </T>
           </View>
         </>
@@ -99,7 +95,6 @@ export default function Hooks() {
             {hooks.map((hook) => (
               <Row
                 key={hook.id}
-                leading={<IconTile icon={Webhook} color={hook.enabled ? brand.clay : colors.faint} size={36} />}
                 title={hook.name}
                 titleLines={2}
                 subtitle={hookRowLines(hook, bots.name)}

@@ -39,10 +39,9 @@ export function CoordinatorSettings({ state, project }: { state: State; project:
   const efforts = (model?.efforts?.length ? model.efforts : THINKING_LEVELS) as readonly string[];
   return (
     <div className="coordinator-settings">
-      <p className="pw-text" aria-live="polite">
-        {coordinatorSummary(current, (id) => state.bots.find((b) => b.id === id)?.name, (id) => models.find((m) => m.id === id)?.name ?? id)}
-      </p>
-      <div className="coordinator-bots" role="radiogroup" aria-label="Coordinator">
+      {/* With a Lead set, the marked bot and the choices under it say which. */}
+      <p className="pw-text" aria-live="polite">{current ? "Answers when nobody else is asked, starts threads, files tasks and keeps the Brief." : coordinatorSummary(null, () => undefined)}</p>
+      <div className="coordinator-bots" role="radiogroup" aria-label="Lead">
         <button type="button" role="radio" aria-checked={!current} className="job-bot" disabled={busy} onClick={() => void save(null)}>
           None
         </button>

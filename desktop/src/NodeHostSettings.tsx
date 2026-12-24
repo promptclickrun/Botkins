@@ -3,13 +3,15 @@
 // shared project folders, pause/kill switch, saved grants, audit log, or undo a conversion.
 import { useEffect, useState } from "react";
 import type { NodeHostExecPolicy, NodeHostState, State } from "./types";
-import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
+import { EmptyRow, Group, More, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
+import { useAsk } from "./Pages";
+import { plural } from "./wikiModel";
 import ConvertToNodeWizard from "./ConvertToNodeWizard";
 
 const api = window.botkins;
 
 const EXEC_MODES: Array<{ value: NodeHostExecPolicy["mode"]; label: string; help: string }> = [
-  { value: "deny", label: "Deny", help: "Refuse all remote shell execution requests." },
+  { value: "deny", label: "Deny", help: "Refuse every command from another computer." },
   { value: "allowlist", label: "Allowlist", help: "Run allowlisted commands. Refuse everything else." },
   { value: "ask", label: "Ask (default)", help: "Ask before any command that isn't allowlisted or granted." },
   { value: "full", label: "Full", help: "Run any remote shell command without asking." },
@@ -41,8 +43,7 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
   const [pattern, setPattern] = useState("");
   const [botScope, setBotScope] = useState("*");
   const [busy, setBusy] = useState(false);
-  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
-  const [confirmUndo, setConfirmUndo] = useState(false);
+  const dialogs = useAsk();
   const [wizardOpen, setWizardOpen] = useState(false);
   const hasLocalData = node?.hasLocalData ?? (state.bots.length > 0 || state.chats.length > 0);
   const activeSnapshot = node?.conversion?.snapshot ?? null;
@@ -68,6 +69,11 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
     }
   }
 
+  /** Asks first, in the app's own dialog, then does it. */
+  const confirmed = async (question: { title: string; body: string; confirm: string }, fn: () => Promise<unknown>) => {
+    if (await dialogs.ask({ ...question, danger: true })) await run(fn);
+  };
+
   if (wizardOpen) {
     return <ConvertToNodeWizard onClose={() => setWizardOpen(false)} fail={fail} />;
   }
@@ -75,52 +81,36 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
   if (!node?.enabled) {
     return (
       <>
-        {hasLocalData && (
-          <Group
-            title="Convert this computer to a Node host"
-            footer="Backs up first and keeps phone pairing. You choose which bots to move or share."
-            actions={
-              <button
-                type="button"
-                className="set-button primary"
-                disabled={busy}
-                onClick={() => setWizardOpen(true)}
-              >
-                {interruptedJob ? "Resume conversion" : "Convert this computer to a Node host"}
-              </button>
-            }
-          >
+        {interruptedJob && (
+          <Group>
             <ValueRow
-              label="Local workspace"
-              value={`${state.bots.length} bot${state.bots.length === 1 ? "" : "s"} · ${state.chats.length} chat${state.chats.length === 1 ? "" : "s"}`}
-              help="You choose what to move or keep before converting."
+              label="Interrupted conversion"
+              value={
+                <>
+                  {interruptedJob.status === "paused" ? "Paused safely" : "Stopped"}
+                  <button type="button" className="set-button primary" disabled={busy} onClick={() => setWizardOpen(true)}>
+                    Resume conversion
+                  </button>
+                </>
+              }
+              help={interruptedJob.error ?? "Resume to continue without duplicating moved bots."}
             />
-            {interruptedJob && (
-              <ValueRow
-                label="Interrupted conversion"
-                value={interruptedJob.status === "paused" ? "Paused safely" : "Stopped"}
-                help={interruptedJob.error ?? "Resume to continue without duplicating moved bots."}
-              />
-            )}
           </Group>
         )}
-
         <Group
-          title="Node host"
-          footer="Lets your other Botkins hosts run file, shell and screen actions here, with your approval."
+          footer="Lets your other computers run files, commands and screen actions here, with your approval."
           actions={
             <button
               type="button"
-              className={hasLocalData ? "set-button" : "set-button primary"}
+              className={interruptedJob ? "set-button" : "set-button primary"}
               disabled={busy}
               onClick={() => void run(() => api.nodeSetup({ name: name.trim() || undefined }))}
             >
-              {busy ? "Setting up…" : "Set Up as Node Host"}
+              {busy ? "Setting up…" : "Set up"}
             </button>
           }
         >
-          <ValueRow label="Status" value="Off" />
-          <Row label="Node name" help="Shown on your other Botkins hosts.">
+          <Row label="Node name" help="Shown on your other computers.">
             {(id, describedBy) => (
               <input
                 id={id}
@@ -128,12 +118,28 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Build Mac or Home Server"
+                placeholder="Build Mac or Home Server"
                 disabled={busy}
               />
             )}
           </Row>
         </Group>
+        {hasLocalData && !interruptedJob && (
+          <Group>
+            <ValueRow
+              label="Local workspace"
+              value={
+                <>
+                  {plural(state.bots.length, "bot")} · {plural(state.chats.length, "chat")}
+                  <button type="button" className="set-button" disabled={busy} onClick={() => setWizardOpen(true)}>
+                    Convert…
+                  </button>
+                </>
+              }
+              help="Move, keep or delete each bot first. A backup is saved."
+            />
+          </Group>
+        )}
       </>
     );
   }
@@ -147,67 +153,29 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
   const allowlist = node.execPolicy?.allowlist ?? [];
   const auditLog = node.auditLog ?? [];
   const execHelp = EXEC_MODES.find((m) => m.value === execMode)?.help;
+  // Failures are never folded away: a failed request opens More.
+  const failed = last?.status === "failed" || auditLog.slice(0, 25).some((entry) => entry.status === "failed");
+  // Ask and Allowlist read the rules. Deny and Full don't, so there rules are only listed.
+  const usesRules = execMode === "ask" || execMode === "allowlist";
 
   return (
     <>
-      <Group
-        title="Status"
-        footer="Pause stops new requests and running jobs at once. Disconnect turns off node mode and clears grants."
-        actions={
-          <>
-            <button
-              type="button"
-              className="set-button"
-              disabled={busy}
-              onClick={() => void run(() => api.nodePause(!node.paused))}
-            >
-              {node.paused ? "Resume" : "Pause (Kill Switch)"}
-            </button>
-            {confirmDisconnect ? (
-              <>
-                <button
-                  type="button"
-                  className="set-button"
-                  disabled={busy}
-                  onClick={() => setConfirmDisconnect(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="set-button danger"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      await api.nodeDisconnect();
-                      setConfirmDisconnect(false);
-                    })
-                  }
-                >
-                  Confirm disconnect
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="set-button danger"
-                disabled={busy}
-                onClick={() => setConfirmDisconnect(true)}
-              >
-                Disconnect
-              </button>
-            )}
-          </>
-        }
-      >
+      <Group>
         <ValueRow
           label="Status"
-          value={node.paused ? "Paused" : "Online"}
-          help={node.paused ? "Paused. Requests are refused and running jobs stopped." : "Ready for requests from your other hosts."}
+          value={
+            <>
+              {node.paused ? "Paused" : "Ready"}
+              <button type="button" className={"set-button" + (node.paused ? " primary" : "")} disabled={busy} onClick={() => void run(() => api.nodePause(!node.paused))}>
+                {node.paused ? "Resume" : "Pause"}
+              </button>
+            </>
+          }
+          help={node.paused ? "Requests are refused and running jobs stopped." : "Pause stops new requests and running jobs at once."}
         />
-        <Row label="Node name" help="Shown to your other Botkins hosts and in approval cards.">
+        <Row label="Node name" help="Shown on your other computers.">
           {(id, describedBy) => (
-            <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
+            <span className="set-buttons">
               <input
                 id={id}
                 aria-describedby={describedBy}
@@ -216,78 +184,18 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
                 onChange={(e) => setName(e.target.value)}
                 disabled={busy}
               />
-              <button
-                type="button"
-                className="set-button"
-                disabled={busy || !name.trim() || name.trim() === node.name}
-                onClick={() => void run(() => api.nodeRename(name.trim()))}
-              >
-                Save
-              </button>
+              {name.trim() !== node.name && (
+                <button type="button" className="set-button" disabled={busy || !name.trim()} onClick={() => void run(() => api.nodeRename(name.trim()))}>
+                  Save
+                </button>
+              )}
             </span>
           )}
         </Row>
-        <ValueRow
-          label="Last completed request"
-          value={lastText}
-          help={last ? `${formatTime(lastAt)}${last.summary ? " · " + last.summary : ""}` : undefined}
-        />
       </Group>
 
-      {activeSnapshot && (
-        <Group
-          title="Conversion backup snapshot"
-          footer="Restores pre-conversion bots, chats, routines, memory, and panels."
-          actions={
-            confirmUndo ? (
-              <>
-                <button
-                  type="button"
-                  className="set-button"
-                  disabled={busy}
-                  onClick={() => setConfirmUndo(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="set-button danger"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      await api.nodeConvertUndo({ snapshotId: activeSnapshot.id });
-                      setConfirmUndo(false);
-                    })
-                  }
-                >
-                  Confirm undo conversion
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="set-button danger"
-                disabled={busy}
-                onClick={() => setConfirmUndo(true)}
-              >
-                Undo conversion
-              </button>
-            )
-          }
-        >
-          <ValueRow
-            label="Backup location"
-            value={activeSnapshot.path}
-            help={`Taken ${formatTime(activeSnapshot.createdAt)} · ${activeSnapshot.botCount} bot(s), ${activeSnapshot.chatCount} chat(s)`}
-          />
-        </Group>
-      )}
-
-      <Group
-        title="Shell execution policy"
-        footer="Enforced locally on this node."
-      >
-        <Row label="Policy mode" help={execHelp}>
+      <Group title="What your other computers may do">
+        <Row label="Commands" help={execHelp}>
           {(id, describedBy) => (
             <select
               id={id}
@@ -306,88 +214,76 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
             </select>
           )}
         </Row>
-        <Row label="Add allowlist rule" help="A command name or path glob, such as git or /usr/bin/git. Scope it to * or a bot ID.">
-          {(id, describedBy) => (
-            <span style={{ display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-              <input
-                id={id}
-                aria-describedby={describedBy}
-                type="text"
-                value={pattern}
-                onChange={(e) => setPattern(e.target.value)}
-                placeholder="Pattern (e.g. git)"
-                disabled={busy}
-                style={{ width: 150 }}
-              />
-              <input
-                type="text"
-                value={botScope}
-                onChange={(e) => setBotScope(e.target.value)}
-                placeholder="Bot ID or *"
-                disabled={busy}
-                style={{ width: 110 }}
-              />
+        {allowlist.map((rule) => (
+          <div className="set-row" key={rule.id}>
+            <div className="set-label">
+              <span>{rule.pattern}</span>
+              <small>{!rule.botId || rule.botId === "*" ? "Any bot" : "Bot " + rule.botId}</small>
+            </div>
+            <div className="set-control">
               <button
                 type="button"
                 className="set-button"
-                disabled={busy || !pattern.trim()}
-                onClick={() =>
-                  void run(async () => {
-                    await api.nodeAddAllowlistRule({
-                      pattern: pattern.trim(),
-                      botId: botScope.trim() || "*",
-                    });
-                    setPattern("");
-                    setBotScope("*");
-                  })
-                }
+                aria-label={"Remove " + rule.pattern}
+                disabled={busy}
+                onClick={() => void confirmed({ title: "Remove " + rule.pattern + "?", body: execMode === "allowlist" ? "Matching commands will be refused." : execMode === "ask" ? "Matching commands will ask again." : "Matching commands will no longer be on the allowlist.", confirm: "Remove" }, () => api.nodeRemoveAllowlistRule(rule.id))}
               >
-                Add
+                Remove
               </button>
-            </span>
-          )}
-        </Row>
-        {allowlist.length === 0 ? (
-          <ValueRow label="Allowlist rules" value="None" help="No commands are allowlisted on this node yet." />
-        ) : (
-          allowlist.map((rule) => (
-            <div className="set-row" key={rule.id}>
-              <div className="set-label">
-                <span>{rule.pattern}</span>
-                <small>Source bot: {rule.botId || "*"}</small>
-              </div>
-              <div className="set-control">
+            </div>
+          </div>
+        ))}
+        {usesRules && (
+          <Row label="Add allowlist rule" help="A command or path, such as git or /usr/bin/git, for one bot ID or * for any." stacked>
+            {(id, describedBy) => (
+              <span className="set-buttons" style={{ justifyContent: "flex-start" }}>
+                <input
+                  id={id}
+                  aria-describedby={describedBy}
+                  type="text"
+                  value={pattern}
+                  onChange={(e) => setPattern(e.target.value)}
+                  placeholder="Command"
+                  disabled={busy}
+                />
+                <input
+                  type="text"
+                  aria-label="Bot ID or * for any bot"
+                  value={botScope}
+                  onChange={(e) => setBotScope(e.target.value)}
+                  placeholder="Bot ID or *"
+                  disabled={busy}
+                />
                 <button
                   type="button"
                   className="set-button"
-                  disabled={busy}
-                  onClick={() => void run(() => api.nodeRemoveAllowlistRule(rule.id))}
+                  disabled={busy || !pattern.trim()}
+                  onClick={() =>
+                    void run(async () => {
+                      await api.nodeAddAllowlistRule({
+                        pattern: pattern.trim(),
+                        botId: botScope.trim() || "*",
+                      });
+                      setPattern("");
+                      setBotScope("*");
+                    })
+                  }
                 >
-                  Remove
+                  Add
                 </button>
-              </div>
-            </div>
-          ))
+              </span>
+            )}
+          </Row>
         )}
-      </Group>
-
-      <Group
-        title="File access & shared folders"
-        footer="Whole computer access still asks for each operation."
-      >
         <SwitchRow
           label="Whole computer file access"
-          help="Allow approved bots outside shared folders."
+          help="Approved bots may go outside shared folders. Each operation still asks."
           checked={!!node.wholeComputer}
           disabled={busy}
           onChange={(checked) => void run(() => api.nodeSetWholeComputer(checked))}
         />
         {node.availableProjects.length === 0 ? (
-          <ValueRow
-            label="No project folders yet"
-            value="None"
-            help="Add a project with a folder in Work › Projects, then share it here."
-          />
+          <EmptyRow>No project folders to share. Add one in Work › Projects.</EmptyRow>
         ) : (
           node.availableProjects.map((project) => (
             <SwitchRow
@@ -402,26 +298,23 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
         )}
       </Group>
 
-      <Group
-        title="Saved grants"
-        footer="Scoped per host, bot, operation, and resource."
-        actions={
-          node.grants.length > 1 ? (
-            <button
-              type="button"
-              className="set-button danger"
-              disabled={busy}
-              onClick={() => void run(() => api.nodeRevokeGrant(null))}
-            >
-              Revoke all
-            </button>
-          ) : undefined
-        }
-      >
-        {node.grants.length === 0 ? (
-          <ValueRow label="No saved grants" value="None" help="Allow for today and Always allow show up here." />
-        ) : (
-          node.grants.map((grant) => (
+      {node.grants.length > 0 && (
+        <Group
+          title="Saved grants"
+          actions={
+            node.grants.length > 1 ? (
+              <button
+                type="button"
+                className="set-button danger"
+                disabled={busy}
+                onClick={() => void confirmed({ title: "Revoke all grants?", body: "Every next request will ask again.", confirm: "Revoke all" }, () => api.nodeRevokeGrant(null))}
+              >
+                Revoke all
+              </button>
+            ) : undefined
+          }
+        >
+          {node.grants.map((grant) => (
             <div className="set-row" key={grant.id}>
               <div className="set-label">
                 <span>
@@ -436,23 +329,24 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
                   type="button"
                   className="set-button"
                   disabled={busy}
-                  onClick={() => void run(() => api.nodeRevokeGrant(grant.id))}
+                  onClick={() => void confirmed({ title: "Revoke this grant?", body: "The next request will ask again.", confirm: "Revoke" }, () => api.nodeRevokeGrant(grant.id))}
                 >
                   Revoke
                 </button>
               </div>
             </div>
-          ))
-        )}
-      </Group>
+          ))}
+        </Group>
+      )}
 
-      <Group
-        title="Audit log"
-      >
-        {auditLog.length === 0 ? (
-          <ValueRow label="No operations recorded" value="Empty" />
-        ) : (
-          auditLog.slice(0, 25).map((entry) => (
+      <More key={String(failed)} open={failed}>
+        <Group title="Activity">
+          <ValueRow
+            label="Last completed request"
+            value={lastText}
+            help={last ? `${formatTime(lastAt)}${last.summary ? " · " + last.summary : ""}` : undefined}
+          />
+          {auditLog.slice(0, 25).map((entry) => (
             <div className="set-row" key={entry.id}>
               <div className="set-label">
                 <span>
@@ -465,9 +359,47 @@ export default function NodeHostSettings({ state, fail }: { state: State; fail: 
                 </small>
               </div>
             </div>
-          ))
+          ))}
+        </Group>
+        {activeSnapshot && (
+          <Group
+            title="Conversion backup"
+            actions={
+              <button
+                type="button"
+                className="set-button danger"
+                disabled={busy}
+                onClick={() => void confirmed({ title: "Undo the conversion?", body: "Bots, chats, flows, memory and panels return to this computer from the backup.", confirm: "Undo" }, () => api.nodeConvertUndo({ snapshotId: activeSnapshot.id }))}
+              >
+                Undo conversion
+              </button>
+            }
+          >
+            <ValueRow
+              label="Backup location"
+              value={activeSnapshot.path}
+              help={`Taken ${formatTime(activeSnapshot.createdAt)} · ${plural(activeSnapshot.botCount, "bot")}, ${plural(activeSnapshot.chatCount, "chat")}`}
+            />
+          </Group>
         )}
-      </Group>
+        <Group>
+          <ValueRow
+            label="Stop being a node host"
+            help="Clears saved grants too."
+            value={
+              <button
+                type="button"
+                className="set-button danger"
+                disabled={busy}
+                onClick={() => void confirmed({ title: "Disconnect this node host?", body: "Your other computers can no longer work here, and saved grants are cleared.", confirm: "Disconnect" }, () => api.nodeDisconnect())}
+              >
+                Disconnect
+              </button>
+            }
+          />
+        </Group>
+      </More>
+      {dialogs.node}
     </>
   );
 }

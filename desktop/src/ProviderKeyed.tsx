@@ -303,16 +303,19 @@ function KeyedSettings({ provider, keyed, busy, setBusy }: { provider: ProviderS
           </div>
         </fieldset>
       )}
-      <div className="service-buttons">
+      {(saved || changed) && <div className="service-buttons">
         {saved && !changed && (
           <small className="provider-quiet" role="status">
             Saved.
           </small>
         )}
-        <button className="set-button primary" disabled={!changed || !!busy}>
-          {saving ? "Saving…" : "Save"}
-        </button>
-      </div>
+        {changed && (
+          // Until there is a key, Save key is the main button.
+          <button className={"set-button" + (keyed.hasKey ? " primary" : "")} disabled={!!busy}>
+            {saving ? "Saving…" : "Save"}
+          </button>
+        )}
+      </div>}
       {error && (
         <small className="error-text" role="alert">
           {error}

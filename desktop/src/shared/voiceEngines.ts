@@ -65,7 +65,7 @@ export const VOICE_ENGINES: readonly CuratedVoiceEngine[] = [
   {
     id: "device",
     name: "Built-in",
-    tagline: "Uses your device's built-in dictation and reading voices. Free, no account needed.",
+    tagline: "Free. No account.",
     category: "on-device",
     stt: "device",
     tts: "device",
@@ -75,7 +75,7 @@ export const VOICE_ENGINES: readonly CuratedVoiceEngine[] = [
   {
     id: "local",
     name: "Local offline",
-    tagline: "Private speech models on your computer (Parakeet and Phonon). Nothing leaves your device.",
+    tagline: "Private. Nothing leaves your computer.",
     category: "offline",
     stt: "local",
     tts: "local",
@@ -87,7 +87,7 @@ export const VOICE_ENGINES: readonly CuratedVoiceEngine[] = [
   {
     id: "openai",
     name: "OpenAI",
-    tagline: "Clear, expressive reading voices, fast dictation, and live voice conversations.",
+    tagline: "Dictation, reading and live voice.",
     category: "cloud",
     stt: "openai",
     tts: "openai",
@@ -99,7 +99,7 @@ export const VOICE_ENGINES: readonly CuratedVoiceEngine[] = [
   {
     id: "gemini",
     name: "Gemini",
-    tagline: "Natural Gemini speech and live voice replies, paired with built-in dictation.",
+    tagline: "Reading and live voice, with built-in dictation.",
     category: "cloud",
     stt: "device",
     tts: "gemini",
@@ -111,7 +111,7 @@ export const VOICE_ENGINES: readonly CuratedVoiceEngine[] = [
   {
     id: "elevenlabs",
     name: "ElevenLabs",
-    tagline: "Studio-grade expressive voices, transcription, and conversational agents.",
+    tagline: "Dictation, reading and live voice.",
     category: "cloud",
     stt: "elevenlabs",
     tts: "elevenlabs",
@@ -122,7 +122,7 @@ export const VOICE_ENGINES: readonly CuratedVoiceEngine[] = [
   {
     id: "azure",
     name: "Azure",
-    tagline: "Azure Speech and Azure OpenAI voice models running on your own endpoint.",
+    tagline: "Dictation, reading and live voice on your own endpoint.",
     category: "cloud",
     stt: "azure",
     tts: "azure",

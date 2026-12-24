@@ -1,16 +1,15 @@
-// Settings › Voice: one grouped page with a curated Engine picker at the top, everyday voice and
-// playback controls, per-bot voices one tap deeper, and a collapsible Advanced section for the full
-// provider/model/live/keys matrix. Deep links to /settings/voice/* subpages remain intact.
+// Settings › Voice: the voice and its speed, what happens in chat, the engine that speaks and listens,
+// each bot's own voice, then a page each for dictation, reading, live voice, keys and local models.
 import { type Href, router } from "expo-router";
-import { ChevronDown, ChevronRight, Cpu, KeyRound, Play, SlidersHorizontal, Square } from "lucide-react-native";
+import { ChevronDown, Play, Square } from "lucide-react-native";
 import { useEffect, useMemo, useState } from "react";
 import { View } from "react-native";
-import type { LiveProvider, SttProvider, TtsProvider, VoicePatch, VoiceSettings as LinkVoiceSettings } from "@/link/types";
+import type { TtsProvider, VoicePatch } from "@/link/types";
 import { setChatPrefs, useChatPrefs } from "@/state/chatPrefs";
 import { useBots, useCapability, useOnline, usePart } from "@/state/hooks";
 import { showToast } from "@/state/store";
-import { Badge, BotAvatar, Button, Divider, Group, IconTile, Label, Loading, Page, Row, Segmented, Slider, space, T, useTheme } from "@/ui";
-import { LANGUAGES, LIVE_PROVIDERS, missing, OTHER_LIVE_VOICE, OTHER_MODEL, OTHER_VOICE, providerName, STT_PROVIDERS, TTS_PROVIDERS } from "./choices";
+import { Badge, BotAvatar, Button, Group, IconButton, Label, Loading, Page, Row, Slider, space, T, useTheme } from "@/ui";
+import { OTHER_VOICE } from "./choices";
 import {
   buildEnginePatch,
   describeCustomMix,
@@ -24,10 +23,9 @@ import {
 import { useVoiceOptions } from "./options";
 import { setPhoneVoice, usePhoneVoice } from "./prefs";
 import { builtFor } from "./settings/LiveVoice";
-import { liveModelRow } from "./settings/LiveModelField";
 import { LOCAL_MODELS } from "./settings/LocalModels";
-import { Choice, LocalModelChoice, Note, type Option, ProviderMark, providerOptions, save, SetupRow, speedLabel, TypedChoice, useProviderSheet, useSpeed, withDefault, WorkingChoice } from "./settings/shared";
-import { botVoiceSummary, dictationSummary, keysSummary, LIVE_INPUTS, liveInputLine, type LiveInput, readingSummary, UNBUILT } from "./settings/summary";
+import { Choice, InUse, Note, type Option, ProviderMark, save, speedLabel, TypedChoice, useProviderSheet, useSpeed, useWorkingSoundSupported, withDefault, WorkingChoice } from "./settings/shared";
+import { botVoiceSummary, dictationSummary, keysSummary, liveSummary, readingSummary, SAME_VOICE, type Summary } from "./settings/summary";
 import { UPDATE_COMPUTER, useBotVoiceSupported, useLiveVoicePreviewSupported, useVoiceSettings, useVoiceSupported } from "./state";
 import { canPreviewLiveProvider, type PhoneVoice, phoneLanguage, phoneVoices, previewLiveVoice, previewLocalModel, speakText, stopSpeech, useSpeakingNow } from "./tts";
 import { planEnginePreview } from "./preview";
@@ -35,7 +33,6 @@ import { VibeShortlist } from "./VibeShortlist";
 
 const SAMPLE = "Hi, I'm your Botkin. This is how I sound.";
 const SAMPLE_ID = "voice-sample";
-const LIVE_SAMPLE_ID = "voice-live-sample";
 const QUALITY = { premium: "Premium", enhanced: "Enhanced", default: undefined };
 
 export default function VoiceSettings() {
@@ -51,18 +48,16 @@ export default function VoiceSettings() {
   const phone = usePhoneVoice();
   const speakingId = useSpeakingNow((state) => state.id);
   const localModelsCap = useCapability(LOCAL_MODELS);
+  const workingSound = useWorkingSoundSupported();
   const [openSheet, sheet] = useProviderSheet(voice);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [vibeOpen, setVibeOpen] = useState(false);
+  const [botsOpen, setBotsOpen] = useState(false);
 
   const ttsProvider: TtsProvider = voice?.tts.provider ?? "device";
-  const sttProvider: SttProvider = voice?.stt.provider ?? "device";
-  const liveProvider: LiveProvider | null = voice?.live.provider ?? null;
   const onPhone = ttsProvider === "device";
   const hasSpeed = ttsProvider !== "gemini";
 
   const ttsOptions = useVoiceOptions("tts", ttsProvider, voice, voice?.tts.model);
-  const sttOptions = useVoiceOptions("stt", sttProvider, voice);
-  const liveOptions = useVoiceOptions("live", liveProvider, voice, voice?.live.model);
 
   const [deviceVoices, setDeviceVoices] = useState<PhoneVoice[] | undefined>();
   const language = voice?.stt.language || phoneLanguage();
@@ -78,7 +73,7 @@ export default function VoiceSettings() {
   useEffect(
     () => () => {
       const id = useSpeakingNow.getState().id;
-      if (id && (id === SAMPLE_ID || id === LIVE_SAMPLE_ID || id.startsWith("engine-preview:") || id.startsWith("vibe-preview:"))) {
+      if (id && (id === SAMPLE_ID || id.startsWith("engine-preview:") || id.startsWith("vibe-preview:"))) {
         stopSpeech();
       }
     },
@@ -93,7 +88,6 @@ export default function VoiceSettings() {
   const resolvedEngine = useMemo(() => (voice ? resolveVoiceEngine(voice) : "device"), [voice]);
   const customMixText = useMemo(() => (voice ? describeCustomMix(voice) : ""), [voice]);
   const localInstalled = voice?.providers.local.models.filter((model) => model.installed) ?? [];
-  const localCount = localInstalled.length;
 
   const ttsVoiceOptions: Option[] = onPhone
     ? withDefault((deviceVoices ?? []).map((item) => ({ id: item.id, name: item.name, subtitle: QUALITY[item.quality] })))
@@ -188,401 +182,147 @@ export default function VoiceSettings() {
     );
   };
 
-  const liveLack = liveProvider && voice ? (missing("live", liveProvider, voice) ?? (builtFor(liveProvider) ? null : UNBUILT)) : null;
-  const canPreviewLive = livePreviewSupported && canPreviewLiveProvider(liveProvider) && !liveLack;
-  const liveChoices: Option[] = voice
-    ? [{ value: "", label: "Off" }, ...LIVE_PROVIDERS.map((item) => ({ value: item, label: providerName(item), subtitle: missing("live", item, voice) ?? (builtFor(item) ? undefined : UNBUILT) }))]
-    : [{ value: "", label: "Off" }];
-
   const previewingVibeId = speakingId?.startsWith("vibe-preview:") ? speakingId.slice("vibe-preview:".length) : null;
-  const visibleBots = bots.filter((bot) => !bot.hidden);
+  const playingSample = speakingId === SAMPLE_ID;
+  // The bots with a voice of their own come first: they are what this list is for.
+  const botVoices = bots.filter((bot) => !bot.hidden).map((bot) => ({ bot, line: botVoiceSummary(bot.voice, voice, phone.bots?.[bot.id]) }));
+  const custom = botVoices.filter(({ line }) => line !== SAME_VOICE);
+  const fold = (open: boolean) => <ChevronDown size={18} color={colors.faint} strokeWidth={2.2} style={open ? { transform: [{ rotate: "180deg" }] } : undefined} />;
+  /** A page of its own. What a provider still needs shows under its name. */
+  const pageRow = (title: string, summary: Summary, href: string) => (
+    <Row title={title} subtitle={summary.needs ? summary.subtitle : undefined} value={summary.value} chevron onPress={() => router.push(href as unknown as Href)} />
+  );
 
   return (
     <Page title="Voice">
       {supported && !voice && online && <Loading />}
-      {supported && voice && <Group>
-        <Row title="Dictation" value={dictationSummary(voice).value} chevron onPress={() => router.push("/settings/voice/dictation")} />
-        <Row title="Reading aloud" value={readingSummary(voice, readAloud).value} chevron onPress={() => router.push("/settings/voice/reading")} />
-        <Row title="Live voice" value={liveProvider ? providerName(liveProvider) : "Off"} chevron onPress={() => router.push("/settings/voice/live")} />
-      </Group>}
+
+      <View>
+        <Group>
+          {loadingTtsVoices ? (
+            <Row title="Voice" value="Loading…" disabled />
+          ) : ttsProvider === "azure" ? (
+            <TypedChoice title="Voice" value={chosenVoice} items={ttsVoiceOptions} typing={OTHER_VOICE} onChange={(next) => save({ tts: { voice: next } })} />
+          ) : (
+            ttsVoiceOptions.length > 1 && (
+              <Choice
+                title="Voice"
+                value={chosenVoice}
+                options={ttsVoiceOptions}
+                onChange={(next) => (onPhone ? setPhoneVoice({ voice: next || undefined }) : save({ tts: { voice: next || undefined } }))}
+              />
+            )
+          )}
+          {hasSpeed && (
+            <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                <T variant="callout" weight="500">Speed</T>
+                <T variant="subhead" color="muted">
+                  {speedLabel(speed)}
+                </T>
+              </View>
+              <Slider value={speed} min={0.5} max={2} step={0.05} onChange={setSpeed} label="Speed" />
+            </View>
+          )}
+          <Row title={playingSample ? "Stop" : "Play sample"} trailing={playingSample ? <Square size={18} color={colors.ink2} strokeWidth={2.2} /> : <Play size={18} color={colors.ink2} strokeWidth={2.2} />} onPress={playingSample ? stopSpeech : playCurrentSample} />
+          {vibePool.length > 0 && <Row title="Find a voice by vibe" expanded={vibeOpen} trailing={fold(vibeOpen)} onPress={() => setVibeOpen(!vibeOpen)} />}
+        </Group>
+        {vibeOpen && vibePool.length > 0 && (
+          <View style={{ marginTop: space.md }}>
+            <VibeShortlist
+              provider={ttsProvider}
+              voices={vibePool}
+              selectedVoice={chosenVoice}
+              previewingId={previewingVibeId}
+              disabled={!onPhone && !voice}
+              onPreview={previewVibe}
+              onSelect={(voiceId) => (onPhone ? setPhoneVoice({ voice: voiceId }) : save({ tts: { voice: voiceId } }))}
+            />
+          </View>
+        )}
+        {onPhone ? <Note>Voice and speed are saved on this phone.</Note> : !hasSpeed ? <Note>Gemini reads at its own speed.</Note> : null}
+      </View>
+
+      <View>
+        <Label>In chat</Label>
+        <Group>
+          <Row
+            title="Read replies aloud"
+            subtitle="In the chat that is open"
+            toggled={readAloud}
+            onToggle={(on) => {
+              setChatPrefs({ readAloud: on });
+              if (voice) save({ tts: { auto: on } });
+            }}
+          />
+          {workingSound && voice && <WorkingChoice voice={voice} />}
+        </Group>
+      </View>
 
       <View>
         <Label>Engine</Label>
-        {resolvedEngine === "custom" && voice && (
-          <Group style={{ marginBottom: space.sm }}>
-            <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: 4 }}>
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
-                <T variant="body" weight="600">
-                  Custom mix
-                </T>
-                <Badge label="Custom" tone="info" />
-              </View>
-              <T variant="footnote" color="muted">
-                {customMixText}
-              </T>
-              <T variant="caption" color="muted">
-                Your existing provider choices stay active. Pick a preset below only if you want to switch them together.
-              </T>
-            </View>
-          </Group>
-        )}
-
         <Group>
-          {VOICE_ENGINES.map((engine, idx) => {
+          {resolvedEngine === "custom" && voice && <Row title="Custom mix" subtitle={customMixText + ". Choosing an engine below replaces it."} subtitleLines={0} trailing={<InUse />} />}
+          {VOICE_ENGINES.map((engine) => {
             const active = resolvedEngine === engine.id;
             const readiness = engineReadiness(engine.id, voice);
             const canUse = engine.id === "device" || (supported && !!voice);
-            const previewId = `engine-preview:${engine.id}`;
-            const playing = speakingId === previewId;
-            const badgeTone = active ? "accent" : readiness.ready ? "success" : "warning";
-            const badgeLabel = active ? "Active" : readiness.badge;
-            const canPreviewEngine =
-              engine.id === "device" ||
-              engine.id === "local" ||
-              (!!voice && readiness.ready);
+            const playing = speakingId === `engine-preview:${engine.id}`;
+            const canPreviewEngine = engine.id === "device" || engine.id === "local" || (!!voice && readiness.ready);
+            const setUp = !readiness.ready && (!!engine.keyProvider || localModelsCap);
+            // Set up opens the key's sheet, so only an engine without one says what it is waiting for, or which half it still lacks.
+            const hint = !engine.keyProvider || !voice ? readiness.setupHint?.replace(/Advanced › | under Advanced/, "") : undefined;
             return (
-              <View key={engine.id}>
-                {idx > 0 && <Divider inset={space.lg} />}
-                <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm }}>
-                  <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space.md }}>
-                    <ProviderMark provider={engine.tts} />
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexWrap: "wrap" }}>
-                        <T variant="body" weight="600">
-                          {engine.name}
-                        </T>
-                        <Badge label={badgeLabel} tone={badgeTone} />
-                      </View>
-                      <T variant="footnote" color="muted">
-                        {engine.tagline}
-                      </T>
-                      {!readiness.ready && !!readiness.setupHint && (
-                        <T variant="caption" color={colors.warning}>
-                          {readiness.setupHint}
-                        </T>
-                      )}
-                    </View>
+              <View key={engine.id} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.lg, paddingVertical: space.md }}>
+                <ProviderMark provider={engine.tts} />
+                <View style={{ flex: 1, minWidth: 0, gap: 2, paddingStart: space.xs }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexWrap: "wrap" }}>
+                    <T variant="callout" weight="500">{engine.name}</T>
+                    {/* A badge is for what is missing. Ready needs nothing from the person. */}
+                    {(!readiness.ready || !!readiness.setupHint) && <Badge label={readiness.badge} tone="warning" />}
                   </View>
-
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, paddingLeft: 44 }}>
-                    <Button
-                      title={playing ? "Stop" : "Preview"}
-                      icon={playing ? Square : Play}
-                      variant="secondary"
-                      size="sm"
-                      disabled={!canPreviewEngine && !engine.keyProvider}
-                      onPress={() => previewEngine(engine)}
-                    />
-                    <Button
-                      title={active ? "Selected" : !readiness.ready && engine.keyProvider ? "Set up" : "Use"}
-                      variant={active ? "primary" : "secondary"}
-                      size="sm"
-                      disabled={!canUse || active}
-                      onPress={() => chooseEngine(engine)}
-                    />
-                  </View>
+                  <T variant="footnote" color="muted">{engine.tagline}</T>
+                  {!!hint && <T variant="caption" color={colors.warning}>{hint}</T>}
+                </View>
+                <IconButton icon={playing ? Square : Play} label={(playing ? "Stop " : "Preview ") + engine.name} size={36} color={colors.ink2} disabled={!canPreviewEngine && !engine.keyProvider} onPress={() => previewEngine(engine)} />
+                {/* The same width for each, so the play buttons line up. */}
+                <View style={{ minWidth: 72, alignItems: "flex-end" }}>
+                  {active ? <InUse /> : <Button title={setUp ? "Set up" : "Use"} accessibilityLabel={(setUp ? "Set up " : "Use ") + engine.name} variant="secondary" size="sm" style={{ alignSelf: "flex-end" }} disabled={!canUse} onPress={() => chooseEngine(engine)} />}
                 </View>
               </View>
             );
           })}
         </Group>
-        <Note>{supported ? "Saved on your computer, for every phone." : UPDATE_COMPUTER + " for more providers."}</Note>
+        <Note>{supported ? "Cloud engines receive what you say and the text they read. Your keys stay on your computer, which keeps this choice for every phone." : UPDATE_COMPUTER + " for more providers."}</Note>
       </View>
 
-      <View style={{ gap: space.md }}>
-        <View>
-          <Label>Voice and playback</Label>
-          <Group>
-            {loadingTtsVoices ? (
-              <Row title="Voice" value="Loading…" disabled />
-            ) : ttsProvider === "azure" ? (
-              <TypedChoice title="Voice" value={chosenVoice} items={ttsVoiceOptions} typing={OTHER_VOICE} onChange={(next) => save({ tts: { voice: next } })} />
-            ) : (
-              ttsVoiceOptions.length > 1 && (
-                <Choice
-                  title="Voice"
-                  value={chosenVoice}
-                  options={ttsVoiceOptions}
-                  onChange={(next) => (onPhone ? setPhoneVoice({ voice: next || undefined }) : save({ tts: { voice: next || undefined } }))}
-                />
-              )
-            )}
-            {hasSpeed && (
-              <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm }}>
-                <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-                  <T variant="body">Speed</T>
-                  <T variant="body" color="muted">
-                    {speedLabel(speed)}
-                  </T>
-                </View>
-                <Slider value={speed} min={0.5} max={2} step={0.05} onChange={setSpeed} label="Speed" />
-              </View>
-            )}
+      {botVoiceSupported && botVoices.length > 0 && (
+        <Group>
+          <Row title="Bot voices" value={custom.length ? custom.length + " custom" : "All the same"} expanded={botsOpen} trailing={fold(botsOpen)} onPress={() => setBotsOpen(!botsOpen)} />
+          {botsOpen && [...custom, ...botVoices.filter(({ line }) => line === SAME_VOICE)].map(({ bot, line }) => (
             <Row
-              title="Read replies aloud"
-              subtitle="In the chat that is open"
-              toggled={readAloud}
-              onToggle={(on) => {
-                setChatPrefs({ readAloud: on });
-                if (voice) save({ tts: { auto: on } });
-              }}
+              key={bot.id}
+              leading={<BotAvatar bot={bot} size={32} animated={false} />}
+              title={bot.name}
+              value={line === SAME_VOICE ? undefined : line}
+              chevron
+              onPress={() => router.push(`/bot/${bot.id}/voice` as unknown as Href)}
             />
-          </Group>
-          {onPhone ? <Note>Voice and speed are saved on this phone.</Note> : !hasSpeed ? <Note>Gemini reads at its own speed.</Note> : null}
-        </View>
-
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flexWrap: "wrap" }}>
-          <Button
-            title={speakingId === SAMPLE_ID ? "Stop" : "Play sample"}
-            icon={speakingId === SAMPLE_ID ? Square : Play}
-            variant="secondary"
-            size="sm"
-            onPress={speakingId === SAMPLE_ID ? stopSpeech : playCurrentSample}
-          />
-        </View>
-
-        <VibeShortlist
-          provider={ttsProvider}
-          voices={vibePool}
-          selectedVoice={chosenVoice}
-          previewingId={previewingVibeId}
-          disabled={!onPhone && !voice}
-          onPreview={previewVibe}
-          onSelect={(voiceId) => (onPhone ? setPhoneVoice({ voice: voiceId }) : save({ tts: { voice: voiceId } }))}
-        />
-
-        <WorkingChoice voice={voice} />
-      </View>
-
-      {botVoiceSupported && visibleBots.length > 0 && (
-        <View>
-          <Label>Bot voices</Label>
-          <Group>
-            {visibleBots.map((bot) => (
-              <Row
-                key={bot.id}
-                leading={<BotAvatar bot={bot} size={32} animated={false} />}
-                title={bot.name}
-                value={botVoiceSummary(bot.voice, voice, phone.bots?.[bot.id])}
-                chevron
-                onPress={() => router.push(`/bot/${bot.id}/voice` as unknown as Href)}
-              />
-            ))}
-          </Group>
-          <Note>Give any bot its own voice over the shared setting.</Note>
-        </View>
+          ))}
+        </Group>
       )}
 
-      {supported && !!voice && (
-        <View style={{ gap: space.md }}>
-          <Group>
-            <Row
-              leading={<IconTile icon={SlidersHorizontal} color={colors.ink2} />}
-              title="Advanced"
-              subtitle="Dictation, reading, live voice, keys, and local models"
-              trailing={advancedOpen ? <ChevronDown size={18} color={colors.faint} strokeWidth={2.2} /> : <ChevronRight size={18} color={colors.faint} strokeWidth={2.2} />}
-              onPress={() => setAdvancedOpen((prev) => !prev)}
-            />
-          </Group>
-
-          {advancedOpen && (
-            <AdvancedMatrix
-              voice={voice}
-              sttProvider={sttProvider}
-              ttsProvider={ttsProvider}
-              liveProvider={liveProvider}
-              sttOptions={sttOptions}
-              ttsOptions={ttsOptions}
-              liveOptions={liveOptions}
-              liveChoices={liveChoices}
-              liveLack={liveLack}
-              canPreviewLive={canPreviewLive}
-              livePlaying={speakingId === LIVE_SAMPLE_ID}
-              liveInput={phone.liveInput}
-              localModelsCap={localModelsCap}
-              localCount={localCount}
-              onOpenSheet={openSheet}
-            />
-          )}
-        </View>
+      {supported && voice && (
+        <Group>
+          {pageRow("Dictation", dictationSummary(voice), "/settings/voice/dictation")}
+          {pageRow("Reading aloud", readingSummary(voice, readAloud), "/settings/voice/reading")}
+          {pageRow("Live voice", liveSummary(voice, phone.liveInput, builtFor), "/settings/voice/live")}
+          <Row title="Keys and servers" value={keysSummary(voice)} chevron onPress={() => router.push("/settings/voice/keys")} />
+          {localModelsCap && <Row title="Local models" value={localInstalled.length ? localInstalled.length + " installed" : "None"} chevron onPress={() => router.push("/settings/voice/models")} />}
+        </Group>
       )}
 
       {sheet}
     </Page>
-  );
-}
-
-function AdvancedMatrix({
-  voice,
-  sttProvider,
-  ttsProvider,
-  liveProvider,
-  sttOptions,
-  ttsOptions,
-  liveOptions,
-  liveChoices,
-  liveLack,
-  canPreviewLive,
-  livePlaying,
-  liveInput,
-  localModelsCap,
-  localCount,
-  onOpenSheet,
-}: {
-  voice: LinkVoiceSettings;
-  sttProvider: SttProvider;
-  ttsProvider: TtsProvider;
-  liveProvider: LiveProvider | null;
-  sttOptions: ReturnType<typeof useVoiceOptions>;
-  ttsOptions: ReturnType<typeof useVoiceOptions>;
-  liveOptions: ReturnType<typeof useVoiceOptions>;
-  liveChoices: Option[];
-  liveLack: string | null;
-  canPreviewLive: boolean;
-  livePlaying: boolean;
-  liveInput: LiveInput;
-  localModelsCap: boolean;
-  localCount: number;
-  onOpenSheet: ReturnType<typeof useProviderSheet>[0];
-}) {
-  const { colors } = useTheme();
-  const sttLack = missing("stt", sttProvider, voice);
-  const ttsLack = missing("tts", ttsProvider, voice);
-  const stopLiveSample = () => {
-    if (useSpeakingNow.getState().id === LIVE_SAMPLE_ID) stopSpeech();
-  };
-
-  return (
-    <View style={{ gap: space.md }}>
-      <View>
-        <Label>Dictation</Label>
-        <Group>
-          <Choice
-            title="Provider"
-            subtitle={sttLack ?? undefined}
-            value={sttProvider}
-            options={providerOptions("stt", STT_PROVIDERS, voice)}
-            onChange={(next) => save({ stt: { provider: next as SttProvider } })}
-          />
-          {sttProvider === "local" ? (
-            <LocalModelChoice use="dictation" voice={voice} />
-          ) : sttProvider === "azure" ? (
-            <TypedChoice title="Model" value={voice.stt.model ?? ""} items={withDefault(sttOptions?.models ?? [])} typing={OTHER_MODEL} onChange={(model) => save({ stt: { model } })} />
-          ) : (
-            !!sttOptions?.models.length && (
-              <Choice title="Model" value={voice.stt.model ?? ""} options={withDefault(sttOptions.models)} onChange={(model) => save({ stt: { model: model || undefined } })} />
-            )
-          )}
-          <Choice title="Language" value={voice.stt.language ?? ""} options={LANGUAGES} onChange={(language) => save({ stt: { language: language || undefined } })} />
-        </Group>
-      </View>
-      <SetupRow kind="stt" provider={sttProvider} voice={voice} onOpen={onOpenSheet} />
-
-      <View>
-        <Label>Reading aloud</Label>
-        <Group>
-          <Choice
-            title="Provider"
-            subtitle={ttsLack ?? undefined}
-            value={ttsProvider}
-            options={providerOptions("tts", TTS_PROVIDERS, voice)}
-            onChange={(next) => save({ tts: { provider: next as TtsProvider } })}
-          />
-          {ttsProvider === "local" ? (
-            <LocalModelChoice use="reading" voice={voice} />
-          ) : ttsProvider === "azure" ? (
-            <TypedChoice title="Model" value={voice.tts.model ?? ""} items={withDefault(ttsOptions?.models ?? [])} typing={OTHER_MODEL} onChange={(model) => save({ tts: { model, voice: "" } })} />
-          ) : (
-            ttsProvider !== "device" &&
-            !!ttsOptions?.models.length && (
-              <Choice title="Model" value={voice.tts.model ?? ""} options={withDefault(ttsOptions.models)} onChange={(model) => save({ tts: { model: model || undefined } })} />
-            )
-          )}
-        </Group>
-      </View>
-      <SetupRow kind="tts" provider={ttsProvider} voice={voice} onOpen={onOpenSheet} />
-
-      <View>
-        <Label>Live voice</Label>
-        <Group>
-          <Choice
-            title="Provider"
-            subtitle={liveLack ?? undefined}
-            value={liveProvider ?? ""}
-            options={liveChoices}
-            onChange={(next) => {
-              stopLiveSample();
-              save({ live: { provider: (next || null) as LiveProvider | null } });
-            }}
-          />
-          {liveModelRow({ provider: liveProvider, model: voice.live.model, example: liveOptions?.models[0]?.id })}
-          {liveProvider === "azure" ? (
-            <TypedChoice
-              title="Voice"
-              value={voice.live.voice ?? ""}
-              items={withDefault(liveOptions?.voices ?? [])}
-              typing={OTHER_LIVE_VOICE}
-              onChange={(next) => {
-                stopLiveSample();
-                save({ live: { voice: next || undefined } });
-              }}
-            />
-          ) : (
-            !!liveProvider &&
-            !!liveOptions?.voices.length && (
-              <Choice
-                title="Voice"
-                value={voice.live.voice ?? ""}
-                options={withDefault(liveOptions.voices)}
-                onChange={(next) => {
-                  stopLiveSample();
-                  save({ live: { voice: next || undefined } });
-                }}
-              />
-            )
-          )}
-        </Group>
-      </View>
-      {canPreviewLive && liveProvider && (
-        <View style={{ alignItems: "flex-start" }}>
-          <Button
-            title={livePlaying ? "Stop" : "Play live sample"}
-            icon={livePlaying ? Square : Play}
-            variant="secondary"
-            size="sm"
-            onPress={livePlaying ? stopSpeech : () => previewLiveVoice(LIVE_SAMPLE_ID, { provider: liveProvider, ...(voice.live.voice && { voice: voice.live.voice }) })}
-          />
-        </View>
-      )}
-      <SetupRow kind="live" provider={liveProvider} voice={voice} onOpen={onOpenSheet} />
-
-      {!!liveProvider && (
-        <View>
-          <Label>How you talk</Label>
-          <Segmented options={LIVE_INPUTS} value={liveInput} onChange={(next) => setPhoneVoice({ liveInput: next })} />
-          <Note>{liveInputLine(liveInput) + " Saved on this phone."}</Note>
-        </View>
-      )}
-
-      <Group>
-        <Row
-          leading={<IconTile icon={KeyRound} color={colors.ink2} />}
-          title="Keys and servers"
-          subtitle={keysSummary(voice)}
-          chevron
-          onPress={() => router.push("/settings/voice/keys" as unknown as Href)}
-        />
-        {localModelsCap && (
-          <Row
-            leading={<IconTile icon={Cpu} color={colors.ink2} />}
-            title="Local models"
-            subtitle="Speech that runs on your computer"
-            value={localCount ? localCount + " installed" : "None"}
-            chevron
-            onPress={() => router.push("/settings/voice/models" as unknown as Href)}
-          />
-        )}
-      </Group>
-    </View>
   );
 }

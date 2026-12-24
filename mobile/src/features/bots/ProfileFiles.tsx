@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams, usePreventRemove } from "expo-router";
+import { useLocalSearchParams, usePreventRemove } from "expo-router";
 import { useEffect, useState } from "react";
 import { Alert, View, useWindowDimensions } from "react-native";
 import type { BotProfileFileName, BotProfileFiles } from "@/link/types";
@@ -8,6 +8,8 @@ import { api } from "@/state/link";
 import { Button, Chip, EmptyState, Field, Loading, Sheet, T, space } from "@/ui";
 import { PersonalityPicker } from "./Personalities";
 import { clearPrompt } from "../../../../desktop/src/shared/personalities";
+import { profileFileLine } from "../../../../desktop/src/shared/profileFiles";
+import { EDIT_TITLES } from "./botSpace";
 import { isProfileConflict, PROFILE_CONFLICT, PROFILE_FILES_CAPABILITY, PROFILE_TABS, profileTab } from "./profileFileTabs";
 
 /** One profile file, editable: Save sends the text it was opened with, so an edit made meanwhile is never lost. */
@@ -73,17 +75,20 @@ export function ProfileFileField({ botId, file, help, minHeight, openLibrary, on
   if (held.error) return <EmptyState title="This file can't be read" text={held.error} />;
   return (
     <>
-      {file === "PERSONALITY.md" && openLibrary && <Button title="Switch personality" disabled={busy || dirty || !online} variant="secondary" onPress={() => openLibrary()} />}
       <Field accessibilityLabel={file} editable={!busy} placeholder="Nothing here yet" value={text} onChangeText={(value) => { setNote(""); setText(value); }} area autoCapitalize="none" autoCorrect={false} style={{ minHeight: minHeight ?? Math.max(220, height * 0.45), maxHeight: Math.max(minHeight ?? 220, height * 0.6) }} />
-      <T variant="caption" color="muted">{note || help || held.purpose}</T>
-      <Button title={busy ? "Saving…" : "Save"} onPress={submit} disabled={!dirty || busy || !online} />
-      {file === "PERSONALITY.md" && openLibrary && <Button title="Save a copy" disabled={busy || dirty || !online || !text.trim()} variant="secondary" onPress={() => openLibrary(text)} />}
-      {(conflict || dirty) && <Button title={conflict ? "Reload, keep my text" : "Revert"} variant="ghost" size="sm" onPress={() => (conflict ? void load(true).then(() => setConflict(false)) : setText(held.text))} style={{ alignSelf: "center" }} />}
+      <T variant="caption" color="muted">{note || help || profileFileLine(file, bot?.name ?? "This bot")}</T>
+      {(dirty || busy) && <Button title={busy ? "Saving…" : "Save"} onPress={submit} disabled={busy || !online} />}
+      {openLibrary && !dirty && !busy && <Button title="Switch personality" disabled={!online} variant="secondary" onPress={() => openLibrary()} />}
+      {openLibrary && !dirty && !busy && !!text.trim() && <Button title="Save a copy" disabled={!online} variant="secondary" onPress={() => openLibrary(text)} />}
+      {(conflict || dirty) && <Button title={conflict ? "Reload, keep my text" : "Discard"} variant="ghost" size="sm" onPress={() => (conflict ? void load(true).then(() => setConflict(false)) : setText(held.text))} style={{ alignSelf: "center" }} />}
     </>
   );
 }
 
-/** A bot's profile files (`/bot/[id]/profile`): a tab for each file it reads with each turn. The owner's alone. */
+/**
+ * A bot's profile files (`/bot/[id]/profile`): a tab for each file it reads with each turn. Its
+ * personality (`?file=PERSONALITY.md`) is a page of its own. The owner's alone.
+ */
 export default function ProfileFiles() {
   const { id, file } = useLocalSearchParams<{ id: string; file?: string }>();
   const bot = useBot(id);
@@ -95,9 +100,10 @@ export default function ProfileFiles() {
   const [library, setLibrary] = useState<{ copy?: string }>();
   const [dirty, setDirty] = useState(false);
   const [tab, setTab] = useState<BotProfileFileName>(profileTab(file));
-  const active = !personalities && tab === "PERSONALITY.md" ? "AGENTS.md" : tab;
+  const personality = file === "PERSONALITY.md";
+  const title = personality ? EDIT_TITLES.personality : EDIT_TITLES.files;
   const select = (next: BotProfileFileName) => {
-    if (next === active) return;
+    if (next === tab) return;
     if (!dirty) return setTab(next);
     Alert.alert("Discard your changes?", undefined, [
       { text: "Keep editing", style: "cancel" },
@@ -106,23 +112,25 @@ export default function ProfileFiles() {
   };
   if (!bot)
     return (
-      <Sheet title="Profile files">
+      <Sheet title={title}>
         <EmptyState title="This bot is gone" />
       </Sheet>
     );
   return (
-    <Sheet title={library ? "Personalities" : "Profile files"} action="Done" onAction={() => router.back()}>
-      {!supported ? (
+    <Sheet title={library ? "Personalities" : title}>
+      {!supported || (personality && !personalities) ? (
         <EmptyState title="Update the app on your computer" />
-      ) : library && personalities && host ? (
+      ) : library && host ? (
         <PersonalityPicker key={bot.id} host={host} bots={[bot]} copy={library.copy} onDone={() => setLibrary(undefined)} />
       ) : (
         <>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
-            {PROFILE_TABS.filter(t => personalities || t.value !== "PERSONALITY.md").map(t =>
-              <Chip key={t.value} selected={active === t.value} label={t.label} accessibilityLabel={t.value} onPress={() => select(t.value)} />)}
-          </View>
-          <ProfileFileField key={bot.id + active} botId={bot.id} file={active} onDirty={setDirty} openLibrary={copy => setLibrary({ copy })} />
+          {!personality && (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
+              {PROFILE_TABS.filter(t => t.value !== "PERSONALITY.md").map(t =>
+                <Chip key={t.value} selected={tab === t.value} label={t.label} accessibilityLabel={t.value} onPress={() => select(t.value)} />)}
+            </View>
+          )}
+          <ProfileFileField key={bot.id + tab} botId={bot.id} file={tab} onDirty={setDirty} openLibrary={personality ? copy => setLibrary({ copy }) : undefined} />
         </>
       )}
     </Sheet>

@@ -108,6 +108,7 @@ test("the harness chips of Usage: all first, each harness of the range, and a pi
   assert.deepEqual(harnessChips({}, ""), [], "an older computer can't filter: no chips");
   assert.deepEqual(harnessChips({ harnesses }, "").map((chip) => chip.id), ["", "botkins", "claude"]);
   assert.equal(harnessChips({ harnesses }, "")[0].label, "All harnesses");
+  assert.deepEqual(harnessChips({ harnesses: harnesses.slice(0, 1) }, ""), [], "one harness leaves nothing to filter");
   assert.deepEqual(harnessChips({ harnesses: [], byHarness: [] }, "pi"), [{ id: "", label: "All harnesses" }, { id: "pi", label: "pi" }], "the picked harness stays a choice");
 });
 

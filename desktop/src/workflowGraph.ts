@@ -204,7 +204,7 @@ export function defaultWorkflowNode(
       chat: "Chat message",
       webhook: "Webhook",
       github: "GitHub event",
-      channel: "Channel message",
+      channel: "A message in another app",
       geofence: "Place transition",
     };
     const configs: Record<WorkflowTriggerKind, Record<string, any>> = {

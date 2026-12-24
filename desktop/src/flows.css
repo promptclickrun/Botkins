@@ -23,6 +23,9 @@
   letter-spacing: -.02em;
   text-wrap: balance;
 }
+.flows .set-more > summary {
+  background: var(--flow-fill);
+}
 .flows button:focus-visible,
 .flows :is(textarea, input, select):focus-visible {
   outline: 3px solid var(--flow-solid);
@@ -550,10 +553,6 @@
 .flow-steps .wf-palette-btn {
   min-height: 34px;
   border-radius: 99px;
-}
-.flow-steps .wf-state-pill.active {
-  color: var(--ink);
-  background: var(--flow-fill);
 }
 .flow-steps .wf-canvas-shell,
 .flow-steps .wf-steps-shell {

@@ -90,7 +90,7 @@ export default function Feedback() {
       <View style={{ gap: space.lg }}>
         <Segmented
           options={[
-            { value: "bug", label: "Bug" },
+            { value: "bug", label: "Bug report" },
             { value: "feature", label: "Feature request" },
           ]}
           value={kind}

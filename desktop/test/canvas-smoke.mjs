@@ -101,7 +101,8 @@ try {
     await wait(async () => (await snap()).streams[id] !== undefined, 60000).toBe(true);
     const queuedText = "Reply with the single word QUEUED-OK and nothing else.";
     await entry().fill(queuedText);
-    await button("Queue message").click();
+    await button("Other ways to send").click();
+    await page.getByRole("menuitem", { name: "Queue", exact: true }).click();
     await expect(page.getByRole("region", { name: "Queued messages" })).toContainText("QUEUED-OK");
     assert.equal((await snap()).queued[id]?.[0]?.text, queuedText);
     // Wait for visible work so the live screenshot shows it.

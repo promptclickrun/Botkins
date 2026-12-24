@@ -18,9 +18,10 @@ function fixture() {
     "@/features/settings/SettingsGate": { settingsOnline: () => access.online, settingsTarget: () => state.target, useSettingsAccess: () => access },
     "@/state/store": { useApp: Object.assign(() => state.target, { getState: () => state }) },
     "@/state/link": { api, attempt: async work => work },
+    "lucide-react-native": { ShoppingBag: "Icon" },
     "react-native": { View: "View", Modal: "Modal", Linking: { openURL: async url => calls.push(url) },
       AppState: { addEventListener: (_, callback) => { resume = callback; return { remove: () => { resume = undefined; } }; } } },
-    "@/ui": { Group: "Group", Label: "Label", T: "T", Row: "Row", Loading: "Loading", Sheet: "Sheet", Field: "Field", Segmented: "Segmented" },
+    "@/ui": { Group: "Group", Label: "Label", T: "T", Row: "Row", Loading: "Loading", Sheet: "Sheet", Field: "Field", Segmented: "Segmented", IconTile: "IconTile" },
   });
   return { state, access, api, calls, wallet, screen: () => mount(el(ShopWalletSection, { refreshKey: 0 })), resume: () => resume?.("active") };
 }

@@ -4,13 +4,14 @@ import {
   Check,
   ChevronRight,
   Copy,
+  Ellipsis,
   FileUp,
   Globe,
   KeyRound,
   LayoutGrid,
   Loader2,
-  LockKeyhole,
   LogIn,
+  LogOut,
   Pencil,
   Plug,
   Plus,
@@ -20,14 +21,15 @@ import {
   Trash2,
   TriangleAlert,
   Upload,
+  Wrench,
   X,
 } from "lucide-react";
 import type { BackgroundSyncSetting, Credential, Credentials, InstallBotsScope, McpServer, McpServerInput, State } from "./types";
-import { recordTypesFor, sourceTrust, trustHint, trustSummary } from "./shared/sourceTrust";
+import { BACKGROUND_SYNC_HELP, recordTypesFor, sourceTrust, trustHint } from "./shared/sourceTrust";
 import SourceTrustField from "./SourceTrustField";
 import { when } from "./wikiModel";
-import { useAsk } from "./Pages";
-import { Group, Sheet, SwitchRow, canSetBackgroundSync, errorText } from "./SettingsRows";
+import { useAsk, useMenu, type MenuItem } from "./Pages";
+import { EmptyRow, Group, More, Sheet, SwitchRow, canSetBackgroundSync, errorText } from "./SettingsRows";
 import { stopCancel } from "./SkillsSettings";
 import { InstallBotsPicker, resolveInstallTarget, validInstallBots, type InstallBotsSelection, type InstallTarget } from "./InstallBotsPicker";
 import { teamCan } from "./teamAccess";
@@ -38,8 +40,6 @@ import SavedCredentials, { CredentialsIntro } from "./SavedCredentials";
 import "./integrations.css";
 
 const api = window.botkins;
-
-export { canSetBackgroundSync };
 
 /** "a", "a and b", "a, b and c". */
 export const listText = (items: string[]) => (items.length < 2 ? items.join("") : items.slice(0, -1).join(", ") + " and " + items.at(-1));
@@ -86,6 +86,7 @@ export default function McpSettings({ state, credentials }: { state: State; cred
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const dialogs = useAsk();
+  const menu = useMenu();
   const patch = (id: string, t: Test) => setTests((all) => ({ ...all, [id]: t }));
   const signPatch = (id: string, v: SignIn) => setSignIns((all) => ({ ...all, [id]: v }));
   async function run(fn: () => Promise<unknown>, done?: string) {
@@ -144,43 +145,41 @@ export default function McpSettings({ state, credentials }: { state: State; cred
     });
     if (ok) await run(() => api.removeMcpServer(s.id), "Removed " + s.name + ".");
   }
-  const actions = (catalogShown || isOwner || canCreate) ? (
+  const addItems: Exclude<MenuItem, "separator">[] = [
+    ...(catalogShown ? [{ label: "From catalog", icon: LayoutGrid, run: () => setCataloging(true) }] : []),
+    ...(canCreate ? [{ label: "Custom server", icon: Server, disabled: installBlocked, run: () => setEditing({}) }] : []),
+    ...(isOwner ? [{ label: "Import…", icon: Upload, disabled: installBlocked, run: () => setImporting(true) }] : []),
+  ];
+  const only = addItems.length === 1 ? addItems[0] : undefined;
+  const actions = addItems.length > 0 ? (
     <span className="int-actions">
-      {catalogShown && (
-        <button type="button" className="set-button" onClick={() => setCataloging(true)}>
-          <LayoutGrid size={14} />
-          Add from catalog
-        </button>
-      )}
-      {isOwner && (
-        <button type="button" className="set-button" disabled={installBlocked} onClick={() => setImporting(true)}>
-          <Upload size={14} />
-          Import…
-        </button>
-      )}
-      {canCreate && (
-        <button type="button" className="set-button primary" disabled={installBlocked} onClick={() => setEditing({})}>
-          <Plus size={14} />
-          Add server
-        </button>
-      )}
+      <button
+        type="button"
+        className="set-button primary"
+        aria-haspopup={only ? undefined : "menu"}
+        disabled={only?.disabled}
+        onClick={(e) => (only ? only.run?.() : menu.show(e, "Add server", addItems))}
+      >
+        <Plus size={14} />
+        Add server
+      </button>
     </span>
   ) : null;
+  const serverMenu = (s: McpServer): MenuItem[] => {
+    const t = tests[s.id] ?? {};
+    return [
+      { label: "Test connection", icon: Plug, disabled: t.busy, run: () => void test(s) },
+      { label: "Edit", icon: Pencil, run: () => setEditing({ server: s }) },
+      ...(t.tools?.length ? [{ label: t.open ? "Hide tools" : "Show tools", icon: Wrench, run: () => patch(s.id, { ...t, open: !t.open }) }] : []),
+      ...(s.auth?.type === "oauth" && s.auth.signedIn && !s.auth.needsSignIn ? [{ label: "Sign out", icon: LogOut, run: () => void signOut(s) }] : []),
+      "separator",
+      { label: "Remove…", icon: Trash2, danger: true, run: () => void remove(s) },
+    ];
+  };
   const on = servers.filter((s) => s.enabled).length;
   const canBgSync = canSetBackgroundSync(target.targetState);
-  const vaultNote = (
-    <>
-      Keys and sign-ins are encrypted on this computer and never shown again.{" "}
-      {credentials && (
-        <button type="button" className="set-link" onClick={credentials}>
-          See credentials
-        </button>
-      )}
-    </>
-  );
   return (
     <div className="int-section" {...stopCancel}>
-      <MacTools state={target.targetState} />
       {target.needsUpdate && target.remoteHost && (canCreate || isOwner) && (
         <Group>
           <UpdateHost name={target.remoteHost.name} hostId={target.remoteHost.id} what="add or import MCP servers from here" />
@@ -207,22 +206,18 @@ export default function McpSettings({ state, credentials }: { state: State; cred
       )}
       {servers.length === 0 ? (
         <Group>
-          <div className="int-empty">
-            <span className="int-empty-icon" aria-hidden="true">
-              <Server size={20} />
-            </span>
-            <strong>No MCP servers yet</strong>
-            <p>
-              A server gives bots more tools, such as a ticket system or a database.
-            </p>
-            {actions}
-          </div>
+          <EmptyRow action={actions}>No MCP servers yet</EmptyRow>
         </Group>
       ) : (
         <Group
           footer={
             <>
-              Each server works for the bots assigned to it. {vaultNote}
+              Choose which bots use a server on the bot's page.{" "}
+              {credentials && (
+                <button type="button" className="set-link" onClick={credentials}>
+                  See credentials
+                </button>
+              )}
             </>
           }
         >
@@ -263,33 +258,12 @@ export default function McpSettings({ state, credentials }: { state: State; cred
                     <span className="int-origin">
                       {s.type === "stdio" ? "Local" : s.type === "sse" ? "Remote · SSE" : "Remote"}
                       {method && " · " + method}
-                      {s.backgroundSync === "deny" && " · Interactive only"}
+                      {s.backgroundSync === "deny" && " · Only in chats"}
                     </span>
                   </span>
                   <small className="int-mono int-line" title={summary}>
                     {summary}
                   </small>
-                  {canBgSync && (
-                    <small className="int-note">
-                      {"Background sync: " + (s.backgroundSync === "deny" ? "Deny" : "Allow")}
-                      <button
-                        type="button"
-                        className="set-link int-more"
-                        aria-label={(s.backgroundSync === "deny" ? "Allow" : "Deny") + " background sync for " + s.name}
-                        onClick={() => void run(() => api.setBackgroundSync("mcp", s.id, s.backgroundSync === "deny" ? "allow" : "deny"))}
-                      >
-                        {s.backgroundSync === "deny" ? "Allow" : "Deny"}
-                      </button>
-                    </small>
-                  )}
-                  {canBgSync && (
-                    <small className="int-note">
-                      {"Proactive source guidance: " + trustSummary(s.recordTypes)}
-                      <button type="button" className="set-link int-more" aria-label={"Change source guidance for " + s.name} onClick={() => setEditing({ server: s })}>
-                        Change
-                      </button>
-                    </small>
-                  )}
                   {auth &&
                     (waiting ? (
                       <small className="int-note int-auth" role="status">
@@ -303,13 +277,7 @@ export default function McpSettings({ state, credentials }: { state: State; cred
                       <small className={"int-note int-auth " + (auth.signedIn && !auth.needsSignIn ? "ok" : "warn")}>
                         <i aria-hidden="true" />
                         {auth.needsSignIn ? "Sign-in ended" : auth.signedIn ? "Signed in" : "Not signed in"}
-                        {auth.signedIn && !auth.needsSignIn ? (
-                          <button type="button" className="set-link int-more" onClick={() => void signOut(s)}>
-                            Sign out
-                          </button>
-                        ) : (
-                          signInButton(auth.needsSignIn ? "Sign in again" : "Sign in")
-                        )}
+                        {(!auth.signedIn || auth.needsSignIn) && signInButton(auth.needsSignIn ? "Sign in again" : "Sign in")}
                       </small>
                     ))}
                   {sign.error && !waiting && (
@@ -336,16 +304,6 @@ export default function McpSettings({ state, credentials }: { state: State; cred
                           <i aria-hidden="true" />
                           {status}
                           {needsAuth && s.type !== "stdio" && !waiting && signInButton("Sign in")}
-                          {!!t.tools?.length && (
-                            <button
-                              type="button"
-                              className="set-link int-more"
-                              aria-expanded={!!t.open}
-                              onClick={() => patch(s.id, { ...t, open: !t.open })}
-                            >
-                              {t.open ? "Hide tools" : "Show tools"}
-                            </button>
-                          )}
                         </>
                       )}
                     </small>
@@ -359,14 +317,8 @@ export default function McpSettings({ state, credentials }: { state: State; cred
                   )}
                 </div>
                 <div className="set-control int-trailing">
-                  <button type="button" className="int-icon" aria-label={"Test " + s.name} title="Test connection" disabled={t.busy} onClick={() => void test(s)}>
-                    {t.busy ? <Loader2 size={14} className="spin" /> : <Plug size={14} />}
-                  </button>
-                  <button type="button" className="int-icon" aria-label={"Edit " + s.name} title="Edit" onClick={() => setEditing({ server: s })}>
-                    <Pencil size={14} />
-                  </button>
-                  <button type="button" className="int-icon danger" aria-label={"Remove " + s.name} title="Remove…" onClick={() => void remove(s)}>
-                    <Trash2 size={14} />
+                  <button type="button" className="int-icon" aria-label={"More for " + s.name} title="More" aria-haspopup="menu" onClick={(e) => menu.show(e, s.name, serverMenu(s))}>
+                    <Ellipsis size={16} />
                   </button>
                   <Switch
                     aria-label={s.name}
@@ -379,6 +331,7 @@ export default function McpSettings({ state, credentials }: { state: State; cred
           })}
         </Group>
       )}
+      <MacTools state={target.targetState} background />
       {editing && (
         <ServerSheet
           server={editing.server}
@@ -406,6 +359,7 @@ export default function McpSettings({ state, credentials }: { state: State; cred
           }}
         />
       )}
+      {menu.node}
       {dialogs.node}
     </div>
   );
@@ -487,31 +441,68 @@ export function CredentialsSettings({ state, mcp }: { state: State; mcp?: () => 
     await load();
   }
   const keychain = vault?.protection !== "file";
+  const protection = (
+    <Group>
+      <div className="set-row cred-protection">
+        <span className={"cred-shield" + (keychain ? " on" : "")} aria-hidden="true">
+          <ShieldCheck size={18} />
+        </span>
+        <div className="set-label">
+          <span className="set-name">Vault key</span>
+          <small>
+            {!vault
+              ? "Checking…"
+              : keychain
+                ? "Kept by your system keychain, so nothing here can be read on another computer or by another app."
+                : "This is a development build: the key is kept in a file next to your data, not in the system keychain."}
+          </small>
+        </div>
+        <div className="set-control">
+          <span className={"set-pill" + (keychain ? " ok" : "")}>{!vault ? "…" : keychain ? "Keychain" : "Development"}</span>
+        </div>
+      </div>
+    </Group>
+  );
+  const saved = vault && !(vault.locked && !vault.entries.length) && (
+    <Group title="Saved for MCP servers" footer={vault.entries.length ? "Edit the server to change one." : undefined}>
+      {!vault.entries.length && (
+        <EmptyRow action={mcp && <button type="button" className="set-button" onClick={mcp}>Open MCP servers</button>}>No saved credentials</EmptyRow>
+      )}
+      {vault.entries.map((c) => {
+        const Glyph = c.kind === "oauth" ? LogIn : KeyRound;
+        return (
+          <div className="set-row int-item compact" key={c.id}>
+            <span className="int-glyph" aria-hidden="true">
+              <Glyph size={14} />
+            </span>
+            <div className="set-label">
+              <span className="int-title">
+                <span className="set-name">{c.label}</span>
+                <span className="int-origin">{kindText(c)}</span>
+              </span>
+              <small className="int-line">
+                {(c.usedBy ? "Used by " + c.usedBy : "Not used by a server") + " · Changed " + when(c.updatedAt || c.createdAt)}
+              </small>
+            </div>
+            <div className="set-control int-trailing">
+              <button
+                type="button"
+                className="int-icon danger"
+                aria-label={"Remove " + c.label}
+                title="Remove…"
+                disabled={!!vault.locked}
+                onClick={() => void remove(c)}
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
+          </div>
+        );
+      })}
+    </Group>
+  );
   return (
     <div className="int-section" {...stopCancel}>
-      <CredentialsIntro />
-      <Group>
-        <div className="set-row cred-protection">
-          <span className={"cred-shield" + (keychain ? " on" : "")} aria-hidden="true">
-            <ShieldCheck size={18} />
-          </span>
-          <div className="set-label">
-            <span className="set-name">Encrypted on this computer</span>
-            <small>
-              {!vault
-                ? "Checking…"
-                : keychain
-                  ? "The key that unlocks them is kept by your system keychain, so they can't be read on another computer or by another app."
-                  : "This is a development build: the key that unlocks them is kept in a file next to your data, not in the system keychain."}
-            </small>
-          </div>
-          <div className="set-control">
-            <span className={"set-pill" + (keychain ? " ok" : "")}>{!vault ? "…" : keychain ? "Keychain" : "Development"}</span>
-          </div>
-        </div>
-      </Group>
-      {/* Password managers and the credentials phones share (src/SavedCredentials.tsx). */}
-      <SavedCredentials key={state.remote?.using?.id ?? "local"} remote={state.remote?.using ?? undefined} owner={!(state.team && "me" in state.team)} />
       {vault?.locked && (
         <div className="cred-lost" role="alert">
           <TriangleAlert size={15} aria-hidden="true" />
@@ -535,63 +526,22 @@ export function CredentialsSettings({ state, mcp }: { state: State; mcp?: () => 
           {error}
         </p>
       )}
-      {vault?.locked && !vault.entries.length ? null : vault && !vault.entries.length ? (
-        <Group title="Saved for MCP servers">
-          <div className="int-empty">
-            <span className="int-empty-icon" aria-hidden="true">
-              <LockKeyhole size={20} />
-            </span>
-            <strong>No saved credentials</strong>
-            <p>Keys and sign-ins you add to MCP servers are kept here, encrypted.</p>
-            {mcp && (
-              <span className="int-actions">
-                <button type="button" className="set-button" onClick={mcp}>
-                  Open MCP servers
-                </button>
-              </span>
-            )}
-          </div>
-        </Group>
-      ) : (
-        vault && (
-          <Group
-            title="Saved for MCP servers"
-            footer="Values are never shown and can't be revealed. Edit the server to change one."
-          >
-            {vault.entries.map((c) => {
-              const Glyph = c.kind === "oauth" ? LogIn : KeyRound;
-              return (
-                <div className="set-row int-item compact" key={c.id}>
-                  <span className="int-glyph" aria-hidden="true">
-                    <Glyph size={14} />
-                  </span>
-                  <div className="set-label">
-                    <span className="int-title">
-                      <span className="set-name">{c.label}</span>
-                      <span className="int-origin">{kindText(c)}</span>
-                    </span>
-                    <small className="int-line">
-                      {(c.usedBy ? "Used by " + c.usedBy : "Not used by a server") + " · Changed " + when(c.updatedAt || c.createdAt)}
-                    </small>
-                  </div>
-                  <div className="set-control int-trailing">
-                    <button
-                      type="button"
-                      className="int-icon danger"
-                      aria-label={"Remove " + c.label}
-                      title="Remove…"
-                      disabled={!!vault.locked}
-                      onClick={() => void remove(c)}
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </Group>
-        )
-      )}
+      <CredentialsIntro />
+      {/* A key kept in a file is a warning, so it is never folded. */}
+      {vault && !keychain && protection}
+      {/* The credentials phones share, password managers and the wallet (src/SavedCredentials.tsx). */}
+      <SavedCredentials
+        key={(state.remote?.using?.id ?? "local") + (vault?.locked ?? "")}
+        remote={state.remote?.using ?? undefined}
+        owner={!(state.team && "me" in state.team)}
+        lockSaid={!!vault?.locked}
+        more={
+          <>
+            {(!vault || keychain) && protection}
+            {saved}
+          </>
+        }
+      />
       {dialogs.node}
     </div>
   );
@@ -1018,7 +968,7 @@ function ServerSheet({
         <div className="int-field">
           <SwitchRow
             label="Background sync"
-            help="Allow proactive sweeps, unattended routines, and upkeep passes to read this server. Deny keeps it working in interactive chats."
+            help={BACKGROUND_SYNC_HELP}
             checked={backgroundSync !== "deny"}
             onChange={(on) => setBackgroundSync(on ? "allow" : "deny")}
           />

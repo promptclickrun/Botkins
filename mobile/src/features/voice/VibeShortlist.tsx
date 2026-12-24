@@ -1,7 +1,8 @@
-import { Play, Sparkles, Square } from "lucide-react-native";
+import { Play, Square } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { ScrollView, View } from "react-native";
-import { Button, Chip, Divider, Field, Group, space, T, useTheme } from "@/ui";
+import { Button, Chip, Divider, Field, Group, IconButton, space, T, useTheme } from "@/ui";
+import { InUse } from "./settings/shared";
 import { suggestVoicesByVibe, VIBE_PRESETS, type TtsProvider, type VoiceOptionLike, type VoiceVibeSuggestion } from "./engines";
 
 export type VibeShortlistProps = {
@@ -12,10 +13,9 @@ export type VibeShortlistProps = {
   onPreview: (item: VoiceVibeSuggestion) => void;
   previewingId?: string | null;
   disabled?: boolean;
-  /** Compact mode starts collapsed behind a toggle row until tapped. */
-  defaultOpen?: boolean;
 };
 
+/** Voices that fit a described tone, under the row that opens them (VoiceSettings.tsx). */
 export function VibeShortlist({
   provider,
   voices,
@@ -24,10 +24,8 @@ export function VibeShortlist({
   onPreview,
   previewingId,
   disabled,
-  defaultOpen = false,
 }: VibeShortlistProps) {
   const { colors } = useTheme();
-  const [open, setOpen] = useState(defaultOpen);
   const [query, setQuery] = useState("");
 
   const suggestions = useMemo(
@@ -35,36 +33,13 @@ export function VibeShortlist({
     [query, voices, provider],
   );
 
-  if (!open) {
-    return (
-      <View style={{ alignItems: "flex-start" }}>
-        <Button
-          title="Pick by vibe"
-          icon={Sparkles}
-          variant="secondary"
-          size="sm"
-          disabled={disabled}
-          onPress={() => setOpen(true)}
-        />
-      </View>
-    );
-  }
-
   return (
     <View style={{ gap: space.sm }}>
-      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.xs }}>
-        <T variant="label" color="muted">
-          Pick by vibe
-        </T>
-        {!defaultOpen && (
-          <Button title="Hide" variant="ghost" size="sm" onPress={() => setOpen(false)} />
-        )}
-      </View>
-
       <Field
         value={query}
         onChangeText={setQuery}
-        placeholder="Describe a vibe, like warm narrator or calm coach"
+        placeholder="Warm and calm, crisp studio…"
+        accessibilityLabel="Describe a voice"
         editable={!disabled}
         returnKeyType="search"
         clearButtonMode="while-editing"
@@ -96,7 +71,7 @@ export function VibeShortlist({
                 <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm }}>
                   <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
                     <View style={{ flex: 1, gap: 2 }}>
-                      <T variant="body" weight="600" numberOfLines={1}>
+                      <T variant="callout" weight="500" numberOfLines={1}>
                         {item.name}
                       </T>
                       <T variant="footnote" color="muted" numberOfLines={2}>
@@ -104,21 +79,8 @@ export function VibeShortlist({
                       </T>
                     </View>
                     <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
-                      <Button
-                        title={playing ? "Stop" : "Hear"}
-                        icon={playing ? Square : Play}
-                        variant="secondary"
-                        size="sm"
-                        disabled={disabled}
-                        onPress={() => onPreview(item)}
-                      />
-                      <Button
-                        title={active ? "Using" : "Use"}
-                        variant={active ? "primary" : "secondary"}
-                        size="sm"
-                        disabled={disabled || active}
-                        onPress={() => onSelect(item.id)}
-                      />
+                      <IconButton icon={playing ? Square : Play} label={(playing ? "Stop " : "Preview ") + item.name} size={36} color={colors.ink2} disabled={disabled} onPress={() => onPreview(item)} />
+                      {active ? <InUse /> : <Button title="Use" accessibilityLabel={"Use " + item.name} variant="secondary" size="sm" disabled={disabled} onPress={() => onSelect(item.id)} />}
                     </View>
                   </View>
                   {item.fallback && (

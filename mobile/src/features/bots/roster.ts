@@ -17,17 +17,19 @@ export function visibleRoster(bots: readonly Bot[], access: AccessFor): Bot[] {
   return [...home, ...bots.filter((bot) => !bot.hidden && !shown.has(bot.id))];
 }
 
-export function rosterItems({ visible, hidden, sections, query, showHidden }: { visible: readonly Bot[]; hidden: readonly Bot[]; sections?: Section[]; query: string; showHidden: boolean }): { items: RosterItem[]; groups: BotGroup<Bot>[] } {
+export function rosterItems({ visible, hidden, sections, query, showHidden }: { visible: readonly Bot[]; hidden: readonly Bot[]; sections?: Section[]; query: string; showHidden: boolean }): { items: RosterItem[]; groups: BotGroup<Bot>[]; named: boolean } {
   const groups = rosterGroups(visible, sections);
   const row = (bot: Bot): RosterItem => ({ key: bot.id, kind: "bot", bot });
   // A search looks through hidden bots too, and reads as one list.
-  if (query.trim()) return { items: searchBots([...visible, ...hidden], query).map(row), groups };
+  if (query.trim()) return { items: searchBots([...visible, ...hidden], query).map(row), groups, named: false };
+  // The primary and the rest need no headings: the primary's row says so. With pins or sections, each group has its name.
+  const named = groups.some((group) => group.id !== "primary" && group.id !== "rest");
   const items = groups.flatMap((group): RosterItem[] => [
-    ...(groups.length > 1 ? [{ key: "head:" + group.id, kind: "head" as const, title: group.title, section: sections?.find((one) => one.id === group.id) }] : []),
+    ...(named ? [{ key: "head:" + group.id, kind: "head" as const, title: group.title, section: sections?.find((one) => one.id === group.id) }] : []),
     ...group.bots.map(row),
   ]);
   if (hidden.length) items.push({ key: "hidden", kind: "hidden", count: hidden.length }, ...(showHidden ? hidden.map(row) : []));
-  return { items, groups };
+  return { items, groups, named };
 }
 
 /**

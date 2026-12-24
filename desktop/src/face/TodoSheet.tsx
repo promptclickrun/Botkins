@@ -12,9 +12,8 @@ export default function TodoSheet({ state, close }: { state: State; close: () =>
   return (
     <FrostSheet title="My to-dos" close={close}>
       <div className="face-todo-sheet">
-        <InboxTodos state={state} newItem={newItem} />
         <h2 className="face-todo-none">My to-dos</h2>
-        <p className="face-todo-none">Your to-dos and their reminders show here.</p>
+        <InboxTodos state={state} newItem={newItem} />
         <button type="button" className="btn primary" onClick={() => create((n) => n + 1)}><Plus size={16} aria-hidden="true" /> New to-do</button>
       </div>
     </FrostSheet>

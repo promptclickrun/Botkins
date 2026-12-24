@@ -30,7 +30,7 @@ test("the link carries the decision calls for the owner alone, cut to their shap
 
 test("the trace reads the same on the phone", () => {
   assert.equal(routedLabel({ botId: "g", model: "microsoft/microsoft-decision-1.1", confidence: 0.94, specialist: true, reason: "confident" }, () => "Glory"), "Routed to Glory · microsoft-decision-1.1 · 94%");
-  assert.match(routingSummary({ model: "off" }, null), /^Off for this project/);
+  assert.match(routingSummary({ model: "off" }, null), /^Off for this channel/);
 });
 
 test("mobile decision menu keys never contain NUL bytes so UIMenu on iOS NewArch never truncates or collides models", () => {

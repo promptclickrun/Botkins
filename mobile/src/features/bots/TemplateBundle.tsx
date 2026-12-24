@@ -18,11 +18,11 @@ export function TemplateBundle({ bundle, supported }: { bundle?: AgentTemplateBu
       )}
       {!!bundle.routines?.length && (
         <View>
-          <Label>Routines for this bot</Label>
+          <Label>Flows for this bot</Label>
           <Group>
             {bundle.routines.map((routine) => <BundleItem key={routine.name} name={routine.name} detail={cadenceLabel(routine.cadence)} instructions={routine.instructions} />)}
           </Group>
-          <T variant="footnote" color="muted" style={{ marginTop: space.sm }}>Routines start paused. Turn them on in Routines.</T>
+          <T variant="footnote" color="muted" style={{ marginTop: space.sm }}>Flows start paused. Turn them on in Flows.</T>
         </View>
       )}
       {!supported && <T variant="footnote" color="muted">Update the app on your computer to include these items when creating this bot.</T>}

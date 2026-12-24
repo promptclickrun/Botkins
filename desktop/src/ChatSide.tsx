@@ -4,31 +4,32 @@ import { BotAvatar, type AvatarState } from "./Avatar";
 import { activityLabel } from "./botkins";
 import { cadenceSummary, routineItems, whenLabel } from "./Routines";
 import { shortTime } from "./Pages";
+import { formatContextTokens } from "./shared/contextBudget";
 import type { Artifact, Bot, State, Todo } from "./types";
 import "./chatside.css";
 
 /**
- * What the chat itself offers in Details: its model, its context with Compact and Reset context,
- * the main chat's threads, its todos and its people. ChatView builds it, since the actions are its
- * own; the chat header keeps only a context ring and the ⋯ menu, so these live here as well.
+ * What the chat itself offers: Details shows its model, how full its context is, and its people.
+ * Compact, Clear chat and Reset context are in the ⋯ menu and the Context window popup. ChatView
+ * builds it, since the actions are its own.
  */
 export type ChatDetails = {
   /** Explicit request from Chat options, even if another pane tab is selected. */
   onRequested?: () => void;
   /** The model and thinking level, and the way to change them. */
   model?: { label: string; badge: ReactNode; change: () => void };
-  context?: { current: number; limit: number; percent: number };
+  /** How full the context window is, and the popup with what fills it. */
+  context?: { current: number; limit: number; percent: number; open: () => void };
   busy: boolean;
   compacting?: boolean;
   compact?: () => void;
   reset?: () => void;
   clearCanvas?: () => void;
   todos: Todo[];
-  people?: { summary: string; invite?: () => void };
+  /** Who else is here, and the dialog that lists and invites them. */
+  people?: { count: number; open?: () => void };
   botSettings?: () => void;
 };
-
-const short = (v: number) => (v >= 1000 ? Math.round(v / 1000) + "K" : String(v));
 
 /** What the card's Computer control button says and does (SidePane.tsx opens the computer there). */
 export type CardComputer = { name: string; state: string; ok: boolean; open: () => void; shown: boolean };
@@ -56,8 +57,8 @@ function useMade(botId: string, chatId: string, revision: number) {
 
 /**
  * The bot's card beside a one-bot chat: who it is and what it is doing, the ways to reach it (Talk,
- * Thread, Bot page), the computer it works on, then this chat, its people, what is coming
- * up and what the bot made here.
+ * New thread, Bot page), the computer it works on, then this chat, what is coming up and what the
+ * bot made here.
  */
 export default function ChatSide({
   state,
@@ -95,7 +96,9 @@ export default function ChatSide({
   // Soonest first; paused and finished routines sink to the end.
   const items = routineItems(state, bot.id).sort((a, b) => (a.entry.nextAt ?? Infinity) - (b.entry.nextAt ?? Infinity));
   const d = details;
-  const showChat = d && (d.model || d.context || d.compact || d.reset);
+  // Alone in a chat nobody can be invited to, there is nothing to say about people.
+  const people = d?.people && (d.people.count > 1 || d.people.open) ? d.people : undefined;
+  const peopleWords = people && (people.count > 1 ? people.count + " people" : "Only you");
   const made = useMade(bot.id, chatId ?? "", state.artifacts?.revision ?? 0);
   const doing = activityLabel(face);
   return (
@@ -123,7 +126,7 @@ export default function ChatSide({
             {thread && (
               <button type="button" className="chat-side-act" title={"Start a new thread with " + bot.name} onClick={thread}>
                 <Plus size={15} aria-hidden="true" />
-                Thread
+                New thread
               </button>
             )}
             {openBot && (
@@ -151,18 +154,17 @@ export default function ChatSide({
             <Smartphone size={18} aria-hidden="true" />
             <span className="chat-side-computer-text">
               <span className="chat-side-computer-name">Device simulators</span>
-              <small>iOS Simulator &amp; Android Emulator</small>
             </span>
             <ChevronRight size={16} className="row-chevron" aria-hidden="true" />
           </button>
         )}
       </div>
 
-      {showChat && (
+      {(d?.model || d?.context || people) && (
         <section className="page-section" aria-label="This chat">
           <h3 className="group-label">This chat</h3>
           <div className="group">
-            {d.model && (
+            {d?.model && (
               <button
                 type="button"
                 className="group-row chat-side-model"
@@ -175,59 +177,30 @@ export default function ChatSide({
                 <ChevronRight size={16} className="row-chevron" aria-hidden="true" />
               </button>
             )}
-            {(d.context || d.compact || d.reset) && (
-              <div className="group-row chat-side-context">
-                {d.context && (
-                  <>
-                    <div className="chat-side-context-line">
-                      <span className="row-title">Memory of this chat</span>
-                      <span className="row-value">
-                        {short(d.context.current)} of {short(d.context.limit)} · {d.context.percent}%
-                      </span>
-                    </div>
-                    <div className="chat-side-meter" aria-hidden="true">
-                      <i className={d.context.percent >= 80 ? "high" : undefined} style={{ width: d.context.percent + "%" }} />
-                    </div>
-                  </>
-                )}
-                {(d.compact || d.reset) && (
-                  <div className="chat-side-context-actions">
-                    {d.clearCanvas && <button type="button" className="btn small" title="Hide earlier messages and keep context" onClick={d.clearCanvas}>Clear chat</button>}
-                    {d.compact && (
-                      <button type="button" className="btn small" disabled={d.busy || d.compacting} title="Summarize earlier turns to free up context" onClick={d.compact}>
-                        {d.compacting ? "Compacting…" : "Compact"}
-                      </button>
-                    )}
-                    {d.reset && (
-                      <button type="button" className="btn small quiet danger" disabled={d.busy} title="Start the context over. The earlier thread stays." onClick={d.reset}>
-                        Reset context
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
+            {d?.context && (
+              <button type="button" className="group-row chat-side-context" aria-haspopup="dialog" aria-label={"Context: " + formatContextTokens(d.context.current) + " of " + formatContextTokens(d.context.limit) + ", " + d.context.percent + "% used. Show details"} onClick={d.context.open}>
+                <span className="row-main"><span className="row-title">Context</span></span>
+                <span className={"row-value" + (d.context.percent >= 80 ? " high" : "")}>{formatContextTokens(d.context.current)} of {formatContextTokens(d.context.limit)} · {d.context.percent}%</span>
+                <ChevronRight size={16} className="row-chevron" aria-hidden="true" />
+              </button>
             )}
+            {people && (people.open ? (
+              <button type="button" className="group-row" aria-haspopup="dialog" aria-label={"People: " + peopleWords + ". See or invite people"} onClick={people.open}>
+                <span className="row-main"><span className="row-title">People</span></span>
+                <span className="row-value">{peopleWords}</span>
+                <ChevronRight size={16} className="row-chevron" aria-hidden="true" />
+              </button>
+            ) : (
+              <div className="group-row">
+                <span className="row-main"><span className="row-title">People</span></span>
+                <span className="row-value">{peopleWords}</span>
+              </div>
+            ))}
           </div>
         </section>
       )}
 
-      {d?.people && (
-        <section className="page-section" aria-label="People">
-          <h3 className="group-label">People</h3>
-          <div className="group">
-            <div className="group-row">
-              <span className="row-main"><span className="row-sub">{d.people.summary}</span></span>
-              {d.people.invite && (
-                <button type="button" className="btn soft small" aria-haspopup="dialog" onClick={d.people.invite}>
-                  Invite
-                </button>
-              )}
-            </div>
-          </div>
-        </section>
-      )}
-
-      <section className="page-section chat-side-routines" aria-label="Coming up">
+      {(items.length > 0 || openRoutines) && <section className="page-section chat-side-routines" aria-label="Coming up">
         <h3 className="group-label">Coming up</h3>
         <div className="group">
           {items.length ? (
@@ -257,18 +230,14 @@ export default function ChatSide({
                 );
               })}
             </ul>
-          ) : openRoutines ? (
-            <button type="button" className="group-row chat-side-none" onClick={() => openRoutines({ botId: bot.id })}>
-              <Clock size={16} aria-hidden="true" />
-              <span className="row-main">
-                <span className="row-sub">Nothing scheduled. Add a routine</span>
-              </span>
-            </button>
           ) : (
-            <p className="group-row chat-side-none">Nothing scheduled</p>
+            <button type="button" className="group-row chat-side-none" onClick={() => openRoutines?.({ botId: bot.id })}>
+              <Plus size={16} aria-hidden="true" />
+              <span className="row-main"><span className="row-title">Add a flow</span></span>
+            </button>
           )}
         </div>
-      </section>
+      </section>}
 
       {made.length > 0 && (
         <section className="page-section chat-side-made" aria-label="Made in this chat">

@@ -80,7 +80,7 @@ function PhoneNotifications({ serverId }: { serverId: string }) {
       <Group>
         <Row
           leading={<IconTile icon={on ? BellRing : Bell} color={on ? colors.accent : colors.ink2} />}
-          title="Notifications"
+          title="On this phone"
           subtitle={!online ? "Reconnect to your computer to change alert options" : !supported ? "Update Botkins on your computer" : status === "denied" ? "Off in Settings" : (problem ?? undefined)}
           subtitleLines={2}
           toggled={on}
@@ -93,11 +93,11 @@ function PhoneNotifications({ serverId }: { serverId: string }) {
       {on && canConfigure && (
         <>
           <View>
-            <Label>Tell me when</Label>
+            <Label>Notify me about</Label>
             <Group>
-              <Row leading={<IconTile icon={MessageCircle} color={colors.ink2} />} title="A bot replies" toggled={prefs.replies} onToggle={(replies) => void set({ replies })} />
-              <Row leading={<IconTile icon={CircleHelp} color={colors.ink2} />} title="A bot needs me" subtitle="Approvals and questions" toggled={prefs.requests} onToggle={(requests) => void set({ requests })} />
-              <Row leading={<IconTile icon={Repeat} color={colors.ink2} />} title="A routine finishes" subtitle="Each routine can also be made quiet" toggled={prefs.routines} onToggle={(routines) => void set({ routines })} />
+              <Row leading={<IconTile icon={MessageCircle} color={colors.ink2} />} title="Replies" toggled={prefs.replies} onToggle={(replies) => void set({ replies })} />
+              <Row leading={<IconTile icon={CircleHelp} color={colors.ink2} />} title="Questions and approvals" toggled={prefs.requests} onToggle={(requests) => void set({ requests })} />
+              <Row leading={<IconTile icon={Repeat} color={colors.ink2} />} title="Routines" toggled={prefs.routines} onToggle={(routines) => void set({ routines })} />
               {/* "space-alerts-v1": each space has its own "Notify me" (Off, Once a day, Every change) in its Share sheet; this turns them all off for this phone. */}
               {canSpaces && <Row leading={<IconTile icon={LayoutGrid} color={colors.ink2} />} title="Spaces" subtitle="Notes and changes, as each space is set" toggled={prefs.spaces !== false} onToggle={(spaces) => void set({ spaces })} />}
               {/* "goal-workspaces-v1": opt-in alerts when an overnight Goal Briefing Letter arrives (off by default). */}
@@ -105,15 +105,14 @@ function PhoneNotifications({ serverId }: { serverId: string }) {
                 <Row
                   leading={<IconTile icon={Mail} color={colors.ink2} />}
                   title="Goal Briefing Letters"
-                  subtitle="Opt-in alert when an overnight Goal Briefing Letter arrives"
-                  subtitleLines={2}
+                  subtitle="When a new weekly letter is ready"
                   toggled={prefs.goalLetters === true}
                   onToggle={(goalLetters) => void set({ goalLetters })}
                 />
               )}
               {/* "app-update-v1": a computer from before leaves the choice out, and it counts as on. */}
               {canUpdate && !member && (
-                <Row leading={<IconTile icon={Download} color={colors.ink2} />} title="A Botkins update is out" subtitle="For your computer" toggled={prefs.updates !== false} onToggle={(updates) => void set({ updates })} />
+                <Row leading={<IconTile icon={Download} color={colors.ink2} />} title="Botkins updates" subtitle="For your computer" toggled={prefs.updates !== false} onToggle={(updates) => void set({ updates })} />
               )}
             </Group>
           </View>
@@ -138,7 +137,7 @@ function PhoneNotifications({ serverId }: { serverId: string }) {
                       key={bot.id}
                       leading={<BotAvatar bot={bot} size={36} badge={false} />}
                       title={bot.name}
-                      subtitle={bot.hostName ? bot.hostName : bot.role || undefined}
+                      subtitle={bot.hostName}
                       toggled={botsFilter.ids.includes(bot.id)}
                       disabled={!online}
                       onToggle={(checked) => void set({ bots: toggleAllowedBot(botsFilter, bot.id, checked) })}
@@ -155,7 +154,7 @@ function PhoneNotifications({ serverId }: { serverId: string }) {
             <Label>What shows</Label>
             <Group>
               <Row leading={<IconTile icon={Eye} color={colors.ink2} />} title="Show previews" subtitle="The first line of a reply" toggled={prefs.previews} onToggle={(previews) => void set({ previews })} />
-              <Row leading={<IconTile icon={Smartphone} color={colors.ink2} />} title="Live Activities" subtitle="A turn on the Lock Screen and in the Dynamic Island" subtitleLines={2} toggled={prefs.activities} onToggle={(activities) => void set({ activities })} />
+              <Row leading={<IconTile icon={Smartphone} color={colors.ink2} />} title="Live Activities" subtitle="On the Lock Screen and in the Dynamic Island" toggled={prefs.activities} onToggle={(activities) => void set({ activities })} />
             </Group>
             <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, marginTop: space.sm }}>
               What a notification says is sealed between your computer and this phone. A Live Activity shows a step's name only with previews on.
@@ -163,7 +162,7 @@ function PhoneNotifications({ serverId }: { serverId: string }) {
           </View>
 
           {!member && <Group>
-            <Row title="Send a test" tone="accent" disabled={!online} onPress={() => void attempt(callHost(serverId, "link.push.test"), "Sent")} />
+            <Row title="Test notification" tone="accent" disabled={!online} onPress={() => void attempt(callHost(serverId, "link.push.test"), "Sent")} />
           </Group>}
         </>
       )}

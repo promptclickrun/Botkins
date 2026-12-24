@@ -170,14 +170,14 @@ test("the owner's page has the channel's guest links and guests; a teammate's ne
 test("a topic channel gets a place for shared work only when asked, and an older computer says to update", async (t) => {
   const s = load();
   const { root } = await show(t, el(s.ChannelPage, { channelId: "trip" }));
-  await press(root.findByProps({ accessibilityLabel: "Notes and wiki" }));
+  assert.equal(root.findAllByProps({ accessibilityLabel: "Notes and wiki" }).length, 0, "no tabs until there is shared work to show");
   assert.deepEqual(s.calls, []);
-  await act(async () => root.findByType("Empty" as never).props.onAction());
+  await press(root.findByProps({ title: "Add shared work" }));
   assert.deepEqual(s.calls, [["channelWork.grow", "trip"]]);
   const older = load({ shared: false });
   const old = await show(t, el(older.ChannelPage, { channelId: "trip", tab: "work" }));
-  assert.match(old.root.findByType("Empty" as never).props.text, /^Update Botkins/);
-  assert.equal(old.root.findByType("Empty" as never).props.action, undefined);
+  assert.match(words(old.root), /Update Botkins on this channel’s computer/);
+  assert.equal(old.root.findAllByProps({ title: "Add shared work" }).length, 0);
 });
 
 test("opening a channel looks at its repository again unless that just happened", async (t) => {

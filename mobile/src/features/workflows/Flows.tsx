@@ -1,6 +1,6 @@
 // Flows on the phone: the one list of everything a bot does on its own (the route `/work/routines`,
 // Face spec pages 6 and 34). A row opens the flow's page; its switch pauses it in place.
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { ChevronRight, Plus, Workflow as WorkflowIcon } from "lucide-react-native";
 import { memo, useMemo, useState } from "react";
 import { Switch, View } from "react-native";
@@ -14,14 +14,20 @@ import { BotAvatar, haptic, IconButton, Loading, space, switchColors, T, Tap, us
 import { type Flow, flowGroups, nextWords, triggerLine } from "../../../../desktop/src/shared/flows";
 import { BotPicker, flowCan, flowRoute, Heading, Pill, ResultDot, toggleFlow, useFlowHost, useFlows, useHairline } from "./flowKit";
 
+/** `?bot=` shows one bot's flows first: Edit bot opens it that way, and a new flow is then that bot's. */
 export function FlowsPage() {
+  const { bot } = useLocalSearchParams<{ bot?: string }>();
+  return <FlowList key={bot} first={bot ?? ""} />;
+}
+
+function FlowList({ first }: { first: string }) {
   const flows = useFlows();
   const bots = useBots();
   const ready = useReady();
   const type = useFaceType();
   const canRoutine = useCan("routines", "create");
   const canWorkflow = useCan("workflows", "create");
-  const [bot, setBot] = useState("");
+  const [bot, setBot] = useState(first);
   const byId = useMemo(() => new Map(bots.map((b) => [b.id, b])), [bots]);
   const owners = bots.filter((b) => b.id === bot || flows.some((f) => f.botIds.includes(b.id)));
   const groups = flowGroups(bot ? flows.filter((f) => f.botIds.includes(bot)) : flows);
@@ -37,13 +43,13 @@ export function FlowsPage() {
               <View>{group.flows.map((flow) => <FlowRow key={flow.key} flow={flow} bot={byId.get(flow.botIds[0] ?? "")} />)}</View>
             </View>
           ))}
-          {!groups.length && (
+          {!groups.length && (flows.length ? <T color="muted">{"No flows for " + (byId.get(bot ?? "")?.name ?? "this bot") + " yet."}</T> : (
             <View style={{ alignItems: "flex-start", gap: space.md }}>
-              <T style={type.title.at(24, 29)}>{flows.length ? "Nothing here for this bot" : "Nothing runs on its own yet"}</T>
+              <T style={type.title.at(24, 29)}>Nothing runs on its own yet</T>
               <T color="muted">A flow is something a bot does on a schedule, or when something happens.</T>
               {create && <Pill title="New flow" icon={Plus} onPress={create} />}
             </View>
-          )}
+          ))}
         </>
       )}
     </FacePage>

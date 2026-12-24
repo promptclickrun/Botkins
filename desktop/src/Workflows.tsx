@@ -3,11 +3,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Pause, Play } from "lucide-react";
+import { useAsk } from "./Pages";
 import { GlassSegmented } from "./GlisseUI";
 import { storageKey } from "./storage";
 import { WorkflowCanvas } from "./WorkflowCanvas";
 import { WorkflowInspector } from "./WorkflowInspector";
-import { WorkflowStepsList } from "./WorkflowStepsList";
+import { stepKindLabel, WorkflowStepsList } from "./WorkflowStepsList";
 import { analyzeWorkflowFields } from "./workflowAnalysis";
 import { autoLayoutGraph, defaultWorkflowNode, insertStepAfter, makeWorkflowId, removeStepBridge } from "./workflowGraph";
 import { checkStarter, scriptSources } from "./shared/checkStarter";
@@ -150,6 +151,7 @@ export function WorkflowEditor({
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<"step" | "runs">("step");
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const dialogs = useAsk();
   const [viewMode, setViewMode] = useState<WorkflowViewMode>(readViewMode);
   const [layoutVersion, setLayoutVersion] = useState(0);
   const [notice, setNotice] = useState<{ tone: "ok" | "err"; text: string } | null>(null);
@@ -339,10 +341,24 @@ export function WorkflowEditor({
     [draft, state.bots, persistDraft],
   );
 
+  const latest = useRef(draft);
+  latest.current = draft;
   const handleDeleteNode = useCallback(
-    (nodeId: string) => {
-      const { nodes: nextNodes, edges: nextEdges } = removeStepBridge(draft, nodeId);
-      persistDraft({ ...draft, nodes: nextNodes, edges: nextEdges }, true);
+    async (nodeId: string) => {
+      const node = draft.nodes.find((n) => n.id === nodeId);
+      if (!node) return;
+      const what = node.kind === "trigger" ? "trigger" : "step";
+      const yes = await dialogs.ask({
+        title: `Remove “${node.label || stepKindLabel(node)}”?`,
+        body: node.kind === "trigger" ? "Its settings go with it." : "Its settings go with it. The steps around it stay joined.",
+        confirm: "Remove " + what,
+        danger: true,
+      });
+      if (yes === null) return;
+      // The computer may have sent a newer draft while the question was open.
+      const now = latest.current;
+      const { nodes: nextNodes, edges: nextEdges } = removeStepBridge(now, nodeId);
+      persistDraft({ ...now, nodes: nextNodes, edges: nextEdges }, true);
       setSelectedNodeId((cur) => (cur === nodeId ? nextNodes[0]?.id ?? null : cur));
     },
     [draft, persistDraft],
@@ -362,6 +378,7 @@ export function WorkflowEditor({
   /* ------------------------------------------------ Editor Workspace (Canvas + Steps) */
   return (
     <div className="wf-workspace">
+      {dialogs.node}
       {notice && <div className={`wf-toast wf-toast-${notice.tone}`}>{notice.text}</div>}
 
       {/* Top editor bar */}
@@ -375,9 +392,8 @@ export function WorkflowEditor({
             placeholder="Untitled flow"
             onChange={(e) => persistDraft({ ...draft, name: e.target.value })}
           />
-          <span className={"wf-state-pill " + (draft.enabled ? "active" : "paused")}>
-            {draft.enabled ? "On" : "Paused"}
-          </span>
+          {/* The banner says Paused; what is on needs no word on screen. */}
+          {draft.enabled && <span className="visually-hidden">On</span>}
           {saving && <span className="wf-saving">Saving…</span>}
         </div>
 
@@ -391,10 +407,10 @@ export function WorkflowEditor({
             ]}
             onValueChange={(next) => changeViewMode(next as WorkflowViewMode)}
           />
-          <button type="button" className="btn soft small" disabled={!canManage} onClick={() => handlePauseToggle(draft)}>
-            {draft.enabled ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
-            {draft.enabled ? "Pause" : "Resume"}
-          </button>
+          {draft.enabled && <button type="button" className="btn soft small" disabled={!canManage} onClick={() => handlePauseToggle(draft)}>
+            <Pause size={13} aria-hidden="true" />
+            Pause
+          </button>}
           <button type="button" className="btn primary small" disabled={!canRun} onClick={handleRunNow}>
             <Play size={13} aria-hidden="true" /> Run now
           </button>
@@ -423,7 +439,7 @@ export function WorkflowEditor({
             onAddTrigger={handleAddTrigger}
             onConnectOrphan={handleConnect}
             onDeleteNode={handleDeleteNode}
-            onResume={() => handlePauseToggle(draft)}
+            onResume={canManage ? () => handlePauseToggle(draft) : undefined}
           />
         ) : (
           <WorkflowCanvas
@@ -446,7 +462,7 @@ export function WorkflowEditor({
             onAddNode={handleAddNode}
             onDeleteNode={handleDeleteNode}
             onAutoLayout={handleAutoLayout}
-            onResume={() => handlePauseToggle(draft)}
+            onResume={canManage ? () => handlePauseToggle(draft) : undefined}
           />
         )}
 

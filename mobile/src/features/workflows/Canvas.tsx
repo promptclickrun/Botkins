@@ -260,7 +260,7 @@ export function Canvas({ graph: saved, analysis, direction, botName, editable, o
         <IconButton icon={Plus} label="Zoom in" size={40} onPress={() => zoomBy(1.25)} />
         <IconButton
           icon={LocateFixed}
-          label="Fit the workflow"
+          label="Fit to view"
           size={40}
           onPress={() => {
             haptic.select();

@@ -127,7 +127,7 @@
   flex-basis: 100%;
   padding-left: 42px;
 }
-.provider-card .set-actions .provider-remove {
+.provider-settings .set-actions .provider-remove {
   margin-right: auto;
 }
 .set-button.quiet {
@@ -148,18 +148,6 @@
 .provider-cli-path {
   font-family: var(--mono);
   word-break: break-all;
-}
-.provider-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-}
-.provider-toolbar-status {
-  min-width: 0;
-  font-size: calc(12px * var(--text-scale));
-  color: var(--muted);
 }
 .provider-refresh-btn {
   display: inline-flex;
@@ -356,10 +344,6 @@ small.error-text {
 .service-key input {
   flex: 1;
   min-width: 0;
-}
-.provider-head small.provider-version {
-  font-size: calc(12px * var(--text-scale));
-  color: var(--faint);
 }
 .service-buttons {
   display: flex;

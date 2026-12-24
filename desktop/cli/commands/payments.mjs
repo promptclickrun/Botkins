@@ -133,7 +133,7 @@ export const paymentsCommands = {
         async run(context) {
           const res = await context.client.call("payments.status", { refresh: context.options.refresh === true });
           context.print(res, (w) => {
-            if (w.vaultLocked) return "Vault is locked. Unlock or reset the vault in Settings › Credentials.";
+            if (w.vaultLocked) return "Vault is locked. Unlock or reset the vault in Settings › Credential Vault.";
             if (!w.connected) {
               const policyLine = formatPolicyLine(w.toolPolicy);
               if (w.pending) {

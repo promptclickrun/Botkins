@@ -49,7 +49,7 @@ export default function Energy() {
         <Row title="Energy readout" subtitle="Counts what the app keeps running and what the link costs" toggled={on} onToggle={setEnergySwitch} />
       </Group>
       <T variant="footnote" color="muted">
-        Off by default. On, the app counts its timers, animations, link traffic and updates to the Lock Screen, Watch and widgets, and asks iOS for its daily energy report. It counts, it never keeps message text. Turning it off clears the counts.
+Never keeps message text. Turning it off clears the counts.
       </T>
       {ledger.enabled && (
         <>
@@ -98,19 +98,21 @@ export default function Energy() {
           </Group>
         </View>
       )}
-      <View style={{ flexDirection: "row", gap: space.sm }}>
-        <Button title="Copy JSON" variant="secondary" style={{ flex: 1 }} onPress={() => void Clipboard.setStringAsync(json()).then(() => showToast("Copied", "success"))} />
-        <Button title="Share" variant="secondary" style={{ flex: 1 }} onPress={() => void Share.share({ message: json() }).catch(() => {})} />
-      </View>
       {ledger.enabled && (
-        <Button
-          title="Start counting again"
-          variant="secondary"
-          onPress={() => {
-            resetLedger();
-            setReport(currentEnergyReport());
-          }}
-        />
+        <>
+          <View style={{ flexDirection: "row", gap: space.sm }}>
+            <Button title="Copy JSON" variant="secondary" style={{ flex: 1 }} onPress={() => void Clipboard.setStringAsync(json()).then(() => showToast("Copied", "success"))} />
+            <Button title="Share" variant="secondary" style={{ flex: 1 }} onPress={() => void Share.share({ message: json() }).catch(() => {})} />
+          </View>
+          <Button
+            title="Start counting again"
+            variant="secondary"
+            onPress={() => {
+              resetLedger();
+              setReport(currentEnergyReport());
+            }}
+          />
+        </>
       )}
     </Page>
   );

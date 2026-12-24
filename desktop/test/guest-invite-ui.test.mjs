@@ -27,6 +27,17 @@ test("Invite > Guest link: make, copy once, preview, edit and turn off", { timeo
         createRoot(document.getElementById('app')).render(<div style={{ height: '100vh' }}><FacePage title="Bike shop" back={{ label: 'Channels', go: () => { window.left = true; } }} accent={faceColors({ head: 'pip', palette: 'original' }, '#8a9df0')}><GuestInvite channel={{ id: 'shop', name: 'Bike shop' }} /> <Guests /></FacePage></div>);`,
       loader: "tsx", resolveDir: fileURLToPath(new URL("../src/", import.meta.url)),
     },
+    // Avatars come from Vite's kit (virtual:botkins-kit); this dialog draws none.
+    plugins: [{
+      name: "no-avatar-kit",
+      setup(b) {
+        b.onResolve({ filter: /^\.\.?\/(Avatar|botkins)$/ }, (args) => ({ path: args.path, namespace: "no-avatar" }));
+        b.onLoad({ filter: /.*/, namespace: "no-avatar" }, () => ({
+          contents: "export const lookOf = () => ({ head: 'mallow', palette: 'original' }); export const colorOf = () => '#ffc4d7'; export const BotAvatar = () => null, hasHead = () => false, activityLabel = () => '', botActivity = () => 'idle', chatActivity = () => 'idle';",
+          loader: "js",
+        }));
+      },
+    }],
     bundle: true, write: false, jsx: "automatic", outdir: "out", loader: { ".ttf": "dataurl", ".png": "empty", ".svg": "empty", ".webp": "empty", ".woff2": "dataurl" },
   });
   const { chromium } = await import("playwright-core");
@@ -140,7 +151,21 @@ test("Invite > Guest link: make, copy once, preview, edit and turn off", { timeo
   await dialog.getByRole("heading", { name: "Your guest link" }).waitFor();
   assert.deepEqual(calls.at(-1), ["renewGuestLink", "shop", "l0"]);
   await button("Back").click();
+  // Turning off asks first: Cancel and Escape leave the link, and the list, as they were.
+  const sure = page.getByRole("dialog", { name: "Turn off this link?" });
   await button("Turn off Maya").click();
+  await sure.getByText(/loses access to this channel/).waitFor();
+  await shot("owner-turn-off");
+  await sure.getByRole("button", { name: "Cancel" }).click();
+  await sure.waitFor({ state: "detached" });
+  await button("Turn off Maya").click();
+  await sure.waitFor();
+  await page.keyboard.press("Escape");
+  await sure.waitFor({ state: "detached" });
+  assert.equal(await dialog.count(), 1, "Escape closes the question, not the list under it");
+  assert.equal(calls.at(-1)[0], "renewGuestLink");
+  await button("Turn off Maya").click();
+  await sure.getByRole("button", { name: "Turn off", exact: true }).click();
   await dialog.getByText(/turned off/).waitFor();
   assert.deepEqual(calls.at(-1), ["turnOffGuestLink", "shop", "l0"]);
   assert.equal(await page.locator("output").textContent(), "", "a guest whose link is off is no member");

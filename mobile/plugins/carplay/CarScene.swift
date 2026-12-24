@@ -138,7 +138,7 @@ final class CarScene: UIResponder, CPTemplateApplicationSceneDelegate {
 
   /// Pictures are made off the main thread. A screen that was replaced meanwhile is dropped.
   private func paint<T>(_ make: @escaping () -> T, of mine: Int, then apply: @escaping (T) -> Void) {
-    Self.pictures.async {
+    Self.pictures.async { [weak self] in
       let made = make()
       DispatchQueue.main.async { [weak self] in if self?.drawing == mine { apply(made) } }
     }

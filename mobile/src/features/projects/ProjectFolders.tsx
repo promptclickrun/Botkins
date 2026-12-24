@@ -29,14 +29,14 @@ export function FolderChoice({ project, value, change }: { project?: Project; va
   );
 }
 
-export function CloneForm({ id, defaultOpen = false }: { id: string; defaultOpen?: boolean }) {
+export function CloneForm({ id }: { id: string }) {
   const enabled = useCapability("project-clone-v1");
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useState(false);
   const [repo, setRepo] = useState("");
   const [parent, setParent] = useState("");
   const [busy, setBusy] = useState(false);
   if (!enabled) return null;
-  if (!open) return <Button title="Add from GitHub" variant="secondary" onPress={() => setOpen(true)} />;
+  if (!open) return <Button title="Add from GitHub" variant="secondary" style={{ alignSelf: "flex-start" }} onPress={() => setOpen(true)} />;
   return <View style={{ gap: space.sm }}>
     <Field label="GitHub repository" value={repo} onChangeText={setRepo} autoCapitalize="none" autoCorrect={false} placeholder="owner/repo" />
     <Field label="Parent folder on the computer" value={parent} onChangeText={setParent} autoCapitalize="none" autoCorrect={false} placeholder="Home folder" />

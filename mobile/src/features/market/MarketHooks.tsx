@@ -54,7 +54,7 @@ export function MarketHooksPage() {
   return (
     <Page title="Hooks" caption={"Commands that run on " + where + " at chat events"} keyboard onRefresh={gate === "open" ? load : undefined}>
       {gate !== "open" ? (
-        <HooksUnavailable gate={gate} where={where} what="install hooks from Market" />
+        <HooksUnavailable gate={gate} where={where} what="install hooks from the Marketplace" />
       ) : (
         <>
           <SearchField value={query} onChange={(text) => setQuery(text.slice(0, 200))} label="Search hooks" />
@@ -66,7 +66,7 @@ export function MarketHooksPage() {
           {!listings ? (
             !error && <Group><Skeleton rows={3} avatar={36} shape="tile" /></Group>
           ) : listings.length === 0 ? (
-            <EmptyState icon={Webhook} title="No hooks listed" text="Add a marketplace that lists hooks on your computer, under Settings › Plugins." />
+            <EmptyState icon={Webhook} title="No hooks listed" text="Add a marketplace that lists hooks, on your computer or here." />
           ) : (
             <View>
               <Label>{shown.length + (shown.length === 1 ? " hook" : " hooks")}</Label>
@@ -115,7 +115,7 @@ export function MarketHookReview() {
       live = false;
     };
   }, [gate, online, id]);
-  if (gate !== "open") return <Sheet title="Hook"><HooksUnavailable gate={gate} where={where} what="install hooks from Market" /></Sheet>;
+  if (gate !== "open") return <Sheet title="Hook"><HooksUnavailable gate={gate} where={where} what="install hooks from the Marketplace" /></Sheet>;
   if (!preview)
     return (
       <Sheet title="Hook">

@@ -67,7 +67,7 @@ function openVault(ws) {
     throw new WalletProfileError("The credential vault isn't available, so the wallet profile can't be opened.", "vault_unavailable");
   if (vault.locked)
     throw new WalletProfileError(
-      "Botkins can't open its credential vault on this computer, so the wallet profile is unavailable. Reset the vault in Settings › Credentials to start again.",
+      "Botkins can't open its credential vault on this computer, so the wallet profile is unavailable. Reset the vault in Settings › Credential Vault to start again.",
       "vault_locked",
     );
   return vault;
@@ -89,7 +89,7 @@ function load(vault) {
   } catch {}
   if (!isPlain(saved) || !Number.isSafeInteger(saved.revision) || saved.revision < 1)
     throw new WalletProfileError(
-      "The saved wallet profile can't be read. Remove it in Settings › Credentials to start again.",
+      "The saved wallet profile can't be read. Remove it in Settings › Credential Vault to start again.",
       "profile_unreadable",
     );
   const contact = isPlain(saved.contact) ? saved.contact : {};

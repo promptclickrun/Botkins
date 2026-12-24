@@ -128,9 +128,9 @@ export const DETACHED_LINE = "Waiting for your answer. Your reply starts a new t
 /** The line under an approval that can be remembered. */
 export const rememberNote = (remember: string, artifactGrant = false, botName?: string, recipientGrant = false) =>
   recipientGrant
-    ? `Always allow lets ${botName || "this bot"} send to ${remember} without asking again. Manage it in Settings › Permissions.`
+    ? `Always allow lets ${botName || "this bot"} send to ${remember} without asking again. Manage it in Settings › Bot access.`
     : artifactGrant
-      ? `Always allow lets ${botName || "this bot"} do this again, routines included. Manage it in Settings › General › Claude artifacts.`
+      ? `Always allow lets ${botName || "this bot"} do this again, flows included. Manage it in Settings › Tools and context › Claude artifacts.`
       : "Remembering this approval allows " + remember + " for this conversation.";
 // --- What is shown ---------------------------------------------------------------------------
 

@@ -332,7 +332,7 @@ export default function AddChannel() {
   const titleText = replaceMode
     ? `Update ${existing?.label ?? spec.name}`
     : step === 1
-      ? "Add channel"
+      ? undefined
       : step === 2
         ? spec.connectHeading
         : "Who answers";
@@ -340,7 +340,7 @@ export default function AddChannel() {
   const captionText = replaceMode
     ? "Enter new credentials. They're saved to your computer's vault."
     : step === 1
-      ? "Choose where people will message your bot."
+      ? "Where will people message your bot?"
       : step === 2
         ? spec.connectCaption
         : "Pick the bot and who can send direct messages.";
@@ -396,7 +396,7 @@ export default function AddChannel() {
 
   return (
     <Sheet
-      title={replaceMode ? "Credentials" : "Add channel"}
+      title={replaceMode ? "Replace token" : "Add a channel"}
       onClose={() => {
         setSecretDrafts({});
         router.back();
@@ -406,9 +406,11 @@ export default function AddChannel() {
       {!replaceMode && <StepProgressBar step={step} total={3} />}
 
       <View style={{ gap: 4 }}>
-        <T variant="title1" weight="700">
-          {titleText}
-        </T>
+        {!!titleText && (
+          <T variant="title1" weight="700">
+            {titleText}
+          </T>
+        )}
         <T variant="subhead" color="muted">
           {captionText}
         </T>
@@ -532,7 +534,7 @@ export default function AddChannel() {
 
           {!replaceMode && (
             <Field
-              label="Label"
+              label="Name"
               placeholder={`Acme ${spec.name}`}
               value={label}
               onChangeText={setLabel}

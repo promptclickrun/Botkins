@@ -1,4 +1,4 @@
-// A bot's Access card (the desktop's src/BotAccess.tsx): all projects, or the ones it may chat in.
+// Which projects a bot may use (the desktop's src/BotAccess.tsx): all of them, or the ones it may chat in.
 import { router, useLocalSearchParams } from "expo-router";
 import { FolderKanban, Infinity as All } from "lucide-react-native";
 import { useState } from "react";
@@ -8,6 +8,7 @@ import { useBot, usePart, useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { EmptyState, Field, Group, IconTile, Label, Loading, Page, Row, space, T, useTheme } from "@/ui";
+import { EDIT_TITLES } from "./botSpace";
 import { globalAccess, grantOf, sortedProjects, toggleProject } from "./projectAccess";
 
 export default function Access() {
@@ -15,7 +16,7 @@ export default function Access() {
   const bot = useBot(id);
   const synced = useApp((state) => state.synced);
   if (!bot)
-    return <Page title="Access">{synced ? <EmptyState title="This bot is gone" action="Go back" onAction={() => router.back()} /> : <Loading />}</Page>;
+    return <Page title={EDIT_TITLES.access}>{synced ? <EmptyState title="This bot is gone" action="Go back" onAction={() => router.back()} /> : <Loading />}</Page>;
   return <AccessCard bot={bot} />;
 }
 
@@ -31,9 +32,9 @@ function AccessCard({ bot }: { bot: Bot }) {
   const set = (next: Partial<BotAccessGrant>) => void attempt(api.setBotAccess(bot.id, { ...grant, ...next }));
 
   return (
-    <Page title="Access" caption={everyone ? "All bots can use every project right now. This applies when that's off in Settings › Access." : "The projects " + bot.name + " can chat in."}>
+    <Page title={EDIT_TITLES.access} caption={everyone ? "Every bot can use every project now. These choices apply when you turn that off in Settings › Permissions › Bot access." : bot.name}>
       <Group>
-        <Row leading={<IconTile icon={All} color={colors.info} />} title="All projects" subtitle="Includes ones you add later." toggled={grant.all} onToggle={(all) => set({ all })} />
+        <Row leading={<IconTile icon={All} color={colors.info} />} title="All projects" subtitle="And ones you add later" toggled={grant.all} onToggle={(all) => set({ all })} />
       </Group>
       {!grant.all && (
         <View style={{ gap: space.md }}>

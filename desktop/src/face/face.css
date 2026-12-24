@@ -753,13 +753,6 @@
 }
 
 /* ---- Channels ------------------------------------------------------------------------------ */
-.face-channels-empty {
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding-block: 64px;
-  text-align: center;
-}
 .face-channel-bots {
   max-height: 34vh;
 }
@@ -811,19 +804,12 @@
   }
 }
 .face-profile-top {
-  display: grid;
-  grid-template-columns: 44px 1fr 44px;
-  align-items: center;
+  display: flex;
+  justify-content: flex-end;
   padding: 12px 12px 0;
-  font: 650 14px/1 var(--face-display);
-  text-align: center;
-}
-.face-profile-top span {
-  grid-column: 2;
 }
 .face-profile-close {
   all: unset;
-  grid-column: 3;
   display: grid;
   place-items: center;
   width: 44px;
@@ -1010,15 +996,12 @@
   border-radius: 16px;
   cursor: pointer;
 }
+.face-door > span {
+  display: grid;
+}
 .face-door strong {
-  display: block;
   font-size: 14px;
   font-weight: 620;
-}
-.face-door small {
-  display: block;
-  color: var(--muted);
-  font-size: 12.5px;
 }
 .face-door > svg {
   color: var(--muted);

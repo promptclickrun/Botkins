@@ -1,4 +1,4 @@
-// The Tasks filter pickers ("task-factory-v1"): Project, Filter and Swimlanes as compact glass pills.
+// The Tasks filter pickers ("task-factory-v1"): Project, Filter and Group by as compact glass pills.
 // A tap opens the native menu (Liquid Glass on iOS 26) with a check on the current option. They replace
 // the three scrolling chip rows, so nothing in the picker area scrolls sideways.
 import { type MenuAction, MenuView } from "@react-native-menu/menu";
@@ -35,11 +35,14 @@ export function filterPicker({ presets, active, empty, canSave }: { presets: Sav
   return { label: active?.name ?? (empty ? "All" : "Custom"), actions: [...actions, ...edits] };
 }
 
+/** How the Board's cards are grouped, in the desktop's words: None, Epic, Assignee, Priority. */
 export function swimlanePicker(modes: { id: SwimlaneMode; label: string }[], current: SwimlaneMode) {
+  const word = (label: string) => label.replace(/^By (.)/, (_, c: string) => c.toUpperCase());
+  const now = modes.find((m) => m.id === current);
   return {
-    label: "Lanes: " + (modes.find((m) => m.id === current)?.label ?? "None"),
-    value: modes.find((m) => m.id === current)?.label ?? "None",
-    actions: modes.map((m): MenuAction => ({ id: "lanes:" + m.id, title: m.label, state: m.id === current ? "on" : "off" })),
+    label: now && now.id !== "none" ? now.label : "Group by",
+    value: word(now?.label ?? "None"),
+    actions: modes.map((m): MenuAction => ({ id: "lanes:" + m.id, title: word(m.label), state: m.id === current ? "on" : "off" })),
   };
 }
 
@@ -70,7 +73,7 @@ export function GlassPicker({ name, value, label, actions, onPick, testID }: { n
 /** Below this width the three pills don't fit on one line, so Project takes a row of its own. */
 export const ONE_ROW_MIN_WIDTH = 480;
 
-/** The pickers laid out: one row when wide, else Project, then Filter and Swimlanes. Never scrolls sideways. */
+/** The pickers laid out: one row when wide, else Project, then Filter and Group by. Never scrolls sideways. */
 export function TaskPickerRows({ project, rest }: { project: ReactNode; rest: ReactNode[] }) {
   const { width } = useWindowDimensions();
   const shown = rest.filter(Boolean);

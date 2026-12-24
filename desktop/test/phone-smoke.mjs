@@ -140,14 +140,11 @@ try {
     console.log("While phone access is on the computer is announced over Bonjour as " + JSON.stringify(label) + ", and not after it is turned off.");
   }
 
-  // ---- Settings › Advanced: the harness is under Runtime and startup is under Running.
+  // ---- Settings › Advanced: no harness choice under Tools and context, and startup is under Running.
   await settings.getByRole("tab", { name: "Advanced", exact: true }).click();
-  await settings.getByRole("button", { name: /^Runtime\b/ }).click();
-  const harness = settings.getByRole("radiogroup", { name: "What runs your bots" });
-  await expect(harness.getByRole("radio", { name: /^Botkins\b/ })).toBeChecked();
-  await harness.getByText("Other harnesses").click();
-  await expect(harness.getByRole("radio", { name: /^Provider default\b/ })).toBeVisible();
-  await expect(harness.getByRole("radio", { name: /^Copilot\b/ })).toBeVisible();
+  await settings.getByRole("button", { name: /^Tools and context\b/ }).click();
+  await expect(settings.getByRole("switch", { name: "Keep chats warm" })).toBeVisible();
+  await expect(settings.getByText(/harness|Provider default|Botkins legacy/i)).toHaveCount(0);
   await settings.getByRole("tab", { name: "Advanced", exact: true }).click();
   await settings.getByRole("button", { name: /^Running\b/ }).click();
   const keep = settings.getByRole("switch", { name: "Keep running when the window is closed" });

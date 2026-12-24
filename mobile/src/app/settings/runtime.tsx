@@ -1,1 +1,1 @@
-export { Runtime as default } from "@/features/settings/Advanced";
+export { Running as default } from "@/features/settings/Advanced";

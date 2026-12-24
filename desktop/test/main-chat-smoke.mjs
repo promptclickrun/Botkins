@@ -135,16 +135,28 @@ async function exercise(mode) {
   await expect(messages).not.toContainText("Not Main");
   await button("Chat options").click();
   const options = page.getByRole("menu", { name: "Chat options" });
-  await expect(options.getByRole("menuitem").last()).toHaveAccessibleName("Reset context");
+  const tall = () => options.getByRole("menuitem").evaluateAll(rows => rows.every(row => row.getBoundingClientRect().height >= 44));
+  const more = options.getByRole("menuitem", { name: "More", exact: true });
   await expect(options.getByRole("menuitem").first()).toBeFocused();
-  assert.ok(await options.getByRole("menuitem").evaluateAll(rows => rows.every(row => row.getBoundingClientRect().height >= 44)));
+  assert.ok(await tall());
+  await expect(options.getByRole("menuitem", { name: /^(Clear chat|Reset context)/ })).toHaveCount(0);
+  // More is a second page of the same menu: Escape goes back to it, and Reset is its last row.
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await expect(options.getByRole("menuitem", { name: "Back", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(more).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(options.getByRole("menuitem").last()).toHaveAccessibleName(/^Reset context/);
+  assert.ok(await tall());
   await page.keyboard.press("End");
   await page.keyboard.press("Enter");
   await expect(page.locator(".ask-dialog")).toContainText("You can’t undo this.");
   await page.keyboard.press("Escape");
   for (const label of ["Clear chat", "Archive"]) {
     await button("Chat options").click();
-    await options.getByRole("menuitem", { name: label, exact: true }).click();
+    if (label === "Clear chat") await more.click();
+    await options.getByRole("menuitem", { name: new RegExp("^" + label) }).click();
     await page.locator(".ask-dialog").getByRole("button", { name: "Cancel" }).click();
   }
   await composer.fill("Hold this draft");
@@ -162,7 +174,8 @@ async function exercise(mode) {
   await composer.fill("Next draft");
   if (mode === "regular") {
     await button("Chat options").click();
-    await options.getByRole("menuitem", { name: "Clear chat", exact: true }).click();
+    await more.click();
+    await options.getByRole("menuitem", { name: /^Clear chat/ }).click();
     await page.locator(".ask-dialog").getByRole("button", { name: "Clear chat" }).click();
     await expect(messages).toContainText("Cleared ·");
     await expect(messages).not.toContainText("In Main");

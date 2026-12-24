@@ -2,13 +2,13 @@ import type { ProfileAttempt, ProfileHost, ProfileSession } from "@/link/profile
 
 /** The first-run explanation is deliberately explicit: a local pairing is still useful without an account. */
 export const PROFILE_OPTIONAL_COPY =
-  "A Botkins profile brings your computers to your other devices. This phone works without one, but its setup will not continue across devices.";
+  "Optional. Find your computers, approve new devices, and keep one name and picture everywhere. Without one, this phone works, but its setup does not continue across devices.";
 export const PROFILE_MIGRATION_COPY =
   "Your existing computer pairings stay on this phone. Add a profile to use them on your other devices too.";
 export const PROFILE_BROWSER_COPY =
   "Use your passkey in the browser, then approve on a trusted device or enter the email code. Come back here to finish.";
 export const PROFILE_INDEX_FOOTNOTE =
-  "Your profile lets this phone find your computers and lets your bots know it's you.";
+  "Lets your devices find your computers, and your bots know it's you.";
 
 export type ProfilePrompt = "first" | "migration" | null;
 

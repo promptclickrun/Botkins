@@ -84,9 +84,9 @@ public final class BotkinsCarModule: Module {
       DispatchQueue.main.async { MainActor.assumeIsolated { CarBridge.releaseAudio() } }
     }
 
-    OnStartObserving("event") {
-      DispatchQueue.main.async { MainActor.assumeIsolated {
-        CarBridge.send = { [weak self] fields in self?.sendEvent("event", fields) }
+    OnStartObserving("event") { [weak self] in
+      DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated {
+        CarBridge.send = { fields in self?.sendEvent("event", fields) }
       } }
     }
     OnStopObserving("event") { DispatchQueue.main.async { MainActor.assumeIsolated { CarBridge.send = nil } } }

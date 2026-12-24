@@ -261,7 +261,7 @@ if (process.env.BENCH_SHOTS) await page.screenshot({ path: join(process.env.BENC
 try {
   await goHome(page);
   await page.locator(`[data-face-band="${botId}"]`).click({ button: "right" });
-  const opened = await mountTimes(page.locator(".face-profile").getByRole("button", { name: /’s space/ }), rows);
+  const opened = await mountTimes(page.locator(".face-profile").getByRole("button", { name: "Bot page", exact: true }), rows);
   await page.waitForTimeout(800);
   if (process.env.BENCH_SHOTS) await page.screenshot({ path: join(process.env.BENCH_SHOTS, "threads.png") });
   results.threads = {

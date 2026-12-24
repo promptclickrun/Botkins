@@ -109,12 +109,15 @@ function Limit({ limit, now }: { limit: ProviderLimit; now: number }) {
 function Card({
   usage,
   now,
+  latest,
   canRedeem,
   ask,
   hostId,
 }: {
   usage: ProviderUsage;
   now: number;
+  /** When the newest card was read. The page says that once; a card says its own time only when it is older. */
+  latest: number;
   canRedeem: boolean;
   ask: ReturnType<typeof useAsk>["ask"];
   hostId?: string;
@@ -122,7 +125,7 @@ function Card({
   const key = usage.account === "api-key";
   // A plan's name says its provider ("Claude Max 20x"), so it is the card's title by itself.
   const named = !key && !!usage.plan && usage.plan.toLowerCase().includes(usage.name.toLowerCase());
-  const aside = key ? "API key" : named ? "" : usage.plan;
+  const aside = key ? "API key · billed by use" : named ? "" : usage.plan;
   const [redeeming, setRedeeming] = useState(false);
   const [feedback, setFeedback] = useState<ResetCreditFeedback>();
   const [redeemError, setRedeemError] = useState("");
@@ -167,7 +170,6 @@ function Card({
           {usage.updatedAt || usage.limits.length ? "Last known limits. Refresh for current values." : "Couldn't load limits. Try refreshing."}
         </small>
       )}
-      {key && <small>Billed by use. An API key has no plan limits.</small>}
       {usage.limits.map((limit) => (
         <Limit key={limit.id} limit={limit} now={now} />
       ))}
@@ -212,10 +214,9 @@ function Card({
           )}
         </div>
       )}
-      {usage.updatedAt !== undefined && (
+      {usage.updatedAt !== undefined && !key && (usage.source || latest - usage.updatedAt >= MINUTE) && (
         <small className="limit-foot">
-          Updated {ago(usage.updatedAt, now)}
-          {usage.source ? " · from " + usage.source : ""}
+          {[latest - usage.updatedAt >= MINUTE && "Updated " + ago(usage.updatedAt, now), usage.source && "From " + usage.source].filter(Boolean).join(" · ")}
         </small>
       )}
     </article>
@@ -236,26 +237,27 @@ export default function ProviderLimits(props: LimitsProps = {}) {
 
 function Plans({ canRedeemResetCredits = false, hostId, provider }: LimitsProps) {
   const { usage: all, loading, refreshing, error, refresh } = useProviderUsage(hostId);
-  const usage = provider ? all?.filter((item) => item.provider === provider) : all;
+  // Plans first: an API key has no limits to watch.
+  const usage = provider ? all?.filter((item) => item.provider === provider) : all && [...all].sort((a, b) => Number(a.account === "api-key") - Number(b.account === "api-key"));
+  const latest = Math.max(0, ...(usage ?? []).map((item) => item.updatedAt ?? 0));
   const now = useNow();
   const dialogs = useAsk();
   const canRedeem = !error && !refreshing && canRedeemResetCredits && typeof window.botkins?.consumeProviderResetCredit === "function";
   return (
     <section className="limits" aria-label="Plans and limits">
       <div className="limits-top">
-        <h3>Plans &amp; limits</h3>
-        <button className="secondary" disabled={refreshing} onClick={() => void refresh()}>
-          <RefreshCw size={14} className={refreshing ? "spin" : undefined} />
-          {refreshing && usage ? "Refreshing" : "Refresh"}
+        {provider && <h3>Plans &amp; limits</h3>}
+        <small role={loading ? "status" : undefined}>{loading ? "Reading your plans from each provider…" : latest ? "Updated " + ago(latest, now) : ""}</small>
+        <button type="button" className="icon-btn" aria-label="Refresh limits" title="Refresh limits" disabled={refreshing} onClick={() => void refresh()}>
+          <RefreshCw size={16} className={refreshing ? "spin" : undefined} aria-hidden="true" />
         </button>
       </div>
-      {loading && <small role="status">Reading your plans from each provider…</small>}
       {error && <p role="alert">{usage?.length ? "Couldn't refresh. Showing the last known limits." : "Couldn't reach your computer. Try refreshing."}</p>}
-      {!error && usage && !usage.length && <small>{provider ? "Limits not available for this provider." : "No model provider is connected."}</small>}
+      {!error && usage && !usage.length && <small>{provider ? "Limits not available for this provider." : "No provider is connected."}</small>}
       {usage && usage.length > 0 && (
         <div className="limits-grid">
           {usage.map((entry) => (
-            <Card key={entry.provider} usage={entry} now={now} canRedeem={canRedeem} ask={dialogs.ask} hostId={hostId} />
+            <Card key={entry.provider} usage={entry} now={now} latest={latest} canRedeem={canRedeem} ask={dialogs.ask} hostId={hostId} />
           ))}
         </div>
       )}

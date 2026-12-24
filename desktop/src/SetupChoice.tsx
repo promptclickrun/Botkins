@@ -16,7 +16,7 @@ import PhoneSettings from "./PhoneSettings";
 const api = window.botkins;
 
 export type SetupPath = OtherPath;
-const FOOT = "You can change this later in Settings › Computers and teams or Settings › Node host.";
+const FOOT = "You can change this later in Settings › Computers or Settings › Node host.";
 
 /** The step's Back button, at the top of its card. */
 function SetupBack({ back }: { back: () => void }) {
@@ -97,7 +97,7 @@ export function SetupConnect({ back }: { back: () => void }) {
         <div className="setup-step">
           <PairForm
             paired={async (host) => {
-              // The pairing is kept even if using it fails: it is listed in Settings › Computers and teams.
+              // The pairing is kept even if using it fails: it is listed in Settings › Computers.
               await done(host.id).catch(() => {});
             }}
           />
@@ -157,7 +157,7 @@ export function SetupNode({ back, state, finish }: { back: () => void; state: St
       <div className="welcome-card setup-card">
         <SetupBack back={back} />
         <h1 id="setup-node-title" ref={title} tabIndex={-1}>
-          Set Up as Node Host
+          Set up as a node host
         </h1>
         <ProfileSetupInline state={state} />
         <p className="welcome-lede">
@@ -171,12 +171,12 @@ export function SetupNode({ back, state, finish }: { back: () => void; state: St
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Build Mac or Home Server"
+              placeholder="Build Mac or Home Server"
               disabled={busy}
             />
           </label>
           <button type="submit" className="primary" disabled={busy}>
-            {busy ? "Setting up…" : "Set Up as Node Host"}
+            {busy ? "Setting up…" : "Set up"}
           </button>
         </form>
         <Problem text={problem} />

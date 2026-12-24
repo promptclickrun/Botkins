@@ -21,9 +21,11 @@ const KIND_OPTIONS = [
   { value: "person", label: "People" },
 ] as const;
 
+const KIND_LABELS: Record<string, string> = { ...Object.fromEntries(KIND_OPTIONS.filter((option) => option.value !== "all").map((option) => [option.value, option.label])), person: "People" };
+const STATUS_LABELS: Record<string, string> = { superseded: "Replaced", forgotten: "Forgotten", erased: "Erased" };
 const SHARE_OPTIONS = [
-  { value: "default", label: "Computer default" },
-  { value: "on", label: "Share non-sensitive" },
+  { value: "default", label: "Same as Settings" },
+  { value: "on", label: "Share, except sensitive" },
   { value: "off", label: "This bot only" },
 ];
 
@@ -65,7 +67,7 @@ export default function Memory() {
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<string>("all");
   const [includeSuperseded, setIncludeSuperseded] = useState(false);
-  const [explainById, setExplainById] = useState<Record<string, MemoryExplainEntry | null>>({});
+  const [explainById, setExplainById] = useState<Record<string, MemoryExplainEntry | "failed" | null>>({});
   const [explainingId, setExplainingId] = useState<string | null>(null);
   const [shareOverride, setShareOverride] = useState<string>(bot?.continuityShare ?? "default");
 
@@ -149,9 +151,8 @@ export default function Memory() {
     setExplainingId(entryId);
     const res = await attempt(api.botMemoryExplain(id, { id: entryId }));
     setExplainingId(null);
-    if (res) {
-      setExplainById((prev) => ({ ...prev, [entryId]: res.entries?.[0] ?? null }));
-    }
+    // A failed read still opens, so Erase stays reachable.
+    setExplainById((prev) => ({ ...prev, [entryId]: res ? (res.entries?.[0] ?? null) : "failed" }));
   };
 
   const forgetEntry = (entry: MemoryHistoryEntry) =>
@@ -177,7 +178,7 @@ export default function Memory() {
     );
 
   const undoForget = (entry: MemoryHistoryEntry) =>
-    Alert.alert("Restore memory?", `Put "${entry.text.slice(0, 120)}" back into ${bot?.name ?? "this bot"}'s bank.`, [
+    Alert.alert("Restore memory?", `Put "${entry.text.slice(0, 120)}" back into ${bot?.name ?? "this bot"}'s memory.`, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Restore",
@@ -196,7 +197,7 @@ export default function Memory() {
   const eraseEntry = (entry: MemoryHistoryEntry) =>
     Alert.alert(
       "Erase permanently?",
-      `Permanently scrub "${entry.text.slice(0, 120)}" from bank, daily logs, and MEMORY.md, restart affected sessions, and stop upkeep from re-learning it.`,
+      `Removes "${entry.text.slice(0, 120)}" from memory, daily logs, MEMORY.md and undo copies for good. Chats with bots that could see it restart, and it isn't learned again.`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -273,7 +274,8 @@ export default function Memory() {
         ) : (
           <>
             <Field accessibilityLabel={bot.name + "'s memory"} placeholder="Nothing remembered yet" value={text} onChangeText={setText} area scrollEnabled={false} style={{ minHeight: Math.max(220, height * 0.45) }} />
-            {!!saved && <Button title="Clear memory" variant="ghost" size="sm" onPress={clear} style={{ alignSelf: "center" }} />}
+            <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>{bot.name} reads this in every chat that only you are in.</T>
+            {!!saved && <Button title="Clear memory…" variant="ghost" size="sm" onPress={clear} style={{ alignSelf: "center" }} />}
           </>
         )
       ) : tab === "import" ? (
@@ -288,22 +290,21 @@ export default function Memory() {
         />
       ) : (
         <View style={{ gap: space.md }}>
-          <Field accessibilityLabel="Search memory history" placeholder="Search bank and daily logs" value={query} onChangeText={setQuery} />
+          <Field accessibilityLabel="Search memory" placeholder="Search memory" value={query} onChangeText={setQuery} />
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.xs }}>
             {KIND_OPTIONS.map((opt) => (
               <Chip key={opt.value} label={opt.label} selected={kind === opt.value} onPress={() => setKind(opt.value)} />
             ))}
           </ScrollView>
           <Group>
-            <ChoiceMenu title="Share bank memories" subtitle="Non-sensitive entries only" value={shareOverride} options={SHARE_OPTIONS} onChange={(v) => void changeShare(v)} />
-            <Row title="Show replaced entries" toggled={includeSuperseded} onToggle={setIncludeSuperseded} />
+            <Row title="Show replaced" toggled={includeSuperseded} onToggle={setIncludeSuperseded} />
           </Group>
           {history === undefined ? (
             <Loading />
           ) : history === null ? (
             <EmptyState title="History didn't load" action="Try again" onAction={() => void reloadHistory()} />
           ) : history.length === 0 ? (
-            <EmptyState title="No memory entries yet" text="Saved facts, daily logs, and recent forgotten entries appear here." />
+            <EmptyState title={query.trim() || kind !== "all" ? "Nothing matches" : "Nothing remembered yet"} />
           ) : (
             <Group>
               {history.map((entry) => {
@@ -314,48 +315,43 @@ export default function Memory() {
                     <T variant="body" color={entry.status !== "live" ? "muted" : "ink"}>
                       {entry.text}
                     </T>
-                    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.xs }}>
-                      <Badge label={entry.kind} />
-                      <Badge label={entry.store === "daily" ? (entry.day || "daily") : entry.store === "people" ? "people" : "bank"} />
-                      <Badge label={`${Math.round((entry.confidence ?? 0) * 100)}%`} />
-                      {entry.sensitivity === "sensitive" && <Badge label="sensitive" tone="warning" />}
-                      {entry.status !== "live" && <Badge label={entry.status} tone="neutral" />}
-                    </View>
+                    {(entry.status !== "live" || entry.sensitivity === "sensitive") && (
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.xs }}>
+                        {entry.status !== "live" && <Badge label={STATUS_LABELS[entry.status] ?? entry.status} tone="neutral" />}
+                        {entry.sensitivity === "sensitive" && <Badge label="Sensitive" tone="warning" />}
+                      </View>
+                    )}
                     <T variant="footnote" color="muted">
-                      {formatSource(entry.source)}
-                      {formatWhen(entry.updatedAt || entry.createdAt) ? ` · ${formatWhen(entry.updatedAt || entry.createdAt)}` : ""}
+                      {[KIND_LABELS[entry.kind] ?? entry.kind, formatSource(entry.source), formatWhen(entry.updatedAt || entry.createdAt)].filter(Boolean).join(" · ")}
                     </T>
                     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs, paddingTop: space.xs }}>
-                      <Button title={explainingId === entry.id ? "Loading…" : expanded ? "Hide" : "Explain"} variant="ghost" size="sm" onPress={() => void toggleExplain(entry.id)} />
+                      <Button title={explainingId === entry.id ? "Loading…" : expanded ? "Hide details" : "Details"} variant="ghost" size="sm" onPress={() => void toggleExplain(entry.id)} />
                       {entry.store === "bank" && entry.status === "live" && (
-                        <Button title="Forget" variant="ghost" size="sm" disabled={busy} onPress={() => forgetEntry(entry)} />
+                        <Button title="Forget…" variant="ghost" size="sm" disabled={busy} onPress={() => forgetEntry(entry)} />
                       )}
                       {entry.status === "forgotten" && entry.canUndo && (
-                        <Button title="Undo" variant="ghost" size="sm" disabled={busy} onPress={() => undoForget(entry)} />
-                      )}
-                      {entry.status !== "erased" && (
-                        <Button title="Erase" variant="ghost" size="sm" disabled={busy} onPress={() => eraseEntry(entry)} />
+                        <Button title="Undo…" variant="ghost" size="sm" disabled={busy} onPress={() => undoForget(entry)} />
                       )}
                     </View>
                     {expanded && (
                       <View style={{ padding: space.sm, borderRadius: 10, backgroundColor: colors.canvas, gap: space.xs }}>
-                        {!detail ? (
-                          <T variant="footnote" color="muted">
-                            Details are not available for this entry.
-                          </T>
+                        {detail === "failed" ? (
+                          <T variant="footnote" color="muted">Details didn't load.</T>
+                        ) : !detail ? (
+                          <T variant="footnote" color="muted">No details for this one.</T>
                         ) : (
                           <>
                             <T variant="footnote" color="ink">
-                              Source: {formatSource(detail.source)}
+                              {formatSource(detail.source)}
                               {detail.source.excerpt ? `: "${detail.source.excerpt}"` : ""}
                             </T>
                             <T variant="footnote" color="muted">
-                              ID: {detail.id} · {Math.round((detail.confidence ?? 0) * 100)}% · {detail.status}
+                              {Math.round((detail.confidence ?? 0) * 100)}% sure · {detail.id}
                             </T>
                             {detail.chain.length > 1 && (
                               <View style={{ gap: 4 }}>
                                 <T variant="footnote" weight="600" color="ink">
-                                  History chain ({detail.chain.length})
+                                  How it changed
                                 </T>
                                 {detail.chain.map((step, idx) => (
                                   <T key={step.id} variant="footnote" color="muted">
@@ -366,6 +362,9 @@ export default function Memory() {
                             )}
                           </>
                         )}
+                        {entry.status !== "erased" && (
+                          <Button title="Erase…" variant="ghost" size="sm" disabled={busy} onPress={() => eraseEntry(entry)} style={{ alignSelf: "flex-start" }} />
+                        )}
                       </View>
                     )}
                   </View>
@@ -373,9 +372,12 @@ export default function Memory() {
               })}
             </Group>
           )}
-          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-            Forget hides a bank entry right away and keeps an Undo copy for 30 days. Erase permanently scrubs bank entries, daily logs, and MEMORY.md and restarts affected sessions.
-          </T>
+          {!!history?.length && <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+            Forget can be undone for 30 days. Erase, under Details, can't be undone.
+          </T>}
+          <Group>
+            <ChoiceMenu title="Share with other bots" value={shareOverride} options={SHARE_OPTIONS} onChange={(v) => void changeShare(v)} />
+          </Group>
         </View>
       )}
     </Sheet>

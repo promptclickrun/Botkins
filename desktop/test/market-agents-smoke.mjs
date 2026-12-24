@@ -90,7 +90,7 @@ try {
   await expect(dialog.locator(".agent-detail")).toContainText("Productivity · local-agent-market · v1.0.0 · Botkins");
   await expect(dialog.locator(".agent-instructions")).toContainText("Ask before you send or delete anything.");
   await expect(dialog.locator(".agent-detail")).toContainText("Someone else wrote these instructions");
-  await expect(dialog.locator(".template-bundle")).toContainText("Routines start paused.");
+  await expect(dialog.locator(".template-bundle")).toContainText("Flows start paused.");
   await dialog.locator(".template-bundle summary").filter({ hasText: "triage-mail" }).click();
   await expect(dialog.getByText(bundle.skills[0].instructions, { exact: true })).toBeVisible();
   await shot(page, "agent-page");
@@ -109,7 +109,7 @@ try {
   await sheet.getByRole("button", { name: /Included.*1 skill, 1 routine/ }).click();
   const included = page.getByRole("dialog", { name: "Included" });
   await expect(included.locator(".template-bundle")).toContainText(bundle.routines[0].name);
-  await expect(included.getByText(/Routines start paused/)).toBeVisible();
+  await expect(included.getByText(/Flows start paused/)).toBeVisible();
   await included.getByText(bundle.skills[0].name, { exact: true }).click();
   await expect(included.locator("details[open] p")).toBeVisible();
   await included.getByRole("button", { name: "Done" }).click();

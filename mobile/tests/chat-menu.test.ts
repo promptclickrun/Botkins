@@ -126,7 +126,7 @@ test("a channel edits its name and agents together after the options sheet close
 test("chat goal actions open from the first menu and stay out of More", async t => {
   const ChatOptions = chatOptions();
   const picks: string[] = [];
-  const render = (title: string) => el(ChatOptions, { actions: [{ id: "goal", title }, { id: "new", title: "New thread", subtitle: "With Pip" }, { id: "rename", title: "Rename" }, { id: "people", title: "Invite" }],
+  const render = (title: string) => el(ChatOptions, { actions: [{ id: "goal", title }, { id: "new", title: "New thread", subtitle: "In Website" }, { id: "rename", title: "Rename" }, { id: "people", title: "Invite" }],
     started: true, onClose() {}, onPick: (id: string) => picks.push(id) });
   const { root, unmount } = await mount(render("Start goal"));
   t.after(unmount);
@@ -134,7 +134,7 @@ test("chat goal actions open from the first menu and stay out of More", async t 
   await press("Start goal");
   await act(async () => root.update(render("Manage goal")));
   await press("Manage goal");
-  assert.equal(root.root.findByType("ScrollView").findAllByType("Row")[0].props.subtitle, "With Pip");
+  assert.equal(root.root.findByType("ScrollView").findAllByType("Row")[0].props.subtitle, "In Website");
   await press("New thread");
   await act(async () => root.root.findByType("Modal").props.onDismiss());
   await press("Rename");
@@ -142,6 +142,18 @@ test("chat goal actions open from the first menu and stay out of More", async t 
   assert.deepEqual(picks, ["goal", "goal", "new", "rename"]);
   await press("More");
   assert.deepEqual(root.root.findAllByType("Row").map(row => row.props.title), ["Back", "Invite"]);
+});
+
+test("the first menu holds what to do in the chat, then the chat itself, with one line between them", async t => {
+  const chat = makeChat({ id: "c", botId: "b", title: "Chat" });
+  const actions = [{ id: "agents", title: "Agents" }, { id: "todos", title: "Todos 1/2" }, { id: "goal", title: "Start goal" }, { id: "new", title: "New thread" },
+    ...inChatManageActions({ chat, person: "owner", started: true })];
+  const { root, unmount } = await mount(el(chatOptions(), { started: true, actions, contextSummary: "42% of context used", onViews() {}, onWork() {}, onClose() {}, onPick() {} }));
+  t.after(unmount);
+  const rows = root.root.findAllByType("Row").map(row => row.props);
+  assert.deepEqual(rows.map(row => row.title), ["New thread", "Find in chat", "Threads", "Chat views", "Todos 1/2", "Agents", "Chat work", "Start goal",
+    "Details and model", "Pin", "Rename", "Archive", "More"]);
+  assert.deepEqual(rows.filter(row => row.subtitle).map(row => [row.title, row.subtitle]), [["Details and model", "42% of context used"]]);
 });
 
 test("More replaces chat options, backs up one level and dismisses the entire sheet on an outside tap", async (t) => {
@@ -185,12 +197,12 @@ test("chat options group reversible actions above reset and wait for confirmatio
   t.after(unmount);
   const rows = () => root.root.findAllByType("Row").map(r => r.props);
   const titles = () => rows().map(r => r.title);
-  assert.deepEqual(titles(), ["Find in chat", "Threads", "Pin", "Archive", "Details and model", "More"]);
+  assert.deepEqual(titles(), ["Find in chat", "Threads", "Details and model", "Pin", "Archive", "More"]);
   const press = async (title: string) => act(async () => { rows().find(r => r.title === title).onPress(); });
   const button = (title: string) => root.root.findAllByType("Button").find(b => b.props.title === title)!.props;
   for (const [title, subtitle, message] of [
     ["Clear chat", "Hide messages. The bot can still use them.", "Hide earlier messages on all your devices? The bot keeps its context. You can show the messages again."],
-    ["Archive", "Move this chat out of your list.", "This chat moves to Archived. Your next Main chat will be new. You can still open the archived chat."],
+    ["Archive", undefined, "This chat moves to Archived. Your next Main chat will be new. You can still open the archived chat."],
     ["Reset context", "Start fresh. Keep messages visible.", "The bot will start a new session without the current conversation. Your messages stay here. You can’t undo this."],
   ]) {
     if (title !== "Archive") {
@@ -212,7 +224,7 @@ test("chat options group reversible actions above reset and wait for confirmatio
   assert.deepEqual(picked, ["reset"]);
   await press("Back");
   await act(async () => root.update(options(false, true, true)));
-  assert.deepEqual(titles(), ["Find in chat", "Threads", "Pin", "Rename", "Archive", "Details and model", "More"]);
+  assert.deepEqual(titles(), ["Find in chat", "Threads", "Details and model", "Pin", "Rename", "Archive", "More"]);
   await press("More");
   assert.equal(rows().find(r => r.title === "Compact context").disabled, true);
   await press("Back");

@@ -1,13 +1,13 @@
 import { useId, type ReactNode } from "react";
 import { Group } from "./SettingsRows";
-import { type SourceTrust, TRUST_OPTIONS, trustHint } from "./shared/sourceTrust";
+import { SOURCE_TRUST_LABEL, type SourceTrust, TRUST_OPTIONS, trustHint } from "./shared/sourceTrust";
 
 export default function SourceTrustField({ value, onChange, actions }: { value: SourceTrust; onChange: (next: SourceTrust) => void; actions?: ReactNode }) {
   const hint = useId();
   return (
-    <Group title="Proactive source guidance" actions={actions}>
+    <Group title={SOURCE_TRUST_LABEL} actions={actions}>
       <div className="set-row stacked">
-        <div className="segmented" role="radiogroup" aria-label="Proactive source guidance" aria-describedby={hint}>
+        <div className="segmented" role="radiogroup" aria-label={SOURCE_TRUST_LABEL} aria-describedby={hint}>
           {TRUST_OPTIONS.map(({ value: mode, label }) => (
             <button key={mode} type="button" role="radio" aria-checked={value.mode === mode} onClick={() => onChange({ ...value, mode })}>
               {label}

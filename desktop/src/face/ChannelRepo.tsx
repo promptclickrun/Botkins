@@ -92,12 +92,12 @@ export function ChannelRepo({ channelId, repo, lead, openChat }: { channelId: st
   const syncing = repo?.state === "syncing";
   return (
     <section className="channel-block" aria-labelledby="channel-repo">
-      <h2 id="channel-repo">Repository{status && <em className="channel-state" data-tone={status.tone} role="status">
+      <h2 id="channel-repo" className={repo ? undefined : "visually-hidden"}>GitHub repository{status && <em className="channel-state" data-tone={status.tone} role="status">
         {status.tone === "good" ? <Check size={14} aria-hidden="true" /> : status.tone === "warn" ? <AlertTriangle size={14} aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}{status.label}</em>}</h2>
       {!repo ? (
         <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) void connect(); }}>
           <AttachRepo channelId={channelId} value={name} change={(value) => { setName(value); setBranches(undefined); }} branches={branches} busy={busy} follow={(base) => void connect(base)} />
-          {!branches && <button className="face-pill" data-primary="" disabled={busy || !name.trim()}>{busy ? "Connecting…" : "Connect"}</button>}
+          {!branches && <button className="face-pill" disabled={busy || !name.trim()}>{busy ? "Connecting…" : "Connect"}</button>}
         </form>
       ) : (
         <>
@@ -126,7 +126,6 @@ export function ChannelRepo({ channelId, repo, lead, openChat }: { channelId: st
               : <button type="button" className="face-pill" disabled={busy || syncing} onClick={() => void again(repo.base)}>Choose a branch</button>)}
             {repo.pause.reason === "missing" && <button type="button" className="face-pill" disabled={busy || syncing} onClick={() => void again(repo.base)}>Connect again</button>}
           </Pause>}
-          <p className="channel-quiet">{REPO_POLICY}</p>
           <span className="channel-buttons">
             <button type="button" className="face-pill" disabled={busy || syncing} onClick={() => void run(() => api["channelWork.syncRepo"](channelId))}><RefreshCw size={16} aria-hidden="true" />Sync now</button>
             <button type="button" className="face-pill" disabled={busy || syncing} onClick={async () => {
