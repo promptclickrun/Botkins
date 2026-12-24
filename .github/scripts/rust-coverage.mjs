@@ -27,7 +27,7 @@ const step = (workflow, name) => {
 export function tested(workflow, all) {
   const text = step(workflow, "Tests");
   const named = (flags) => new Set([...text.matchAll(new RegExp(`(?:^|\\s)(?:${flags})[ =]([\\w-]+)`, "gm"))].map(([, name]) => name));
-  if (!/cargo test\b/.test(text)) return [];
+  if (!/cargo test\b|rust-tests\.mjs\b/.test(text)) return [];
   if (!/--workspace\b/.test(text)) return all.filter((name) => named("-p|--package").has(name));
   const without = named("--exclude");
   return all.filter((name) => !without.has(name));
