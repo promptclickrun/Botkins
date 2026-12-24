@@ -1,0 +1,26 @@
+{
+  "$comment": "Golden cases for a voice call from a car (voice-place-v1). For the Rust host, which doesn't have it yet. A host without it doesn't list the capability. The contract is mobile/link-host/VOICE.md, 'A call from the car'. mobile/tests/car.test.ts runs `words`, which the phone also applies by itself with an older host. A host runs `requests` and checks `instructions` against the instructions of the session it makes.",
+  "version": 1,
+  "capability": "voice-place-v1",
+  "places": ["car"],
+  "requests": [
+    { "name": "no place: exactly as before", "input": {}, "ok": true, "drives": false },
+    { "name": "a car", "input": { "place": "car" }, "ok": true, "drives": true },
+    { "name": "any other value is refused", "input": { "place": "boat" }, "ok": false },
+    { "name": "a value of another type is refused", "input": { "place": true }, "ok": false }
+  ],
+  "instructions": {
+    "drives": {
+      "says": ["is driving", "wait until the drive is over"],
+      "neverSays": ["on their screen", "on screen in the chat", "look at", "pick up"]
+    }
+  },
+  "words": [
+    {
+      "name": "an approval waits",
+      "from": "Pip needs your approval before it can go on: Pay 12 dollars. It is on screen in the chat, where you can answer it. I can't answer it for you.",
+      "to": "Pip needs your approval before it can go on: Pay 12 dollars. It can wait in the chat until the drive is over. Nothing is approved by voice."
+    },
+    { "name": "an answer stays as it is", "from": "The beds are planted.", "to": "The beds are planted." }
+  ]
+}

@@ -27,6 +27,12 @@ export function savePrimary(bot: Pick<Bot, "id" | "name" | "hostId">) {
   if (scope) setPrefs({ primaries: { ...usePrefs.getState().primaries, [scope]: { id: bot.id, name: bot.name, ...(bot.hostId && { hostId: bot.hostId }) } } });
 }
 
+/** The main bot this phone last knew, read once. CarPlay asks without a screen (features/car). */
+export function keptPrimary(): KeptPrimary | undefined {
+  const scope = scopeOf(useApp.getState());
+  return scope ? usePrefs.getState().primaries?.[scope] : undefined;
+}
+
 /** Undefined until the computer has answered: what is only remembered can't say a bot is gone. */
 export function usePrimary(): { status?: PrimaryStatus; kept?: KeptPrimary } {
   const ready = usePrefsReady();
