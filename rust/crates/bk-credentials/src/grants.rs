@@ -279,6 +279,44 @@ struct Bucket {
     failures: Vec<i64>,
 }
 
+/// The file that a choice for a command is for, when it is for the variable `env_var`, whatever the file
+/// held then. 0.18.3 kept both only in the words: "<script> with <program>, any arguments [<variable>]",
+/// or "<program>, any arguments [<variable>]".
+fn file_of<'a>(grant: &'a Value, env_var: &str) -> Option<&'a str> {
+    if let (Some(file), Some(variable)) = (grant.text("file"), grant.text("envVar")) {
+        return (variable == env_var).then_some(file);
+    }
+    let words = grant.text("destinationLabel")?.strip_suffix(&format!(", any arguments [{env_var}]"))?;
+    match words.rsplit_once(" with ") {
+        Some((script, program)) if !program.contains([' ', '/']) => Some(script),
+        _ => Some(words),
+    }
+}
+
+fn is_for(grant: &Value, file: &str, env_var: &str) -> bool {
+    file_of(grant, env_var) == Some(file)
+}
+
+/// Whether two paths name one file. A disk that takes no account of capitals, or a second name for the
+/// file, would otherwise get past a deny.
+#[cfg(unix)]
+fn same_file(one: &str, other: &str) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let of = |path: &str| fs::metadata(path).ok().map(|meta| (meta.dev(), meta.ino()));
+    of(one).is_some_and(|one| of(other) == Some(one))
+}
+
+/// Windows gives a path back with the capitals the disk has.
+#[cfg(not(unix))]
+fn same_file(one: &str, other: &str) -> bool {
+    fs::canonicalize(one).is_ok_and(|one| fs::canonicalize(other).is_ok_and(|other| one == other))
+}
+
+/// Whether a choice is this bot's, about a command with this credential.
+fn is_command_of(grant: &Value, bot_id: &str, credential_id: &str) -> bool {
+    grant.text("operation") == Some("env_exec") && grant.text("botId") == Some(bot_id) && grant.text("credentialId") == Some(credential_id)
+}
+
 /// Persistent standing grants, the audit log and the per-bot rate limiter.
 pub struct CredentialGrants {
     file: Option<PathBuf>,
@@ -504,21 +542,35 @@ impl CredentialGrants {
         Ok(allowed.unwrap_or(exact))
     }
 
-    /// Whether a standing allow with the same words exists for this bot and credential under another
-    /// key: what it was given for is no longer the same file.
-    pub fn has_prior_grant_with_label(&mut self, input: &Value) -> Result<bool> {
+    /// The saved deny of this bot and credential for running `file` with the value in `env_var`,
+    /// whatever the file held when it was saved. The later choice counts: a deny is over once the same
+    /// file was allowed after it, or `allowed` was, the choice that allows this very use. Until 0.18.3 a
+    /// changed file was asked about again after a deny, so both can be there.
+    pub fn denied_file(&mut self, bot_id: &str, credential_id: &str, file: &str, env_var: &str, allowed: &Value) -> Result<Option<Value>> {
         self.prune_expired()?;
-        let label = safe_of(input.at("destinationLabel"), 160);
-        let same = |grant: &Value, key: &str| grant.text(key) == input.text(key);
-        Ok(!label.is_empty()
-            && self.grants.iter().any(|grant| {
-                matches!(grant.text("level"), Some("always" | "today"))
-                    && same(grant, "botId")
-                    && same(grant, "credentialId")
-                    && same(grant, "operation")
-                    && !same(grant, "destination")
-                    && grant.text("destinationLabel") == Some(label.as_str())
-            }))
+        let runs_it =
+            |grant: &&Value| is_command_of(grant, bot_id, credential_id) && file_of(grant, env_var).is_some_and(|held| held == file || same_file(held, file));
+        let allows = |grant: &&Value| matches!(grant.text("level"), Some("always" | "today"));
+        let saved = |grant: &Value| grant.at("updatedAt").as_f64().unwrap_or(0.0);
+        let last_allowed = self.grants.iter().filter(allows).filter(runs_it).chain([allowed]).map(saved).fold(0.0, f64::max);
+        Ok(self.grants.iter().filter(|grant| grant.text("level") == Some("deny") && saved(grant) >= last_allowed).find(runs_it).cloned())
+    }
+
+    /// Whether the file and variable of `input` (a choice about to be saved) have been allowed, and no
+    /// allow is for what the file holds now.
+    pub fn allowed_other_contents(&mut self, input: &Value) -> Result<bool> {
+        self.prune_expired()?;
+        let (Some(file), Some(env_var)) = (input.text("file"), input.text("envVar")) else { return Ok(false) };
+        let (bot_id, credential_id) = (string_of(input.at("botId")), string_of(input.at("credentialId")));
+        let allows = |grant: &&Value| {
+            matches!(grant.text("level"), Some("always" | "today")) && is_command_of(grant, &bot_id, &credential_id) && is_for(grant, file, env_var)
+        };
+        // One that 0.18.3 saved says nothing of the contents, only where it is kept.
+        let of_now = |grant: &Value| {
+            grant.text("fileSha256").map_or_else(|| grant.text("destination") == input.text("destination"), |held| Some(held) == input.text("fileSha256"))
+        };
+        let mut allowed = self.grants.iter().filter(allows).peekable();
+        Ok(allowed.peek().is_some() && !allowed.any(of_now))
     }
 
     /// Creates or changes a standing grant. The level "ask" removes the grant of that tuple.
@@ -546,15 +598,21 @@ impl CredentialGrants {
         self.prune_expired()?;
         let (bot_id, credential_id) = (js::string(bot_id), js::string(credential_id));
         let key = tuple_key(&bot_id, &credential_id, &destination, operation);
-        let at = self.grants.iter().position(|grant| grant_tuple_key(grant) == key);
 
         if level == "ask" {
-            if let Some(at) = at {
+            if let Some(at) = self.grants.iter().position(|grant| grant_tuple_key(grant) == key) {
                 self.grants.remove(at);
                 self.save()?;
             }
             return Ok(None);
         }
+
+        // A newer choice that differs only in what the file holds replaces the older one. One that 0.18.3
+        // saved doesn't say how the file was run, so it stays.
+        if let Some(way) = input.text("way") {
+            self.grants.retain(|grant| grant_tuple_key(grant) == key || !(is_command_of(grant, &bot_id, &credential_id) && grant.text("way") == Some(way)));
+        }
+        let at = self.grants.iter().position(|grant| grant_tuple_key(grant) == key);
 
         let now = self.now();
         let expires =
@@ -582,6 +640,12 @@ impl CredentialGrants {
         next.insert("expiresAt".into(), expires);
         next.insert("lastUsedAt".into(), kept("lastUsedAt", Value::Null));
         next.insert("useCount".into(), kept("useCount", 0.into()));
+        // A change of level from settings says nothing of the file: what was known of it stays.
+        for field in ["file", "fileSha256", "envVar", "way"] {
+            if let Some(text) = input.text(field).or_else(|| before.and_then(|grant| grant.text(field))) {
+                next.insert(field.into(), text.into());
+            }
+        }
         let next = Value::Object(next);
 
         match at {
