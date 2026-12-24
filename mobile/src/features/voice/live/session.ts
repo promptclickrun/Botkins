@@ -3,7 +3,7 @@
 import type { Calls, LiveProvider } from "@/link/types";
 import { loadDevicePrefs, useDevicePrefs } from "@/state/devicePrefs";
 import { authorizeAI, onWithdrawal } from '@/state/aiChoice';
-import { AI_OFF_ERROR } from '../../../../link-host/ai-sharing.mjs';
+import { AI_OFF_ERROR, AI_OFF_HERE } from '../../../../link-host/ai-sharing.mjs';
 import { activeFor, visualTurn, cancelQuestion } from '@/state/assist';
 import { grantFor } from '@/device/policy';
 import { callHost, holdBackgroundLink } from "@/state/link";
@@ -20,11 +20,11 @@ import { type ChatCall, chatTools, followChat, type Kit, type Line, type LiveSta
 import type { Connect, InputMode, WatchRtcLike } from "./types";
 import { chatAccess } from "../chatAccess";
 import { traceVoice } from "./trace";
-import { phoneProblemOf, type VoiceCaption } from "../phase";
+import { phoneCallProblem, type VoiceCaption } from "../phase";
 import { readLocation } from "../location";
 import { duplexAudio, webrtcModule } from "../native";
 import { loadPhoneVoice, usePhoneVoice } from "../prefs";
-import { isVoiceHostActive, liveProviderFor, resolveVoiceHost, voiceCapability, voiceSettings } from "../state";
+import { isVoiceHostActive, liveProviderFor, resolveVoiceHost, sharingOff, voiceCapability, voiceSettings } from "../state";
 import { stopSpeech } from "../tts";
 
 const UPDATE_APP = "Update the app to use this live voice.";
@@ -205,7 +205,7 @@ export class LiveSessionController {
       next.on("botSound", (botSound) => this.update({ botSound })),
       next.on("inputItem", history.inputItem),
       next.on("error", (problem) => {
-        this.update({ problem: phoneProblemOf(problem) });
+        this.update({ problem: phoneCallProblem(problem, next.soundError) });
         if (this.errorTimer) clearTimeout(this.errorTimer);
         this.errorTimer = setTimeout(() => {
           if (!this.ended && next.status !== "ended") this.update({ problem: null });
@@ -238,7 +238,10 @@ export class LiveSessionController {
     this.releaseBackgroundHold ??= holdBackgroundLink(this.options.kit.watchRtc ? "watch" : "voice");
     this.offs.push(
       useApp.subscribe(() => {
-        if (!this.ended && !this.sameComputer()) this.end("The computer is no longer connected.");
+        if (this.ended) return;
+        if (!this.sameComputer()) this.end("The computer is no longer connected.");
+        // The sound goes from this phone straight to the provider, so the computer can't stop it.
+        else if (sharingOff({ hostId })) this.end(AI_OFF_HERE);
       }),
     );
     sounding.add(this);
@@ -423,7 +426,7 @@ export class LiveSessionController {
       if (this.ended) held.end();
     } catch (error) {
       if (this.ended) return;
-      this.end(phoneProblemOf(error));
+      this.end(phoneCallProblem(error, held?.soundError));
     }
   }
 

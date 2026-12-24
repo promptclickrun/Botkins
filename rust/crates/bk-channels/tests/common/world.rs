@@ -1,0 +1,221 @@
+//! A workspace in a temporary folder with stand-ins for what the manager talks to: the engine, the vault, an adapter that
+//! records what it is told to send, the other computers and the owner's alerts.
+#![allow(dead_code)]
+
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+use async_trait::async_trait;
+use bk_base::{Error, JsonMut, Map, Result, Value, json, now_ms};
+use bk_channels::{
+    CapHit, ChannelManager, OwnerAlerts, Ports,
+    adapter::{Adapter, Capabilities, Delivery, Event, Factory, NodeBridge, Outgoing, Secrets, StartContext, Status, Tested, WebhookOutcome, WebhookRequest},
+    remote_bridge::{RemoteTurns, TurnAnswer},
+};
+use bk_core::{Engine, Feature, Headless, Opening, Sent, Vault, Workspace};
+use bk_state::{Bot, Message, Run};
+use parking_lot::Mutex;
+use tokio_util::sync::CancellationToken;
+
+/// A workspace whose data lives in `dir`.
+pub fn workspace(dir: &Path) -> Arc<Workspace> {
+    let opening = Opening { dir: dir.into(), version: "1.0.0".into(), host: Arc::new(Headless::default()), scrub: None, closing: CancellationToken::new() };
+    Workspace::open(opening).expect("a workspace")
+}
+
+/// Keeps secrets in memory.
+#[derive(Default)]
+pub struct MemoryVault(pub Mutex<HashMap<String, String>>);
+
+impl Vault for MemoryVault {
+    fn is_locked(&self) -> bool {
+        false
+    }
+    fn get(&self, id: &str) -> Option<String> {
+        self.0.lock().get(id).cloned()
+    }
+    fn put(&self, id: &str, secret: &str, _about: Map) -> Result<()> {
+        self.0.lock().insert(id.to_owned(), secret.to_owned());
+        Ok(())
+    }
+    fn remove(&self, id: &str) {
+        self.0.lock().remove(id);
+    }
+}
+
+/// A message the engine was asked to send.
+#[derive(Clone, Debug)]
+pub struct Submitted {
+    pub chat: String,
+    pub text: String,
+    pub options: Map,
+}
+
+/// An engine that adds the run and the message to the chat and goes no further.
+#[derive(Default)]
+pub struct Recorder {
+    pub submits: Mutex<Vec<Submitted>>,
+    pub runs: Mutex<HashMap<String, String>>,
+    pub refuse: Mutex<Option<String>>,
+}
+
+impl Engine for Recorder {
+    fn submit(&self, ws: &Arc<Workspace>, chat: &str, text: &str, options: Map) -> Result<Sent> {
+        if let Some(refusal) = self.refuse.lock().clone() {
+            return Err(Error::new(refusal));
+        }
+        let run = format!("run-{}", self.submits.lock().len() + 1);
+        {
+            let mut state = ws.write();
+            state.add_run(Run { id: run.clone(), chat_id: chat.into(), time: now_ms(), status: "Working".into(), ..Run::default() });
+            if let Some(held) = state.chat_mut(chat) {
+                held.messages.push(Message {
+                    role: "user".into(),
+                    text: Some(text.into()),
+                    run_id: Some(run.clone()),
+                    time: Some(now_ms()),
+                    ..Message::default()
+                });
+            }
+        }
+        self.runs.lock().insert(chat.to_owned(), run.clone());
+        self.submits.lock().push(Submitted { chat: chat.into(), text: text.into(), options });
+        Ok(Sent { run: Some(run), ..Sent::default() })
+    }
+}
+
+/// What an adapter was told to send.
+pub type Sends = Arc<Mutex<Vec<Value>>>;
+
+/// An adapter that sends nowhere: it records.
+pub struct Recording {
+    pub sent: Sends,
+}
+
+#[async_trait]
+impl Adapter for Recording {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { max_length: 200, markdown_flavor: "plain", threads: true, files: true, typing: false, read_receipts: false, tier: None }
+    }
+    async fn start(&self, ctx: StartContext) -> Result<()> {
+        (ctx.on_status)(Status::new("connected", "Fake connected"));
+        Ok(())
+    }
+    async fn stop(&self) {}
+    async fn send(&self, to: &Outgoing) -> Result<Delivery> {
+        let mut sent = json!({"conversationId": to.conversation_id});
+        if let Some(thread) = &to.thread_id {
+            sent.put("threadId", thread.clone());
+        }
+        sent.put("text", to.text.clone());
+        self.sent.lock().push(sent);
+        Ok(Delivery::default())
+    }
+    async fn test(&self, _connection: &Value, _secrets: &Secrets, _node: Option<&Arc<dyn NodeBridge>>) -> Result<Tested> {
+        Ok(Tested { ok: true, detail: "Fake test OK".into(), ..Tested::default() })
+    }
+    async fn handle_webhook(&self, request: &WebhookRequest) -> Option<WebhookOutcome> {
+        let parsed: Value = serde_json::from_str(&request.raw_body).unwrap_or(Value::Null);
+        Some(WebhookOutcome { status: 200, body: json!({"ok": true}), events: vec![Event::new(parsed)] })
+    }
+}
+
+/// The computers of the owner, none of which can be reached.
+pub struct NoComputers;
+
+#[async_trait]
+impl RemoteTurns for NoComputers {
+    fn self_host_id(&self) -> String {
+        String::new()
+    }
+    async fn list_remote_bots(&self) -> Vec<Value> {
+        Vec::new()
+    }
+    async fn check_bot(&self, _host: &str, _bot: &str) -> Value {
+        json!({"ok": false, "detail": "Remote host unavailable."})
+    }
+    async fn run_turn(&self, _host: &str, _payload: Value, _cancel: &CancellationToken) -> Result<TurnAnswer> {
+        Err(Error::new("Remote host unavailable."))
+    }
+}
+
+/// Keeps the owner's alerts.
+#[derive(Default)]
+pub struct Alerts(pub Mutex<Vec<Value>>);
+
+impl OwnerAlerts for Alerts {
+    fn daily_cap_hit(&self, _ws: &Arc<Workspace>, hit: &CapHit) {
+        self.0.lock().push(json!({"title": hit.title, "body": hit.body, "connectionId": hit.connection_id, "kind": hit.kind}));
+    }
+}
+
+/// The recording adapter for every kind, as a factory.
+pub fn recording(sent: &Sends) -> Factory {
+    let sent = sent.clone();
+    Arc::new(move |_connection, _node| Arc::new(Recording { sent: sent.clone() }) as Arc<dyn Adapter>)
+}
+
+pub struct World {
+    pub ws: Arc<Workspace>,
+    pub manager: Arc<ChannelManager>,
+    pub engine: Arc<Recorder>,
+    pub vault: Arc<MemoryVault>,
+    pub sent: Sends,
+    pub alerts: Arc<Alerts>,
+    pub dir: tempfile::TempDir,
+    pub ticks: AtomicUsize,
+}
+
+impl World {
+    /// Two bots, and a manager with the recording adapter for telegram, slack and imessage.
+    pub fn new() -> Self {
+        Self::with(|_| {})
+    }
+
+    pub fn with(change: impl FnOnce(&mut Ports)) -> Self {
+        let dir = tempfile::tempdir().expect("a temporary folder");
+        let ws = workspace(dir.path());
+        let engine = Arc::new(Recorder::default());
+        let vault = Arc::new(MemoryVault::default());
+        let sent: Sends = Arc::default();
+        let alerts = Arc::new(Alerts::default());
+        ws.put_engine(engine.clone());
+        ws.put_vault(vault.clone());
+        {
+            let mut state = ws.write();
+            state.bots_mut().push(Bot { id: "bot_a".into(), name: "Alpha".into(), ..Bot::default() });
+            state.bots_mut().push(Bot { id: "bot_b".into(), name: "Beta".into(), ..Bot::default() });
+        }
+        let mut ports = Ports { remote: Some(Arc::new(NoComputers)), alerts: Some(alerts.clone()), ..Ports::default() };
+        for kind in ["telegram", "slack", "imessage"] {
+            ports.adapters.push((kind.to_owned(), recording(&sent)));
+        }
+        change(&mut ports);
+        let mut registry = bk_core::Registry::default();
+        let manager = bk_channels::install(&ws, &mut registry, ports);
+        manager.start(&ws);
+        Self { ws, manager, engine, vault, sent, alerts, dir, ticks: AtomicUsize::new(0) }
+    }
+
+    /// Waits until nothing more is sent: the replies of finished turns go out from tasks of their own.
+    pub async fn settle(&self) {
+        let (mut last, mut quiet) = (usize::MAX, 0);
+        for _ in 0..300 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            self.ticks.fetch_add(1, Ordering::Relaxed);
+            let now = self.sent.lock().len();
+            quiet = if now == last { quiet + 1 } else { 0 };
+            last = now;
+            if quiet >= 4 {
+                return;
+            }
+        }
+    }
+}

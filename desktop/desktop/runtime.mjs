@@ -1976,6 +1976,8 @@ export async function createRuntime({ host, dataDir, trial = false, stallStacks,
       await updating().goBack(new Promise((resolve) => setTimeout(resolve, REPLY_MS)));
       return updates.status();
     },
+    // Only the Rust host copies the data after an update, so there is nothing to dismiss here.
+    dismissAppUpdateCopy: () => updating().status(),
     openAppRelease: () => (updates ? updates.openRelease((url) => host.shell.openExternal(url)) : host.shell.openExternal(releasePage)),
     appInfo: () => host.info(),
     // Usage and diagnostics ("telemetry-v1"): the switch, and the Object and Device IDs About shows.

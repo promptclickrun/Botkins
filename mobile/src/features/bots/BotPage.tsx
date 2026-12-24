@@ -34,7 +34,7 @@ import { ago } from "@/state/time";
 import { AvatarMotion, BotAvatar, Button, Dot, EmptyState, Field, HoldMenu, IconButton, IconTile, LinkBanner, Loading, Row, space, T, Tap, useFaceMotion, useTheme } from "@/ui";
 import { galleryApps } from "../../../../desktop/src/shared/spaceApps";
 import { type FaceActivity, faceColors } from "../../../../desktop/src/shared/face";
-import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
+import { isQuietRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { attentionStatus } from "../../../../desktop/src/shared/faceAttention";
 import { BotActivityItem } from "./BotActivityItem";
 import { BotEdit } from "./BotEdit";
@@ -169,7 +169,7 @@ function Groups({ bot }: { bot: Bot }) {
   const cards = (kind: BoardItem["kind"]) => botCards(board, bot.id, kind).filter((card) => !card.parentGoalId).sort((a, b) => Number(!!a.read) - Number(!!b.read) || b.updatedAt - a.updatedAt);
   const shown = { feed: cards("feed"), idea: cards("idea"), goal: cards("goal") };
   const finished = (kind: BoardItem["kind"]) => botCards(board, bot.id, kind, undefined, true).length > 0;
-  const threads = botThreads(chats, bot.id, { isRoutine: isRoutineChat });
+  const threads = botThreads(chats, bot.id, { isRoutine: isQuietRoutineChat });
   const tasks = botTasks(every, bot.id, bots);
   const open = tasks.filter((task) => task.status !== "done");
   const work = useMemo(() => buildBotActivity({ botId: bot.id, runs, live, chats, routines }), [bot.id, runs, live, chats, routines]);
@@ -186,7 +186,7 @@ function Groups({ bot }: { bot: Bot }) {
     feed: count(shown.feed.length, primary || finished("feed"), !!board),
     idea: count(shown.idea.length, finished("idea"), !!board),
     goal: count(shown.goal.length, finished("goal") || (primary && !!following), !!board),
-    threads: count(threads.length, !!chats && botThreads(chats, bot.id, { archived: true, isRoutine: isRoutineChat }).length > 0, !!chats),
+    threads: count(threads.length, !!chats && botThreads(chats, bot.id, { archived: true, isRoutine: isQuietRoutineChat }).length > 0, !!chats),
     work: count(open.length, tasks.length > 0, !!every),
     // The computer sends only the latest runs, so how many there are isn't known.
     activity: activity.length || !runs ? undefined : 0,
@@ -292,7 +292,7 @@ function Threads({ bot, title, accent, item }: { bot: Bot; title: string; accent
   const [query, setQuery] = useState("");
   const [archived, setArchived] = useState(false);
   const insets = useFaceInsets();
-  const list = useMemo(() => botThreads(chats, bot.id, { archived, query, isRoutine: isRoutineChat }), [chats, bot.id, archived, query]);
+  const list = useMemo(() => botThreads(chats, bot.id, { archived, query, isRoutine: isQuietRoutineChat }), [chats, bot.id, archived, query]);
   const named = item ? chats?.find((chat) => chat.id === item) : undefined;
   const opened = useRef(false);
   useEffect(() => {

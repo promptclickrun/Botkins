@@ -751,6 +751,45 @@ test("LiveSessionController routes start, history, ask_bot send, and endLive str
   assert.equal(env.rpcCalls.length, 0, "disconnected host never falls back endLive to primary");
   assert.equal(env.apiCalls.length, 0);
 
+  // "Don't allow" on another computer leaves the call alone; on this one it ends the call and its microphone at once.
+  const again = createVoiceEnv({ unified: true, primaryId: HOST_A, settingsHostId: HOST_A });
+  Object.assign(env.hosts, { [HOST_B]: again.hosts[HOST_B] });
+  env.useApp.setState({ unifiedHosts: again.useApp.getState().unifiedHosts });
+  let stopped = 0;
+  const offCtrl = new LiveSessionController({
+    chatId: CHAT_B,
+    botId: BOT_B,
+    computer: HOST_B,
+    provider: "gemini",
+    kit: {
+      webrtc: null,
+      duplex: { ...fakeDuplex, stop: async () => { stopped++; } },
+      connect: () => {
+        const s = { readyState: 1, send() {}, close() { s.readyState = 3; }, onopen: null as (() => void) | null, onmessage: null as ((e: { data: unknown }) => void) | null, onerror: null, onclose: null };
+        queueMicrotask(() => { s.onopen?.(); s.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) }); });
+        return s as never;
+      },
+      route: async () => {},
+    },
+    savesTurns: true,
+    savesHistory: true,
+  });
+  await offCtrl.start();
+  const deny = (id: string) => {
+    env.hosts[id] = { ...env.hosts[id]!, parts: { ...env.hosts[id]!.parts, settings: { aiSharing: "deny" } } };
+    env.useApp.setState({});
+  };
+  deny(HOST_A);
+  assert.equal(offCtrl.current.status, "listening");
+  assert.equal(stopped, 0);
+  deny(HOST_B);
+  assert.equal(offCtrl.current.status, "ended");
+  assert.match(offCtrl.current.problem ?? "", /^AI sharing is off on this computer/);
+  await tick(20);
+  assert.equal(stopped, 1, "the microphone is closed");
+  assert.equal(env.rpcCalls.at(-1)?.method, "link.voice.endLive");
+  env.rpcCalls.length = 0;
+
   // 4c. Cross-host mismatch fails closed with zero RPCs.
   const badCtrl = new LiveSessionController({
     chatId: CHAT_B,

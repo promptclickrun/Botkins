@@ -1,0 +1,141 @@
+<!doctype html>
+<title>Shopify Checkout Fixture</title>
+<main>Checkout</main>
+<script>
+(() => {
+  const mode = __MODE__;
+  let state = __STATE__;
+  const counts = window.__counts = {
+    get: 0, update: 0, navigate: 0, complete: 0, unexpected: 0, navContextReads: 0,
+  };
+  Object.defineProperty(navigator, "modelContext", {
+    get() { counts.navContextReads++; return undefined; },
+  });
+
+  const listeners = new Set();
+  const makeTools = () => {
+    const base = [
+      { name: "get_checkout", origin: location.origin, window },
+      { name: "update_checkout", origin: location.origin, window },
+      { name: "complete_checkout", origin: location.origin, window },
+      // Decoys: non-checkout tools and non-local descriptors must never be selected.
+      { name: "navigate_to_storefront", origin: location.origin, window },
+      { name: "search_catalog", origin: location.origin, window },
+      { name: "get_checkout", origin: "https://other.myshopify.com", window },
+      { name: "complete_checkout", origin: location.origin, window: null },
+    ];
+    if (mode === "multi" || mode === "multi_no_review" || mode === "multi_reload") {
+      base.push({ name: "navigate_checkout", origin: location.origin, window });
+    }
+    return base;
+  };
+  let tools = makeTools();
+
+  const clone = (v) => JSON.parse(JSON.stringify(v));
+
+  window.__setState = (next) => { state = next; };
+  window.__patchState = (fn) => { fn(state); };
+  window.__setTools = (next) => { tools = next; };
+  window.__fireToolChange = () => { for (const fn of listeners) fn(new Event("toolchange")); };
+
+  const mc = {
+    addEventListener(type, fn) { if (type === "toolchange") listeners.add(fn); },
+    removeEventListener(type, fn) { if (type === "toolchange") listeners.delete(fn); },
+    async getTools() { return tools; },
+    async executeTool(tool, rawArgs) {
+      // Shopify spec (Chrome 153+): arguments MUST arrive as a JSON string.
+      if (typeof rawArgs !== "string") {
+        counts.unexpected++;
+        throw new TypeError("Failed to parse input arguments");
+      }
+      const args = JSON.parse(rawArgs);
+      if (tool.name === "get_checkout") {
+        counts.get++;
+        if (typeof window.__onGet === "function") window.__onGet();
+        return JSON.stringify(clone(state));
+      }
+      if (tool.name === "update_checkout") {
+        counts.update++;
+        const next = args.checkout || {};
+        if (next.buyer) state.buyer = { ...state.buyer, ...next.buyer };
+        if (next.fulfillment) state.fulfillment = next.fulfillment;
+        if (next.discounts) {
+          const codes = Array.isArray(next.discounts.codes) ? next.discounts.codes : [];
+          const applied = codes.includes("WELCOME10")
+            ? [{ title: "WELCOME10", code: "WELCOME10", amount: 880 }]
+            : [];
+          state.discounts = { codes, applied };
+          const total = state.totals.find((t) => t.type === "total");
+          if (total) total.amount = applied.length ? 9919 : 10799;
+        }
+        if (next.declared_fields) state.declared_fields = next.declared_fields;
+        if (next.payment?.instruments?.length) {
+          const id = next.payment.instruments[0].id;
+          if (id && state.payment?.instruments) {
+            state.payment.instruments = state.payment.instruments.map((i) => ({ ...i, selected: i.id === id }));
+          }
+        }
+        return JSON.stringify(clone(state));
+      }
+      if (tool.name === "navigate_checkout") {
+        counts.navigate++;
+        const dest = args.destination;
+        const step = state.webmcp?.step;
+        if (!step) {
+          return JSON.stringify({
+            ucp: { version: "2026-08-25", status: "error" },
+            error: { code: "navigation_failed", message: "No step state." },
+          });
+        }
+        const curIdx = step.all.indexOf(step.current);
+        const destIdx = step.all.indexOf(dest);
+        if (destIdx === -1 || destIdx > curIdx + 1) {
+          return JSON.stringify({
+            ucp: { version: "2026-08-25", status: "error" },
+            error: { code: "navigation_failed", message: "Cannot jump to that step." },
+            webmcp: clone(state.webmcp),
+          });
+        }
+        if (mode === "multi_reload" && dest !== step.current) {
+          location.assign("/checkouts/cn/fixture-reload/" + dest);
+          return null;
+        }
+        step.current = dest;
+        const basePath = location.pathname.replace(/\/(?:information|shipping|payment|review)$/, "");
+        history.pushState({}, "", basePath + "/" + dest);
+        if (dest === "review") {
+          state.status = "requires_escalation";
+          state.messages = [{
+            type: "error",
+            code: "buyer_review_required",
+            content: "Review order before submitting.",
+            severity: "requires_buyer_review",
+          }];
+        } else {
+          state.status = "ready_for_complete";
+          delete state.messages;
+        }
+        return JSON.stringify(clone(state));
+      }
+      if (tool.name === "complete_checkout") {
+        counts.complete++;
+        if (typeof window.__onComplete === "function") {
+          return window.__onComplete(state, clone);
+        }
+        state.status = "completed";
+        delete state.messages;
+        state.order = {
+          id: "gid://shopify/Order/1042",
+          label: "#1042",
+          permalink_url: location.origin + "/orders/1042/status",
+        };
+        return JSON.stringify(clone(state));
+      }
+      counts.unexpected++;
+      throw new Error("Unexpected tool: " + tool.name);
+    },
+  };
+  Object.defineProperty(document, "modelContext", { value: mc, configurable: true });
+  __EXTRA__
+})();
+</script>

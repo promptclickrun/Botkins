@@ -374,6 +374,8 @@ A **person** is the owner (id `"owner"`) or a member (their member id). The owne
 
 **What a member is sent** beyond the cut above: bots without `origin`, and without `instructions` and `clarificationInstructions` unless the role manages bots; no `sections`; `panels` and `board` only for bots the role may see; a custom view in a chat (`link.frame.*`) and a chat's card (`link.push.activity`) only for chats they are in; a view on a Today panel they are sent follows Today's rule. A chat a member starts is marked read for them from the start.
 
+**A routine's own chat** (a `chat.schedules[]` entry with `routine: true`) is not unread for what the routine says: its results live with the routine. It is unread only when a run of it ended as interrupted, whatever the routine's alerts are. Its summary then carries `unread: true` with `unreadFor: "interrupted"` until the person has seen it, and the lists show it even while routine chats are hidden. `setChatFlags(id, { unread: true })` doesn't mark one unread. Both apps read the rule from `routine-chat.mjs` (`isUnread`, `isQuietRoutineChat`). A client that doesn't know `unreadFor` leaves such a chat as it was: hidden and read. Only the Rust host marks a routine's chat unread for an interrupted run; the JavaScript host leaves it read.
+
 **Routines.** When the app names `routine-owner-v1` (it stamps `createdBy` on a member's routine and its chat), a member may change, run, enable, duplicate or delete only a routine they made.
 
 Not built: projects, tasks and artifacts for members. They are the owner's.
@@ -538,6 +540,8 @@ type AppUpdate = {
   status: "idle" | "checking" | "current" | "available" | "downloading" | "restarting" | "error";
   current: string;        // the installed version
   latest?: string;        // the newest release on offer, once checked: stable, or a preview when `preview` is true
+  latestIsPreview?: boolean;  // `latest` is a preview: published, and not the latest release yet
+  currentIsPreview?: boolean; // the installed version is one
   canInstall: boolean;    // this copy can install `latest` by itself
   installer?: string;     // for information only
   message?: string;       // one sentence from the computer: why it can't, or what failed. Shown as it comes.
@@ -545,8 +549,9 @@ type AppUpdate = {
   last?: { at: string; from: string; to: string; ok: boolean; message?: string }; // how the last install ended, kept across the restart; `message` with `ok: true` is a note about an install that worked
   preview?: boolean;      // the "Preview builds" switch; absent on a computer that can't take one
   previewNote?: string;   // one quiet sentence: why no preview is offered
-  backup?: string;        // the folder on the computer that holds the copy made before the first preview
-  back?: { version: string; canInstall: boolean; message?: string; warning?: string }; // a preview is installed and the switch is off
+  backup?: string;        // the folder on the computer that holds the last copy of its data
+  dataCopy?: { state: "saving" | "failed"; message?: string }; // the copy made once after the release that changed the host; absent when there is nothing to say of it
+  back?: { version: string; canInstall: boolean; message?: string; warning?: string }; // an earlier release can be gone back to
 };
 ```
 
@@ -558,13 +563,15 @@ type AppUpdate = {
 | `setAppUpdateAuto(on: boolean)` | `AppUpdate`; refused where `auto` is absent |
 | `setAppUpdatePreview(on: boolean)` | `AppUpdate` (`checking`); refused where `preview` is absent |
 | `goBackAppUpdate()` | `AppUpdate` (`downloading`, then `restarting`); refused where `back` is absent |
+| `dismissAppUpdateCopy()` | `AppUpdate`; the copy that `dataCopy` says couldn't be saved isn't mentioned nor tried again |
 
-- **No call takes a version, an address or a channel.** Where a release comes from is fixed on the computer. `setAppUpdateAuto` and `setAppUpdatePreview` take exactly one boolean; the link refuses anything else (`link-host/methods.mjs`). `goBackAppUpdate` takes nothing.
+- **No call takes a version, an address or a channel.** Where a release comes from is fixed on the computer. `setAppUpdateAuto` and `setAppUpdatePreview` take exactly one boolean; the link refuses anything else (`link-host/methods.mjs`). `goBackAppUpdate` and `dismissAppUpdateCopy` take nothing.
 - **The owner's devices only.** A team member's device may not make these calls (`link-host/team.mjs`), and no part a member gets says more about updates than the app's version in `meta`.
 - **Directly and through the relay.** Unlike the screen grant, these calls are allowed over the relay too, for the owner's devices of either kind (a phone, or another computer's Botkins app): a server is usually reached through the relay, and starting its update from a phone is the point.
 - **Installing restarts the computer's Botkins.** The link drops and comes back, and it can drop before `installAppUpdate` answers: a client then asks `appUpdateStatus()` before it calls the install a failure. Afterwards `appUpdateStatus().last` says how it ended, a rollback too (`ok: false`, and `message` says what happened). `message` can also come with `ok: true`: the install worked, and the computer has one more thing to say about it (for example, that it kept its older system files). A client shows that sentence after the result, as it comes, where the person can read it, not only in a passing notice. To tell this install's `last` from an older one, compare it with the `last` the computer showed before the install, never the client's clock with `last.at`.
-- **Preview builds** are off until switched on. A preview is a GitHub prerelease versioned `X.Y.Z-preview.N`, never the latest release, with the same asset names, checksums and signature as a stable one. Its notes name its platforms on a line such as `Platforms: mac-app, terminal-linux-x64`. With the switch on, the newest preview with this computer's files is offered when it is newer than the latest stable release; signatures and checksums are checked as for stable. Before the first preview the computer copies its databases and settings to `before-preview/<version>-<time>/` in its data folder.
-- **Going back.** Switching off keeps the installed preview and sets `back` to the latest stable release. `goBackAppUpdate` installs it over the preview and opens the data as it is; the copy is never restored by itself. `back.warning` is there unless that release is known to open the preview's data, and a client shows it before the person confirms.
+- **Preview builds** are off until switched on. A release has two lanes, told apart by GitHub's prerelease flag: from 0.18.3 a version is plain (`0.18.3`), it is published as a prerelease, and the same files are later made the latest release. With the switch off, a computer reads only the latest release. With it on, the newest published release or prerelease with this computer's files is offered when it is newer than the installed one; signatures and checksums are checked as for stable. When that release becomes the latest, nothing is installed again. Older previews (`X.Y.Z-preview.N`) are still read, and their notes name their platforms on a line such as `Platforms: mac-app, terminal-linux-x64`; no new ones are made. The version alone doesn't say which lane a release is on, so the computer does, in `latestIsPreview` and `currentIsPreview`: a version above the latest release is a preview. When GitHub doesn't answer, the computer says that it couldn't check, and offers nothing. Before the first preview the computer copies its databases and settings to `before-preview/<version>-<time>/` in its data folder. The two newest copies are kept.
+- **The first start after 0.18.2.** 0.18.2 is the last release with the host written in JavaScript. The first start of a later one copies the data once, beside a host that already runs: `dataCopy.state` is `saving`, then `dataCopy` is gone and `backup` names the folder. When the copy can't be saved (no room), `state` is `failed` with the reason in `message`; each start tries again, and a client keeps showing it until the person calls `dismissAppUpdateCopy()`.
+- **Going back.** `back` is there in two cases: "Preview builds" is off and a preview is installed (it names the latest release), or the computer came from the JavaScript host (it names 0.18.2, whatever the switch says). `goBackAppUpdate` installs that release over the newer one and opens the data as it is; a copy is never restored by itself. `back.warning` is there unless that release is known to open the data, or when going back changes something besides (a computer that installs updates by itself stops doing so on the way to 0.18.2). A client shows it before the person confirms.
 - **When `canInstall` is false**, `message` says what to do instead (pull a new image, `git pull`); a client shows it as it comes.
 - **A notification.** When a computer learns of a newer release it calls `link.push.updateAvailable(version)` (`link-host/push.mjs`). Each owner device whose notifications are on and whose `updates` choice is on (the default) gets one sealed alert for that version, titled with the computer's name: "Botkins 0.16.5 is available." A member device never gets it. A device counts as told only once the relay took its alert, so one that missed it is told at a later check. The alert's kind is `"update"`, and its unsealed line is "An update is available"; a tap opens the computer's page.
 

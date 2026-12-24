@@ -7,13 +7,16 @@
 //   rollback   a newer version that doesn't stay up: the install ends with the old one back
 //   off        no capability, as an older computer
 //   preview    a preview build is installed with preview builds off, so going back is offered
+//   moved      the host changed with the installed version: its data copy failed, and going back is offered
 // Installing "restarts" the demo's link through `onRestart` (dev-host.mjs stops it for a few
 // seconds), and afterwards `last` says how it went. Nothing is downloaded and nothing restarts.
 
 export const DEMO_VERSION = "0.8.0-demo";
 export const DEMO_LATEST = "0.8.1";
-export const DEMO_PREVIEW = "0.8.2-preview.1";
-const MODES = ["current", "available", "cannot", "error", "rollback", "off", "preview"];
+export const DEMO_PREVIEW = "0.8.2";
+/** The version before the one with the new host. */
+export const DEMO_BEFORE = "0.7.9";
+const MODES = ["current", "available", "cannot", "error", "rollback", "off", "preview", "moved"];
 const CANNOT = "This copy runs in Docker. Pull the new image to update: docker compose pull && docker compose up -d";
 
 export class DemoUpdates {
@@ -29,6 +32,7 @@ export class DemoUpdates {
     /** dev-host.mjs: (version) => void, tells the paired phones (link.push.updateAvailable). */
     this.onAvailable = () => {};
     this.auto = this.mode === "available" || this.mode === "rollback" ? false : undefined;
+    this.dataCopy = mode === "moved" ? { state: "failed", message: "No copy of your data from Botkins " + DEMO_BEFORE + " was saved, because there is not enough room (it needs 1.9 GB free, and there is 0.7 GB). Botkins tries again each time it starts." } : undefined;
     this.last = undefined;
     this.state = this.found() ?? { status: "idle" };
   }
@@ -39,9 +43,10 @@ export class DemoUpdates {
   found() {
     if (this.mode === "error") return null;
     if (this.mode === "preview" && this.current !== DEMO_LATEST) {
-      if (this.preview) return { status: "current", latest: this.current };
-      return { status: "current", latest: DEMO_LATEST, back: { version: DEMO_LATEST, canInstall: true, warning: "Botkins can't promise that " + DEMO_LATEST + " opens everything " + DEMO_PREVIEW + " saved. Your data stays as it is now: the copy made before the preview is not restored." } };
+      if (this.preview) return { status: "current", latest: this.current, currentIsPreview: true };
+      return { status: "current", latest: DEMO_LATEST, currentIsPreview: true, back: { version: DEMO_LATEST, canInstall: true, warning: "Botkins can't promise that " + DEMO_LATEST + " opens everything " + DEMO_PREVIEW + " saved. Your data stays as it is now: the copy made before the preview is not restored." } };
     }
+    if (this.mode === "moved" && this.current !== DEMO_BEFORE) return { status: "current", latest: this.current, back: { version: DEMO_BEFORE, canInstall: true } };
     if (this.mode === "current" || this.current === DEMO_LATEST) return { status: "current", latest: this.current };
     if (this.mode === "cannot") return { status: "available", latest: DEMO_LATEST, message: CANNOT };
     return { status: "available", latest: DEMO_LATEST, canInstall: true };
@@ -53,8 +58,13 @@ export class DemoUpdates {
       current: this.current,
       ...(this.auto !== undefined && { auto: this.auto }),
       ...(this.preview !== undefined && { preview: this.preview }),
+      ...(this.dataCopy && { dataCopy: this.dataCopy }),
       ...(this.last && { last: this.last }),
     };
+  }
+  dismissCopy() {
+    this.dataCopy = undefined;
+    return this.status();
   }
   async check() {
     if (["checking", "downloading", "restarting"].includes(this.state.status)) return this.status();
@@ -98,7 +108,7 @@ export class DemoUpdates {
   }
   goBack() {
     const to = this.state.back?.version;
-    if (!to) throw new Error("There is no stable release to go back to from here.");
+    if (!to) throw new Error("There is no earlier release to go back to from here.");
     const from = this.current;
     this.state = { status: "restarting", latest: to };
     void (async () => {

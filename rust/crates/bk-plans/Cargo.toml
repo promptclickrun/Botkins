@@ -1,0 +1,36 @@
+[package]
+name = "bk-plans"
+description = "The person's model plans and keys: which are installed and signed in, how to sign in, their models, how much of a plan is used, and the command-line tools behind them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bk-base = { path = "../bk-base" }
+bk-core = { path = "../bk-core" }
+bk-gateway = { path = "../bk-gateway" }
+bk-models = { path = "../bk-models" }
+bk-state = { path = "../bk-state" }
+futures-util = { version = "0.3.31", default-features = false, features = ["std"] }
+parking_lot = "0.12"
+regex = "1"
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls"] }
+semver = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "process", "io-util", "fs", "macros"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+tracing.workspace = true
+url = "2"
+base64.workspace = true
+
+[dev-dependencies]
+bytes = "1"
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -81,7 +81,8 @@ const home = dataHome({ appData: app.getPath("appData"), override: env("DATA_DIR
 app.setName(APP_NAME);
 app.setPath("userData", home.dir);
 registerAppScheme();
-app.setAsDefaultProtocolClient("botkins");
+// Links go to the app that the person uses, never to a run on a data folder of its own (the tests).
+if (home.from !== "override") app.setAsDefaultProtocolClient("botkins");
 let appWindows;
 let pendingPrefill = null;
 let pendingTeamJoin = null;

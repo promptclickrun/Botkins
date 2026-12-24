@@ -1,0 +1,681 @@
+[
+ {
+  "method": "mcpApps.view",
+  "args": [
+   "CHAT",
+   "CARD"
+  ],
+  "answer": {
+   "id": "CARD",
+   "server": "clock",
+   "tool": {
+    "name": "get_time",
+    "title": "Get the time",
+    "description": "The time now.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "zone": {
+       "type": "string"
+      }
+     }
+    },
+    "_meta": {
+     "ui": {
+      "resourceUri": "ui://clock/view.html"
+     }
+    }
+   },
+   "input": {
+    "zone": "UTC"
+   },
+   "result": {
+    "content": [
+     {
+      "type": "text",
+      "text": "It is 12:01."
+     }
+    ],
+    "structuredContent": {
+     "time": "12:01",
+     "zone": "UTC"
+    },
+    "_meta": {
+     "secret": "view-only-1"
+    }
+   },
+   "csp": {
+    "resourceDomains": [
+     "https://cdn.clock.example"
+    ],
+    "connectDomains": [
+     "https://api.clock.example"
+    ]
+   },
+   "prefersBorder": true
+  }
+ },
+ {
+  "method": "mcpApps.view",
+  "args": [
+   "CHAT",
+   "CARD",
+   {
+    "html": true
+   }
+  ],
+  "answer": {
+   "id": "CARD",
+   "server": "clock",
+   "tool": {
+    "name": "get_time",
+    "title": "Get the time",
+    "description": "The time now.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "zone": {
+       "type": "string"
+      }
+     }
+    },
+    "_meta": {
+     "ui": {
+      "resourceUri": "ui://clock/view.html"
+     }
+    }
+   },
+   "input": {
+    "zone": "UTC"
+   },
+   "result": {
+    "content": [
+     {
+      "type": "text",
+      "text": "It is 12:01."
+     }
+    ],
+    "structuredContent": {
+     "time": "12:01",
+     "zone": "UTC"
+    },
+    "_meta": {
+     "secret": "view-only-1"
+    }
+   },
+   "csp": {
+    "resourceDomains": [
+     "https://cdn.clock.example"
+    ],
+    "connectDomains": [
+     "https://api.clock.example"
+    ]
+   },
+   "prefersBorder": true,
+   "html": "<!doctype html><title>Clock</title><p id=t>…</p><script>/* the view */</script>"
+  }
+ },
+ {
+  "method": "mcpApps.view",
+  "args": [
+   "CHAT",
+   "CARD",
+   {
+    "html": "yes"
+   },
+   "  "
+  ],
+  "answer": {
+   "id": "CARD",
+   "server": "clock",
+   "tool": {
+    "name": "get_time",
+    "title": "Get the time",
+    "description": "The time now.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "zone": {
+       "type": "string"
+      }
+     }
+    },
+    "_meta": {
+     "ui": {
+      "resourceUri": "ui://clock/view.html"
+     }
+    }
+   },
+   "input": {
+    "zone": "UTC"
+   },
+   "result": {
+    "content": [
+     {
+      "type": "text",
+      "text": "It is 12:01."
+     }
+    ],
+    "structuredContent": {
+     "time": "12:01",
+     "zone": "UTC"
+    },
+    "_meta": {
+     "secret": "view-only-1"
+    }
+   },
+   "csp": {
+    "resourceDomains": [
+     "https://cdn.clock.example"
+    ],
+    "connectDomains": [
+     "https://api.clock.example"
+    ]
+   },
+   "prefersBorder": true
+  }
+ },
+ {
+  "method": "mcpApps.view",
+  "args": [
+   "OTHER",
+   "CARD"
+  ],
+  "error": "That view can't be found."
+ },
+ {
+  "method": "mcpApps.view",
+  "args": [
+   "NOPE",
+   "CARD"
+  ],
+  "error": "That view can't be found."
+ },
+ {
+  "method": "mcpApps.view",
+  "args": [
+   "CHAT",
+   "NOPE"
+  ],
+  "error": "That view can't be found."
+ },
+ {
+  "method": "mcpApps.view",
+  "args": [
+   "CHAT",
+   "../../etc"
+  ],
+  "error": "That view can't be found."
+ },
+ {
+  "method": "mcpApps.callTool",
+  "args": [
+   "CHAT",
+   "CARD",
+   "refresh_time",
+   {}
+  ],
+  "answer": {
+   "result": {
+    "content": [
+     {
+      "type": "text",
+      "text": "It is 12:02."
+     }
+    ],
+    "structuredContent": {
+     "time": "12:02",
+     "zone": "UTC"
+    },
+    "_meta": {
+     "secret": "view-only-2"
+    }
+   }
+  }
+ },
+ {
+  "method": "mcpApps.callTool",
+  "args": [
+   "CHAT",
+   "CARD",
+   "get_time",
+   {
+    "zone": "Z"
+   }
+  ],
+  "answer": {
+   "result": {
+    "content": [
+     {
+      "type": "text",
+      "text": "It is 12:03."
+     }
+    ],
+    "structuredContent": {
+     "time": "12:03",
+     "zone": "Z"
+    },
+    "_meta": {
+     "secret": "view-only-3"
+    }
+   }
+  }
+ },
+ {
+  "method": "mcpApps.callTool",
+  "args": [
+   "CHAT",
+   "CARD",
+   "no_such_tool",
+   {}
+  ],
+  "error": "This view can't use that tool."
+ },
+ {
+  "method": "mcpApps.callTool",
+  "args": [
+   "CHAT",
+   "CARD",
+   "",
+   {}
+  ],
+  "error": "Name the tool."
+ },
+ {
+  "method": "mcpApps.callTool",
+  "args": [
+   "CHAT",
+   "CARD",
+   5,
+   {}
+  ],
+  "error": "Name the tool."
+ },
+ {
+  "method": "mcpApps.callTool",
+  "args": [
+   "CHAT",
+   "CARD",
+   "echo",
+   {
+    "text": "a"
+   }
+  ],
+  "answer": {
+   "needsApproval": {
+    "tool": "echo",
+    "title": "echo",
+    "server": "clock"
+   }
+  }
+ },
+ {
+  "method": "mcpApps.callTool",
+  "args": [
+   "CHAT",
+   "CARD",
+   "set_alarm",
+   {
+    "at": "7:00"
+   }
+  ],
+  "answer": {
+   "needsApproval": {
+    "tool": "set_alarm",
+    "title": "set_alarm",
+    "server": "clock"
+   }
+  }
+ },
+ {
+  "method": "mcpApps.callTool",
+  "args": [
+   "CHAT",
+   "CARD",
+   "set_alarm",
+   {
+    "at": "7:00"
+   },
+   {
+    "approved": "yes"
+   }
+  ],
+  "answer": {
+   "needsApproval": {
+    "tool": "set_alarm",
+    "title": "set_alarm",
+    "server": "clock"
+   }
+  }
+ },
+ {
+  "method": "mcpApps.callTool",
+  "args": [
+   "CHAT",
+   "CARD",
+   "set_alarm",
+   {
+    "at": "7:00"
+   },
+   {
+    "approved": true
+   }
+  ],
+  "answer": {
+   "result": {
+    "content": [
+     {
+      "type": "text",
+      "text": "Alarm set."
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "mcpApps.callTool",
+  "args": [
+   "OTHER",
+   "CARD",
+   "refresh_time",
+   {}
+  ],
+  "error": "That view can't be found."
+ },
+ {
+  "method": "mcpApps.callTool",
+  "args": [
+   "NOPE",
+   "CARD",
+   "refresh_time",
+   {}
+  ],
+  "error": "That view can't be found."
+ },
+ {
+  "method": "mcpApps.callTool",
+  "args": [
+   "CHAT",
+   "NOPE",
+   "refresh_time",
+   {}
+  ],
+  "error": "That view can't be found."
+ },
+ {
+  "method": "mcpApps.callTool",
+  "args": [
+   "CHAT",
+   "CARD",
+   "refresh_time",
+   "text"
+  ],
+  "error": "Those arguments can't be sent."
+ },
+ {
+  "method": "mcpApps.callTool",
+  "args": [
+   "CHAT",
+   "CARD",
+   "refresh_time",
+   [
+    1,
+    2
+   ]
+  ],
+  "error": "Those arguments can't be sent."
+ },
+ {
+  "method": "mcpApps.callTool",
+  "args": [
+   "CHAT",
+   "CARD",
+   "refresh_time"
+  ],
+  "answer": {
+   "result": {
+    "content": [
+     {
+      "type": "text",
+      "text": "It is 12:05."
+     }
+    ],
+    "structuredContent": {
+     "time": "12:05",
+     "zone": "UTC"
+    },
+    "_meta": {
+     "secret": "view-only-5"
+    }
+   }
+  }
+ },
+ {
+  "method": "mcpApps.readResource",
+  "args": [
+   "CHAT",
+   "CARD",
+   "ui://clock/view.html"
+  ],
+  "answer": {
+   "contents": [
+    {
+     "uri": "ui://clock/view.html",
+     "mimeType": "text/html;profile=mcp-app",
+     "_meta": {
+      "ui": {
+       "csp": {
+        "connectDomains": [
+         "https://api.clock.example",
+         "http://insecure.example",
+         "*"
+        ],
+        "resourceDomains": [
+         "https://cdn.clock.example"
+        ]
+       },
+       "prefersBorder": true
+      }
+     },
+     "text": "<!doctype html><title>Clock</title><p id=t>…</p><script>/* the view */</script>"
+    }
+   ]
+  }
+ },
+ {
+  "method": "mcpApps.readResource",
+  "args": [
+   "CHAT",
+   "CARD",
+   "ui://clock/other.html"
+  ],
+  "error": "Resource not found"
+ },
+ {
+  "method": "mcpApps.readResource",
+  "args": [
+   "CHAT",
+   "CARD",
+   "https://example.com/x"
+  ],
+  "error": "Resource not found"
+ },
+ {
+  "method": "mcpApps.readResource",
+  "args": [
+   "CHAT",
+   "CARD",
+   5
+  ],
+  "error": "That resource can't be read."
+ },
+ {
+  "method": "mcpApps.readResource",
+  "args": [
+   "CHAT",
+   "CARD",
+   ""
+  ],
+  "error": "That resource can't be read."
+ },
+ {
+  "method": "mcpApps.readResource",
+  "args": [
+   "OTHER",
+   "CARD",
+   "ui://clock/view.html"
+  ],
+  "error": "That view can't be found."
+ },
+ {
+  "set": "approval-all"
+ },
+ {
+  "method": "mcpApps.callTool",
+  "args": [
+   "CHAT",
+   "CARD",
+   "set_alarm",
+   {}
+  ],
+  "answer": {
+   "result": {
+    "content": [
+     {
+      "type": "text",
+      "text": "Alarm set."
+     }
+    ]
+   }
+  }
+ },
+ {
+  "set": "bot-off"
+ },
+ {
+  "method": "mcpApps.callTool",
+  "args": [
+   "CHAT",
+   "CARD",
+   "refresh_time",
+   {}
+  ],
+  "error": "This chat's bot can't use clock any more."
+ },
+ {
+  "method": "mcpApps.readResource",
+  "args": [
+   "CHAT",
+   "CARD",
+   "ui://clock/view.html"
+  ],
+  "error": "This chat's bot can't use clock any more."
+ },
+ {
+  "method": "mcpApps.view",
+  "args": [
+   "CHAT",
+   "CARD"
+  ],
+  "answer": {
+   "id": "CARD",
+   "server": "clock",
+   "tool": {
+    "name": "get_time",
+    "title": "Get the time",
+    "description": "The time now.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "zone": {
+       "type": "string"
+      }
+     }
+    },
+    "_meta": {
+     "ui": {
+      "resourceUri": "ui://clock/view.html"
+     }
+    }
+   },
+   "input": {
+    "zone": "UTC"
+   },
+   "result": {
+    "content": [
+     {
+      "type": "text",
+      "text": "It is 12:01."
+     }
+    ],
+    "structuredContent": {
+     "time": "12:01",
+     "zone": "UTC"
+    },
+    "_meta": {
+     "secret": "view-only-1"
+    }
+   },
+   "csp": {
+    "resourceDomains": [
+     "https://cdn.clock.example"
+    ],
+    "connectDomains": [
+     "https://api.clock.example"
+    ]
+   },
+   "prefersBorder": true
+  }
+ },
+ {
+  "set": "bot-on"
+ },
+ {
+  "method": "mcpApps.callTool",
+  "args": [
+   "CHAT",
+   "CARD",
+   "refresh_time",
+   {}
+  ],
+  "answer": {
+   "result": {
+    "content": [
+     {
+      "type": "text",
+      "text": "It is 12:07."
+     }
+    ],
+    "structuredContent": {
+     "time": "12:07",
+     "zone": "UTC"
+    },
+    "_meta": {
+     "secret": "view-only-7"
+    }
+   }
+  }
+ },
+ {
+  "set": "server-removed"
+ },
+ {
+  "method": "mcpApps.callTool",
+  "args": [
+   "CHAT",
+   "CARD",
+   "refresh_time",
+   {}
+  ],
+  "error": "This chat's bot can't use clock any more."
+ },
+ {
+  "method": "mcpApps.readResource",
+  "args": [
+   "CHAT",
+   "CARD",
+   "ui://clock/view.html"
+  ],
+  "error": "This chat's bot can't use clock any more."
+ }
+]

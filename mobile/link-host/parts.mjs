@@ -6,7 +6,7 @@ import { interned } from "./json-cache.mjs";
 import { homeReceipt, isHomeTool } from "./apple-home.mjs";
 import { isBackgroundStep } from "./activity-steps.mjs";
 import { formatFeedWork } from "./activityModel.mjs";
-import { isRoutineChat } from "./routine-chat.mjs";
+import { isRoutineChat, isUnread } from "./routine-chat.mjs";
 import { isSilentMessage } from "./silent-reply.mjs";
 
 const PREVIEW = 160;
@@ -55,7 +55,7 @@ function chatSummary(chat) {
     ...(chat.archived && { archived: true }),
     // How far the person has seen the chat's updates ("chat-updates-v1").
     ...(Number.isFinite(chat.updatesSeenAt) && { updatesSeenAt: chat.updatesSeenAt }),
-    ...(chat.unread && !isRoutineChat(chat) && { unread: true }),
+    ...(isUnread(chat) && { unread: true, ...(isRoutineChat(chat) && { unreadFor: "interrupted" }) }),
     ...(chat.projectId && { projectId: chat.projectId }),
     ...(chat.folder && { folder: chat.folder }),
     ...(chat.mode && { mode: chat.mode }),
