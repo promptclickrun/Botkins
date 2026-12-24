@@ -479,6 +479,74 @@ pub fn secure_frames(data: &Value) -> Vec<Option<[f64; 4]>> {
     collect_nodes(data).into_iter().filter(|node| node.secure).map(|node| places.get(&node.token).copied()).collect()
 }
 
+/// A password field of a Mac's window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SecretField {
+    /// Its number in the tree.
+    pub index: i64,
+    /// What the app calls it, never what it holds.
+    pub name: Option<String>,
+    /// Whether it is in a web page, which isn't told of a value that is set through accessibility.
+    pub web: bool,
+    /// How many characters it shows. None when that is its hint: an empty field of a web page gives its placeholder as its value.
+    pub shown: usize,
+    /// Whether it may hold something. A hint can be made of the dots a password is shown with, so a hint counts.
+    pub filled: bool,
+}
+
+/// The password fields of a window that a Mac's driver has read as text and as rows (`tree_format: "both"`). Only the rows say which
+/// fields those are, by their subrole: the text calls each one a text field, like any other. So they are written into the text, by the
+/// name AppKit has for them, and the rows are dropped: they say again what the text says, and what a field holds.
+pub fn take_secret_fields(data: &mut Value) -> Vec<SecretField> {
+    static ROW: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\s*-\s*\[([0-9]+)\] )").expect("a fixed pattern"));
+    let Some(markdown) = data.text("tree_markdown").map(str::to_owned) else { return Vec::new() };
+    let said = |row: &Value, key: &str| row.text(key).map(js::one_line).filter(|text| !text.is_empty());
+    let mut fields = Vec::new();
+    let mut lines: HashMap<String, String> = HashMap::new();
+    for row in data.list("elements").iter().filter(|row| is_secure_node(row)) {
+        let Some(index) = row.whole("element_index") else { continue };
+        let name = ["title", "description", "placeholder"].iter().find_map(|key| said(row, key));
+        let mut line = "AXSecureTextField".to_owned();
+        if let Some(name) = &name {
+            line.push_str(&format!(" \"{}\"", name.replace('\\', "\\\\").replace('"', "\\\"")));
+        }
+        let id = said(row, "automation_id").map(|id| format!("id={id}"));
+        let attrs: Vec<String> = id.into_iter().chain(row.no("enabled").then(|| "enabled=false".to_owned())).collect();
+        if !attrs.is_empty() {
+            line.push_str(&format!(" [{}]", attrs.join(" ")));
+        }
+        lines.insert(index.to_string(), line);
+        let value = said(row, "value");
+        let shown = if value == said(row, "placeholder") { 0 } else { value.as_ref().map_or(0, |value| value.chars().count()) };
+        fields.push(SecretField { index, name, web: row.yes("in_web_content"), shown, filled: value.is_some() });
+    }
+    let told = |line: &str| {
+        let found = ROW.captures(line)?;
+        lines.get(&found[2]).map(|field| format!("{}{field}", &found[1]))
+    };
+    let markdown: Vec<String> = markdown.split('\n').map(|line| told(line).unwrap_or_else(|| line.to_owned())).collect();
+    if let Some(out) = data.as_object_mut() {
+        out.insert("tree_markdown".into(), markdown.join("\n").into());
+        out.shift_remove("elements");
+        out.shift_remove("observations");
+        if out.contains_key("tree_format") {
+            out.insert("tree_format".into(), "markdown".into());
+        }
+    }
+    fields
+}
+
+/// Says in the tree that a bot is shown which password field is which, as the app calls them.
+pub fn name_secret_fields(data: &mut Value, fields: &[SecretField]) {
+    let Some(markdown) = data.text("tree_markdown") else { return };
+    let named = |line: &str| {
+        let field = fields.iter().find(|field| line == format!("[{}] secure field", field.index))?;
+        field.name.as_deref().map(|name| format!("{line} {}", js::stringify(&visible(name, 120).into())))
+    };
+    let lines: Vec<String> = markdown.split('\n').map(|line| named(line).unwrap_or_else(|| line.to_owned())).collect();
+    data.put("tree_markdown", lines.join("\n"));
+}
+
 /// Every control in what the driver answered, once each, in the order they are found.
 pub fn collect_nodes(value: &Value) -> Vec<Node> {
     let mut out = Vec::new();

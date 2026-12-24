@@ -66,8 +66,8 @@ fn credentials(dir: &Path) -> Arc<Credentials> {
 
 struct Window;
 impl Computer for Window {
-    fn resolve_cached_secure_target(&self, _target: Option<&Map>) -> Result<Map> {
-        Ok(json!({"pid": 4242, "element_token": "s1:3", "app": "Notes"}).as_object().cloned().unwrap())
+    fn resolve_secure_target(&self, _target: Option<&Map>) -> BoxFuture<Result<Map>> {
+        Box::pin(async { Ok(json!({"pid": 4242, "element_token": "s1:3", "app": "Notes"}).as_object().cloned().unwrap()) })
     }
 }
 struct Typist;
