@@ -347,7 +347,25 @@ try {
     assert.deepEqual([rested.visible, rested.top], [true, true]);
 
     // An app in full screen has the screen to itself: the dock goes out of its way, and comes back after it.
+    // What Windows told a dock made from here on, and how the dock stood at each step, for the message of a failure.
+    await app.evaluate(({ BrowserWindow }) => {
+      const told = (globalThis.dockTold = []), hook = BrowserWindow.prototype.hookWindowMessage;
+      if (hook) BrowserWindow.prototype.hookWindowMessage = function (message, fn) {
+        told.push("listening");
+        return hook.call(this, message, (word, value) => (told.push(word.readUInt32LE(0) + ":" + value.readUInt32LE(0)), fn(word, value)));
+      };
+    });
+    const steps = [], how = stands;
+    const step = async (name) => {
+      const now = await seen();
+      steps.push(name + ": " + (now ? (now.visible ? "shown" : "hidden") + (now.top ? ", on top" : ", not on top") : "no window"));
+    };
+    stands = async () => {
+      await step("now");
+      return JSON.stringify({ steps, told: await app.evaluate(() => globalThis.dockTold) }) + " " + (await how());
+    };
     const big = await fullScreen(dir);
+    await step("beside it");
     const onScreen = desk.shown
       ? async () => (await desk.shown(pid)).some((one) => one.layer > 0 && Math.abs(one.width - at.width) < 3 && Math.abs(one.height - at.height) < 3)
       : async () => (await desk.at(at.x + at.width / 2, at.y + at.height / 2)).title === "Botkins dock";
@@ -357,6 +375,7 @@ try {
       await desk.click(area.x + area.width / 2, area.y + area.height / 2);
     }
     await until("the dock is out of its way", async () => !(await onScreen()));
+    await step("out of its way");
     // Turned on beside it, it stays out too.
     const gone = dock;
     await set({ enabled: false });
@@ -365,13 +384,17 @@ try {
     dock = await until("the dock's new page", () => app.windows().find((one) => one !== gone && one.url().includes("mode=dock")));
     await dock.waitForFunction(() => !!window.botkins);
     await wait(3000);
+    await step("turned on beside it");
     assert.equal(await onScreen(), false, "turned on beside an app in full screen, it came over it");
     await big.close();
+    await step("alone again");
     await until("and back after it", onScreen);
     // Also the one that was made beside it: on Windows it has to get back on top.
     await until("and on top again", async () => (await seen()).top);
     const back = (await seen()).bounds;
     assert.ok(near(back, at), JSON.stringify({ back, at }));
+    console.log("beside an app in full screen:", JSON.stringify(steps));
+    stands = how;
   }
 
   // ---- Off, it is gone; on again, it is where it was put.
