@@ -221,7 +221,7 @@ impl TurnEngine {
             LIVE,
             of_turns(|_, _, turn| {
                 let held = turn.state();
-                Some(if held.more.truthy("routerHold") { "" } else { silent_reply::visible_stream(&held.live.stream) }.into())
+                Some(if held.more.truthy("routerHold") { String::new() } else { silent_reply::visible_stream(&held.live.stream).into_owned() }.into())
             }),
         );
         // In a group chat, the member who is replying right now.

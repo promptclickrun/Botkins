@@ -472,7 +472,7 @@ pub(crate) fn hold_interim(turn: &Turn) {
     let at = state.live.stream_time.take().unwrap_or_else(now_ms);
     state.live.stream.clear();
     drop(state);
-    if !text.is_empty() && !bk_talk::silent_reply::is_silent(&text) {
+    if !text.is_empty() && !bk_talk::silent_reply::is_silent(&bk_talk::silent_reply::spoken(&text)) {
         turn.parts.get_or_put(HeldDraft::default).0.lock().push((text, at));
     }
 }

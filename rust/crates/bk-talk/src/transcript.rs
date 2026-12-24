@@ -11,7 +11,7 @@ use crate::{
     Live,
     ask::answers_receipt,
     rx::pattern,
-    silent_reply::is_silent,
+    silent_reply::{is_silent, spoken},
     util::{join, same},
 };
 
@@ -32,10 +32,11 @@ pub fn commit_interim(chat: &mut Chat, run: &mut Run, live: &mut Live) {
     if run.extra.truthy("noOutput") || text.is_empty() {
         return;
     }
-    if !is_silent(&text) {
+    let said = js::trim(&spoken(&text)).to_owned();
+    if !is_silent(&said) {
         let message = Message {
             role: "assistant".into(),
-            text: Some(text.clone()),
+            text: Some(said),
             interim: Some(true),
             run_id: Some(run.id.clone()),
             time: Some(live.stream_time.unwrap_or_else(now_ms)),
@@ -120,12 +121,12 @@ pub fn finish_reply(chat: &mut Chat, run: &Run, live: &mut Live, final_text: Opt
 fn finish_reply_text(chat: &mut Chat, run: &Run, live: &mut Live, final_text: Option<&str>, segments: &[usize]) {
     // A continuation of the turn (keep_moving) is its own reply: it is not made of the text before it.
     let mut text = js::trim(final_text.unwrap_or_default()).to_owned();
-    if is_silent(&text) {
+    if is_silent(&spoken(&text)) {
         text.clear();
     }
     if let Some(&last) = segments.last() {
-        let live_text = js::trim(&live.stream);
-        let live_text = if is_silent(live_text) { "" } else { live_text }.to_owned();
+        let live_text = spoken(js::trim(&live.stream));
+        let live_text = if is_silent(&live_text) { String::new() } else { live_text.into_owned() };
         let raws: Vec<Value> = segments.iter().map(|&index| raw_segment_text(live, chat, index).map_or(Value::Null, Value::from)).collect();
         let shown: Vec<Value> =
             segments.iter().map(|&index| chat.messages.get(index).and_then(|m| m.text.as_deref()).map_or(Value::Null, Value::from)).collect();
@@ -149,6 +150,7 @@ fn finish_reply_text(chat: &mut Chat, run: &Run, live: &mut Live, final_text: Op
             return;
         }
     }
+    let text = js::trim(&spoken(&text)).to_owned();
     if !text.is_empty() && !is_silent(&text) {
         live.raw_text.remove(&chat.messages.len());
         chat.messages.push(Message {
@@ -240,4 +242,37 @@ pub fn answer_receipt(view: &Value, answer: &Value) -> Option<String> {
         return Some(js::string(answer.at("value")));
     }
     Some("Answered".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The turn waits for a command in the background. Its model has answered the person, and says
+    /// nothing when the command ends.
+    fn answered_then_silent(more: &str) -> Vec<Message> {
+        let mut chat = Chat::default();
+        let mut run = Run { id: "r".into(), ..Run::default() };
+        let mut live = Live { stream: format!("Two fixes are in.\n\n[SILENT]{more}"), ..Live::default() };
+        commit_interim(&mut chat, &mut run, &mut live);
+        live.stream = "[SILENT]".into();
+        finish_reply(&mut chat, &run, &mut live, None);
+        chat.messages.iter().cloned().collect()
+    }
+
+    #[test]
+    fn a_silent_reply_does_not_stay_under_the_answer_before_it() {
+        let messages = answered_then_silent("");
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].text.as_deref(), Some("Two fixes are in."));
+        assert_eq!(messages[0].interim, None);
+        assert_eq!(answered_then_silent("\n\nThe third one too.")[0].text.as_deref(), Some("Two fixes are in.\n\nThe third one too."));
+    }
+
+    #[test]
+    fn a_last_reply_loses_the_marker_too() {
+        let (mut chat, run) = (Chat::default(), Run { id: "r".into(), ..Run::default() });
+        finish_reply(&mut chat, &run, &mut Live::default(), Some("Done.\n\n[SILENT]"));
+        assert_eq!(chat.messages.iter().map(|message| message.text.clone()).collect::<Vec<_>>(), [Some("Done.".to_owned())]);
+    }
 }

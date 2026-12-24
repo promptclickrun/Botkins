@@ -453,7 +453,7 @@ impl TurnEngine {
             let (Some(chat), Some(run)) = (state.chat(&turn.chat_id), state.run(&turn.run_id)) else { return Ok(false) };
             let held = turn.state();
             let tail = if text.is_empty() { &held.live.stream } else { &text };
-            let silent = !drafting(run) && bk_talk::silent_reply::is_silent(tail);
+            let silent = !drafting(run) && bk_talk::silent_reply::is_silent(&bk_talk::silent_reply::spoken(tail));
             let reacted = held.more.text("reactedBy") == Some(bot) && text.is_empty() && held.live.stream.is_empty();
             (silent, (silent || reacted) && !bk_talk::transcript::has_committed_interim(chat, run, &held.live))
         };
