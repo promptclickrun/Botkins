@@ -254,7 +254,7 @@ impl References for WorkspaceReferences {
             while !wanted.is_empty() {
                 let rows = ws
                     .store()
-                    .query("SELECT rowid AS id, data FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ?", &[after.into(), REFERENCE_SLICE.into()])?;
+                    .query_long("SELECT rowid AS id, data FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ?", &[after.into(), REFERENCE_SLICE.into()])?;
                 for row in &rows {
                     if let Some(data) = row.get(1).and_then(Value::as_str) {
                         look(data, &mut wanted);

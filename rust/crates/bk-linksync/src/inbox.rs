@@ -119,7 +119,7 @@ impl Inbox {
     pub fn load(store: &Store) -> Result<Self> {
         const WITH_CARDS: &str = "SELECT chat_id, seq, data FROM messages WHERE data LIKE '%\"actionCard\"%' OR data LIKE '%\"a2uiSurfaces\"%'";
         let mut inbox = Self::default();
-        for row in store.query(WITH_CARDS, &[])? {
+        for row in store.query_long(WITH_CARDS, &[])? {
             let [chat, seq, data] = &row[..] else { continue };
             let (Some(chat), Some(seq), Some(data)) = (chat.as_str(), seq.as_i64(), data.as_str()) else { continue };
             let Some(cards) = serde_json::from_str(data).ok().map(<Message as Doc>::from_map).as_ref().and_then(cards_of) else { continue };

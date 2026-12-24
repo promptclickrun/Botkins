@@ -140,6 +140,8 @@ struct ReadBack {
     waited: Duration,
     /// For the rows themselves: reading and parsing them.
     took: Duration,
+    /// For what else was asked of the tables.
+    asked: Duration,
     messages: usize,
     steps: usize,
 }
@@ -176,13 +178,14 @@ impl Holding {
             let waited = begun.saturating_duration_since(self.since).as_millis();
             let read = READ_BACK.get();
             tracing::warn!(
-                "[slow] the state was held for {} ms at {}:{} (after a wait of {waited} ms); in that time {} messages and {} steps were read back in {} ms, after {} ms of waiting for the database",
+                "[slow] the state was held for {} ms at {}:{} (after a wait of {waited} ms); in that time {} messages and {} steps were read back in {} ms, other tables were read for {} ms, and {} ms went by waiting for the database",
                 took.as_millis(),
                 self.place.file(),
                 self.place.line(),
                 read.messages,
                 read.steps,
                 read.took.as_millis(),
+                read.asked.as_millis(),
                 read.waited.as_millis()
             );
         }
@@ -257,11 +260,13 @@ impl Drop for Writing<'_> {
 
 /// A connection for reading rows back, and for the tables that features keep for themselves.
 pub(crate) struct Database {
-    /// For the tables that aren't part of the state.
+    /// For the tables that aren't part of the state. Whoever has the state asks for a row or two of
+    /// them, and everyone waits for it: nothing here takes long.
     connection: Mutex<Connection>,
-    /// For what is read back of a history. The state is held meanwhile and everyone waits for it, so
-    /// it never waits for the other connection: a search, or the sum of what is stored, takes seconds.
+    /// For what is read back of a history, also while the state is held.
     histories: Mutex<Connection>,
+    /// For what takes seconds in a large workspace, such as a search or the sum of what is stored.
+    long: Mutex<Connection>,
     /// More of a history is in memory than always is.
     kept: AtomicBool,
     /// Somebody should look whether it can go.
@@ -289,6 +294,7 @@ impl Store {
         let database = Arc::new(Database {
             connection: Mutex::new(schema::open(&path).map_err(broken)?),
             histories: Mutex::new(schema::open(&path).map_err(broken)?),
+            long: Mutex::new(schema::open(&path).map_err(broken)?),
             kept: AtomicBool::new(false),
             pending: AtomicBool::new(false),
             retained: tokio::sync::Notify::new(),
@@ -323,18 +329,31 @@ impl Store {
         Writing { held, store: self, begun: Instant::now(), holding }
     }
 
-    /// Works on the tables that aren't part of the state. The state must not be held.
+    /// Works on the tables that aren't part of the state. What takes long goes to [`Self::with_long`]:
+    /// others ask while they hold the state, and everyone waits for them.
     #[track_caller]
     pub fn with<T>(&self, work: impl FnOnce(&mut Connection) -> rusqlite::Result<T>) -> Result<T> {
         let place = Location::caller();
+        let asked = Instant::now();
         let mut connection = self.database.connection.lock();
-        let begun = Instant::now();
+        let waited = asked.elapsed();
         let done = work(&mut connection).map_err(broken);
-        let took = begun.elapsed();
+        drop(connection);
+        let took = asked.elapsed() - waited;
+        ReadBack::note(|read| {
+            read.waited += waited;
+            read.asked += took;
+        });
         if took >= LONG_QUERY {
             tracing::warn!("[slow] a query on the shared connection took {} ms at {}:{}", took.as_millis(), place.file(), place.line());
         }
         done
+    }
+
+    /// The same for what goes through much of the database or tidies it up: nobody who holds the
+    /// state waits for it. The state must not be held.
+    pub fn with_long<T>(&self, work: impl FnOnce(&mut Connection) -> rusqlite::Result<T>) -> Result<T> {
+        work(&mut self.database.long.lock()).map_err(broken)
     }
 
     /// Includes transient reads, which cannot be detected by counting resident pages.
@@ -431,13 +450,12 @@ impl Store {
     /// Reads rows of the tables that aren't part of the state, each as the values of its columns.
     #[track_caller]
     pub fn query(&self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>> {
-        self.with(|connection| {
-            let mut statement = connection.prepare_cached(sql)?;
-            let columns = statement.column_count();
-            let rows =
-                statement.query_map(params_from_iter(params.iter().map(to_sql)), |row| (0..columns).map(|at| Ok(from_sql(row.get_ref(at)?))).collect())?;
-            rows.collect()
-        })
+        self.with(|connection| values(connection, sql, params))
+    }
+
+    /// The same on the connection of [`Self::with_long`].
+    pub fn query_long(&self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>> {
+        self.with_long(|connection| values(connection, sql, params))
     }
 
     /// Changes those tables. Gives how many rows it changed.
@@ -619,7 +637,6 @@ impl Store {
 
     /// Messages with all of these words in them, as (chat, index). Words of under three letters
     /// can't be looked up, and nothing comes back when there are only such.
-    #[track_caller]
     pub fn search_messages(&self, words: &[&str], chat: Option<&str>) -> Option<Vec<(String, usize)>> {
         let words: Vec<String> = words.iter().map(|word| word.to_lowercase()).filter(|word| word.chars().count() >= 3 && !word.contains('\0')).collect();
         if words.is_empty() {
@@ -627,7 +644,7 @@ impl Store {
         }
         let query = words.iter().map(|word| format!("\"{}\"", word.replace('"', "\"\""))).collect::<Vec<_>>().join(" ");
         let read = |row: &rusqlite::Row| Ok((row.get::<_, String>(0)?, usize::try_from(row.get::<_, i64>(1)?).unwrap_or(0)));
-        self.with(|connection| match chat {
+        self.with_long(|connection| match chat {
             Some(chat) => connection
                 .prepare_cached("SELECT chat_id, seq FROM messages_fts WHERE messages_fts MATCH ?1 AND chat_id = ?2")?
                 .query_map((&query, chat), read)?
@@ -636,6 +653,13 @@ impl Store {
         })
         .ok()
     }
+}
+
+fn values(connection: &Connection, sql: &str, params: &[Value]) -> rusqlite::Result<Vec<Vec<Value>>> {
+    let mut statement = connection.prepare_cached(sql)?;
+    let columns = statement.column_count();
+    let rows = statement.query_map(params_from_iter(params.iter().map(to_sql)), |row| (0..columns).map(|at| Ok(from_sql(row.get_ref(at)?))).collect())?;
+    rows.collect()
 }
 
 fn broken(error: rusqlite::Error) -> Error {

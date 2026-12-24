@@ -58,7 +58,7 @@ pub async fn upload_references(ws: &Workspace, paths: &[String]) -> Result<HashS
     ws.store().flush().await?;
     let mut after = 0i64;
     while !wanted.left.is_empty() {
-        let rows = ws.store().with(|conn| {
+        let rows = ws.store().with_long(|conn| {
             let mut next = conn.prepare_cached("SELECT rowid AS id, data FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ?")?;
             let rows = next.query_map((after, REFERENCE_SLICE as i64), |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
             rows.collect::<rusqlite::Result<Vec<(i64, String)>>>()
