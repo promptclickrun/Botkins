@@ -31,8 +31,8 @@ use crate::{
     sequence::{validate_step, verify_outcome},
     tasks::ComputerTasks,
     tree::{
-        Image, Node, collect_nodes, driver_window_id, filter_computer_apps, front_window, image_to_jpeg, normalize_apps_args, normalize_role,
-        redact_secure_fields, snapshot_token, strip_image_fields, tells_windows, with_windows,
+        Image, Node, Taken, collect_nodes, driver_window_id, filter_computer_apps, front_window, image_to_jpeg, normalize_apps_args, normalize_role,
+        redact_secure_fields, snapshot_token, strip_image_fields, taken, tells_windows, with_windows,
     },
 };
 
@@ -40,6 +40,10 @@ use crate::{
 const MAX_TRACKED_TOKENS: usize = 1000;
 /// How long a secure field that was clicked stays remembered as the focused one.
 const FOCUSED_SECURE_TTL_MS: i64 = 5 * 60_000;
+/// Said where the driver saw that the app didn't take a value. The text can stand in the field all the same.
+const NOT_TAKEN: &str = "The app didn't take the value. The field may still show it, so observe the window before you try again.";
+/// Said of a fill that nothing confirms.
+const UNPROVEN: &str = "The value was sent to the field, but nothing shows that the app took it. Observe the window before you submit or go on.";
 
 /// What the person's last observation of a control showed, kept to know it again.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -886,13 +890,18 @@ impl ComputerUse {
             marker.insert("point".into(), json!({"x": args.at("x"), "y": args.at("y")}));
         }
         self.emit(marker, image.as_ref());
+        let took = if action == "set_value" { taken(&data) } else { Taken::Yes };
         let Some(binding) = binding.filter(|binding| binding.step) else {
+            if took == Taken::No {
+                return Err(Error::new(NOT_TAKEN));
+            }
             return Ok(redact_secure_fields(&strip_image_fields(&data)));
         };
         // A driver's acknowledgement only proves delivery. Never replay an input to get evidence: read back the same window, without pixels.
         let expect = args.at("expect").clone();
         let failed = |reason: &str| json!({"outcome": expect, "verified": false, "changes": [], "reason": reason});
         if delivery != "background"
+            || took == Taken::No
             || data.no("ok")
             || data.at("effect").no("delivered")
             || json::truthy(data.at("escalation").at("suggested"))
@@ -916,12 +925,22 @@ impl ComputerUse {
         }
         let current = effective.as_deref().and_then(|token| self.resolve_fresh_node(pid, token, &after, binding.meta.as_ref()));
         let target = verified.target.clone().unwrap_or_default();
-        Ok(verify_outcome(&args, &verified.fresh.nodes, &after.nodes, &target, current.as_ref()))
+        let mut outcome = verify_outcome(&args, &verified.fresh.nodes, &after.nodes, &target, current.as_ref());
+        // The driver knows that this field shows a value back whether or not the app took it: the next step waits for a look.
+        if took == Taken::Unproven
+            && data.text("committed").is_some()
+            && let Some(outcome) = outcome.as_object_mut()
+        {
+            outcome.insert("verified".into(), false.into());
+            outcome.insert("reason".into(), "value_unproven".into());
+        }
+        Ok(outcome)
     }
 
     /// Vault-backed fill of a secure field (`native_fill`). The window is read again right before the value is set; it fails closed unless
     /// the token still names a secure control in the same window; a platform that can't set it in the background gets one foreground try;
-    /// the secret is taken out of every message, and never goes to the screen stream.
+    /// the secret is taken out of every message, and never goes to the screen stream. `applied` is true only where the driver saw the
+    /// app take the value; "unproven" says that the bot has to look first.
     pub async fn secure_set_value(&self, target: &Value, value: &str, allow_foreground_fallback: bool, who: &Who, signal: Option<&Signal>) -> Result<Value> {
         let signal = self.signal(signal)?;
         if !self.enabled() {
@@ -935,7 +954,14 @@ impl ComputerUse {
             return Err(Error::new("Missing secure value."));
         }
         let window = target.has("window_id").then(|| js::string(target.at("window_id")));
-        let scrub = |text: &str| text.split(value).collect::<Vec<_>>().join("[REDACTED]");
+        // A field with a limit keeps the beginning of a value, and a driver says what it reads back.
+        let scrub = |text: &str| {
+            let text = text.split(value).collect::<Vec<_>>().join("[REDACTED]");
+            match text.to_ascii_lowercase().find("reads back").or_else(|| text.to_ascii_lowercase().find("read back")) {
+                Some(at) => format!("{}reads back something else.", &text[..at]),
+                None => text,
+            }
+        };
         let mismatch = |message: String| Error::coded("native_target_mismatch", scrub(&message));
         let verify = || async {
             let fresh = match self.inspect(pid, window.as_deref(), Some(&signal)).await {
@@ -989,7 +1015,7 @@ impl ComputerUse {
         let data = match first {
             Ok(reply) => reply.data,
             Err(error) => {
-                if !allow_foreground_fallback || !background_unsupported(error.message()) {
+                if !allow_foreground_fallback || !background_unsupported(error.message()) || self.driver.one_way("set_value") {
                     return Err(safe(error));
                 }
                 // Background set_value is unsupported on this platform or toolkit (X11 AT-SPI). Read the control again, then try the foreground.
@@ -1001,13 +1027,22 @@ impl ComputerUse {
                 }
             }
         };
+        let took = taken(&data);
+        if took == Taken::No {
+            return Err(Error::new(NOT_TAKEN));
+        }
         // Never the value, never a picture, in what the screen stream shows.
         let mut marker = Map::new();
         marker.insert("botId".into(), who.bot_id.clone().map_or(Value::Null, Value::String));
         marker.insert("botName".into(), who.bot_name.clone().map_or(Value::Null, Value::String));
         marker.insert("action".into(), "secure_fill".into());
-        marker
-            .insert("summary".into(), format!("Filled a secure field in {} from the vault", fresh.app.clone().unwrap_or_else(|| format!("PID {pid}"))).into());
+        let app = fresh.app.clone().unwrap_or_else(|| format!("PID {pid}"));
+        let summary = if took == Taken::Yes {
+            format!("Filled a secure field in {app} from the vault")
+        } else {
+            format!("Sent a value from the vault to a secure field in {app}")
+        };
+        marker.insert("summary".into(), summary.into());
         if let Some(app) = &fresh.app {
             marker.insert("app".into(), app.clone().into());
         }
@@ -1018,7 +1053,12 @@ impl ComputerUse {
         marker.insert("pointerUntouched".into(), (mode == "background").into());
         self.emit(marker, None);
         let mut out = Map::new();
-        out.insert("applied".into(), true.into());
+        if took == Taken::Yes {
+            out.insert("applied".into(), true.into());
+        } else {
+            out.insert("applied".into(), "unproven".into());
+            out.insert("message".into(), UNPROVEN.into());
+        }
         out.insert("deliveryMode".into(), mode.into());
         if let Some(delivered) = data.at("effect").flag("delivered") {
             out.insert("effect".into(), json!({"delivered": delivered}));

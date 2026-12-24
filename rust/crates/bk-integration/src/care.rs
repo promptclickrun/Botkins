@@ -180,6 +180,7 @@ pub fn install(ws: &Arc<Workspace>, registry: &mut Registry, trial: bool, hub: A
         let scanning = |ws: &Workspace| ws.services.get::<Scans>().is_some_and(|scans| !scans.none());
         options.idle = Some(Arc::new(move || held.upgrade().is_some_and(|ws| feature::idle(&ws) && !scanning(&ws))));
         updater.configure(&mut options);
+        // Made before the workspace starts, which writes this version into the data: it asks which version had the data last.
         AppUpdates::new(updater, options)
     });
     let care = feature::install(
