@@ -2271,6 +2271,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bk-trust"
+version = "0.1.0"
+dependencies = [
+ "rcgen",
+ "reqwest",
+ "rustls",
+ "rustls-native-certs",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+]
+
+[[package]]
 name = "bk-upkeep"
 version = "0.1.0"
 dependencies = [
