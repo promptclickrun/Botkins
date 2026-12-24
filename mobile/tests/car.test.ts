@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { AI_OFF_ERROR, AI_OFF_HERE } from "../link-host/ai-sharing.mjs";
+import { phoneCallProblem } from "../src/features/voice/phase";
 import { CAR_REASONS, CAR_ROSTER_MAX, CAR_STATES, type CarBot, CarProblem, carProblemLine, carState, carStateTitles, carTeam, carWords, EMPTY_WORDS, INTERRUPTION_MS, shorten } from "../src/features/car/model";
 import { type CarCallState, type CarScreen, CarSession, type CarTeam } from "../src/features/car/session";
 
@@ -63,6 +65,13 @@ test("the car's words never ask a driver to pick up the iPhone, and never repeat
   assert.equal(carProblemLine(new Error("That computer is not connected.")), CAR_REASONS.offline);
   assert.equal(carProblemLine("429 insufficient_quota sk-secret"), CAR_REASONS.failed);
   assert.equal(carProblemLine(undefined), CAR_REASONS.failed);
+});
+
+test("what a call on this phone really fails with gets the right line", () => {
+  const mic = new Error("The microphone could not be started.");
+  assert.equal(carProblemLine(phoneCallProblem(mic, mic)), CAR_REASONS.microphone);
+  for (const off of [AI_OFF_ERROR, AI_OFF_HERE]) assert.equal(carProblemLine(off), "AI sharing is off.", "true whether the phone or the computer turned it off");
+  assert.equal(carProblemLine("The computer is no longer connected."), CAR_REASONS.offline);
 });
 
 test("a request waits until the drive is over (contracts/voice-place-v1.json)", () => {

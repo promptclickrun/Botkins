@@ -92,7 +92,7 @@ export const CAR_REASONS: Record<CarReason, string> = {
   voice: "Live voice is off for this bot.",
   gone: "That bot isn't available now.",
   microphone: "Botkins can't use the microphone.",
-  ai: "AI sharing is off on this iPhone.",
+  ai: "AI sharing is off.",
   failed: "The call couldn't go on.",
 };
 

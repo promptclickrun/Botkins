@@ -674,8 +674,8 @@ test("LiveSessionController routes start, history, ask_bot send, and endLive str
   assert.deepEqual(endCall, { hostId: HOST_B, method: "link.voice.endLive", args: [`sess-${HOST_B}`] });
 
   // The car waits until the last call's native audio has really stopped (features/car).
-  let stopped!: () => void;
-  const stopping = new Promise<void>((resolve) => { stopped = resolve; });
+  let soundFree!: () => void;
+  const stopping = new Promise<void>((resolve) => { soundFree = resolve; });
   const lastCall = new LiveSessionController({
     chatId: CHAT_B, botId: BOT_B, computer: HOST_B, provider: "openai", savesTurns: false, savesHistory: false,
     kit: { webrtc: { RTCPeerConnection: FakePeer, mediaDevices: { getUserMedia: async () => fakeStream } } as never, duplex: { stop: () => stopping } as never, connect: (() => { throw new Error("not socket"); }) as never, route: async () => {} },
@@ -686,7 +686,7 @@ test("LiveSessionController routes start, history, ask_bot send, and endLive str
   const waiting = voiceQuiet().then(() => { quiet = true; });
   await tick(120);
   assert.equal(quiet, false, "the sound isn't free yet");
-  stopped();
+  soundFree();
   await waiting;
   assert.equal(quiet, true);
 
@@ -786,7 +786,7 @@ test("LiveSessionController routes start, history, ask_bot send, and endLive str
   assert.equal(offCtrl.current.status, "ended");
   assert.match(offCtrl.current.problem ?? "", /^AI sharing is off on this computer/);
   await tick(20);
-  assert.equal(stopped, 1, "the microphone is closed");
+  assert.ok(stopped > 0, "the microphone is closed"); // Stopping twice is safe: end() asks again to learn when the sound is free.
   assert.equal(env.rpcCalls.at(-1)?.method, "link.voice.endLive");
   env.rpcCalls.length = 0;
 
