@@ -191,7 +191,7 @@ async fn people_passes_match_the_javascript() {
 }
 
 /// A bot that is used every day has tens of thousands of messages, and everyone waits while the state is held: which posts were
-/// talked about is looked for when it is free.
+/// talked about and what was said yesterday is looked for when it is free.
 #[cfg(debug_assertions)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_past_is_looked_through_while_the_state_is_free() {
@@ -201,7 +201,8 @@ async fn the_past_is_looked_through_while_the_state_is_free() {
         Opening { dir: dir.path().join("data"), version: "test".into(), host: Arc::new(Headless::default()), scrub: None, closing: CancellationToken::new() };
     let ws = Workspace::open(opening).expect("a workspace");
     let engine = Arc::new(Scripted::default());
-    ws.put_engine(engine);
+    *engine.reply.lock() = json!({"dream": [], "synthesis": [], "stateItems": [], "closedRepairs": []}).to_string();
+    ws.put_engine(engine.clone());
     {
         let mut state = ws.write();
         state.bots_mut().push(Bot { id: "pip".into(), name: "Pip".into(), ..Bot::default() });
@@ -224,11 +225,11 @@ async fn the_past_is_looked_through_while_the_state_is_free() {
     }
     let options = Options { now: Some(Arc::new(|| NOW)), battery: Some(Arc::new(|| false)), timer: false, ..Options::default() };
     let upkeep = Upkeep::new(&ws, Links::default(), options);
-    for pass in feed::passes() {
+    for pass in [Arc::new(Dream) as Arc<dyn Pass>].into_iter().chain(feed::passes()) {
         upkeep.register_pass(pass).expect("registered");
     }
     let store = ws.store();
-    for pass in ["feed-taste"] {
+    for pass in ["feed-taste", "dream"] {
         store.flush().await.expect("written");
         store.rest(&std::collections::HashSet::new());
         let (held, all) = (store.message_page_reads_held(), store.message_page_reads());
@@ -240,6 +241,9 @@ async fn the_past_is_looked_through_while_the_state_is_free() {
     }
     let taste = fs::read_to_string(dir.path().join("data/memory/pip/feed-taste.md")).expect("the summary");
     assert!(taste.contains("1 discussed"), "{taste}");
+    let asked = engine.asked.lock().last().expect("a question").1.clone();
+    let day = |at: usize| asked.contains(&format!("number {at}."));
+    assert_eq!([day(967), day(968), day(991), day(992)], [false, true, true, false], "the dream is of the whole day before: {asked}");
 }
 
 async fn replay(name: &str) {
