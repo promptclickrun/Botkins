@@ -17,6 +17,8 @@ pub struct Actor {
     /// Asked right before each step of the action: it refuses when the job was stopped, the node was
     /// paused or the approval was taken back.
     pub check_active: Arc<dyn Fn() -> Result<()> + Send + Sync>,
+    /// No approval card was shown for this job.
+    pub unasked: bool,
 }
 
 /// What a request was tied to when it was checked, kept until the action runs.

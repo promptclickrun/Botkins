@@ -21,6 +21,7 @@ use crate::{
     duplex::{TextRequest, check_realtime_model, open_computer_duplex, realtime_computer_text, supports_computer_duplex},
     inference::{InlineImage, ModelRequest, check_computer_model, stream_computer_model},
     models::{computer_protocol, require_computer_use_decision_model, resolve_computer_use_model},
+    sequence::{STEP_VERSION, sequence_parameters_v1},
     standard::{Ask, Check, Planner, StandardLimits, StandardRun, StandardTool, run_standard_computer},
     stream::{Deltas, Judging, LineRequest, StreamRun, incremental_computer_channel, run_computer_stream},
     tools::{Control, Session, definitions},
@@ -514,14 +515,20 @@ impl ComputerTasks {
                     if !json::truthy(consent.at("allow")) {
                         return Err(declined("Computer use was declined."));
                     }
+                    let mut older = false;
                     if let Some(remote) = &remote {
                         let peer = neighbours.remote.peer(&remote.host).await?;
                         active(None)?;
                         if !peer.online || peer.pin.is_none() {
                             return Err(Error::new("That computer is unavailable."));
                         }
+                        older = peer.step < STEP_VERSION;
                     }
-                    let tools = standard_tools(&computer, &ws, &turn, &owner, &signal, &active, &access, remote.as_ref());
+                    let mut tools = standard_tools(&computer, &ws, &turn, &owner, &signal, &active, &access, remote.as_ref());
+                    // An older Botkins is not offered to the planner with steps it wouldn't take.
+                    for tool in tools.iter_mut().filter(|tool| older && tool.name.ends_with("sequence")) {
+                        tool.parameters = sequence_parameters_v1(true);
+                    }
                     let outcome = run_standard_computer(StandardRun {
                         goal: goal.clone(),
                         signal: signal.clone(),
