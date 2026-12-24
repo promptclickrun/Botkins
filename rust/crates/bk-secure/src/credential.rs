@@ -579,11 +579,34 @@ pub(crate) async fn use_credential(ctx: Ctx, args: Value) -> Result<Answer> {
         None if REQUEST_OPERATIONS.contains(&grant_op.as_str()) => coverage::web(&bot_name, &pinned, &grant_op),
         None => coverage::fill(&bot_name, &pinned, if pinned_label.is_empty() { &pinned } else { &pinned_label }, &grant_op),
     };
+    let variable = exec.as_ref().map(|spec| spec.env_var.clone()).unwrap_or_default();
     let decision = match &hub.grants {
-        Some(grants) => crate::tools::locked(grants).check_with(
-            &json!({"botId": f.bot_id, "credentialId": entry_id, "destination": pinned, "operation": grant_op, "isOwnerPrivateChat": owner_private}),
-            &covered.also,
-        )?,
+        Some(grants) => {
+            let mut grants = crate::tools::locked(grants);
+            let asked = |destination: &str| json!({"botId": f.bot_id, "credentialId": entry_id, "destination": destination, "operation": grant_op, "isOwnerPrivateChat": owner_private});
+            // Where a script runs, an allow for the exact command doesn't count as it is: see below.
+            let looked_up = if covered.held_at.is_none() { &pinned } else { &covered.destination };
+            let mut decision = grants.check_with(&asked(looked_up), &covered.also)?;
+            for file in &covered.runs {
+                if let Some(grant) = grants.denied_file(&f.bot_id, &entry_id, file, &variable)? {
+                    decision = json!({"allowed": false, "level": "deny", "grant": grant});
+                }
+            }
+            // An older allow for this command is held to what the script holds now, at this first use.
+            if let Some(held_at) = covered.held_at.as_ref().filter(|_| decision.text("level") != Some("deny")) {
+                let mut fields = Map::new();
+                fields.put("destination", held_at.as_str());
+                if let Some(file) = &covered.file {
+                    fields.put("file", file.path.as_str());
+                    fields.put("fileSha256", file.sha256.as_str());
+                    fields.put("envVar", variable.as_str());
+                }
+                if let Some(older) = grants.hold_older_allow(&asked(&pinned), fields)? {
+                    decision = older;
+                }
+            }
+            decision
+        }
         None => json!({"allowed": false, "level": "ask", "grant": null}),
     };
     let mut active_grant: Option<Value> = decision.at("grant").as_object().map(|grant| Value::Object(grant.clone()));
@@ -595,8 +618,15 @@ pub(crate) async fn use_credential(ctx: Ctx, args: Value) -> Result<Answer> {
         record.put("credentialId", entry_id.as_str());
         record.put("credentialName", entry_name.as_str());
         record.put("source", entry_source.as_str());
-        record.put("destination", covered.destination.as_str());
+        // A deny of an exact command holds whatever its scripts come to hold.
+        let exact_deny = level == "deny" && covered.held_at.is_some() && covered.file.is_none();
+        record.put("destination", if exact_deny { pinned.as_str() } else { covered.destination.as_str() });
         record.put("destinationLabel", covered.label.as_str());
+        if let Some(file) = &covered.file {
+            record.put("file", file.path.as_str());
+            record.put("fileSha256", file.sha256.as_str());
+            record.put("envVar", variable.as_str());
+        }
         record.put("operation", covered.operation.as_str());
         record.put("level", level);
         record.put("isOwnerPrivateChat", owner_private);
@@ -704,7 +734,7 @@ pub(crate) async fn use_credential(ctx: Ctx, args: Value) -> Result<Answer> {
             if let Some(script) = &spec.script {
                 lines.push(format!("Script: {}", script.path));
                 let changed =
-                    hub.grants.as_ref().is_some_and(|grants| crate::tools::locked(grants).has_prior_grant_with_label(&grant_record("always")).unwrap_or(false));
+                    hub.grants.as_ref().is_some_and(|grants| crate::tools::locked(grants).allowed_other_contents(&grant_record("always")).unwrap_or(false));
                 if changed {
                     lines.push("Warning: the script changed since you allowed it.".to_owned());
                 }
