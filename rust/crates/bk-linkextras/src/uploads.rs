@@ -883,7 +883,7 @@ impl Uploads {
                     Ok(existing.map_or(0, |info| info.len()))
                 })();
                 let _ = fs::remove_file(&partial);
-                return outcome.map(&record).map_err(write_failure);
+                return outcome.map(record).map_err(write_failure);
             }
             Err(other) => {
                 let _ = fs::remove_file(&partial);

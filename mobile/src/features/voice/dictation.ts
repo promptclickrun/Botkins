@@ -50,6 +50,35 @@ async function transcribeOnHost(
   return callHost<{ text: string }>(hostId, "link.voice.transcribe", payload);
 }
 
+/**
+ * What a recognizer says, as phrases for `onText`: words as they come, and a phrase once more when it is
+ * over. Some recognizers start a fresh phrase after a pause without saying the old one was final.
+ */
+export function phrases(onText: Handlers["onText"]) {
+  let partial = "";
+  return {
+    take(text: string, final: boolean) {
+      const { done, current } = nextPhrase(partial, text);
+      if (done) onText(done, true);
+      if (final) {
+        if (current) onText(current, true);
+        partial = "";
+      } else {
+        partial = current;
+        onText(current, false);
+      }
+    },
+    /** The phrase that was still open counts as said. */
+    finish() {
+      if (partial) onText(partial, true);
+      partial = "";
+    },
+    drop() {
+      partial = "";
+    },
+  };
+}
+
 /** The phone's recognizer. */
 async function startOnPhone(handlers: Handlers, hostId?: string | null): Promise<Session | null> {
   const module = recognitionModule()?.ExpoSpeechRecognitionModule;
@@ -60,7 +89,7 @@ async function startOnPhone(handlers: Handlers, hostId?: string | null): Promise
     fail(handlers, "mic-blocked");
     return null;
   }
-  let partial = "";
+  const words = phrases((text, final) => handlers.onText(text, final));
   let closed = false;
   // On-device recognition can fail to start (its language model isn't on the phone yet). Then
   // dictation starts once more through Apple's servers, as the keyboard's own dictation does.
@@ -82,16 +111,7 @@ async function startOnPhone(handlers: Handlers, hostId?: string | null): Promise
   const subscriptions = [
     module.addListener("result", (event) => {
       heard = true;
-      const text = event.results[0]?.transcript ?? "";
-      const { done, current } = nextPhrase(partial, text);
-      if (done) handlers.onText(done, true);
-      if (event.isFinal) {
-        if (current) handlers.onText(current, true);
-        partial = "";
-      } else {
-        partial = current;
-        handlers.onText(current, false);
-      }
+      words.take(event.results[0]?.transcript ?? "", event.isFinal);
     }),
     module.addListener("volumechange", (event) => handlers.setLevel(Math.max(0, Math.min(1, event.value / 10)))),
     module.addListener("error", (event) => {
@@ -121,8 +141,7 @@ async function startOnPhone(handlers: Handlers, hostId?: string | null): Promise
   const finish = () => {
     if (closed) return;
     closed = true;
-    if (partial) handlers.onText(partial, true);
-    partial = "";
+    words.finish();
     for (const subscription of subscriptions) subscription.remove();
     handlers.ended();
   };
@@ -149,7 +168,7 @@ async function startOnPhone(handlers: Handlers, hostId?: string | null): Promise
     },
     cancel: () => {
       restarting = false;
-      partial = "";
+      words.drop();
       try {
         module.abort();
       } catch {
@@ -275,7 +294,7 @@ type PcmStream = {
   addListener(event: "audioStreamBuffer", listener: (buffer: { data: ArrayBuffer; sampleRate: number; channels: number }) => void): { remove(): void };
 };
 
-function toBase64(bytes: Uint8Array): string {
+export function toBase64(bytes: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return globalThis.btoa(binary);
@@ -285,7 +304,7 @@ function toBase64(bytes: Uint8Array): string {
  * The text of a recording: Parakeet on this phone when a local model runs here for the bot, else
  * the computer. A phone that fails hands the same recording to the computer and says so.
  */
-async function readRecording(
+export async function readRecording(
   uri: string,
   data: () => Promise<string>,
   format: "wav" | "m4a",

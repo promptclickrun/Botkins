@@ -66,51 +66,76 @@ out["purged"] = [staging.count, FileManager.default.fileExists(atPath: root.path
 // One settle per sheet
 var settled: [[String: Any]] = []
 func lifecycle() -> ComposeLifecycle { ComposeLifecycle { settled.append($0.record) } }
-let sent = lifecycle(); sent.finished(.submitted); sent.finished(.cancelled); sent.interrupted(); sent.dismissed(); sent.dismissed()
+let sent = lifecycle(); sent.finished(.submitted); sent.finished(.cancelled); sent.abandoned(); sent.dismissed(); sent.dismissed()
 let swiped = lifecycle(); swiped.dismissed(); swiped.finished(.submitted); swiped.dismissed()
 let failed = lifecycle(); failed.finished(.failed("compose-failed")); failed.dismissed()
-let killed = lifecycle(); killed.interrupted(); killed.dismissed()
-let lateResult = lifecycle(); lateResult.finished(.cancelled); lateResult.interrupted(); lateResult.dismissed()
-let neverShown = lifecycle(); neverShown.notPresented(); neverShown.dismissed()
+let killed = lifecycle(); killed.abandoned(); killed.dismissed()
+let lateResult = lifecycle(); lateResult.finished(.cancelled); lateResult.abandoned(); lateResult.dismissed()
 out["settled"] = settled
-let rootController = PresenterLink(appOwned: true, transitioning: false)
-let systemSheet = PresenterLink(appOwned: false, transitioning: false)
-precondition(PresenterCheck.problem(foreground: true, chain: [rootController], overlayBusy: false) == nil)
-precondition(PresenterCheck.problem(foreground: true, chain: [rootController, systemSheet], overlayBusy: false) != nil)
-let lost = lifecycle()
-lost.check(stillThere: true)
-precondition(!lost.isSettled)
-lost.check(stillThere: false)
-precondition(lost.isSettled)
 
-// X during presentation, followed by one dropped UIKit dismissal. A draft the
-// person is still editing must never be dismissed by the presentation watch.
-var closeAttempts: [Bool] = []
-var closed: [MessageOutcome] = []
-let draft = ComposeLifecycle { closed.append($0) }
-func observe(_ attached: Bool, moving: Bool = false) {
-  draft.check(stillThere: attached, transitioning: moving) { animated in closeAttempts.append(animated) }
+// What the sheet does at each look, as "attached/moving@seconds" in and the step out. `x` is a result
+// from the sheet's own X, `gone` the app giving the request up.
+func story(_ looks: [String]) -> [String] {
+  var answers: [String] = []
+  let sheet = ComposeLifecycle { answers.append($0.status + ($0.reason.map { ":" + $0 } ?? "")) }
+  var steps: [String] = []
+  for look in looks {
+    if look == "x" { sheet.finished(.cancelled); continue }
+    if look == "sent" { sheet.finished(.submitted); continue }
+    if look == "gone" { sheet.abandoned(); continue }
+    let parts = look.split(separator: "@")
+    switch sheet.look(attached: parts[0].hasPrefix("up"), moving: parts[0].hasSuffix("moving"), waited: TimeInterval(parts[1])!) {
+    case .wait: steps.append("wait")
+    case .done: steps.append("done")
+    case .close(let animated): steps.append(animated ? "close" : "close now")
+    }
+  }
+  return steps + answers
 }
-observe(true)
-precondition(closeAttempts.isEmpty)
-draft.finished(.cancelled)
-observe(true, moving: true)
-precondition(closeAttempts.isEmpty)
-observe(true)
-precondition(closeAttempts == [true] && closed.isEmpty)
-draft.finished(.submitted)
-observe(true, moving: true)
-observe(true)
-precondition(closeAttempts == [true, false] && closed.isEmpty)
-observe(false)
-observe(true)
-draft.dismissed()
-precondition(closeAttempts == [true, false] && closed == [.cancelled])
-let next = ComposeLifecycle { closed.append($0) }
-next.finished(.submitted)
-next.check(stillThere: true) { animate in precondition(animate); next.dismissed() }
-precondition(closed == [.cancelled, .submitted])
-out["closeAttempts"] = closeAttempts
+out["stories"] = [
+  // Held back by iOS for four seconds, then open for a long time: no answer until the person's.
+  "held": story(["down@0", "down@0.25", "down@4", "up moving@4.2", "up@5", "up@500"]),
+  "heldThenX": story(["down@0", "down@4", "up@5", "x", "up@6", "down@7"]),
+  "sent": story(["up@1", "sent", "x", "up@2", "down@3"]),
+  // A dismissal UIKit dropped, and an X during a transition.
+  "dropped": story(["up@1", "x", "up moving@1", "up@2", "up@3", "up@4", "down@5"]),
+  "swiped": story(["up@1", "down@2"]),
+  // MessageUI gives up before anything shows, iOS never says a word, and a sheet that comes too late.
+  "gaveUp": story(["down@1", "x", "down@6"]),
+  "silent": story(["down@1", "down@9.9", "down@10", "down@61"]),
+  "tooLate": story(["down@1", "down@10", "up@12", "up@13", "down@14"]),
+  "abandonedHeld": story(["down@1", "gone", "down@2", "up@4", "down@5"]),
+]
+
+// What is in the way
+func way(_ chain: [PresenterLink], above: [PresenterLink]? = nil) -> String {
+  guard let found = PresenterCheck.obstacle(chain: chain, above: above) else { return "free" }
+  return [found.reason, found.detail ?? "", found.passing ? "passing" : "stays"].joined(separator: " ")
+}
+let page = PresenterLink(name: "Root", appOwned: true, transitioning: false)
+let screen = PresenterLink(name: "RNSScreen", appOwned: true, transitioning: false)
+let picker = PresenterLink(name: "PHPickerViewController", appOwned: false, transitioning: false)
+let alert = PresenterLink(name: "UIAlertController", appOwned: false, transitioning: false, isAlert: true)
+func changed(_ link: PresenterLink, moving: Bool = false, leaving: Bool = false) -> PresenterLink {
+  var copy = link
+  copy.transitioning = moving
+  copy.leaving = leaving
+  return copy
+}
+out["ways"] = [
+  "chat": way([page]),
+  "systemRoot": way([PresenterLink(name: "UIViewController", appOwned: false, transitioning: false)]),
+  "ownSheet": way([page, screen]),
+  "ownSheetComing": way([page, changed(screen, moving: true)]),
+  "systemSheet": way([page, screen, picker]),
+  "alert": way([page, alert]),
+  "alertComing": way([changed(page, moving: true), changed(alert, moving: true)]),
+  "alertLeaving": way([changed(page, moving: true), changed(alert, moving: true, leaving: true)]),
+  "alertWindow": way([page], above: [page, alert]),
+  "alertWindowLeaving": way([page], above: [page, changed(alert, leaving: true)]),
+  "emptyWindow": way([page], above: [page]),
+  "noScreen": way([]),
+]
 
 // From many threads at once, still one answer.
 var raced = 0

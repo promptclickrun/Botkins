@@ -67,7 +67,7 @@ pub fn billing_of_run(run: &Run) -> &str {
 /// Read from cache, as a share of all the input of the runs counted the current way: nothing with none.
 pub fn cache_hit_rate(input: f64, cache_read: f64, cache_write: f64) -> Option<f64> {
     let all = input + cache_read + cache_write;
-    (all > 0.0).then(|| cache_read / all)
+    (all > 0.0).then_some(cache_read / all)
 }
 
 /// How a finished turn ended: "failed", "stopped", "interrupted" or "finished".

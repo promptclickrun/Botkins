@@ -8,7 +8,7 @@
 mod common;
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::Ordering},
     time::Duration,
 };
 
@@ -254,6 +254,16 @@ scenarios! {
 /// the approval is spent, and the Pay button that is still there is never clicked again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_lost_reply_to_the_click_is_never_sent_again() {
+    leaves_for_another_site(None).await;
+}
+
+/// The same on a slow computer: the browser comes to the page's leaving long after the click was answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_page_that_is_stopped_late_leaves_the_outcome_unknown() {
+    leaves_for_another_site(Some(Duration::from_millis(1200))).await;
+}
+
+async fn leaves_for_another_site(delay: Option<Duration>) {
     let Some(bare) = Bare::new(|_| None, None).await else { return };
     let site = site("lost").await;
     let origin = site.origin.clone();
@@ -267,7 +277,14 @@ async fn a_lost_reply_to_the_click_is_never_sent_again() {
         &args,
         json!({"expectedOrder": review.at("checkout").clone(), "card": {"number": "4242424242424242", "expMonth": 12, "expYear": 2030}, "submit": true}),
     );
+    let slow = match delay {
+        Some(delay) => Some(hold_leaving(&bare.engine, tab_id, delay).await),
+        None => None,
+    };
     let result = bare.payments.run(Action::Card, &request, &context).await.expect("an answer, not an error");
+    if let Some((_, held)) = &slow {
+        assert_eq!(held.load(Ordering::SeqCst), 1, "the page's leaving was held");
+    }
     assert_eq!(result.at("submitted"), &Value::Null, "{result}");
     assert_eq!(result.at("submitUnknown"), &json!(true));
     assert_eq!(result.at("secretTabProtected"), &json!(true));
@@ -284,4 +301,41 @@ async fn a_lost_reply_to_the_click_is_never_sent_again() {
     assert_eq!(events.iter().filter(|path| *path == "/click").count(), 1, "{events:?}");
     assert_eq!(events.iter().filter(|path| *path == "/input").count(), 1, "{events:?}");
     bare.engine.close().await;
+}
+
+/// Pays on a page whose Pay button runs `click`, at a shop that answers `/order` only when the payment has been answered.
+async fn pays(click: &str) {
+    let html = format!(
+        r#"<form method="post" action="/order">{TOTAL}{FIELDS}<button type="button">Pay</button></form>
+        <script>document.querySelector('button').onclick = () => {{ {click} }};</script>"#
+    );
+    let page = document(&html, false);
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let released = Mutex::new(released);
+    let pages = move |path: &str| {
+        if path == "/order" {
+            // In place: the other tasks, and their timers, go on meanwhile.
+            let _ = tokio::task::block_in_place(|| released.lock().expect("the gate").recv_timeout(Duration::from_secs(20)));
+        }
+        Some(("text/html", page.clone()))
+    };
+    let Some(page) = Fixture::serving(pages, "/checkout", None).await else { return };
+    let request = with(&page.reviewed(&page.args(), &page.review(json!({})).await), json!({"card": made_up_card(), "submit": true}));
+    let result = page.card(&request).await.expect("an answer");
+    drop(release);
+    assert_eq!(result.at("submitted"), &json!(true), "{click}: {result}");
+    page.close().await;
+}
+
+/// The shop may take its time with an order: that it was sent to the shop is known before. A page that waits for the shop answers nothing, so
+/// waiting for it would end in "unknown".
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_order_sent_to_a_slow_shop_is_submitted() {
+    pays("document.forms[0].submit()").await;
+}
+
+/// Neither does a page that shows a dialog.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_order_with_a_dialog_after_it_is_submitted() {
+    pays("setTimeout(() => alert('Thank you'), 0)").await;
 }

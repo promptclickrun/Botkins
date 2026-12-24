@@ -2,7 +2,8 @@
 //! desktop/test/providers.test.mjs, providers-codex.test.mjs and provider-cli-ui.test.mjs.
 mod common;
 
-use bk_base::Json;
+use bk_base::{Json, JsonMut};
+use bk_plans::registry::Waits;
 use common::world::{World, codex_script};
 use serde_json::{Value, json};
 
@@ -321,5 +322,196 @@ async fn a_turn_names_the_provider_that_answered_it_and_the_apps_hear_of_the_new
     ] {
         run(id, model, router);
         tokio::time::timeout(std::time::Duration::from_secs(20), changes.changed()).await.expect("read again").expect("told");
+    }
+}
+
+/// A made-up provider with one model. Its status is asked `asked` times, and each answer waits until the test lets it go.
+/// Its models wait for the last status that was asked.
+struct Made {
+    id: &'static str,
+    waits: bool,
+    /// The first request for its status ends with no answer at all.
+    dies: bool,
+    asked: std::sync::atomic::AtomicUsize,
+    /// The answers that may go: the n-th answer waits until there are n.
+    let_go: tokio::sync::watch::Sender<usize>,
+}
+
+impl Made {
+    fn new(id: &'static str, waits: bool) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self::of(id, waits))
+    }
+
+    fn of(id: &'static str, waits: bool) -> Self {
+        Self { id, waits, dies: false, asked: Default::default(), let_go: tokio::sync::watch::channel(0).0 }
+    }
+
+    /// Ends when the `nth` answer may go.
+    fn held(&self, nth: usize) -> impl Future<Output = ()> + Send + use<> {
+        let (mut let_go, waits) = (self.let_go.subscribe(), self.waits);
+        async move {
+            if waits {
+                let _ = let_go.wait_for(|answers| *answers >= nth).await;
+            }
+        }
+    }
+
+    async fn is_asked(&self, times: usize) {
+        while self.asked.load(std::sync::atomic::Ordering::SeqCst) < times {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+}
+
+impl bk_plans::provider::Provider for Made {
+    fn id(&self) -> &str {
+        self.id
+    }
+    fn name(&self) -> String {
+        self.id.to_owned()
+    }
+    fn description(&self) -> String {
+        "Made up.".to_owned()
+    }
+    fn status(&self) -> bk_core::BoxFuture<bk_base::Result<Value>> {
+        let nth = self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let (held, dies) = (self.held(nth), self.dies);
+        Box::pin(async move {
+            held.await;
+            assert!(!dies || nth > 1, "made up: this request ends with no answer");
+            Ok(json!({"installed": true, "connected": true, "signIn": null, "signOut": false, "answer": nth}))
+        })
+    }
+    fn models(&self) -> bk_core::BoxFuture<bk_base::Result<Vec<Value>>> {
+        let (id, held) = (format!("{}-model", self.id), self.held(self.asked.load(std::sync::atomic::Ordering::SeqCst)));
+        Box::pin(async move {
+            held.await;
+            Ok(vec![json!({"id": id, "name": id, "available": true, "recommended": true})])
+        })
+    }
+}
+
+/// Two providers, the first of them slow and the person's default.
+fn slow_default(slow: Made, waits: Option<Waits>) -> (std::sync::Arc<Made>, World, Value) {
+    let (slow, other) = (std::sync::Arc::new(slow), Made::new("other", false));
+    let world = World::with(&["slow", "other"], |config| {
+        config.more = vec![slow.clone(), other];
+        config.waits = waits.unwrap_or_default();
+    });
+    let default = json!({"model": "slow-model", "provider": "slow"});
+    world.ws.write().settings_mut().put("model", default.clone());
+    (slow, world, default)
+}
+
+// Copilot's runtime says that it is there just when whoever looks at the providers waits for its first answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_status_that_is_asked_anew_while_somebody_waits_for_it_never_reads_as_not_connected() {
+    let (slow, world, default) = slow_default(Made::of("slow", true), None);
+    let providers = world.plans.providers().clone();
+    let looks = async { world.call("providers", vec![json!(true)]).await.expect("the providers") };
+    let changes = async {
+        slow.is_asked(1).await;
+        providers.invalidate(Some("slow"));
+        slow.let_go.send_replace(1);
+    };
+    let (list, ()) = tokio::join!(looks, changes);
+    assert_eq!(world.ws.read().settings().get("model"), Some(&default), "the person's default model moved to another provider");
+    assert_eq!((find(&list, "slow")["installed"].clone(), find(&list, "slow")["connected"].clone()), (json!(true), json!(true)), "{list}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_from_before_a_change_is_not_kept_for_the_question_after_it() {
+    let slow = Made::new("slow", true);
+    let world = World::with(&["slow"], |config| config.more = vec![slow.clone()]);
+    let providers = world.plans.providers().clone();
+    let ask = || {
+        let providers = providers.clone();
+        tokio::spawn(async move { providers.status_of("slow").await.expect("asked").expect("slow")["answer"].clone() })
+    };
+    let before = ask();
+    slow.is_asked(1).await;
+    // A sign-in or a sign-out: what was said before is old.
+    providers.invalidate(Some("slow"));
+    let after = ask();
+    slow.is_asked(2).await;
+    slow.let_go.send_replace(1);
+    assert_eq!(before.await.expect("ended"), json!(1), "whoever asked before gets that answer");
+    slow.let_go.send_replace(2);
+    assert_eq!(after.await.expect("ended"), json!(2));
+    assert_eq!(ask().await.expect("ended"), json!(2), "and the new one is what is kept");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn models_stay_in_the_list_when_the_status_is_asked_anew_while_it_is_made() {
+    let (slow, world, _) = slow_default(Made::of("slow", true), None);
+    let providers = world.plans.providers().clone();
+    let looks = async { providers.models(false, None).await.expect("the models") };
+    let changes = async {
+        slow.is_asked(1).await;
+        providers.invalidate(Some("slow"));
+        slow.let_go.send_replace(1);
+    };
+    let (list, ()) = tokio::join!(looks, changes);
+    assert!(list.iter().any(|model| model.text("provider") == Some("slow")), "{list:?}");
+}
+
+// A runtime that came back is asked again, and may take its time.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_known_stands_until_a_provider_that_is_asked_again_has_answered() {
+    let (slow, world, default) = slow_default(Made::of("slow", true), Some(Waits { status_ms: 100, models_ms: 100 }));
+    let providers = world.plans.providers().clone();
+    slow.let_go.send_replace(1);
+    let listed = |list: Vec<Value>| list.iter().any(|model| model.text("provider") == Some("slow"));
+    assert!(listed(providers.models(false, None).await.expect("the models")));
+    providers.outdate("slow");
+    let list = world.call("providers", vec![]).await.expect("the providers");
+    let row = find(&list, "slow");
+    assert_eq!(
+        (slow.asked.load(std::sync::atomic::Ordering::SeqCst), row["connected"].clone(), row["starting"].clone()),
+        (2, json!(true), json!(true)),
+        "{list}"
+    );
+    assert!(listed(providers.models(false, None).await.expect("the models")), "its models stay in the list");
+    assert_eq!(world.ws.read().settings().get("model"), Some(&default));
+    slow.let_go.send_replace(2);
+    let answered = async {
+        while find(&world.call("providers", vec![]).await.expect("the providers"), "slow")["answer"] != 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), answered).await.expect("the new answer counts");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_that_ends_without_an_answer_reads_as_starting_and_is_asked_again() {
+    let (_, world, default) = slow_default(Made { dies: true, ..Made::of("slow", false) }, None);
+    let list = world.call("providers", vec![]).await.expect("the providers");
+    let row = find(&list, "slow");
+    assert_eq!((row["connected"].clone(), row["starting"].clone()), (json!(false), json!(true)), "{list}");
+    assert_eq!(world.ws.read().settings().get("model"), Some(&default));
+    let again = world.call("providers", vec![]).await.expect("the providers");
+    assert_eq!((find(&again, "slow")["connected"].clone(), find(&again, "slow")["answer"].clone()), (json!(true), json!(2)), "{again}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_provider_that_says_it_is_signed_out_or_off_loses_the_default_model() {
+    // Its status never comes here, so its own models are not there to move to.
+    let (_, world, default) = slow_default(Made::of("slow", true), Some(Waits { status_ms: 20, models_ms: 20 }));
+    let other = json!({"id": "other", "name": "other", "enabled": true, "connected": true});
+    let cases = [
+        (json!({"enabled": true, "connected": true}), false),
+        (json!({"enabled": true}), false),
+        (json!({"enabled": true, "connected": null}), false),
+        (json!({"enabled": true, "connected": false, "starting": true}), false),
+        (json!({"enabled": true, "connected": false, "error": "It stopped."}), false),
+        (json!({"enabled": true, "connected": false}), true),
+        (json!({"enabled": false, "connected": false}), true),
+    ];
+    for (mut row, moves) in cases {
+        world.ws.write().settings_mut().put("model", default.clone());
+        row.put("id", "slow");
+        assert_eq!(world.plans.adopt_default_model(&[row.clone(), other.clone()]).await, moves, "{row}");
+        let now = world.ws.read().settings().at("model").text("provider").map(str::to_owned);
+        assert_ne!((now.as_deref() == Some("slow")), moves, "{row}: {now:?}");
     }
 }

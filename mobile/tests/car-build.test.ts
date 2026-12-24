@@ -29,6 +29,18 @@ test("the switch adds the entitlement and the car's scene, and keeps the phone's
   await assert.rejects(run("infoPlist", {}), /no phone scene/);
 });
 
+test("React Native's timers can still be put on the clock behind a locked iPhone (CarTimers.m)", () => {
+  const ours = read("modules/botkins-car/ios/CarTimers.m");
+  const timing = read("node_modules/react-native/React/CoreModules/RCTTiming.mm");
+  assert.match(ours, /NSClassFromString\(@"RCTTiming"\)/);
+  for (const name of ["appDidMoveToBackground", "appDidMoveToForeground"]) {
+    assert.ok(ours.includes(`NSSelectorFromString(@"${name}")`));
+    assert.ok(timing.includes(`- (void)${name}\n`), name + " is gone from React Native: look at CarTimers.m again");
+  }
+  assert.match(timing, /@synthesize pauseCallback/);
+  assert.match(read("node_modules/react-native/React/Base/RCTDisplayLink.m"), /observer\.pauseCallback = \^/, "how CarTimers.m finds the timers");
+});
+
 test("the native half follows Apple's rules for the car", () => {
   const scene = read("plugins/carplay/CarScene.swift");
   assert.match(scene, /@available\(iOS 26\.4, \*\)\nfinal class CarScene/);

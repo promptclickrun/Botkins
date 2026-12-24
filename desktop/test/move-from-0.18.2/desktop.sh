@@ -86,7 +86,7 @@ lanes() {
   hijack_on
   app_start "$OLD"
   local preview answer
-  step "0.18.3 is a prerelease: the app is not offered it"
+  step "$NEW is a prerelease: the app is not offered it"
   publish "$OLD" "$NEW:prerelease"
   for preview in false true; do
     preview_switch "$preview"
@@ -95,7 +95,7 @@ lanes() {
     [ "$(json .latest <<< "$answer")" != "$NEW" ] && [ "$(json .status <<< "$answer")" = current ] || fail "0.18.2 was offered a prerelease with preview builds $preview: $answer"
   done
   [ "$(current)" = "/opt/botkins/botkins-desktop-$OLD$SUFFIX" ] || fail "current moved."
-  step "0.18.3 is promoted: the app is offered it"
+  step "$NEW is promoted: the app is offered it"
   publish "$OLD" "$NEW"
   for preview in true false; do
     preview_switch "$preview"
@@ -138,18 +138,23 @@ update() {
   phone_chats "And from the phone, after the update"
   app_doctor
 
-  step "What 0.18.3 finds of the old helper and units"
-  local answer
-  answer=$(update_status)
-  say "Update status: $answer"
-  [ "$(json .back?.canInstall <<< "$answer")" != true ] || fail "A button to go back is offered, which the old helper cannot do."
-  preview_switch true
-  look
-  [ "$(json .back?.canInstall <<< "$answer")" != true ] || fail "A button to go back is offered with preview builds on, which the old helper cannot do."
-  preview_switch false
-  say "$(systemctl show 'botkins-update@back.service' 'botkins-update@preview.service' -p Id -p LoadState | tr '\n' ' ')"
-  # What the old units do when started, as a newer app could start them.
+  step "What $NEW finds of the $HELPER helper and its units"
+  local answer preview button=false
+  # The helper that came with 0.18.2 can't go back. This checkout's can, so with it the app has a button.
+  [ "$HELPER" != checkout ] || button=true
+  # On the stand-in $NEW is the latest release, so the way back is $OLD, whatever the real GitHub has today.
   hijack_on
+  for preview in true false; do
+    preview_switch "$preview"
+    say "Preview builds $preview"
+    look
+    say "Going back: $(json .back <<< "$answer")"
+    [ "$(json '.back?.version' <<< "$answer")" = "$OLD" ] || fail "Going back to $OLD is not offered with preview builds $preview: $answer"
+    [ "$(json '.back?.canInstall' <<< "$answer")" = "$button" ] || fail "With the $HELPER helper and preview builds $preview, a button to go back should be $button: $answer"
+  done
+  say "$(systemctl show 'botkins-update@back.service' 'botkins-update@preview.service' -p Id -p LoadState | tr '\n' ' ')"
+  # What the units do when they are started. The checkout's helper does look for $OLD, and leaves it: the release
+  # key signed $OLD, and this computer trusts only the run's own.
   local kind
   for kind in back preview; do
     say "── botkins-update@$kind.service, started by the app's user"
@@ -157,6 +162,7 @@ update() {
     # The helper's own words for why, without the service manager's and the stack's.
     sudo journalctl --no-pager -o cat -u "botkins-update@$kind.service" | grep -v -E "^ +at |^botkins-update@|^Failed to start|^Starting " | tail -n 8 || true
     [ "$(current)" = "/opt/botkins/botkins-desktop-$NEW$SUFFIX" ] || fail "botkins-update@$kind.service changed the version."
+    [ "$HELPER $kind" != "checkout back" ] || sudo journalctl --no-pager -o cat -u "botkins-update@$kind.service" | grep "No public key" > /dev/null || fail "The way back did not end at the signature of $OLD."
   done
   hijack_off
   app_up "$NEW"
@@ -241,9 +247,9 @@ says_in_chats_now() {
   says_in_chats now "$1"
 }
 
-# 0.18.3 with the old helper and a later stable release: the helper is all that installs it.
+# The new version and a later stable release: the helper on the computer is all that installs it.
 later() {
-  step "A later stable release, installed from 0.18.3 by the helper that is on the computer"
+  step "A later stable release, installed from $NEW by the helper that is on the computer"
   local next=${NEW%.*}.$((${NEW##*.} + 1)) work
   [ "$(current)" = "/opt/botkins/botkins-desktop-$NEW$SUFFIX" ] || fail "This step starts on $NEW."
   work=$(mktemp -d "$MOVE/next-XXXXXX")

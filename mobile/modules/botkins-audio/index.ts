@@ -17,7 +17,14 @@ export type DuplexOptions = {
   outputRate: number;
   /** Use the phone speaker or the connected call accessory / earpiece. */
   speaker?: boolean;
+  /** Talking by turns: one side has the sound at a time, so there is no echo cancelling. */
+  turns?: boolean;
 };
+
+/** What the phone understood in one turn of speech. `final`: this phrase won't change any more. */
+export type Heard = { turn: number; text: string; final: boolean };
+/** The turn's words are all there. `problem`: why there may be none ("moved": the microphone changed). Silence isn't one. */
+export type HeardAll = { turn: number; problem?: "not-allowed" | "unavailable" | "failed" | "moved" };
 
 type Native = {
   /** Asks for the microphone if it has to, then starts both ways. Rejects with a plain sentence when the microphone is refused. */
@@ -31,6 +38,17 @@ type Native = {
   /** Moves the sound to the speaker or the earpiece while a call is under way. */
   setSpeaker(on: boolean): void;
   stop(): Promise<void>;
+  // Talking by turns (`turns: true`). An older build has none of these.
+  /** Turns speech into words with the phone's own recognizer. Its events carry `turn`. No `language`: the phone's own. */
+  hear?(options: { turn: number; language?: string; onDevice: boolean }): void;
+  /** Stops listening; the last words still come. */
+  hearStop?(): void;
+  /** Stops listening and drops the words. */
+  hearCancel?(): void;
+  /** Plays a sound file to its end. False when it was cut off: by `flush`, a phone call, or a change of the car's sound. */
+  playFile?(uri: string, rate: number): Promise<boolean>;
+  addListener(name: "heard", listener: (event: Heard) => void): EventSubscription;
+  addListener(name: "heardAll", listener: (event: HeardAll) => void): EventSubscription;
   addListener(name: "frame", listener: (frame: AudioFrame) => void): EventSubscription;
   /** How loud what is playing is, 0 to 1, a few times a second. */
   addListener(name: "output", listener: (event: { level: number }) => void): EventSubscription;

@@ -626,7 +626,7 @@ impl Orchestration for RouterHost {
                         && pin.at("source") == choice.at("source")
                         && pin.at("reasoningEffort") == choice.at("reasoningEffort")
                 };
-                let human = !host_dispatch && !run.extra.truthy("taskReviewId") && (chat_model.as_ref().is_some_and(&same) || same(scope.at("ownerPin")));
+                let human = !host_dispatch && !run.extra.truthy("taskReviewId") && (chat_model.as_ref().is_some_and(same) || same(scope.at("ownerPin")));
                 let requested = same(run.extra.at("dispatchModel")).then(|| run.extra.at("dispatchModel").text("reasoningEffort").map(str::to_owned)).flatten();
                 let attachments = turn.state().more.at("attachments").clone();
                 (run, scope, human, requested, host_dispatch && chat_model.is_some(), attachments)

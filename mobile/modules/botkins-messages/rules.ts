@@ -66,14 +66,24 @@ export type MessageCapabilities = {
  * How a request ended. `submitted` means the person tapped Send in the sheet and Messages accepted the
  * message for sending; it never means delivered. Only `submitted` and `cancelled` mean the sheet was
  * shown; every other status means it never was (or, for `failed`, that the sheet reported a failure).
+ * `detail` is the class of what was in the way, for a report: never text from the screen.
  */
 export type MessageOutcome =
   | { status: "submitted" }
   | { status: "cancelled"; reason?: "interrupted" }
-  | { status: "failed"; reason: "compose-failed" | "unknown-result" | "native-error" }
-  | { status: "busy"; reason: "in-progress" | "presenter" }
+  | { status: "failed"; reason: "compose-failed" | "unknown-result" | "native-error" | "not-shown" }
+  | { status: "busy"; reason: MessageBusy; detail?: string }
   | { status: "unavailable"; reason: MessageUnavailable }
   | { status: "invalid"; reason: MessageInvalid; index?: number };
+
+export type MessageBusy =
+  | "in-progress" // an earlier draft is still open
+  | "moving" // the screen kept changing (a transition, a sheet on its way out)
+  | "alert" // an alert is open
+  | "system-sheet" // a picker, a share sheet or another sheet of iOS is open
+  | "window" // a window over the app's has the keyboard
+  | "no-screen" // no screen of the app is in front
+  | "presenter"; // an older build, which doesn't say
 
 export type MessageUnavailable =
   | "platform" // not an iPhone build
@@ -106,15 +116,25 @@ export function describeOutcome(outcome: MessageOutcome): string {
     case "cancelled":
       return outcome.reason === "interrupted" ? "The Messages sheet closed before the person sent the message." : "The person closed the Messages sheet without sending.";
     case "failed":
-      return "Messages couldn't send that message.";
+      return outcome.reason === "not-shown" ? "The Messages sheet didn't open on the phone. Nothing was sent." : "Messages couldn't send that message.";
     case "busy":
-      return outcome.reason === "in-progress" ? "A Messages sheet is already open on the phone." : "The phone is showing something else. Close it and try again.";
+      return BUSY[outcome.reason] + (outcome.detail ? " (" + outcome.detail + ")" : "");
     case "unavailable":
       return UNAVAILABLE[outcome.reason];
     case "invalid":
       return INVALID[outcome.reason] + (outcome.index === undefined ? "" : " (attachment " + (outcome.index + 1) + ")");
   }
 }
+
+const BUSY: Record<MessageBusy, string> = {
+  "in-progress": "An earlier text draft is still open on the phone. The person needs to send or close it first.",
+  moving: "The phone's screen kept changing, so the draft didn't open. Try once more.",
+  alert: "An alert is open on the phone. The person needs to answer it first.",
+  "system-sheet": "Another sheet is open on the phone. The person needs to close it first.",
+  window: "Something is open over Botkins on the phone. The person needs to close it first.",
+  "no-screen": "Botkins had no screen ready on the phone. Try once more.",
+  presenter: "The phone is showing something else. Close it and try again.",
+};
 
 const UNAVAILABLE: Record<MessageUnavailable, string> = {
   platform: "The Messages sheet is only on iPhone.",
@@ -207,15 +227,18 @@ const STATUSES = new Set(["submitted", "cancelled", "failed", "busy", "unavailab
 /** What the native half answered, checked; anything unexpected is a failure, never a success. */
 export function outcomeOf(raw: unknown): MessageOutcome {
   if (!raw || typeof raw !== "object") return { status: "failed", reason: "native-error" };
-  const { status, reason, index } = raw as { status?: unknown; reason?: unknown; index?: unknown };
+  const { status, reason, index, detail } = raw as { status?: unknown; reason?: unknown; index?: unknown; detail?: unknown };
   if (typeof status !== "string" || !STATUSES.has(status)) return { status: "failed", reason: "native-error" };
   const out: Record<string, unknown> = { status };
   if (typeof reason === "string") out.reason = reason;
   if (typeof index === "number" && Number.isInteger(index) && index >= 0) out.index = index;
   if (status === "submitted") return { status: "submitted" };
   if (status === "cancelled") return reason === "interrupted" ? { status, reason } : { status };
-  if (status === "failed") return { status, reason: reason === "compose-failed" || reason === "unknown-result" ? reason : "native-error" };
-  if (status === "busy") return { status, reason: reason === "in-progress" ? reason : "presenter" };
+  if (status === "failed") return { status, reason: reason === "compose-failed" || reason === "unknown-result" || reason === "not-shown" ? reason : "native-error" };
+  if (status === "busy") {
+    const known = Object.hasOwn(BUSY, String(reason)) ? (reason as MessageBusy) : "presenter";
+    return { status, reason: known, ...(typeof detail === "string" && /^[A-Za-z_][\w.<>]{0,79}$/.test(detail) && { detail }) };
+  }
   if (status === "unavailable") return Object.hasOwn(UNAVAILABLE, String(reason)) ? (out as MessageOutcome) : { status: "failed", reason: "native-error" };
   return Object.hasOwn(INVALID, String(reason)) ? (out as MessageOutcome) : { status: "failed", reason: "native-error" };
 }

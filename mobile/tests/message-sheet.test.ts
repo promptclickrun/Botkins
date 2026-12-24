@@ -105,6 +105,65 @@ test("the native answer is checked: nothing unexpected becomes a send, and no ou
   assert.match(describeOutcome({ status: "submitted" }), /Delivery isn't confirmed/);
 });
 
+test("a busy phone names what is in the way, in words for a bot", () => {
+  const said = (raw: unknown) => {
+    const outcome = outcomeOf(raw);
+    return [outcome, describeOutcome(outcome)] as const;
+  };
+  for (const [reason, detail, words] of [
+    ["in-progress", undefined, /earlier text draft is still open/],
+    ["moving", "RNSScreen", /kept changing.*\(RNSScreen\)/],
+    ["alert", "UIAlertController", /An alert is open.*\(UIAlertController\)/],
+    ["system-sheet", "PHPickerViewController", /Another sheet is open.*\(PHPickerViewController\)/],
+    ["window", "UIViewController", /open over Botkins/],
+    ["no-screen", undefined, /no screen ready/],
+    ["presenter", undefined, /showing something else/],
+  ] as const) {
+    const [outcome, text] = said({ status: "busy", reason, detail });
+    assert.deepEqual(outcome, { status: "busy", reason, ...(detail && { detail }) });
+    assert.match(text, words);
+  }
+  // Only a class name passes as the detail, and a reason this build doesn't know isn't passed on.
+  assert.deepEqual(outcomeOf({ status: "busy", reason: "alert", detail: "Delete “Mom”?" }), { status: "busy", reason: "alert" });
+  assert.deepEqual(outcomeOf({ status: "busy", reason: "made-up" }), { status: "busy", reason: "presenter" });
+  const [late, text] = said({ status: "failed", reason: "not-shown" });
+  assert.deepEqual(late, { status: "failed", reason: "not-shown" });
+  assert.match(text, /didn't open.*Nothing was sent/);
+});
+
+test("the bot gets the whole answer to its draft: status, reason and what was in the way", async (t) => {
+  const load = createRequire(__filename);
+  const replace = (path: string, exports: unknown) => {
+    const id = load.resolve(path);
+    const replacement = new Module(id);
+    replacement.exports = exports;
+    replacement.loaded = true;
+    load.cache[id] = replacement;
+  };
+  const fake = fakeNative();
+  t.after(() => { for (const path of ["react-native", "../modules/botkins-messages", "../src/device/messages"]) delete load.cache[load.resolve(path)]; });
+  replace("react-native", { Alert: {}, AppState: { currentState: "active" } });
+  replace("../src/state/link", { callHost: async () => { throw new Error("not used"); } });
+  replace("../src/device/contacts", { contactCandidates: async () => [] });
+  replace("../modules/botkins-messages", { ...load("../modules/botkins-messages/rules"), messageSheet: sheetWith(fake) });
+  const { composeMessage } = load("../src/device/messages") as typeof import("../src/device/messages");
+  const context = { askId: "ask", deviceId: "phone", host: "one", agent: "bot", attended: true, isCurrent: () => true };
+  const answer = async (native: unknown) => {
+    const waiting = composeMessage({ body: "On my way", to: ["+1 555 0100"] }, context);
+    await flush();
+    await flush();
+    fake.end(native);
+    return waiting;
+  };
+  assert.deepEqual(await answer({ status: "busy", reason: "alert", detail: "UIAlertController" }), {
+    status: "busy", reason: "alert", detail: "UIAlertController",
+    message: "An alert is open on the phone. The person needs to answer it first. (UIAlertController)",
+  });
+  assert.deepEqual(await answer({ status: "submitted" }), { status: "submitted", message: "The person sent the message from the Messages sheet. Delivery isn't confirmed." });
+  assert.deepEqual(await answer({ status: "cancelled" }), { status: "cancelled", message: "The person closed the Messages sheet without sending." });
+  assert.equal(fake.composed.length, 3);
+});
+
 test("each delegate result settles its request once, and the sheet is the real compose call with the draft", async () => {
   const fake = fakeNative();
   const sheet = sheetWith(fake);
@@ -373,10 +432,34 @@ test("MessageStaging.swift: rules, staging and one settle per sheet", { skip: !s
       { status: "failed", reason: "compose-failed" },
       { status: "cancelled", reason: "interrupted" },
       { status: "cancelled" },
-      { status: "busy", reason: "presenter" },
     ]);
     assert.equal(seen.raced, 1);
-    assert.deepEqual(seen.closeAttempts, [true, false]);
+    assert.deepEqual(seen.stories, {
+      // iOS holds the sheet back at first. That is never an answer, or the sheet loses its X (iOS 27).
+      held: ["wait", "wait", "wait", "wait", "wait", "wait"],
+      heldThenX: ["wait", "wait", "wait", "close", "done", "cancelled"],
+      sent: ["wait", "close", "done", "submitted"],
+      dropped: ["wait", "wait", "close", "close now", "close now", "done", "cancelled"],
+      swiped: ["wait", "done", "cancelled:interrupted"],
+      gaveUp: ["wait", "wait", "failed:not-shown"],
+      silent: ["wait", "wait", "wait", "done", "failed:not-shown"],
+      tooLate: ["wait", "wait", "close", "close now", "done", "failed:not-shown"],
+      abandonedHeld: ["wait", "wait", "close now", "done", "cancelled:interrupted"],
+    });
+    assert.deepEqual(seen.ways, {
+      chat: "free",
+      systemRoot: "free",
+      ownSheet: "free",
+      ownSheetComing: "moving RNSScreen passing",
+      systemSheet: "system-sheet PHPickerViewController stays",
+      alert: "alert UIAlertController stays",
+      alertComing: "alert UIAlertController stays",
+      alertLeaving: "moving UIAlertController passing",
+      alertWindow: "alert UIAlertController stays",
+      alertWindowLeaving: "window UIAlertController passing",
+      emptyWindow: "window Root passing",
+      noScreen: "no-screen  passing",
+    });
   } finally {
     rmSync(out, { recursive: true, force: true });
   }

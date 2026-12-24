@@ -49,8 +49,7 @@ jobs:
           node-version: 24
       - name: Install the Rust toolchain, and what builds for older systems too
         run: |
-          rustup toolchain install stable --profile minimal && rustup default stable
-          rustup target add ${{ matrix.triple }}
+          (cd rust && rustup toolchain install && rustc --version)
           python3 -m venv "$RUNNER_TEMP/zig"
           "$RUNNER_TEMP/zig/bin/pip" install --quiet cargo-zigbuild ziglang
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"

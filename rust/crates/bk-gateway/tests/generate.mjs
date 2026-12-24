@@ -6,7 +6,7 @@
 // Nothing here reads a credential or the network. Each file in cases/ adds its own vectors.
 import { flush } from "./lib.mjs";
 
-const parts = ["a-plans", "b-copilot", "c-chatgpt", "d-opencode", "e-keyed", "f-prompt", "g-scrub", "h-names", "i-results", "j-fit", "k-compaction", "l-usage", "m-tools", "n-rewrite", "o-sessions", "p-context", "r-session", "s-misc", "z-gateway"];
+const parts = ["a-plans", "b-copilot", "c-chatgpt", "d-opencode", "e-keyed", "f-prompt", "g-scrub", "h-names", "i-results", "j-fit", "l-usage", "m-tools", "n-rewrite", "o-sessions", "p-context", "r-session", "s-misc", "z-gateway"];
 for (const part of parts) {
   try {
     await import("./cases/" + part + ".mjs");

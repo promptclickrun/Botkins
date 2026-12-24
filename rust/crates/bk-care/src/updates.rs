@@ -255,7 +255,7 @@ fn idle_state(current: &str) -> Map {
 
 impl AppUpdates {
     pub fn new(updater: Arc<dyn Updater>, options: UpdateOptions) -> Arc<Self> {
-        Arc::new(Self {
+        let this = Arc::new(Self {
             state: Mutex::new(idle_state(&options.current)),
             unit_missing: Mutex::new(options.unit_missing.clone()),
             updater,
@@ -270,7 +270,9 @@ impl AppUpdates {
             earlier: Mutex::new(None),
             stays: Mutex::new(false),
             auto_task: Mutex::new(None),
-        })
+        });
+        this.as_it_was();
+        this
     }
 
     pub fn options(&self) -> &UpdateOptions {
@@ -437,6 +439,9 @@ impl AppUpdates {
         };
         let Some(on) = on.as_bool() else { refuse!("Say on or off.") };
         auto.set(on);
+        // From now on it is the person's own choice, however a going back ends.
+        *self.stays.lock() = false;
+        self.settled();
         if on {
             self.auto_install();
             if ["idle", "current", "error"].iter().any(|status| self.status_is(status)) {
@@ -831,6 +836,10 @@ impl AppUpdates {
             && !self.options.installer_stays
             && let Some(auto) = &self.options.auto
         {
+            // Noted first: the installer ends this host, and may put it back after that.
+            if let Some(Err(error)) = self.options.data.as_deref().map(|data| moved::leaving(data, to)) {
+                self.updater.log(&format!("What Botkins is left for was not noted: {}", error.message()));
+            }
             auto.set(false);
             *self.stays.lock() = true;
             self.updater.log(&format!("Installing updates by itself is switched off, so that Botkins {to} stays."));
@@ -843,6 +852,23 @@ impl AppUpdates {
             && let Some(auto) = &self.options.auto
         {
             auto.set(true);
+            self.settled();
+        }
+    }
+
+    /// Going back did not go, and this host was ended before it could tell: at its next start the choice is what it was.
+    fn as_it_was(&self) {
+        let (Some(data), Some(auto)) = (&self.options.data, &self.options.auto) else { return };
+        if moved::came_back(data, &self.options.current) {
+            auto.set(true);
+            self.updater.log("Going back to an earlier Botkins did not go, so installing updates by itself is on again.");
+        }
+        self.settled();
+    }
+
+    fn settled(&self) {
+        if let Some(data) = &self.options.data {
+            moved::settled(data);
         }
     }
 

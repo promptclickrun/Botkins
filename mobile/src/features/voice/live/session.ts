@@ -67,6 +67,12 @@ export type LiveSessionOptions = {
 
 /** Calls that have the phone's sound now. A new one waits for them, so neither closes the other's audio session. */
 const sounding = new Set<object>();
+/** A talk by turns that keeps the sound open counts as a call here. Answers with how to give it back. */
+export function holdSound(): () => void {
+  const holder = {};
+  sounding.add(holder);
+  return () => void sounding.delete(holder);
+}
 /** Resolves once no call on this phone has the sound, or after `ms`. */
 export async function voiceQuiet(ms = 2_000): Promise<void> {
   for (const until = Date.now() + ms; sounding.size && Date.now() < until; ) await new Promise((resolve) => setTimeout(resolve, 50));
@@ -294,6 +300,7 @@ export class LiveSessionController {
     const words = this.options.words ?? ((text: string) => text);
     const work = provider === "codex" ? null : (this.work = followChat(chat, {
       waitMs: askWaitMs(provider),
+      drives: this.options.place === "car",
       // Each step of a late answer leaves a mark without its words (trace.ts), so a silent call can be followed.
       tell: async (text, about) => {
         traceVoice("answer-offered", text.length);

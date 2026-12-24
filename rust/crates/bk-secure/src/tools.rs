@@ -23,7 +23,7 @@ use crate::{
     app_fill::AppFillPermission,
     browser::{Browser, BrowserCall, Found, Looking, Resolved, resolve_browser_target},
     inputs::{GRANT_TTL_MS, SecureInputs},
-    outcome::extension_outcome,
+    outcome::{extension_outcome, put_unproven},
     perform::{Adapters, Fetch, NativeFill, PageFill, Perform, Real, Signal, TabFiller, UsePlan, Values},
     plan::{
         CREDENTIAL_FIELD_SOURCES, MAX_SECURE_FIELDS, REQUEST_SECURE_SCHEMA_OPS, SECURE_FIELD_KINDS, SECURE_PRESETS, describe, operation_words, parse_target,
@@ -749,6 +749,9 @@ async fn use_secure_input(ctx: Ctx, args: Value) -> Result<Answer> {
                 out.put("applied", true);
                 if let Some(effect) = result.as_ref().filter(|result| result.has("effect")).map(|result| result.at("effect").clone()) {
                     out.put("effect", effect);
+                }
+                if let Some(result) = &result {
+                    put_unproven(&mut out, result);
                 }
                 return Ok(Answer::Text(js::stringify(&Value::Object(out))));
             }

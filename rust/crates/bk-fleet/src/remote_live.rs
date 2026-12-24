@@ -290,10 +290,13 @@ impl Inner {
             move || changed.notify_one()
         }));
         let watching = Arc::downgrade(&work);
+        let (bound, chat_id) = (call.bound.clone(), call.chat_id.clone());
         let looking = self.runtime.spawn(async move {
             loop {
                 changed.notified().await;
                 let Some(work) = watching.upgrade() else { return };
+                // The window may look at other chats meanwhile, which replaces what that computer sends.
+                bound.follow(&chat_id);
                 work.changed();
             }
         });
@@ -471,8 +474,13 @@ impl RemoteLive {
     /// binds the call to the computer and client shown now, that chat and the chosen provider, and gives
     /// back an opaque handle for its start.
     pub fn begin(&self, chat_id: &str, options: &BeginOptions) -> Result<String> {
+        self.begin_on((self.inner.options.bind)(), chat_id, options)
+    }
+
+    /// [`begin`](Self::begin) on a computer of the unified view, whose bot the call is with. `chat_id` is
+    /// that computer's own id.
+    pub fn begin_on(&self, bound: Arc<dyn LiveBound>, chat_id: &str, options: &BeginOptions) -> Result<String> {
         let inner = &self.inner;
-        let bound = (inner.options.bind)();
         if !bound.capabilities().iter().any(|name| name == "live-endpoint-v1") {
             return Err(Error::new(needs_update(&bound.name())));
         }
@@ -779,6 +787,12 @@ impl RemoteLive {
     /// Whether the session is a call of this window.
     pub fn has(&self, session_id: &str) -> bool {
         self.inner.book.lock().calls.contains_key(session_id)
+    }
+
+    /// Whether a session or a handle is of a call here, open or about to be.
+    pub fn knows(&self, id: &str) -> bool {
+        let book = self.inner.book.lock();
+        book.calls.contains_key(id) || book.pending.contains_key(id) || book.starting.contains_key(id)
     }
 
     /// How many calls are open.

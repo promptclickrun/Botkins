@@ -44,7 +44,8 @@ jobs:
         with:
           node-version: 24
       - name: Install the Rust toolchain
-        run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add x86_64-pc-windows-msvc
+        working-directory: rust
+        run: rustup toolchain install && rustc --version
       - uses: actions/cache@v6
         with:
           path: |
@@ -53,7 +54,7 @@ jobs:
             ~/.cargo/git
             ~/.cache/cargo-xwin
             rust/target
-          key: windows-app-xwin-${{ hashFiles('rust/Cargo.lock') }}
+          key: windows-app-xwin-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
       - name: Install what a Windows build needs on Linux
         run: |
           sudo apt-get update -q

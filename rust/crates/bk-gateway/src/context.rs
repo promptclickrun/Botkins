@@ -1,12 +1,11 @@
 //! Each Botkins session's fitting state, kept across restarts. Follows `BotkinsContexts` in
 //! `desktop/desktop/harness/botkins-context.mjs`.
 //!
-//! The engine keeps the whole conversation and none of what the gateway cleared or left out, so each
-//! session's state is kept in a file of its own in Botkins' data folder (`<dir>/<bridge>.json`). A
-//! restart then sends the conversation as it was last sent: what was cleared stays cleared, and the
-//! cached prefix holds.
+//! The engine keeps the whole conversation and none of what the gateway left out, so each session's
+//! state is kept in a file of its own in Botkins' data folder (`<dir>/<bridge>.json`). A restart then
+//! sends the conversation as it was last sent, and the cached prefix holds.
 //!
-//! A batch cleared or an image left out is written at once (they are rare, and losing one would send
+//! An image left out or a result given back is written at once (they are rare, and losing one would send
 //! the whole conversation differently); a new meter line within ten seconds; the time of the last
 //! request at most every half minute; all of it by `flush`. A one-off session
 //! (`settings.temporary`) is never written.
@@ -47,7 +46,7 @@ static FILE_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A
 pub struct ContextState {
     /// The images it left out.
     pub images: ImageCapState,
-    /// The tool results it cleared: call id → stub.
+    /// The tool results a release up to 0.18.4 cleared and this chat hasn't got back: call id → stub.
     pub cleared: IndexMap<String, String>,
     /// The model meter's lines: call id → line.
     pub meter: IndexMap<String, String>,
@@ -55,8 +54,6 @@ pub struct ContextState {
     pub settings: Option<Value>,
     /// When it last reached the model, in ms; 0 for never.
     pub last_at: i64,
-    /// How many tool results the request of the last sweep had.
-    pub results_at_sweep: Option<usize>,
 }
 
 impl ContextState {
@@ -183,9 +180,6 @@ impl BotkinsContexts {
         state.meter = pairs(kept.at("meter"));
         if let Some(at) = kept.number("lastAt").filter(|at| at.is_finite() && *at > 0.0) {
             state.last_at = at as i64;
-        }
-        if let Some(at) = kept.whole("resultsAtSweep").filter(|at| *at >= 0) {
-            state.results_at_sweep = Some(at as usize);
         }
         Some(state)
     }
@@ -317,7 +311,6 @@ impl BotkinsContexts {
         let text = js::stringify(&json!({
             "v": 1,
             "lastAt": state.last_at,
-            "resultsAtSweep": state.results_at_sweep,
             "images": state.images.evicted.iter().collect::<Vec<_>>(),
             "cleared": state.cleared.iter().map(|(id, stub)| json!([id, stub])).collect::<Vec<_>>(),
             "meter": state.meter.iter().map(|(id, line)| json!([id, line])).collect::<Vec<_>>(),

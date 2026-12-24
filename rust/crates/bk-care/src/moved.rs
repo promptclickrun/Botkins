@@ -36,6 +36,10 @@ use crate::{
 /// What says where the data came from and how its copy goes, in the data folder. It stays when a
 /// person takes the copies away, so the way back to where they came from is still offered.
 pub const RECORD: &str = "moved-from.json";
+/// The release that this one was left for, in the data folder, with installing by itself switched off so that it stays.
+const LEFT_FOR: &str = "went-back.json";
+/// How long after that an installer may still put this version back: it gives the other one a minute to stay up.
+const PUT_BACK_MS: i64 = 15 * 60_000;
 /// The database whose host says of itself which version it is.
 const DATABASE: &str = "workspace.db";
 /// How the name of a copy that isn't whole begins.
@@ -112,6 +116,28 @@ pub fn opened(data: &Path) {
     {
         tracing::warn!("what is known of where the data came from was not saved: {}", error.message());
     }
+}
+
+/// This version is left for `to`, and installing by itself is switched off for that. The host is ended on the way, so what
+/// becomes of it is known at the next start ([`came_back`]).
+pub(crate) fn leaving(data: &Path, to: &str) -> Result<()> {
+    write_atomic(&data.join(LEFT_FOR), json!({"to": to, "at": bk_base::now_ms()}).to_string().as_bytes())
+}
+
+/// Whether going back did not go: `version` runs again, and the release that it was left for never had the data, or was put
+/// back at once. One that stayed, and was updated later, was gone back to. Asked before this host writes its own version
+/// into the data.
+pub(crate) fn came_back(data: &Path, version: &str) -> bool {
+    let left = std::fs::read_to_string(data.join(LEFT_FOR)).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    let Some(left) = left.filter(|left| left.text("to") != Some(version)) else { return false };
+    let at_once = left.at("at").as_i64().is_some_and(|at| bk_base::now_ms() - at < PUT_BACK_MS);
+    let last = || open(&data.join(DATABASE)).and_then(|db| last_host(&db)).ok().flatten();
+    at_once || last().is_some_and(|last| !is_javascript(&last))
+}
+
+/// What became of it is known, or the person has chosen anew.
+pub(crate) fn settled(data: &Path) {
+    let _ = std::fs::remove_file(data.join(LEFT_FOR));
 }
 
 fn open(database: &Path) -> rusqlite::Result<Connection> {

@@ -6,6 +6,7 @@
 //! `Fetch` domain, so nothing else may enable or disable `Fetch` on a guarded page.
 
 use std::{
+    collections::HashMap,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -49,7 +50,7 @@ pub struct ArmOptions {
     /// The origin the person approved. Required.
     pub expected_origin: Value,
     pub allow_local_http: bool,
-    /// How long the watch lasts at most: 100 ms to 10 s, 2.5 s unless said.
+    /// How long the watch lasts at most: 100 ms to 10 s, 2.5 s unless said. Up to 10 s more while something is on its way to another site.
     pub settle_ms: Option<f64>,
     pub main_frame_id: Option<String>,
     /// What must not leave: the secrets the fill wrote.
@@ -59,6 +60,26 @@ pub struct ArmOptions {
     pub card_fill_only: bool,
     /// Exact https origins of a card processor that may be sent to as well as the approved one.
     pub processor_origins: Vec<String>,
+}
+
+/// What the page said it is sending, before the browser asks about it. Chromium tells of a request
+/// when the page makes it, and asks to let it go later: on a slow computer, much later.
+#[derive(Default)]
+struct News {
+    /// The page's own document goes to an approved address, or went on to another one.
+    leaving: bool,
+    /// What will be stopped when the browser asks, and the frame it is in: a navigation that was
+    /// asked for (by its frame) and a request on its way (by its number).
+    undecided: HashMap<String, String>,
+}
+
+/// What the rule for a submission says of a request.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Passes,
+    /// Stopped, but it says nothing about the payment.
+    Background,
+    Refused,
 }
 
 struct Armed {
@@ -73,6 +94,7 @@ struct Armed {
     background_blocked: AtomicBool,
     active: AtomicBool,
     blocked: watch::Sender<Option<Value>>,
+    news: watch::Sender<News>,
     timer: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -84,6 +106,85 @@ impl Armed {
         self.active.store(false, Ordering::SeqCst);
         self.secrets.lock().clear();
     }
+
+    fn verdict(&self, request: &Value, resource_type: &str, frame: Option<&str>) -> Verdict {
+        let secrets = self.secrets.lock().clone();
+        let url = text_of(request.at("url"));
+        let bearing = is_credential_bearing_request(request, resource_type, self.main_frame_id.as_deref(), frame) || carries_secret(&url, &secrets);
+        let address = Value::String(url.clone());
+        if !bearing
+            || is_approved_submit_origin(&address, &self.expected_origin, self.allow_local_http)
+            || self.processor_origins.iter().any(|origin| is_approved_submit_origin(&address, &Value::String(origin.clone()), false))
+        {
+            return Verdict::Passes;
+        }
+        // Still stop the request. A background lookup must not hide a later navigation.
+        if self.card_fill_only
+            && matches!(resource_type, "XHR" | "Fetch" | "Ping")
+            && !carries_secret(&url, &secrets)
+            && !carries_secret(request.text("postData").unwrap_or(""), &secrets)
+        {
+            return Verdict::Background;
+        }
+        Verdict::Refused
+    }
+
+    /// Takes one event of the page, on the thread that reads the browser's messages: whatever the
+    /// browser answers after it is read with this already known.
+    fn hear(&self, method: &str, params: &Value) {
+        let frame = params.text("frameId");
+        let is_main = frame.is_some() && frame == self.main_frame_id.as_deref();
+        match method {
+            // A later navigation of a frame takes the place of the one before.
+            "Page.frameRequestedNavigation" if params.text("disposition").is_none_or(|place| place == "currentTab") => {
+                let sent = if params.text("reason") == Some("formSubmissionPost") { "POST" } else { "GET" };
+                let verdict = self.verdict(&json!({"url": params.at("url"), "method": sent}), "Document", frame);
+                self.note(format!("frame {}", frame.unwrap_or("")), frame, verdict, is_main);
+            }
+            // The browser asks for the check of a cross-origin call itself, and never about it.
+            "Network.requestWillBeSent" if params.text("type") != Some("Preflight") => {
+                let kind = params.text("type").unwrap_or("");
+                let verdict = self.verdict(params.at("request"), kind, frame);
+                self.note(request_key(params.at("requestId")), frame, verdict, is_main && kind == "Document");
+            }
+            "Network.loadingFailed" | "Network.loadingFinished" => self.decided(params.at("requestId")),
+            "Page.frameStoppedLoading" | "Page.frameDetached" => self.arrived(frame),
+            "Page.frameNavigated" => self.arrived(params.at("frame").text("id")),
+            _ => {}
+        }
+    }
+
+    fn note(&self, key: String, frame: Option<&str>, verdict: Verdict, leaves: bool) {
+        self.news.send_if_modified(|news| {
+            let before = (news.leaving, news.undecided.len());
+            if leaves {
+                news.leaving = verdict != Verdict::Refused;
+            }
+            if verdict == Verdict::Refused {
+                news.undecided.insert(key, frame.unwrap_or("").to_owned());
+            } else {
+                news.undecided.remove(&key);
+            }
+            before != (news.leaving, news.undecided.len())
+        });
+    }
+
+    fn decided(&self, request: &Value) {
+        self.news.send_if_modified(|news| news.undecided.remove(&request_key(request)).is_some());
+    }
+
+    /// The frame shows a document, stopped loading or went away: nothing of it is on its way.
+    fn arrived(&self, frame: Option<&str>) {
+        self.news.send_if_modified(|news| {
+            let before = news.undecided.len();
+            news.undecided.retain(|_, held| Some(held.as_str()) != frame);
+            before != news.undecided.len()
+        });
+    }
+}
+
+fn request_key(id: &Value) -> String {
+    format!("request {}", text_of(id))
 }
 
 struct Shared {
@@ -96,6 +197,15 @@ impl Shared {
         let armed = self.active.lock().take();
         if let Some(armed) = armed {
             armed.disarm();
+        }
+    }
+
+    /// The page went on to another document: the watch is over, and nothing is on its way.
+    fn navigated(&self) {
+        let armed = self.active.lock().take();
+        if let Some(armed) = armed {
+            armed.disarm();
+            armed.news.send_replace(News { leaving: true, undecided: HashMap::new() });
         }
     }
 
@@ -173,6 +283,35 @@ impl SubmitGuard {
         }
         self.blocked()
     }
+
+    /// Whether the watch ended by its own timer while the page was still there: what the page did
+    /// since is not known.
+    pub fn expired(&self) -> bool {
+        !self.active() && !self.armed.news.borrow().leaving
+    }
+
+    /// Waits until it is known where the page goes: to an approved address, on to another
+    /// document, or nowhere because it was stopped. Never ends for a page that stays.
+    pub async fn leaves(&self) {
+        let (mut blocked, mut news) = (self.armed.blocked.subscribe(), self.armed.news.subscribe());
+        tokio::select! {
+            _ = blocked.wait_for(Option::is_some) => {}
+            _ = news.wait_for(|news| news.leaving) => {}
+        }
+    }
+
+    /// Waits until the browser has decided about everything the page is known to have sent to an
+    /// address that is not approved. Whoever waits sets the limit: when the watch has [expired],
+    /// this may never come.
+    ///
+    /// [expired]: Self::expired
+    pub async fn decided(&self) {
+        let (mut blocked, mut news) = (self.armed.blocked.subscribe(), self.armed.news.subscribe());
+        tokio::select! {
+            _ = blocked.wait_for(Option::is_some) => {}
+            _ = news.wait_for(|news| news.undecided.is_empty()) => {}
+        }
+    }
 }
 
 fn text_of(value: &Value) -> String {
@@ -184,9 +323,14 @@ impl NavigationGuard {
     pub async fn install(cdp: &CdpClient, session: &str, options: GuardOptions) -> Result<Self, Error> {
         cdp.send("Fetch.enable", json!({"patterns": [{"urlPattern": "*", "requestStage": "Request"}]}), SendOptions::session(session)).await?;
         let shared = Arc::new(Shared { active: Mutex::new(None), seq: AtomicU64::new(0) });
+        let shared_news = shared.clone();
         let hearing = (cdp.clone(), session.to_owned(), shared.clone(), options);
         let listening = cdp.on_event(Filter::Session(session.to_owned()), move |method, params, _| {
             if method != "Fetch.requestPaused" {
+                let armed = shared_news.active.lock().clone();
+                if let Some(armed) = armed {
+                    armed.hear(method, params);
+                }
                 return;
             }
             let (cdp, session, shared, options) = hearing.clone();
@@ -216,12 +360,16 @@ impl NavigationGuard {
             background_blocked: AtomicBool::new(false),
             active: AtomicBool::new(true),
             blocked,
+            news: watch::Sender::new(News::default()),
             timer: Mutex::new(None),
         });
         let settle = options.settle_ms.filter(|ms| *ms != 0.0 && !ms.is_nan()).unwrap_or(2500.0).clamp(100.0, 10_000.0);
         let (watching, shared) = (armed.clone(), self.shared.clone());
         *armed.timer.lock() = Some(tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs_f64(settle / 1000.0)).await;
+            // What is on its way to another site is still stopped when the browser comes to it, on a slow computer after that time.
+            let mut news = watching.news.subscribe();
+            let _ = tokio::time::timeout(Duration::from_secs(10), news.wait_for(|news| news.undecided.is_empty())).await;
             shared.disarm(&watching);
         }));
         *self.shared.active.lock() = Some(armed.clone());
@@ -239,7 +387,7 @@ impl NavigationGuard {
     }
 
     pub fn notify_navigation_complete(&self) {
-        self.shared.disarm_current();
+        self.shared.navigated();
     }
 
     pub fn is_submit_guard_armed(&self) -> bool {
@@ -273,26 +421,17 @@ async fn decide(cdp: &CdpClient, session: &str, shared: &Shared, options: &Guard
 
     // Layer 2 (transient): the origin a secure fill may submit to, while the fill is submitting.
     if let Some(armed) = armed.filter(|armed| armed.active.load(Ordering::SeqCst)) {
-        let frame = params.text("frameId");
-        let secrets = armed.secrets.lock().clone();
-        if (is_credential_bearing_request(request, &resource_type, armed.main_frame_id.as_deref(), frame) || carries_secret(&url, &secrets))
-            && !is_approved_submit_origin(&Value::String(url.clone()), &armed.expected_origin, armed.allow_local_http)
-            && !armed.processor_origins.iter().any(|origin| is_approved_submit_origin(&Value::String(url.clone()), &Value::String(origin.clone()), false))
-        {
+        let verdict = armed.verdict(request, &resource_type, params.text("frameId"));
+        if verdict != Verdict::Passes {
             let reason = "Blocked cross-origin credential submission at browser boundary.";
             let method = if bk_base::json::truthy(request.at("method")) { js::string(request.at("method")).to_uppercase() } else { "GET".to_owned() };
             let info = json!({"url": url, "method": method, "resourceType": resource_type, "reason": reason});
-            // Still stop the request. A background lookup must not hide a later navigation.
-            let post = request.text("postData").unwrap_or("");
-            if armed.card_fill_only
-                && matches!(resource_type.as_str(), "XHR" | "Fetch" | "Ping")
-                && !carries_secret(&url, &secrets)
-                && !carries_secret(post, &secrets)
-            {
+            if verdict == Verdict::Background {
                 armed.background_blocked.store(true, Ordering::SeqCst);
             } else if armed.blocked.borrow().is_none() {
                 armed.blocked.send_replace(Some(info.clone()));
             }
+            armed.decided(params.at("networkId"));
             if let Some(told) = &armed.on_submit_blocked {
                 told(&info);
             }
@@ -300,6 +439,7 @@ async fn decide(cdp: &CdpClient, session: &str, shared: &Shared, options: &Guard
             fail(cdp, session, request_id).await;
             return;
         }
+        armed.decided(params.at("networkId"));
     }
 
     // Layer 1 (always): the scheme and address policy.
