@@ -434,13 +434,18 @@ async fn a_codex_that_answers_late_is_used_from_the_next_chat_on() {
     let began = Instant::now();
     assert!(!agent.runs(&model()).await, "the plan answers while Codex doesn't");
     assert!(began.elapsed() < Duration::from_secs(4), "the chat took {:?}", began.elapsed());
+    answers(&agent).await;
+    agent.stop().await;
+}
+
+/// Codex's own program answers chats from now on. On a busy machine its first answer comes after a chat has stopped waiting.
+async fn answers(agent: &CodexAgent) {
     let used = async {
         while !agent.runs(&model()).await {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
     };
     assert!(tokio::time::timeout(Duration::from_secs(20), used).await.is_ok(), "Codex's answer was never used");
-    agent.stop().await;
 }
 
 /// A chat with a Codex that takes longer than a plan is waited for, beside a ChatGPT sign-in from before.
@@ -453,7 +458,7 @@ async fn slow_beside_a_plan(auth: Value, config: &str, asked_before: bool) {
     fs::write(home.join("config.toml"), config).unwrap();
     let agent = world.agent();
     if asked_before {
-        assert!(agent.runs(&model()).await, "Codex answers");
+        answers(&agent).await;
         agent.changed();
     }
     world.mode("slow");
@@ -493,7 +498,9 @@ async fn first_chat(agent: CodexAgent) -> (bool, Duration) {
 async fn elsewhere_and_slow() -> World {
     let world = World::new("amazonBedrock").await;
     world.plan_on_disk();
-    assert!(after_a_start(&world).await.0, "Codex answers");
+    let agent = world.agent();
+    answers(&agent).await;
+    agent.stop().await;
     world.mode("slow");
     world
 }

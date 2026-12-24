@@ -265,8 +265,7 @@ const keptState = () => {
 const ops = [];
 let lastState = JSON.stringify(null);
 const revisions = {};
-// `settles`: what the call leaves to be read in the background is kept once it has been read.
-const step = async (op, { settles = false } = {}) => {
+const step = async (op) => {
   calls = [];
   const record = { ...op };
   if (op.op === "clock") clock = op.at;
@@ -305,7 +304,6 @@ const step = async (op, { settles = false } = {}) => {
     });
     record.out = placed(out, roots);
   }
-  if (settles) await sleep(200);
   record.calls = [...calls].sort();
   const now = placed(keptState(), roots);
   record.state = JSON.stringify(now) === lastState ? "same" : now;
@@ -373,12 +371,12 @@ await call("preview", "mine@folder-" + createHash("sha256").update(realpathOf(ba
 await call("forgetFolder", "mine@folder-" + createHash("sha256").update(realpathOf(base("mine"))).digest("hex").slice(0, 12));
 await call("forgetFolder", "unknown");
 await step({ op: "clock", at: clock + 2 * 3600_000 });
-await step({ op: "call", method: "marketplaces", args: [] }, { settles: true });
+await call("marketplaces");
 await step({ op: "settle" });
 await call("marketplaces");
 await step({ op: "net", set: { "https://example.com/cat/marketplace.json": { body: urlCatalog({ plugins: [{ name: "rel", source: "p/rel.json" }, { name: "more", source: "p/more.json" }] }), etag: '"v2"' } } });
 await step({ op: "clock", at: clock + 2 * 3600_000 });
-await step({ op: "call", method: "marketplaces", args: [] }, { settles: true });
+await call("marketplaces");
 await step({ op: "settle" });
 await step({ op: "catalog" });
 await call("marketplaces");
@@ -392,7 +390,7 @@ await call("removeMarketplace", "botkins");
 await call("removeMarketplace", "localmkt");
 await call("removeMarketplace", "localmkt");
 await call("removeMarketplace", 5);
-await step({ op: "call", method: "warm", args: [] }, { settles: true });
+await call("warm");
 await step({ op: "settle" });
 await call("marketplaces");
 
@@ -455,7 +453,7 @@ await call("browse", { marketplace: "openai-curated" });
 await step({ op: "net", set: { [manifestOf("cx-late")]: { body: '{"description":"In the end"}' } } });
 for (let round = 0; round < 2; round++) {
   await step({ op: "clock", at: clock + 2 * 3600_000 });
-  await step({ op: "call", method: "marketplaces", args: [] }, { settles: true });
+  await call("marketplaces");
   await step({ op: "settle" });
 }
 await call("browse", { marketplace: "openai-curated" });

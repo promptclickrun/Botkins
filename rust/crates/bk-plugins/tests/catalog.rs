@@ -303,19 +303,6 @@ mod scenario {
         json!({ "ok": out })
     }
 
-    /// A marketplace that is being read again is listed as it was kept (`before`) or as it is now. One that is listed as it was
-    /// counts as what Node said; anything else stays, and so differs.
-    fn as_before_or_now(out: &mut Value, node: &Value, before: &Value) {
-        let Some(rows) = out.get_mut("ok").and_then(Value::as_array_mut) else { return };
-        for (row, now) in rows.iter_mut().zip(node.list("ok")) {
-            let Some(kept) = before.list("marketplaces").iter().find(|kept| kept.at("id") == row.at("id")) else { continue };
-            let as_it_was = ["name", "source", "builtIn", "count", "updatedAt", "error"].iter().all(|key| row.at(key) == kept.at(key));
-            if as_it_was && now.at("id") == row.at("id") {
-                *row = now.clone();
-            }
-        }
-    }
-
     #[cfg_attr(windows, ignore = "recorded on a Mac: modes, links and digests of Unix paths")]
     #[tokio::test(flavor = "multi_thread")]
     async fn marketplaces_and_plugins_are_kept_as_node_keeps_them() {
@@ -386,17 +373,11 @@ mod scenario {
                 "v2" => out = Some(placed(&ordered_v2(&v2(&catalog, op).await), &roots)),
                 other => panic!("no step {other}"),
             }
+            // A call may answer before what it reads on the side is kept. Node's was kept by the time the recording looked.
+            catalog.settled().await;
             let what = format!("step {index}: {} {}", kind, op.text("method").unwrap_or_default());
-            let settles = scenario.list("ops").get(index + 1).is_some_and(|next| next.text("op") == Some("settle"));
-            if let Some(mut out) = out {
-                if settles && op.text("method") == Some("marketplaces") {
-                    as_before_or_now(&mut out, op.at("out"), &last_state);
-                }
+            if let Some(out) = out {
                 same(&what, &out, op.at("out"));
-            }
-            // What the call left to be read in the background is compared once it has been read.
-            if settles {
-                catalog.settled().await;
             }
             let mut calls = table.calls.lock().unwrap().clone();
             calls.sort();
