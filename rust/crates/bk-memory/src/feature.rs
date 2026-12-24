@@ -138,6 +138,15 @@ impl Remembers {
         self.ws.upgrade()
     }
 
+    /// Does `work`, which only looks, with the state as it is now: nobody waits while it reads its files. Then it does what
+    /// `work` asked of the neighbours.
+    pub fn looking<R>(&self, ws: &Workspace, work: impl FnOnce(&Live, &Effects) -> R) -> R {
+        let fx = Effects::new(&*self.links.neighbours);
+        let out = work(&Live::new(ws, &ws.snapshot()), &fx);
+        fx.replay();
+        out
+    }
+
     /// Does `work` with the state held for reading, then lets it go and does what `work` asked of the neighbours.
     #[track_caller]
     pub fn reading<R>(&self, ws: &Workspace, work: impl FnOnce(&Live, &Effects) -> R) -> R {
@@ -253,7 +262,7 @@ impl Remembers {
         let me = self.clone();
         registry.work("botMemory", move |call| {
             owner_only(call)?;
-            me.reading(&call.ws, |live, fx| Memory::new(live, fx).read(&call.args.string(0)).map(Value::from).map_err(fail))
+            me.looking(&call.ws, |live, fx| Memory::new(live, fx).read(&call.args.string(0)).map(Value::from).map_err(fail))
         });
         let me = self.clone();
         registry.work("setBotMemory", move |call| {
@@ -266,19 +275,19 @@ impl Remembers {
         let me = self.clone();
         registry.work("botMemoryHistory", move |call| {
             owner_only(call)?;
-            me.reading(&call.ws, |live, fx| Memory::new(live, fx).history(&call.args.string(0), &Value::Object(options_of(call.args.at(1)))).map_err(fail))
+            me.looking(&call.ws, |live, fx| Memory::new(live, fx).history(&call.args.string(0), &Value::Object(options_of(call.args.at(1)))).map_err(fail))
         });
         let me = self.clone();
         registry.work("botMemorySearch", move |call| {
             owner_only(call)?;
-            me.reading(&call.ws, |live, fx| Memory::new(live, fx).search(&call.args.string(0), &Value::Object(options_of(call.args.at(1)))).map_err(fail))
+            me.looking(&call.ws, |live, fx| Memory::new(live, fx).search(&call.args.string(0), &Value::Object(options_of(call.args.at(1)))).map_err(fail))
         });
         let me = self.clone();
         registry.work("botMemoryExplain", move |call| {
             owner_only(call)?;
             let mut opts = options_of(call.args.at(1));
             opts.put("caller", "owner");
-            me.reading(&call.ws, |live, fx| Memory::new(live, fx).explain(&call.args.string(0), &Value::Object(opts)).map_err(fail))
+            me.looking(&call.ws, |live, fx| Memory::new(live, fx).explain(&call.args.string(0), &Value::Object(opts)).map_err(fail))
         });
         let me = self.clone();
         registry.work("botMemoryForget", move |call| {

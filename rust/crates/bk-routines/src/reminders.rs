@@ -251,7 +251,7 @@ impl Reminders {
         let mut plans = Vec::new();
         for person in Self::people(ws) {
             let due = {
-                let state = ws.read();
+                let state = ws.snapshot();
                 let scope = proactive.scope(ws, &state, &person);
                 waiting(&state, &requests, now, &scope)
             };
@@ -347,7 +347,7 @@ impl Reminders {
                 }
             }
         }
-        let state = ws.read();
+        let state = ws.snapshot();
         if !Self::on(&state) {
             return None;
         }

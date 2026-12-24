@@ -876,7 +876,7 @@ impl Climber {
 
     /// Whether a retro is worth a model turn now, with no model: a plan, or none.
     pub fn gate(&self, ws: &Workspace, bot: &str, now: i64) -> Option<Plan> {
-        let state = ws.read();
+        let state = ws.snapshot();
         if self.policy_on() {
             let batch = self.inner.lock().ready.remove(bot);
             return batch.filter(|_| self.enabled(&state, bot)).and_then(|batch| self.local_review(ws, bot, now, &batch));

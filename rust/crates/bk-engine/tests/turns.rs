@@ -395,7 +395,8 @@ impl bk_core::Personal for Forgetful {
     }
 
     fn context(&self, _prompting: &bk_core::Prompting) -> bk_core::Known {
-        assert!(self.ready.load(std::sync::atomic::Ordering::SeqCst), "the state was held before the patterns were there");
+        assert!(self.ready.load(std::sync::atomic::Ordering::SeqCst), "it was asked before the patterns were there");
+        assert!(!bk_state::Store::is_held(), "everyone waits while files are read");
         let first = self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
         if first {
             // The person removes it now, in another thread. What sessions were told is no part of the state, so that goes at once.
@@ -407,8 +408,8 @@ impl bk_core::Personal for Forgetful {
     }
 }
 
-/// What a session is told is read while the state is held, and written down when it is free again. Memory that is removed between
-/// the two must be in neither the prompt nor the file.
+/// What a session is told is read from the state as it is then, and from files, and nobody waits for it. Memory that is removed
+/// before it is written down must be in neither the prompt nor the file.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn memory_removed_while_a_session_begins_is_not_told_to_it() {
     let folder = tempfile::tempdir().unwrap();

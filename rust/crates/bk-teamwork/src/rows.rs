@@ -707,7 +707,7 @@ impl Hub {
     /// they are, and free while they are read.
     pub fn child_work_ready(&self, ws: &Workspace, now: i64) {
         let unread = {
-            let state = ws.read();
+            let state = ws.snapshot();
             let cx = Context { unread: Some(Mutex::default()), ..Context::new(self, ws, &state, &|_| String::new()) };
             self.child_work_rows(&cx, now);
             cx.unread.map(Mutex::into_inner).unwrap_or_default()

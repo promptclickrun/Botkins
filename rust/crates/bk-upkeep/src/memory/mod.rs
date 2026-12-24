@@ -111,7 +111,7 @@ impl Env<'_> {
 pub(crate) fn with_env<T>(upkeep: &Arc<Upkeep>, work: impl FnOnce(&Env) -> Result<T>) -> Result<T> {
     let ws: Arc<Workspace> = upkeep.workspace()?;
     let cursors = upkeep.saved.lock().chat_cursors.clone();
-    let state = ws.read();
+    let state = ws.snapshot();
     let live = Live::new(&ws, &state);
     let env = Env { ground: &live, state: &state, upkeep, links: &upkeep.links, cursors: &cursors };
     work(&env)

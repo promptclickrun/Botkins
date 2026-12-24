@@ -227,7 +227,7 @@ impl TurnEngine {
         }
         let origin = origin.flatten();
         let (folder, coding, access, person, channel, temporary, helper) = {
-            let state = ws.read();
+            let state = ws.snapshot();
             let people = ws.people(&state);
             let run = state.run(&turn.run_id);
             turn.see(&state, |chat| -> Result<_> {
@@ -480,7 +480,7 @@ impl TurnEngine {
         let mut outdated = self.records().outdated();
         let (parts, temporary, tool_loading, rest, mut held) = loop {
             let (parts, temporary, tool_loading, rest) = {
-                let state = ws.read();
+                let state = ws.snapshot();
                 let bot = rules::bot(&state, &opening.bot)?;
                 turn.see(&state, |chat| {
                     let asked = prompts::Asked { ws, state: &state, chat, bot, turn, deferred_line, light, external, window };

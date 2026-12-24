@@ -635,7 +635,7 @@ impl Agent {
 
     /// Whether this is still the person's check as it was started: their routine, their hours and their rules.
     pub fn still_current(&self, ws: &Workspace, chat_id: &str, check: &Check) -> bool {
-        let state = ws.read();
+        let state = ws.snapshot();
         let Some(chat) = state.chat(chat_id) else { return false };
         self.current(ws, &state, chat, check.person(), time::now_ms())
             && check.v.text("rules") == Some(self.rules_key(ws, &state, &chat.bot_id, check.person()).as_str())

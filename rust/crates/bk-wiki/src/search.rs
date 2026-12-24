@@ -414,18 +414,14 @@ fn said_of(message: &Value) -> Said<'_> {
 /// one long chat can't fill the list. `options` is `{ limit, since, before, chatId, role,
 /// includeThisChat }`; `skip` is the chat the search is made from.
 ///
-/// The state is held only while the chats are picked. The words of a chat that can be looked up
-/// are found by the index. Whatever is written in the last moments isn't in the index yet: call
+/// The state isn't held for it. The words of a chat that can be looked up are found by the index. Whatever is written in the last moments isn't in the index yet: call
 /// [`Workspace::store`]'s `flush` first when that matters.
 ///
 /// It takes seconds in a large workspace, so it is for a thread that may wait: `spawn_blocking` in async code.
 pub fn search(ws: &Workspace, query: &Value, scope: &Scope, options: &Value, skip: Option<&str>, now: i64) -> Result<Value> {
     Store::takes_long();
     let asked = Asked::of(query, options, skip)?;
-    let planned = {
-        let state = ws.read();
-        plan(ws, &state, &asked, scope)
-    };
+    let planned = plan(ws, &ws.snapshot(), &asked, scope);
     let mut run = Run { asked: &asked, bot_names: &planned.bot_names, hits: Vec::new(), matched: Vec::new() };
     let mut by_index: Vec<&Candidate> = Vec::new();
     let mut partly: Vec<(&Candidate, &Vec<String>)> = Vec::new();
@@ -492,7 +488,7 @@ pub fn search(ws: &Workspace, query: &Value, scope: &Scope, options: &Value, ski
 pub fn read(ws: &Workspace, chat_id: &Value, scope: &Scope, options: &Value) -> Result<Value> {
     Store::takes_long();
     let chat = {
-        let state = ws.read();
+        let state = ws.snapshot();
         let id = chat_id.as_str().filter(|id| !id.is_empty());
         id.and_then(|id| state.chat(id))
             .filter(|chat| Allowed::of(ws, &state, scope).allows(chat))
