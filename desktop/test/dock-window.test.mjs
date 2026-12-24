@@ -34,7 +34,7 @@ function lab({ platform = "darwin", dock = {}, displays = [HOME], save, less = f
     destroy() { this.gone = true; }
     getBounds() { return { ...this.bounds }; }
     setBounds(bounds) { this.bounds = { ...bounds }; }
-    showInactive() { this.shown = true; }
+    showInactive() { this.shown = true; this.shows = (this.shows ?? 0) + 1; }
     hide() { this.shown = false; }
     focus() { this.focused = true; this.calls.push("focus"); }
     blur() { this.focused = false; this.calls.push("blur"); }
@@ -373,12 +373,13 @@ test("on Windows the system says when an app has the screen, and the dock is out
   t.set({ enabled: false });
   t.dock.sync();
   assert.equal(stopped, 1);
-  // Turned on beside an app in full screen, the system answers while the dock registers.
+  // Turned on beside an app in full screen, the system answers while the dock registers. It asks before it is
+  // shown: a dock over that app would end its full screen, and never hear of it.
   const late = lab({ platform: "win32", notices: (_, covered) => (covered(true), () => {}) });
   late.dock.sync();
   late.dock.calls.fit(1);
   late.pass(2000);
-  assert.equal(late.dock.shown(), false);
+  assert.deepEqual([late.dock.shown(), late.win.shows], [false, undefined]);
   // Where the system's library can't be loaded the dock is there all the same, and the log says why.
   const bare = lab({ platform: "win32", notices: () => { throw new Error("no shell32"); } });
   bare.dock.sync();
@@ -408,6 +409,14 @@ test("on Windows a dock made while an app had the screen is put back on top, beh
   const bare = made();
   bare.pass(RAISE_MS * 10);
   assert.deepEqual([bare.win.isAlwaysOnTop(), bare.win.top], [true, [true, "pop-up-menu"]]);
+  // Made just as the app gave the screen back, it is told nothing more, and looks for itself.
+  const soon = lab({ platform: "win32" });
+  soon.world.taskbar = false;
+  soon.dock.sync();
+  soon.dock.calls.fit(1);
+  soon.world.taskbar = true;
+  soon.pass(RAISE_MS);
+  assert.deepEqual([soon.dock.shown(), soon.win.isAlwaysOnTop()], [true, true]);
 });
 
 test("at rest on Windows the window is cut to the glass, and nothing watches the mouse", () => {

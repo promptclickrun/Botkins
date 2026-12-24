@@ -346,8 +346,12 @@ export function createDock({ electron, name, html, preload, platform = process.p
       if (!page()) return;
       place();
       if (!first) return;
-      win.showInactive();
-      watchSpaces();
+      // Windows is asked before the dock is seen: shown over an app in full screen, it would end that app's
+      // hold on the screen, and hear nothing of it. The speck on a Mac goes under a dock that is there.
+      if (platform === "win32") watchSpaces();
+      if (!tucked) win.showInactive();
+      if (platform === "win32") raise();
+      else watchSpaces();
       // Some systems choose a new window's place themselves as it appears.
       later(() => place(), 120);
     },
