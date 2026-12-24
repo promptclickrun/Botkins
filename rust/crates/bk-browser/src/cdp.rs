@@ -27,11 +27,65 @@ use tokio_util::sync::CancellationToken;
 
 /// How long a command may take unless the caller says.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(20);
-/// Most bytes of a message that may wait for its end: room for a full-page screenshot.
+/// Most bytes of a message that may wait for its end: room for a full-page screenshot. A larger one is
+/// skipped.
 pub const MAX_BUFFER_BYTES: usize = 24 * 1024 * 1024;
 /// Most bytes of commands that may wait to be written. A command that doesn't fit is refused at
 /// once, rather than held for a browser that isn't reading.
 pub const MAX_QUEUE_BYTES: usize = 16 * 1024 * 1024;
+
+/// How much of a message is kept to say which one it was, when the rest is too large to hold.
+const HEAD_BYTES: usize = 1024;
+
+/// Reads a message from the browser as JavaScript does, which is how Chromium means it. A page's text
+/// can hold half of a surrogate pair (an emoji cut in two, or the bytes of an upload shown as text), and
+/// a page's document can be nested deeply.
+pub(crate) fn read_message(bytes: &[u8]) -> Option<Value> {
+    js::parse_deep(&String::from_utf8_lossy(bytes)).ok()
+}
+
+/// What a message that can't be read is: the command it answers, or its event.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Label {
+    pub(crate) id: Option<u64>,
+    pub(crate) method: Option<String>,
+}
+
+impl Label {
+    /// Reads the plain fields a message starts with, and stops at the first that holds others. A page
+    /// can't choose these, so nothing of the content is in a label.
+    pub(crate) fn of(message: &[u8]) -> Self {
+        let head = String::from_utf8_lossy(&message[..message.len().min(HEAD_BYTES)]);
+        let mut label = Self::default();
+        let mut rest = head.trim_start().strip_prefix('{');
+        while let Some((key, after)) = rest.and_then(plain) {
+            let Some((value, after)) = after.trim_start().strip_prefix(':').and_then(plain) else { break };
+            match key.as_str() {
+                Some("id") => label.id = value.as_u64(),
+                Some("method") => label.method = value.as_str().filter(|name| is_method(name)).map(str::to_owned),
+                _ => {}
+            }
+            rest = after.trim_start().strip_prefix(',');
+        }
+        label
+    }
+}
+
+/// The text or number that `text` starts with, and what follows it.
+fn plain(text: &str) -> Option<(Value, &str)> {
+    let text = text.trim_start();
+    if !text.starts_with(|first: char| first == '"' || first.is_ascii_digit()) {
+        return None;
+    }
+    let mut values = serde_json::Deserializer::from_str(text).into_iter::<Value>();
+    let value = values.next()?.ok()?;
+    Some((value, &text[values.byte_offset()..]))
+}
+
+/// Whether a text has the form of a protocol method, such as `Page.frameNavigated`.
+fn is_method(name: &str) -> bool {
+    (1..=80).contains(&name.len()) && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'.')
+}
 
 /// Why a command didn't give an answer.
 #[derive(Clone, Debug, PartialEq)]
@@ -366,17 +420,11 @@ impl CdpClient {
                 tokio::select! {
                     () = reading.inner.stop.cancelled() => return,
                     frame = input.recv() => match frame {
-                        Some(frame) => match serde_json::from_str::<Value>(&frame) {
-                            Ok(message) => {
-                                if !reading.accept(&message) {
-                                    return;
-                                }
-                            }
-                            Err(_) => {
-                                reading.fail_all(CdpError::new("Malformed JSON frame on Chromium CDP pipe."));
+                        Some(frame) => {
+                            if !reading.take(frame.as_bytes()) {
                                 return;
                             }
-                        },
+                        }
                         None => {
                             reading.fail_all(CdpError::new("Chromium CDP pipe ended."));
                             return;
@@ -389,13 +437,12 @@ impl CdpClient {
     }
 
     /// A client over a pipe pair: NUL-ended messages written to `writer`, read from `reader`.
-    /// `on_fatal` is told when a message is too large or isn't JSON, before the client closes.
     ///
     /// Nothing but the pipe's own buffer holds a message that was read: each is handled as it
     /// arrives. A command is written whole, and only while its caller still waits; when the caller
     /// goes away in the middle of a write, the connection is closed, so the half message can never
     /// be finished into a command the caller was told had failed.
-    pub fn from_pipe<R, W>(reader: R, writer: W, limits: Limits, on_fatal: impl Fn(&CdpError) + Send + Sync + 'static) -> Self
+    pub fn from_pipe<R, W>(reader: R, writer: W, limits: Limits) -> Self
     where
         R: AsyncRead + Unpin + Send + 'static,
         W: AsyncWrite + Unpin + Send + 'static,
@@ -404,7 +451,7 @@ impl CdpClient {
         let writing = client.clone();
         tokio::spawn(async move { writing.write_pipe(writer).await });
         let reading = client.clone();
-        tokio::spawn(async move { reading.read_pipe(reader, limits.read, on_fatal).await });
+        tokio::spawn(async move { reading.read_pipe(reader, limits.read).await });
         client
     }
 
@@ -436,8 +483,10 @@ impl CdpClient {
         }
     }
 
-    async fn read_pipe<R: AsyncRead + Unpin>(&self, mut reader: R, max_buffer: usize, on_fatal: impl Fn(&CdpError)) {
+    async fn read_pipe<R: AsyncRead + Unpin>(&self, mut reader: R, max_buffer: usize) {
         let mut buffered: Vec<u8> = Vec::new();
+        // The bytes let go of a message that is too large to hold. Its start stays in `buffered`.
+        let mut dropped = 0;
         let mut scanned = 0;
         let mut chunk = vec![0u8; 64 * 1024];
         loop {
@@ -457,33 +506,22 @@ impl CdpClient {
                 Ok(count) => count,
             };
             buffered.extend_from_slice(&chunk[..count]);
-            if buffered.len() > max_buffer {
-                let error = CdpError::new("Chromium CDP message exceeded maximum buffer size.");
-                on_fatal(&error);
-                self.fail_all(error);
-                return;
-            }
             while let Some(found) = buffered[scanned..].iter().position(|byte| *byte == 0) {
                 let end = scanned + found;
                 let frame: Vec<u8> = buffered.drain(..=end).collect();
                 scanned = 0;
                 let body = &frame[..frame.len() - 1];
-                if body.is_empty() {
-                    continue;
+                if dropped > 0 {
+                    self.skip(body, dropped + body.len());
+                    dropped = 0;
+                } else if !body.is_empty() && !self.take(body) {
+                    return;
                 }
-                match std::str::from_utf8(body).ok().and_then(|text| serde_json::from_str::<Value>(text).ok()) {
-                    Some(message) => {
-                        if !self.accept(&message) {
-                            return;
-                        }
-                    }
-                    None => {
-                        let error = CdpError::new("Malformed JSON frame on Chromium CDP pipe.");
-                        on_fatal(&error);
-                        self.fail_all(error);
-                        return;
-                    }
-                }
+            }
+            if dropped > 0 || buffered.len() > max_buffer {
+                let head = buffered[..buffered.len().min(HEAD_BYTES).min(max_buffer)].to_vec();
+                dropped += buffered.len() - head.len();
+                buffered = head;
             }
             scanned = buffered.len();
         }
@@ -506,6 +544,30 @@ impl CdpClient {
     /// How many commands wait for an answer, and how many of them are not written yet.
     pub fn waiting(&self) -> (usize, usize) {
         (self.inner.state.lock().pending.len(), self.inner.queue.len())
+    }
+
+    /// Takes one message from the browser as it came. False when the client closed.
+    fn take(&self, bytes: &[u8]) -> bool {
+        match read_message(bytes) {
+            Some(message) => self.accept(&message),
+            None => {
+                self.skip(bytes, bytes.len());
+                !self.is_closed()
+            }
+        }
+    }
+
+    /// Passes over a message that can't be read or held. The messages after it are whole, so the
+    /// browser goes on: only the command it answers fails.
+    fn skip(&self, start: &[u8], size: usize) {
+        let label = Label::of(start);
+        let job = label.id.and_then(|id| self.inner.state.lock().pending.remove(&id));
+        let method = job.as_ref().map(|job| job.method.clone()).or(label.method);
+        tracing::warn!("Skipped a message from Chromium that could not be read: {}, {size} bytes.", method.as_deref().unwrap_or("no method"));
+        if let Some(job) = job {
+            let error = CdpError::of(&job.method, format!("The browser's answer to {} could not be read.", job.method));
+            let _ = job.done.send(Err(error));
+        }
     }
 
     /// Takes one message from the browser. False when the client closed.
@@ -671,7 +733,7 @@ mod tests {
     fn pipe(buffer: usize, write_limit: usize) -> (CdpClient, DuplexStream, DuplexStream) {
         let (client_out, browser_in) = duplex(buffer);
         let (browser_out, client_in) = duplex(64 * 1024);
-        let client = CdpClient::from_pipe(client_in, client_out, Limits { read: MAX_BUFFER_BYTES, write: write_limit }, |_| {});
+        let client = CdpClient::from_pipe(client_in, client_out, Limits { read: MAX_BUFFER_BYTES, write: write_limit });
         (client, browser_in, browser_out)
     }
 
@@ -817,5 +879,93 @@ mod tests {
         })
         .await
         .expect("the end of the input closes");
+    }
+
+    /// What a page's upload looks like in the event that holds it. Taken from a real one: the site's own values are
+    /// replaced, the order of the fields and the start of the gzip data are as Chromium wrote them.
+    const UPLOAD: &str = r#"{"method":"Fetch.requestPaused","params":{"requestId":"interception-job-7.0","request":{"url":"https://example.com/t","method":"POST","headers":{},"postData":"\u001f\b\u0000\u0000\ud93d7\udbac\udfa5\udb5bt\ude04\u335e","hasPostData":true,"postDataEntries":[{"bytes":"H4sIAAAAAAAAAw=="}],"initialPriority":"High","referrerPolicy":"strict-origin-when-cross-origin"},"frameId":"F","resourceType":"XHR","networkId":"7.1"},"sessionId":"s1"}"#;
+
+    /// Sends a command and waits until it is on the pipe, so that commands get their numbers in order.
+    async fn sent(client: &CdpClient, browser_in: &mut DuplexStream, method: &'static str) -> tokio::task::JoinHandle<Result<Value, CdpError>> {
+        let call = tokio::spawn({
+            let client = client.clone();
+            async move { client.send(method, json!({}), SendOptions::default().millis(5000)).await }
+        });
+        while browser_in.read_u8().await.unwrap() != 0 {}
+        call
+    }
+
+    #[tokio::test]
+    async fn an_upload_with_half_characters_is_heard_and_the_browser_goes_on() {
+        assert!(serde_json::from_str::<Value>(UPLOAD).is_err(), "the frame that closed the browser");
+        let (client, mut browser_in, mut browser_out) = pipe(64 * 1024, MAX_QUEUE_BYTES);
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let log = heard.clone();
+        let _listen = client.on_event(Filter::Session("s1".into()), move |method, params, _| log.lock().push((method.to_owned(), params.clone())));
+        let call = sent(&client, &mut browser_in, "Runtime.evaluate").await;
+        browser_out.write_all(format!("{UPLOAD}\0{{\"id\":1,\"result\":{{\"value\":\"cut \\ud83d\"}}}}\0").as_bytes()).await.unwrap();
+        assert_eq!(call.await.unwrap().unwrap(), json!({"value": "cut \u{fffd}"}));
+        assert!(!client.is_closed());
+        let heard = heard.lock();
+        let (method, params) = &heard[0];
+        assert_eq!((heard.len(), method.as_str(), params.text("requestId")), (1, "Fetch.requestPaused", Some("interception-job-7.0")));
+        // A whole pair stays the character it is.
+        assert_eq!(params.at("request").text("postData"), Some("\u{1f}\u{8}\0\0\u{fffd}7\u{fb3a5}\u{fffd}t\u{fffd}\u{335e}"));
+    }
+
+    #[tokio::test]
+    async fn a_message_that_cannot_be_read_fails_only_the_command_it_answers() {
+        let (client, mut browser_in, mut browser_out) = pipe(64 * 1024, MAX_QUEUE_BYTES);
+        let first = sent(&client, &mut browser_in, "DOM.getDocument").await;
+        let second = sent(&client, &mut browser_in, "Page.enable").await;
+        // An event, a text with no fields, and an answer.
+        browser_out.write_all(b"{\"method\":\"Page.frameNavigated\",\"params\":{\"id\":2,}}\0not JSON\0{\"id\":1,\"result\":{\"id\":2,}}\0").await.unwrap();
+        let error = first.await.unwrap().unwrap_err();
+        assert_eq!((error.message.as_str(), error.method.as_deref()), ("The browser's answer to DOM.getDocument could not be read.", Some("DOM.getDocument")));
+        assert_eq!(client.waiting(), (1, 0), "the other command still waits");
+        // Bytes that are no UTF-8 are read as JavaScript reads them.
+        browser_out.write_all(b"{\"id\":2,\"result\":{\"value\":\"a\xffb\"}}\0").await.unwrap();
+        assert_eq!(second.await.unwrap().unwrap(), json!({"value": "a\u{fffd}b"}));
+        assert!(!client.is_closed());
+    }
+
+    #[tokio::test]
+    async fn a_document_as_deep_as_chromium_sends_is_read() {
+        let (client, mut browser_in, mut browser_out) = pipe(64 * 1024, MAX_QUEUE_BYTES);
+        let call = sent(&client, &mut browser_in, "DOM.getDocument").await;
+        let deep = format!("{{\"id\":1,\"result\":{{\"root\":{}1{}}}}}\0", "[".repeat(298), "]".repeat(298));
+        browser_out.write_all(deep.as_bytes()).await.unwrap();
+        assert!(call.await.unwrap().unwrap().at("root").is_array());
+    }
+
+    #[tokio::test]
+    async fn a_message_too_large_to_hold_is_skipped_and_the_next_one_is_read() {
+        let (client_out, mut browser_in) = duplex(64 * 1024);
+        let (mut browser_out, client_in) = duplex(64 * 1024);
+        let client = CdpClient::from_pipe(client_in, client_out, Limits { read: 100_000, write: MAX_QUEUE_BYTES });
+        let first = sent(&client, &mut browser_in, "Page.captureScreenshot").await;
+        let second = sent(&client, &mut browser_in, "Page.enable").await;
+        let large = format!("{{\"id\":1,\"result\":{{\"data\":\"{}\"}}}}\0", "x".repeat(1_000_000));
+        browser_out.write_all(large.as_bytes()).await.unwrap();
+        browser_out.write_all(b"{\"id\":2,\"result\":{\"ok\":true}}\0").await.unwrap();
+        assert_eq!(first.await.unwrap().unwrap_err().message, "The browser's answer to Page.captureScreenshot could not be read.");
+        assert_eq!(second.await.unwrap().unwrap(), json!({"ok": true}));
+        assert!(!client.is_closed());
+    }
+
+    #[test]
+    fn a_label_holds_the_number_or_the_event_and_nothing_a_page_wrote() {
+        let label = |text: &str| {
+            let Label { id, method } = Label::of(text.as_bytes());
+            (id, method)
+        };
+        assert_eq!(label(r#"{"id":12,"result":{"id":13}"#), (Some(12), None));
+        assert_eq!(label(r#" { "sessionId" : "s" , "id" : 12 , "error":"#), (Some(12), None));
+        assert_eq!(label(UPLOAD), (None, Some("Fetch.requestPaused".to_owned())));
+        assert_eq!(label(r#"{"params":{"id":12,"method":"Page.enable"},"id":13}"#), (None, None));
+        assert_eq!(label(r#"{"method":"my secret words","id":1}"#), (Some(1), None));
+        for nothing in ["", "{", "[1]", "id 12", r#"{"id":-1"#, r#"{"id":"12""#, r#"{"id""#] {
+            assert_eq!(label(nothing), (None, None), "{nothing}");
+        }
     }
 }

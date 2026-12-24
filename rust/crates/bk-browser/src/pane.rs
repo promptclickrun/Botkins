@@ -22,7 +22,7 @@ use tokio::{
     sync::{broadcast, mpsc, oneshot},
 };
 
-use crate::cdp::{CdpClient, CdpError};
+use crate::cdp::{CdpClient, CdpError, Label, read_message};
 
 // ── the protocol: host → shell requests ─────────────────────────────────────────────────────────
 
@@ -286,9 +286,16 @@ impl LineLink {
             }
         });
         tokio::spawn(async move {
-            let mut lines = BufReader::new(reader).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let Ok(message) = serde_json::from_str::<Message>(&line) else { continue };
+            let mut lines = BufReader::new(reader).split(b'\n');
+            while let Ok(Some(line)) = lines.next_segment().await {
+                let Some(message) = read_message(&line).and_then(|message| serde_json::from_value::<Message>(message).ok()) else {
+                    // Nothing else will answer the request it belongs to.
+                    let job = Label::of(&line).id.and_then(|id| waiting.lock().remove(&id));
+                    if let Some(job) = job {
+                        let _ = job.send(Err(CdpError::new("The browser pane's answer could not be read.")));
+                    }
+                    continue;
+                };
                 match message {
                     Message::Reply(reply) => {
                         let job = waiting.lock().remove(&reply.id);
@@ -381,6 +388,32 @@ mod tests {
         assert_eq!(error.message(), "No way");
         assert_eq!(pane.command("Page.enable", json!({})).await.unwrap(), json!({"echo": "Page.enable"}));
         assert_eq!(events.recv().await.unwrap(), PaneEvent::DevTools { method: "Page.loadEventFired".into(), params: json!({"timestamp": 1}) });
+    }
+
+    #[tokio::test]
+    async fn a_line_that_cannot_be_read_fails_only_its_own_request() {
+        let (host, far) = duplex(4096);
+        let (read, write) = tokio::io::split(host);
+        let (_link, pane) = LineLink::serve(read, write);
+        let mut events = pane.events();
+        let pane = Arc::new(pane);
+        let ask = |method: &'static str| {
+            let pane = pane.clone();
+            tokio::spawn(async move { pane.command(method, json!({})).await })
+        };
+        let (far_read, mut far_write) = tokio::io::split(far);
+        let mut lines = BufReader::new(far_read).lines();
+        let first = ask("DOM.getDocument");
+        lines.next_line().await.unwrap();
+        let second = ask("Runtime.evaluate");
+        lines.next_line().await.unwrap();
+        // Not JSON, not UTF-8, and then two messages with half an emoji, as Electron writes them.
+        far_write.write_all(b"{\"id\":1,\"result\":{\"root\":}}\n\xff\xfe\n").await.unwrap();
+        far_write.write_all(br#"{"event":"pane.devtools","params":{"method":"Page.titled","params":{"title":"cut \ud83d"}}}"#).await.unwrap();
+        far_write.write_all(b"\n{\"id\":2,\"result\":{\"value\":\"cut \\ud83d\"}}\n").await.unwrap();
+        assert_eq!(first.await.unwrap().unwrap_err().message, "The browser pane's answer could not be read.");
+        assert_eq!(second.await.unwrap().unwrap(), json!({"value": "cut \u{fffd}"}));
+        assert_eq!(events.recv().await.unwrap(), PaneEvent::DevTools { method: "Page.titled".into(), params: json!({"title": "cut \u{fffd}"}) });
     }
 
     #[tokio::test]

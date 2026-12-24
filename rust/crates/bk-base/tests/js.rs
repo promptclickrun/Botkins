@@ -76,6 +76,30 @@ fn times_are_written_and_read_back() {
 }
 
 #[test]
+fn a_deep_document_is_read_and_one_without_end_is_not() {
+    let nested = |levels: usize, inside: &str| format!("{}{inside}{}", "[".repeat(levels), "]".repeat(levels));
+    let inside = |mut value: &Value| {
+        while let Some(items) = value.as_array() {
+            value = &items[0];
+        }
+        value.as_str().map(str::to_owned)
+    };
+    // Brackets in a text are no levels, also after an escaped quote.
+    let text = format!(r#""\"{}""#, "[".repeat(600));
+    for levels in [1, 127, 128, 300, 512] {
+        let read = js::parse_deep(&nested(levels, &text)).unwrap();
+        assert_eq!(inside(&read).unwrap().len(), 601, "{levels}");
+        assert_eq!(js::stringify(&read), nested(levels, &text), "{levels}");
+    }
+    assert_eq!(inside(&js::parse_deep(&nested(300, r#""cut \ud83d""#)).unwrap()).as_deref(), Some("cut \u{fffd}"));
+    assert!(js::parse_deep(&nested(513, "1")).is_err());
+    assert!(js::parse_deep(&"[".repeat(1_000_000)).is_err());
+    for wrong in ["", "[1", "{\"a\":}", "[1] 2", &format!("{} 2", nested(200, "1")), &"[".repeat(200)] {
+        assert!(js::parse_deep(wrong).is_err(), "{wrong}");
+    }
+}
+
+#[test]
 fn a_prefix_is_found_in_any_letter_case_and_no_letter_is_cut() {
     assert_eq!(js::after("@External:Scout", "@external:"), Some("Scout"));
     assert_eq!(js::after("@external:", "@external:"), Some(""));
