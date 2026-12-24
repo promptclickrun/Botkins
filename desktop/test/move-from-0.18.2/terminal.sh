@@ -10,10 +10,12 @@
 #   terminal.sh auto         0.18.2 installs 0.18.3 by itself
 #   terminal.sh auto-back    back by hand with automatic updates still on
 #   terminal.sh user-auto    one person's service: back by hand, then 0.18.2 installs by itself
+#   terminal.sh preview      from a preview build (OLD_VERSION) to the new version, back in both ways, and forward again
 #   terminal.sh cut <download|unpack|switch|restart>   the power goes while the update runs
 . "$(dirname "$0")/lib.sh"
 
 SCOPE=${SCOPE:-system}
+NEW_HOST=${NEW_HOST:-rust}
 TUSER=tester
 SITE=https://github.com/promptclickrun/Botkins
 if [ "$SCOPE" = system ]; then
@@ -104,16 +106,18 @@ install_old() {
   run_installer
   hijack_off
 
-  step "From here on it trusts this run's key. Nothing else in it is changed"
   local folder
-  folder=$(current)
-  manifest "$folder" > "$MOVE/manifest.before"
-  trust_in_helper "$folder/desktop/linux-service/botkins-update-helper.mjs"
-  say "Replaced $folder/desktop/linux-service/botkins-release.asc ($(sudo sha256sum "$folder/desktop/linux-service/botkins-release.asc" | cut -c1-16)…) with the run's public key."
-  sudo cp "$MOVE/key.asc" "$folder/desktop/linux-service/botkins-release.asc"
-  manifest "$folder" > "$MOVE/manifest.after"
-  diff "$MOVE/manifest.before" "$MOVE/manifest.after" || true
-  [ "$(diff "$MOVE/manifest.before" "$MOVE/manifest.after" | grep -c '^>')" = 2 ] || fail "Other files than the two were changed."
+  if [ "$SIGNED" = 0 ]; then
+    step "From here on it trusts this run's key. Nothing else in it is changed"
+    folder=$(current)
+    manifest "$folder" > "$MOVE/manifest.before"
+    trust_in_helper "$folder/desktop/linux-service/botkins-update-helper.mjs"
+    say "Replaced $folder/desktop/linux-service/botkins-release.asc ($(sudo sha256sum "$folder/desktop/linux-service/botkins-release.asc" | cut -c1-16)…) with the run's public key."
+    sudo cp "$MOVE/key.asc" "$folder/desktop/linux-service/botkins-release.asc"
+    manifest "$folder" > "$MOVE/manifest.after"
+    diff "$MOVE/manifest.before" "$MOVE/manifest.after" || true
+    [ "$(diff "$MOVE/manifest.before" "$MOVE/manifest.after" | grep -c '^>')" = 2 ] || fail "Other files than the two were changed."
+  fi
 
   # The installer says "started" before the service answers.
   runs "$OLD" js
@@ -125,6 +129,28 @@ install_old() {
   fill
   doctor
   snapshot 1-old
+}
+
+# The new version on a computer that never had Botkins.
+clean() {
+  step "Botkins $NEW, installed by its own install.sh as the documentation says"
+  hijack_on
+  publish "$OLD" "$NEW"
+  run_installer
+  hijack_off
+  runs "$NEW" "$NEW_HOST"
+  bk relay off
+  bk config set link.addresses 127.0.0.1
+  svc restart botkins.service
+  runs "$NEW" "$NEW_HOST"
+  fill
+  doctor
+  snapshot 1-clean
+  says_in_chats 1-clean "Said before the update"
+  svc restart botkins.service
+  runs "$NEW" "$NEW_HOST"
+  chats Nova "Said after the second start"
+  phone_chats "And from the phone, after the second start"
 }
 
 lanes() {
@@ -183,7 +209,7 @@ update() {
   out=$(bk update) || { logs; fail "botkins update failed."; }
   say "$out"
   [[ $out == *"Botkins $NEW is installed (it was $OLD)"* ]] || fail "botkins update did not say that it installed $NEW."
-  runs "$NEW" rust
+  runs "$NEW" "$NEW_HOST"
   hijack_off
   say "Installed: $(installed_folders | tr '\n' ' ')"
   after_update 1-old
@@ -191,7 +217,7 @@ update() {
   out=$(bk update) || fail "botkins update failed on $NEW."
   say "$out"
   [[ $out == *"$NEW is the latest"* ]] || fail "botkins update did not say that $NEW is current."
-  runs "$NEW" rust
+  runs "$NEW" "$NEW_HOST"
 }
 
 back() {
@@ -238,7 +264,7 @@ back() {
     out=$(bk update) || { logs; fail "botkins update fails with the folder gone too."; }
     say "$out"
   fi
-  runs "$NEW" rust
+  runs "$NEW" "$NEW_HOST"
   hijack_off
   chats Nova "Said after going on again"
 }
@@ -270,7 +296,7 @@ installs_by_itself() {
   within 420 version_is "$NEW" || { logs; fail "0.18.2 did not install $NEW by itself."; }
   within 200 job_done || fail "The update job did not end."
   log_of botkins-update | tail -n 6
-  runs "$NEW" rust
+  runs "$NEW" "$NEW_HOST"
   hijack_off
 }
 
@@ -311,7 +337,7 @@ auto_back() {
   within 420 version_is "$NEW" || { logs; fail "With the folder gone it did not install $NEW."; }
   within 200 job_done || true
   finding "With automatic updates on and nothing in its way, 0.18.2 installs $NEW again by itself within minutes of going back: going back has to switch automatic updates off."
-  runs "$NEW" rust
+  runs "$NEW" "$NEW_HOST"
   hijack_off
   chats Nova "Said after it went on by itself"
 }
@@ -424,10 +450,119 @@ reset_to_old() {
   runs "$OLD" js
 }
 
+# The installer that belongs to a version, asked for that version: how a person gets one that is not the latest.
+install_version() {
+  say "\$ curl -fsSL …/releases/download/v$1/install.sh | sh -s -- --version $1"
+  if [ "$SCOPE" = system ]; then
+    curl -fsSL "$SITE/releases/download/v$1/install.sh" | sudo sh -s -- --version "$1"
+  else
+    curl -fsSL "$SITE/releases/download/v$1/install.sh" | as_user sh -s -- --version "$1"
+  fi
+}
+# What a person copies first and puts back: the data, and the key it is locked with.
+if [ "$SCOPE" = system ]; then KEPT="var/lib/botkins etc/botkins"; else KEPT="home/$TUSER/.local/share/botkins home/$TUSER/.config/botkins"; fi
+
+# From a preview build. Its host trusts no stand-in's certificate, so all of this asks the real GitHub: before the
+# promotion the new version is named to the installer, after it `botkins update` takes it.
+preview() {
+  local latest out one copy=$MOVE/before.tar.gz
+  hijack_off
+  latest=$(curl -sI -o /dev/null -w '%{redirect_url}' "$SITE/releases/latest")
+  latest=${latest##*/v}
+  say "The latest release on GitHub: $latest"
+  if [ "$SCOPE" = user ]; then
+    id "$TUSER" > /dev/null 2>&1 || sudo useradd -m -s /bin/bash "$TUSER"
+    sudo loginctl enable-linger "$TUSER"
+    within 60 sudo test -S "/run/user/$(id -u "$TUSER")/bus" || fail "The test user's service manager did not start."
+  fi
+  step "Botkins $OLD, by its own installer"
+  install_version "$OLD"
+  runs "$OLD" rust
+  bk relay off
+  bk config set link.addresses 127.0.0.1
+  bk config set updates.auto false
+  svc restart botkins.service
+  runs "$OLD" rust
+  fill
+  doctor
+  snapshot 1-old
+  svc cat botkins.service > "$MOVE/unit.old"
+
+  step "The service stopped, and a copy of the data and the key"
+  svc stop botkins.service
+  # posix keeps the times of files to the fraction of a second.
+  # shellcheck disable=SC2086
+  sudo tar --format=posix -C / -czpf "$copy" $KEPT
+  ls -l "$copy"
+  svc start botkins.service
+  runs "$OLD" rust
+
+  if [ "$latest" = "$NEW" ]; then
+    step "\`botkins update\`, as a person at a terminal types it"
+    out=$(bk update) || { logs; fail "botkins update failed."; }
+    say "$out"
+    [[ $out == *"Botkins $NEW is installed (it was $OLD)"* ]] || fail "botkins update did not say that it installed $NEW."
+  else
+    step "$NEW is not the latest release yet: named to the installer"
+    install_version "$NEW"
+  fi
+  runs "$NEW" rust
+  say "Installed: $(installed_folders | tr '\n' ' ')"
+  svc cat botkins.service > "$MOVE/unit.new"
+  if diff "$MOVE/unit.old" "$MOVE/unit.new"; then say "The service's file is the same as before."; else say "The service's file changed, as above."; fi
+  step "Everything is there, and it is used"
+  snapshot 2-new
+  same 1-old 2-new --hosts "${NEW_DEFAULTS[@]}"
+  chats Nova "Written under the new version"
+  phone_chats "And from the phone, after the update"
+  doctor
+  sleep 20
+  snapshot 3-new
+
+  if [ "$SCOPE" = user ]; then
+    step "Back to $OLD, with the data as it is now: \`current\` pointed at the folder that was kept"
+    sudo test -d "$INSTALL/botkins-terminal-$OLD-linux-$ARCH" || fail "The folder of $OLD was not kept: $(installed_folders | tr '\n' ' ')"
+    as_user ln -sfn "botkins-terminal-$OLD-linux-$ARCH" "$INSTALL/current"
+    svc restart botkins.service
+  else
+    step "Back to $OLD, with the data as it is now: its installer"
+    install_version "$OLD"
+  fi
+  runs "$OLD" rust
+  snapshot 4-back
+  same 3-new 4-back --hosts "${NEW_DEFAULTS[@]}"
+  says_in_chats 4-back "Written under the new version"
+  chats Nova "Said after going back"
+  phone_chats "And from the phone, after going back"
+
+  step "Back to $OLD with the copy of the data and the key too"
+  svc stop botkins.service
+  for one in $KEPT; do sudo mv "/$one" "/$one.after"; done
+  sudo tar -C / -xzpf "$copy"
+  svc start botkins.service
+  runs "$OLD" rust
+  snapshot 5-copy
+  same 1-old 5-copy --hosts
+  chats Nova "Said on the copy"
+  doctor
+
+  step "Forward to $NEW again"
+  if [ "$latest" = "$NEW" ]; then bk update || { logs; fail "botkins update failed the second time."; }; else install_version "$NEW"; fi
+  runs "$NEW" rust
+  snapshot 6-forward
+  says_in_chats 6-forward "Said on the copy"
+  chats Nova "Said at the end"
+  phone_chats "And from the phone, at the end"
+  doctor
+  say "TERMINAL HOST, $SCOPE, $OLD to $NEW (latest was $latest): PASSED"
+}
+
 action=$1
 shift
 case $action in
+  preview) preview ;;
   install) install_old ;;
+  clean) clean ;;
   lanes) lanes ;;
   update) update ;;
   back) back ;;
