@@ -57,23 +57,27 @@ jobs:
           node --test .github/scripts/rust-coverage.test.mjs
           node .github/scripts/rust-coverage.mjs
 
-  rust:
-    name: Rust (${{ matrix.os }})
+  # Several computers share the tests of a system: one took 30 to 50 minutes for them, most of it waiting.
+  # Each builds and tests the crates that .github/scripts/rust-parts.mjs gives it.
+  rust-part:
+    name: Rust tests, ${{ matrix.on }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # GitHub runs five Macs at a time for the whole account, so macOS has no more parts than this.
         include:
-          # bk-cli is the program of the terminal host, which Windows has none of.
-          - os: windows-latest
-            without: --exclude bk-cli
-            # The crates whose recorded answers a Windows computer can give. The others need programs or folders that only a
-            # Mac or Linux has, or the JavaScript host refuses there what the Rust host does (bk-recipes, bk-credentials).
-            asked: >-
-              bk-browser bk-cards bk-channels bk-control bk-images bk-memory bk-memory-import bk-methods bk-projects bk-routines
-              bk-secure bk-simulators bk-spaces bk-talk bk-tasks bk-upkeep bk-voice
+          - { on: "Linux 1", os: ubuntu-latest, part: 1/3 }
+          - { on: "Linux 2", os: ubuntu-latest, part: 2/3 }
+          - { on: "Linux 3", os: ubuntu-latest, part: 3/3 }
+          - { on: "macOS 1", os: macos-latest, part: 1/3 }
+          - { on: "macOS 2", os: macos-latest, part: 2/3 }
+          - { on: "macOS 3", os: macos-latest, part: 3/3 }
+          - { on: "Windows 1", os: windows-latest, part: 1/4 }
+          - { on: "Windows 2", os: windows-latest, part: 2/4 }
+          - { on: "Windows 3", os: windows-latest, part: 3/4 }
+          - { on: "Windows 4", os: windows-latest, part: 4/4 }
     env:
       # Where the recorded answers were given, for the few that hold a local time.
       TZ: America/Chicago
@@ -92,6 +96,12 @@ jobs:
           node-version: 24
       - name: Install the Rust toolchain
         run: rustup toolchain install && rustc --version
+      # bk-cli is the program of the terminal host, which Windows has none of.
+      - name: The crates of this part
+        run: |
+          crates=$(node ../.github/scripts/rust-parts.mjs ${{ matrix.part }} ${{ runner.os == 'Windows' && '--without bk-cli' || '' }})
+          echo "$crates"
+          echo "CRATES=$crates" >> "$GITHUB_ENV"
       # Some tests hand what Rust wrote to the JavaScript host itself.
       - name: Install the packages of the JavaScript host and of the phone app
         working-directory: .
@@ -100,16 +110,41 @@ jobs:
           (cd mobile && npm ci --ignore-scripts --no-audit --no-fund)
       # The recorded answers were given on one Mac. What a folder holds, how names compare and which shell there is differ
       # elsewhere, for the JavaScript host too: it is asked again on this system, and the Rust host has to answer as it does.
+      # A crate's recorded answers are read by its own tests only, so each part asks for its own crates.
       - name: Record the JavaScript host's answers on this system
         env:
-          ASKED: ${{ matrix.asked }}
+          # The crates whose recorded answers a Windows computer can give. The others need programs or folders that only a
+          # Mac or Linux has, or the JavaScript host refuses there what the Rust host does (bk-recipes, bk-credentials).
+          WINDOWS: >-
+            bk-browser bk-cards bk-channels bk-control bk-images bk-memory bk-memory-import bk-methods bk-projects bk-routines
+            bk-secure bk-simulators bk-spaces bk-talk bk-tasks bk-upkeep bk-voice
         run: |
-          (if [ -n "$ASKED" ]; then for crate in $ASKED; do ls crates/$crate/tests/generate*.mjs; done; else ls crates/*/tests/generate*.mjs; fi) | xargs -P 4 -n 1 sh -c '(cd "$(dirname "$0")/.." && node "tests/$(basename "$0")") > "$0.log" 2>&1 || { echo "::warning::$0 failed, its answers stay as recorded"; tail -n 5 "$0.log"; }; rm -f "$0.log"'
+          for crate in $CRATES; do
+            if [ "$RUNNER_OS" = Windows ] && [[ " $WINDOWS " != *" $crate "* ]]; then continue; fi
+            ls crates/$crate/tests/generate*.mjs 2> /dev/null || true
+          done | xargs -P 4 -n 1 sh -c '(cd "$(dirname "$0")/.." && node "tests/$(basename "$0")") > "$0.log" 2>&1 || { echo "::warning::$0 failed, its answers stay as recorded"; tail -n 5 "$0.log"; }; rm -f "$0.log"'
           git status --short | wc -l
       - name: Build
-        run: cargo build --workspace --locked ${{ matrix.without }}
+        run: cargo test --locked --no-run ${CRATES//bk-/-p bk-}
       - name: Tests
-        run: cargo test --workspace --locked --no-fail-fast ${{ matrix.without }}
+        run: cargo test --locked --no-fail-fast ${CRATES//bk-/-p bk-}
+
+  # One result for each system, under the name that a release asks for (desktop/scripts/promote.mjs). It is green only when
+  # every part of every system is.
+  rust:
+    name: Rust (${{ matrix.os }})
+    needs: rust-part
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Every part passed
+        run: |
+          echo "The parts: ${{ needs.rust-part.result }}"
+          test "${{ needs.rust-part.result }}" = success
 
   # The whole host as a phone and as the desktop app meet it, beside the JavaScript host: the same
   # steps on both, and the same answers. A model on the runner itself says what the bots say.
