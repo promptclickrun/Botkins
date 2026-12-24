@@ -1,6 +1,5 @@
-// Shared UI copy and migration-notice logic for the Botkins harness engine.
-// Imported by both desktop (src/Preferences.tsx, src/Settings.tsx) and mobile
-// (src/features/settings/harnessChoices.ts, Harness.tsx, Settings.tsx).
+// What a computer reports about its harness, and the words of Settings › Tools and context, shared by
+// the desktop app (src/Preferences.tsx) and the phone app (src/features/settings/ToolsAndContext.tsx).
 // Keep pure: no React, Electron, DOM, or React Native imports.
 
 /**
@@ -22,66 +21,8 @@ export type HarnessMigrationNotice = {
   at?: number;
 };
 
-export const DEFAULT_HARNESS_ENGINE: HarnessEngine = "botkins";
-
-const FROM_WIRE: Record<OlderHarnessEngine, HarnessEngine> = { next: "botkins", standard: "legacy" };
-const TO_WIRE: Record<HarnessEngine, OlderHarnessEngine> = { botkins: "next", legacy: "standard" };
-
-/** The engine a reported value means, old names included, or undefined for anything else. */
-export function harnessEngineOf(value: unknown): HarnessEngine | undefined {
-  if (value === "botkins" || value === "legacy") return value;
-  if (isOlderHarnessEngineValue(value)) return FROM_WIRE[value];
-  return undefined;
-}
-
-/** Older hosts and the original Link protocol use these names. */
-export function isOlderHarnessEngineValue(value: unknown): value is OlderHarnessEngine {
-  return value === "next" || value === "standard";
-}
-
-/**
- * Mirror the host's vocabulary. Only old names are accepted by older hosts.
- */
-export function harnessEngineForHost(engine: HarnessEngine, reported: unknown): HarnessEngineValue {
-  return isOlderHarnessEngineValue(reported) ? TO_WIRE[engine] : engine;
-}
-
-export const HARNESS_MIGRATION_NOTICE_TEXT =
-  "Your bots now run on the Botkins harness. You can switch back any time.";
-
-export const HARNESS_ENGINE_CHOICES: { id: HarnessEngine; name: string }[] = [
-  { id: "botkins", name: "Botkins" },
-  { id: "legacy", name: "Botkins legacy" },
-];
-
-/** The engine's name as Settings shows it, old names included, or undefined for anything else. */
-export function harnessEngineName(value: unknown): string | undefined {
-  const engine = harnessEngineOf(value);
-  return HARNESS_ENGINE_CHOICES.find((choice) => choice.id === engine)?.name;
-}
-
 export const CODE_MODE_HELP =
   "Bots combine allowed tools in a short program. Can save tokens.";
 
 export const CACHE_WARMING_HELP =
   "Asks the model every 5 minutes for an hour after a chat goes quiet. Uses tokens and may cost extra.";
-
-export const HARNESS_ENGINE_HELP: Record<HarnessEngine, string> = {
-  botkins: "Installs on first use. A chat's next reply uses it.",
-  legacy: "The earlier engine, based on Pi. A chat's next reply uses it.",
-};
-
-/** Whether a settings snapshot carries an active Botkins-default migration notice. */
-export function hasHarnessMigrationNotice(
-  settings?: { harnessMigrationNotice?: HarnessMigrationNotice | null } | null,
-): boolean {
-  const notice = settings?.harnessMigrationNotice;
-  return !!notice && typeof notice === "object" && typeof notice.version === "number" && notice.version > 0;
-}
-
-/** The migration notice text when active, or null when absent/dismissed. */
-export function harnessMigrationNoticeText(
-  settings?: { harnessMigrationNotice?: HarnessMigrationNotice | null } | null,
-): string | null {
-  return hasHarnessMigrationNotice(settings) ? HARNESS_MIGRATION_NOTICE_TEXT : null;
-}

@@ -145,7 +145,7 @@
 :root :is(.welcome-card,.firstrun-card,.firstbot-card,.setup-card) { letter-spacing: -.012em; }
 :root .welcome-art img { object-fit: cover; content: url("./coast.webp"); }
 :root :is(.welcome-card,.firstrun-card,.setup-card) h1 { font-weight: 715; letter-spacing: -.044em; }
-:root :is(.setup-choice,.firstbot-starter,.harness-option,.welcome-action,.welcome-provider-list) { border-color: var(--desk-line); border-radius: 16px; }
+:root :is(.setup-choice,.firstbot-starter,.welcome-action,.welcome-provider-list) { border-color: var(--desk-line); border-radius: 16px; }
 :root :is(.quick-chat-shell,.dictation-capture,.quick-chat-composer,.voice-strip,.voice-perm-card,.quick-chat-input) { border-color: var(--desk-line); border-radius: 21px; }
 :root .quick-chat-shell .quick-chat-head { background: var(--desk-ground); border-bottom: 1px solid var(--desk-line); }
 :root .quick-chat-shell .quick-chat-empty-title { letter-spacing: -.035em; font-weight: 660; }

@@ -24,7 +24,10 @@ const RETIRED = {
     "When you select a bot": "choosing a bot always opens its Main chat",
     "Chats in Inbox": "the Inbox is gone; what needs you shows on the bot",
     "Threads side menu": "the side menu is gone; threads are on the bot's page",
-    "Harness and tool loading": "a second link to Runtime, which is under Advanced",
+    "Harness and tool loading": "a second link to Tools and context, which is under Advanced",
+    "Other harnesses": "Botkins runs on its own harness, so there is nothing to choose",
+    "Harness engine": "Botkins runs on its own harness, so there is nothing to choose",
+    "Installed on your computer": "the version of a harness program, which is no longer offered",
     "Your spaces": "part of the computer's side menu",
     "Hide the side column": "part of the computer's side menu",
     "Computer settings": "a second link to the computer's page, which is under Computers",
@@ -42,7 +45,7 @@ const BUTTONS_NOW: Record<string, { to: string; file: string }> = {
   "Refresh status": { to: "Check again", file: "ClaudeArtifacts.tsx" },
 };
 /** Pages that go by another name now, the same one as on the desktop. */
-const RENAMED: Record<string, string> = { global: "Default model", harness: "Runtime", runtime: "Running", access: "Bot access", tools: "MCP servers" };
+const RENAMED: Record<string, string> = { global: "Default model", harness: "Tools and context", runtime: "Running", access: "Bot access", tools: "MCP servers" };
 /** Controls that go by another name now: the same choice, on the same page unless a note says otherwise. */
 const RENAMED_CONTROLS: Record<string, string> = {
   "This computer": "Device simulators",
@@ -83,8 +86,6 @@ const NOT_SETTINGS: Record<string, string[]> = {
   "LocationTimeZone.tsx": ["Computer unavailable", "No matching time zones"],
   "Notifications.tsx": ["Open Settings"],
   "PermissionsSection.tsx": ["No flows yet", "No spaces yet", "None", "None right now"],
-  // A version, on a page that search finds.
-  "Harness.tsx": ["Installed on your computer"],
   // What was sent, and a way to send more.
   "Feedback.tsx": ["Open on GitHub", "Send another"],
   // The bot list shown while something is installed. It is not on a settings page.

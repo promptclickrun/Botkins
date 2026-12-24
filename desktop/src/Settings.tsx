@@ -14,8 +14,7 @@ import type { AppUpdate, AppInfo, TelemetryStatus, Bot, MarketAgentTemplate, Pre
 import { canRedeemBankedResets } from "./providers";
 import { LearningSettings } from "./LearningSettings";
 import { LEARNING_POLICY_CAP } from "./shared/learningConsent";
-import { AppearanceSettings, ThinkingStyleSettings, BehaviorSettings, ChatDisplaySettings, ChatMoreSettings, BackgroundSettings, EarlierLearningSettings, HarnessSettings, LimitSettings, QuickChatSettings, ReviewSettings, SharingRow } from "./Preferences";
-import { HARNESS_MIGRATION_NOTICE_TEXT, hasHarnessMigrationNotice } from "./shared/harnessEngine";
+import { AppearanceSettings, ThinkingStyleSettings, BehaviorSettings, ChatDisplaySettings, ChatMoreSettings, BackgroundSettings, EarlierLearningSettings, LimitSettings, QuickChatSettings, ReviewSettings, SharingRow, ToolsAndContextSettings } from "./Preferences";
 import { OMP_MIGRATED_NOTICE } from "./shared/harness";
 import Usage from "./Usage";
 import FleetSettings from "./FleetSettings";
@@ -32,7 +31,6 @@ import ComputerSwitch from "./SettingsComputer";
 import TeamworkSettings from "./TeamworkSettings";
 import PluginsSettings from "./PluginsSettings";
 import HooksSettings from "./HooksSettings";
-import PiPackages from "./PiPackages";
 import TeamSettings, { type TeamView } from "./TeamSettings";
 import ExperimentalSettings from "./ExperimentalSettings";
 import ProfileSettings from "./ProfileSettings";
@@ -147,7 +145,6 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
         quietHours: { ...p.notifications.quietHours, ...patch.notifications.quietHours } } }),
       ...(p.proactive && patch.proactive && { proactive: { ...p.proactive, ...patch.proactive } }),
       ...(patch.chatDisplay && { chatDisplay: { ...p.chatDisplay, ...patch.chatDisplay } }),
-      ...((patch.harness !== undefined || patch.harnessEngine !== undefined) && { harnessMigrationNotice: null, ompMigrated: null }),
     }) as Preferences);
     try {
       await api.setPreferences(patch, undo ? { host, area: undo.area, key: undo.key, after: undo.after } : { host });
@@ -215,21 +212,16 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
   const chatMore = (learning: boolean | null) => (
     <ChatMoreSettings settings={preferences} change={changePreferences} fail={fail} chatMode={state.proactive?.chatMode} learning={learning} owner={!memberHost} sharing={!supports("people-graph-v1")} />
   );
-  // One notice at most, on Overview and on the page it is about.
-  const notice = memberHost || (section !== "overview" && section !== "harness") ? undefined
-    : preferences.ompMigrated ? { text: OMP_MIGRATED_NOTICE, clear: { ompMigrated: null } }
-    : hasHarnessMigrationNotice(preferences) ? { text: HARNESS_MIGRATION_NOTICE_TEXT, clear: { harnessMigrationNotice: null } } : undefined;
   return (
     <SettingsNavigation state={state} section={section} allowed={allowed} open={setSection} close={close} fail={fail}>
           <header className="set-study-head">
             <h2>{SECTION_TEXT[section].label}</h2>
           </header>
           {page !== section && <p role="status" className="set-foot">This page isn't available for your role or computer.</p>}
-          {notice && <div className="set-notice" role="status">
-            <p>{notice.text}</p>
+          {!memberHost && section === "overview" && preferences.ompMigrated && <div className="set-notice" role="status">
+            <p>{OMP_MIGRATED_NOTICE}</p>
             <div className="set-notice-actions">
-              {section !== "harness" && <button type="button" className="set-button" onClick={() => setSection("harness")}>Runtime</button>}
-              <button type="button" className="set-button" onClick={() => void changePreferences(notice.clear).catch(fail)}>Dismiss</button>
+              <button type="button" className="set-button" onClick={() => void changePreferences({ ompMigrated: null }).catch(fail)}>Dismiss</button>
             </div>
           </div>}
           {!memberHost && (section === "general" || section === "overview" || section === "defaults") && (
@@ -267,19 +259,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           {section === "decision" && <DecisionModelPage key={host} state={state} open={setSection} fail={fail} />}
           {section === "limits" && <ProviderLimits key={host} hostId={settingsTarget} supported={supports("provider-usage-v1")} canRedeemResetCredits={canRedeemBankedResets(state)} />}
           {section === "harness" && (
-            <>
-              <HarnessSettings
-                hostId={host}
-                settings={preferences}
-                change={changePreferences}
-                fail={fail}
-                setup={supports("provider-signin-v1")}
-                cliSetup={!!supports(PROVIDER_CLI_CAPABILITY)}
-                olderHost={settingsRemote && !supports(PROVIDER_CLI_CAPABILITY) ? { name: settingsRemote.name, id: settingsRemote.id } : undefined}
-                computer={settingsRemote?.name ?? "This computer"}
-                windows={!state.remote?.using && /Windows/i.test(navigator.userAgent)}
-                more={teamCan(state, "plugins") && <PiPackages key={host} state={state} refreshed={0} />}
-              >
+              <ToolsAndContextSettings settings={preferences} change={changePreferences} fail={fail}>
                 <div className="access-settings set-advanced-browser">
                   <NativeBrowserSection
                     remote={!!settingsRemote}
@@ -291,8 +271,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
                 {supports("claude-artifacts-v1") && (
                   <ClaudeArtifactsSettings bots={bots} providerRevision={state.providers?.revision} fail={fail} />
                 )}
-              </HarnessSettings>
-            </>
+              </ToolsAndContextSettings>
           )}
           {section === "running" && (
             <>

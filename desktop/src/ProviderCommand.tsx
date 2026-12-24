@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, RefreshCw } from "lucide-react";
-import type { HarnessStatus, ProviderStatus } from "./types";
+import type { ProviderStatus } from "./types";
 import { useAsk } from "./Pages";
 import { useUnfold } from "./SettingsRows";
 import { ProviderInstall } from "./ProviderSetup";
@@ -23,7 +23,7 @@ import {
 const api = window.botkins;
 
 /**
- * The command scan of one provider or harness on the Settings computer ("provider-cli-setup-v1").
+ * The command scan of one provider on the Settings computer ("provider-cli-setup-v1").
  * `scan` is undefined until the first answer and null when the provider has no separate command
  * or the computer is older. Mount it under the Settings tree that is keyed by the computer
  * (Settings.tsx HostSettings): a new computer unmounts it, and nothing pending is sent after that.
@@ -78,7 +78,7 @@ export function useProviderCli(id: string, supported: boolean, hostId: string) {
 type ProviderCli = ReturnType<typeof useProviderCli>;
 
 /**
- * A provider's or harness's tool: scanned first, Install offered only when the command is missing,
+ * A provider's tool: scanned first, Install offered only when the command is missing,
  * then the selected copy, the others found, a typed path and outside access. An older computer keeps
  * the provider's own install status.
  */
@@ -92,7 +92,7 @@ export function ProviderTool({
   olderHost,
   onChanged,
 }: {
-  provider: Pick<ProviderStatus | HarnessStatus, "id" | "name" | "installed" | "message" | "install"> & { starting?: boolean };
+  provider: Pick<ProviderStatus, "id" | "name" | "installed" | "message" | "install"> & { starting?: boolean };
   hostId: string;
   /** The computer advertises "provider-cli-setup-v1". */
   supported: boolean;
@@ -103,7 +103,7 @@ export function ProviderTool({
   computer: string;
   /** A remote computer without "provider-cli-setup-v1": Update instead of the command's choices. */
   olderHost?: { name: string; id: string };
-  /** Reads the provider's or harness's status again after a change. */
+  /** Reads the provider's status again after a change. */
   onChanged: () => Promise<unknown>;
 }) {
   const cli = useProviderCli(provider.id, supported, hostId);

@@ -1,4 +1,4 @@
-// Settings › Runtime › Claude artifacts: stopping a bot that publishes without asking needs a yes; starting one saves at once.
+// Settings › Tools and context › Claude artifacts: stopping a bot that publishes without asking needs a yes; starting one saves at once.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fileURLToPath } from "node:url";

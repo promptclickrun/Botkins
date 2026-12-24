@@ -195,7 +195,7 @@ try {
       if (process.env.SETTINGS_SHOTS) await page.screenshot({ path: join(process.env.SETTINGS_SHOTS, `${theme}-${width}-Search.png`) });
       await search.press("Enter");
       await page.getByRole("heading", { name: "Thinking style", level: 2 }).waitFor();
-      const pages = ["Overview", "Models & thinking", "Model defaults", "Model providers", "Plans & limits", "Botkins Router", "Model pool", "Decision model", "Usage", "Appearance", "Thinking style", "Chat", "Voice", "Notifications", "Quiet hours", "Team & people", "Team", "Profile", "Apps & skills", "Permissions", "Approvals", "Bot access", "Devices", "Advanced", "Runtime", "Storage", "About", "Recent changes"];
+      const pages = ["Overview", "Models & thinking", "Model defaults", "Model providers", "Plans & limits", "Botkins Router", "Model pool", "Decision model", "Usage", "Appearance", "Thinking style", "Chat", "Voice", "Notifications", "Quiet hours", "Team & people", "Team", "Profile", "Apps & skills", "Permissions", "Approvals", "Bot access", "Devices", "Advanced", "Tools and context", "Storage", "About", "Recent changes"];
       for (const name of pages) {
         await page.mouse.move(0, 0);
         await go(name);
@@ -216,12 +216,11 @@ try {
   const advanced = page.getByRole("tab", { name: "Advanced", exact: true });
   await advanced.scrollIntoViewIfNeeded();
   await advanced.click();
-  await page.getByRole("button", { name: /^Runtime\b/ }).click();
-  const harness = page.getByRole("radiogroup", { name: "What runs your bots" });
-  assert.equal(await harness.getByRole("radio", { name: /^Botkins\b/ }).isChecked(), true);
-  await harness.getByText("Other harnesses").click();
-  await harness.getByRole("radio", { name: /^Provider default\b/ }).waitFor();
-  await harness.getByRole("radio", { name: /^Copilot\b/ }).waitFor();
+  await page.getByRole("button", { name: /^Tools and context\b/ }).click();
+  await page.getByRole("switch", { name: "Keep chats warm" }).waitFor();
+  await page.locator(".set-more > summary").click();
+  await page.getByRole("switch", { name: "Code Mode" }).waitFor();
+  assert.equal(await page.getByText(/harness|Provider default|Botkins legacy/i).count(), 0, "no harness choice is offered");
   await advanced.click();
   await page.getByRole("button", { name: /^Running\b/ }).click();
   await page.getByRole("switch", { name: "Keep running when the window is closed" }).waitFor();

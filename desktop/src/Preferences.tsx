@@ -1,20 +1,18 @@
 import { saveChatDisplay } from "./chatDisplay";
 import { projectRef, threadProjects } from "./threadProject";
-import { isKnownHarness, visibleHarnessPrograms } from "./shared/harness";
 import { pairOfWork, type WorkInChat } from "./shared/workStory";
-import { CACHE_WARMING_HELP, CODE_MODE_HELP, HARNESS_ENGINE_CHOICES, HARNESS_ENGINE_HELP, harnessEngineForHost, harnessEngineOf } from "./shared/harnessEngine";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { CACHE_WARMING_HELP, CODE_MODE_HELP } from "./shared/harnessEngine";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { SettingsLink } from "./SettingsNavigation";
 import type { SectionId } from "./settingsLayout";
 import { Slider } from "glisse";
-import type { Preferences as Values, Appearance, Bot, HarnessStatus, QuickChatStatus, ReplyLimits, State, TaskLimits } from "./types";
+import type { Preferences as Values, Appearance, Bot, QuickChatStatus, ReplyLimits, State, TaskLimits } from "./types";
 import { BackdropPreview } from "./Backdrop";
 import { ThinkingSlider } from "./ThinkingSlider";
 import { thinkingStyles, thinkingStyleOf } from "./shared/thinkingScene";
 import { GlassSegmented, tabWidthCss } from "./GlisseUI";
-import { ProviderTool } from "./ProviderCommand";
 import { formatShortcutForDisplay, keyEventToAccelerator } from "./quickChatShortcut";
 import { useAsk } from "./Pages";
 import { Group, More, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
@@ -26,21 +24,6 @@ type Props = {
   settings: Values;
   change: (patch: Patch) => Promise<void>;
   fail: (e: unknown) => void;
-};
-
-type HarnessId = NonNullable<Values["harness"]>;
-// Settings shows Botkins on its own, then the rest under "Other harnesses" in this order.
-const BOTKINS_HARNESS: { id: HarnessId; name: string } = { id: "botkins", name: "Botkins" };
-const OTHER_HARNESSES: { id: HarnessId; name: string }[] = [
-  { id: "provider", name: "Provider default" },
-  { id: "copilot", name: "Copilot" },
-  { id: "pi", name: "Pi" },
-];
-const HARNESS_HELP: Record<HarnessId, string> = {
-  copilot: "Every model on the Copilot SDK, with shared tools and skills.",
-  provider: "Each model uses its provider's own command-line tools.",
-  pi: "Every model on its own plan. Copilot Auto uses the Copilot SDK.",
-  botkins: "The default, for every model and plan. Copilot Auto uses the Copilot SDK.",
 };
 
 const TOOL_TIMEOUT_CHOICES = [0, 5, 10, 15, 30, 60, 120];
@@ -150,8 +133,6 @@ const TOOL_LOADING_HELP: Record<NonNullable<Values["toolLoading"]>, string> = {
   deferred: "Loads extra tools when a bot searches for them.",
 };
 
-export { HARNESS_ENGINE_CHOICES, HARNESS_ENGINE_HELP };
-
 const MODEL_METER_CHOICES: { id: NonNullable<Values["modelMeter"]>; name: string }[] = [
   { id: "auto", name: "Auto" },
   { id: "on", name: "On" },
@@ -164,95 +145,20 @@ const MODEL_METER_HELP: Record<NonNullable<Values["modelMeter"]>, string | undef
 };
 
 /**
- * Settings › Runtime: what runs the bots, then `children` (the browser and Claude artifacts), then the
- * harness's own controls under More with `more` after them. The harness in use asks for help outside More.
+ * Settings › Tools and context: `children` (the browser and Claude artifacts), then how bots load tools
+ * and keep a chat's context. An undefined setting is one an older computer doesn't have.
  */
-export function HarnessSettings({
-  settings,
-  change,
-  fail,
-  setup = true,
-  windows = false,
-  cliSetup = false,
-  computer = "This computer",
-  hostId = "local",
-  olderHost,
-  children,
-  more,
-}: Props & { setup?: boolean; windows?: boolean; cliSetup?: boolean; computer?: string; hostId?: string; olderHost?: { name: string; id: string }; children?: ReactNode; more?: ReactNode }) {
-  const harness: HarnessId = isKnownHarness(settings.harness) ? settings.harness : "botkins";
-  // An older computer reports and accepts "next" and "standard"; show the new names and answer in its own.
-  const engine = harnessEngineOf(settings.harnessEngine);
+export function ToolsAndContextSettings({ settings, change, fail, children }: Props & { children?: ReactNode }) {
   const toolLoading = settings.toolLoading ?? "auto";
   const toolTimeout = settings.toolCallTimeoutMinutes ?? 15;
   const timeoutChoices = TOOL_TIMEOUT_CHOICES.includes(toolTimeout)
     ? TOOL_TIMEOUT_CHOICES
     : [...TOOL_TIMEOUT_CHOICES, toolTimeout].sort((a, b) => a - b);
-  const [programs, setPrograms] = useState<HarnessStatus[]>([]);
-  const load = () =>
-    (window.botkins.harnesses?.() ?? Promise.resolve([]))
-      .then((list) => setPrograms(visibleHarnessPrograms(list)))
-      .catch(() => setPrograms([]));
-  useEffect(() => void load(), []);
-  // An older computer only offers program harnesses it reports, plus the one already selected.
-  const shownPrograms = visibleHarnessPrograms(programs);
-  const knownPrograms = new Set(shownPrograms.map((item) => item.id));
-  const others = OTHER_HARNESSES.filter((option) => option.id === "copilot" || option.id === "provider" || knownPrograms.has(option.id) || harness === option.id);
-  const otherSelected = others.find((option) => option.id === harness);
-  // Folded unless the harness in use is one of them, so a person never has to hunt for their own choice.
-  const [othersOpen, setOthersOpen] = useState(!!otherSelected);
-  const option = ({ id, name }: { id: HarnessId; name: string }) => (
-    <label key={id} className={"harness-option" + (harness === id ? " on" : "")}>
-      <input type="radio" name="harness" value={id} checked={harness === id} onChange={() => void change({ harness: id }).catch(fail)} />
-      <span>
-        <strong>{name}</strong>
-        <small>{HARNESS_HELP[id]}</small>
-      </span>
-    </label>
-  );
-  // The program behind the harness in use is dealt with beside the choice when it is missing or failing. It stays
-  // there after an install, and one being used under More stays where it is: moving it would stop its install.
-  const failing = shownPrograms.find((program) => program.id === harness && (!program.installed || program.message));
-  const [beside, setBeside] = useState<string[]>([]);
-  const using = useRef(false);
-  useLayoutEffect(() => {
-    if (failing && !using.current) setBeside((ids) => (ids.includes(failing.id) ? ids : [...ids, failing.id]));
-  }, [failing?.id]);
-  // Kept mounted after an install, so each result stays. With "provider-cli-setup-v1" it also shows the command's selected copy.
-  const tool = (program: HarnessStatus) => (
-    <ProviderTool
-      key={program.id}
-      hostId={hostId}
-      provider={{ ...program, message: program.message || program.name + " isn't on this computer. Install it to use it as the harness." }}
-      supported={cliSetup}
-      available={setup}
-      windows={windows}
-      computer={computer}
-      olderHost={olderHost}
-      onChanged={load}
-    />
-  );
   return (
     <>
-    <Group title="What runs your bots">
-      <div className="set-row stacked">
-        <div className="harness-list" role="radiogroup" aria-label="What runs your bots">
-          {option(BOTKINS_HARNESS)}
-          <details className="harness-others" open={othersOpen} onToggle={(e) => setOthersOpen(e.currentTarget.open)}>
-            <summary>
-              Other harnesses
-              {otherSelected && !othersOpen && <span className="harness-in-use">{otherSelected.name} in use</span>}
-            </summary>
-            {others.map(option)}
-          </details>
-        </div>
-      </div>
-      {failing && !beside.includes(failing.id) && <p className="set-row" role="status">{failing.message || failing.name + " isn't on this computer. Install it under More."}</p>}
-      {shownPrograms.filter((program) => beside.includes(program.id)).map(tool)}
-    </Group>
     {children}
     {/* It can cost money, so it stays in sight. */}
-    {harness === "botkins" && engine === "botkins" && settings.cacheWarming !== undefined && (
+    {settings.cacheWarming !== undefined && (
       <Group>
         <SwitchRow
           label="Keep chats warm"
@@ -262,21 +168,9 @@ export function HarnessSettings({
         />
       </Group>
     )}
-    <div onClickCapture={() => { using.current = true; }}>
     <More>
     <Group>
-      {harness === "botkins" && engine !== undefined && (
-        <div className="set-row">
-          <div className="set-label">
-            <span className="set-name">Harness engine</span>
-            <small>{HARNESS_ENGINE_HELP[engine]}</small>
-          </div>
-          <div className="set-control">
-            <Choices label="Harness engine" value={engine} options={HARNESS_ENGINE_CHOICES} onChange={(next) => void change({ harnessEngine: harnessEngineForHost(next, settings.harnessEngine) }).catch(fail)} />
-          </div>
-        </div>
-      )}
-      {harness === "botkins" && engine === "botkins" && settings.codeMode !== undefined && (
+      {settings.codeMode !== undefined && (
         <SwitchRow
           label="Code Mode"
           help={CODE_MODE_HELP}
@@ -287,7 +181,7 @@ export function HarnessSettings({
       <div className="set-row">
         <div className="set-label">
           <span className="set-name">Tool loading</span>
-          <small>{TOOL_LOADING_HELP[toolLoading === "auto" && harness !== "botkins" ? "always" : toolLoading]}</small>
+          <small>{TOOL_LOADING_HELP[toolLoading]}</small>
         </div>
         <div className="set-control">
           <Choices
@@ -302,7 +196,7 @@ export function HarnessSettings({
         <div className="set-row">
           <div className="set-label">
             <span className="set-name">Model meter</span>
-            {MODEL_METER_HELP[settings.modelMeter] && <small>{harness === "botkins" ? MODEL_METER_HELP[settings.modelMeter] : "Only with the Botkins harness."}</small>}
+            {MODEL_METER_HELP[settings.modelMeter] && <small>{MODEL_METER_HELP[settings.modelMeter]}</small>}
           </div>
           <div className="set-control">
             <Choices label="Model meter" value={settings.modelMeter} options={MODEL_METER_CHOICES} onChange={(modelMeter) => void change({ modelMeter }).catch(fail)} />
@@ -311,7 +205,7 @@ export function HarnessSettings({
       )}
       <SwitchRow
         label="Keep prompt cache longer"
-        help={harness === "botkins" || harness === "pi" ? "An hour, where the provider allows it. Free on a plan." : "Only with Botkins or Pi."}
+        help="An hour, where the provider allows it. Free on a plan."
         checked={settings.longPromptCache ?? true}
         onChange={(on) => void change({ longPromptCache: on }).catch(fail)}
       />
@@ -334,14 +228,8 @@ export function HarnessSettings({
           </select>
         )}
       </Row>
-      {shownPrograms.filter((program) => program.installed).map((program) => (
-        <ValueRow key={program.id} label={program.name} value={program.version ? "Version " + program.version : "Installed"} />
-      ))}
-      {shownPrograms.filter((program) => !beside.includes(program.id)).map(tool)}
     </Group>
-    {more}
     </More>
-    </div>
     </>
   );
 }

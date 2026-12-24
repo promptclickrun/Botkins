@@ -43,8 +43,8 @@ export const CONTROLS: Partial<Record<SectionId, readonly string[]>> = {
   phone: ["Pair a phone", "Let a phone connect", "Use away from home", "Screen"],
   storage: ["Workspace size", "Keep the last", "Older runs", "Clean up automatically", "Browser cache", "Downloaded faces", "Estimated space saved"],
   harness: [
-    "Harness engine", "Code Mode", "Keep chats warm", "Tool loading", "Model meter", "Keep prompt cache longer", "Stop a tool that runs longer than",
-    "What runs your bots", "Built-in browser", "Built-in browser display mode", "Keep cookies and logins", "Availability", "Claude artifact model", "Publish without asking",
+    "Code Mode", "Keep chats warm", "Tool loading", "Model meter", "Keep prompt cache longer", "Stop a tool that runs longer than",
+    "Built-in browser", "Built-in browser display mode", "Keep cookies and logins", "Availability", "Claude artifact model", "Publish without asking",
   ],
   running: ["Keep running when the window is closed", "Run at startup", "Global Quick Chat shortcut", "Shortcut", "Replies at once", "Tasks at once", "Tasks at once per bot", "Bots review older tasks they made"],
   images: ["Makes pictures", "Default shape", "ChatGPT sign-in", "Azure resource", "Kind of deployment", "Server address"],

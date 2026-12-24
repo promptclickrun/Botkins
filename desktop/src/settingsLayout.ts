@@ -135,8 +135,8 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about?: string; wo
   account: { label: "Model providers", words: "login sign in api key copilot claude openai providers limits subscription" },
   advanced: { label: "Advanced", words: "advanced" },
   harness: {
-    label: "Runtime",
-    words: "harness pi packages botkins legacy engine pi-based opencode latest next standard pi copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout built-in browser native browser headless claude artifacts grants",
+    label: "Tools and context",
+    words: "harness runtime tool loading deferred always on demand prompt cache keep longer tool timeout built-in browser native browser headless claude artifacts grants",
   },
   images: { label: "Image generation", words: "image images picture pictures generation generate dall-e gpt image nano banana gemini imagen fal flux stable diffusion automatic1111 forge comfyui chatgpt subscription azure foundry mai" },
   router: { label: "Botkins Router", words: "router botkins router pool lite balanced ultra cheapest model tier frontier reviewer decision" },

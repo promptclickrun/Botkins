@@ -203,7 +203,7 @@ test("the phone report checks limits and export permissions on the computer sele
 });
 
 test("report filters never offer another computer's bots or harnesses while a request waits or fails", async (t) => {
-  const { FullReport, reports, calls, pushed } = load({ ...legacy, bots: [{ id: "a", name: "Bot of A" }], harnesses: [{ id: "a", label: "Harness of A" }] }, ["usage-cost-v2"], undefined, false, ["h1", "h2"]);
+  const { FullReport, reports, calls, pushed } = load({ ...legacy, bots: [{ id: "a", name: "Bot of A" }], harnesses: [{ id: "a", label: "Harness of A" }, { id: "b", label: "Another of A" }] }, ["usage-cost-v2"], undefined, false, ["h1", "h2"]);
   let fail!: () => void;
   reports.set("h2", new Promise<undefined>((resolve) => { fail = () => resolve(undefined); }));
   const screen = await mount(el(FullReport));
@@ -212,7 +212,7 @@ test("report filters never offer another computer's bots or harnesses while a re
   const pick = menuPicker(tree);
   const chips = () => tree.findAll((n) => (n.type as unknown) === "Chip").map((n) => n.props.label);
   await pick("h1");
-  assert.deepEqual(chips(), ["All harnesses", "Harness of A", "All bots", "Bot of A"]);
+  assert.deepEqual(chips(), ["All harnesses", "Harness of A", "Another of A", "All bots", "Bot of A"]);
   await act(async () => tree.findByProps({ label: "Harness of A" }).props.onPress());
   await act(async () => tree.findByProps({ label: "Bot of A" }).props.onPress());
   assert.deepEqual(calls.at(-1), [7, { harness: "a", botId: "a" }, "h1"]);

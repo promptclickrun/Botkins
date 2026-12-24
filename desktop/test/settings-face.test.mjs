@@ -21,6 +21,7 @@ const RETIRED = {
     "Show your spaces": "part of the sidebar",
     "Hide the side column": "part of the sidebar",
     "Saved capability menus": "a count with nothing to do about it",
+    "Harness engine": "Botkins runs on its own harness, so there is nothing to choose",
     "Phone geofences": "a note and never a setting; the footer says where places are set",
   },
 };

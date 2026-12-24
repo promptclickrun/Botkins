@@ -124,13 +124,13 @@ export function directory(a: Access): Section[] {
   devices("watch", "Apple Watch", "/settings/watch", "watchos wrist voice primary agent bot session chat widget face complication", a.ios && !a.hostedDemo);
   devices("storage", "Storage", "/settings/storage", "cache data clean up prune trim delete old runs saved menus", owner);
   const advanced = group("Advanced");
-  advanced("harness", "Runtime", "/settings/harness", "harness pi packages botkins legacy engine pi-based opencode latest next standard copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout", owner);
+  advanced("harness", "Tools and context", "/settings/harness", "harness runtime tool loading deferred always on demand prompt cache keep longer tool timeout", owner);
   advanced("runtime", "Running", "/settings/runtime", "background startup computer use built-in browser native headless node host", owner);
   advanced("images", "Image generation", "/settings/images", "pictures", owner);
   advanced("experimental", "Experimental", "/settings/experimental", "proactive beta", owner && has("proactive-agent-v2"));
   advanced("about", "About", "/settings/about", "version update energy battery diagnostics");
   advanced("feedback", "Send feedback", "/settings/feedback", "bug issue report feature");
-  group("Runtime")("artifacts", "Claude artifacts", "/settings/claude-artifacts", "", owner && has("claude-artifacts-v1"));
+  group("Tools and context")("artifacts", "Claude artifacts", "/settings/claude-artifacts", "", owner && has("claude-artifacts-v1"));
   group("Settings")("history", "Recent changes", "/settings/history", "undo");
   const about = group("About");
   about("diagnostics", "Diagnostics", "/settings/diagnostics", "push keys live activity");

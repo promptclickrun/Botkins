@@ -20,7 +20,8 @@ test("a search opens the leaf, and clearing it restores the grouped home", () =>
   assert.equal(first("dictation"), "/settings/voice/dictation");
   assert.equal(first("storage"), "/settings/storage");
   assert.equal(first("geofences"), "/settings/location");
-  assert.equal(first("Botkins legacy"), "/settings/harness");
+  for (const name of ["Harness", "Runtime", "Tools and context"]) assert.equal(first(name), "/settings/harness", name);
+  assert.equal(first("Botkins legacy"), undefined);
   assert.equal(first("not a setting"), undefined);
   const routines = settingsResults(pages, "routines")[0].rows;
   assert.equal(new Set(routines.map(item => item.key)).size, routines.length);

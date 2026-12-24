@@ -1,106 +1,51 @@
+// Botkins runs on its own harness: the phone offers no other, even for an older computer that still runs one.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createElement } from "react";
 import type { HarnessStatus } from "../src/link/types";
-import {
-  DEFAULT_HARNESS_ENGINE,
-  FEATURED_HARNESS,
-  HARNESS_ENGINE_OPTIONS,
-  HARNESS_ENGINE_HELP,
-  HARNESS_MIGRATION_NOTICE_TEXT,
-  HARNESSES,
-  harnessChoices,
-  harnessEngineForHost,
-  harnessEngineName,
-  harnessEngineOf,
-  harnessName,
-  harnessSummary,
-  hasHarnessMigrationNotice,
-  OMP_MIGRATED_NOTICE,
-  programAction,
-  visibleHarnessPrograms,
-} from "../src/features/settings/harnessChoices";
+import { CONTROLS } from "../src/features/settings/controls";
+import { directory } from "../src/features/settings/directory";
+import { mount, phoneModule } from "./render-phone";
 
-const status = (id: string, installed: boolean): HarnessStatus => ({
-  id,
-  name: id === "pi" ? "Pi" : id,
-  description: "",
-  harness: true,
-  installed,
-  connected: installed,
-  install: { url: "https://" + id + ".test", command: "install-" + id },
-});
+const OTHERS = /what runs your bots|other harnesses|harness engine|botkins legacy|provider default|copilot|\bpi\b|switch back/i;
+const owner = { owner: true, agents: true, manage: true, chat: true, tools: true, skills: true, ios: true, quiet: true, access: true, capabilities: ["claude-artifacts-v1"] };
 
-test("harness choices exclude retired OMP, retain Pi, and hide OMP reported by older hosts", () => {
-  // Settings' order: Botkins on its own, then "Other harnesses": Provider default, Copilot, Pi.
-  assert.deepEqual(HARNESSES.map((choice) => choice.value), ["botkins", "provider", "copilot", "pi"]);
-  assert.equal(FEATURED_HARNESS, "botkins");
-  assert.deepEqual(harnessChoices("copilot", undefined).map((choice) => choice.value), ["botkins", "provider", "copilot"]);
-  assert.deepEqual(harnessChoices("copilot", [status("pi", true)]).map((choice) => choice.value), ["botkins", "provider", "copilot", "pi"]);
-  assert.deepEqual(harnessChoices("pi", []).map((choice) => choice.value), ["botkins", "provider", "copilot", "pi"]);
-  // An older host still reporting "omp" as selected or installed never surfaces it in the picker or program list.
-  assert.deepEqual(
-    harnessChoices("omp", [status("pi", true), status("omp", false)]).map((choice) => choice.value),
-    ["botkins", "provider", "copilot", "pi"],
-  );
-  assert.deepEqual(
-    visibleHarnessPrograms([status("pi", true), status("omp", false)]).map((program) => program.id),
-    ["pi"],
-  );
-  assert.equal(harnessName("copilot"), "Copilot");
-  assert.equal(harnessName("botkins"), "Botkins");
-  assert.equal(harnessName("pi"), "Pi");
-  assert.equal(harnessName("omp"), "Botkins");
-  assert.equal(OMP_MIGRATED_NOTICE, "OMP is no longer offered. Your bots now run on Botkins.");
-});
-
-test("the Botkins harness stays the default and the engines carry the computer's names", () => {
-  assert.equal(DEFAULT_HARNESS_ENGINE, "botkins");
-  assert.deepEqual(HARNESS_ENGINE_OPTIONS, [
-    { value: "botkins", label: "Botkins" },
-    { value: "legacy", label: "Botkins legacy" },
-  ]);
-  assert.deepEqual(Object.keys(HARNESS_ENGINE_HELP).sort(), ["botkins", "legacy"]);
-  assert.equal(hasHarnessMigrationNotice({}), false);
-  assert.equal(hasHarnessMigrationNotice({ harnessMigrationNotice: { version: 1 } }), true);
-  // Word for word what the computer saves (desktop/preferences.mjs HARNESS_MIGRATION_NOTICE).
-  assert.equal(HARNESS_MIGRATION_NOTICE_TEXT, "Your bots now run on the Botkins harness. You can switch back any time.");
-  for (const text of [HARNESS_MIGRATION_NOTICE_TEXT, ...Object.values(HARNESS_ENGINE_HELP), ...HARNESSES.map((choice) => choice.subtitle)]) {
-    assert.doesNotMatch(text, /\bLatest\b|\bNext\b|Standard\s+engine/, text);
+test("Tools and context offers no harness choice, and a change never touches the saved one", async (t) => {
+  const saved = { codeMode: true, cacheWarming: false, toolLoading: "auto", modelMeter: "auto", longPromptCache: true, toolCallTimeoutMinutes: 15 };
+  const names = ["Keep chats warm", "Tool loading", "Code Mode", "Keep prompt cache longer", "Model meter", "Stop a tool that runs longer than"];
+  const draw = async (settings: object) => {
+    const sent: object[] = [];
+    // Only setPreferences exists: asking the computer for its harnesses would throw.
+    const { default: ToolsAndContext } = phoneModule("../src/features/settings/ToolsAndContext", {
+      "@/state/hooks": { useSettings: () => settings },
+      "@/state/link": { api: { setPreferences: async (patch: object) => { sent.push(patch); } }, attempt: (work: Promise<unknown>) => work },
+      "@/ui": { Group: "Group", Loading: "Loading", More: "More", Page: "Page", Row: "Row" },
+      "./Chat": { ChoiceMenu: "ChoiceMenu" }, "./Settings": { DirectoryRows: "DirectoryRows" }, "./directory": { directory: () => [], destinations: () => [] },
+      "./SettingsGate": { useSettingsAccess: () => owner }, "./shared": { useHeld: (value: unknown) => [value, (_: object, save: () => void) => save()] },
+    });
+    const screen = await mount(createElement(ToolsAndContext));
+    t.after(screen.unmount);
+    const rows = screen.root.root.findAll((node) => (node.type as unknown) === "Row" || (node.type as unknown) === "ChoiceMenu");
+    return { sent, rows, page: screen.root.root.findByType("Page" as never) };
+  };
+  for (const running of [{}, { harness: "botkins", harnessEngine: "botkins" }, { harness: "botkins", harnessEngine: "standard" }, { harness: "pi" }, { harness: "copilot" }, { harness: "provider" }]) {
+    const { rows, sent, page } = await draw({ ...saved, ...running });
+    assert.equal(page.props.title, "Tools and context");
+    assert.deepEqual(rows.map((row) => row.props.title), names, JSON.stringify(running));
+    assert.doesNotMatch(JSON.stringify(rows.map((row) => row.props)), /harness/i);
+    assert.doesNotMatch(JSON.stringify(rows.map((row) => row.props)), OTHERS);
+    let up = rows[0].parent;
+    while (up && (up.type as unknown) !== "More") up = up.parent;
+    assert.equal(up, null, "the cost of Keep chats warm is outside More");
+    assert.match(rows[0].props.subtitle, /may cost extra/);
+    for (const row of rows) (row.props.onToggle ?? row.props.onChange)(row.props.onToggle ? true : row.props.value);
+    assert.deepEqual(sent.flatMap(Object.keys).sort(), Object.keys(saved).sort());
   }
-});
-
-test("old engine names from an older computer read as the new engines and are answered in kind", () => {
-  // Reads: both names mean the same engine; anything else is no engine (the picker stays hidden).
-  assert.equal(harnessEngineOf("botkins"), "botkins");
-  assert.equal(harnessEngineOf("next"), "botkins");
-  assert.equal(harnessEngineOf("legacy"), "legacy");
-  assert.equal(harnessEngineOf("standard"), "legacy");
-  for (const other of [undefined, null, "", "pi", "omp", "toString", 1]) assert.equal(harnessEngineOf(other), undefined);
-  assert.equal(harnessEngineName("next"), "Botkins");
-  assert.equal(harnessEngineName("standard"), "Botkins legacy");
-  assert.equal(harnessEngineName("legacy"), "Botkins legacy");
-  // Writes: an older computer only accepts its own names, so it gets them; a newer one gets the new names.
-  assert.equal(harnessEngineForHost("botkins", "standard"), "next");
-  assert.equal(harnessEngineForHost("legacy", "next"), "standard");
-  assert.equal(harnessEngineForHost("legacy", "botkins"), "legacy");
-  assert.equal(harnessEngineForHost("botkins", "legacy"), "botkins");
-  assert.equal(harnessEngineForHost("legacy", undefined), "legacy");
-  // Settings › Runtime names the engine on the Botkins harness, and the harness otherwise. External Pi stays Pi.
-  assert.equal(harnessSummary({ harness: "botkins", harnessEngine: "next" }), "Botkins");
-  assert.equal(harnessSummary({ harness: "botkins", harnessEngine: "standard" }), "Botkins legacy");
-  assert.equal(harnessSummary({ harness: "botkins", harnessEngine: "legacy" }), "Botkins legacy");
-  assert.equal(harnessSummary({ harness: "botkins" }), "Botkins");
-  assert.equal(harnessSummary({ harness: "pi", harnessEngine: "legacy" }), "Pi");
-  assert.equal(harnessSummary({ harness: "copilot", harnessEngine: "botkins" }), "Copilot");
-  assert.equal(harnessSummary(undefined), undefined);
-});
-
-test("program harness install actions work for Pi", () => {
-  const pi = status("pi", false);
-  assert.equal(programAction(pi, true), "install");
-  assert.equal(programAction(pi, false), "guide");
-  assert.equal(programAction({ ...pi, installed: true }, true), null);
-  assert.equal(programAction({ ...pi, install: undefined }, false), null);
+  assert.deepEqual((await draw({ harness: "pi" })).rows, [], "an older computer is offered nothing it doesn't have");
+  const row = directory(owner).flatMap((group) => group.rows).find((item) => item.key === "harness")!;
+  assert.equal(row.title, "Tools and context");
+  assert.equal(row.href, "/settings/harness");
+  assert.doesNotMatch(JSON.stringify(row) + CONTROLS.harness.join(" "), OTHERS);
 });
 
 test("mock backend omits omp from harnesses and maps incoming omp preferences to botkins", async () => {

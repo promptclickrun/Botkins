@@ -4,14 +4,12 @@ import { Page } from "@/ui";
 import { destinations, directory, modelPicker } from "./directory";
 import { HostComputerUse } from "./HostComputerUse";
 import { HostRunning } from "./HostRunning";
-import { harnessSummary } from "./harnessChoices";
 import { DirectoryRows } from "./Settings";
 import { useSettingsAccess } from "./SettingsGate";
 
 export default function Advanced() {
   const pages = directory(useSettingsAccess());
-  const settings = usePart("settings");
-  return <Page title="Advanced"><DirectoryRows rows={destinations(pages, "advanced")} summaries={{ harness: settings && harnessSummary(settings) }} /></Page>;
+  return <Page title="Advanced"><DirectoryRows rows={destinations(pages, "advanced")} /></Page>;
 }
 
 export function Running() {

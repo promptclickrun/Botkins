@@ -8,8 +8,7 @@ aliases and image limits live in `providers/shared/`.
 
 ## Choose a built-in harness
 
-In Settings, select **Botkins** under **Harness**, then choose **Botkins** or **Botkins legacy**
-under **Harness engine**. In the terminal, use `botkins preferences set harnessEngine botkins`
+Settings offers no choice of harness. In the terminal, use `botkins preferences set harnessEngine botkins`
 or `botkins preferences set harnessEngine legacy`. `botkins preferences harnesses` shows both
 the provider and engine selections.
 
@@ -122,8 +121,8 @@ inline. See [child work and delivery](../../docs/tool-reliability.md) for one-sh
 
 ### Code Mode
 
-With the default Botkins harness selected, turn on **Code Mode** under Settings › General › Harness
-on the computer or Settings › Harness on the phone. The terminal command is
+Turn on **Code Mode** under Settings › Advanced › Tools and context on the computer or the phone.
+It works with the default Botkins harness. The terminal command is
 `botkins preferences set codeMode on`. The setting defaults to off and applies on the next
 turn. Changing it once changes the tool list and starts a new cache prefix. Chat history stays.
 
@@ -197,7 +196,7 @@ regular tool list. Restricted sources-only turns, Botkins legacy and other harne
   - *Claude plan skills.* Botkins handles `/skill args` through `skill_read`. When the last block of a
     user turn starts with a slash command, `harness/claude.mjs` marks the SDK frame `client_composed`.
     This keeps Claude Code from reporting a missing command on both new and replayed turns.
-  - *Keep chats warm.* Settings › General › Harness offers this for the default harness, independently of Code Mode.
+  - *Keep chats warm.* Settings › Advanced › Tools and context offers this, independently of Code Mode.
     Both default to off. When enabled, OpenCode's native warmer sends a temporary request every
     five minutes for up to an hour after the last ordinary model request. A new request resets the
     hour. A keep-alive doesn't. That's up to 11 extra provider requests per idle chat. They use

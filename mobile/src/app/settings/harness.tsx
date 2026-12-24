@@ -1,1 +1,1 @@
-export { default } from "@/features/settings/Harness";
+export { default } from "@/features/settings/ToolsAndContext";

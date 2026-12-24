@@ -30,7 +30,7 @@ export const CONTROLS: Readonly<Record<string, readonly string[]>> = {
     "Keep running when the window is closed", "Run at startup", "Computer use on this computer", "Mode", "Built-in browser",
     "Keep cookies and logins", "Built-in browser display", "Clear built-in browser data",
   ],
-  harness: ["Harness engine", "Code Mode", "Keep chats warm", "Tool loading", "Model meter", "Keep prompt cache longer", "Stop a tool that runs longer than", "Other harnesses"],
+  harness: ["Code Mode", "Keep chats warm", "Tool loading", "Model meter", "Keep prompt cache longer", "Stop a tool that runs longer than"],
   storage: ["Workspace size", "Clean up automatically", "Browser cache", "Clear cache"],
   images: ["Makes pictures", "Default shape", "ChatGPT sign-in", "Azure resource", "Remove key"],
   artifacts: ["Availability", "Artifact model", "Publish without asking"],

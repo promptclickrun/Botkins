@@ -1,4 +1,4 @@
-// Settings › Runtime › Claude artifacts: availability, the model that builds them, and the bots that publish without asking.
+// Settings › Tools and context › Claude artifacts: availability, the model that builds them, and the bots that publish without asking.
 import { useEffect, useState } from "react";
 import { Alert, View } from "react-native";
 import { useBots, useCapability, usePart } from "@/state/hooks";

@@ -1,4 +1,4 @@
-// Settings › Runtime › Claude artifacts: availability (Claude Code + claude.ai subscription),
+// Settings › Tools and context › Claude artifacts: availability (Claude Code + claude.ai subscription),
 // the model that builds them, and the bots that publish without asking.
 import { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";

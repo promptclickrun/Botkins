@@ -1586,7 +1586,7 @@ export default function Usage({
                   ))}
                 </div>
               )}
-              {report?.harnesses && (
+              {report?.harnesses && (harnesses.length > 1 || harness) && (
                 <select className="usage-harness" aria-label="Harness" value={harness} onChange={(e) => pick(e.target.value)}>
                   <option value="">All harnesses</option>
                   {harnesses.map((h) => (

@@ -24,7 +24,7 @@ import { Button, Group, IconButton, Label, LiquidSearchField, Page, Row, space, 
 import { ComputerInUse } from "./ComputerInUse";
 import { type Destination, destinations, directory, hrefOf, settingsResults } from "./directory";
 import { fleetSummary } from "./fleet";
-import { HARNESS_MIGRATION_NOTICE_TEXT, hasHarnessMigrationNotice, OMP_MIGRATED_NOTICE } from "./harnessChoices";
+import { OMP_MIGRATED_NOTICE } from "../../../../desktop/src/shared/harness";
 import { useSettingsAccess } from "./SettingsGate";
 import { useFleetHosts, useFleetUpdates } from "./useFleet";
 
@@ -64,13 +64,11 @@ export function DirectoryRows({ rows, summaries = {} }: { rows: Destination[]; s
 
 function MigrationNotice() {
   const settings = useSettings();
-  const migrated = settings?.ompMigrated;
-  if (!migrated && !hasHarnessMigrationNotice(settings)) return null;
+  if (!settings?.ompMigrated) return null;
   return <Group><View style={{ padding: space.lg, gap: space.md }}>
-    <T variant="subhead">{migrated ? OMP_MIGRATED_NOTICE : HARNESS_MIGRATION_NOTICE_TEXT}</T>
+    <T variant="subhead">{OMP_MIGRATED_NOTICE}</T>
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
-      <Button title="Runtime" variant="secondary" size="sm" onPress={() => router.push("/settings/harness")} />
-      <Button title="Dismiss" variant="ghost" size="sm" onPress={() => void attempt(api.setPreferences(migrated ? { ompMigrated: null } : { harnessMigrationNotice: null }))} />
+      <Button title="Dismiss" variant="ghost" size="sm" onPress={() => void attempt(api.setPreferences({ ompMigrated: null }))} />
     </View>
   </View></Group>;
 }
