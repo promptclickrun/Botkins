@@ -11,7 +11,7 @@ use bk_computer::{
     failure::live_failure,
     inference::{InlineImage, answer_part, request_body},
     neighbours::Target,
-    sequence::{SEQUENCE_DESCRIPTION, sequence_parameters_v1, validate_step, verify_outcome},
+    sequence::{SEQUENCE_DESCRIPTION, sequence_parameters, validate_step, verify_outcome},
     standard::{STANDARD_LIMITS, STANDARD_SYSTEM, clean, conform, model_schema, parse_result, parse_standard_command},
     stream::{LIVE_SYSTEM, computer_command},
     tree::{
@@ -140,8 +140,7 @@ fn answer(name: &str, args: &[Value]) -> Result<Value, String> {
             Ok(build_driver_act_args(&valid, arg(1).text("effectiveToken"), if window.is_null() { None } else { Some(window) }))
         }
         "validateStep" => validate_step(arg(0)).map_err(refused),
-        // The Rust host's steps do more (named controls, drags, "delivered"); what an older paired computer takes is the recorded one.
-        "sequenceParameters" => Ok(sequence_parameters_v1(arg(0).as_bool().unwrap_or(false))),
+        "sequenceParameters" => Ok(sequence_parameters(arg(0).as_bool().unwrap_or(false))),
         "verifyOutcome" => {
             let current = (!arg(4).is_null()).then(|| Node::from_value(arg(4)));
             Ok(verify_outcome(arg(0), &nodes(arg(1).at("nodes")), &nodes(arg(2).at("nodes")), &Node::from_value(arg(3)), current.as_ref()))
@@ -257,20 +256,8 @@ fn every_recorded_answer_is_the_same() {
 fn the_prompts_are_word_for_word() {
     let golden = golden();
     assert_eq!(golden.prompts.text("LIVE_SYSTEM"), Some(LIVE_SYSTEM));
-    // The Rust host also tells the model of named controls, drags and longer sequences, which the JavaScript doesn't have.
-    let added = "Prefer one sequence to several acts where you can tell the steps ahead. Where the sequence arguments include them, a step can name a control by its exact role and label (so one sequence goes on into a dialog that opens on the way), drag, and expect \"delivered\".\n";
-    assert!(STANDARD_SYSTEM.contains(added));
-    assert_eq!(golden.prompts.text("STANDARD_SYSTEM"), Some(STANDARD_SYSTEM.replace(added, "").as_str()));
-    // Its sequence description is its own; what the recorded one promises stays promised.
-    for promise in [
-        "Run 1 to 8 background accessibility actions in one observed window.",
-        "Each step needs its own permission and fresh verification.",
-        "Stops at the first failed check",
-        "Returns typed outcomes and changed controls only, without field values or images.",
-    ] {
-        assert!(golden.prompts.text("SEQUENCE_DESCRIPTION").is_some_and(|said| said.contains(promise)), "{promise}");
-        assert!(SEQUENCE_DESCRIPTION.contains(promise), "{promise}");
-    }
+    assert_eq!(golden.prompts.text("STANDARD_SYSTEM"), Some(STANDARD_SYSTEM));
+    assert_eq!(golden.prompts.text("SEQUENCE_DESCRIPTION"), Some(SEQUENCE_DESCRIPTION));
     let limits = golden.prompts.at("STANDARD_LIMITS");
     for (key, value) in [
         ("turns", STANDARD_LIMITS.turns),

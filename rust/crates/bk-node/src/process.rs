@@ -503,7 +503,6 @@ impl NodeHost {
                         bot_id: bot_id.clone(),
                         bot_name: bot_name.clone(),
                         cancel: task.controller.clone(),
-                        unasked: !asked,
                         check_active: Arc::new(move || {
                             if task.controller.is_cancelled() {
                                 refuse!("This operation was aborted");

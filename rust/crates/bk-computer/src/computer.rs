@@ -13,7 +13,6 @@ use std::{
         Arc, Weak,
         atomic::{AtomicUsize, Ordering},
     },
-    time::Duration,
 };
 
 use bk_base::{Error, Json, Map, Result, Value, js, json, now_ms};
@@ -21,7 +20,7 @@ use bk_core::{BoxFuture, Workspace};
 use indexmap::IndexMap;
 use parking_lot::Mutex;
 use regex::Regex;
-use tokio::{sync::Notify, time::Instant};
+use tokio::sync::Notify;
 
 use crate::{
     Abort, Neighbours, Signal,
@@ -29,11 +28,11 @@ use crate::{
     driver::{Bundled, CUA_DRIVER_LICENSE, Driver},
     neighbours::{Frame, Granted},
     node_display::NodeView,
-    sequence::{NOT_SENT, is_named, validate_step, verify_outcome},
+    sequence::{validate_step, verify_outcome},
     tasks::ComputerTasks,
     tree::{
         Image, Node, Taken, collect_nodes, driver_window_id, filter_computer_apps, front_window, image_to_jpeg, normalize_apps_args, normalize_role,
-        redact_secure_fields, secure_frames, snapshot_token, strip_image_fields, taken, tells_windows, with_windows,
+        redact_secure_fields, snapshot_token, strip_image_fields, taken, tells_windows, with_windows,
     },
 };
 
@@ -41,10 +40,6 @@ use crate::{
 const MAX_TRACKED_TOKENS: usize = 1000;
 /// How long a secure field that was clicked stays remembered as the focused one.
 const FOCUSED_SECURE_TTL_MS: i64 = 5 * 60_000;
-/// How long the read an input was checked against may stand for the one right before it, when nobody was asked in between.
-const READ_STAYS_FRESH: Duration = Duration::from_secs(2);
-/// How many observed windows are remembered, for the steps that name their controls.
-const MAX_TRACKED_WINDOWS: usize = 100;
 /// Said where the driver saw that the app didn't take a value. The text can stand in the field all the same.
 const NOT_TAKEN: &str = "The app didn't take the value. The field may still show it, so observe the window before you try again.";
 /// Said of a fill that nothing confirms.
@@ -94,15 +89,6 @@ pub struct Binding {
     /// The focused control a token-less keyboard action was approved for.
     pub focused: Option<String>,
     pub meta: Option<Observed>,
-    /// What was read to check the action, and when.
-    read: Option<(Reads, Instant)>,
-}
-
-/// What an action is checked against: its window, and for a step that names its control the dialogs open over it.
-#[derive(Clone, Debug)]
-struct Reads {
-    window: Inspected,
-    dialogs: Vec<Inspected>,
 }
 
 /// A window read again.
@@ -116,12 +102,6 @@ pub struct Inspected {
     pub nodes: Vec<Node>,
     pub data_pid: f64,
     pub data_window_id: Option<String>,
-    /// Whether the driver read all of the window, as far as it can tell.
-    pub complete: bool,
-    /// The dialogs of their own that are open over the window.
-    pub dialogs: Vec<String>,
-    /// Where each password field is in the window's picture, when a picture was read.
-    pub secure_frames: Vec<Option<[f64; 4]>>,
 }
 
 /// A window read again with the control an action is for.
@@ -145,15 +125,11 @@ pub struct Context {
     pub who: Who,
     /// Refuses when the turn is no longer active; asked right before input.
     pub active: Option<Arc<dyn Fn() -> Result<()> + Send + Sync>>,
-    /// No approval card was shown for this input, so the read it was checked against may stand.
-    pub unasked: bool,
 }
 
 struct Inner {
     /// Public observations only, never overwritten by internal validation.
     observed: IndexMap<String, Observed>,
-    /// The app and title of each observed window, by PID and window id.
-    windows: IndexMap<(i64, String), (Option<String>, Option<String>)>,
     focused_secure: HashMap<String, FocusedSecure>,
     generation: Abort,
     draining: bool,
@@ -222,14 +198,7 @@ impl ComputerUse {
             resolve: Box::new(resolve),
             platform: platform.map_or_else(|| bk_core::platform().to_owned(), str::to_owned),
             env,
-            inner: Mutex::new(Inner {
-                observed: IndexMap::new(),
-                windows: IndexMap::new(),
-                focused_secure: HashMap::new(),
-                generation: Abort::new(),
-                draining: false,
-                pause_version: 0,
-            }),
+            inner: Mutex::new(Inner { observed: IndexMap::new(), focused_secure: HashMap::new(), generation: Abort::new(), draining: false, pause_version: 0 }),
             pending: AtomicUsize::new(0),
             settled: Notify::new(),
         })
@@ -321,7 +290,6 @@ impl ComputerUse {
     fn forget(&self) {
         let mut inner = self.inner.lock();
         inner.observed.clear();
-        inner.windows.clear();
         inner.focused_secure.clear();
     }
 
@@ -347,10 +315,7 @@ impl ComputerUse {
         let paired = paired.map(|()| {
             let cancelling = self.cancel_paired();
             self.driver.stop();
-            let mut inner = self.inner.lock();
-            inner.observed.clear();
-            inner.windows.clear();
-            drop(inner);
+            self.inner.lock().observed.clear();
             cancelling
         });
         Box::pin(async move {
@@ -532,40 +497,7 @@ impl ComputerUse {
             self.clear_focused_secure(pid, resolved.as_deref());
         }
         let data_window_id = [data.at("window_id"), data.at("windowId")].into_iter().find(|found| !found.is_null()).map(js::string);
-        if let Some(window) = resolved.clone().filter(|_| public_read) {
-            let mut inner = self.inner.lock();
-            inner.windows.shift_remove(&(pid, window.clone()));
-            inner.windows.insert((pid, window), (app.clone(), window_title.clone()));
-            if inner.windows.len() > MAX_TRACKED_WINDOWS {
-                inner.windows.shift_remove_index(0);
-            }
-        }
-        // A Mac's driver never claims a window's tree is complete: there only what it says went wrong counts.
-        let complete = !data.yes("truncated")
-            && !json::truthy(data.at("degraded"))
-            && data.number("nodes_pending").is_none_or(|pending| pending <= 0.0)
-            && (self.platform == "darwin" || !data.no("elements_complete"));
-        let dialogs = data
-            .list("dialogs")
-            .iter()
-            .filter(|dialog| dialog.at("transient_for").is_null() || Some(js::string(dialog.at("transient_for"))) == resolved)
-            .filter_map(|dialog| Some(js::string(dialog.at("window_id"))).filter(|id| !dialog.at("window_id").is_null() && Some(id) != resolved.as_ref()))
-            .collect();
-        let secure_frames = secure_frames(data);
-        let data_pid = js::to_number(data.at("pid"));
-        Ok(Inspected {
-            app,
-            window_title,
-            window_id: resolved,
-            snapshot_id,
-            ui_tree_revision,
-            nodes,
-            data_pid,
-            data_window_id,
-            complete,
-            dialogs,
-            secure_frames,
-        })
+        Ok(Inspected { app, window_title, window_id: resolved, snapshot_id, ui_tree_revision, nodes, data_pid: js::to_number(data.at("pid")), data_window_id })
     }
 
     fn lookup(&self, pid: i64, token: &str) -> Option<Observed> {
@@ -607,8 +539,8 @@ impl ComputerUse {
         }
     }
 
-    /// Reads a window again. Its picture is asked for only where the input goes by coordinates, and is dropped.
-    async fn inspect(&self, pid: i64, window_id: Option<&str>, pictured: bool, signal: Option<&Signal>) -> Result<Inspected> {
+    /// Reads a window again without its picture.
+    async fn inspect(&self, pid: i64, window_id: Option<&str>, signal: Option<&Signal>) -> Result<Inspected> {
         let window = self.window_to_read(pid, window_id.map(str::to_owned), signal).await;
         let window_id = window.as_deref();
         let mut args = Map::new();
@@ -616,7 +548,7 @@ impl ComputerUse {
         if let Some(wid) = driver_window_id(window.clone().map(Value::String).as_ref()) {
             args.insert("window_id".into(), wid);
         }
-        args.insert("include_screenshot".into(), pictured.into());
+        args.insert("include_screenshot".into(), false.into());
         let data = self.call("get_window_state", Value::Object(args), signal).await?.data;
         if js::to_number(data.at("pid")) != pid as f64 || Self::normalize_window_id(None, &data).is_none() {
             return Err(Error::new("Missing or changed PID or window ID."));
@@ -666,13 +598,8 @@ impl ComputerUse {
     /// Resolves the target before permission and again immediately before input. Binds a keyboard action without a token to the control
     /// that had the focus when it was approved.
     pub async fn verify_writable_target(&self, args: &Value, approved: Option<&Binding>, signal: Option<&Signal>) -> Result<Verified> {
-        let reads = self.read_target(args, approved, signal).await?;
-        self.check_target(args, approved, &reads, approved.is_some_and(|approved| approved.step))
-    }
-
-    /// Reads what an action is to be checked against.
-    async fn read_target(&self, args: &Value, approved: Option<&Binding>, signal: Option<&Signal>) -> Result<Reads> {
         let action = args.text("action").unwrap_or_default();
+        let keyboard = is_keyboard(action);
         let pid = args.whole("pid").unwrap_or_default();
         let token = args.text("element_token");
         let cached = approved.and_then(|approved| approved.meta.clone()).or_else(|| token.and_then(|token| self.lookup(pid, token)));
@@ -681,114 +608,10 @@ impl ComputerUse {
         } else {
             cached.as_ref().and_then(|cached| cached.window_id.clone())
         };
-        // The driver places things only with a picture, and forgets the picture at every plain read: an input that goes by
-        // coordinates needs one right before it.
-        let pictured = action == "drag" || (token.is_none() && args.has("x") && args.has("y"));
-        let unread = |_| Error::new(format!("Refused {action}: could not verify the target window state. Observe again."));
-        let window = self.inspect(pid, window_id.as_deref(), pictured, signal).await.map_err(unread)?;
-        let mut dialogs = Vec::new();
-        if is_named(args) {
-            for id in &window.dialogs {
-                dialogs.push(self.inspect(pid, Some(id), false, signal).await.map_err(unread)?);
-            }
-        }
-        Ok(Reads { window, dialogs })
-    }
-
-    /// The app and title a window had when it was last observed.
-    fn observed_window(&self, pid: i64, window_id: &Value) -> Option<(Option<String>, Option<String>)> {
-        self.inner.lock().windows.get(&(pid, js::string(window_id))).cloned()
-    }
-
-    /// A step that goes by no token goes into the window that was observed, or not at all.
-    fn still_observed(&self, args: &Value, window: &Inspected) -> Result<()> {
-        match self.observed_window(args.whole("pid").unwrap_or_default(), args.at("window_id")) {
-            None => Err(Error::new("Observe the window first. A sequence needs an observed window.")),
-            Some((app, title)) if app != window.app || title != window.window_title => Err(Error::new("The observed window changed. Observe again.")),
-            Some(_) => Ok(()),
-        }
-    }
-
-    /// The one control with the named role and label, in the window or a dialog over it.
-    fn check_named(&self, args: &Value, approved: Option<&Binding>, reads: &Reads) -> Result<Verified> {
-        let action = args.text("action").unwrap_or_default();
-        let (role, label) = (args.text("role").unwrap_or_default(), args.text("label").unwrap_or_default());
-        self.still_observed(args, &reads.window)?;
-        let all = || std::iter::once(&reads.window).chain(&reads.dialogs);
-        if all().any(|window| !window.complete) {
-            return Err(Error::new("The window could not be read completely, so a control can't be found by its name. Observe again."));
-        }
-        let mut found = all().flat_map(|window| {
-            window.nodes.iter().filter(|node| node.role.as_deref() == Some(role) && node.title.as_deref() == Some(label)).map(move |node| (window, node))
-        });
-        let Some((window, node)) = found.next() else { return Err(Error::new(format!("No {role} named \"{label}\" in this window."))) };
-        let others = found.count();
-        if others > 0 {
-            return Err(Error::new(format!("{} {role} controls are named \"{label}\": name one by its element_token.", others + 1)));
-        }
-        if node.secure {
-            let window_id = window.window_id.clone().unwrap_or_default();
-            return Err(Error::new(format!(
-                "Refused {action} on secure/password field \"{label}\". Never type secrets directly; call request_secure_input with operation: \"native_fill\" and target: {{ pid: {}, element_token: \"{}\", window_id: \"{window_id}\" }} so the person fills it through the Botkins vault.",
-                args.whole("pid").unwrap_or_default(),
-                node.token
-            )));
-        }
-        if let Some(approved) = approved
-            && (approved.app != window.app
-                || approved.window_title != window.window_title
-                || approved.meta.as_ref().is_some_and(|meta| meta.window_id != window.window_id))
-        {
-            return Err(Error::new("The approved window changed. Observe again."));
-        }
-        if is_keyboard(action)
-            && (window.nodes.iter().any(|node| node.focused && node.secure)
-                || self.find_focused_secure(args.whole("pid").unwrap_or_default(), window.window_id.as_deref()).is_some())
-        {
-            return Err(Error::new("Refused keyboard input while a secure/password field has focus."));
-        }
-        if node.enabled == Some(false) {
-            return Err(Error::new("This control is disabled. Observe again."));
-        }
-        Ok(Verified { fresh: window.clone(), target: Some(node.clone()), resolved_token: Some(node.token.clone()) })
-    }
-
-    /// A drag of a sequence goes by coordinates: it is let through only where no password field can be under it.
-    fn check_drag(&self, args: &Value, approved: Option<&Binding>, reads: &Reads) -> Result<Verified> {
-        let window = &reads.window;
-        self.still_observed(args, window)?;
-        if approved.is_some_and(|approved| approved.app != window.app || approved.window_title != window.window_title) {
-            return Err(Error::new("The approved window changed. Observe again."));
-        }
-        if !window.complete {
-            return Err(Error::new("The window could not be read completely, so a drag can't be checked for password fields. Observe again."));
-        }
-        if !window.dialogs.is_empty() {
-            return Err(Error::new("A dialog is open over this window. Observe again."));
-        }
-        let at = |key: &str| args.at(key).as_f64().unwrap_or_default();
-        let (from, to) = ((at("x"), at("y")), (at("to_x"), at("to_y")));
-        let secure = window.nodes.iter().filter(|node| node.secure).count();
-        if window.secure_frames.len() < secure || window.secure_frames.iter().any(|frame| frame.is_none_or(|frame| crosses(from, to, frame))) {
-            return Err(Error::new("Refused drag: it would cross a secure/password field, or the window doesn't say where its password field is."));
-        }
-        Ok(Verified { fresh: window.clone(), target: None, resolved_token: None })
-    }
-
-    /// Checks an action against what was read. A step that names its control or drags says that nothing was sent when it is refused.
-    fn check_target(&self, args: &Value, approved: Option<&Binding>, reads: &Reads, step: bool) -> Result<Verified> {
-        if step && is_named(args) {
-            return self.check_named(args, approved, reads).map_err(not_sent);
-        }
-        if step && args.text("action") == Some("drag") {
-            return self.check_drag(args, approved, reads).map_err(not_sent);
-        }
-        let action = args.text("action").unwrap_or_default();
-        let keyboard = is_keyboard(action);
-        let pid = args.whole("pid").unwrap_or_default();
-        let token = args.text("element_token");
-        let cached = approved.and_then(|approved| approved.meta.clone()).or_else(|| token.and_then(|token| self.lookup(pid, token)));
-        let fresh = reads.window.clone();
+        let fresh = match self.inspect(pid, window_id.as_deref(), signal).await {
+            Ok(fresh) => fresh,
+            Err(_) => return Err(Error::new(format!("Refused {action}: could not verify the target window state. Observe again."))),
+        };
         if approved.is_some_and(|approved| approved.app != fresh.app || approved.window_title != fresh.window_title) {
             return Err(Error::new("The approved window changed. Observe again."));
         }
@@ -859,20 +682,10 @@ impl ComputerUse {
         let mut validated = validate_act_args(&if step { validate_step(raw)? } else { raw.clone() })?;
         let pid = validated.whole("pid").unwrap_or_default();
         let observed = validated.text("element_token").and_then(|token| self.lookup(pid, token));
-        // A step that goes by name or by coordinates is checked against the window that was observed instead.
-        let loose = step && (is_named(&validated) || validated.text("action") == Some("drag"));
-        if step && !loose && observed.is_none() {
+        if step && observed.is_none() {
             return Err(Error::new("Observe the window first. A sequence needs observed accessibility tokens."));
         }
-        let reads = match self.read_target(&validated, None, Some(&signal)).await {
-            Ok(reads) => reads,
-            Err(error) => {
-                signal.check()?;
-                return Err(if loose { not_sent(error) } else { error });
-            }
-        };
-        let read_at = Instant::now();
-        let fresh = self.check_target(&validated, None, &reads, step)?;
+        let fresh = self.verify_writable_target(&validated, None, Some(&signal)).await?;
         signal.check()?;
         if step && observed.as_ref().is_some_and(|observed| observed.window_title != fresh.fresh.window_title) {
             return Err(Error::new("The observed window changed. Observe again."));
@@ -880,10 +693,7 @@ impl ComputerUse {
         if step && fresh.target.as_ref().is_some_and(|target| target.secure) {
             return Err(Error::new("Use native_fill for secure/password fields, outside a sequence."));
         }
-        // A named control may be in a dialog: the step stays with the window the sequence is for, and is looked up from it again.
-        if !(step && is_named(&validated))
-            && let Some(object) = validated.as_object_mut()
-        {
+        if let Some(object) = validated.as_object_mut() {
             object.insert("window_id".into(), fresh.fresh.window_id.clone().map_or(Value::Null, Value::String));
         }
         let target = fresh.target.as_ref();
@@ -892,7 +702,7 @@ impl ComputerUse {
             window_title: fresh.fresh.window_title.clone(),
             step,
             generation: self.gate(),
-            focused: if validated.text("element_token").is_none() && !loose { fresh.resolved_token.clone() } else { None },
+            focused: if validated.text("element_token").is_none() { fresh.resolved_token.clone() } else { None },
             meta: target.map(|target| Observed {
                 secure: target.secure,
                 role: target.role.clone(),
@@ -904,7 +714,6 @@ impl ComputerUse {
                 window_title: None,
                 window_id: fresh.fresh.window_id.clone(),
             }),
-            read: Some((reads, read_at)),
         };
         Ok((validated, binding))
     }
@@ -1035,25 +844,7 @@ impl ComputerUse {
         if let Some(binding) = binding {
             binding.generation.check()?;
         }
-        let step = binding.is_some_and(|binding| binding.step);
-        let named = step && is_named(&args);
-        // A person who was asked took their time, and the window may have changed meanwhile. Nobody else did.
-        let kept = binding
-            .filter(|_| context.unasked)
-            .and_then(|binding| binding.read.as_ref())
-            .filter(|(_, at)| at.elapsed() < READ_STAYS_FRESH)
-            .map(|(reads, _)| reads.clone());
-        let reads = match kept {
-            Some(reads) => reads,
-            None => match self.read_target(&args, binding, Some(&signal)).await {
-                Ok(reads) => reads,
-                Err(error) => {
-                    signal.check()?;
-                    return Err(if named || (step && args.text("action") == Some("drag")) { not_sent(error) } else { error });
-                }
-            },
-        };
-        let verified = self.check_target(&args, binding, &reads, step)?;
+        let verified = self.verify_writable_target(&args, binding, Some(&signal)).await?;
         let effective = verified.resolved_token.clone();
         let wid = driver_window_id(verified.fresh.window_id.clone().map(Value::String).as_ref());
         let mut driver_args = build_driver_act_args(&args, effective.as_deref(), wid.as_ref());
@@ -1065,6 +856,7 @@ impl ComputerUse {
         let action = args.text("action").unwrap_or_default().to_owned();
         let check = || context.active.as_ref().map_or(Ok(()), |active| active());
         check()?;
+        let step = binding.is_some_and(|binding| binding.step);
         let reply = self.call(&action, driver_args, Some(&signal)).await.map_err(|error| {
             if step || NON_REMEMBERED.contains(&action.as_str()) { Error::new("Native input failed. Observe before retrying.") } else { error }
         })?;
@@ -1119,21 +911,11 @@ impl ComputerUse {
             return Ok(failed("delivery_uncertain"));
         }
         check()?;
-        // Where the input went: for a named control that may be a dialog over the window the sequence is for.
-        let window = if named { verified.fresh.window_id.clone() } else { args.has("window_id").then(|| js::string(args.at("window_id"))) };
-        let after = match self.inspect(pid, window.as_deref(), false, Some(&signal)).await {
+        let window = args.has("window_id").then(|| js::string(args.at("window_id")));
+        let after = match self.inspect(pid, window.as_deref(), Some(&signal)).await {
             Ok(after) => after,
             Err(_) => {
                 signal.check()?;
-                // A press that only had to arrive may close the dialog it is in: the window under it must still be there, the same.
-                let under = js::string(args.at("window_id"));
-                if named && expect.as_str() == Some("delivered") && verified.fresh.window_id.as_deref() != Some(under.as_str()) {
-                    let under = self.inspect(pid, Some(&under), false, Some(&signal)).await;
-                    signal.check()?;
-                    if under.is_ok_and(|under| self.still_observed(&args, &under).is_ok()) {
-                        return Ok(json!({"outcome": expect, "verified": true, "changes": []}));
-                    }
-                }
                 return Ok(failed("window_unavailable"));
             }
         };
@@ -1182,7 +964,7 @@ impl ComputerUse {
         };
         let mismatch = |message: String| Error::coded("native_target_mismatch", scrub(&message));
         let verify = || async {
-            let fresh = match self.inspect(pid, window.as_deref(), false, Some(&signal)).await {
+            let fresh = match self.inspect(pid, window.as_deref(), Some(&signal)).await {
                 Ok(fresh) => fresh,
                 Err(error) => {
                     let said = if error.message().is_empty() { "window check failed" } else { error.message() };
@@ -1414,28 +1196,6 @@ fn shown(data: Value, image: Option<Image>, include_screenshot: bool) -> Value {
         out.insert("screenshot".into(), json!({"mimeType": image.mime_type, "data": image.data}));
     }
     Value::Object(out)
-}
-
-fn not_sent(error: Error) -> Error {
-    Error::new(format!("{}{NOT_SENT}", error.message()))
-}
-
-/// Whether the straight line from `from` to `to` touches the rectangle `[left, top, width, height]`.
-fn crosses(from: (f64, f64), to: (f64, f64), [left, top, width, height]: [f64; 4]) -> bool {
-    // The part of the line, from 0 to 1, that is inside each pair of edges.
-    let (mut enter, mut leave) = (0.0_f64, 1.0_f64);
-    for (start, delta, low, high) in [(from.0, to.0 - from.0, left, left + width), (from.1, to.1 - from.1, top, top + height)] {
-        if delta == 0.0 {
-            if start < low || start > high {
-                return false;
-            }
-            continue;
-        }
-        let (a, b) = ((low - start) / delta, (high - start) / delta);
-        enter = enter.max(a.min(b));
-        leave = leave.min(a.max(b));
-    }
-    enter <= leave
 }
 
 fn image_to_frame(image: &Image) -> Option<Frame> {

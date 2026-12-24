@@ -12,29 +12,12 @@ use crate::tree::Node;
 /// The most steps one sequence has.
 pub const MAX_STEPS: usize = 8;
 
-const ACTIONS: [&str; 9] = ["click", "double_click", "right_click", "type_text", "set_value", "press_key", "hotkey", "scroll", "drag"];
-const CHECKS: [&str; 8] = ["changed", "focused", "checked", "unchecked", "enabled", "disabled", "value_matches", "delivered"];
-const STEP_FIELDS: [&str; 14] = ["action", "element_token", "role", "label", "text", "key", "keys", "delta_x", "delta_y", "x", "y", "to_x", "to_y", "expect"];
-/// The version of `computer.step` that takes named controls, drags and the outcome "delivered".
-pub const STEP_VERSION: i64 = 2;
-
-/// Ends the refusal of a step that names its control or drags: nothing reached the app for it. Such a refusal is an outcome of the
-/// sequence, which so says what ran; on a paired computer it comes back as words only.
-pub const NOT_SENT: &str = " Nothing was sent for this step.";
+const ACTIONS: [&str; 8] = ["click", "double_click", "right_click", "type_text", "set_value", "press_key", "hotkey", "scroll"];
+const CHECKS: [&str; 7] = ["changed", "focused", "checked", "unchecked", "enabled", "disabled", "value_matches"];
+const STEP_FIELDS: [&str; 8] = ["action", "element_token", "text", "key", "keys", "delta_x", "delta_y", "expect"];
 
 /// What a sequence of this kind says to the person who asked.
-pub const SEQUENCE_DESCRIPTION: &str = "Run 1 to 8 background accessibility actions in one observed window. Name each control by a current element_token, or by the exact role and label the window shows, both together; never secrets. A named control is looked up on a fresh read just before its input, so a sequence can go on into a dialog that opens on the way. A step can drag: x, y, to_x and to_y in window screenshot pixels. A click or key that only opens, closes or saves something needs expect \"delivered\". Each step needs its own permission and fresh verification. Stops at the first failed check, and at a name that matches no control or two, and says which steps ran. Returns typed outcomes and changed controls only, without field values or images.";
-
-/// Whether a step names its control by role and label.
-pub fn is_named(step: &Value) -> bool {
-    step.has("role") || step.has("label")
-}
-
-/// The oldest version of `computer.step` that takes every step of the sequence `args`.
-pub fn step_version(args: &Value) -> i64 {
-    let newer = |step: &Value| is_named(step) || step.text("action") == Some("drag") || step.text("expect") == Some("delivered");
-    if args.list("steps").iter().any(newer) { STEP_VERSION } else { 1 }
-}
+pub const SEQUENCE_DESCRIPTION: &str = "Run 1 to 8 background accessibility actions in one observed window. Use current element_token handles only, never secrets. Each step needs its own permission and fresh verification. Stops at the first failed check. Returns typed outcomes and changed controls only, without field values or images.";
 
 /// Refuses unless the three tools a sequence is made of are all allowed in this turn. `allowed` says why not.
 pub fn require_sequence_access(allowed: impl Fn(&str) -> Result<()>, remote: bool) -> Result<()> {
@@ -46,34 +29,15 @@ pub fn require_sequence_access(allowed: impl Fn(&str) -> Result<()>, remote: boo
 
 /// The schema of `computer_sequence`, or of `node_computer_sequence`.
 pub fn sequence_parameters(remote: bool) -> Value {
-    let mut schema = sequence_parameters_v1(remote);
-    let items = &mut schema["properties"]["steps"]["items"];
-    items["required"] = json!(["action"]);
-    let fields = &mut items["properties"];
-    fields["action"] = json!({"type": "string", "enum": ACTIONS});
-    fields["element_token"] = json!({"type": "string", "minLength": 1, "maxLength": 256, "description": "The control, or name it by role and label."});
-    fields["role"] =
-        json!({"type": "string", "minLength": 1, "maxLength": 64, "description": "With label: the control's role, exactly as the window shows it."});
-    fields["label"] =
-        json!({"type": "string", "minLength": 1, "maxLength": 512, "description": "With role: the control's label, exactly as the window shows it."});
-    for key in ["x", "y", "to_x", "to_y"] {
-        fields[key] = json!({"type": "number", "description": "For drag, in window screenshot pixels."});
-    }
-    fields["expect"] = json!({"type": "string", "enum": CHECKS, "description": "Required outcome on the target. Text always requires value_matches, and a drag delivered. Use delivered where nothing on the control itself changes. Otherwise defaults to changed."});
-    schema
-}
-
-/// The schema as version 1 of `computer.step` takes it, which an older paired computer has.
-pub fn sequence_parameters_v1(remote: bool) -> Value {
     let step_fields = json!({
-        "action": {"type": "string", "enum": ACTIONS[..8]},
+        "action": {"type": "string", "enum": ACTIONS},
         "element_token": {"type": "string", "minLength": 1, "maxLength": 256},
         "text": {"type": "string", "maxLength": 4096},
         "key": {"type": "string", "maxLength": 32},
         "keys": {"type": "array", "items": {"type": "string", "maxLength": 32}, "minItems": 1, "maxItems": 6},
         "delta_x": {"type": "number"},
         "delta_y": {"type": "number"},
-        "expect": {"type": "string", "enum": CHECKS[..7], "description": "Required outcome on the target. Text always requires value_matches. Otherwise defaults to changed."},
+        "expect": {"type": "string", "enum": CHECKS, "description": "Required outcome on the target. Text always requires value_matches. Otherwise defaults to changed."},
     });
     let mut required: Vec<Value> = Vec::new();
     let mut properties = Map::new();
@@ -118,29 +82,11 @@ pub fn validate_step(step: &Value) -> Result<Value> {
     rest.shift_remove("window_id");
     let action = rest.get("action").and_then(Value::as_str);
     let typed = matches!(action, Some("type_text" | "set_value"));
-    let drag = action == Some("drag");
-    let named = rest.contains_key("role") || rest.contains_key("label");
     let expect = match rest.get("expect") {
         Some(expect) if !expect.is_null() => expect.clone(),
-        _ => Value::String(
-            if typed {
-                "value_matches"
-            } else if drag {
-                "delivered"
-            } else {
-                "changed"
-            }
-            .into(),
-        ),
+        _ => Value::String(if typed { "value_matches" } else { "changed" }.into()),
     };
-    let mut allowed = vec!["action", "expect"];
-    if drag {
-        allowed.extend(["x", "y", "to_x", "to_y"]);
-    } else if named {
-        allowed.extend(["role", "label"]);
-    } else {
-        allowed.push("element_token");
-    }
+    let mut allowed = vec!["action", "element_token", "expect"];
     if typed {
         allowed.push("text");
     }
@@ -154,20 +100,11 @@ pub fn validate_step(step: &Value) -> Result<Value> {
     let text = rest.get("text");
     let keys = rest.get("keys");
     let finite = |key: &str| rest.get(key).is_none_or(Value::is_number);
-    let words = |key: &str, most: usize| rest.get(key).and_then(Value::as_str).is_some_and(|word| !js::trim(word).is_empty() && js::len(word) <= most);
-    let target = if drag {
-        ["x", "y", "to_x", "to_y"].iter().all(|key| rest.get(*key).is_some_and(Value::is_number))
-    } else if named {
-        words("role", 64) && words("label", 512)
-    } else {
-        token.is_some_and(|token| !js::trim(token).is_empty() && js::len(token) <= 256)
-    };
     let bad = action.is_none_or(|action| !ACTIONS.contains(&action))
         || rest.keys().any(|key| !allowed.contains(&key.as_str()))
-        || !target
+        || token.is_none_or(|token| js::trim(token).is_empty() || js::len(token) > 256)
         || !expect.as_str().is_some_and(|expect| CHECKS.contains(&expect))
         || typed != (expect.as_str() == Some("value_matches"))
-        || (drag && expect.as_str() != Some("delivered"))
         || (typed
             && match text.and_then(Value::as_str) {
                 None => true,
@@ -222,13 +159,7 @@ where
     let mut results: Vec<Value> = Vec::new();
     for step in plan {
         let expect = step.at("expect").clone();
-        let result = match execute(step, results.len() + 1, count).await {
-            Ok(result) => result,
-            Err(error) if error.message().ends_with(NOT_SENT) => {
-                json!({"outcome": expect, "verified": false, "changes": [], "reason": "not_run", "message": error.message()})
-            }
-            Err(error) => return Err(error),
-        };
+        let result = execute(step, results.len() + 1, count).await?;
         let verified = result.yes("verified") && result.at("outcome") == &expect;
         results.push(result);
         if !verified {
@@ -325,9 +256,8 @@ pub fn verify_outcome(step: &Value, before: &[Node], after: &[Node], target: &No
         add(node, "removed");
     }
     let expect = step.text("expect").unwrap_or_default();
-    // Asked only to arrive: the driver said it did, and the window is still the same.
-    let mut verified = expect == "delivered";
-    if let Some(current) = current.filter(|current| !current.secure && !verified) {
+    let mut verified = false;
+    if let Some(current) = current.filter(|current| !current.secure) {
         verified = match expect {
             "focused" => current.focused,
             "enabled" | "disabled" => current.enabled == Some(expect == "enabled"),

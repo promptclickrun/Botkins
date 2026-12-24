@@ -704,8 +704,7 @@ impl NodeHost {
             if let Some(computer) = self.computer_use_in(&state) {
                 operations.extend([op("computer.apps", true), op("computer.observe", true), op("computer.act", false)]);
                 if computer.can_preflight() {
-                    // Version 2 takes a control by role and label, drags, and `expect: delivered`.
-                    operations.push(json!({"id": "computer.step", "version": bk_computer::sequence::STEP_VERSION, "readOnly": false}));
+                    operations.push(op("computer.step", false));
                 }
             }
             if simulators.is_some() {

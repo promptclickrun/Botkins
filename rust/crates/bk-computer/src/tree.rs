@@ -3,10 +3,7 @@
 //!
 //! Follows the top of computer-use.mjs (everything before `CuaDriverClient`).
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::LazyLock,
-};
+use std::{collections::HashSet, sync::LazyLock};
 
 use base64::{Engine as _, alphabet, engine::GeneralPurpose, engine::GeneralPurposeConfig};
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json};
@@ -460,23 +457,6 @@ pub fn parse_tree_markdown(markdown: &Value, snapshot_id: &Value) -> Vec<Node> {
         });
     }
     nodes
-}
-
-/// Where each password field of a window is in its picture, as `[left, top, width, height]`, or `None` for one whose place isn't
-/// said. Only a read with a picture places them, at the end of their row: `@(centre x,centre y) WIDTHxHEIGHT`.
-pub fn secure_frames(data: &Value) -> Vec<Option<[f64; 4]>> {
-    static PLACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" @\((-?\d+),(-?\d+)\) (\d+)x(\d+)\s*$").expect("a fixed pattern"));
-    let mut places: HashMap<String, [f64; 4]> = HashMap::new();
-    let snapshot = data.at("snapshot_id");
-    for line in data.text("tree_markdown").unwrap_or_default().split('\n') {
-        let Some(node) = parse_tree_markdown(&Value::String(line.to_owned()), snapshot).into_iter().next().filter(|node| node.secure) else { continue };
-        let Some(found) = PLACE.captures(line) else { continue };
-        let number = |at: usize| js::parse_number(&found[at]);
-        let (width, height) = (number(3), number(4));
-        // The driver halves in whole pixels: a pixel more on each side covers what that dropped.
-        places.insert(node.token, [number(1) - (width / 2.0).floor() - 1.0, number(2) - (height / 2.0).floor() - 1.0, width + 2.0, height + 2.0]);
-    }
-    collect_nodes(data).into_iter().filter(|node| node.secure).map(|node| places.get(&node.token).copied()).collect()
 }
 
 /// Every control in what the driver answered, once each, in the order they are found.

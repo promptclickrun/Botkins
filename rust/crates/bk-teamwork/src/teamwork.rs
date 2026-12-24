@@ -115,16 +115,6 @@ struct Helper {
     model: Option<Value>,
 }
 
-/// The version of `computer.step` a paired computer takes, if it offers it at all. Old ones name it
-/// without a version.
-fn step_version_of(found: &Value) -> Option<i64> {
-    let operations = found.at("capabilities").list("operations").iter();
-    operations
-        .filter(|op| op.as_str() == Some("computer.step") || op.text("id") == Some("computer.step"))
-        .map(|op| op.at("version").as_i64().unwrap_or(1))
-        .next()
-}
-
 fn steps_in(entry: &Value) -> Run {
     let mut run = Run::default();
     for step in entry.list("steps") {
@@ -1398,13 +1388,6 @@ impl Hub {
             Some(control) => control.peer.clone(),
             None => peer_capabilities(&*self.ports.peers, Some(&host), None).await?,
         };
-        // An older Botkins would take a newer step for a broken one: it is sent none of the sequence.
-        if step_version_of(&found).is_some_and(|theirs| self.ports.computer.step_version(&args) > theirs) {
-            let name = found.at("host").text("name").unwrap_or("that computer");
-            return Err(Error::new(format!(
-                "{name} runs a Botkins that takes only steps by element_token, without drags. Update Botkins on {name}, or name controls by element_token and drag with node_computer_act."
-            )));
-        }
         let mut rest = args.as_object().cloned().unwrap_or_default();
         rest.remove("host");
         let (hub, ws_, turn_, call, pinned, named) = (self.clone(), ws.clone(), turn.clone(), call.to_owned(), found.clone(), args.at("host").clone());

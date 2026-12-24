@@ -96,7 +96,7 @@ impl NativeComputer for NodeComputer {
             let held = bound.and_then(|bound| bound.downcast::<Held>().ok()).filter(|held| Weak::ptr_eq(&held.computer, &weak));
             let held = held.ok_or_else(|| Error::new(GONE))?;
             let signal = Signal::of(&actor.cancel);
-            let context = Context { who: who(&actor), active: Some(actor.check_active.clone()), unasked: actor.unasked };
+            let context = Context { who: who(&actor), active: Some(actor.check_active.clone()) };
             computer.act(&params, Some(&held.binding), &context, Some(&signal)).await
         })
     }
@@ -193,7 +193,7 @@ mod tests {
     }
 
     fn actor(cancel: &CancellationToken) -> Actor {
-        Actor { bot_id: "pip".into(), bot_name: "Pip".into(), cancel: cancel.clone(), check_active: Arc::new(|| -> Result<()> { Ok(()) }), unasked: false }
+        Actor { bot_id: "pip".into(), bot_name: "Pip".into(), cancel: cancel.clone(), check_active: Arc::new(|| -> Result<()> { Ok(()) }) }
     }
 
     fn click() -> Value {
