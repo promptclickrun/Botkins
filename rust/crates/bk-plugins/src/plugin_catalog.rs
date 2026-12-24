@@ -156,6 +156,8 @@ struct State {
     loading_markets: HashMap<String, Loading>,
     loading_agents: HashMap<String, LoadingAgents>,
     warming: Option<Loading>,
+    /// Template reads that a refresh started on the side.
+    on_the_side: Vec<Loading>,
 }
 
 impl State {
@@ -182,6 +184,7 @@ struct Inner {
     paths: Mutex<Paths>,
     state: Mutex<State>,
     active: Mutex<HashSet<PathBuf>>,
+    saving: Mutex<()>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -391,6 +394,7 @@ impl PluginCatalog {
                 paths: Mutex::new(Paths::under(dir)),
                 state: Mutex::new(state),
                 active: Mutex::new(HashSet::new()),
+                saving: Mutex::new(()),
             }),
         })
     }
@@ -472,6 +476,8 @@ impl PluginCatalog {
 
     /// Writes `catalog.json`: the marketplaces and the folder plugins.
     fn save(&self) -> Result<()> {
+        // One at a time, from reading what is known to the rename: else reads that finish together can leave an older copy on the disk.
+        let _one = locked(&self.inner.saving);
         let state = self.state();
         let document = json!({
             "version": 1,
@@ -805,9 +811,17 @@ impl PluginCatalog {
                 if warm_agents {
                     let catalog = self.clone();
                     let id = id.to_owned();
-                    tokio::spawn(async move {
+                    let reading: Loading = async move {
                         let _ = catalog.ensure_agents(&id, true).await;
-                    });
+                        Ok(())
+                    }
+                    .boxed()
+                    .shared();
+                    // Kept before it starts, so that `settled` cannot miss it.
+                    let mut state = self.state();
+                    state.on_the_side.retain(|read| read.peek().is_none());
+                    state.on_the_side.push(reading.clone());
+                    tokio::spawn(reading);
                 }
                 Ok(())
             }
@@ -851,14 +865,19 @@ impl PluginCatalog {
     /// Waits until every read that is going on in the background is done.
     pub async fn settled(&self) {
         loop {
-            let (markets, agents, warming): (Vec<Loading>, Vec<LoadingAgents>, Option<Loading>) = {
+            let (markets, agents, others): (Vec<Loading>, Vec<LoadingAgents>, Vec<Loading>) = {
                 let state = self.state();
-                (state.loading_markets.values().cloned().collect(), state.loading_agents.values().cloned().collect(), state.warming.clone())
+                let side = state.on_the_side.iter().filter(|read| read.peek().is_none());
+                (
+                    state.loading_markets.values().cloned().collect(),
+                    state.loading_agents.values().cloned().collect(),
+                    side.chain(&state.warming).cloned().collect(),
+                )
             };
-            if markets.is_empty() && agents.is_empty() && warming.is_none() {
+            if markets.is_empty() && agents.is_empty() && others.is_empty() {
                 return;
             }
-            for loading in markets.into_iter().chain(warming) {
+            for loading in markets.into_iter().chain(others) {
                 let _ = loading.await;
             }
             for loading in agents {
