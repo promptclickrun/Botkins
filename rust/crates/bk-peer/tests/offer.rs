@@ -131,9 +131,14 @@ async fn a_line_whose_other_side_stops_taking_refuses_more_than_its_cap_and_ends
         assert!(line.buffered() <= CAP, "{}", line.buffered());
         assert!(taken < 100, "nothing was refused");
     }
-    // It stays refused: nothing the other side holds back is forgotten.
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(!line.send(&chunk) && line.buffered() <= CAP && line.buffered() > CAP - 2 * chunk.len(), "{}", line.buffered());
+    // It stays refused, from the first time on: nothing the other side holds back is forgotten, and a text that is being
+    // handed to the stack counts once.
+    let refused = Instant::now();
+    while refused.elapsed() < Duration::from_millis(200) {
+        assert!(!line.send(&chunk), "one more was taken, {} held", line.buffered());
+        assert!(line.buffered() <= CAP && line.buffered() > CAP - 2 * chunk.len(), "{}", line.buffered());
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
     line.close();
     assert!(matches!(soon("end", events.recv()).await, Some(LineEvent::Closed)));
     assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());

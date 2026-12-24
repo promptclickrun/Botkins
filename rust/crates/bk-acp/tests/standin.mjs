@@ -108,19 +108,21 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (!method) return waiting.get(id)?.(message.result);
   const reply = (result) => send({ id, result });
   const env = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME ?? null };
+  // A mark is for the one start that finds it. It is taken before the greeting is noted: a test that waits for the
+  // note may end this program at once, and a mark left behind would be the next start's.
+  const once = (name) => method === "initialize" && home && existsSync(join(home, name)) && (rmSync(join(home, name)), true);
+  const [fails, hangs, slow] = ["fails", "hangs", "slow"].map(once);
   note({ method, params, ...(method === "initialize" && { env }) });
   if (method === "initialize") {
-    // A mark is for the one start that finds it.
-    const once = (name) => home && existsSync(join(home, name)) && (rmSync(join(home, name)), true);
-    if (once("fails")) return send({ id, error: { code: -32603, message: "standin couldn't start" } });
+    if (fails) return send({ id, error: { code: -32603, message: "standin couldn't start" } });
     // A program that hangs doesn't end because its input does: only a kill ends it.
-    if (once("hangs")) return void setTimeout(() => process.exit(0), 300000);
+    if (hangs) return void setTimeout(() => process.exit(0), 300000);
     const hello = () => reply({
       protocolVersion: 1,
       agentCapabilities: { loadSession: true, mcpCapabilities: { http: true } },
       agentInfo: { name: "standin", title: "Stand-in", version: "1.2.3" },
     });
-    return once("slow") ? void setTimeout(hello, 700) : hello();
+    return slow ? void setTimeout(hello, 700) : hello();
   }
   if (method === "session/new") {
     if (existsSync(join(home, "signed-out"))) return send({ id, error: { code: -32000, message: "Authentication required" } });

@@ -421,12 +421,14 @@ pub fn parse_zip_archive(path: &Path, provider: &str, limits: &ZipLimits, stop: 
 }
 
 /// Reads an archive on a thread of its own. `cancel` or the time running out ends the wait at once and stops the thread at its next piece.
+/// `before` is called on that thread before it reads.
 pub async fn parse_export_zip(
     path: PathBuf,
     provider: String,
     limits: ZipLimits,
     cancel: CancellationToken,
     timeout: Option<Duration>,
+    before: Option<Arc<dyn Fn() + Send + Sync>>,
 ) -> Result<Parsed, String> {
     if cancel.is_cancelled() {
         return Err("Import cancelled.".into());
@@ -436,6 +438,9 @@ pub async fn parse_export_zip(
     let work = {
         let stop = stop.clone();
         move || {
+            if let Some(before) = before {
+                before();
+            }
             let _ = send.send(parse_zip_archive(&path, &provider, &limits, &stop));
         }
     };
