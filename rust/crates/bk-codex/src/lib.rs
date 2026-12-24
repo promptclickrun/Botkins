@@ -30,6 +30,7 @@ use bk_plans::{provider::Provider, providers::codex::Codex as Plan, resolver::Pr
 use bk_proto::session::Spec;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
+use tokio::{sync::watch, task::JoinSet, time::Instant};
 
 use crate::{
     server::{Link, failed},
@@ -40,6 +41,10 @@ use crate::{
 const KEEP_WARM: Duration = Duration::from_secs(30 * 60);
 const MAX_WARM: usize = 6;
 const LIST_WAIT: Duration = Duration::from_secs(15);
+/// What a chat waits for Codex to say how it is signed in, when a ChatGPT plan on the disk can answer it without.
+const PLAN_WAIT: Duration = Duration::from_secs(3);
+/// How long the plan is then used without asking again.
+const PLAN_KEPT: Duration = Duration::from_secs(5 * 60);
 
 /// What a run of this agent is given.
 pub struct Options {
@@ -74,6 +79,9 @@ impl SignIn {
     }
 }
 
+/// What a look at the sign-in finds: how Codex is signed in, None when it isn't installed, or why that can't be told.
+type Looked = Outcome<Option<SignIn>>;
+
 /// What the answer about the sign-in was true of.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Stamp {
@@ -95,6 +103,12 @@ pub(crate) struct Shared {
     link: tokio::sync::Mutex<Option<(Stamp, Arc<Link>)>>,
     known: Mutex<Option<(Stamp, SignIn)>>,
     asking: tokio::sync::Mutex<()>,
+    /// The newest look at the sign-in, which whoever asks while it is under way waits for too.
+    look: Mutex<Option<(Stamp, watch::Receiver<Option<Looked>>)>>,
+    /// The looks that run, ended with the agent.
+    looks: Mutex<JoinSet<()>>,
+    /// Codex didn't say in time: until then the plan answers.
+    passed_over: Mutex<Option<(Stamp, Instant)>>,
     pub(crate) store: Store,
     warm: Mutex<Vec<Warm>>,
     used: AtomicU64,
@@ -216,14 +230,66 @@ impl Shared {
         Ok(link)
     }
 
-    /// How Codex is signed in: kept until the sign-in changes. None when Codex isn't installed.
-    async fn sign_in(&self) -> Outcome<Option<SignIn>> {
+    /// How Codex is signed in: kept until the sign-in changes.
+    ///
+    /// A ChatGPT plan on the disk can answer a chat without Codex, so a program that hangs isn't waited for long.
+    /// The look goes on, and what it finds counts from the next chat on.
+    async fn sign_in(self: &Arc<Self>) -> Looked {
+        let stamp = self.stamp();
+        if let Some(sign_in) = self.known(stamp) {
+            return Ok(Some(sign_in));
+        }
+        let plan = self.plan_on_disk();
+        if plan && self.passed_over.lock().is_some_and(|(at, until)| at == stamp && Instant::now() < until) {
+            return Ok(Some(SignIn::Plan));
+        }
+        let mut look = self.look(stamp);
+        let answer = async move {
+            let told = look.wait_for(Option::is_some).await.ok().and_then(|told| told.clone());
+            told.unwrap_or_else(|| Err(Failure::new("Botkins stopped asking Codex.")))
+        };
+        if !plan {
+            return answer.await;
+        }
+        tokio::time::timeout(PLAN_WAIT, answer).await.unwrap_or_else(|_| {
+            tracing::warn!("Codex didn't say in time how it is signed in: the ChatGPT plan answers for now.");
+            *self.passed_over.lock() = Some((stamp, Instant::now() + PLAN_KEPT));
+            Ok(Some(SignIn::Plan))
+        })
+    }
+
+    fn known(&self, stamp: Stamp) -> Option<SignIn> {
+        self.known.lock().as_ref().filter(|(at, _)| *at == stamp).map(|(_, sign_in)| sign_in.clone())
+    }
+
+    /// Joins the look under way for these files, or starts one. It runs on its own, so that one who gives up
+    /// neither ends it nor leaves its program behind.
+    fn look(self: &Arc<Self>, stamp: Stamp) -> watch::Receiver<Option<Looked>> {
+        let mut newest = self.look.lock();
+        // Unchanged and not closed: nothing told yet.
+        if let Some((at, answer)) = newest.as_ref()
+            && *at == stamp
+            && answer.has_changed().is_ok_and(|told| !told)
+        {
+            return answer.clone();
+        }
+        let (tell, answer) = watch::channel(None);
+        let shared = self.clone();
+        let mut looks = self.looks.lock();
+        while looks.try_join_next().is_some() {}
+        looks.spawn(async move {
+            let _ = tell.send(Some(shared.ask_codex().await));
+        });
+        *newest = Some((stamp, answer.clone()));
+        answer
+    }
+
+    /// Asks Codex, one look at a time. Only a good answer is kept.
+    async fn ask_codex(&self) -> Looked {
         let _one = self.asking.lock().await;
         let stamp = self.stamp();
-        if let Some((at, sign_in)) = self.known.lock().as_ref()
-            && *at == stamp
-        {
-            return Ok(Some(sign_in.clone()));
+        if let Some(sign_in) = self.known(stamp) {
+            return Ok(Some(sign_in));
         }
         if self.options.cli.locate().await.map_err(|error| Failure::new(error.message()))?.is_none() {
             return Ok(None);
@@ -328,6 +394,9 @@ impl CodexAgent {
             link: tokio::sync::Mutex::new(None),
             known: Mutex::new(None),
             asking: tokio::sync::Mutex::new(()),
+            look: Mutex::new(None),
+            looks: Mutex::default(),
+            passed_over: Mutex::new(None),
             store,
             warm: Mutex::default(),
             used: AtomicU64::new(0),
@@ -434,6 +503,9 @@ impl Agent for CodexAgent {
     }
 
     async fn stop(&self) {
+        // A look under way ends first, and with it the program it was starting.
+        let mut looks = std::mem::take(&mut *self.0.looks.lock());
+        looks.shutdown().await;
         let link = self.0.link.lock().await.take();
         self.0.warm.lock().clear();
         self.0.lister.stop().await;
