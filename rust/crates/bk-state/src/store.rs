@@ -277,6 +277,8 @@ pub(crate) struct Database {
     #[cfg(debug_assertions)]
     step_reads: AtomicU64,
     #[cfg(debug_assertions)]
+    held_page_reads: AtomicU64,
+    #[cfg(debug_assertions)]
     held_step_reads: AtomicU64,
     #[cfg(debug_assertions)]
     rests: AtomicU64,
@@ -302,6 +304,8 @@ impl Store {
             page_reads: AtomicU64::new(0),
             #[cfg(debug_assertions)]
             step_reads: AtomicU64::new(0),
+            #[cfg(debug_assertions)]
+            held_page_reads: AtomicU64::new(0),
             #[cfg(debug_assertions)]
             held_step_reads: AtomicU64::new(0),
             #[cfg(debug_assertions)]
@@ -368,7 +372,13 @@ impl Store {
         self.database.step_reads.load(Ordering::Relaxed)
     }
 
-    /// Those of them that kept everyone waiting: the state was held meanwhile.
+    /// The pages of messages that kept everyone waiting: the state was held meanwhile.
+    #[cfg(debug_assertions)]
+    pub fn message_page_reads_held(&self) -> u64 {
+        self.database.held_page_reads.load(Ordering::Relaxed)
+    }
+
+    /// The same for the steps of turns.
     #[cfg(debug_assertions)]
     pub fn step_page_reads_held(&self) -> u64 {
         self.database.held_step_reads.load(Ordering::Relaxed)
@@ -1279,6 +1289,8 @@ impl Source<Message> for Messages {
     fn read(&self, from: usize, to: usize) -> Vec<Message> {
         #[cfg(debug_assertions)]
         self.database.page_reads.fetch_add(1, Ordering::Relaxed);
+        #[cfg(debug_assertions)]
+        self.database.held_page_reads.fetch_add(u64::from(HELD.get()), Ordering::Relaxed);
         ReadBack::note(|read| read.messages += to.saturating_sub(from));
         self.database.rows(from, to, "SELECT seq, data FROM messages WHERE chat_id = ?1 AND seq >= ?2 AND seq < ?3 ORDER BY seq", &self.chat, |row| {
             parse(&row.get::<_, String>(1)?).map(Message::from_map)
