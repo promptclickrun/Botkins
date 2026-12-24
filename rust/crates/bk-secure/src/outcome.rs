@@ -66,6 +66,16 @@ impl std::fmt::Display for SecureFailure {
     }
 }
 
+/// A native fill that nothing confirms isn't called applied: the bot is told to look first. The words are the app's own and hold no value.
+pub fn put_unproven(out: &mut Map, result: &Value) {
+    if result.text("applied") == Some("unproven") {
+        out.put("applied", "unproven");
+        if let Some(message) = result.text("message") {
+            out.put("message", message);
+        }
+    }
+}
+
 /// What a fill of a browser tab tells the bot: the keys it filled and missed, and why a submit was
 /// refused, each from a fixed list.
 pub fn extension_outcome(outcome: &Value, keys: &[String], submit_requested: bool) -> Value {

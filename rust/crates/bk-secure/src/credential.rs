@@ -19,7 +19,7 @@ use crate::{
     coverage,
     destinations::credential_destination_allowed,
     otp_tools::{is_otp_handle, use_otp_handle},
-    outcome::{SecureFailure, extension_field_kind_for, extension_outcome, is_secret_field_source, sanitize_credential_hit, secure_refusal},
+    outcome::{SecureFailure, extension_field_kind_for, extension_outcome, is_secret_field_source, put_unproven, sanitize_credential_hit, secure_refusal},
     perform::{PlanField, Signal, UsePlan, Values},
     plan::{
         CREDENTIAL_FIELD_SOURCES, CREDENTIAL_OPS, MAX_SECURE_FIELDS, USE_CREDENTIAL_SCHEMA_OPS, clean_submit, is_field_key, parse_target, validate_env_exec,
@@ -894,6 +894,7 @@ pub(crate) async fn use_credential(ctx: Ctx, args: Value) -> Result<Answer> {
                     out.put(key, result.at(key).clone());
                 }
             }
+            put_unproven(&mut out, &result);
             result = Value::Object(out);
         }
         if let (Some(grant), Some(grants)) = (&active_grant, &hub.grants) {
