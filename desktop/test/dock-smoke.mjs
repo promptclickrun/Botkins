@@ -368,6 +368,8 @@ try {
     assert.equal(await onScreen(), false, "turned on beside an app in full screen, it came over it");
     await big.close();
     await until("and back after it", onScreen);
+    // Also the one that was made beside it: on Windows it has to get back on top.
+    await until("and on top again", async () => (await seen()).top);
     const back = (await seen()).bounds;
     assert.ok(near(back, at), JSON.stringify({ back, at }));
   }

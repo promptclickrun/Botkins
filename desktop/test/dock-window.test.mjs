@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { checkDockCall, DOCK_CALLS, DOCK_PAD, defaultDock, dockField, dockLayout, dockShape } from "../desktop/dock.mjs";
-import { createDock, RESTING_MS } from "../desktop/dock-window.mjs";
+import { createDock, RAISE_MS, RESTING_MS } from "../desktop/dock-window.mjs";
 import { allowed } from "../desktop/shell/routes.mjs";
 
 const HOME = { id: 1, workArea: { x: 0, y: 33, width: 1512, height: 889 } };
@@ -16,7 +16,7 @@ function lab({ platform = "darwin", dock = {}, displays = [HOME], save, less = f
   const timers = new Map(), windows = [], sent = [], opened = [], said = [];
   const heard = { live: 0 };
   let setting = { ...defaultDock(), enabled: true, ...dock };
-  const world = { pointer: { x: 0, y: 0 }, displays, ready, ending: false, calling: false, specks: [] };
+  const world = { pointer: { x: 0, y: 0 }, displays, ready, ending: false, calling: false, specks: [], taskbar: true };
   const screenListeners = new Map();
   class BrowserWindow {
     constructor(options) {
@@ -41,7 +41,12 @@ function lab({ platform = "darwin", dock = {}, displays = [HOME], save, less = f
     isFocused() { return !!this.focused; }
     setShape(rects) { this.shape = rects; }
     setIgnoreMouseEvents(...args) { this.ignores = args; }
-    setAlwaysOnTop(...args) { this.top = args; }
+    /** Windows puts a "floating" window behind the taskbar, on top only if the taskbar is. */
+    setAlwaysOnTop(...args) {
+      this.top = args;
+      this.onTop = args[1] !== "floating" || platform !== "win32" || world.taskbar;
+    }
+    isAlwaysOnTop() { return !!this.onTop; }
     setVisibleOnAllWorkspaces(...args) { this.spaces = args; }
     loadFile(...args) { this.file = args; }
   }
@@ -149,8 +154,6 @@ test("the window is a clear, quiet one that takes the keyboard only when asked",
   const pc = lab({ platform: "win32" });
   pc.dock.sync();
   assert.equal("type" in pc.win.options, false);
-  // Not "floating": that is behind the taskbar, which leaves the top while an app is in full screen.
-  assert.deepEqual(pc.win.top, [true, "pop-up-menu"]);
 });
 
 test("opening makes room and moves nothing", () => {
@@ -381,6 +384,30 @@ test("on Windows the system says when an app has the screen, and the dock is out
   bare.dock.sync();
   bare.dock.calls.fit(1);
   assert.deepEqual([bare.dock.shown(), bare.said], [true, ["dock: no shell32"]]);
+});
+
+test("on Windows a dock made while an app had the screen is put back on top, behind the taskbar once that is", () => {
+  const made = () => {
+    let tell = null;
+    const t = lab({ platform: "win32", notices: (_, covered) => ((tell = covered), covered(true), () => {}) });
+    // The taskbar isn't on top beside an app in full screen.
+    t.world.taskbar = false;
+    t.dock.sync();
+    t.dock.calls.fit(1);
+    assert.deepEqual([t.dock.shown(), t.win.isAlwaysOnTop()], [false, false]);
+    tell(false);
+    return t;
+  };
+  const t = made();
+  // Still on its way back: asked again shortly.
+  assert.equal(t.win.isAlwaysOnTop(), false);
+  t.world.taskbar = true;
+  t.pass(RAISE_MS);
+  assert.deepEqual([t.dock.shown(), t.win.isAlwaysOnTop(), t.win.top], [true, true, [true, "floating"]]);
+  // A taskbar that stays down: the dock is on top all the same, and the asking ends.
+  const bare = made();
+  bare.pass(RAISE_MS * 10);
+  assert.deepEqual([bare.win.isAlwaysOnTop(), bare.win.top], [true, [true, "pop-up-menu"]]);
 });
 
 test("at rest on Windows the window is cut to the glass, and nothing watches the mouse", () => {

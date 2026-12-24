@@ -15,6 +15,8 @@ import { fullScreenNotices } from "./dock-win32.mjs";
 
 /** How long a dock at rest waits before it is told that something changed. */
 export const RESTING_MS = 2000;
+/** How long Windows' taskbar is given to get back on top, each time the dock looks. */
+export const RAISE_MS = 500;
 /** A bar that was let go glides to its edge in this time. */
 const GLIDE_MS = 240;
 const FRAME_MS = 1000 / 60;
@@ -104,6 +106,7 @@ export function createDock({ electron, name, html, preload, platform = process.p
         unwatch = notices(win, (covered) => {
           full = covered;
           tuck();
+          if (!covered) raise();
         });
       } catch (error) {
         // The dock works all the same, and stays over an app in full screen.
@@ -135,6 +138,16 @@ export function createDock({ electron, name, html, preload, platform = process.p
       met = true;
       told(false);
     }, 1500);
+  }
+  /**
+   * The taskbar is not on top while an app is in full screen, and a window put behind it then, as when
+   * the dock is turned on meanwhile, is not on top either. It is put back when the screen is free, a few
+   * times over in case the taskbar is still on its way. The last try doesn't ask for its company.
+   */
+  function raise(tries = 4) {
+    if (!page() || full || win.isAlwaysOnTop()) return;
+    win.setAlwaysOnTop(true, tries > 1 ? "floating" : "pop-up-menu");
+    if (tries > 1 && !win.isAlwaysOnTop()) later(() => raise(tries - 1), RAISE_MS);
   }
   const under = () => {
     const { window, bar } = layout().rest;
@@ -280,9 +293,9 @@ export function createDock({ electron, name, html, preload, platform = process.p
       if (crashes.length < 3) later(sync, 1000);
     });
     try {
-      // On Windows "floating" puts a window right behind the taskbar. The taskbar is not on top while an
-      // app is in full screen, so a dock made then would never be on top again.
-      made.setAlwaysOnTop(true, platform === "win32" ? "pop-up-menu" : "floating");
+      // On Windows "floating" is right behind the taskbar. Giving the keyboard back hands it to the next
+      // window down, so a dock above the taskbar would hand it to the taskbar.
+      made.setAlwaysOnTop(true, "floating");
       // Beside every space, but not over an app in full screen, as the system's own Dock.
       // `skipTransformProcessType`: without it the app would lose its Dock icon.
       made.setVisibleOnAllWorkspaces(true, { skipTransformProcessType: true });
