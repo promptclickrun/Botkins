@@ -218,6 +218,8 @@ pub struct Plans {
     copilot: Copilot,
     opencode: OpenCodeServer,
     update_auto_check: bool,
+    /// Where the plans' usage is remembered.
+    usage_file: PathBuf,
     revision: watch::Sender<u64>,
     /// How often each provider changed ([`Plans::provider_changed`]).
     changed: Mutex<BTreeMap<String, u64>>,
@@ -251,7 +253,13 @@ impl Plans {
                 let around = around.clone();
                 Arc::new(move || around.vault_get(&key_vault_id("copilot")))
             };
-            let copilot_host = copilot::Host { shipped: copilot_shipped, trial, token: Some(pasted), follows_account: false };
+            let switched_on = {
+                let me = me.clone();
+                Arc::new(move || {
+                    upgrade(&me).is_none_or(|plans| plans.providers.require("copilot").is_ok_and(|provider| plans.providers.is_enabled(provider.as_ref())))
+                })
+            };
+            let copilot_host = copilot::Host { shipped: copilot_shipped, trial, token: Some(pasted), enabled: Some(switched_on) };
             let copilot = Copilot::new(copilot_cli, Some(data_dir.join("copilot")), Some(data_dir.clone()), copilot_host);
             copilot.set_user_home(home("COPILOT_HOME", ".copilot"));
             let codex = Codex::new(codex_cli, Some(home("CODEX_HOME", ".codex")), Some(data_dir.join("codex")), &version);
@@ -316,6 +324,7 @@ impl Plans {
                 copilot,
                 opencode: server,
                 update_auto_check,
+                usage_file: data_dir.join("provider-usage.json"),
                 revision,
                 changed: Mutex::default(),
                 uses: RwLock::new(None),
@@ -464,11 +473,9 @@ impl Plans {
                 keys.put(id, key);
             }
         }
-        // A pasted Copilot or Claude token signs that process's own tool in too.
-        for id in ["copilot", "claude"] {
-            if let Some(token) = vault.get(&key_vault_id(id)).filter(|token| !token.is_empty()) {
-                keys.put(id, token);
-            }
+        // A pasted Claude token signs that process's own tool in too. Copilot's runtime is this process's.
+        if let Some(token) = vault.get(&key_vault_id("claude")).filter(|token| !token.is_empty()) {
+            keys.put("claude", token);
         }
         keys
     }
@@ -569,6 +576,23 @@ impl Plans {
 
     /// A provider was signed in or out, switched, or given a new model service: everything about it is read again.
     pub async fn provider_changed(self: &Arc<Self>, id: Option<&str>) {
+        // Whether Copilot's runtime is wanted may rest on what changed.
+        if id.is_none_or(|id| id == "copilot") {
+            self.copilot.look_again();
+        }
+        self.read_again(id).await;
+    }
+
+    /// What was heard of a provider is old. Whoever shows it asks again; nothing is decided here, so a runtime that
+    /// comes up without a network moves nobody's default model.
+    fn ask_later(&self, id: &str) {
+        self.providers.invalidate(Some(id));
+        *self.changed.lock().entry(id.to_owned()).or_default() += 1;
+        self.bump();
+    }
+
+    /// What is known of a provider is asked for anew, and told on.
+    async fn read_again(self: &Arc<Self>, id: Option<&str>) {
         self.providers.invalidate(id);
         {
             let mut changed = self.changed.lock();
@@ -576,6 +600,9 @@ impl Plans {
                 *changed.entry(provider.id().to_owned()).or_default() += 1;
             }
         }
+        // Told at once, before the providers are asked how they are: the chats' process drops what it holds of the old
+        // account, such as the headers Copilot lent.
+        self.bump();
         let mut connected = false;
         if let Some(id) = id {
             let statuses = self.providers.statuses(false).await;
@@ -722,6 +749,38 @@ impl bk_core::Plans for Plans {
     }
 }
 
+impl Plans {
+    /// Keeps Copilot's one runtime up while it is wanted. The first start after the update also asks whether the
+    /// person used Copilot: its usage was read before, or the default model, a bot or a chat is one of its.
+    fn keep_copilot(&self, ws: &Arc<Workspace>) {
+        if self.providers.require("copilot").is_err() {
+            return;
+        }
+        let (usage, providers, state) = (self.usage_file.clone(), self.providers.clone(), Arc::downgrade(ws));
+        let used_before = move || {
+            let recorded = std::fs::read_to_string(&usage).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok());
+            if recorded.is_some_and(|recorded| recorded.has("copilot")) {
+                return true;
+            }
+            let Some(ws) = state.upgrade() else { return false };
+            let state = ws.read();
+            let copilot = |model: &Value| providers.for_selection(model).id() == "copilot";
+            let chosen = |model: &Option<Map>| model.as_ref().is_some_and(|model| copilot(&Value::Object(model.clone())));
+            let settings = state.settings();
+            (!settings.truthy("modelUnset") && settings.has("model") && copilot(settings.at("model")))
+                || state.bots().iter().any(|bot| chosen(&bot.model))
+                || state.chats().iter().any(|chat| chosen(&chat.model))
+        };
+        let me = self.around.plans.clone();
+        let changed = move || {
+            if let Some(plans) = upgrade(&me) {
+                plans.ask_later("copilot");
+            }
+        };
+        self.copilot.keep(changed, used_before);
+    }
+}
+
 /// The provider that answered a run: what the router picked, else the run's own model's.
 fn served_by(run: &Run) -> Option<String> {
     let picked = run.extra.at("router").at("parent").filled("provider");
@@ -732,6 +791,7 @@ impl Feature for Plans {
     fn start(&self, ws: &Arc<Workspace>) {
         // Tokens kept from an earlier start go where the tools read them.
         self.signins.restore();
+        self.keep_copilot(ws);
         // A turn used some of its provider's plan: that one is read again, behind the turn.
         let usage = self.usage.clone();
         ws.events.on(move |ws, event| {
@@ -754,6 +814,7 @@ impl Feature for Plans {
 
     fn stop(&self, _ws: &Arc<Workspace>) -> BoxFuture<()> {
         let (signins, updates, providers) = (self.signins.clone(), self.updates.clone(), self.providers.clone());
+        self.copilot.close();
         Box::pin(async move {
             signins.close().await;
             updates.stop();

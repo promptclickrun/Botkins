@@ -266,7 +266,8 @@ struct ForHarness(Arc<Assembly>);
 
 impl Serves for ForHarness {
     fn handler(&self, _number: u64) -> Arc<dyn Handler> {
-        Arc::new(FromHarness::new(Arc::downgrade(&self.0.ws), Arc::downgrade(&self.0.engine), self.0.care.disk.clone(), self.0.harness.clone()))
+        let copilot = self.0.plans.copilot();
+        Arc::new(FromHarness::new(Arc::downgrade(&self.0.ws), Arc::downgrade(&self.0.engine), self.0.care.disk.clone(), self.0.harness.clone(), copilot))
     }
 
     fn arrived(&self, peer: Peer, number: u64) -> BoxFuture<()> {

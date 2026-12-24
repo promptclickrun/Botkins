@@ -423,7 +423,7 @@ async fn play(paths: Paths, role: &str, run: Run) -> Result<()> {
             let role = WorkspaceRole { host, version, keys, incomplete: run.incomplete, trial: run.trial, link, app: AppParts::default() };
             workspace_role::run(ctx, role, stop).await?;
         }
-        "harness" => harness_role::run(ctx, HarnessRole { trial: run.trial, ..HarnessRole::default() }, stop).await?,
+        "harness" => harness_role::run(ctx, HarnessRole::default(), stop).await?,
         "link" => bk_edge::run(ctx, stop).await?,
         other => bail!("the host has no {other} process"),
     }
