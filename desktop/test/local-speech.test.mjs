@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SPEECH_CATALOG, verifyCatalog } from "../desktop/speech/catalog.mjs";
@@ -70,6 +70,9 @@ const until = async (check, ms = 2000) => {
   for (let i = 0; i < ms / 5 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 5));
   assert.ok(check(), "timed out");
 };
+
+/** Waits until a download has put `bytes` of a file on disk. The count of bytes received runs ahead of it. */
+const written = (path, bytes) => until(() => existsSync(path) && statSync(path).size === bytes);
 
 test("the shipped catalog pins every file by https URL, size and sha256, and lists the five models", () => {
   assert.equal(verifyCatalog(), true);
@@ -148,7 +151,7 @@ test("a canceled download keeps what it fetched and the next install resumes it 
     const { catalog, fetcher, asked, a } = fixture({ stallAfter: 5 });
     const store = new SpeechModels({ dir, fetcher, catalog, engines: () => ({ phonon: true }) });
     store.install("test-model");
-    await until(() => (store.list()[0].job?.received ?? 0) >= 5 * 16_384);
+    await written(join(dir, ".partial", "test-model", "a.bin"), 5 * 16_384);
     assert.deepEqual(await store.cancel("test-model"), { canceled: true });
     assert.equal(store.list()[0].job, undefined);
     assert.equal(store.isInstalled("test-model"), false);
@@ -166,15 +169,14 @@ test("a canceled download keeps what it fetched and the next install resumes it 
 test("a server that ignores Range sends the whole file again, and it still installs", async () => {
   const dir = temp();
   try {
-    const { catalog, fetcher, a } = fixture({ ranges: false, stallAfter: 5 });
-    const stage = join(dir, ".partial", "test-model");
+    const { catalog, fetcher, asked, a } = fixture({ ranges: false, stallAfter: 5 });
     const store = new SpeechModels({ dir, fetcher, catalog, engines: () => ({ phonon: true }) });
     store.install("test-model");
-    await until(() => (store.list()[0].job?.received ?? 0) >= 5 * 16_384);
+    await written(join(dir, ".partial", "test-model", "a.bin"), 5 * 16_384);
     await store.cancel("test-model");
-    assert.ok(existsSync(join(stage, "a.bin")));
     store.install("test-model");
     await until(() => store.isInstalled("test-model"));
+    assert.equal(asked.at(-2).range, "bytes=" + 5 * 16_384 + "-", "a Range was asked for, and the server ignored it");
     assert.deepEqual(readFileSync(join(dir, "test-model", "a.bin")), a);
   } finally {
     rmSync(dir, { recursive: true, force: true });

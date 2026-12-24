@@ -216,7 +216,7 @@ impl Importer {
             return Err(Error::new("Choose a ZIP export archive to parse."));
         };
 
-        let parsed = parse_export_zip(path, requested.clone(), self.zip, cancel.clone(), None).await.map_err(Error::new)?;
+        let parsed = parse_export_zip(path, requested.clone(), self.zip, cancel.clone(), None, self.before_reading.clone()).await.map_err(Error::new)?;
         let ambiguous = parsed.ambiguous_provider && requested == "auto";
         let provider = if is_import_provider(&parsed.provider) { parsed.provider.clone() } else { "summary".to_owned() };
         let scanned = [("entriesScanned", Value::from(parsed.entries_scanned)), ("bytesRead", Value::from(parsed.bytes_read))];

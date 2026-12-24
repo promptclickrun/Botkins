@@ -92,11 +92,13 @@ pub struct Options {
     pub zip: ZipLimits,
     /// The tools that read mail and calendar.
     pub sources: Arc<dyn Sources>,
+    /// Called on the thread that reads an archive, before it reads. A test holds the reading there.
+    pub before_reading: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { now: None, ttl_ms: SESSION_TTL_MS, zip: ZipLimits::default(), sources: Arc::new(NoSources) }
+        Self { now: None, ttl_ms: SESSION_TTL_MS, zip: ZipLimits::default(), sources: Arc::new(NoSources), before_reading: None }
     }
 }
 
@@ -112,6 +114,7 @@ pub struct Importer {
     pub(crate) ttl_ms: i64,
     pub(crate) zip: ZipLimits,
     pub(crate) sources: Arc<dyn Sources>,
+    pub(crate) before_reading: Option<Arc<dyn Fn() + Send + Sync>>,
     pub(crate) inner: Mutex<Inner>,
     /// One chunk of an upload is written at a time, in the order the chunks came.
     upload_gate: Mutex<()>,
@@ -127,7 +130,7 @@ impl Importer {
     pub fn new(ws: &Arc<Workspace>, memory: Arc<Remembers>, upkeep: Arc<Upkeep>, options: Options) -> Arc<Self> {
         let staging = Staging::new(ws.dir());
         staging.sweep(true, 0, &HashSet::new());
-        let Options { now, ttl_ms, zip, sources } = options;
+        let Options { now, ttl_ms, zip, sources, before_reading } = options;
         Arc::new_cyclic(|me| Self {
             ws: Arc::downgrade(ws),
             memory,
@@ -138,6 +141,7 @@ impl Importer {
             ttl_ms,
             zip,
             sources,
+            before_reading,
             inner: Mutex::new(Inner::default()),
             upload_gate: Mutex::new(()),
             confirm_gate: Mutex::new(()),
