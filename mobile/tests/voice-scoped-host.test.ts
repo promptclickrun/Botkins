@@ -539,7 +539,7 @@ test("LiveSessionController routes start, history, ask_bot send, and endLive str
   const devicePrefsStore = create(() => ({ loaded: true, sources: {} }));
   const phoneVoiceStore = create(() => ({ speed: 1, liveInput: "conversation" as const }));
 
-  const { LiveSessionController } = phoneModule("../src/features/voice/live/session", {
+  const { LiveSessionController, voiceQuiet } = phoneModule("../src/features/voice/live/session", {
     "@/state/chatPrefs": CHAT_PREFS,
     "@/state/aiChoice": {authorizeAI:async()=>true,onWithdrawal:()=>()=>{}},
     "@/state/assist": {activeFor:()=>undefined},
@@ -673,6 +673,23 @@ test("LiveSessionController routes start, history, ask_bot send, and endLive str
   const endCall = env.rpcCalls.find((c) => c.method === "link.voice.endLive");
   assert.deepEqual(endCall, { hostId: HOST_B, method: "link.voice.endLive", args: [`sess-${HOST_B}`] });
 
+  // The car waits until the last call's native audio has really stopped (features/car).
+  let soundFree!: () => void;
+  const stopping = new Promise<void>((resolve) => { soundFree = resolve; });
+  const lastCall = new LiveSessionController({
+    chatId: CHAT_B, botId: BOT_B, computer: HOST_B, provider: "openai", savesTurns: false, savesHistory: false,
+    kit: { webrtc: { RTCPeerConnection: FakePeer, mediaDevices: { getUserMedia: async () => fakeStream } } as never, duplex: { stop: () => stopping } as never, connect: (() => { throw new Error("not socket"); }) as never, route: async () => {} },
+  });
+  await lastCall.start();
+  lastCall.end();
+  let quiet = false;
+  const waiting = voiceQuiet().then(() => { quiet = true; });
+  await tick(120);
+  assert.equal(quiet, false, "the sound isn't free yet");
+  soundFree();
+  await waiting;
+  assert.equal(quiet, true);
+
   // 4b. Socket session (Gemini) on secondary host B + mid-call disconnect sends no RPC to host A
   env.rpcCalls.length = 0;
   let socketOpen: (() => void) | null = null;
@@ -769,7 +786,7 @@ test("LiveSessionController routes start, history, ask_bot send, and endLive str
   assert.equal(offCtrl.current.status, "ended");
   assert.match(offCtrl.current.problem ?? "", /^AI sharing is off on this computer/);
   await tick(20);
-  assert.equal(stopped, 1, "the microphone is closed");
+  assert.ok(stopped > 0, "the microphone is closed"); // Stopping twice is safe: end() asks again to learn when the sound is free.
   assert.equal(env.rpcCalls.at(-1)?.method, "link.voice.endLive");
   env.rpcCalls.length = 0;
 

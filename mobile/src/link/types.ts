@@ -4878,7 +4878,7 @@ export type Calls = import("../../../desktop/src/shared/guests").GuestCalls & {
    * when Location is on in Device access. The computer adds the chat so far and what its app knows
    * (`backend.liveContext({ chatId, botId })` → `{ userName?, identity?, user? }`, each a string).
    */
-  "link.voice.live"(input: { chatId: string; botId: string; provider?: LiveProvider; sdp?: string; context?: LiveContext; call?: true; delivery?: "steer" | "queue" | "interrupt" }): LiveSession & { tools: LiveTool[] };
+  "link.voice.live"(input: { chatId: string; botId: string; provider?: LiveProvider; sdp?: string; context?: LiveContext; call?: true; delivery?: "steer" | "queue" | "interrupt"; /** "voice-place-v1" only (contracts/voice-place-v1.json). */ place?: "car" }): LiveSession & { tools: LiveTool[] };
   "link.voice.endLive"(id: string): void;
   /** Previews a live voice ("live-voice-preview-v1"): base64 audio for Gemini/OpenAI/ElevenLabs, or a short recv-only WebRTC session for Codex (`{ id, say }` to speak, `{ id, stop: true }` to close). */
   "link.voice.previewLive"(input: {

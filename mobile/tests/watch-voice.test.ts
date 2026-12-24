@@ -186,7 +186,9 @@ test("startWatchVoice acquires the hold and refreshes the link even with a cache
       return chat.id;
     },
   });
+  let inCar = false;
   standIn("../src/features/voice/liveCall", {
+    useCarCall: { getState: () => ({ on: inCar }) },
     useLiveCall: {
       subscribe: () => () => {},
       getState: () => ({ call: null }),
@@ -251,6 +253,15 @@ test("startWatchVoice acquires the hold and refreshes the link even with a cache
   assert.ok(events.includes("selectedLiveProvider:bot-2"));
   assert.ok(!events.some((event) => event.startsWith("createChat") || event.startsWith("lastOrNewChat")));
   endWatchVoice();
+
+  // One voice at a time: the car's call goes on, and the Watch says why it doesn't start.
+  inCar = true;
+  events.length = 0;
+  await startWatchVoice();
+  assert.equal(watchVoiceState().status, "ended");
+  assert.match(watchVoiceState().problem ?? "", /in your car/);
+  assert.ok(!events.includes("controller.start"));
+  inCar = false;
 
   canSync = false;
   events.length = 0;

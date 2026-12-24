@@ -3,10 +3,12 @@
 // this phone, prefs.ts).
 import { Play, Square } from "lucide-react-native";
 import { useEffect } from "react";
-import { View } from "react-native";
+import { Switch, View } from "react-native";
 import type { LiveProvider } from "@/link/types";
 import { useOnline } from "@/state/hooks";
-import { Button, Group, Label, Loading, Page, Row, Segmented } from "@/ui";
+import { setPrefs, usePrefs } from "@/state/prefs";
+import { Button, Group, Label, Loading, Page, Row, Segmented, switchColors, useTheme } from "@/ui";
+import { Car } from "../../../../modules/botkins-car";
 import { LIVE_PROVIDERS, missing, OTHER_LIVE_VOICE, providerName } from "../choices";
 import { planFor } from "../live/index";
 import { duplexAudio, webrtcModule } from "../native";
@@ -22,6 +24,23 @@ const LIVE_SAMPLE_ID = "voice-live-sample";
 
 /** Whether this build has what a live provider needs. */
 export const builtFor = (provider: LiveProvider) => !!planFor(provider, { webrtc: webrtcModule(), duplex: duplexAudio() });
+
+/** Only in a build with a CarPlay screen. */
+export function CarListens() {
+  const { colors } = useTheme();
+  const on = usePrefs((prefs) => prefs.carListens);
+  if (!Car) return null;
+  const title = "Start listening when CarPlay opens";
+  return (
+    <View>
+      <Label>CarPlay</Label>
+      <Group>
+        <Row title={title} trailing={<Switch value={on} onValueChange={(carListens) => setPrefs({ carListens })} {...switchColors(colors, on)} accessibilityLabel={title} />} />
+      </Group>
+      <Note>{on ? "Your main bot listens as soon as you open Botkins in the car. Saved on this phone." : "Botkins opens on your team in the car and waits for a tap. Saved on this phone."}</Note>
+    </View>
+  );
+}
 
 export default function LiveVoice() {
   const supported = useVoiceSupported();
@@ -112,6 +131,7 @@ export default function LiveVoice() {
           <Note>{liveInputLine(input) + " Saved on this phone."}</Note>
         </View>
       )}
+      {!!provider && <CarListens />}
       {sheet}
     </Page>
   );
