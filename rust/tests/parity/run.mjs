@@ -22,6 +22,7 @@ const EARLY = "(the scenario ended early)";
 const MEANT = {
   "\\.harnessOptions$": "the Rust host has one harness, and says so",
   "capabilities\\[pi-packages(-remove)?-v1\\]$": "the packages of Pi went with that harness",
+  "capabilities\\[voice-place-v1\\]$": "only the Rust host takes a call from a car",
 };
 /** What JavaScript says about several harnesses, and what the Rust host says there. */
 const WORDS = [

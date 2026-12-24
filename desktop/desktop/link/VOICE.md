@@ -225,11 +225,12 @@ A bot whose model can't be steered queues the message, and the voice says it wai
 
 ## A call from the car (`voice-place-v1`)
 
-CarPlay (`mobile/src/features/car`, `mobile/plugins/carplay`) uses the same call as the phone, with `call: true`, in the bot's own thread. Botkins for the car works with every host that has `voice-v1`. A host can do one thing better: know that the person is driving. `contracts/voice-place-v1.json` holds the cases. It is for the Rust host, which doesn't have it yet.
+CarPlay (`mobile/src/features/car`, `mobile/plugins/carplay`) uses the same call as the phone, with `call: true`, in the bot's own thread. Botkins for the car works with every host that has `voice-v1`. A host can do one thing better: know that the person is driving. `contracts/voice-place-v1.json` holds the cases. The Rust host has it.
 
 - Capability: `voice-place-v1`. The phone sends `place` only to a host that lists it.
 - `link.voice.live` takes `place: "car"`. Any other value is refused. Without it nothing changes.
-- With it, the session's instructions say that the person is driving, that answers are short, and that a request (an approval, a question, a form) can wait until the drive is over. They never send the person to a screen, which the usual instructions do ("the person gives it on their screen").
+- With it, the session's instructions say that the person is driving, that answers are short, and that a request (an approval, a question, a form) can wait until the drive is over. They never send the person to a screen, which the usual instructions do ("the person gives it on their screen"). Neither does anything the host tells the voice during the call: an error's own words can name a setting, so the voice is told only that something didn't work.
+- A desktop window that talks with another computer's bot passes `place` on only to a computer that lists the capability; the call works either way.
 - Nothing is approved by voice, with or without it.
 - With an older host the phone rewords what it tells the voice itself (`carWords`). It can't change the host's instructions, so a voice there may still mention the screen.
 

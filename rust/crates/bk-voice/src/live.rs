@@ -28,6 +28,8 @@ pub struct About {
     pub author: Option<Value>,
     /// The busy setting of the device that is spoken to ("voice-call-v1").
     pub delivery: Option<String>,
+    /// The person is driving ("voice-place-v1").
+    pub drives: bool,
 }
 
 /// What a live session is set up with; every part is checked as JavaScript's `live` checks it.
@@ -406,6 +408,7 @@ impl Voice {
             bot_name: short(&about.bot_name),
             author: about.author.clone(),
             delivery: about.delivery.clone(),
+            drives: about.drives,
         };
         let answer = match codex.live(request).await {
             Ok(answer) => answer,

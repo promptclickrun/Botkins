@@ -522,7 +522,7 @@ impl CodexVoice {
 
     /// Starts one session for a WebRTC offer. Answers with the SDP and the id once Codex has the answer.
     pub async fn start(self: &Arc<Self>, request: CodexLive) -> Result<CodexAnswer> {
-        let CodexLive { sdp, voice, instructions, tools, chat_id, bot_id, bot_name, author, delivery } = request;
+        let CodexLive { sdp, voice, instructions, tools, chat_id, bot_id, bot_name, author, delivery, drives } = request;
         let id = format!("codex-{}", bk_base::uuid());
         let session = Arc::new(Session { id: id.clone(), chat_id: chat_id.clone(), preview: false, on_close: None, run: Mutex::new(Run::default()) });
         // One live Codex voice session per chat: starting a new one replaces any stale or in-flight
@@ -543,6 +543,9 @@ impl CodexVoice {
             }
             if let Some(delivery) = delivery.as_deref().filter(|delivery| !delivery.is_empty()) {
                 about.put("delivery", delivery);
+            }
+            if drives {
+                about.put("place", "car");
             }
             (self.callbacks.on_session)(&id, about);
         }

@@ -21,7 +21,7 @@ use bk_credentials::{credentials::Credentials, keystore::KeyStore};
 use bk_state::State;
 
 use crate::{
-    call::{call_instructions, call_tools},
+    call::{DRIVING, call_instructions, call_tools},
     context::{Options as ContextOptions, VoiceContext, WorkspaceHome},
     desk::{Desk, DeskOptions, NotesSource, Said, Shell, Speech, ask_bot},
     live::{About, LiveRequest, Preview, PreviewRequest},
@@ -542,7 +542,8 @@ impl Voices {
     /// chat so far, what the app knows of the bot and the person, and roughly where the person is when
     /// the phone sent it (never logged). It is given `ask_bot`, which the phone runs by sending the
     /// message to the chat. A client that says `call` ("voice-call-v1") runs `bot_status` and
-    /// `stop_bot` too, and the app runs all three for a ChatGPT voice, whatever the client.
+    /// `stop_bot` too, and the app runs all three for a ChatGPT voice, whatever the client. A client
+    /// that says `place: "car"` ("voice-place-v1") is in a car: the voice is told the person drives.
     async fn live_voice(&self, call: &Call) -> Result<Value> {
         let input = call.args.options(0);
         let location = live_context_of(input.at("context"))?;
@@ -555,6 +556,11 @@ impl Voices {
                     .ok_or_else(|| Error::new("That way of sending isn't known."))?
                     .to_owned(),
             ),
+        };
+        let drives = match input.as_object().and_then(|fields| fields.get("place")) {
+            None => false,
+            Some(place) if place.as_str() == Some("car") => true,
+            Some(_) => return Err(Error::new("That place isn't known.")),
         };
         let chat_id = input.text("chatId").unwrap_or("");
         let bot_id = input.text("botId").unwrap_or("");
@@ -576,6 +582,10 @@ impl Voices {
         let notes = self.desk.live_notes_as(chat_id, bot_id, call.caller.member()).await;
         let (bot, mut instructions) = crate::desk::live_prompt(&call.ws.read(), chat_id, bot_id, &notes, location.as_ref())?;
         instructions.push_str(ASK_BOT_TOOL_SUFFIX);
+        // First, where a ChatGPT voice's limit on how much it is told never cuts it off.
+        if drives {
+            instructions = format!("{DRIVING}\n\n{instructions}");
+        }
         let author = call.caller.member().map(|member| json!({"memberId": member, "name": member_name.clone().unwrap_or_default()}));
         let provider = input.as_object().and_then(|fields| fields.get("provider")).cloned();
         let over = clean_bot_voice(bot.extra.at("voice")).map(|voice| voice.at("live").clone()).filter(bk_base::json::truthy);
@@ -587,7 +597,7 @@ impl Voices {
         let tools = Value::Array(tools);
         // What is under way as the call starts, for old clients too.
         self.desk.look(chat_id, author.as_ref().and_then(Value::as_object).cloned(), &mut |view| {
-            for paragraph in call_instructions(&bot.name, view, more) {
+            for paragraph in call_instructions(&bot.name, view, more, drives) {
                 instructions.push_str("\n\n");
                 instructions.push_str(&paragraph);
             }
@@ -604,6 +614,7 @@ impl Voices {
                 device_id: call.caller.device.as_ref().map(|device| device.id.clone()).filter(|id| !id.is_empty()),
                 author,
                 delivery,
+                drives,
             }),
             over,
             ..LiveRequest::default()

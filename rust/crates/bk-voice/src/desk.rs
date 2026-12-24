@@ -158,6 +158,8 @@ struct Entry {
     delivery: Option<String>,
     /// The voice's provider, where it is known.
     provider: String,
+    /// The person is driving ("voice-place-v1").
+    drives: bool,
     speech: Option<VoiceTurns>,
     user: Option<Lane>,
     assistant: Option<Lane>,
@@ -168,7 +170,19 @@ struct Entry {
 
 impl Entry {
     fn new(chat_id: String, own: bool, author: Option<Map>) -> Self {
-        Self { chat_id, own, author, delivery: None, provider: String::new(), speech: None, user: None, assistant: None, follows: None, saying: None }
+        Self {
+            chat_id,
+            own,
+            author,
+            delivery: None,
+            provider: String::new(),
+            drives: false,
+            speech: None,
+            user: None,
+            assistant: None,
+            follows: None,
+            saying: None,
+        }
     }
 
     /// Who speaks in a ChatGPT session, from the words as they are written down.
@@ -450,7 +464,7 @@ impl Desk {
             let (bot, mut instructions) = live_prompt(&ws.read(), &chat, &bot_id, &notes, None)?;
             // What is under way as the call starts.
             self.look(&chat, None, &mut |view| {
-                for paragraph in call_instructions(&bot.name, view, true) {
+                for paragraph in call_instructions(&bot.name, view, true, false) {
                     instructions.push_str("\n\n");
                     instructions.push_str(&paragraph);
                 }
@@ -503,7 +517,7 @@ impl Desk {
     /// Told by the Codex helper which chat a session it started is for. A phone's session starts in
     /// the link, not here, and its tool calls still arrive on this computer: this is how they find
     /// their chat. A chat that isn't one of this workspace's is not taken.
-    pub async fn note_session(self: &Arc<Self>, session_id: &str, chat_id: &Value, author: Option<Map>, delivery: Option<&str>) -> bool {
+    pub async fn note_session(self: &Arc<Self>, session_id: &str, chat_id: &Value, author: Option<Map>, delivery: Option<&str>, drives: bool) -> bool {
         let Some(ws) = self.ws.upgrade() else { return false };
         let Some(chat_id) = chat_id.as_str().filter(|chat| ws.read().chat(chat).is_some()) else { return false };
         if session_id.is_empty() {
@@ -527,6 +541,7 @@ impl Desk {
             let own = author.is_none() && inner.starting > 0 && inner.starting_chat.as_deref() == Some(chat_id);
             let mut entry = Entry::new(chat_id.to_owned(), own, author);
             entry.delivery = delivery.filter(|delivery| !delivery.is_empty()).map(str::to_owned);
+            entry.drives = drives;
             let replaced = match inner.at(session_id) {
                 Some(at) => std::mem::replace(&mut inner.sessions[at].1, entry).follows,
                 None => {
@@ -742,13 +757,13 @@ impl Desk {
     /// Follows the chat for a session, from its start to its end. The bot's work never depends on it.
     fn follow(self: &Arc<Self>, id: &str) {
         let Some(ws) = self.ws.upgrade() else { return };
-        let (chat_id, author, delivery, provider) = {
+        let (chat_id, author, delivery, provider, drives) = {
             let inner = self.inner.lock();
             let Some((_, entry)) = inner.sessions.iter().find(|(known, _)| known == id) else { return };
             if entry.follows.is_some() {
                 return;
             }
-            (entry.chat_id.clone(), entry.author.clone(), entry.delivery.clone(), entry.provider.clone())
+            (entry.chat_id.clone(), entry.author.clone(), entry.delivery.clone(), entry.provider.clone(), entry.drives)
         };
         let name = {
             let state = ws.read();
@@ -761,7 +776,7 @@ impl Desk {
         let floor = codex.then(Floor::new);
         let wait = self.handoff.unwrap_or_else(|| ask_wait(if codex { "codex" } else { &provider }));
         let holder = Holder { desk: Arc::downgrade(self), session: id.to_owned(), chat: chat_id.clone(), author, delivery, floor: floor.clone() };
-        let call = VoiceCall::new(Arc::new(holder), CallOptions::new(name, wait));
+        let call = VoiceCall::new(Arc::new(holder), CallOptions { drives, ..CallOptions::new(name, wait) });
         // Events come from wherever the change was made: the call looks at the chat in a task of its own.
         let changed = Arc::new(Notify::new());
         let listening = ws.events.on({
