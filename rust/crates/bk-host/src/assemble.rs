@@ -863,15 +863,13 @@ impl Assembly {
         }
         crate::windows::rest_history(&self.ws, &self.windows.windows, &self.linked);
         let features = self.ws.every_feature();
-        {
-            let mut state = self.ws.write();
-            // The settings come first: every other feature reads them as this version keeps them, and
-            // whether a workspace is a new one can be told only before anything is written in it.
-            let settings: Arc<dyn Feature> = self.prefs.clone();
-            settings.migrate(&mut state);
-            for feature in features.iter().filter(|feature| !Arc::ptr_eq(feature, &settings)) {
-                feature.migrate(&mut state);
-            }
+        // The settings come first: every other feature reads them as this version keeps them, and
+        // whether a workspace is a new one can be told only before anything is written in it.
+        let settings: Arc<dyn Feature> = self.prefs.clone();
+        settings.migrate(&mut self.ws.write());
+        // Each goes through what it keeps, which can be every chat or turn, so each has the state for itself.
+        for feature in features.iter().filter(|feature| !Arc::ptr_eq(feature, &settings)) {
+            feature.migrate(&mut self.ws.write());
         }
         // A bot that was on its way to another computer has left before anybody can write to it.
         self.bundles.settle().await;
