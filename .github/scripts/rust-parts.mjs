@@ -24,10 +24,12 @@ const weight = (name) => (SECONDS[name] ?? SMALL) / (ALONE.includes(name) ? 1 : 
 const TOGETHER = ["bk-host", "bk-control", "bk-integration"];
 /** What that building counts for, beside the seconds of the tests. */
 const BUILDING = 150;
+/** What the building of one test program counts for. */
+const PROGRAM = 1.5;
 
-/** The crates in `of` parts, as even as their times allow: the longest first, each to the part that has the least. */
-export function parts(crates, of) {
-  const seconds = (names) => names.reduce((sum, name) => sum + weight(name), names.includes(TOGETHER[0]) ? BUILDING : 0);
+/** The crates in `of` parts, as even as their times allow: the longest first, each to the part that has the least. `programs` says how many test programs a crate has. */
+export function parts(crates, of, programs = {}) {
+  const seconds = (names) => names.reduce((sum, name) => sum + weight(name) + (programs[name] ?? 1) * PROGRAM, names.includes(TOGETHER[0]) ? BUILDING : 0);
   const together = TOGETHER.filter((name) => crates.includes(name));
   const units = [...(together.length ? [together] : []), ...crates.filter((name) => !together.includes(name)).map((name) => [name])];
   units.sort((a, b) => seconds(b) - seconds(a) || a[0].localeCompare(b[0]));
@@ -42,5 +44,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const without = process.argv.includes("--without") ? process.argv.slice(process.argv.indexOf("--without") + 1) : [];
   const folder = join(dirname(fileURLToPath(import.meta.url)), "../../rust/crates");
   const crates = readdirSync(folder).filter((name) => existsSync(join(folder, name, "Cargo.toml")) && !without.includes(name));
-  console.log(parts(crates, of)[part - 1].join(" "));
+  const tests = (name) => (existsSync(join(folder, name, "tests")) ? readdirSync(join(folder, name, "tests")).filter((file) => file.endsWith(".rs")).length : 0);
+  console.log(parts(crates, of, Object.fromEntries(crates.map((name) => [name, 1 + tests(name)])))[part - 1].join(" "));
 }
