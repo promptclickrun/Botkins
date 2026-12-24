@@ -740,9 +740,13 @@ impl Gate {
                         }
                     }
                     None if self.edge.listens().is_some() => {
-                        self.edge.quiet().await;
-                        self.end_everybody();
-                        self.link.status_changed();
+                        let _switching = self.link.switching().await;
+                        // Unless it was just being turned on.
+                        if self.wanted().is_none() {
+                            self.edge.quiet().await;
+                            self.end_everybody();
+                            self.link.status_changed();
+                        }
                     }
                     None => {}
                 }

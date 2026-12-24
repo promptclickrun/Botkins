@@ -130,6 +130,8 @@ pub struct LinkHost {
     team_rev: AtomicU64,
     /// Whatever is saved, this host does not use the relay.
     away: AtomicBool,
+    /// Held while phone access is turned on or off.
+    switching: tokio::sync::Mutex<()>,
     pub(crate) team_memory: TeamMemory,
     pub(crate) profile_memory: ProfileMemory,
     pub(crate) space_memory: SpaceMemory,
@@ -147,6 +149,7 @@ impl LinkHost {
             hearing: Mutex::default(),
             team_rev: AtomicU64::new(0),
             away: AtomicBool::new(true),
+            switching: tokio::sync::Mutex::new(()),
             team_memory: TeamMemory::default(),
             profile_memory: ProfileMemory::default(),
             space_memory: SpaceMemory::default(),
@@ -158,6 +161,12 @@ impl LinkHost {
 
     pub fn ws(&self) -> Result<Arc<Workspace>> {
         self.ws.upgrade().ok_or_else(|| Error::new("Botkins is closing"))
+    }
+
+    /// Waits until nobody is turning phone access on or off, and keeps it so while this is held. In between, it may listen already
+    /// while that it should is not saved yet.
+    pub async fn switching(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.switching.lock().await
     }
 
     /// Keeps this host off the relay, whatever is saved: a trial run is not to meet anybody there.

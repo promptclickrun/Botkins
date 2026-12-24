@@ -524,6 +524,7 @@ impl LinkHost {
         if self.store.read(|data| data.locked.is_some()) {
             refuse!("This computer's phone link can't be opened here.");
         }
+        let _switching = self.switching().await;
         if on {
             self.edge().open().await?;
             self.store.change(|data| data.enabled = true)?;

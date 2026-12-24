@@ -19,6 +19,7 @@ use bk_gate::{
     relay::{Relay, RelayStatus},
 };
 use bk_ipc::{BoxFuture, Handler, Incoming, Options, Peer, RpcError, reply};
+use bk_linkhost::Edge as _;
 use bk_linksync::sync::Via;
 use bk_proto::{
     edge::{self, Answer, Credit, Dial, Listen, Listening, Of, Request, Socket, What, ask, call, said, tell},
@@ -178,6 +179,32 @@ async fn turning_on_phone_access_waits_for_a_process_that_is_about_to_come() {
     tokio::time::timeout(Duration::from_secs(5), asked).await.unwrap().unwrap().expect("it is on");
     assert_eq!(one.standin.listens.lock().len(), 1);
     assert_eq!(world.gate.edge.listens().unwrap().port, 4101);
+}
+
+/// The gate closes a listener that nobody wants. It looks whenever something of the Link changes, also while phone access is being
+/// turned on: the listener is there by then, and that it is wanted is not saved yet.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn phone_access_is_on_once_it_was_turned_on_whatever_else_changes_meanwhile() {
+    let world = world(&["a"]);
+    let _one = connect(&world, 1, Options::default(), 4101);
+    let over = CancellationToken::new();
+    let keeping = tokio::spawn(world.gate.clone().keep(over.clone()));
+    let (gate, changing) = (world.gate.clone(), over.clone());
+    let changes = tokio::spawn(async move {
+        while !changing.is_cancelled() {
+            gate.configure();
+            tokio::task::yield_now().await;
+        }
+    });
+    for round in 0..200 {
+        world.link.set_enabled(true).await.expect("it is on");
+        assert!(world.gate.status().listening, "round {round}: it listens");
+        world.link.set_enabled(false).await.expect("it is off");
+        until("it is quiet", || !world.gate.status().listening).await;
+    }
+    over.cancel();
+    changes.await.unwrap();
+    keeping.await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
