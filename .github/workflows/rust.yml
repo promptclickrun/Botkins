@@ -153,6 +153,11 @@ jobs:
             node tests/parity/run.mjs --bin-ready --serial --area "$area" || different=1
           done
           exit $different
+      # A stand-in for GitHub's runtime: when the host has one, how many, and whose sign-in it lends.
+      - name: A host has one Copilot runtime
+        if: ${{ !cancelled() }}
+        working-directory: rust
+        run: BOTKINS_BIN_READY=1 node --test --test-concurrency=1 tests/parity/copilot-runtime.mjs
       # Hosts killed around a command: it is done once, and a message sent meanwhile is kept.
       - name: Nothing is done twice when the host is killed
         if: ${{ !cancelled() }}

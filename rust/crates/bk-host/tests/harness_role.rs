@@ -330,7 +330,7 @@ fn workspace(root: &std::path::Path) -> (RoleContext, HarnessRole, Listener) {
     let paths = Paths::new(root);
     paths.ensure().unwrap();
     let listener = bk_rt::hub::listen(&bk_rt::hub::address(&paths, BOOT)).unwrap();
-    (RoleContext { paths, boot: BOOT.into() }, HarnessRole { connect_patience: LIMIT, download_engine: false, trial: true }, listener)
+    (RoleContext { paths, boot: BOOT.into() }, HarnessRole { connect_patience: LIMIT, download_engine: false }, listener)
 }
 
 async fn start_fixture(root: &std::path::Path, upstream: Arc<Upstream>, slot: EngineSlot, finish_turn: bool, stop: CancellationToken) -> RoleFixture {
