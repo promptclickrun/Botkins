@@ -277,7 +277,8 @@ printf '{"text":%s}\n' "$reply"
 
         async fn eventually(&self, file: &str) -> String {
             for _ in 0..500 {
-                if let Some(text) = self.seen(file) {
+                // The shell makes the file before it writes the line.
+                if let Some(text) = self.seen(file).filter(|text| text.ends_with('\n')) {
                     return text;
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
