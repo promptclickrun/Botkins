@@ -88,16 +88,20 @@ impl Connection {
             "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
             "clientInfo": {"name": "botkins", "title": "Botkins", "version": version},
         });
-        match rpc.request("initialize", Some(hello), STARTING).await {
-            Ok(info) => Ok(Arc::new(Self {
-                rpc,
-                capabilities: info.get("agentCapabilities").cloned().unwrap_or_else(|| json!({})),
-                agent_info: info.get("agentInfo").cloned().unwrap_or_else(|| json!({})),
-                hearers,
-                live: Mutex::default(),
-            })),
+        // Whole before the greeting: a start that is given up half way ends the program, as the drop does.
+        let mut connection = Self { rpc, capabilities: json!({}), agent_info: json!({}), hearers, live: Mutex::default() };
+        match connection.rpc.request("initialize", Some(hello), STARTING).await {
+            Ok(info) => {
+                if let Some(capabilities) = info.get("agentCapabilities") {
+                    connection.capabilities = capabilities.clone();
+                }
+                if let Some(agent_info) = info.get("agentInfo") {
+                    connection.agent_info = agent_info.clone();
+                }
+                Ok(Arc::new(connection))
+            }
             Err(error) => {
-                rpc.kill().await;
+                connection.rpc.kill().await;
                 Err(error)
             }
         }
