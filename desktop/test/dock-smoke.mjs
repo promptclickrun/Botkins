@@ -47,7 +47,7 @@ async function until(what, test, ms = 15_000) {
   assert.fail(what + " (last: " + JSON.stringify(last) + ") " + (await stands().catch(String)));
 }
 
-/** The first start of a host that was just built is slow on a Mac and slower on Windows, which looks through a new program first. */
+/** The first start of a host that was just built: 16 seconds on CI's Mac. */
 const FIRST = 180_000;
 let app, desk, said = "";
 const errors = [];

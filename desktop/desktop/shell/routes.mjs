@@ -85,10 +85,11 @@ const shellCalls = new Set(SHELL_CALLS);
 
 /**
  * The names of the calls a page can make: the list in desktop/preload.cjs, which is read as it is so
- * that there is one list. (The preload runs in the page and cannot be imported.)
+ * that there is one list. (The preload runs in the page and cannot be imported.) Git on Windows ends
+ * its lines with \r\n unless told otherwise.
  */
 export function callNamesOf(preloadSource) {
-  const list = /\nfor \(const name of \[([\s\S]*?)\]\)\n\s*api\[name\]/.exec(preloadSource)?.[1];
+  const list = /\nfor \(const name of \[([\s\S]*?)\]\)\r?\n\s*api\[name\]/.exec(preloadSource)?.[1];
   if (!list) throw new Error("The preload's list of calls was not found.");
   return [...new Set([...list.matchAll(/"([^"]+)"/g)].map((match) => match[1]))];
 }
