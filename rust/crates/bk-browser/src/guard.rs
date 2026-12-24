@@ -50,7 +50,7 @@ pub struct ArmOptions {
     /// The origin the person approved. Required.
     pub expected_origin: Value,
     pub allow_local_http: bool,
-    /// How long the watch lasts at most: 100 ms to 10 s, 2.5 s unless said.
+    /// How long the watch lasts at most: 100 ms to 10 s, 2.5 s unless said. Up to 10 s more while something is on its way to another site.
     pub settle_ms: Option<f64>,
     pub main_frame_id: Option<String>,
     /// What must not leave: the secrets the fill wrote.
@@ -367,6 +367,9 @@ impl NavigationGuard {
         let (watching, shared) = (armed.clone(), self.shared.clone());
         *armed.timer.lock() = Some(tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs_f64(settle / 1000.0)).await;
+            // What is on its way to another site is still stopped when the browser comes to it, on a slow computer after that time.
+            let mut news = watching.news.subscribe();
+            let _ = tokio::time::timeout(Duration::from_secs(10), news.wait_for(|news| news.undecided.is_empty())).await;
             shared.disarm(&watching);
         }));
         *self.shared.active.lock() = Some(armed.clone());

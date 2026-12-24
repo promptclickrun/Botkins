@@ -145,6 +145,23 @@ async fn a_watch_that_ended_by_itself_is_not_one_that_heard_everything() {
     assert!(armed.expired());
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_watch_does_not_end_while_something_is_on_its_way_to_another_site() {
+    let (mut browser, _guard, armed) = watching().await;
+    browser.asks_to_go("F1", "https://elsewhere.example/", "scriptInitiated").await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(armed.active(), "the browser has not come to it");
+    browser.tell("Page.frameStoppedLoading", json!({"frameId": "F1"})).await;
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    assert!(armed.expired());
+
+    // But not without an end.
+    let (mut browser, _guard, armed) = watching().await;
+    browser.asks_to_go("F1", "https://elsewhere.example/", "scriptInitiated").await;
+    tokio::time::sleep(Duration::from_secs(13)).await;
+    assert!(armed.expired());
+}
+
 #[tokio::test]
 async fn a_navigation_that_comes_to_nothing_or_is_replaced_is_not_waited_for() {
     let (mut browser, guard, armed) = watching().await;

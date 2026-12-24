@@ -8,18 +8,12 @@
 mod common;
 
 use std::{
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, Mutex, atomic::Ordering},
     time::Duration,
 };
 
 use bk_base::{Json, Value, json};
-use bk_browser::{
-    cdp::{Filter, SendOptions, Subscription},
-    router::Context,
-};
+use bk_browser::router::Context;
 use bk_checkout::payments::Action;
 use common::*;
 use tokio::{
@@ -269,35 +263,6 @@ async fn a_page_that_is_stopped_late_leaves_the_outcome_unknown() {
     leaves_for_another_site(Some(Duration::from_millis(1200))).await;
 }
 
-/// Holds the page's navigation to `/away` for `delay` before the browser asks the guard about it. A second DevTools session that watches the same
-/// requests is asked first, and the guard hears of a request only when that one has let it go. Gives how many it held.
-async fn hold_leaving(bare: &Bare, tab_id: u64, delay: Duration) -> (Subscription, Arc<AtomicUsize>) {
-    let cdp = bare.engine.cdp().expect("a browser");
-    let target = bare.engine.tab(tab_id).expect("the tab").target_id.clone();
-    let attached = cdp.send("Target.attachToTarget", json!({"targetId": target, "flatten": true}), SendOptions::default()).await.expect("a second session");
-    let session = attached.text("sessionId").expect("its id").to_owned();
-    let held = Arc::new(AtomicUsize::new(0));
-    let (client, answering, count) = (cdp.clone(), session.clone(), held.clone());
-    let listening = cdp.on_event(Filter::Session(session.clone()), move |method, params, _| {
-        if method != "Fetch.requestPaused" {
-            return;
-        }
-        let (client, session, request) = (client.clone(), answering.clone(), params.at("requestId").clone());
-        let wait = if params.at("request").text("url").is_some_and(|url| url.ends_with("/away")) {
-            count.fetch_add(1, Ordering::SeqCst);
-            delay
-        } else {
-            Duration::ZERO
-        };
-        tokio::spawn(async move {
-            tokio::time::sleep(wait).await;
-            let _ = client.send("Fetch.continueRequest", json!({"requestId": request}), SendOptions::session(&session)).await;
-        });
-    });
-    cdp.send("Fetch.enable", json!({"patterns": [{"urlPattern": "*", "requestStage": "Request"}]}), SendOptions::session(&session)).await.expect("it watches");
-    (listening, held)
-}
-
 async fn leaves_for_another_site(delay: Option<Duration>) {
     let Some(bare) = Bare::new(|_| None, None).await else { return };
     let site = site("lost").await;
@@ -313,7 +278,7 @@ async fn leaves_for_another_site(delay: Option<Duration>) {
         json!({"expectedOrder": review.at("checkout").clone(), "card": {"number": "4242424242424242", "expMonth": 12, "expYear": 2030}, "submit": true}),
     );
     let slow = match delay {
-        Some(delay) => Some(hold_leaving(&bare, tab_id, delay).await),
+        Some(delay) => Some(hold_leaving(&bare.engine, tab_id, delay).await),
         None => None,
     };
     let result = bare.payments.run(Action::Card, &request, &context).await.expect("an answer, not an error");
