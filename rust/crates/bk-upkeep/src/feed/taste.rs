@@ -200,7 +200,6 @@ impl Counts {
     }
 }
 
-/// The ids of the cards the owner talked about in chats only they read.
 /// The owner's own chats with a bot, and the posts that may be talked about in them.
 #[derive(Default)]
 struct Talk {
@@ -233,7 +232,8 @@ impl Talk {
         Self { items, chats: chats.map(|chat| chat.messages.clone()).collect() }
     }
 
-    /// It goes through all that was ever said in these chats, so the state must not be held.
+    /// The ids of the posts the owner talked about in chats only they read. It goes through all that was ever said in these chats,
+    /// so the state must not be held.
     fn discussed(&self) -> HashSet<String> {
         let mut discussed = HashSet::new();
         for messages in &self.chats {
