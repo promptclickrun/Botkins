@@ -41,6 +41,8 @@ use crate::{
 
 /// The least time between two states sent to the shell.
 const SPACING: Duration = Duration::from_millis(35);
+/// The same while only a dock at rest is visible.
+const RESTING: Duration = Duration::from_secs(2);
 
 /// What the shell takes from the workspace.
 #[async_trait]
@@ -291,7 +293,7 @@ impl Windows {
         });
         self.nudge.notify_one();
         // A screen that nobody can see is not watched, and neither is a chat.
-        if !seen.visible {
+        if !seen.visible || seen.resting {
             self.parts.fleet.stop_screen();
             self.ws.store().look_again();
         }
@@ -307,7 +309,11 @@ impl Windows {
 
     /// Only a connected, visible desktop can keep a local transcript warm.
     pub fn visible_chat(&self) -> Option<String> {
-        if self.seen.borrow().visible && self.sink.lock().is_some() { self.viewing() } else { None }
+        let looks = {
+            let seen = self.seen.borrow();
+            seen.visible && !seen.resting
+        };
+        if looks && self.sink.lock().is_some() { self.viewing() } else { None }
     }
 
     /// What the shell needs to know for its own part.
@@ -320,6 +326,7 @@ impl Windows {
             background: settings.at("background").clone(),
             quick_chat: settings.at("quickChat").clone(),
             hold_dictate: settings.at("holdDictate").clone(),
+            dock: settings.at("dock").clone(),
             busy: has_work(&self.ws, &state),
             selection: json!(self.hosts.selection()),
         }
@@ -387,6 +394,14 @@ impl Windows {
             }
             // What changes in the meantime goes together with it.
             tokio::time::sleep_until(last + SPACING).await;
+            while self.seen.borrow().resting && last.elapsed() < RESTING {
+                tokio::select! {
+                    () = closing.cancelled() => return,
+                    () = tokio::time::sleep_until(last + RESTING) => {},
+                    // It opened, or a window came: they hear it at once.
+                    () = self.nudge.notified() => {},
+                }
+            }
         }
     }
 

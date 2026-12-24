@@ -217,44 +217,115 @@ done
     runtime.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_lender_starts_its_runtime_again_when_the_sign_in_changes() {
-    struct Changing {
-        folder: std::path::PathBuf,
-        stamp: std::sync::Arc<std::sync::Mutex<String>>,
+/// The host's one slot, over a stand-in that lends. In its folder: `account` (who a lent header names), `hold` (a
+/// lent request waits while it is there), `die` (the next send ends the program) and `log`.
+struct OneSlot {
+    folder: std::path::PathBuf,
+    held: tokio::sync::Mutex<Option<Runtime>>,
+}
+
+impl OneSlot {
+    fn new(folder: &std::path::Path) -> std::sync::Arc<Self> {
+        std::fs::write(folder.join("account"), "one").expect("an account");
+        std::sync::Arc::new(Self { folder: folder.into(), held: Default::default() })
     }
-    impl bk_plans::copilot_runtime::Starts for Changing {
-        fn launch(&self) -> bk_core::BoxFuture<Result<Launch, bk_base::Error>> {
+
+    fn file(&self, name: &str) -> std::path::PathBuf {
+        self.folder.join(name)
+    }
+
+    fn log(&self) -> Vec<String> {
+        std::fs::read_to_string(self.file("log")).unwrap_or_default().lines().map(str::to_owned).collect()
+    }
+}
+
+struct Borrows(std::sync::Arc<OneSlot>);
+
+impl bk_plans::copilot_runtime::Slot for Borrows {
+    fn runtime(&self) -> bk_core::BoxFuture<Result<Runtime, bk_base::Error>> {
+        let slot = self.0.clone();
+        Box::pin(async move {
+            let mut held = slot.held.lock().await;
+            if let Some(runtime) = held.as_ref().filter(|runtime| !runtime.is_closed()) {
+                return Ok(runtime.clone());
+            }
             let script = r#"
-echo started >> "$0.starts"
-ASK='{"jsonrpc":"2.0","id":900,"method":"llmInference.httpRequestStart","params":{"requestId":"r1","sessionId":"s1","method":"POST","url":"https://api.githubcopilot.com/responses","transport":"http","headers":{"Authorization":["Bearer made-up"]}}}'
+here=${0%/*}
+echo start >> "$here/log"
 while read_request; do
   case "$body" in
     *'"method":"connect"'*) result '{"protocolVersion":4}';;
     *'"method":"llmInference.setProvider"'*) result '{}';;
     *'"method":"session.create"'*) result '{"sessionId":"s1"}';;
-    *'"method":"session.send"'*) result '{}'; reply "$ASK";;
+    *'"method":"session.send"'*)
+      echo send >> "$here/log"
+      who=$(cat "$here/account")
+      [ -e "$here/die" ] && { rm "$here/die"; exit 1; }
+      while [ -e "$here/hold" ]; do sleep 0.02; done
+      result '{}'
+      echo lend >> "$here/log"
+      reply "{\"jsonrpc\":\"2.0\",\"id\":900,\"method\":\"llmInference.httpRequestStart\",\"params\":{\"requestId\":\"r1\",\"sessionId\":\"s1\",\"method\":\"POST\",\"url\":\"https://api.githubcopilot.com/responses\",\"transport\":\"http\",\"headers\":{\"Authorization\":[\"Bearer made-up-$who\"]}}}";;
   esac
 done
 "#;
-            let mut start = launch(&self.folder, script);
+            let mut start = launch(&slot.folder, script);
             start.lend = true;
-            Box::pin(async move { Ok(start) })
-        }
-        fn stamp(&self) -> String {
-            self.stamp.lock().expect("the stamp").clone()
-        }
+            let runtime = Runtime::start(&start).await.map_err(|error| bk_base::Error::new(error.message))?;
+            *held = Some(runtime.clone());
+            Ok(runtime)
+        })
     }
+}
+
+fn who(lent: &bk_plans::copilot_runtime::Borrowed) -> &str {
+    lent.headers.get("authorization").map(String::as_str).unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn borrows_go_one_after_the_other_and_their_headers_are_never_shown() {
     let dir = tempfile::tempdir().expect("a folder");
-    let stamp = std::sync::Arc::new(std::sync::Mutex::new("one".to_owned()));
-    let lender = bk_plans::copilot_runtime::Lender::new(Changing { folder: dir.path().into(), stamp: stamp.clone() });
-    let starts = || std::fs::read_to_string(dir.path().join("copilot.starts")).unwrap_or_default().lines().count();
-    for _ in 0..2 {
-        lender.borrow(None).await.expect("a borrow");
+    let slot = OneSlot::new(dir.path());
+    let lender = bk_plans::copilot_runtime::Lender::default();
+    let asking = Borrows(slot.clone());
+    let (first, second) = tokio::join!(lender.borrow(&asking, None), lender.borrow(&asking, None));
+    let (first, second) = (first.expect("a borrow"), second.expect("a borrow"));
+    assert_eq!((who(&first), who(&second)), ("Bearer made-up-one", "Bearer made-up-one"));
+    assert_eq!(slot.log(), ["start", "send", "lend", "send", "lend"]);
+    let shown = format!("{first:?}");
+    assert!(shown.contains("authorization") && !shown.contains("made-up"), "{shown}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_borrow_that_a_sign_in_runs_across_is_made_again_for_the_new_account() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let slot = OneSlot::new(dir.path());
+    let lender = std::sync::Arc::new(bk_plans::copilot_runtime::Lender::default());
+    std::fs::write(slot.file("hold"), "").expect("held");
+    let borrowing = {
+        let (lender, asking) = (lender.clone(), Borrows(slot.clone()));
+        tokio::spawn(async move { lender.borrow(&asking, None).await })
+    };
+    let until = Instant::now() + Duration::from_secs(10);
+    while !slot.log().contains(&"send".to_owned()) && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert_eq!(starts(), 1);
-    *stamp.lock().expect("the stamp") = "two".to_owned();
-    lender.borrow(None).await.expect("a borrow");
-    assert_eq!(starts(), 2);
-    lender.stop().await;
+    std::fs::write(slot.file("account"), "two").expect("another account");
+    lender.forget();
+    std::fs::remove_file(slot.file("hold")).expect("let go");
+    let lent = borrowing.await.expect("joined").expect("a borrow");
+    assert_eq!(who(&lent), "Bearer made-up-two");
+    assert_eq!(slot.log(), ["start", "send", "lend", "send", "lend"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_runtime_that_dies_under_a_borrow_is_replaced_and_asked_once_more() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let slot = OneSlot::new(dir.path());
+    let lender = bk_plans::copilot_runtime::Lender::default();
+    std::fs::write(slot.file("die"), "").expect("it dies");
+    let started = Instant::now();
+    let lent = lender.borrow(&Borrows(slot.clone()), None).await.expect("a borrow on the new one");
+    assert_eq!(who(&lent), "Bearer made-up-one");
+    assert_eq!(slot.log(), ["start", "send", "start", "send", "lend"]);
+    assert!(started.elapsed() < Duration::from_secs(20), "the lost borrow fails at once: {:?}", started.elapsed());
 }

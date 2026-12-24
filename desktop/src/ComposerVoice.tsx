@@ -3,24 +3,16 @@ import type { MessageInput } from "./MarkdownField";
 import { Info, Mic, Phone, PhoneOff, Square } from "lucide-react";
 import { dictationPhase, phaseLine, secondLine } from "./shared/voicePhase";
 import { endLive, Recorder, startLive, toSttWav, useLive, voiceError } from "./voice";
-import { effectiveLive } from "./botVoice";
+import { planCall, type CallNote } from "./startCall";
 import type { BotAvatarProps } from "./Avatar";
 import type { BotVoice } from "./types";
 import LiveVoice, { Meter } from "./LiveVoice";
 import "./voice.css";
 
 const api = window.botkins;
-/** An Azure resource's origin (https://name.openai.azure.com), or undefined. */
-function azureOriginOf(endpoint: string | undefined) {
-  try {
-    return endpoint ? new URL(endpoint).origin : undefined;
-  } catch {
-    return undefined;
-  }
-}
 const openVoiceSettings = () => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: "Voice" }));
 
-type Note = { text: string; settings?: boolean; error?: boolean };
+type Note = CallNote;
 
 // The chats whose message box is on screen, and how each starts live voice. The chat header's call
 // button and the Talk button of the bot's card (ChatSide.tsx) start the call here, with the same
@@ -209,26 +201,11 @@ export function useComposerVoice({
     // The view this click was made in, taken before the settings are read or a chat is made.
     const selection = shownSelection;
     try {
-      const settings = await api.voiceSettings();
-      // This bot's own live voice, when it has one, over the shared choice (the main process applies it to the call).
-      const provider = effectiveLive(settings.live, botVoice?.live).provider;
-      if (!provider) return setNote({ text: "Choose a live voice in Settings › Voice.", settings: true });
-      if (!settings.ready) return setNote({ text: settings.problem || "Voice isn't ready yet.", error: true });
-      // A Codex live call runs inside the computer that holds the chat; from another computer's window it can't reach this microphone.
-      if (provider === "codex" && (await api.remoteHosts()).using)
-        return setNote({ text: "ChatGPT live voice works on the computer itself. Choose another live voice in Settings › Voice to talk from here.", settings: true });
-      if (provider === "codex" && !settings.providers.codex.signedIn)
-        return setNote({ text: "Sign in to ChatGPT in Settings › Model providers to use its live voice.", settings: true });
-      // A key that isn't there yet is asked for here, before a chat is made or the microphone opens.
-      const named = { openai: "OpenAI", azure: "Azure", gemini: "Gemini", elevenlabs: "ElevenLabs" } as const;
-      if (provider !== "codex" && !settings.providers[provider].hasKey)
-        return setNote({ text: "Live voice by " + named[provider] + " needs " + (provider === "gemini" ? "a " : "an ") + named[provider] + " key. Add it in Settings › Voice.", settings: true });
-      // Azure's live voice goes to the resource's own address, not a region.
-      if (provider === "azure" && !settings.providers.azure.endpoint) return setNote({ text: "Live voice by Azure needs your resource's endpoint. Add it in Settings › Voice.", settings: true });
+      const plan = await planCall(botVoice);
+      if ("note" in plan) return setNote(plan.note);
       const id = chatId ?? (await startChat?.());
       if (!id) return;
-      // The Azure resource the call must reach, from the same settings that chose the provider (checked again in the main process).
-      startLive(id, provider, botVoice?.working, provider === "azure" ? azureOriginOf(settings.providers.azure.endpoint) : undefined, selection, botName);
+      startLive(id, plan.provider, botVoice?.working, plan.azureOrigin, selection, botName);
     } catch (e) {
       setNote({ text: voiceError(e), error: true });
     } finally {

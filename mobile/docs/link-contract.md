@@ -47,6 +47,21 @@ The selected Settings computer must advertise `computer-use-model-v1`. Only its 
 
 Use `setPreferences({ realtimeComputerUse: boolean })` for live mode. It defaults to false. Turning it on requires Computer use to be on and a configured Decision model whose provider is enabled and set up on that computer, with an HTTPS or loopback endpoint. Turning Computer use off or clearing the Decision model turns live mode off without clearing the saved computer-use model. Route these writes to one computer without fallback or fan-out. The existing Computer use switch does not need the new capability.
 
+### The dock (`dock-v1`)
+
+A Mac or Windows PC running the desktop app says `dock-v1` when it can show the dock, a small bar over its other apps. The owner's phone or computer reads `settings.dock` and changes it with `setPreferences({ dock })` on that computer. A member is never sent the setting and can't change it. It is that computer's own: never sync it to another one.
+
+| Field | Value |
+| --- | --- |
+| `enabled` | Whether the dock is there. Off by default. |
+| `style` | `droplet` (default), `composer` or `roster`. |
+| `place` | `top` (default), `left`, `right`, `bottom-left` or `bottom-right`. There is no bottom center. Sending one puts `along` at 0.5 and clears `spot`, unless the same patch sends those too. |
+| `along` | How far along its edge it stands, 0 to 1. |
+| `spot` | `{ x, y }` from 0 to 1 where the droplet was dragged to, or `null` while it follows `place`. |
+| `display` | The screen it is on, by that computer's own ID, or `null` for the main one. A phone shows no choice of screens and leaves it out. |
+
+Send only what changed. An unknown field or value is refused and nothing is saved. `contracts/dock-v1.json` has the cases every host must answer alike. A Mac or Windows computer without the capability needs an update; a server or Linux has no dock.
+
 ### Computer resources
 
 With `host-resources-v1`, the owner's paired phone or computer can request `hostResources()` from the selected Settings computer. It takes no arguments. Members, gadgets and browser extensions have no access. This is an on-demand read, never a sync part or an activity feed. Discard the previous result when switching hosts.

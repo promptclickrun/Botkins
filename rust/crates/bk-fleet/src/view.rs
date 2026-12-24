@@ -21,7 +21,7 @@ pub const WATCHED: usize = 4;
 const UNAVAILABLE_MEMBER_CHAT: &str = "That chat belongs to the owner or another member.";
 
 /// Settings that belong only to this local computer, never synced to or from another host.
-pub const OWN_SETTINGS: [&str; 5] = ["aiSharing", "background", "onboarded", "quickChat", "holdDictate"];
+pub const OWN_SETTINGS: [&str; 6] = ["aiSharing", "background", "onboarded", "quickChat", "holdDictate", "dock"];
 /// Settings synced across devices: written to both the active host and local workspace when connected remotely.
 pub const SYNCED_SETTINGS: [&str; 7] = ["appearance", "sidebar", "chatDisplay", "carouselOrder", "chatChipOrder", "taskFilters", "usageViews"];
 

@@ -1,0 +1,149 @@
+/* Settings › Dock (DockSettings.tsx): three shapes to choose from, and a small screen to place it on. */
+.dock-styles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  padding: 10px;
+}
+.dock-style {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  padding: 8px 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.dock-style:hover {
+  background: var(--raised);
+}
+.dock-style:active {
+  transform: scale(0.985);
+}
+.dock-style[aria-checked="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.dock-style strong {
+  padding: 8px 6px 0;
+  font: 680 calc(15px * var(--text-scale)) / 1.3 var(--face-display);
+}
+.dock-style small {
+  padding: 0 6px;
+  color: var(--ink-2);
+  font-size: calc(13px * var(--text-scale));
+  line-height: 1.35;
+}
+.dock-sketch {
+  position: relative;
+  height: 92px;
+  border-radius: 12px;
+  background: linear-gradient(160deg, #8fb9e8, #b9d4f1 55%, #cfe2c4);
+}
+:root[data-mode="dark"] .dock-sketch {
+  background: linear-gradient(160deg, #24344a, #34495f 55%, #38483c);
+}
+.dock-sketch-glass {
+  position: absolute;
+  left: 50%;
+  top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  translate: -50%;
+  border-radius: 40px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--surface) 60%, #ffffff), 0 4px 10px rgb(20 10 24 / 0.24);
+}
+.dock-sketch[data-style="droplet"] .dock-sketch-glass {
+  width: 52px;
+  height: 52px;
+  background: color-mix(in srgb, var(--surface) 46%, transparent);
+}
+.dock-sketch[data-style="composer"] .dock-sketch-glass {
+  top: 40px;
+  width: 78%;
+  height: 28px;
+}
+.dock-sketch[data-style="composer"] .dock-sketch-glass > * {
+  position: absolute;
+  bottom: 24px;
+}
+.dock-sketch[data-style="roster"] .dock-sketch-glass {
+  gap: 3px;
+  height: 36px;
+  padding: 0 8px;
+}
+
+/* The screen: buttons where the dock can stand. The bottom center belongs to the system's own dock. */
+.dock-screen {
+  position: relative;
+  width: min(100%, 440px);
+  height: 184px;
+  margin: 2px auto;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--raised);
+}
+.dock-spot {
+  position: absolute;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  color: var(--ink);
+  font: 600 calc(13px * var(--text-scale)) / 1.2 var(--face-display);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dock-spot:hover {
+  border-color: var(--ink-2);
+}
+.dock-spot[aria-checked="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--canvas);
+}
+.dock-spot[data-place="top"] {
+  left: 50%;
+  top: 10px;
+  translate: -50%;
+}
+.dock-spot[data-place="left"] {
+  left: 10px;
+  top: 50%;
+  translate: 0 -50%;
+}
+.dock-spot[data-place="right"] {
+  right: 10px;
+  top: 50%;
+  translate: 0 -50%;
+}
+.dock-spot[data-place="bottom-left"] {
+  left: 10px;
+  bottom: 10px;
+}
+.dock-spot[data-place="bottom-right"] {
+  right: 10px;
+  bottom: 10px;
+}
+.dock-loose {
+  position: absolute;
+  left: calc(8px + var(--x) * (100% - 40px));
+  top: calc(8px + var(--y) * (100% - 40px));
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ink) 22%, transparent);
+  pointer-events: none;
+}
+.dock-where {
+  margin: 0;
+  color: var(--ink-2);
+  text-align: center;
+}

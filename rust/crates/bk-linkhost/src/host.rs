@@ -2,7 +2,7 @@
 
 use std::sync::{
     Arc, OnceLock, Weak,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, json, now_ms};
@@ -130,11 +130,29 @@ pub struct LinkHost {
     team_rev: AtomicU64,
     /// Whatever is saved, this host does not use the relay.
     away: AtomicBool,
-    /// Held while phone access is turned on or off.
-    switching: tokio::sync::Mutex<()>,
+    /// How many are turning phone access on right now.
+    opening: AtomicUsize,
     pub(crate) team_memory: TeamMemory,
     pub(crate) profile_memory: ProfileMemory,
     pub(crate) space_memory: SpaceMemory,
+}
+
+/// Phone access while it is being turned on. It listens before it is saved as on, and whoever keeps the listener as
+/// the settings say would turn it off again in between. When this is over, however it ended, that is looked at anew.
+pub(crate) struct Opening<'a>(&'a LinkHost);
+
+impl<'a> Opening<'a> {
+    pub(crate) fn begin(host: &'a LinkHost) -> Self {
+        host.opening.fetch_add(1, Ordering::SeqCst);
+        Self(host)
+    }
+}
+
+impl Drop for Opening<'_> {
+    fn drop(&mut self) {
+        self.0.opening.fetch_sub(1, Ordering::SeqCst);
+        self.0.edge().configure();
+    }
 }
 
 impl LinkHost {
@@ -149,7 +167,7 @@ impl LinkHost {
             hearing: Mutex::default(),
             team_rev: AtomicU64::new(0),
             away: AtomicBool::new(true),
-            switching: tokio::sync::Mutex::new(()),
+            opening: AtomicUsize::new(0),
             team_memory: TeamMemory::default(),
             profile_memory: ProfileMemory::default(),
             space_memory: SpaceMemory::default(),
@@ -163,10 +181,9 @@ impl LinkHost {
         self.ws.upgrade().ok_or_else(|| Error::new("Botkins is closing"))
     }
 
-    /// Waits until nobody is turning phone access on or off, and keeps it so while this is held. In between, it may listen already
-    /// while that it should is not saved yet.
-    pub async fn switching(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.switching.lock().await
+    /// Whether phone access is being turned on: it may listen already, with nothing saved yet.
+    pub fn is_opening(&self) -> bool {
+        self.opening.load(Ordering::SeqCst) > 0
     }
 
     /// Keeps this host off the relay, whatever is saved: a trial run is not to meet anybody there.

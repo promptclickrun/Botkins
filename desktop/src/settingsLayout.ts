@@ -22,6 +22,7 @@ export type SectionId =
   | "profile"
   | "people"
   | "appearance"
+  | "dock"
   | "chats"
   | "notifications"
   | "channels"
@@ -78,7 +79,7 @@ export const CHILDREN: Partial<Record<SectionId, SectionId[]>> = {
   general: ["defaults", "router"],
   router: ["pool", "decision"],
   usage: ["limits"],
-  appearance: ["sliders"],
+  appearance: ["sliders", "dock"],
   notifications: ["quiet"],
   roster: ["profile", "team", "people", "zones", "personalities", "teamwork"],
   tools: ["channels", "github", "mcp", "skills", "hooks", "marketplace"],
@@ -96,6 +97,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about?: string; wo
   history: { label: "Recent changes", words: "history undo clock restore" },
   general: { label: "Models & thinking", words: "general default model fast mode effort reasoning" },
   defaults: { label: "Model defaults", words: "override model backup failover hold orchestration rules delegation delegated reasoning effort allowed routines subagents compaction retention floor compact on resume upkeep background decision classifier routing avatar generation bot studio drawing default computer-use" },
+  dock: { label: "Dock", about: "Your bots over other apps.", words: "floating bar droplet composer roster widget desktop overlay always on top message talk anywhere" },
   sliders: { label: "Thinking style", words: "slider scene coast current orbit animation" },
   quiet: { label: "Quiet hours", words: "notifications schedule silence start end overnight" },
   roster: { label: "Team & people", words: "roster" },

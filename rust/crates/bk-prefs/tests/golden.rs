@@ -67,7 +67,12 @@ fn loaded_old(found: prefs::LoadedHarness) -> Value {
 
 fn preferences(name: &str, args: &Given, now: i64) -> Answer {
     match name {
-        "defaultSettings" => some(prefs::default_settings()),
+        "defaultSettings" => {
+            // The JavaScript host has no dock (dock.rs has the test of it).
+            let mut settings = prefs::default_settings();
+            settings.as_object_mut().expect("settings").shift_remove("dock");
+            some(settings)
+        }
         "toolCallTimeoutField" => shown(prefs::tool_call_timeout_field(args.val(0)), |v| v),
         "compactOnResumeField" => shown(prefs::compact_on_resume_field(args.val(0)), |v| v),
         "autoCompactPercentField" => shown(prefs::auto_compact_percent_field(args.val(0)), Value::from),

@@ -727,6 +727,9 @@ impl Gate {
         loop {
             let mut again = false;
             if self.edge.is_here() {
+                // In this order: what listens now was either saved as on before, or is still being turned on.
+                let listens = self.edge.listens().is_some();
+                let opening = self.link.is_opening();
                 match self.wanted() {
                     Some(wanted) => {
                         // Moved by a free port that was found before.
@@ -739,14 +742,10 @@ impl Gate {
                             again = true;
                         }
                     }
-                    None if self.edge.listens().is_some() => {
-                        let _switching = self.link.switching().await;
-                        // Unless it was just being turned on.
-                        if self.wanted().is_none() {
-                            self.edge.quiet().await;
-                            self.end_everybody();
-                            self.link.status_changed();
-                        }
+                    None if listens && !opening => {
+                        self.edge.quiet().await;
+                        self.end_everybody();
+                        self.link.status_changed();
                     }
                     None => {}
                 }

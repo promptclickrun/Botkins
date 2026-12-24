@@ -90,7 +90,7 @@ async fn exercise(large: bool) {
         }
     };
     check_cold();
-    world.windows.seen(Seen { open: true, visible: true, focused: true });
+    world.windows.seen(Seen { open: true, visible: true, focused: true, ..Seen::default() });
     let windows = world.windows.clone();
     let sink = world.sink.clone();
     tokio::spawn(async move { windows.run(sink).await });

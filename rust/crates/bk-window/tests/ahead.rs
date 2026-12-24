@@ -199,7 +199,7 @@ async fn shown() -> (World, Arc<Shell>, Arc<Between>) {
     let world = world(3, 1, between.clone(), |_| {});
     world.ws.write().add_run(work("first", "chat-0"));
     let shell = Arc::new(Shell::default());
-    world.windows.seen(Seen { open: true, visible: true, focused: true });
+    world.windows.seen(Seen { open: true, visible: true, focused: true, ..Seen::default() });
     let (windows, sink) = (world.windows.clone(), shell.clone() as Arc<dyn Sink>);
     tokio::spawn(async move { windows.run(sink).await });
     shell.until("the state", |shell| shell.ids("runs") == ["first"] && shell.rows("chats").len() == 3).await;
@@ -244,7 +244,7 @@ async fn a_message_in_a_chat_is_shown_when_another_chat_comes_or_goes_at_that_mo
 async fn a_shell_that_takes_no_state_is_not_sent_it_without_end() {
     let world = world(1, 1, Arc::new(Between::default()), |_| {});
     let shell = Arc::new(Shell { broken: true, ..Shell::default() });
-    world.windows.seen(Seen { open: true, visible: true, focused: true });
+    world.windows.seen(Seen { open: true, visible: true, focused: true, ..Seen::default() });
     let (windows, sink) = (world.windows.clone(), shell.clone() as Arc<dyn Sink>);
     tokio::spawn(async move { windows.run(sink).await });
     shell.until("a refusal", |shell| shell.refused.load(Ordering::Relaxed) > 0).await;

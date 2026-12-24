@@ -1,15 +1,11 @@
 import { AIOffLine } from "./AIConsent";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowUp, ArrowUpRight, Plus, Square, X } from "lucide-react";
 import { applyAppearance } from "./appearance";
-import { readChatDisplay } from "./chatDisplay";
-import { defaultThreadProject } from "./threadProject";
 import { AvatarAnimations, BotAvatar } from "./Avatar";
-import { WindowState, type HotMessage } from "./hotState";
-import { pageBefore } from "./windowHistory";
+import { chatToWriteIn, lengthOf, sendTo, useLiveText, useSince, useWindowStore, useWorkspace } from "./miniChat";
 import { RichText } from "./RichText";
 import { errorText } from "./SettingsRows";
-import { detectClientTimeZone } from "./shared/timezones";
 import type { Bot, Chat, State } from "./types";
 import "./quick-chat.css";
 
@@ -80,11 +76,8 @@ function pickDefaultBot(state: State): Bot | undefined {
 }
 
 export default function QuickChat() {
-  const storeRef = useRef<WindowState | null>(null);
-  if (!storeRef.current) storeRef.current = new WindowState();
-  const store = storeRef.current;
-
-  const state = useSyncExternalStore(store.subscribe, store.workspace, store.workspace);
+  const store = useWindowStore();
+  const state = useWorkspace(store);
   const [selectedBotId, setSelectedBotId] = useState("");
   const [activeChatId, setActiveChatId] = useState("");
   const [baselineCount, setBaselineCount] = useState(0);
@@ -94,28 +87,9 @@ export default function QuickChat() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    let alive = true;
-    const loadWhole = () => {
-      void api.snapshot().then((snap) => {
-        if (alive) store.whole(snap);
-      }).catch(() => {});
-    };
-    loadWhole();
-    const stopChanged = api.subscribe((snap: State) => store.whole(snap));
-    const stopHot = api.subscribeHot?.((hot: HotMessage) => {
-      if (!store.hot(hot)) loadWhole();
-    });
-    const stopFocus = api.onQuickChatFocus?.(() => {
-      requestAnimationFrame(() => inputRef.current?.focus());
-    });
-    return () => {
-      alive = false;
-      stopChanged();
-      stopHot?.();
-      stopFocus?.();
-    };
-  }, [store]);
+  useEffect(() => api.onQuickChatFocus?.(() => {
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }), []);
 
   useEffect(() => {
     if (state?.settings.appearance) applyAppearance(state.settings.appearance);
@@ -149,42 +123,9 @@ export default function QuickChat() {
     [state, activeChatId],
   );
 
-  const host = state?.remote?.unified ? "unified" : (state?.remote?.using?.id ?? "local");
-  const liveText = useSyncExternalStore(
-    (notify) => (activeChatId ? store.subscribeText(activeChatId, notify) : () => {}),
-    () => (activeChatId ? store.text(host, activeChatId) : ""),
-    () => "",
-  );
-  const streaming = useSyncExternalStore(
-    (notify) => (activeChatId ? store.subscribeText(activeChatId, notify) : () => {}),
-    () => (activeChatId ? store.streaming(host, activeChatId) : false),
-    () => false,
-  );
+  const { text: liveText, streaming } = useLiveText(store, state, activeChatId);
 
-  // The main window may be reading another chat. Its preview is clipped, so fetch only
-  // the conversation since Quick Chat opened, even if a whole response arrived at once.
-  const [session, setSession] = useState<{ id: string; start: number; messages: Chat["messages"] }>();
-  useEffect(() => {
-    if (!activeChat?.loaded?.local) {
-      setSession(undefined);
-      return;
-    }
-    const { id, loaded } = activeChat;
-    let current = true;
-    void (async () => {
-      const pages: Chat["messages"][] = [];
-      for (let before = loaded.total; current && before > baselineCount;) {
-        const page = await pageBefore(activeChat, before);
-        pages.push(page.messages.slice(Math.max(0, baselineCount - page.from)));
-        before = page.from;
-      }
-      if (current) setSession({ id, start: baselineCount, messages: pages.reverse().flat() });
-    })().catch(error => { if (current) setError(errorText(error)); });
-    return () => { current = false; };
-  }, [activeChat, baselineCount]);
-  const sessionMessages = activeChat?.loaded?.local
-    ? session?.id === activeChat.id && session.start === baselineCount ? session.messages : []
-    : activeChat?.messages.slice(Math.max(0, baselineCount - (activeChat.loaded?.from ?? 0))) ?? [];
+  const sessionMessages = useSince(activeChat, baselineCount);
 
   useEffect(() => {
     requestAnimationFrame(() => {
@@ -223,21 +164,14 @@ export default function QuickChat() {
     try {
       let chatId = activeChatId;
       if (!chatId || !state.chats.some((c) => c.id === chatId && c.botId === activeBot.id)) {
-        const keepsMain = !state.remote?.using || state.remote.using.capabilities.includes("main-chat-v1");
-        if (keepsMain && (state.settings.botTap ?? "main") === "main") {
-          chatId = await api.mainChat(activeBot.id);
-        } else {
-          const project = defaultThreadProject(state, activeBot.id, readChatDisplay().defaultProjectRef);
-          chatId = project ? await api.startProjectChat([activeBot.id], project.id) : await api.createChat(activeBot.id);
-        }
+        chatId = await chatToWriteIn(state, activeBot);
         const existing = state.chats.find((c) => c.id === chatId);
-        setBaselineCount(existing?.loaded?.total ?? existing?.messages.length ?? 0);
+        setBaselineCount(lengthOf(existing));
         setActiveChatId(chatId);
       }
       savePickedBot(activeBot.id);
       setDraft("");
-      const tz = state.remote?.using?.member !== true ? detectClientTimeZone() : undefined;
-      await api.send(chatId, prompt, tz ? { tz } : undefined);
+      await sendTo(state, chatId, prompt);
     } catch (e) {
       setError(errorText(e));
     } finally {

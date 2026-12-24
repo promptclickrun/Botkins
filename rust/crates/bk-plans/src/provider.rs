@@ -68,6 +68,8 @@ pub trait Provider: Send + Sync {
 
     /// The account: `{ installed, connected, signIn, signOut, … }`.
     fn status(&self) -> BoxFuture<Result<Value>>;
+    /// The person asked for the providers anew: what one remembers of its status is asked again.
+    fn forget_status(&self) {}
     /// What a provider that is switched off still says without being asked anything (a key
     /// provider's settings), or none.
     fn dormant(&self) -> Option<Value> {

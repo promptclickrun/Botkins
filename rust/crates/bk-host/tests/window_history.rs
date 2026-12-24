@@ -126,7 +126,7 @@ async fn show(dir: &std::path::Path, large: bool, restart: bool) {
     let names = host.ws.store().query("SELECT run_id FROM messages WHERE chat_id = 'large-1' AND seq < 2 ORDER BY seq", &[]).unwrap();
     assert_eq!(names, vec![vec![json!(first_id)], vec![json!(first_id)]]);
     let window = host.windows.windows.clone();
-    window.seen(Seen { open: true, visible: true, focused: true });
+    window.seen(Seen { open: true, visible: true, focused: true, ..Seen::default() });
     let (tx, mut rx) = mpsc::channel(2);
     let shown = window.clone();
     let pump = tokio::spawn(async move { shown.run(Arc::new(Page(tx))).await });
@@ -203,7 +203,7 @@ async fn show(dir: &std::path::Path, large: bool, restart: bool) {
                 assert_eq!(host.ws.store().history_rests(), rests);
                 assert!(resident() > 6);
             }
-            window.seen(Seen { open: true, visible: false, focused: false });
+            window.seen(Seen { open: true, visible: false, focused: false, ..Seen::default() });
             assert!(window.visible_chat().is_none());
             tokio::time::timeout(Duration::from_secs(35), async {
                 while resident() > 6 {

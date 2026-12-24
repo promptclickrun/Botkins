@@ -6,6 +6,7 @@
 pub mod boot;
 pub mod bot_export;
 pub mod bots;
+pub mod dock;
 pub mod extra_fields;
 pub mod feature;
 pub mod fields;

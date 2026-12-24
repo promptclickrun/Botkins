@@ -123,7 +123,11 @@ describe(NODE_RELAY ? "relay (node)" : "relay (wrangler dev)", { timeout: 300_00
       h2.send("ping");
       h3.send("ping");
       await sleep(8_000);
+      // The relay evicts the computer it heard from least recently. Two sockets have no order between
+      // them, so h3 speaks only once h2 has been answered.
+      h2.queue.length = 0;
       h2.send("ping");
+      assert.equal(await h2.next(), "pong");
       h3.send("ping");
       await sleep(20_000); // Past opening probes + hibernation window (~10s).
 

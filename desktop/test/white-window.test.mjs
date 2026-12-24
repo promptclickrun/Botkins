@@ -19,5 +19,5 @@ test("a computer that only says whether there is live text still gives the windo
 
 test("every window the page draws is inside a guard", () => {
   const app = readFileSync(new URL("../src/app.tsx", import.meta.url), "utf8");
-  for (const root of ["App", "QuickChat"]) assert.match(app, new RegExp(`render\\(<ScreenGuard><${root} /></ScreenGuard>\\)`));
+  for (const root of ["App", "QuickChat", "Dock"]) assert.match(app, new RegExp(`render\\(<ScreenGuard><${root} /></ScreenGuard>\\)`));
 });

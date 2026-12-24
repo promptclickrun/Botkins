@@ -98,6 +98,10 @@ pub struct Seen {
     pub visible: bool,
     /// The main window is visible and in front.
     pub focused: bool,
+    /// Only a dock at rest is visible (desktop/dock-window.mjs): it is there all day, so it hears of changes slowly.
+    pub resting: bool,
+    /// A page holds a live voice, which can be the dock's with no main window.
+    pub voice: bool,
 }
 
 /// A call of a page: [`WindowCall`]. Its answer is the call's; its refusal's words are for the page.
@@ -220,6 +224,8 @@ pub struct Facts {
     pub background: Value,
     pub quick_chat: Value,
     pub hold_dictate: Value,
+    /// `settings.dock`: the dock over other apps (desktop/dock-window.mjs).
+    pub dock: Value,
     /// There is work to do with the window closed: a turn, a routine, a schedule.
     pub busy: bool,
     /// The computer the windows show, and what else decides where a page's file is ("selection" of

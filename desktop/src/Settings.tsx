@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ChevronRight, Clock3 } from "lucide-react";
 import { BotAvatar } from "./Avatar";
+import { DockSettings, offersDock } from "./DockSettings";
 import { SettingsLink, SettingsNavigation } from "./SettingsNavigation";
 import { SettingsModels } from "./SettingsModels";
 import { preferenceChange, undoPatch, type PreferenceChange } from "./settingsHistory";
@@ -115,6 +116,8 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
     // A hook runs a command on the computer: its owner's alone (desktop/link/team.mjs).
     if (id === "hooks") return !memberHost;
     if (id === "node" && !supports("node-remote-v1")) return false;
+    // This computer's own, whichever computer Settings shows.
+    if (id === "dock") return offersDock(settings);
     if (id === "experimental" && !supports("proactive-agent-v2")) return false;
     if ((id === "router" || id === "pool") && !hasModelRouter(state)) return false;
     if (id === "decision" && !hasDecisionRouting(state)) return false;
@@ -145,6 +148,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
         quietHours: { ...p.notifications.quietHours, ...patch.notifications.quietHours } } }),
       ...(p.proactive && patch.proactive && { proactive: { ...p.proactive, ...patch.proactive } }),
       ...(patch.chatDisplay && { chatDisplay: { ...p.chatDisplay, ...patch.chatDisplay } }),
+      ...(p.dock && patch.dock && { dock: { ...p.dock, ...patch.dock } }),
     }) as Preferences);
     try {
       await api.setPreferences(patch, undo ? { host, area: undo.area, key: undo.key, after: undo.after } : { host });
@@ -293,6 +297,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
             <AppearanceSettings settings={preferences} change={changePreferences} fail={fail} bot={previewBot} open={setSection} />
           )}
           {section === "sliders" && <ThinkingStyleSettings settings={preferences} change={changePreferences} fail={fail} />}
+          {section === "dock" && <DockSettings settings={preferences} bots={roster} change={changePreferences} fail={fail} />}
           {section === "chats" && <>
             <ChatDisplaySettings
               windowState={windowState}

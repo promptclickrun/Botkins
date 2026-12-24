@@ -173,6 +173,13 @@ export function createOwnCalls(ports) {
     quickChatOpenInBotkins: (chatId) => {
       windows.openChatInMain(chatId);
     },
+    dockState: () => ports.dock().state(),
+    dockFit: (count) => ports.dock().calls.fit(count),
+    dockOpen: (on, options) => ports.dock().calls.open(on, options),
+    dockDrag: (phase, grip) => ports.dock().calls.drag(phase, grip),
+    dockHit: (over) => ports.dock().calls.hit(over),
+    dockLeave: () => ports.dock().calls.leave(),
+    dockOpenInBotkins: (chatId, settings) => ports.dock().openInBotkins(chatId, settings),
     computerAccess: () => access.status(),
     requestComputerAccess: (id) => access.request(id),
     holdDictateStatus: () => ports.hold.status(),

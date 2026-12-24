@@ -32,7 +32,7 @@ async fn call(world: &World, name: &str, args: Vec<Value>) -> bk_base::Result<Va
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_facts_a_setting_changed_go_before_the_answer_of_its_call() {
     let world = world(1, 1, Arc::new(Bare), features);
-    world.windows.seen(Seen { open: true, visible: true, focused: true });
+    world.windows.seen(Seen { open: true, visible: true, focused: true, ..Seen::default() });
     let windows = world.windows.clone();
     let sink: Arc<dyn Sink> = world.sink.clone();
     tokio::spawn(async move { windows.run(sink).await });

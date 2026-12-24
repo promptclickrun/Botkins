@@ -5,7 +5,7 @@ mod common;
 
 use std::{os::unix::fs::PermissionsExt, path::Path};
 
-use bk_plans::copilot_cli::Shipped;
+use bk_plans::{copilot_cli::Shipped, provider::Provider};
 use common::world::{World, write_program};
 use serde_json::{Value, json};
 
@@ -16,6 +16,7 @@ fn standin(version: &str, more: &str) -> String {
         r#"#!/bin/bash
 if [ "$1" = "--version" ]; then echo "GitHub Copilot CLI {version}."; exit 0; fi
 echo "$@" > "$0.args"
+echo start >> "$0.starts"
 echo "${{COPILOT_SDK_AUTH_TOKEN:-none}}" > "$0.token"
 reply() {{ local out="$1"; printf 'Content-Length: %s\r\n\r\n%s' "${{#out}}" "$out"; }}
 result() {{ reply "{{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$1}}"; }}
@@ -32,6 +33,7 @@ read_request() {{
 while read_request; do
   case "$body" in
 {more}    *'"method":"connect"'*) result '{{"protocolVersion":4}}';;
+    *'"method":"llmInference.setProvider"'*) result '{{}}';;
     *'"method":"status.get"'*) result '{{"version":"{version}","protocolVersion":4}}';;
     *'"method":"auth.getStatus"'*) result '{{"isAuthenticated":false}}';;
     *'"method":"models.list"'*) result '{{"models":[{{"id":"auto","name":"Auto"}},{{"id":"gpt-6","name":"GPT-6"}},{{"id":"claude-sonnet-4.5","name":"Claude Sonnet 4.5"}},{{"id":"claude-sonnet-5","name":"Claude Sonnet 5"}},{{"id":"claude-sonnet-9","name":"Off","policy":{{"state":"disabled"}}}}]}}';;
@@ -104,6 +106,66 @@ async fn a_fresh_install_needs_no_copilot_command() {
     let program = shipped_program(app.path());
     assert_eq!(noted(&program, "args"), "--headless --no-auto-update --stdio");
     assert_eq!(noted(&program, "token"), "none");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_signed_in_is_not_asked_by_starting_another_runtime_each_time() {
+    let app = tempfile::tempdir().expect("a folder");
+    let world = world(packages(app.path(), "91.0.5"));
+    let copilot = world.plans.copilot();
+    let program = shipped_program(app.path());
+    let starts = || noted(&program, "starts").lines().count();
+    assert_eq!(copilot.status().await.expect("a status")["connected"], false);
+    let once = starts();
+    assert_eq!(copilot.status().await.expect("a status")["connected"], false);
+    assert_eq!(starts(), once, "the plan screens ask every two minutes");
+    // The chats' process lists the models too.
+    assert!(copilot.models().await.is_err(), "no account to list them for");
+    assert_eq!(starts(), once);
+    copilot.forget_status();
+    assert_eq!(copilot.status().await.expect("a status")["connected"], false);
+    assert_eq!(starts(), once + 1, "a refresh asks again");
+}
+
+/// A program that hangs at its start, or fails slowly, is started once for all who wait for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn those_who_wait_for_a_start_that_fails_start_none_of_their_own() {
+    let app = tempfile::tempdir().expect("a folder");
+    let world = world(packages_answering(app.path(), "91.0.5", "    *'\"method\":\"connect\"'*) sleep 1; exit 3;;\n"));
+    let copilot = world.plans.copilot();
+    let program = shipped_program(app.path());
+    let starts = || noted(&program, "starts").lines().count();
+    let (one, two, three) = tokio::join!(copilot.models(), copilot.models(), copilot.models());
+    assert!(one.is_err() && two.is_err() && three.is_err());
+    assert_eq!(starts(), 1, "one start answers them all");
+    assert!(copilot.models().await.is_err());
+    assert_eq!(starts(), 2, "and the next one tries again");
+}
+
+/// A runtime may say that nobody is signed in only because it has no network.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_to_somebody_who_was_connected_is_asked_again_at_the_next_look() {
+    let app = tempfile::tempdir().expect("a folder");
+    let offline = app.path().join("offline");
+    let answers = format!(
+        "    *'\"method\":\"auth.getStatus\"'*) if [ -e '{}' ]; then result '{{\"isAuthenticated\":false}}'; else result '{{\"isAuthenticated\":true,\"login\":\"octocat\",\"authType\":\"user\"}}'; fi;;\n",
+        offline.display()
+    );
+    let shipped = packages_answering(app.path(), "91.0.5", &answers);
+    let before = world(shipped.clone());
+    assert_eq!(before.plans.copilot().status().await.expect("a status")["connected"], true);
+    std::fs::write(&offline, "").expect("no network");
+    assert_eq!(before.plans.copilot().status().await.expect("a status")["connected"], false);
+    // Restarted, still without it.
+    let data = before.dir.path().join("data");
+    let after = World::with(&["copilot"], |config| {
+        config.copilot_shipped = Some(shipped);
+        config.data_dir = data;
+    });
+    let copilot = after.plans.copilot();
+    assert_eq!(copilot.status().await.expect("a status")["connected"], false);
+    std::fs::remove_file(&offline).expect("the network is back");
+    assert_eq!(copilot.status().await.expect("a status")["connected"], true, "asked again, not remembered for ten minutes");
 }
 
 #[tokio::test(flavor = "multi_thread")]

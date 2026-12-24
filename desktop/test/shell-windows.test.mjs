@@ -26,6 +26,9 @@ class FakeContents extends EventEmitter {
   isLoading() {
     return this.loading;
   }
+  isDestroyed() {
+    return false;
+  }
   setWindowOpenHandler(fn) {
     this.openHandler = fn;
   }
@@ -259,14 +262,31 @@ test("how the windows stand is told only when it changes", () => {
   win.focus();
   win.focus();
   windows.noteSeen();
-  assert.deepEqual(log.seen.at(-1)[0], { open: true, visible: true, focused: true });
+  assert.deepEqual(log.seen.at(-1)[0], { open: true, visible: true, focused: true, resting: false, voice: false });
   assert.equal(log.seen.length, count, "the same standing is not told again");
   assert.equal(log.shown, 1, "the windows appeared once");
   win.hide();
-  assert.deepEqual(log.seen.at(-1)[0], { open: true, visible: false, focused: false });
+  assert.deepEqual(log.seen.at(-1)[0], { open: true, visible: false, focused: false, resting: false, voice: false });
   win.minimized = true;
   win.show();
   assert.equal(windows.seenNow().visible, false, "a minimised window is not seen");
+});
+
+test("a dock at rest is seen as one, and a voice in it is heard with no main window", async () => {
+  const { windows, log } = setup();
+  const heard = [], page = { isDestroyed: () => false, once() {}, on() {}, send: (...message) => heard.push(message), setWebRTCIPHandlingPolicy() {} };
+  const dock = { open: false, shown: () => true, live: () => dock.open, window: () => null, send: () => true, changed: (paced) => heard.push(["resting", paced]) };
+  windows.setDock(dock);
+  windows.noteSeen();
+  assert.deepEqual(log.seen.at(-1)[0], { open: false, visible: true, focused: false, resting: true, voice: false });
+  windows.sendChanged({ seq: 1 });
+  assert.deepEqual(heard, [["resting", true]]);
+  await windows.voicePage.run(page, "beginLiveVoice", [], async () => ({ handle: "h" }));
+  dock.open = true;
+  windows.noteSeen();
+  assert.deepEqual(log.seen.at(-1)[0], { open: false, visible: true, focused: false, resting: false, voice: true });
+  windows.sendMain("live-voice", { sessionId: "h", type: "say" });
+  assert.deepEqual(heard.at(-1), ["live-voice", { sessionId: "h", type: "say" }]);
 });
 
 test("the whole state goes to the main window, and to Quick Chat only while that is shown", () => {
@@ -465,6 +485,17 @@ test("the tray is there while Botkins stays on, goes when it does not and a wind
   assert.deepEqual(labels, ["Open Botkins", "Quick Chat", "separator", "Quit Botkins"]);
   tray.menu.template[3].click();
   assert.equal(log.quits, 1);
+  // Where there can be a dock, the menu turns it on and off, and says which it is.
+  const asked = [];
+  windows.setDock({ supported: true, live: () => false, shown: () => false, window: () => null, show: (on) => asked.push(on) });
+  for (const enabled of [false, true]) {
+    facts.dock = { enabled };
+    windows.syncTrayMenu();
+    const item = tray.menu.template.find((one) => one.label === "Show dock");
+    assert.equal(item.checked, enabled);
+    item.click();
+  }
+  assert.deepEqual(asked, [true, false]);
   facts.background.keepRunning = false;
   windows.syncTray();
   assert.equal(tray.destroyed, true);

@@ -14,7 +14,7 @@ use bk_relay::{feature::Seams, relay::wire::clean_relay_url};
 use bk_team::relay_key::room_of;
 
 use crate::{
-    host::{LinkEvent, LinkHost},
+    host::{LinkEvent, LinkHost, Opening},
     store::SCREEN_MODES,
 };
 
@@ -524,8 +524,8 @@ impl LinkHost {
         if self.store.read(|data| data.locked.is_some()) {
             refuse!("This computer's phone link can't be opened here.");
         }
-        let _switching = self.switching().await;
         if on {
+            let _opening = Opening::begin(self);
             self.edge().open().await?;
             self.store.change(|data| data.enabled = true)?;
         } else {
