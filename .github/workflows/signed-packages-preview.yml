@@ -1,0 +1,72 @@
+# Computers that run a preview build, before their owner updates them: the published preview, a copy of the data, the
+# published new version, back in both ways, and forward again. All of it from the real GitHub, with the files as they are.
+# While the new version is a prerelease it is put in place by hand; once it is the latest release, by the updater itself.
+#
+# It lives on a branch of its own, "preview-update-…", and is started by a push to it.
+name: Signed packages, from a preview build
+
+on:
+  push:
+    branches: ["preview-update-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-update-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OLD_VERSION: 0.18.2-preview.1
+  NEW_VERSION: ${{ contains(github.ref_name, '-try') && '0.18.2-preview.1' || '0.18.3' }}
+  SIGNED: "1"
+  BOTKINS_TELEMETRY: "0"
+  DO_NOT_TRACK: "1"
+  T: desktop/test/move-from-0.18.2
+
+jobs:
+  mac:
+    name: Mac app under another name, from the preview build
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: What the tests use
+        run: |
+          command -v gpg gpgv || brew install gnupg
+          cd desktop && npm ci --ignore-scripts --no-audit --no-fund > /dev/null
+      - name: Forward, back in both ways, and forward again
+        timeout-minutes: 45
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash desktop/test/signed-packages/mac.sh app-preview
+      - name: What was logged
+        if: ${{ !success() }}
+        run: bash desktop/test/signed-packages/mac.sh logs
+
+  linux:
+    name: Linux terminal host (${{ matrix.scope }}), from the preview build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: [system, user]
+    env:
+      SCOPE: ${{ matrix.scope }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: Make the machine ready
+        run: |
+          (cd desktop && npm ci --ignore-scripts --no-audit --no-fund > /dev/null)
+          bash $T/setup.sh terminal
+      - name: Forward, back in both ways, and forward again
+        timeout-minutes: 60
+        run: bash $T/terminal.sh preview
+      - name: What was logged
+        if: ${{ !success() }}
+        run: bash $T/terminal.sh logs
