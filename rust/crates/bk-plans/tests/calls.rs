@@ -493,7 +493,7 @@ async fn a_request_that_ends_without_an_answer_reads_as_starting_and_is_asked_ag
     assert_eq!((find(&again, "slow")["connected"].clone(), find(&again, "slow")["answer"].clone()), (json!(true), json!(2)), "{again}");
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn only_a_provider_that_says_it_is_signed_out_or_off_loses_the_default_model() {
     // Its status never comes here, so its own models are not there to move to.
     let (_, world, default) = slow_default(Made::of("slow", true), Some(Waits { status_ms: 20, models_ms: 20 }));
