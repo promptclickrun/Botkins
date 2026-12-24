@@ -1,5 +1,5 @@
 {
-  "$comment": "Golden cases for a voice call from a car (voice-place-v1). For the Rust host; the JavaScript host doesn't have it and says so by not listing the capability. The contract is mobile/link-host/VOICE.md, 'A call from the car'. mobile/tests/car.test.ts runs `words`, which the phone also applies by itself with an older host. A host runs `requests` and checks `instructions` against the instructions of the session it makes.",
+  "$comment": "Golden cases for a voice call from a car (voice-place-v1). For the Rust host, which doesn't have it yet. A host without it doesn't list the capability. The contract is mobile/link-host/VOICE.md, 'A call from the car'. mobile/tests/car.test.ts runs `words`, which the phone also applies by itself with an older host. A host runs `requests` and checks `instructions` against the instructions of the session it makes.",
   "version": 1,
   "capability": "voice-place-v1",
   "places": ["car"],

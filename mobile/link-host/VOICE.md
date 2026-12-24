@@ -225,7 +225,7 @@ A bot whose model can't be steered queues the message, and the voice says it wai
 
 ## A call from the car (`voice-place-v1`)
 
-CarPlay (`mobile/src/features/car`, `mobile/plugins/carplay`) uses the same call as the phone, with `call: true`, in the bot's own thread. Botkins for the car works with every host that has `voice-v1`. A host can do one thing better: know that the person is driving. `contracts/voice-place-v1.json` holds the cases. It is for the Rust host. The JavaScript host stays as it is.
+CarPlay (`mobile/src/features/car`, `mobile/plugins/carplay`) uses the same call as the phone, with `call: true`, in the bot's own thread. Botkins for the car works with every host that has `voice-v1`. A host can do one thing better: know that the person is driving. `contracts/voice-place-v1.json` holds the cases. It is for the Rust host, which doesn't have it yet.
 
 - Capability: `voice-place-v1`. The phone sends `place` only to a host that lists it.
 - `link.voice.live` takes `place: "car"`. Any other value is refused. Without it nothing changes.
