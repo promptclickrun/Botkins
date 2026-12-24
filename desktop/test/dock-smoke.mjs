@@ -6,7 +6,7 @@
 // a call never goes on unseen, and it doesn't keep the app running.
 // Set DOCK_SHOTS to a folder to save a picture of each step.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron } from "@playwright/test";
@@ -47,13 +47,33 @@ async function until(what, test, ms = 15_000) {
   assert.fail(what + " (last: " + JSON.stringify(last) + ") " + (await stands().catch(String)));
 }
 
-let app, desk;
+/** The first start of a host that was just built is slow on a Mac and slower on Windows, which looks through a new program first. */
+const FIRST = 180_000;
+let app, desk, said = "";
 const errors = [];
+/** The app on a data folder. What it and its host say is kept for the message of a start that fails. */
+async function launch(root, ...args) {
+  const begun = Date.now();
+  said = "";
+  app = await _electron.launch({ args: [".", ...args], env: { ...env, BOTKINS_DATA_DIR: root } });
+  app.process().stderr.on("data", (text) => (said = (said + text).slice(-4000)));
+  stands = async () => {
+    let log = "";
+    try {
+      log = readFileSync(join(root, "logs", "host.log"), "utf8").slice(-4000);
+    } catch {
+      log = "none";
+    }
+    return "\nwindows: " + JSON.stringify(app.windows().map((one) => one.url())) + "\nthe app said: " + said + "\nthe host's log: " + log;
+  };
+  return () => console.log("started in", Math.round((Date.now() - begun) / 1000) + " s");
+}
 try {
-  app = await _electron.launch({ args: ["."], env });
+  const started = await launch(dir);
   app.on("window", (page) => page.on("pageerror", (error) => errors.push(error.message)));
-  const page = await until("the main window", () => app.windows().find((one) => one.url().endsWith("index.html")));
+  const page = await until("the main window", () => app.windows().find((one) => one.url().endsWith("index.html")), FIRST);
   await page.waitForFunction(() => !!window.botkins);
+  started();
   const dock = await until("the dock's page", () => app.windows().find((one) => one.url().includes("mode=dock")));
   /** The window as the system has it now. */
   const seen = () => app.evaluate(({ BrowserWindow, screen }) => {
@@ -361,8 +381,8 @@ try {
   // ---- Started with the computer, there is no window but the dock. Turning it off leaves the app and its tray icon.
   const quiet = join(dir, "quiet");
   seed(quiet);
-  app = await _electron.launch({ args: [".", "--hidden"], env: { ...env, BOTKINS_DATA_DIR: quiet } });
-  const alone = await until("the dock with no other window", () => app.windows().find((one) => one.url().includes("mode=dock")));
+  await launch(quiet, "--hidden");
+  const alone = await until("the dock with no other window", () => app.windows().find((one) => one.url().includes("mode=dock")), FIRST);
   await until("it is shown", async () => (await seen())?.visible);
   assert.equal(app.windows().some((one) => one.url().endsWith("index.html")), false);
   await app.evaluate(({ Tray }) => {
