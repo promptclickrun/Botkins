@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { ALONE, programs, run, sideBySide } from "./rust-tests.mjs";
+import { ALONE, programs, run, runAll, sideBySide } from "./rust-tests.mjs";
 
 const artifact = (more) => ({ reason: "compiler-artifact", manifest_path: "/r/crates/bk-a/Cargo.toml", profile: { test: true }, executable: "/t/a-1", target: { name: "bk_a", kind: ["lib"] }, ...more });
 
@@ -32,6 +32,18 @@ test("as many as are allowed run at a time, and all of them run", async () => {
   });
   assert.equal(most, 3);
   assert.deepEqual(results.sort(), [1, 2, 3, 4, 5, 6, 7]);
+});
+
+test("what fails beside others counts as it does by itself, and nothing else is run twice", async () => {
+  const calls = [];
+  const start = async (one, { beside = false }) => (calls.push(one.name + (beside ? " beside" : " alone")), { name: one.name, ok: one.name === "good" || one.name === "chrome" || (one.name === "unsteady" && !beside) });
+  const list = [{ name: "good", crate: "bk-a" }, { name: "unsteady", crate: "bk-a" }, { name: "broken", crate: "bk-a" }, { name: "chrome", crate: "bk-checkout" }];
+  const results = Object.fromEntries((await runAll(list, 2, start)).map((one) => [one.name, one.ok]));
+  assert.deepEqual(results, { good: true, unsteady: true, broken: false, chrome: true });
+  assert.deepEqual(calls.sort(), ["broken alone", "broken beside", "chrome alone", "good beside", "unsteady alone", "unsteady beside"]);
+  calls.length = 0;
+  assert.equal((await runAll(list, 1, start)).length, 4);
+  assert.equal(calls.length, 4);
 });
 
 test("a program that fails, hangs or can't be started is a failure, and what it said is shown", { skip: process.platform === "win32" }, async () => {

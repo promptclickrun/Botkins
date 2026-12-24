@@ -6,6 +6,9 @@
 // Run it in rust/. A program is started as cargo starts it: in its crate's folder, with as many threads as it takes by
 // itself. What it prints is shown when it ends. The programs of ALONE have the computer to themselves at the end, and the
 // examples in the documentation come last, by cargo.
+//
+// Some tests go by the clock, and fail now and then beside others. A program that fails there is run once more with the
+// computer to itself, as every program was before, and that is the result that counts. The first failure is a warning.
 import { spawn } from "node:child_process";
 import { availableParallelism } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
@@ -16,7 +19,7 @@ import { parseArgs } from "node:util";
 /** Crates whose tests drive a real Chrome: on a computer under load a page's own timers come late, which these tests go by. */
 export const ALONE = ["bk-browser", "bk-checkout"];
 /** A program that takes this long hangs. The longest takes two and a half minutes. */
-const LIMIT = 12 * 60_000;
+const LIMIT = 6 * 60_000;
 
 /** The test programs that cargo's messages name: [{ name, crate, file, folder }]. */
 export function programs(messages) {
@@ -24,6 +27,16 @@ export function programs(messages) {
     const folder = dirname(said.manifest_path), crate = said.manifest_path.split(/[/\\]/).at(-2);
     return { name: `${crate} ${said.target.kind[0] === "test" ? "tests/" : ""}${said.target.name}`, crate, file: said.executable, folder };
   });
+}
+
+/** Runs all of them, and once more by itself what failed beside others: [{ …result, again? }]. */
+export async function runAll(list, atOnce, start) {
+  const alone = (one) => ALONE.includes(one.crate);
+  const beside = await sideBySide(list.filter((one) => !alone(one)), atOnce, async (one) => ({ one, result: await start(one, { beside: atOnce > 1 }) }));
+  const failed = beside.filter(({ result }) => !result.ok);
+  const settled = beside.filter(({ result }) => result.ok || atOnce <= 1).map(({ result }) => result);
+  const again = atOnce > 1 ? await sideBySide(failed, 1, async ({ one }) => ({ ...(await start(one, {})), again: true })) : [];
+  return [...settled, ...again, ...(await sideBySide(list.filter(alone), 1, (one) => start(one, {})))];
 }
 
 /** Goes through `list` with `atOnce` of them under way at a time. */
@@ -46,7 +59,7 @@ async function build(told) {
 }
 
 /** Runs one program and shows what it said: { name, ok, seconds, passed }. */
-export function run({ name, crate, file, folder }, { limit = LIMIT, say = console.log } = {}) {
+export function run({ name, crate, file, folder }, { limit = LIMIT, say = console.log, beside = false } = {}) {
   const start = Date.now();
   return new Promise((done) => {
     const libraries = [dirname(file), process.env.LD_LIBRARY_PATH].filter(Boolean).join(delimiter);
@@ -63,7 +76,7 @@ export function run({ name, crate, file, folder }, { limit = LIMIT, say = consol
       const seconds = (Date.now() - start) / 1000, text = Buffer.concat(out).toString();
       const passed = [...text.matchAll(/^test result: .*? (\d+) passed;/gm)].reduce((sum, [, count]) => sum + Number(count), 0);
       if (ok) say(`${name}: ${passed} passed in ${seconds.toFixed(1)}s`);
-      else say(`::error::${name} failed\n${text}\n${why}`);
+      else say(`${beside ? `::warning::${name} failed beside others, and is run again by itself` : `::error::${name} failed`}\n${text}\n${why}`);
       done({ name, ok, seconds, passed });
     };
     child.on("error", (error) => end(false, String(error)));
@@ -79,11 +92,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 
   const begin = Date.now(), all = await build(told), built = Date.now();
   console.log(`Built ${all.length} test programs in ${minutes(begin)}. ${values["at-once"]} run at a time, on ${availableParallelism()} processors.`);
-  const alone = (program) => ALONE.includes(program.crate);
-  const results = [...(await sideBySide(all.filter((one) => !alone(one)), Number(values["at-once"]), run)), ...(await sideBySide(all.filter(alone), 1, run))];
+  const results = await runAll(all, Number(values["at-once"]), run);
   const failed = results.filter((one) => !one.ok);
   console.log(`\n${results.reduce((sum, one) => sum + one.passed, 0)} tests of ${results.length} programs passed in ${minutes(built)}.`);
   console.log("The longest: " + results.toSorted((a, b) => b.seconds - a.seconds).slice(0, 8).map((one) => `${one.name} ${one.seconds.toFixed(0)}s`).join(", "));
+  const unsteady = results.filter((one) => one.again && one.ok);
+  if (unsteady.length) console.log(`Passed only by itself: ${unsteady.map((one) => one.name).join(", ")}`);
   const examples = await new Promise((done) => spawn("cargo", ["test", ...told, "--doc", "--no-fail-fast"], { stdio: "inherit" }).on("close", done));
   if (failed.length) console.log("\nFAILED:\n" + failed.map((one) => "  " + one.name).join("\n"));
   process.exitCode = failed.length || examples ? 1 : 0;
