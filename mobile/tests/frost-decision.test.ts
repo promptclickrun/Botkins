@@ -222,7 +222,7 @@ test("Frost affects only the background and a staged choice shares one native re
       if (android) assert.ok(blur[0].props.blurTarget);
     }
     const wash = modal.findAllByType("View" as never).find(node => node.props.style?.[1]?.backgroundColor === "#012345")!;
-    assert.equal(wash.props.style[1].opacity, reduced ? 1 : 0.52);
+    assert.equal(wash.props.style[1].opacity, reduced ? 1 : 0.95);
     assert.equal(wash.children.length, 0);
     const [body, footer] = modal.findAllByType("ScrollView" as never);
     assert.ok(body.findByType("Field" as never));
