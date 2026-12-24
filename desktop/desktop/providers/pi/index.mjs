@@ -1,5 +1,5 @@
 import { providerEnvironment } from "../../compute/launch.mjs";
-// Pi (pi.dev, the `pi` command, MIT) as a harness: Settings › Runtime › Pi.
+// Pi (pi.dev, the `pi` command, MIT) as a harness (`botkins preferences set harness pi`).
 //
 // Pi is a coding agent: the loop, the tools (read, bash, edit, write, grep, find, ls) and the
 // session files. It isn't a model provider here. A chat on a GitHub Copilot, ChatGPT, Claude,
@@ -1485,7 +1485,7 @@ export class PiProvider extends ModelProvider {
       return live;
     }
     const file = await this.locate();
-    if (!file) throw new Error(this.name + " isn't installed. Install it in Settings › Runtime, or choose another harness.");
+    if (!file) throw new Error(this.name + " isn't installed. On the computer, run `botkins providers install pi` to install it, or `botkins preferences set harness botkins` to use Botkins.");
     const remembered = fresh ? undefined : (explicitRef ?? this.sessions.get(spec.sessionId)?.ref);
     const ref = fresh && explicitRef === undefined && this.sessions.get(spec.sessionId) === undefined && spec.established
       ? piSessionId(spec.sessionId + ":" + randomBytes(4).toString("hex"))

@@ -358,7 +358,7 @@ export class KeyedProvider extends ModelProvider {
   }
   async openSession() {
     throw new Error(
-      this.name + " has no program of its own: a chat on its models runs in Botkins, Pi or the Copilot runtime. Choose one in Settings › Runtime (and install Pi if it isn't on this computer).",
+      this.name + " has no program of its own: a chat on its models runs in Botkins, Pi or the Copilot runtime. To use Botkins, run `botkins preferences set harness botkins` on the computer.",
     );
   }
   async version() {

@@ -1,5 +1,6 @@
 // Botkins runs on its own harness: Settings offers no other, even for an older computer that still runs one.
 import assert from "node:assert/strict";
+import { globSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -43,4 +44,11 @@ test("Tools and context offers no harness choice and keeps its own settings, wha
   const older = module.exports.draw({ harness: "pi" });
   for (const name of ["Code Mode", "Keep chats warm", "Model meter"]) assert.ok(!older.includes(name), name + " needs a computer that has it");
   assert.doesNotMatch(searchText("harness") + CONTROLS.harness.join(" "), OTHERS);
+});
+
+test("no message or answer sends a person to the retired Runtime page", () => {
+  const desktop = fileURLToPath(new URL("..", import.meta.url));
+  const files = globSync(["desktop/**/*.{mjs,json}", "src/**/*.{ts,tsx}", "../mobile/src/**/*.{ts,tsx}"], { cwd: desktop, exclude: ["desktop/generated/**"] });
+  assert.ok(files.length > 500);
+  assert.deepEqual(files.filter((file) => /Settings › (Advanced › )?Runtime/.test(readFileSync(desktop + file, "utf8"))), []);
 });
