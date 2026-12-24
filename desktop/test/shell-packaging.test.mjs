@@ -124,7 +124,7 @@ test("the app's package has what the shell imports or opens by name, and no Java
   const { files, packages } = appModules();
   for (const file of ["desktop/start.mjs", "desktop/shell/main.mjs", "desktop/preload.cjs", "desktop/app-preload.cjs", "desktop/host/screen-recorder.html", "desktop/themes.json", "shared/windowLists.mjs"]) assert.ok(files.includes(file), file);
   for (const file of ["desktop/main.mjs", "desktop/runtime.mjs", "desktop/workspace.mjs"]) assert.ok(!files.includes(file), file);
-  assert.deepEqual(packages, ["electron-updater", "mime", "semver"]);
+  assert.deepEqual(packages, ["electron-updater", "koffi", "mime", "semver"]);
   const { dependencies } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   for (const name of packages) assert.ok(dependencies[name], name);
 });
@@ -171,6 +171,31 @@ test("a staged app is whole: its page, its modules, what the host reads, and the
   assert.deepEqual(pkg.build, { appId: "a", files: ["dist/**", "desktop/**", "design/**", "package.json"] });
   assert.throws(() => stageApp({ stage: folder(t, {}), modules, platform: "win32", arch: "x64", build: {}, root }), /Copilot runtime for win32 on x64/);
   assert.throws(() => packageFolders(["gone"], modules), /gone is not installed/);
+});
+
+test("koffi goes into the Windows package with its program for that system, and into no other", (t) => {
+  const root = folder(t, {
+    "package.json": { name: "app", version: "1.2.3", dependencies: { koffi: "1.0.0" }, devDependencies: { electron: "42.0.0" } },
+    "dist/index.html": "<html>",
+    "assets/icon.png": "png",
+    "build/entitlements.mac.plist": "plist",
+    "desktop/start.mjs": 'import { createRequire } from "node:module";\nexport default () => createRequire(import.meta.url)("koffi");',
+    "desktop/preload.cjs": "",
+    "desktop/skills/s/SKILL.md": "skill",
+    ...Object.fromEntries(["customize.js", "motion/m.json", "avatars/a.json"].map((name) => ["design/botkins-kit/" + name, "{}"])),
+    "node_modules/koffi/package.json": { name: "koffi", optionalDependencies: { "@koromix/koffi-win32-x64": "1.0.0", "@koromix/koffi-darwin-arm64": "1.0.0" } },
+    // As `npm ci --os=win32` leaves it: the other systems' programs aren't there.
+    "node_modules/@koromix/koffi-win32-x64/package.json": { name: "@koromix/koffi-win32-x64" },
+    "node_modules/@microsoft/copilot-sdk-win32-x64/package.json": { name: "x" },
+    "node_modules/@microsoft/copilot-sdk-darwin-arm64/package.json": { name: "x" },
+  });
+  const staged = (platform, arch) => {
+    const stage = folder(t, {});
+    stageApp({ stage, modules: join(root, "node_modules"), platform, arch, build: {}, root });
+    return [inside(stage).filter((path) => path.startsWith("node_modules/")), JSON.parse(readFileSync(join(stage, "package.json"), "utf8")).dependencies];
+  };
+  assert.deepEqual(staged("win32", "x64"), [["node_modules/@koromix/koffi-win32-x64/package.json", "node_modules/koffi/package.json"], { koffi: "1.0.0" }]);
+  assert.deepEqual(staged("darwin", "arm64"), [[], {}]);
 });
 
 test("a Mac package that isn't notarized never replaces itself, and one that isn't signed names no certificate", () => {

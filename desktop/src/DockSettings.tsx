@@ -13,8 +13,6 @@ export const DOCK_HERE = typeof navigator !== "undefined" && /Mac|Win/.test(navi
 
 /** Whether Settings has the page: where a dock can be, and never on a host from before it, which has no such setting to change. */
 export const offersDock = (settings: Preferences) => !!settings.dock && (DOCK_HERE || settings.dock.enabled);
-/** A Mac keeps a space for each app in full screen, and the dock isn't in it. Windows has no such place. */
-const REACH = typeof navigator !== "undefined" && /Win/.test(navigator.platform) ? "every app, one in full screen too. The Botkins icon in the taskbar can hide it." : "every app, except one in full screen.";
 
 const usual: DockSetting = { enabled: false, style: "droplet", place: "top", along: 0.5, spot: null, display: null };
 
@@ -48,7 +46,7 @@ export function DockSettings({ settings, bots, change, fail }: { settings: Prefe
   const loose = dock.style === "droplet" && !!dock.spot;
   return (
     <>
-      <Group footer={"On this computer only. Your bots stay a click away over " + REACH}>
+      <Group footer="On this computer only. Your bots stay a click away over every app, except one in full screen.">
         <SwitchRow label="Show the dock" help="Message or talk with a bot without opening Botkins." checked={dock.enabled} onChange={(enabled) => set({ enabled })} />
       </Group>
       <Group title="Style">

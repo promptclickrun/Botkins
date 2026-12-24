@@ -74,7 +74,7 @@ try {
   const page = await until("the main window", () => app.windows().find((one) => one.url().endsWith("index.html")), FIRST);
   await page.waitForFunction(() => !!window.botkins);
   started();
-  const dock = await until("the dock's page", () => app.windows().find((one) => one.url().includes("mode=dock")));
+  let dock = await until("the dock's page", () => app.windows().find((one) => one.url().includes("mode=dock")));
   /** The window as the system has it now. */
   const seen = () => app.evaluate(({ BrowserWindow, screen }) => {
     const win = BrowserWindow.getAllWindows().find((one) => one.webContents.getURL().includes("mode=dock"));
@@ -346,19 +346,30 @@ try {
     const rested = await seen();
     assert.deepEqual([rested.visible, rested.top], [true, true]);
 
-    // An app in full screen: Settings › Dock says what happens, and this is where that is checked.
+    // An app in full screen has the screen to itself: the dock goes out of its way, and comes back after it.
     const big = await fullScreen(dir);
-    const onScreen = async () => (await desk.shown(pid)).some((one) => one.layer > 0 && Math.abs(one.width - at.width) < 3 && Math.abs(one.height - at.height) < 3);
-    if (desk.shown) {
-      await until("the dock is out of its way", async () => !(await onScreen()));
-      await big.close();
-      await until("and back after it", onScreen);
-      const back = (await seen()).bounds;
-      assert.ok(near(back, at), JSON.stringify({ back, at }));
-    } else {
-      assert.equal((await desk.at(at.x + at.width / 2, at.y + at.height / 2)).title, "Botkins dock", "Settings says it stays over it on Windows");
-      await big.close();
+    const onScreen = desk.shown
+      ? async () => (await desk.shown(pid)).some((one) => one.layer > 0 && Math.abs(one.width - at.width) < 3 && Math.abs(one.height - at.height) < 3)
+      : async () => (await desk.at(at.x + at.width / 2, at.y + at.height / 2)).title === "Botkins dock";
+    // Windows may leave a new app behind the one in front; a click in its middle brings it up, as a person would.
+    if (desk.click) {
+      const { area } = await seen();
+      await desk.click(area.x + area.width / 2, area.y + area.height / 2);
     }
+    await until("the dock is out of its way", async () => !(await onScreen()));
+    // Turned on beside it, it stays out too.
+    const gone = dock;
+    await set({ enabled: false });
+    await until("turned off", async () => (await seen()) === null);
+    await set({ enabled: true });
+    dock = await until("the dock's new page", () => app.windows().find((one) => one !== gone && one.url().includes("mode=dock")));
+    await dock.waitForFunction(() => !!window.botkins);
+    await wait(3000);
+    assert.equal(await onScreen(), false, "turned on beside an app in full screen, it came over it");
+    await big.close();
+    await until("and back after it", onScreen);
+    const back = (await seen()).bounds;
+    assert.ok(near(back, at), JSON.stringify({ back, at }));
   }
 
   // ---- Off, it is gone; on again, it is where it was put.

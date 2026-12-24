@@ -11,7 +11,7 @@ const HOME = { id: 1, workArea: { x: 0, y: 33, width: 1512, height: 889 } };
 const SECOND = { id: 2, workArea: { x: 1512, y: 0, width: 1920, height: 1040 } };
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
-function lab({ platform = "darwin", dock = {}, displays = [HOME], save, less = false, ready = true, speck = false } = {}) {
+function lab({ platform = "darwin", dock = {}, displays = [HOME], save, less = false, ready = true, speck = false, notices = () => () => {} } = {}) {
   let time = 0, id = 0;
   const timers = new Map(), windows = [], sent = [], opened = [], said = [];
   const heard = { live: 0 };
@@ -77,6 +77,7 @@ function lab({ platform = "darwin", dock = {}, displays = [HOME], save, less = f
     openMain: (where) => opened.push(where),
     reducedMotion: () => less,
     log: (line) => said.push(line),
+    notices,
     later: (fn, ms) => (timers.set(++id, { at: time + ms, fn }), id), cancel: (timer) => timers.delete(timer), now: () => time,
   });
   return {
@@ -346,6 +347,40 @@ test("a resting dock is out of the way of an app in full screen on a Mac, and an
   assert.equal(soon.dock.shown(), false);
 });
 
+test("on Windows the system says when an app has the screen, and the dock is out of its way until then", () => {
+  let tell = null, stopped = 0;
+  const t = lab({ platform: "win32", notices: (_, covered) => ((tell = covered), () => stopped++) });
+  t.dock.sync();
+  assert.equal(tell, null, "not before the dock is there");
+  t.dock.calls.fit(1);
+  tell(true);
+  assert.equal(t.dock.shown(), false);
+  tell(false);
+  assert.equal(t.dock.shown(), true);
+  // A call stays in sight, and goes with its end.
+  t.world.calling = true;
+  tell(true);
+  assert.equal(t.dock.shown(), true);
+  t.world.calling = false;
+  t.dock.sync();
+  assert.equal(t.dock.shown(), false);
+  // Turned off, it takes its name off the system's list.
+  t.set({ enabled: false });
+  t.dock.sync();
+  assert.equal(stopped, 1);
+  // Turned on beside an app in full screen, the system answers while the dock registers.
+  const late = lab({ platform: "win32", notices: (_, covered) => (covered(true), () => {}) });
+  late.dock.sync();
+  late.dock.calls.fit(1);
+  late.pass(2000);
+  assert.equal(late.dock.shown(), false);
+  // Where the system's library can't be loaded the dock is there all the same, and the log says why.
+  const bare = lab({ platform: "win32", notices: () => { throw new Error("no shell32"); } });
+  bare.dock.sync();
+  bare.dock.calls.fit(1);
+  assert.deepEqual([bare.dock.shown(), bare.said], [true, ["dock: no shell32"]]);
+});
+
 test("at rest on Windows the window is cut to the glass, and nothing watches the mouse", () => {
   const t = lab({ platform: "win32", dock: { style: "roster" } });
   t.dock.sync();
@@ -428,8 +463,9 @@ test("its page makes only the calls it needs, and every one of them is there", (
 });
 
 test("nothing of Electron or of a host is loaded, so the Rust host's shell can use the same file", () => {
-  for (const file of ["dock.mjs", "dock-window.mjs"]) {
+  const uses = { "dock.mjs": [], "dock-win32.mjs": ["node:module"], "dock-window.mjs": ["./dock.mjs", "./dock-win32.mjs"] };
+  for (const [file, expected] of Object.entries(uses)) {
     const imports = [...readFileSync(new URL("../desktop/" + file, import.meta.url), "utf8").matchAll(/^import .* from "(.+)";/gm)].map((one) => one[1]);
-    assert.deepEqual(imports, file === "dock.mjs" ? [] : ["./dock.mjs"]);
+    assert.deepEqual(imports, expected, file);
   }
 });

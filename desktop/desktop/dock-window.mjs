@@ -11,6 +11,7 @@
  * live updates as the main window. There is no timer when nothing happens.
  */
 import { DOCK_PAD, DOCK_PLATFORMS, dockDrop, dockField, dockHeld, dockLayout, dockShape } from "./dock.mjs";
+import { fullScreenNotices } from "./dock-win32.mjs";
 
 /** How long a dock at rest waits before it is told that something changed. */
 export const RESTING_MS = 2000;
@@ -33,8 +34,9 @@ const FRAME_MS = 1000 / 60;
  * @param options.openMain      ({ chat, settings }) → void: shows the main window, on that chat or page of Settings if one is named.
  * @param options.reducedMotion () → whether the system asks for less motion.
  * @param options.forced        Shows it on a system where it is not offered (a test on Linux).
+ * @param options.notices       (window, covered) → stop: how Windows tells of an app in full screen (desktop/dock-win32.mjs).
  */
-export function createDock({ electron, name, html, preload, platform = process.platform, forced = false, setting, save, ready = () => true, ending = () => false, snapshot, onLive = () => {}, calling = () => false, openMain, reducedMotion = () => false, log = () => {}, later = setTimeout, cancel = clearTimeout, now = Date.now }) {
+export function createDock({ electron, name, html, preload, platform = process.platform, forced = false, setting, save, ready = () => true, ending = () => false, snapshot, onLive = () => {}, calling = () => false, openMain, reducedMotion = () => false, log = () => {}, later = setTimeout, cancel = clearTimeout, now = Date.now, notices = fullScreenNotices }) {
   const { BrowserWindow, BaseWindow, screen } = electron;
   const supported = forced || DOCK_PLATFORMS.includes(platform);
   /** Only these pass a pointer's movement on to a window that lets its clicks through. */
@@ -53,6 +55,7 @@ export function createDock({ electron, name, html, preload, platform = process.p
   let resting = null;
   let over = false;
   let speck = null;
+  let unwatch = null;
   let full = false;
   let tucked = false;
   // What was just asked for and is not saved yet: the dock stays where it was put meanwhile.
@@ -90,11 +93,24 @@ export function createDock({ electron, name, html, preload, platform = process.p
     if (cuts && page()) win.setShape(open || over || drag ? [] : dockShape(current().style, layout().rest.bar));
   }
   /**
-   * An app in full screen has the screen to itself. A panel is shown over it all the same, and Electron
-   * has no word for such a space, but an ordinary window isn't shown there. So a clear speck of one lies
-   * under the glass on a Mac, and the system says when it goes out of sight and when it is back.
+   * An app in full screen has the screen to itself. Windows says when one comes and goes. On a Mac a
+   * panel is shown over it all the same, and Electron has no word for such a space, but an ordinary
+   * window isn't shown there. So a clear speck of one lies under the glass, and the system says when
+   * it goes out of sight and when it is back.
    */
   function watchSpaces() {
+    if (platform === "win32") {
+      try {
+        unwatch = notices(win, (covered) => {
+          full = covered;
+          tuck();
+        });
+      } catch (error) {
+        // The dock works all the same, and stays over an app in full screen.
+        log("dock: " + (error?.message ?? error));
+      }
+      return;
+    }
     if (platform !== "darwin" || !BaseWindow) return;
     const made = new BaseWindow({ ...under(), title: name + " dock", show: false, frame: false, transparent: true, hasShadow: false, roundedCorners: false, resizable: false, focusable: false, skipTaskbar: true, hiddenInMissionControl: true });
     speck = made;
@@ -213,6 +229,9 @@ export function createDock({ electron, name, html, preload, platform = process.p
     const spot = speck;
     speck = null;
     spot?.destroy();
+    // While the window it registered is still there.
+    unwatch?.();
+    unwatch = null;
     old?.destroy();
     if (was) onLive();
   }
