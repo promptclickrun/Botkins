@@ -373,6 +373,8 @@ mod scenario {
                 "v2" => out = Some(placed(&ordered_v2(&v2(&catalog, op).await), &roots)),
                 other => panic!("no step {other}"),
             }
+            // A call may answer before what it reads on the side is kept. Node's was kept by the time the recording looked.
+            catalog.settled().await;
             let what = format!("step {index}: {} {}", kind, op.text("method").unwrap_or_default());
             if let Some(out) = out {
                 same(&what, &out, op.at("out"));
