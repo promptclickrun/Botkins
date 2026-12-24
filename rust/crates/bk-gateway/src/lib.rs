@@ -626,6 +626,12 @@ impl Gateway {
 
     /// Lets go of a connection's model list: its sign-in or its service is another one now.
     pub fn forget_models(&self, id: &str) {
+        // What Copilot lent signs as the account of before.
+        if id == "copilot"
+            && let Some(relay) = self.shared.credentials().copilot()
+        {
+            relay.forget();
+        }
         self.models.lock().unwrap_or_else(PoisonError::into_inner).remove(id);
     }
 

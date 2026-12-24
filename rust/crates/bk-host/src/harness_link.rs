@@ -18,7 +18,7 @@ use bk_core::{BoxFuture, Following, Notices, Workspace};
 use bk_engine::{Answering, Harness, TurnEngine};
 use bk_integration::harness::BillingUpdate;
 use bk_ipc::{Handler, Incoming, Peer, RpcError, reply};
-use bk_plans::Plans;
+use bk_plans::{Plans, provider::Provider, providers::copilot::Copilot};
 use bk_proto::session::{Settings, ask, call, tell};
 use bk_secure::scrub::Scrubbing;
 use parking_lot::Mutex;
@@ -247,6 +247,8 @@ pub struct FromHarness {
     engine: Weak<TurnEngine>,
     disk: Arc<DiskHealth>,
     link: Arc<HarnessLink>,
+    /// The host's one Copilot runtime is this process's: the harness asks for what it lends and lists.
+    copilot: Copilot,
     calls: Mutex<Calls>,
 }
 
@@ -258,15 +260,32 @@ struct Calls {
 }
 
 impl FromHarness {
-    pub fn new(ws: Weak<Workspace>, engine: Weak<TurnEngine>, disk: Arc<DiskHealth>, link: Arc<HarnessLink>) -> Self {
-        Self { ws, engine, disk, link, calls: Mutex::default() }
+    pub fn new(ws: Weak<Workspace>, engine: Weak<TurnEngine>, disk: Arc<DiskHealth>, link: Arc<HarnessLink>, copilot: Copilot) -> Self {
+        Self { ws, engine, disk, link, copilot, calls: Mutex::default() }
     }
+}
+
+/// What the harness asks of the Copilot runtime. What is lent goes back over the private link and nowhere else.
+async fn copilot_asked(copilot: Copilot, method: String, params: Value) -> Result<Box<RawValue>, RpcError> {
+    let refused = |error: bk_base::Error| RpcError { message: error.message().to_owned(), code: error.code().map(str::to_owned), data: None };
+    if method == ask::COPILOT_LEND {
+        let lent = copilot.lend(params.filled("model")).await.map_err(refused)?;
+        return reply(&json!({ "url": lent.url, "headers": lent.headers }));
+    }
+    if params.truthy("refresh") {
+        let _ = copilot.refresh_models().await;
+    }
+    reply(&copilot.models().await.map_err(refused)?)
 }
 
 impl Handler for FromHarness {
     fn request(&self, asked: Incoming, cancel: CancellationToken) -> BoxFuture<Result<Box<RawValue>, RpcError>> {
         let (Some(ws), Some(engine)) = (self.ws.upgrade(), self.engine.upgrade()) else { return Box::pin(async { Err(RpcError::disconnected()) }) };
         let params: Result<Value, RpcError> = asked.parse();
+        if asked.method == ask::COPILOT_LEND || asked.method == ask::COPILOT_MODELS {
+            let copilot = self.copilot.clone();
+            return Box::pin(async move { copilot_asked(copilot, asked.method, params?).await });
+        }
         if asked.method == ask::TOOL
             && let Ok(params) = &params
             && let Some(id) = params.text("callId")

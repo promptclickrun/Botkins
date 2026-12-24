@@ -269,6 +269,7 @@ impl Providers {
     pub async fn statuses(&self, refresh: bool) -> Vec<Value> {
         if refresh {
             self.status.clear(None);
+            self.list.iter().for_each(|provider| provider.forget_status());
         }
         let mut answers = Vec::new();
         for (index, provider) in self.list.iter().enumerate() {

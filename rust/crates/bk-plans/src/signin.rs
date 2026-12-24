@@ -242,8 +242,10 @@ impl SignIns {
                 self.keep(provider.as_ref(), &secret)?;
                 let outcome = async {
                     provider.stop().await;
+                    // Waits for the runtime and says why when it can't: a status that only waited keeps a connected look.
+                    let auth = provider.auth().await?;
                     let status = provider.status().await?;
-                    if !status.truthy("connected") {
+                    if !auth.truthy("connected") || !status.truthy("connected") {
                         return Err(Error::new(format!("{} didn't accept that token.", provider.name())));
                     }
                     Ok(status)

@@ -101,4 +101,5 @@ bk-trust = { path = "../bk-trust", features = ["testing"] }
 anyhow.workspace = true
 async-trait = "0.1"
 axum = { version = "0.8.8", default-features = false, features = ["http1", "json", "tokio"] }
+bk-ipc = { path = "../bk-ipc" }
 tempfile = "3"

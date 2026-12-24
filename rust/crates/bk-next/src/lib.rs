@@ -46,7 +46,7 @@ pub mod wording;
 pub mod workspace;
 
 pub use host::{Host, Options};
-pub use serve::{RunOptions, dispatch, run, served};
+pub use serve::{Asks, RunOptions, dispatch, run, served};
 
 /// Whether the `execute` tool is on for a session: the opt-in, not in plan mode, and not for a turn with only its own sources.
 pub fn codemode_enabled(spec: &bk_proto::session::Spec, plan_mode: bool) -> bool {
