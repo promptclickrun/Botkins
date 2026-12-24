@@ -44,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install the Rust toolchain
-        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy && rustup default stable
+        run: rustup toolchain install && rustc --version
       - name: Formatting
         run: cargo fmt --all --check
       - name: Lints
@@ -91,7 +91,7 @@ jobs:
         with:
           node-version: 24
       - name: Install the Rust toolchain
-        run: rustup toolchain install stable --profile minimal && rustup default stable
+        run: rustup toolchain install && rustc --version
       # Some tests hand what Rust wrote to the JavaScript host itself.
       - name: Install the packages of the JavaScript host and of the phone app
         working-directory: .
@@ -123,7 +123,8 @@ jobs:
         with:
           node-version: 24
       - name: Install the Rust toolchain
-        run: rustup toolchain install stable --profile minimal && rustup default stable
+        working-directory: rust
+        run: rustup toolchain install && rustc --version
       - name: Build
         working-directory: rust
         run: cargo build --locked -p bk-host -p bk-compute -p bk-cli --bins

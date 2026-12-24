@@ -649,7 +649,7 @@ fn read(saved: &Value, keys: Option<&dyn KeyStore>) -> Result<LinkData> {
     let object = |key: &str| saved.at(key).as_object().cloned().unwrap_or_default();
     let relay = saved.at("relay");
     let relay_key = relay.at("key").as_object().and_then(|key| {
-        let secret = key.text("privateKey").map(&reveal).transpose().ok().flatten()?;
+        let secret = key.text("privateKey").map(reveal).transpose().ok().flatten()?;
         RelayKey::from_value(&json!({"publicKey": key.at("publicKey"), "privateKey": secret})).filter(RelayKey::is_valid)
     });
     // A key that can't be opened is dropped: the copy it is for ends by itself.

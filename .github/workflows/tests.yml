@@ -189,14 +189,16 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm run build
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Install the Rust toolchain
+        working-directory: rust
+        run: rustup toolchain install && rustc --version
       - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             rust/target
-          key: dock-host-${{ matrix.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          key: dock-host-${{ matrix.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
       - name: Build the host
         working-directory: rust
         run: cargo build --locked -p bk-host -p bk-compute --bins

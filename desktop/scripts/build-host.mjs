@@ -78,7 +78,7 @@ export function buildHost({ platform = process.platform, arch = process.arch, ru
   try {
     run("cargo", [...command, "--release", "--locked", ...programs, ...folder, ...target], { cwd: rust, stdio: "inherit" });
   } catch (error) {
-    if (error.code === "ENOENT") throw new Error("Building the Botkins host needs Rust 1.96 or later: https://rustup.rs", { cause: error });
+    if (error.code === "ENOENT") throw new Error("Building the Botkins host needs Rust: https://rustup.rs", { cause: error });
     throw needs ? new Error(`The Botkins host for ${platform} on ${arch} could not be built. On this computer that needs ${needs}.`, { cause: error }) : error;
   }
   const path = builtPath({ platform, arch, rust });
