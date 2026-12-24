@@ -365,3 +365,220 @@ async fn a_choice_saved_by_an_older_version_keeps_working() {
     assert!(world.run("tool", json!(["list"]), "deny").await.1.is_empty());
     assert_eq!(world.run("tool", json!(["get"]), "deny").await.1.len(), 1);
 }
+
+// ── What is held to a script's contents, and what a deny holds to ───────────────────────────────
+
+impl World {
+    fn rewrite(&self, name: &str, text: &str) {
+        std::fs::write(self.root.join(name), text).unwrap();
+    }
+
+    fn path(&self, name: &str) -> String {
+        self.root.join(name).to_string_lossy().into_owned()
+    }
+
+    /// The lasting choices for commands, by their words.
+    fn kept(&self) -> Vec<Value> {
+        self.grants.lock().unwrap().list_grants(&json!({})).unwrap().into_iter().filter(|grant| grant.text("operation") == Some("env_exec")).collect()
+    }
+
+    /// Cards a run showed, answering each with `deny`.
+    async fn asks(&self, name: &str, args: Value) -> usize {
+        self.run(name, args, "deny").await.1.len()
+    }
+
+    /// Whether a run was stopped by a saved deny, with no card.
+    async fn blocked(&self, name: &str, args: Value) -> bool {
+        let (said, cards) = self.run(name, args, "approve").await;
+        cards.is_empty() && said.is_err_and(|why| why.starts_with("Blocked: "))
+    }
+
+    /// The choice an earlier version saved: the program, these arguments and this folder.
+    fn save_exact(&self, name: &str, args: Value, level: &str) {
+        let spec = bk_secure::plan::validate_env_exec(
+            &json!({"command": self.bin.join(name).to_string_lossy(), "args": args, "envVar": "API_KEY", "cwd": self.root.to_string_lossy()}),
+            self.hub.trusted_exec_dirs.as_deref(),
+        )
+        .unwrap();
+        let destination = bk_credentials::grants::normalize_destination(&json!("env_exec"), &spec.to_value(), false).unwrap().key;
+        let grant = json!({"botId": "pip", "credentialId": self.key, "destination": destination, "operation": "env_exec", "level": level});
+        self.grants.lock().unwrap().set_grant(&grant).unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_script_reached_another_way_is_still_held_to_what_it_holds() {
+    let mut world = world("ask");
+    std::os::unix::fs::symlink(world.root.join("one.py"), world.root.join("link.py")).unwrap();
+    assert_eq!(world.run("python3.14", json!(["one.py"]), "remember").await.1.len(), 1);
+    // A link to the allowed script is that script.
+    assert_eq!(world.asks("python3.14", json!(["link.py"])).await, 0);
+    // The link pointed somewhere else is the other script.
+    std::fs::remove_file(world.root.join("link.py")).unwrap();
+    std::os::unix::fs::symlink(world.root.join("two.py"), world.root.join("link.py")).unwrap();
+    assert_eq!(world.asks("python3.14", json!(["link.py"])).await, 1, "a link that leads elsewhere");
+    // An argument that names another script: before the allowed one, it is the one that runs.
+    assert_eq!(world.asks("python3.14", json!(["two.py", "one.py"])).await, 1);
+    assert_eq!(world.asks("python3.14", json!(["-u", "two.py", "one.py"])).await, 1);
+    // The same words from another folder name another file.
+    std::fs::create_dir(world.root.join("other")).unwrap();
+    std::fs::write(world.root.join("other/one.py"), "# one.py\n").unwrap();
+    let elsewhere = json!({"destination": world.bin.join("python3.14").to_string_lossy(), "args": ["one.py"], "envVar": "API_KEY", "cwd": world.path("other")});
+    assert_eq!(world.used("env_exec", elsewhere, "deny").await.1.len(), 1, "another folder");
+    // Another variable, another key and another bot.
+    let variable = json!({"destination": world.bin.join("python3.14").to_string_lossy(), "args": ["one.py"], "envVar": "OTHER_KEY", "cwd": world.path("")});
+    assert_eq!(world.used("env_exec", variable, "deny").await.1.len(), 1, "another variable");
+    let mine = world.key.clone();
+    world.key = (world.hub.credentials)().unwrap().save(&json!({"name": "Other key", "kind": "api-key", "value": SECRET})).unwrap();
+    assert_eq!(world.asks("python3.14", json!(["one.py"])).await, 1, "another key");
+    world.key = mine;
+    world.turn = {
+        world.ws.active.end(&mut world.ws.write(), &world.turn);
+        turn_of(&world.ws, "dot", Sender::default())
+    };
+    assert_eq!(world.asks("python3.14", json!(["one.py"])).await, 1, "another bot");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_exact_command_asks_again_when_a_script_it_names_changes() {
+    let world = world("ask");
+    world.rewrite("load.js", "// first\n");
+    // An option the choice can't see past, code loaded by an option, and a module run from the folder.
+    for args in [json!(["-W", "ignore", "one.py"]), json!(["--require=./load.js", "-c", "1"]), json!(["-m", "two"])] {
+        let (_, cards) = world.run("python3.14", args.clone(), "remember").await;
+        assert_eq!(cards.len(), 1, "{args}");
+        assert!(cards[0].text("covers").unwrap().contains("only this exact command"), "{args}");
+        assert_eq!(world.asks("python3.14", args.clone()).await, 0, "the same again: {args}");
+    }
+    world.rewrite("one.py", "# changed\n");
+    world.rewrite("load.js", "// changed\n");
+    world.rewrite("two.py", "# changed\n");
+    for args in [json!(["-W", "ignore", "one.py"]), json!(["--require=./load.js", "-c", "1"]), json!(["-m", "two"])] {
+        assert_eq!(world.asks("python3.14", args.clone()).await, 1, "changed: {args}");
+    }
+    // A file it writes isn't code: the choice still holds once the file is there.
+    let writes = json!(["-W", "ignore", "one.py", "--out", "made.mp4"]);
+    assert_eq!(world.run("python3.14", writes.clone(), "remember").await.1.len(), 1);
+    world.rewrite("made.mp4", "frames");
+    assert_eq!(world.asks("python3.14", writes).await, 0, "what it made");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_exact_choice_for_a_script_is_held_to_what_it_holds_at_its_first_use() {
+    let world = world("ask");
+    // A script run plainly, and one behind an option the choice can't see past.
+    let chosen = [json!(["one.py"]), json!(["-W", "ignore", "two.py"])];
+    for args in &chosen {
+        world.save_exact("python3.14", args.clone(), "always");
+    }
+    for args in &chosen {
+        assert_eq!(world.asks("python3.14", args.clone()).await, 0, "it keeps working: {args}");
+        assert_eq!(world.asks("python3.14", args.clone()).await, 0, "and again: {args}");
+    }
+    // It stays the command that was chosen.
+    assert_eq!(world.asks("python3.14", json!(["one.py", "--more"])).await, 1, "other arguments");
+    assert_eq!(world.kept().len(), 2, "{:?}", world.kept());
+    world.rewrite("one.py", "# changed\n");
+    world.rewrite("two.py", "# changed\n");
+    for args in &chosen {
+        assert_eq!(world.asks("python3.14", args.clone()).await, 1, "changed: {args}");
+        assert_eq!(world.asks("python3.14", args.clone()).await, 1, "a second use doesn't take the new contents: {args}");
+    }
+    let (_, cards) = world.run("python3.14", json!(["one.py"]), "remember").await;
+    assert!(cards[0].text("detail").unwrap().contains("the script changed since you allowed it"));
+    assert_eq!(world.kept().len(), 2, "the newer choice replaces the older one: {:?}", world.kept());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_exact_choice_never_gets_past_a_deny_or_a_shared_chat() {
+    let world = world("ask");
+    // An older deny of the exact command holds.
+    world.save_exact("python3.14", json!(["two.py"]), "deny");
+    assert!(world.blocked("python3.14", json!(["two.py"])).await);
+    // A deny of the script wins over an older allow for another command that runs it.
+    world.save_exact("python3.14", json!(["one.py", "x"]), "always");
+    world.save_exact("python3.14", json!(["-W", "ignore", "one.py"]), "always");
+    assert_eq!(world.run("python3.14", json!(["one.py"]), "deny_always").await.1.len(), 1);
+    assert!(world.blocked("python3.14", json!(["one.py", "x"])).await);
+    assert!(world.blocked("python3.14", json!(["-W", "ignore", "one.py"])).await);
+    assert!(world.ran().is_empty(), "nothing ran");
+    // A chat that others write in asks, whatever was saved.
+    std::fs::write(world.root.join("three.py"), "# three\n").unwrap();
+    world.save_exact("python3.14", json!(["three.py"]), "always");
+    world.ws.write().chat_mut("chat").unwrap().extra.put("hostDispatch", true);
+    assert_eq!(world.asks("python3.14", json!(["three.py"])).await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_exact_choice_is_held_even_where_another_choice_already_covers_the_command() {
+    let world = world("ask");
+    assert_eq!(world.run("python3.14", json!(["one.py"]), "today").await.1.len(), 1);
+    world.save_exact("python3.14", json!(["one.py", "x"]), "always");
+    assert_eq!(world.asks("python3.14", json!(["one.py", "x"])).await, 0);
+    world.rewrite("one.py", "# changed\n");
+    assert_eq!(world.asks("python3.14", json!(["one.py", "x"])).await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_deny_holds_when_the_script_or_the_program_changes() {
+    let world = world("ask");
+    assert_eq!(world.run("python3.14", json!(["one.py"]), "deny_always").await.1.len(), 1);
+    assert_eq!(world.run("tool", json!(["list"]), "deny_always").await.1.len(), 1);
+    world.ws.write().settings_mut().put("approval", "all");
+    world.rewrite("one.py", "# one byte more\n");
+    program(&world.bin.join("tool"), "#!/bin/sh\n# updated\nexit 0\n");
+    assert!(world.blocked("python3.14", json!(["one.py"])).await, "the script changed");
+    assert!(world.blocked("tool", json!(["list"])).await, "the program was updated");
+    // By a link, behind an option, and with more arguments.
+    std::os::unix::fs::symlink(world.root.join("one.py"), world.root.join("link.py")).unwrap();
+    assert!(world.blocked("python3.14", json!(["link.py", "--more"])).await, "a link");
+    assert!(world.blocked("python3.14", json!(["-W", "ignore", "one.py"])).await, "behind an option");
+    // By a second name for the same file, and on a Mac by other capitals, which its disk takes for the same.
+    std::fs::hard_link(world.root.join("one.py"), world.root.join("same.py")).unwrap();
+    assert!(world.blocked("python3.14", json!(["same.py"])).await, "a second name");
+    if cfg!(target_os = "macos") {
+        assert!(world.blocked("python3.14", json!(["ONE.py"])).await, "other capitals");
+        assert!(world.blocked("TOOL", json!(["list"])).await, "other capitals of the program");
+    }
+    assert!(world.ran().is_empty(), "nothing ran");
+    // Another script is another matter.
+    assert!(!world.blocked("python3.14", json!(["two.py"])).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newer_choice_replaces_the_older_one_for_the_same_script_and_variable() {
+    let world = world("ask");
+    for text in ["# first\n", "# second\n", "# third\n"] {
+        world.rewrite("one.py", text);
+        assert_eq!(world.run("python3.14", json!(["one.py"]), "remember").await.1.len(), 1, "{text}");
+        assert_eq!(world.kept().len(), 1, "{:?}", world.kept());
+    }
+    // What an older entry covered asks again.
+    world.rewrite("one.py", "# first\n");
+    assert_eq!(world.asks("python3.14", json!(["one.py"])).await, 1);
+    // A choice saved before the file was recorded on it is told by its words.
+    let labelled = json!({"botId": "pip", "credentialId": world.key, "operation": "env_exec", "level": "always",
+        "destination": "exec:/x@sha256:0123456789abcdef:0123456789abcdef",
+        "destinationLabel": format!("{} with python3.14, any arguments [API_KEY]", world.path("two.py"))});
+    world.grants.lock().unwrap().set_grant(&labelled).unwrap();
+    assert_eq!(world.kept().len(), 2, "another script stays");
+    assert_eq!(world.run("python3.14", json!(["two.py"]), "today").await.1.len(), 1);
+    assert_eq!(world.kept().len(), 2, "{:?}", world.kept());
+    // Another variable is another choice.
+    let variable = json!({"destination": world.bin.join("python3.14").to_string_lossy(), "args": ["one.py"], "envVar": "OTHER_KEY", "cwd": world.path("")});
+    assert_eq!(world.used("env_exec", variable, "remember").await.1.len(), 1);
+    assert_eq!(world.kept().len(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_card_says_a_script_changed_only_when_its_contents_did() {
+    let world = world("ask");
+    let warned = |cards: &[Value]| cards[0].text("detail").unwrap().contains("the script changed since you allowed it");
+    assert_eq!(world.run("python3.14", json!(["one.py"]), "remember").await.1.len(), 1);
+    // Another option for the interpreter asks, and the file is as it was.
+    let (_, cards) = world.run("python3.14", json!(["-u", "one.py"]), "deny").await;
+    assert!(!warned(&cards), "{:?}", cards[0].text("detail"));
+    world.rewrite("one.py", "# changed\n");
+    let (_, cards) = world.run("python3.14", json!(["one.py"]), "deny").await;
+    assert!(warned(&cards));
+}
