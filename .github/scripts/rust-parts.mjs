@@ -22,10 +22,12 @@ const SMALL = 5;
 const weight = (name) => (SECONDS[name] ?? SMALL) / (ALONE.includes(name) ? 1 : 2);
 /** These are built of nearly every other crate, so one computer builds all that for the three of them. */
 const TOGETHER = ["bk-host", "bk-control", "bk-integration"];
+/** What that building counts for, beside the seconds of the tests. */
+const BUILDING = 150;
 
 /** The crates in `of` parts, as even as their times allow: the longest first, each to the part that has the least. */
 export function parts(crates, of) {
-  const seconds = (names) => names.reduce((sum, name) => sum + weight(name), 0);
+  const seconds = (names) => names.reduce((sum, name) => sum + weight(name), names.includes(TOGETHER[0]) ? BUILDING : 0);
   const together = TOGETHER.filter((name) => crates.includes(name));
   const units = [...(together.length ? [together] : []), ...crates.filter((name) => !together.includes(name)).map((name) => [name])];
   units.sort((a, b) => seconds(b) - seconds(a) || a[0].localeCompare(b[0]));
