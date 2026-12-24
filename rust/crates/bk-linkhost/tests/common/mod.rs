@@ -97,6 +97,9 @@ impl Neighbors for Rest {
 pub struct Told {
     pub ended: Mutex<Vec<String>>,
     pub configured: std::sync::atomic::AtomicUsize,
+    /// When each device last called, and how often everything about the edge was asked for.
+    pub live: Mutex<bk_base::Map>,
+    pub asked: std::sync::atomic::AtomicUsize,
 }
 
 impl Edge for Told {
@@ -106,6 +109,15 @@ impl Edge for Told {
 
     fn end_sessions(&self, device: &str) {
         self.ended.lock().push(device.to_owned());
+    }
+
+    fn status(&self) -> bk_linkhost::EdgeStatus {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        bk_linkhost::EdgeStatus { live: self.live(), ..Default::default() }
+    }
+
+    fn live(&self) -> bk_base::Map {
+        self.live.lock().clone()
     }
 }
 

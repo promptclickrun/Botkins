@@ -379,3 +379,14 @@ async fn a_note_in_a_space_is_told_to_a_phone_with_notifications() {
     let pushed = world.rest.pushed.lock().clone();
     assert_eq!(pushed.iter().map(|(device, content)| (device.as_str(), content.text("m"))).collect::<Vec<_>>(), [(phone.as_str(), Some("Tea at four."))]);
 }
+
+/// A bot's tools ask it for every phone at the start of every turn. The addresses of this computer, which only the system knows, are nothing to it.
+#[test]
+fn whether_a_phone_is_there_asks_for_nothing_else() {
+    let world = World::new(false);
+    world.edge.live.lock().extend([("here".to_owned(), json!(bk_base::now_ms())), ("gone".to_owned(), json!(bk_base::now_ms() - 100_000))]);
+    assert!(world.link.is_live("here"));
+    assert!(!world.link.is_live("gone") && !world.link.is_live("never"));
+    assert_eq!(world.link.live_devices().into_iter().collect::<Vec<_>>(), ["here"]);
+    assert_eq!(world.edge.asked.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
