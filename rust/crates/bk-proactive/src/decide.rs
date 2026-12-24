@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agent::{Agent, OWNER, SILENCE_TIMEOUT, config, gate_at, gates, held};
 use crate::check::{Check, SILENT};
-use crate::context::{Decision, Sources, decision_context, decision_profile};
+use crate::context::{Decision, Sources, decision_context, decision_profile, read_ahead};
 use crate::hours::pause_reason;
 use crate::learning::{Evaluate, digest, evaluate_suggestions, review_from, same_suggestion};
 use crate::traces::trace_preview;
@@ -42,7 +42,8 @@ impl Agent {
     }
 
     /// [`Agent::refresh_evidence`] with the state held for a moment.
-    fn refresh(&self, ws: &Workspace, bot: &str, check: &mut Check) -> bool {
+    pub(crate) fn refresh(&self, ws: &Workspace, bot: &str, check: &mut Check) -> bool {
+        read_ahead(ws, &*self.around, bot, check.person(), false);
         let mut state = ws.write();
         self.refresh_evidence(ws, &mut state, bot, check)
     }
@@ -172,6 +173,10 @@ impl Agent {
             None => check.v.drop_field("nextReview"),
         }
         let candidates = proposals.at("candidates").clone();
+        let deciding = candidates.as_array().is_some_and(|list| !list.is_empty());
+        if deciding {
+            read_ahead(ws, &*self.around, &bot, &person, true);
+        }
         let (recent, learning, gate, mut context, zone, policy, training, routine_chat, watches_context, instructions, brief) = {
             let state = ws.read();
             let gate = gate_at(&state, &bot, &person).clone();
@@ -188,7 +193,7 @@ impl Agent {
                     bot_id: &bot,
                     check: &check.v,
                     gate: &gate,
-                    deciding: candidates.as_array().is_some_and(|list| !list.is_empty()),
+                    deciding,
                     learning: learning.as_ref(),
                     policy,
                     training,

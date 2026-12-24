@@ -577,3 +577,39 @@ fn a_document_leaves_out_the_fields_it_is_told_to() {
     assert_eq!(chat.to_map_without(&["title", "sessions", "savedForks", "nothing"]), less);
     assert_eq!(less.get("folder"), Some(&json!("Home")));
 }
+
+/// Whoever is about to look at old messages has them read before the state is held.
+#[cfg(debug_assertions)]
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_read_ahead_is_there_when_the_state_is_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path(), Options::default()).unwrap();
+    {
+        let mut state = store.write();
+        for chat in ["a", "b", "c"] {
+            let messages: Vec<Message> = (0..1000).map(|at| Message::new("user", format!("{chat}{at}"), at)).collect();
+            state.push_chat(Chat { id: chat.into(), messages: messages.into(), ..Chat::default() });
+        }
+    }
+    store.flush().await.unwrap();
+    assert!(!store.rest(&HashSet::new()), "all of it is on disk");
+    let reads = || (store.message_page_reads(), store.message_page_reads_held());
+
+    store.read_ahead(|_| vec![("a".into(), 300..500), ("b".into(), 990..1000), ("gone".into(), 0..9), ("a".into(), 5..6)]);
+    // Two pages of the first and the one at its beginning, and the one before the end of the second.
+    assert_eq!(reads(), (4, 0));
+    {
+        let state = store.read();
+        let texts = |chat: &str, from, to| -> Vec<String> { state.chat(chat).unwrap().messages.range(from, to).filter_map(|m| m.text.clone()).collect() };
+        assert_eq!(texts("a", 300, 500), (300..500).map(|at| format!("a{at}")).collect::<Vec<_>>());
+        assert_eq!(texts("b", 990, 1000), (990..1000).map(|at| format!("b{at}")).collect::<Vec<_>>());
+        assert_eq!(texts("a", 5, 6), ["a5"]);
+    }
+    assert_eq!(reads(), (4, 0), "it was read again, and everyone waited");
+    // What is there already isn't read twice, and none of it stays when nobody needs it.
+    store.read_ahead(|_| vec![("a".into(), 300..500)]);
+    assert_eq!(reads(), (4, 0));
+    assert!(store.keeps_history());
+    assert!(!store.rest(&HashSet::new()));
+    assert_eq!(store.read().chat("a").unwrap().messages.in_memory(), 6);
+}

@@ -340,6 +340,37 @@ impl Store {
         Writing { held, store: self, begun: Instant::now(), holding }
     }
 
+    /// Reads messages that are on disk alone into memory while the state is free, so that whoever is about to look at them
+    /// doesn't read them while everyone waits. `which` names chats and the places in them. They stay until nobody needs
+    /// them ([`Self::rest`]).
+    #[track_caller]
+    pub fn read_ahead(&self, which: impl FnOnce(&State) -> Vec<(String, std::ops::Range<usize>)>) {
+        let wanted: Vec<(String, Rows<Message>, Vec<std::ops::Range<usize>>)> = {
+            let state = self.read();
+            let mut places: HashMap<String, Vec<std::ops::Range<usize>>> = HashMap::new();
+            which(&state).into_iter().for_each(|(chat, place)| places.entry(chat).or_default().push(place));
+            state.chats().iter().filter_map(|chat| Some((chat.id.clone(), chat.messages.clone(), places.remove(&chat.id)?))).collect()
+        };
+        let mut read: HashMap<String, Rows<Message>> = HashMap::new();
+        for (id, rows, places) in wanted {
+            let found = places.into_iter().map(|place| rows.fetch(place.start, place.end));
+            if found.collect::<Vec<_>>().contains(&true) {
+                read.insert(id, rows);
+            }
+        }
+        if read.is_empty() {
+            return;
+        }
+        let state = self.read();
+        for chat in state.chats() {
+            if let Some(rows) = read.get(&chat.id) {
+                chat.messages.adopt(rows);
+            }
+        }
+        drop(state);
+        self.database.history_retained();
+    }
+
     /// Works on the tables that aren't part of the state. What takes long goes to [`Self::with_long`]:
     /// others ask while they hold the state, and everyone waits for them.
     #[track_caller]

@@ -222,7 +222,14 @@ async fn a_wake_and_a_refresh_read_neither_all_the_messages_nor_all_the_runs() {
         state.settings_mut().put("proactive", json!({"enabled": true, "bots": {"b1": config}}));
         me.agent.sync(&ws, state, now);
     }
+    #[cfg(debug_assertions)]
+    let reads = (ws.store().message_page_reads(), ws.store().message_page_reads_held());
     let check = me.agent.wake(&ws, "b1", "manual", now, "owner", &json!({})).expect("a check");
+    #[cfg(debug_assertions)]
+    {
+        assert!(ws.store().message_page_reads() > reads.0, "what was said came from disk");
+        assert_eq!(ws.store().message_page_reads_held(), reads.1, "everyone waited while it was read");
+    }
     let evidence = check.list("evidence");
     let ids = |kind: &str| -> Vec<&str> { evidence.iter().filter(|fact| fact.text("kind") == Some(kind)).filter_map(|fact| fact.text("text")).collect() };
     let chats = ids("chat");

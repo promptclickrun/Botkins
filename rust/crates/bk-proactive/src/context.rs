@@ -42,6 +42,55 @@ pub fn fact(kind: &str, origin: &str, value: &str, at: Option<f64>, source: Opti
     Value::Object(out)
 }
 
+/// How much of the end of a chat is looked through for what the person said.
+const TAIL: usize = 24;
+
+/// The conversations a person has with a bot, the newest first: none with others in it, and none of a routine's.
+fn talks<'a>(from: &Sources<'a>, bot_id: &str, person: &str) -> Vec<&'a Chat> {
+    let bot = from.state.bot(bot_id);
+    let mut chats: Vec<&Chat> = from
+        .state
+        .chats()
+        .iter()
+        .filter(|chat| {
+            if chat.bot_id != bot_id || chat.person() != person {
+                return false;
+            }
+            let routine = chat.schedules.iter().flatten().any(|entry| entry.truthy("routine"));
+            let more = ["temporary", "helper", "panelId", "forkedFrom"].iter().any(|key| chat.extra.truthy(key));
+            if chat.bot_ids.is_some() || more || routine {
+                return false;
+            }
+            match (&chat.project_id, bot) {
+                (None, _) => true,
+                (Some(project), Some(bot)) => from
+                    .state
+                    .docs(Docs::Projects)
+                    .iter()
+                    .find(|p| p.text("id") == Some(project))
+                    .is_some_and(|project| bk_core::rules::can_use_project(from.state, bot, project)),
+                _ => false,
+            }
+        })
+        .collect();
+    chats.sort_by_key(|chat| std::cmp::Reverse(chat.time));
+    chats
+}
+
+/// Reads the ends of the conversations [`personal_evidence`] goes through, which are on disk, while the state is free.
+pub fn read_ahead(ws: &Workspace, around: &dyn Around, bot_id: &str, person: &str, include_active: bool) {
+    ws.store().read_ahead(|state| {
+        let watches = crate::agent::config(state, bot_id).is_some_and(|config| config.texts("watch").contains(&"context"));
+        if !watches {
+            return Vec::new();
+        }
+        // Six are enough for a check, and some of the newest are passed over.
+        let most = if include_active { usize::MAX } else { 12 };
+        let end = |chat: &Chat| (chat.id.clone(), chat.messages.len().saturating_sub(TAIL)..chat.messages.len());
+        talks(&Sources { ws, state, around }, bot_id, person).into_iter().take(most).map(end).collect()
+    });
+}
+
 /// The facts of a person from the sources the bot may read now. `include_active` keeps conversations still going
 /// (a decision needs them; the wake leaves them to the chat's own turn).
 pub fn personal_evidence(from: &Sources, bot_id: &str, person: &str, include_active: bool, now: i64) -> Vec<Value> {
@@ -99,33 +148,7 @@ pub fn personal_evidence(from: &Sources, bot_id: &str, person: &str, include_act
     }
     // A reply only travels with the person's own interactive turn. Assistant messages posted by routines, including this
     // agent's own delivered suggestions, have no such pair.
-    let bot = from.state.bot(bot_id);
-    let mut chats: Vec<&Chat> = from
-        .state
-        .chats()
-        .iter()
-        .filter(|chat| {
-            if chat.bot_id != bot_id || chat.person() != person {
-                return false;
-            }
-            let routine = chat.schedules.iter().flatten().any(|entry| entry.truthy("routine"));
-            let more = ["temporary", "helper", "panelId", "forkedFrom"].iter().any(|key| chat.extra.truthy(key));
-            if chat.bot_ids.is_some() || more || routine {
-                return false;
-            }
-            match (&chat.project_id, bot) {
-                (None, _) => true,
-                (Some(project), Some(bot)) => from
-                    .state
-                    .docs(Docs::Projects)
-                    .iter()
-                    .find(|p| p.text("id") == Some(project))
-                    .is_some_and(|project| bk_core::rules::can_use_project(from.state, bot, project)),
-                _ => false,
-            }
-        })
-        .collect();
-    chats.sort_by_key(|chat| std::cmp::Reverse(chat.time));
+    let chats = talks(from, bot_id, person);
     let mut used = 0;
     for chat in chats {
         if from.around.invited(from.state, &chat.id) {
@@ -137,7 +160,7 @@ pub fn personal_evidence(from: &Sources, bot_id: &str, person: &str, include_act
             continue;
         }
         // From the back, so no earlier page of a long history is read.
-        let mut tail: Vec<Value> = chat.messages.iter().rev().take(24).map(|m| Value::Object(Doc::to_map(m))).collect();
+        let mut tail: Vec<Value> = chat.messages.iter().rev().take(TAIL).map(|m| Value::Object(Doc::to_map(m))).collect();
         tail.reverse();
         let base = chat.messages.len() - tail.len();
         let recent: Vec<(usize, &Value)> = tail

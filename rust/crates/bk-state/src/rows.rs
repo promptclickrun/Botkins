@@ -137,6 +137,25 @@ impl<T> Rows<T> {
         })
     }
 
+    /// Reads the rows in this range, as far as they are on disk alone. False when all of them are in memory.
+    pub(crate) fn fetch(&self, from: usize, to: usize) -> bool {
+        let to = to.min(self.base);
+        let missing: Vec<usize> = (from / PAGE..to.div_ceil(PAGE)).map(|number| number * PAGE).filter(|at| from < to && !self.resident(*at)).collect();
+        missing.iter().for_each(|at| _ = self.page(*at));
+        !missing.is_empty()
+    }
+
+    /// Takes over what was read for a clone of these rows. Nothing when either changed since.
+    pub(crate) fn adopt(&self, read: &Self) {
+        let Some(theirs) = read.pages.get().filter(|_| self.version == read.version && self.base == read.base) else { return };
+        let ours = self.pages.get_or_init(|| std::iter::repeat_with(OnceLock::new).take(self.base.div_ceil(PAGE)).collect());
+        for (ours, theirs) in ours.iter().zip(theirs) {
+            if let Some(page) = theirs.get() {
+                let _ = ours.set(page.clone());
+            }
+        }
+    }
+
     pub fn get(&self, index: usize) -> Option<&T> {
         match index.checked_sub(self.base) {
             Some(held) => self.held.get(held),
@@ -484,6 +503,30 @@ mod tests {
         assert_eq!(source.seen(), [(128, 256), (123, 128), (256, 298)]);
         assert_eq!(rows.in_memory(), held);
         assert!(rows.read_window(301, 123).is_empty());
+    }
+
+    #[test]
+    fn what_was_read_for_a_clone_is_taken_over_unless_the_rows_changed_meanwhile() {
+        let (mut rows, source) = rows(300);
+        let clone = rows.clone();
+        assert!(clone.fetch(100, 140) && !clone.fetch(130, 200) && !clone.fetch(298, 300) && !clone.fetch(5, 5));
+        assert_eq!(source.seen(), [(0, 128), (128, 256)]);
+        let mut other = rows.clone();
+        rows.adopt(&clone);
+        assert_eq!(rows.range(0, 256).copied().collect::<Vec<_>>(), (0..256).collect::<Vec<_>>());
+        assert_eq!(source.seen().len(), 2, "nothing is read again");
+
+        *other.last_mut().unwrap() = 777;
+        other.adopt(&clone);
+        assert!(!other.resident(5));
+        // Those that rested meanwhile have other pages.
+        rows.push(300);
+        let clone = rows.clone();
+        clone.fetch(0, 1);
+        rows.touched = Touched::No;
+        rows.rest(1);
+        rows.adopt(&clone);
+        assert!(!rows.resident(5));
     }
 
     #[test]
