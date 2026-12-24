@@ -6,11 +6,15 @@ use std::{
     cell::Cell,
     fs,
     path::Path,
-    sync::{Arc, mpsc},
+    sync::Arc,
     time::{Duration, SystemTime},
 };
+#[cfg(unix)]
+use std::{path::PathBuf, sync::mpsc, thread::JoinHandle};
 
 use bk_base::{Value, json};
+#[cfg(unix)]
+use bk_core::Feature;
 use bk_core::{Headless, Opening, Registry, Workspace, people::ChatPeople};
 use bk_memory::{
     Remembers,
@@ -61,20 +65,27 @@ fn host(bots: &[&str]) -> (tempfile::TempDir, Arc<Workspace>, Arc<Remembers>) {
     (dir, ws, memory)
 }
 
+/// Makes the views on a thread that waits at this file. It goes on once the pipe is removed and the writer dropped, in this order:
+/// whoever reads the file a second time then finds none, instead of a pipe that nobody writes to.
+#[cfg(unix)]
+fn rebuild_that_waits(ws: &Arc<Workspace>, memory: &Arc<Remembers>, file: &str) -> (JoinHandle<bk_base::Result<()>>, PathBuf, fs::File) {
+    // Reading a pipe waits for whoever writes to it, like a slow disk.
+    let pipe = ws.dir().join("memory/@owner").join(file);
+    fs::create_dir_all(pipe.parent().expect("a folder")).expect("folders");
+    let name = std::ffi::CString::new(pipe.to_str().expect("a plain path")).expect("a plain path");
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let (ws, memory) = (ws.clone(), memory.clone());
+    let rebuild = std::thread::spawn(move || memory.rebuild_people_derived(&ws, None));
+    let writer = fs::OpenOptions::new().write(true).open(&pipe).expect("the rebuild reads the pipe");
+    (rebuild, pipe, writer)
+}
+
 #[cfg(unix)]
 #[test]
 fn the_workspace_goes_on_while_views_are_made() {
     let (_dir, ws, memory) = host(&["ada", "bo"]);
     put(ws.dir(), "bank/opinion.jsonl", &fact("mem_1", "opinion", "Likes window seats", &["ada"], json!({"domain": "travel"})));
-    // Reading a pipe waits for whoever writes to it, like a slow disk.
-    let pipe = ws.dir().join("memory/@owner/bank/world.jsonl");
-    let name = std::ffi::CString::new(pipe.to_str().expect("a plain path")).expect("a plain path");
-    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-    let rebuild = {
-        let ws = ws.clone();
-        std::thread::spawn(move || memory.rebuild_people_derived(&ws, None))
-    };
-    let writer = fs::OpenOptions::new().write(true).open(&pipe).expect("the rebuild reads the pipe");
+    let (rebuild, pipe, writer) = rebuild_that_waits(&ws, &memory, "bank/world.jsonl");
     let (changed, was_changed) = mpsc::channel();
     {
         let ws = ws.clone();
@@ -84,12 +95,41 @@ fn the_workspace_goes_on_while_views_are_made() {
         });
     }
     let free = was_changed.recv_timeout(Duration::from_secs(5));
-    // Whoever reads it a second time finds no file, instead of a pipe that nobody writes to.
     fs::remove_file(&pipe).expect("removed");
     drop(writer);
     rebuild.join().expect("no panic").expect("made");
     assert!(free.is_ok(), "a change waited for the views");
     assert!(view(ws.dir(), "ada", "domains/travel.md").contains("Likes window seats"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_bot_deleted_while_views_are_made_does_not_come_back() {
+    for remembers in [true, false] {
+        let (_dir, ws, memory) = host(&["ada", "bo"]);
+        ws.write().settings_mut()["continuityShare"] = json!("all");
+        put(ws.dir(), "bank/world.jsonl", &fact("mem_1", "world", "Has a blue bicycle", &["ada"], json!({"domain": "home"})));
+        let folder = ws.dir().join("memory/bo");
+        if remembers {
+            memory.rebuild_people_derived(&ws, None).expect("made");
+            assert!(view(ws.dir(), "bo", "domains/home.md").contains("blue bicycle"), "what all bots may know");
+        }
+        let (rebuild, pipe, writer) = rebuild_that_waits(&ws, &memory, "people/index.json");
+        {
+            let mut state = ws.write();
+            memory.bot_goes(&ws, &mut state, "bo");
+            state.bots_mut().retain(|bot| bot.id != "bo");
+        }
+        assert!(!folder.exists());
+        fs::remove_file(&pipe).expect("removed");
+        drop(writer);
+        rebuild.join().expect("no panic").expect("made");
+        assert!(view(ws.dir(), "ada", "domains/home.md").contains("blue bicycle"));
+        assert!(!folder.exists(), "it had views: {remembers}");
+        // Views asked for before it was deleted, and made after.
+        memory.rebuild_people_derived(&ws, Some(&["bo".to_owned()])).expect("made");
+        assert!(!folder.exists(), "it had views: {remembers}");
+    }
 }
 
 /// A workspace whose memories change while the views are made: the first look at the settings erases a fact.
