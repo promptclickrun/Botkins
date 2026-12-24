@@ -12,7 +12,7 @@
 # hijack_on), because the engine of the bots' harness comes from the real GitHub.
 . "$(dirname "$0")/lib.sh"
 kind=$1
-built=$(cd "$2" && pwd)
+[ "$SIGNED" = 1 ] || built=$(cd "$2" && pwd)
 
 mkdir -p "$MOVE/releases/v$OLD" "$MOVE/releases/v$NEW" "$MOVE/snap"
 # GitHub's machines leave /opt open to everybody. A person's computer has it root's own, and Botkins
@@ -51,6 +51,21 @@ done
 )
 say "Signed by the Botkins release key, and each package is the one in SHA256SUMS."
 
+if [ "$SIGNED" = 1 ]; then
+  step "The published files of Botkins $NEW, as the release has them"
+  for file in SHA256SUMS SHA256SUMS.asc botkins-release.asc install.sh "botkins-terminal-$NEW-linux-$ARCH.tar.gz" "botkins-desktop-$NEW$SUFFIX.tar.gz"; do
+    curl -fsSL --retry 3 -o "$MOVE/releases/v$NEW/$file" "https://github.com/promptclickrun/Botkins/releases/download/v$NEW/$file"
+  done
+  (
+    cd "$MOVE/releases/v$NEW"
+    gpgv --homedir "$MOVE/gnupg-real" --status-fd 1 --keyring "$MOVE/gnupg-real/release.gpg" SHA256SUMS.asc SHA256SUMS > "$MOVE/gpgv.status" 2>/dev/null || fail "The downloaded $NEW does not have a good signature."
+    grep -q "^\[GNUPG:\] VALIDSIG $REAL_KEY " "$MOVE/gpgv.status" || fail "The downloaded $NEW is not signed by the Botkins release key."
+    for file in *.tar.gz; do grep -q "^$(sha256sum "$file" | cut -d' ' -f1)  $file\$" SHA256SUMS || fail "$file is not the published file."; done
+  )
+  say "Signed by the Botkins release key too. Nothing in either version is changed."
+  printf '%s\n' "$REAL_KEY" > "$MOVE/fingerprint"
+  cp "$MOVE/releases/v$OLD/botkins-release.asc" "$MOVE/key.asc"
+else
 step "Botkins $NEW, signed with a key made for this run"
 mkdir -m 700 "$MOVE/gnupg"
 export GNUPGHOME=$MOVE/gnupg
@@ -68,6 +83,7 @@ gpg --batch --yes --pinentry-mode loopback --passphrase '' --armor --detach-sign
 gpgconf --kill gpg-agent || true
 unset GNUPGHOME
 say "The test's key: $(cat "$MOVE/fingerprint")"
+fi
 publish "$OLD"
 
 step "The stand-in GitHub's certificate, in the machine's store"

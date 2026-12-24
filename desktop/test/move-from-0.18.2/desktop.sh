@@ -82,6 +82,61 @@ install_old() {
   sudo cp -a "$DATA" "$MOVE/data-old"
 }
 
+# The new version on a computer that never had Botkins.
+clean() {
+  app_packages
+  step "Botkins $NEW from its tar.gz, installed as linux-service/README.md says"
+  sudo install -d -m 0755 /opt/botkins
+  sudo tar --no-same-owner -xzf "$MOVE/releases/v$NEW/botkins-desktop-$NEW$SUFFIX.tar.gz" -C /opt/botkins
+  sudo ln -sfn "/opt/botkins/botkins-desktop-$NEW$SUFFIX" /opt/botkins/current
+  sudo chown root:root /opt/botkins/current/chrome-sandbox
+  sudo chmod 4755 /opt/botkins/current/chrome-sandbox
+  app_service /opt/botkins/current/botkins-desktop
+  app_start "$NEW"
+  first_run
+  fill
+  app_doctor
+  snapshot 1-clean
+  says_in_chats 1-clean "Said before the update"
+  app_start "$NEW"
+  chats Nova "Said after the second start"
+  phone_chats "And from the phone, after the second start"
+}
+
+# The published Docker image of the same version, run by its own Compose file, used from this app as another computer.
+with_docker() {
+  local image=ghcr.io/promptclickrun/botkins:$NEW code chat reply
+  step "The Docker host of $NEW, as its Compose file runs it"
+  within 2700 docker manifest inspect "$image" > /dev/null 2>&1 || fail "There is no image of $NEW yet."
+  # The app on this machine has 47610 for its own phones.
+  compose() { BOTKINS_VERSION=$NEW BOTKINS_BIND_PORT=47620 docker compose -p move-docker -f "$desktop/docker-compose.yml" "$@"; }
+  # The image that is published, never one built here.
+  docker pull --quiet "$image"
+  compose up -d --no-build
+  there() { compose exec -T botkins botkins "$@"; }
+  within 120 there status --json > /dev/null 2>&1 || { compose logs | tail -n 40; fail "The container does not serve."; }
+  [ "$(there --version)" = "$NEW" ] || fail "The container runs $(there --version)."
+  local gateway
+  gateway=$(docker network inspect move-docker_default --format '{{(index .IPAM.Config 0).Gateway}}')
+  there providers set openai-api --base-url "http://$gateway:$MODEL_PORT/v1" --api completions --model botkins-test-model=completions --yes
+  printf 'made-up-provider-key' | there providers login openai-api
+  there bots add Cora --role Helper --instructions "Be brief." --model "$MODEL"
+  step "The app on this computer connects to it"
+  app_up "$NEW"
+  code=$(there pair --json | json .code)
+  win "window.botkins.pairRemoteHost({ address: '127.0.0.1:47620', code: '$code' }).then((host) => window.botkins.useRemoteHost(host.id)).then(() => true)" > /dev/null || fail "The app could not connect to the container."
+  online() { [ "$(win "window.botkins.snapshot().then((state) => state.remote?.using?.state)")" = '"online"' ]; }
+  within 60 online || fail "The container is not online in the app: $(win "window.botkins.snapshot().then((state) => state.remote)")"
+  [ "$(win "window.botkins.snapshot().then((state) => state.bots.map((bot) => bot.name).join())")" = '"Cora"' ] || fail "The app does not show the container's bot."
+  chat=$(win "(async () => { const state = await window.botkins.snapshot(); const bot = state.bots[0].id; const chat = state.chats.find((one) => one.botId === bot)?.id ?? await window.botkins.createChat(bot).then((made) => made?.id ?? made); await window.botkins.send(chat, 'Hello from the app to the container'); return chat; })()" | json "")
+  answered() { win "window.botkins.snapshot().then((state) => JSON.stringify(state.chats.find((one) => one.id === '$chat')?.messages ?? []))" | grep -q "stand-in model"; }
+  within 120 answered || { win "window.botkins.snapshot().then((state) => state.chats)" | cut -c1-1500; fail "The container's bot did not answer in the app."; }
+  # Kept by the container, not by the app's own computer.
+  reply=$(there chats messages "$chat" --json)
+  grep -q "Hello from the app to the container" <<< "$reply" || fail "The container does not have the chat."
+  say "The app chatted with a bot of the Docker host."
+}
+
 lanes() {
   hijack_on
   app_start "$OLD"
@@ -354,6 +409,8 @@ action=$1
 shift
 case $action in
   install) install_old ;;
+  clean) clean ;;
+  docker) with_docker ;;
   lanes) lanes ;;
   update) update ;;
   back) back ;;
