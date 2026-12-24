@@ -26,14 +26,21 @@ use bk_next::{
     bridge::Bridge,
     failure::{Failure, Outcome},
 };
-use bk_plans::{provider::Provider, providers::codex::Codex as Plan, resolver::ProviderCli};
+use bk_plans::{
+    files::{private_dir, write_atomic},
+    provider::Provider,
+    providers::codex::Codex as Plan,
+    resolver::ProviderCli,
+};
 use bk_proto::session::Spec;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use tokio::{sync::watch, task::JoinSet, time::Instant};
 
 use crate::{
     server::{Link, failed},
+    session::hex_of,
     wire::text,
 };
 
@@ -256,7 +263,7 @@ impl Shared {
         if let Some(sign_in) = self.known(stamp) {
             return Ok(Some(sign_in));
         }
-        let plan = self.plan_answers();
+        let plan = self.plan_answers(stamp);
         if plan && self.passed_over.lock().is_some_and(|(at, until)| at == stamp && Instant::now() < until) {
             return Ok(Some(SignIn::Plan));
         }
@@ -322,6 +329,7 @@ impl Shared {
             None if self.plan_on_disk() => SignIn::Plan,
             None => SignIn::Own,
         };
+        self.keep_answer(&sign_in, stamp);
         // Nothing here will talk to Codex for this sign-in, so its program isn't left running.
         if matches!(sign_in, SignIn::Plan | SignIn::Out) {
             let mut held = self.link.lock().await;
@@ -345,9 +353,54 @@ impl Shared {
 
     /// Whether the plan may answer before Codex said how it is signed in. An old ChatGPT sign-in can lie beside an API key, Amazon Bedrock
     /// or Google Cloud, and what is paid for there must not go to the plan because Codex is slow.
-    fn plan_answers(&self) -> bool {
-        let last = self.known.lock().as_ref().is_none_or(|(_, last)| matches!(last, SignIn::Plan | SignIn::Out));
-        last && self.plan_on_disk() && self.options.home.as_deref().is_some_and(only_plan)
+    fn plan_answers(&self, stamp: Stamp) -> bool {
+        // What Codex said last: since this start, else what was kept of it.
+        let since_start = self.known.lock().as_ref().map(|(_, last)| last.runs_here());
+        !since_start.unwrap_or_else(|| self.was_elsewhere(stamp)) && self.files_say_plan()
+    }
+
+    /// Whether Codex's files speak of the ChatGPT plan alone. Codex can still be signed in another way that only it can read.
+    fn files_say_plan(&self) -> bool {
+        self.plan_on_disk() && self.options.home.as_deref().is_some_and(only_plan)
+    }
+
+    /// Where it is kept across restarts that Codex, last asked, was signed in otherwise than its files say.
+    fn elsewhere_file(&self) -> Option<PathBuf> {
+        self.options.data_dir.as_ref().map(|folder| folder.join("last-sign-in"))
+    }
+
+    /// What the file says for this folder of Codex and this sign-in file. A new sign-in or another folder makes another line, so an old
+    /// answer counts for neither. Nothing of the sign-in is in it: the line names a hash of the folder's path and of the file's time and length.
+    fn elsewhere_line(&self, stamp: Stamp) -> Option<String> {
+        let mut of = Sha256::new();
+        of.update(self.options.home.as_ref()?.as_os_str().as_encoded_bytes());
+        let (changed, length) = stamp.auth?;
+        of.update(changed.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_nanos().to_le_bytes());
+        of.update(length.to_le_bytes());
+        Some(format!("1 elsewhere {}", hex_of(of.finalize().as_slice())))
+    }
+
+    /// Whether Codex said so before this start. A file that is missing, damaged or from another version says nothing.
+    fn was_elsewhere(&self, stamp: Stamp) -> bool {
+        let kept = self.elsewhere_file().and_then(|file| std::fs::read_to_string(file).ok());
+        kept.is_some() && kept == self.elsewhere_line(stamp)
+    }
+
+    /// Keeps it for the next start, only where the files can't tell. After any other answer nothing is kept.
+    fn keep_answer(&self, sign_in: &SignIn, stamp: Stamp) {
+        let Some(file) = self.elsewhere_file() else { return };
+        let line = if sign_in.runs_here() && self.files_say_plan() { self.elsewhere_line(stamp) } else { None };
+        let kept = match (&line, file.parent()) {
+            (Some(_), _) if self.was_elsewhere(stamp) => Ok(()),
+            (Some(line), Some(folder)) => private_dir(folder).map_err(bk_base::Error::from).and_then(|()| write_atomic(&file, line.as_bytes())),
+            _ => match std::fs::remove_file(&file) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+                _ => Ok(()),
+            },
+        };
+        if let Err(error) = kept {
+            tracing::warn!("could not keep how Codex was signed in: {error}");
+        }
     }
 
     /// The window Codex said a model has: the only place it is said for a model outside its catalog.
