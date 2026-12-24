@@ -6,8 +6,9 @@ use std::{
     collections::HashMap,
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
+    task::{Context, Poll, Wake, Waker},
     time::Duration,
 };
 
@@ -259,6 +260,59 @@ async fn a_take_over_at_the_approval_step_ends_the_task_and_no_click_follows() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(w.driver.calls("click").is_empty(), "no click after the take-over");
     assert!(!w.computer.sessions.is_running());
+}
+
+/// Works on a task right where it is woken, so what a stop ends is over before the stop gives back.
+struct AtOnce {
+    task: Mutex<Option<BoxFuture<Result<Answer>>>>,
+    woken: AtomicBool,
+    ended: Mutex<Option<Result<Answer>>>,
+}
+
+impl Wake for AtOnce {
+    fn wake(self: Arc<Self>) {
+        self.woken.store(true, Ordering::SeqCst);
+        // Woken while it is worked on: who works on it looks again.
+        while self.woken.load(Ordering::SeqCst) {
+            let Some(mut task) = self.task.try_lock() else { return };
+            self.woken.store(false, Ordering::SeqCst);
+            let Some(work) = task.as_mut() else { return };
+            if let Poll::Ready(ended) = work.as_mut().poll(&mut Context::from_waker(&Waker::from(self.clone()))) {
+                *task = None;
+                *self.ended.lock() = Some(ended);
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_take_over_gives_back_when_the_task_is_over_before_it_waits_for_it() {
+    let w = world(vec![
+        say("observe", Some(json!({"pid": 4242})), "Look"),
+        say("act", Some(json!({"action": "click", "pid": 4242, "element_token": "tok-submit"})), "Press Sign In"),
+    ]);
+    let used = Use { ws: w.ws.clone(), turn: w.turn.clone(), call_id: "outer".into(), args: json!({"goal": "Press Sign In"}), cancel: w.turn.cancel.clone() };
+    let mut task = w.tool().run(used);
+    // Only this test works on the task, up to the action card.
+    let action = async {
+        let consent = w.card().await;
+        w.ws.asks.respond(&w.ws, consent.text("id").expect("an id"), json!({"action": "approve"}), &World::owner()).expect("answered");
+        w.card().await
+    };
+    let action = tokio::select! {
+        _ = &mut task => panic!("the task ended before the take-over"),
+        action = action => action,
+    };
+    assert_eq!(action.text("toolName"), Some("computer_act"), "{action}");
+    let at_once = Arc::new(AtOnce { task: Mutex::new(Some(task)), woken: AtomicBool::new(false), ended: Mutex::default() });
+    at_once.clone().wake();
+    assert!(at_once.ended.lock().is_none(), "the action waits for the person");
+    // The stop wakes the task, which ends there and then: the take-over starts to wait when nothing is left to wait for.
+    let over = tokio::time::timeout(Duration::from_secs(5), w.computer.sessions.take_over()).await;
+    assert!(at_once.ended.lock().as_ref().is_some_and(Result::is_err), "the take-over ends the task");
+    assert!(!w.computer.sessions.is_running());
+    assert!(w.driver.calls("click").is_empty(), "no click after the take-over");
+    assert!(over.is_ok(), "the take-over waits for a task that is over");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

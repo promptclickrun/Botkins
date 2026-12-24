@@ -351,7 +351,8 @@ impl ComputerTasks {
             }
         }
         (computer.neighbours.corrects)(turn, None);
-        let _ = owner.done.send(true);
+        // Not `send`, which keeps nothing while nobody listens: a take-over that starts to wait only now would wait forever.
+        owner.done.send_replace(true);
         outcome
     }
 
