@@ -15,6 +15,7 @@ bk-projects = { path = "../bk-projects" }
 bk-state = { path = "../bk-state" }
 bk-talk = { path = "../bk-talk" }
 bk-teamwork = { path = "../bk-teamwork" }
+bk-trust = { path = "../bk-trust" }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 indexmap = "2"
 parking_lot = "0.12"
@@ -26,5 +27,6 @@ tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
 tracing.workspace = true
 
 [dev-dependencies]
+bk-trust = { path = "../bk-trust", features = ["testing"] }
 tempfile = "3"
 tokio = { workspace = true, features = ["rt-multi-thread"] }

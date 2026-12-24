@@ -837,3 +837,36 @@ async fn stop_bot_asks_the_computer_to_stop_the_turn() {
     assert_eq!(refused.message(), "The voice asked for a tool it doesn't have.");
     setup.live.end(&session).await;
 }
+
+/// "voice-place-v1": the computer is told of the car only when it knows it, and what this window says during such a
+/// call never sends the person to a screen, whichever computer they talk with.
+#[tokio::test]
+async fn a_call_from_a_car_reaches_a_computer_with_and_without_the_capability() {
+    const OLDER: &[&str] = &["live-endpoint-v1", "voice-call-v1"];
+    const NEWER: &[&str] = &["live-endpoint-v1", "voice-call-v1", "voice-place-v1"];
+    for (capabilities, knows) in [(OLDER, false), (NEWER, true)] {
+        let mut wanted = Vec::new();
+        for drives in [false, true] {
+            let world = World::new();
+            world.side("A", |side| side.asking = true);
+            let setup = live_on(&world, capabilities, 5, 0);
+            let handle = setup.live.begin(CHAT, &BeginOptions { provider: Some("gemini".into()), azure_origin: None }).expect("bound");
+            let session = setup.live.start(CHAT, &StartOptions { handle: Some(handle), drives, ..StartOptions::default() }).await.expect("a call");
+            let session = id_of(&session.expect("a session"));
+            tick().await;
+            let (_, args) = world.sent("A").into_iter().find(|(name, _)| name == "link.voice.live").expect("asked");
+            wanted.push(args[0].clone());
+            let said = setup.said.lock().clone();
+            assert_eq!(said.len(), 1, "{said:?}");
+            let words = if drives { "It can wait in the chat until the drive is over. Nothing is approved by voice." } else { "It is on screen in the chat" };
+            assert!(said[0].1.contains("Send it") && said[0].1.contains(words), "{said:?}");
+            assert_eq!(said[0].1.contains("on screen"), !drives, "{said:?}");
+            setup.live.end(&session).await;
+        }
+        let (plain, mut car) = (wanted.remove(0), wanted.remove(0));
+        assert_eq!(plain.get("place"), None);
+        assert_eq!(car.get("place"), knows.then(|| json!("car")).as_ref(), "{capabilities:?}");
+        car.as_object_mut().expect("an object").remove("place");
+        assert_eq!(car, plain, "nothing else changes");
+    }
+}

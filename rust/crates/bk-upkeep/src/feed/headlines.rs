@@ -599,7 +599,7 @@ pub struct Http {
 impl Http {
     /// A client that follows no redirect.
     pub fn new() -> Result<Self> {
-        let client = reqwest::Client::builder()
+        let client = bk_trust::client()
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|error| Error::new(format!("The feed client did not start: {error}")))?;

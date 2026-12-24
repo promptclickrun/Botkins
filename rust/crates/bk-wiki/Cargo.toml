@@ -18,6 +18,7 @@ bk-projects = { path = "../bk-projects" }
 bk-state = { path = "../bk-state" }
 bk-talk = { path = "../bk-talk" }
 bk-team = { path = "../bk-team" }
+bk-trust = { path = "../bk-trust" }
 icu_collator = "2"
 indexmap = "2"
 markdown = "1"

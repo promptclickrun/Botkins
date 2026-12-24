@@ -71,7 +71,7 @@ pub(crate) struct ReqwestHttp {
 impl ReqwestHttp {
     pub(crate) fn new() -> Result<Self, GatewayError> {
         let build = |policy| {
-            reqwest::Client::builder()
+            bk_trust::client()
                 .redirect(policy)
                 .connect_timeout(CONNECT_WAIT)
                 .build()
@@ -96,7 +96,8 @@ impl HttpClient for ReqwestHttp {
                 biased;
                 _ = cancel.cancelled() => return Err(GatewayError::Cancelled),
                 response = outgoing.send() => response.map_err(|error| {
-                    GatewayError::Message(format!("The model service could not be reached: {error}"))
+                    let why = bk_trust::certificate_failure(&error).map_or_else(|| error.to_string(), |why| format!("{why}."));
+                    GatewayError::Message(format!("The model service could not be reached: {why}"))
                 })?,
             };
             let status = response.status().as_u16();
@@ -136,4 +137,19 @@ pub(crate) async fn collect_bytes(mut body: HttpBody, cancel: &CancellationToken
         out.extend_from_slice(&chunk);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_certificate_that_is_not_trusted_is_said_to_be_that() {
+        let url = format!("https://{}/", bk_trust::testing::untrusted_server().await);
+        let failed = ReqwestHttp::new().expect("a client").send(HttpRequest::new("GET", url), CancellationToken::new()).await;
+        assert_eq!(
+            failed.err().map(|error| error.to_string()).as_deref(),
+            Some("The model service could not be reached: its certificate isn't trusted on this computer.")
+        );
+    }
 }

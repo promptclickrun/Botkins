@@ -196,7 +196,7 @@ impl DecisionFetch for ModelHttp {
 }
 
 fn client(policy: Policy, system_proxy: bool) -> Result<Client, ModelHttpError> {
-    let mut builder = Client::builder()
+    let mut builder = bk_trust::client()
         .user_agent(concat!("Botkins/", env!("CARGO_PKG_VERSION")))
         .redirect(policy)
         .connect_timeout(CONNECT_WAIT)
@@ -294,6 +294,9 @@ fn classify(error: &reqwest::Error) -> Failure {
     }
     if error.is_redirect() {
         return Failure::Network("unexpected redirect".to_owned());
+    }
+    if let Some(why) = bk_trust::certificate_failure(error) {
+        return Failure::Network(why.to_owned());
     }
     let mut source: Option<&(dyn StdError + 'static)> = Some(error);
     while let Some(current) = source {
@@ -661,6 +664,15 @@ mod tests {
         assert!(matches!(ask().await, Err(FetchFailure::Network(why)) if why == "response too large"));
         let reply = ask().await.unwrap();
         assert_eq!((reply.status, reply.body), (500, None));
+    }
+
+    #[tokio::test]
+    async fn a_certificate_that_is_not_trusted_is_said_to_be_that() {
+        let url = format!("https://{}/d", bk_trust::testing::untrusted_server().await);
+        let http = local();
+        let failure = http.post(&url, &Map::new(), "{}", WAIT).await.unwrap_err();
+        assert!(matches!(&failure, FetchFailure::Network(why) if why == "its certificate isn't trusted on this computer"), "{failure:?}");
+        assert_eq!(http.fetch(&url, None, WAIT).await.unwrap_err(), "its certificate isn't trusted on this computer");
     }
 
     #[tokio::test]

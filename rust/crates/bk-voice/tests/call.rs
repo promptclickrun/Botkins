@@ -75,6 +75,10 @@ struct World {
     held: Mutex<VecDeque<(Told, oneshot::Sender<bool>)>>,
     on_send: Mutex<Option<OnSend>>,
     stop_ends: Mutex<Option<String>>,
+    /// The send starts a command, which fails with this.
+    fails_later: Mutex<Option<String>>,
+    /// The Stop button fails with this.
+    stop_fails: Mutex<Option<String>>,
     member: Option<String>,
     call: OnceLock<Weak<VoiceCall>>,
 }
@@ -95,11 +99,15 @@ impl CallHost for Held {
         let hook = self.0.on_send.lock().take();
         let out = hook.as_ref().map_or(Ok(None), |hook| hook(&self.0, &text, &voice_id));
         *self.0.on_send.lock() = hook;
-        Box::pin(async move { out.map(|delivery| Sending { delivery, done: None }) })
+        let done = self.0.fails_later.lock().take().map(|why| Box::pin(async move { Err(bk_base::Error::new(why)) }) as BoxFuture<Result<()>>);
+        Box::pin(async move { out.map(|delivery| Sending { delivery, done }) })
     }
 
     fn stop(&self) -> BoxFuture<Result<()>> {
         *self.0.stops.lock() += 1;
+        if let Some(why) = self.0.stop_fails.lock().take() {
+            return Box::pin(async move { Err(bk_base::Error::new(why)) });
+        }
         if let Some(run) = self.0.stop_ends.lock().take() {
             self.0.apply(&json!({"chat": {"busy": false}, "run": {"id": run, "status": "Stopped"}}), "");
         }
@@ -174,6 +182,11 @@ impl World {
 }
 
 fn world_of(start: &Value, member: Option<&str>) -> (Arc<World>, Arc<VoiceCall>) {
+    made(start, member, false)
+}
+
+/// `drives`: the call is from a car.
+fn made(start: &Value, member: Option<&str>, drives: bool) -> (Arc<World>, Arc<VoiceCall>) {
     let mut chat = json!({"busy": false, "runs": [], "messages": [], "asks": [], "queued": [], "from": 0});
     merge(&mut chat, start);
     if let Some(run) = chat.get("run").filter(|run| run.is_object()).cloned()
@@ -191,10 +204,12 @@ fn world_of(start: &Value, member: Option<&str>) -> (Arc<World>, Arc<VoiceCall>)
         held: Mutex::default(),
         on_send: Mutex::default(),
         stop_ends: Mutex::default(),
+        fails_later: Mutex::default(),
+        stop_fails: Mutex::default(),
         member: member.map(str::to_owned),
         call: OnceLock::new(),
     });
-    let call = VoiceCall::new(Arc::new(Held(world.clone())), CallOptions::new("Pip", Duration::from_secs(12)));
+    let call = VoiceCall::new(Arc::new(Held(world.clone())), CallOptions { drives, ..CallOptions::new("Pip", Duration::from_secs(12)) });
     let _ = world.call.set(Arc::downgrade(&call));
     call.begin();
     (world, call)
@@ -554,4 +569,81 @@ async fn a_tool_of_the_voice_counts_as_the_voice_speaking_however_long_it_runs()
     assert!(hall.told().is_empty(), "the voice first says what the tool answered");
     pass(1000).await;
     assert_eq!(hall.told(), ["the answer"]);
+}
+
+/// What an error says can name a screen, so from a car it isn't passed on.
+const POINTS_AT_A_SCREEN: &str = "ChatGPT isn't signed in. Sign in to ChatGPT under Settings › Model providers.";
+
+#[tokio::test(start_paused = true)]
+async fn from_a_car_words_that_didnt_reach_the_bot_are_said_without_the_error() {
+    let (world, call) = made(&working(), None, true);
+    world.sends(|_, _, _| Err(bk_base::Error::new(POINTS_AT_A_SCREEN)));
+    let answer = ask(&call, "Add tomatoes", "v1").await.unwrap();
+    assert_eq!(answer, "The message didn't reach the bot. Try again in a moment, or leave it until the drive is over.");
+    call.end();
+}
+
+#[tokio::test(start_paused = true)]
+async fn from_a_car_work_that_failed_is_said_without_the_error() {
+    let (world, call) = made(&working(), None, true);
+    world.apply(&json!({"chat": {"busy": false}, "run": {"id": "r1", "status": "Failed", "detail": POINTS_AT_A_SCREEN}}), "");
+    pass(5000).await;
+    assert_eq!(
+        world.told(),
+        [
+            "[Botkins update] Pip has finished the work that was under way. Tell the person this, as Pip: Pip couldn't finish that. The reason is in the chat, for after the drive."
+        ]
+    );
+    assert!(!call.status().contains("Settings"), "{}", call.status());
+    call.end();
+}
+
+#[tokio::test(start_paused = true)]
+async fn from_a_car_a_command_that_failed_is_said_without_the_error() {
+    let (world, call) = made(&json!({}), None, true);
+    *world.fails_later.lock() = Some(POINTS_AT_A_SCREEN.to_owned());
+    let answer = ask(&call, "/compact", "v1").await.unwrap();
+    // A command's error is only logged, so nothing says it is in the chat.
+    assert_eq!(answer, "Pip couldn't do that. Try again in a moment, or leave it until the drive is over.");
+    call.end();
+}
+
+#[tokio::test(start_paused = true)]
+async fn from_a_car_a_stop_that_failed_is_said_without_the_error() {
+    let (world, call) = made(&working(), None, true);
+    *world.stop_fails.lock() = Some(POINTS_AT_A_SCREEN.to_owned());
+    assert_eq!(call.stop_work().await, "Pip wasn't stopped. Try again in a moment, or leave it until the drive is over.");
+    call.end();
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_a_car_an_error_is_said_as_it_is() {
+    let (world, call) = world(working());
+    world.sends(|_, _, _| Err(bk_base::Error::new(POINTS_AT_A_SCREEN)));
+    let answer = ask(&call, "Add tomatoes", "v1").await.unwrap();
+    assert_eq!(answer, format!("The message didn't reach the bot: {POINTS_AT_A_SCREEN}"));
+    *world.stop_fails.lock() = Some(POINTS_AT_A_SCREEN.to_owned());
+    assert_eq!(call.stop_work().await, format!("Pip wasn't stopped: {POINTS_AT_A_SCREEN}"));
+    call.end();
+}
+
+/// An approval that comes while `ask_bot` waits is its answer.
+#[tokio::test(start_paused = true)]
+async fn from_a_car_the_answer_to_ask_bot_lets_an_approval_wait() {
+    let (world, call) = made(&json!({}), None, true);
+    world.sends(|world, _, voice_id| {
+        world.apply(&json!({"chat": {"busy": true}, "run": {"id": "r1", "status": "Working", "time": 2}, "messages": [{"mine": true, "role": "user", "text": "Order seeds", "runId": "r1"}]}), voice_id);
+        Ok(None)
+    });
+    let asked = tokio::spawn({
+        let call = call.clone();
+        async move { ask(&call, "Order seeds", "v1").await }
+    });
+    pass(500).await;
+    world.apply(&json!({"chat": {"asks": [{"id": "a1", "kind": "permission", "title": "Pay 12 dollars"}]}}), "v1");
+    assert_eq!(
+        asked.await.unwrap().unwrap(),
+        "Pip needs your approval before it can go on: Pay 12 dollars. It can wait in the chat until the drive is over. Nothing is approved by voice. I will tell you what Pip says once it is answered."
+    );
+    call.end();
 }

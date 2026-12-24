@@ -15,13 +15,13 @@ use std::{
 };
 
 use bk_service::{
-    install::BoxFuture,
+    install::{self, BoxFuture, Managed, Refresh, Shape, Switch},
     manager::{self, Found, InstallOptions, Places, Scope, ServiceManager, Setup},
     rights::Host,
     tools::{Output, Runner},
     units::{self, Key, Kind, SystemOptions},
 };
-use common::flow::plain_host;
+use common::flow::{plain_host, tarball};
 
 /// Answers each tool from a script and keeps what it was asked, in order.
 #[derive(Default)]
@@ -573,4 +573,107 @@ async fn a_launch_job_is_loaded_again_when_its_file_changes_and_put_back_with_th
     assert!(calls.iter().any(|call| call.starts_with("launchctl bootstrap gui/501 ")), "{calls:?}");
     manager.restore(Some(&saved), None).await.expect("restored");
     assert_eq!(read(&rig, &file), older);
+}
+
+/// A launchd that keeps one job, and counts how often its program was started.
+struct Launchd {
+    inner: Arc<Recorder>,
+    /// Whether the job is loaded, and how many processes it has had.
+    job: Mutex<(bool, u32)>,
+}
+
+impl Launchd {
+    fn starts(&self) -> u32 {
+        self.job.lock().expect("lock").1
+    }
+}
+
+impl Runner for Launchd {
+    fn run<'a>(&'a self, file: &'a str, args: &'a [String], input: Option<&'a str>) -> BoxFuture<'a, Output> {
+        Box::pin(async move {
+            let answer = self.inner.run(file, args, input).await;
+            if file != "launchctl" {
+                return answer;
+            }
+            let mut job = self.job.lock().expect("lock");
+            let (loaded, starts) = *job;
+            match args.first().map(String::as_str) {
+                Some("bootout") => *job = (false, starts),
+                // The job says to run it when it is loaded.
+                Some("bootstrap") if !loaded => *job = (true, starts + 1),
+                // With -k the running one is ended and another started; without it a running one is left.
+                Some("kickstart") if args.iter().any(|arg| arg == "-k") => *job = (loaded, starts + 1),
+                Some("print") if loaded => return Output::ok(&format!("\tstate = running\n\tpid = {}\n", 100 + starts)),
+                Some("print") => return Output { code: 113, ..Output::default() },
+                _ => {}
+            }
+            answer
+        })
+    }
+}
+
+/// The new version's `service refresh --no-restart`, as the updater runs it.
+struct ItsOwn<'m>(&'m ServiceManager);
+
+impl Refresh for ItsOwn<'_> {
+    fn refresh<'a>(&'a self, _folder: &'a Path) -> BoxFuture<'a, bk_base::Result<Option<Vec<String>>>> {
+        Box::pin(async move { Ok(Some(self.0.refresh(true, false).await?.changed)) })
+    }
+}
+
+#[tokio::test]
+async fn an_update_starts_the_new_version_once_whether_or_not_the_mac_job_changes() {
+    let rig = rig();
+    let launchd = Arc::new(Launchd { inner: rig.run.clone(), job: Mutex::new((false, 0)) });
+    let manager = manager_with(&rig, launchd.clone(), "darwin", 501);
+    let file = manager.install(InstallOptions::default()).await.expect("installed").found.file;
+    let made = read(&rig, &file);
+    let dir = tempfile::tempdir().expect("a folder");
+    let install_root = dir.path().join("inst");
+    let folder = |version: &str| install::folder_name(version, "darwin", "arm64").expect("a name");
+    let release = |version: &str| {
+        let top = folder(version);
+        vec![
+            (format!("{top}/bin/botkins"), b"#!/bin/sh\n".to_vec(), 0o755),
+            (format!("{top}/package.json"), format!("{{\"version\":\"{version}\"}}").into_bytes(), 0o644),
+        ]
+    };
+    for (path, bytes, _) in release("1.0.0") {
+        std::fs::create_dir_all(install_root.join(&path).parent().expect("a parent")).expect("a folder");
+        std::fs::write(install_root.join(path), bytes).expect("a file");
+    }
+    std::os::unix::fs::symlink(folder("1.0.0"), install_root.join("current")).expect("current");
+    let host = plain_host();
+    let update = async |version: &str| {
+        let archive = dir.path().join(format!("{version}.tar.gz"));
+        std::fs::write(&archive, tarball(&release(version))).expect("an archive");
+        let before = launchd.starts();
+        install::switch_to(&Switch {
+            archive: &archive,
+            install_root: &install_root,
+            version,
+            platform: "darwin",
+            arch: "arm64",
+            manager: Some(&manager as &dyn Managed),
+            health: Duration::from_millis(20),
+            poll: Duration::from_millis(5),
+            check_owner: false,
+            host: &host,
+            refresh: &ItsOwn(&manager),
+            shape: &Shape::default(),
+            back: false,
+            after: None,
+        })
+        .await
+        .expect("updated");
+        launchd.starts() - before
+    };
+    // The job as an earlier version wrote it: this one says one thing more.
+    let older = made.replace("  <key>Umask</key>\n  <integer>63</integer>\n", "");
+    assert_ne!(older, made);
+    std::fs::write(at(&rig, &file), older).expect("an older job");
+    assert_eq!(update("1.1.0").await, 1, "starts of the new version when the job changed");
+    assert_eq!(read(&rig, &file), made, "and launchd has the new job");
+    // A job that stays as it is: the old process has to be ended for the new version to run.
+    assert_eq!(update("1.2.0").await, 1, "starts of the new version when the job stayed");
 }

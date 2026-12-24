@@ -75,7 +75,7 @@ pub struct Network(reqwest::Client);
 
 impl Network {
     pub fn new() -> Result<Self> {
-        reqwest::Client::builder()
+        bk_trust::client()
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map(Self)

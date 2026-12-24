@@ -13,6 +13,7 @@ bk-base = { path = "../bk-base" }
 bk-core = { path = "../bk-core" }
 bk-state = { path = "../bk-state" }
 bk-team = { path = "../bk-team" }
+bk-trust = { path = "../bk-trust" }
 chacha20poly1305.workspace = true
 getrandom.workspace = true
 hkdf.workspace = true

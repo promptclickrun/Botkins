@@ -49,7 +49,8 @@ function setup(answers = {}, plugins = [record()], { hooks = true } = {}) {
   mkdirSync(dir, { recursive: true });
   const logFile = join(dir, "log.jsonl");
   const provider = new PiProvider({ dataDir: dir, binary, env: { ...process.env, FAKE_PI_LOG: logFile } });
-  const seen = () => (existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
+  // Only whole lines: the stand-in may be writing the next one while this is read.
+  const seen = () => (existsSync(logFile) ? readFileSync(logFile, "utf8").split("\n").slice(0, -1).map((line) => JSON.parse(line)) : []);
   const stops = newStops();
   const session = pluginSession(plugins, { dir, chatId: "chat-1", botId: "bot-1", stops });
   // The hook's own data folder, where it reads its answers and writes what it was told.

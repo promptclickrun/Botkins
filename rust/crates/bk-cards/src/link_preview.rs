@@ -256,7 +256,7 @@ impl HttpFetch {
     }
 
     fn build(lookup: Lookup, allow_private: bool) -> Self {
-        let client = reqwest::Client::builder()
+        let client = bk_trust::client()
             .dns_resolver(Arc::new(PublicOnly { lookup, allow_private }))
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(TIMEOUT)

@@ -8,7 +8,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use bk_codex::{CodexAgent, Options};
@@ -28,6 +28,14 @@ const fs = require('node:fs');
 const here = __dirname;
 if (process.argv[2] === '--version') { console.log('codex-cli 0.200.1'); process.exit(0); }
 const say = (message) => process.stdout.write(JSON.stringify(message) + '\n');
+const mode = () => { try { return fs.readFileSync(here + '/mode', 'utf8'); } catch { return ''; } };
+// The server that runs chats, not the one that only asks a copy whether it speaks the protocol.
+const serving = process.argv.includes('thread_unload_delay_secs=0');
+// A program that hangs doesn't end because its input does: only a kill ends it.
+if (process.argv[2] === 'app-server') {
+  if (serving) fs.appendFileSync(here + '/servers', process.pid + '\n');
+  if (mode()) setTimeout(() => process.exit(0), 300000);
+}
 const tell = (method, params) => say({ method, params });
 let bridge, policy, asked = 0, copies = 0;
 const waiting = new Map();
@@ -77,8 +85,16 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   if (!method) { waiting.get(id)?.(result); return; }
   if (id === undefined) return;
   const answer = (value) => say({ id, result: value });
-  if (method === 'initialize') return answer({ userAgent: 'botkins/9.8.7 (stand-in)' });
-  if (method === 'account/read') return answer(JSON.parse(fs.readFileSync(here + '/account.json', 'utf8')));
+  if (method === 'initialize') {
+    if (mode() === 'never says hello' || (mode() === 'server never says hello' && serving)) return;
+    return answer({ userAgent: 'botkins/9.8.7 (stand-in)' });
+  }
+  if (method === 'account/read') {
+    const account = () => answer(JSON.parse(fs.readFileSync(here + '/account.json', 'utf8')));
+    if (mode() === 'never tells the account') return;
+    if (mode() === 'slow') return void setTimeout(account, 5000);
+    return account();
+  }
   if (method === 'model/list') return answer({ data: [{ id: 'gpt-test', model: 'gpt-test', displayName: 'GPT Test', isDefault: true, supportedReasoningEfforts: [] }] });
   if (method === 'thread/start' || method === 'thread/resume') {
     bridge = params.config['mcp_servers.botkins']; policy = params.approvalPolicy;
@@ -135,6 +151,21 @@ impl World {
         self.folder.path()
     }
 
+    /// How the stand-in misbehaves from now on.
+    fn mode(&self, mode: &str) {
+        fs::write(self.path().join("mode"), mode).unwrap();
+    }
+
+    /// A ChatGPT plan's sign-in file, with made-up values.
+    fn plan_on_disk(&self) {
+        fs::write(self.path().join("home/auth.json"), r#"{"tokens":{"access_token":"made-up","account_id":"one"}}"#).unwrap();
+    }
+
+    /// The processes of the servers that were started.
+    fn servers(&self) -> Vec<String> {
+        fs::read_to_string(self.path().join("servers")).unwrap_or_default().lines().map(str::to_owned).collect()
+    }
+
     /// What `account/read` answers from now on; the sign-in file changes as it does with Codex's.
     fn account(&self, kind: &str) {
         let account = match kind {
@@ -146,19 +177,24 @@ impl World {
         fs::write(self.path().join("account.json"), account.to_string()).unwrap();
         let file = self.path().join("home/auth.json");
         match kind {
-            "chatgpt" | "own and a plan" => fs::write(file, r#"{"tokens":{"access_token":"made-up","account_id":"one"}}"#).unwrap(),
+            "chatgpt" | "own and a plan" => self.plan_on_disk(),
             "chatgpt in the keychain" => drop(fs::remove_file(file)),
             kind => fs::write(file, kind).unwrap(),
         }
     }
 
     fn agent(&self) -> CodexAgent {
+        self.agent_at(&self.path().join("home"))
+    }
+
+    /// The agent for another folder of Codex, with the same data folder of Botkins.
+    fn agent_at(&self, home: &Path) -> CodexAgent {
         let script = self.path().join("codex").to_string_lossy().into_owned();
         let mut options = CliOptions::new("codex", Some(&self.path().join("data")));
         options.override_path = Some(Arc::new(move || Some(script.clone())));
         CodexAgent::new(Options {
             cli: ProviderCli::new(options),
-            home: Some(self.path().join("home")),
+            home: Some(home.to_owned()),
             data_dir: Some(self.path().join("data")),
             version: "1.0.0".into(),
         })
@@ -320,6 +356,244 @@ async fn a_program_that_dies_with_a_call_open_ends_the_turn_and_names_it() {
     assert_eq!(world.workspace.events("tool.execution_complete")[0].data["success"], false);
     assert_eq!(world.sent("turn/start").len(), 1);
     agent.stop().await;
+}
+
+/// Opens three chats at once on a plan whose Codex hangs, then one more: none waits for Codex.
+async fn chats_on_the_plan(agents: &Agents) {
+    let began = Instant::now();
+    let model = model();
+    let (one, two, three) = tokio::join!(agents.of(&model), agents.of(&model), agents.of(&model));
+    assert!(one.is_none() && two.is_none() && three.is_none(), "the gateway answers them");
+    assert!(began.elapsed() < Duration::from_secs(4), "three chats took {:?}", began.elapsed());
+    let next = Instant::now();
+    assert!(agents.of(&model).await.is_none());
+    assert!(next.elapsed() < Duration::from_millis(500), "the next chat took {:?}", next.elapsed());
+}
+
+fn still_runs(process: &str) -> bool {
+    std::process::Command::new("kill").args(["-0", process]).output().is_ok_and(|done| done.status.success())
+}
+
+#[tokio::test]
+async fn a_codex_that_never_says_hello_does_not_hold_up_a_plan() {
+    let world = World::new("chatgpt").await;
+    world.mode("never says hello");
+    let agents = Agents::new(vec![Arc::new(world.agent())]);
+    chats_on_the_plan(&agents).await;
+    let began = Instant::now();
+    agents.connected(json!([{"id": "codex", "name": "ChatGPT", "connected": false}])).await;
+    assert!(began.elapsed() < Duration::from_secs(15), "the list of plans took {:?}", began.elapsed());
+    agents.stop().await;
+}
+
+#[tokio::test]
+async fn a_server_that_hangs_is_started_once_and_ended_with_the_host() {
+    for hangs in ["server never says hello", "never tells the account"] {
+        let world = World::new("chatgpt").await;
+        world.mode(hangs);
+        let agents = Agents::new(vec![Arc::new(world.agent())]);
+        chats_on_the_plan(&agents).await;
+        // Where the program takes longer to be found than a chat waits, it starts after them.
+        let started = async {
+            while world.servers().is_empty() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        assert!(tokio::time::timeout(Duration::from_secs(20), started).await.is_ok(), "{hangs}: no program was started");
+        assert_eq!(world.servers().len(), 1, "{hangs}: one program for all of them");
+
+        // Five minutes on, Codex is asked again, and the chat still doesn't wait long.
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(5 * 60 + 1)).await;
+        tokio::time::resume();
+        // The first look's own time ran out with the jump: it is let go of its program before the next.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let again = Instant::now();
+        assert!(agents.of(&model()).await.is_none());
+        assert!(again.elapsed() > Duration::from_secs(2) && again.elapsed() < Duration::from_secs(4), "{hangs}: {:?}", again.elapsed());
+
+        let stopping = Instant::now();
+        agents.stop().await;
+        assert!(stopping.elapsed() < Duration::from_secs(5), "{hangs}: stop took {:?}", stopping.elapsed());
+        let gone = async {
+            while world.servers().iter().any(|process| still_runs(process)) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        assert!(tokio::time::timeout(Duration::from_secs(10), gone).await.is_ok(), "{hangs}: a program was left running");
+    }
+}
+
+#[tokio::test]
+async fn a_codex_that_answers_late_is_used_from_the_next_chat_on() {
+    // Codex keeps another sign-in where only Codex reads it: its files speak of the plan alone.
+    let world = World::new("amazonBedrock").await;
+    world.plan_on_disk();
+    world.mode("slow");
+    let agent = world.agent();
+    let began = Instant::now();
+    assert!(!agent.runs(&model()).await, "the plan answers while Codex doesn't");
+    assert!(began.elapsed() < Duration::from_secs(4), "the chat took {:?}", began.elapsed());
+    let used = async {
+        while !agent.runs(&model()).await {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    };
+    assert!(tokio::time::timeout(Duration::from_secs(20), used).await.is_ok(), "Codex's answer was never used");
+    agent.stop().await;
+}
+
+/// A chat with a Codex that takes longer than a plan is waited for, beside a ChatGPT sign-in from before.
+async fn slow_beside_a_plan(auth: Value, config: &str, asked_before: bool) {
+    let world = World::new("amazonBedrock").await;
+    let home = world.path().join("home");
+    let mut held = json!({"tokens": {"access_token": "made-up", "account_id": "one"}});
+    held.as_object_mut().unwrap().extend(auth.as_object().cloned().unwrap());
+    fs::write(home.join("auth.json"), held.to_string()).unwrap();
+    fs::write(home.join("config.toml"), config).unwrap();
+    let agent = world.agent();
+    if asked_before {
+        assert!(agent.runs(&model()).await, "Codex answers");
+        agent.changed();
+    }
+    world.mode("slow");
+    assert!(agent.runs(&model()).await, "a chat went to the ChatGPT plan: {config:?}, asked before: {asked_before}");
+    agent.stop().await;
+}
+
+#[tokio::test]
+async fn a_slow_codex_never_sends_what_is_paid_elsewhere_to_an_old_plan() {
+    tokio::join!(
+        // Amazon Bedrock, Google Cloud, a profile, a company's rule, and an API key in both of its forms.
+        slow_beside_a_plan(json!({}), "model = \"gpt-test\"\nmodel_provider = \"amazon-bedrock\"\n", false),
+        slow_beside_a_plan(json!({}), "model_provider = \"google-vertex\"\n[model_providers.google-vertex]\nname = \"Google Cloud\"\n", false),
+        slow_beside_a_plan(json!({}), "profile = \"work\"\n", false),
+        slow_beside_a_plan(json!({}), "forced_login_method = \"api\"\n", false),
+        slow_beside_a_plan(json!({"auth_mode": "apikey", "OPENAI_API_KEY": "made-up"}), "", false),
+        slow_beside_a_plan(json!({"OPENAI_API_KEY": "made-up"}), "", false),
+        // Nothing on the disk tells, but Codex said so before.
+        slow_beside_a_plan(json!({"auth_mode": "chatgpt"}), "# model_provider = \"amazon-bedrock\"\n", true),
+    );
+}
+
+/// The first chat after a start: whether Codex's own program answers it, and how long that took to say.
+async fn after_a_start(world: &World) -> (bool, Duration) {
+    first_chat(world.agent()).await
+}
+
+async fn first_chat(agent: CodexAgent) -> (bool, Duration) {
+    let began = Instant::now();
+    let runs = agent.runs(&model()).await;
+    let took = began.elapsed();
+    agent.stop().await;
+    (runs, took)
+}
+
+/// A Codex on Amazon Bedrock that was asked once and is slow since. Its files speak of the ChatGPT plan from before alone.
+async fn elsewhere_and_slow() -> World {
+    let world = World::new("amazonBedrock").await;
+    world.plan_on_disk();
+    assert!(after_a_start(&world).await.0, "Codex answers");
+    world.mode("slow");
+    world
+}
+
+fn kept(world: &World) -> PathBuf {
+    world.path().join("data/last-sign-in")
+}
+
+/// The plan answers the first chat, and Codex isn't waited for long.
+fn on_the_plan((runs, took): (bool, Duration), why: &str) {
+    assert!(!runs && took < Duration::from_secs(4), "{why}: Codex answers it: {runs}, after {took:?}");
+}
+
+#[tokio::test]
+async fn what_codex_said_last_still_counts_after_a_restart() {
+    let world = elsewhere_and_slow().await;
+    assert!(after_a_start(&world).await.0, "a chat went to the ChatGPT plan after a restart");
+
+    // Codex notes a trusted folder in its configuration: that is no new sign-in.
+    fs::write(world.path().join("home/config.toml"), "[projects.\"/work\"]\ntrust_level = \"trusted\"\n").unwrap();
+    assert!(after_a_start(&world).await.0, "a chat went to the ChatGPT plan after a change that is none of the sign-in");
+
+    // One line, the same length whatever the sign-in, and nothing of it.
+    let line = fs::read_to_string(kept(&world)).unwrap();
+    let hash = line.strip_prefix("1 elsewhere ").expect("the line");
+    assert!(hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()), "{line}");
+    assert_eq!(fs::metadata(kept(&world)).unwrap().permissions().mode() & 0o077, 0, "only the person reads it");
+}
+
+#[tokio::test]
+async fn a_new_sign_in_while_botkins_was_closed_counts_and_not_the_answer_before() {
+    let to_the_plan = async {
+        let world = elsewhere_and_slow().await;
+        fs::write(world.path().join("home/auth.json"), r#"{"tokens":{"access_token":"made-up, and new","account_id":"one"}}"#).unwrap();
+        on_the_plan(after_a_start(&world).await, "signed in to the plan");
+        // Once Codex says so too, nothing is kept.
+        world.account("chatgpt");
+        world.mode("");
+        let agent = world.agent();
+        assert!(!agent.runs(&model()).await);
+        let told = async {
+            while kept(&world).exists() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        assert!(tokio::time::timeout(Duration::from_secs(20), told).await.is_ok(), "the answer from before is still kept");
+        agent.stop().await;
+    };
+    let out = async {
+        let world = elsewhere_and_slow().await;
+        world.account("out");
+        fs::remove_file(world.path().join("home/auth.json")).unwrap();
+        // No plan is there to answer: Codex says it, after its five seconds.
+        let (runs, took) = after_a_start(&world).await;
+        assert!(!runs && took > Duration::from_secs(4), "signed out: {runs} after {took:?}");
+        assert!(!kept(&world).exists());
+    };
+    let to_a_key = async {
+        let world = World::new("chatgpt").await;
+        on_the_plan(after_a_start(&world).await, "the plan");
+        world.account("apiKey");
+        fs::write(
+            world.path().join("home/auth.json"),
+            r#"{"auth_mode":"apikey","OPENAI_API_KEY":"made-up","tokens":{"access_token":"made-up","account_id":"one"}}"#,
+        )
+        .unwrap();
+        world.mode("slow");
+        assert!(after_a_start(&world).await.0, "a chat went to the ChatGPT plan after a sign-in with a key");
+        assert!(!kept(&world).exists(), "the files say it themselves");
+    };
+    let another_folder = async {
+        let world = elsewhere_and_slow().await;
+        let (one, two) = (world.path().join("home"), world.path().join("home-two"));
+        fs::create_dir(&two).unwrap();
+        fs::copy(one.join("auth.json"), two.join("auth.json")).unwrap();
+        // The same time and length, so that only the folder is another.
+        let changed = fs::metadata(one.join("auth.json")).unwrap().modified().unwrap();
+        fs::File::options().write(true).open(two.join("auth.json")).unwrap().set_modified(changed).unwrap();
+        on_the_plan(first_chat(world.agent_at(&two)).await, "another folder of Codex");
+    };
+    tokio::join!(to_the_plan, out, to_a_key, another_folder);
+}
+
+#[tokio::test]
+async fn a_kept_answer_that_cannot_be_told_counts_as_none() {
+    let worlds = [None, Some("".to_owned()), Some("???".into()), Some("elsewhere".into()), Some("version".into()), Some("half".into()), Some("bytes".into())];
+    let each = worlds.into_iter().map(|damage| async move {
+        let world = elsewhere_and_slow().await;
+        let file = kept(&world);
+        let line = fs::read_to_string(&file).unwrap();
+        match damage.as_deref() {
+            None => fs::remove_file(&file).unwrap(),
+            Some("version") => fs::write(&file, line.replacen('1', "2", 1)).unwrap(),
+            Some("half") => fs::write(&file, &line[..line.len() / 2]).unwrap(),
+            Some("bytes") => fs::write(&file, [0xff, 0xfe]).unwrap(),
+            Some(text) => fs::write(&file, text).unwrap(),
+        }
+        on_the_plan(after_a_start(&world).await, &format!("{damage:?}"));
+    });
+    futures_util::future::join_all(each).await;
 }
 
 #[tokio::test]

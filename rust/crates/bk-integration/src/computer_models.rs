@@ -46,7 +46,7 @@ pub struct ComputerModels {
 impl ComputerModels {
     pub fn new(ws: &Arc<Workspace>, plans: &Arc<Plans>, engine: &Arc<TurnEngine>, harness: Arc<dyn Harness>) -> Arc<Self> {
         // A redirect could take the key elsewhere.
-        let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(CONNECT_WAIT).build().ok();
+        let http = bk_trust::client().redirect(reqwest::redirect::Policy::none()).connect_timeout(CONNECT_WAIT).build().ok();
         Arc::new(Self { ws: Arc::downgrade(ws), plans: Arc::downgrade(plans), engine: Arc::downgrade(engine), http, harness })
     }
 

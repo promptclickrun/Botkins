@@ -26,13 +26,21 @@ use bk_next::{
     bridge::Bridge,
     failure::{Failure, Outcome},
 };
-use bk_plans::{provider::Provider, providers::codex::Codex as Plan, resolver::ProviderCli};
+use bk_plans::{
+    files::{private_dir, write_atomic},
+    provider::Provider,
+    providers::codex::Codex as Plan,
+    resolver::ProviderCli,
+};
 use bk_proto::session::Spec;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use tokio::{sync::watch, task::JoinSet, time::Instant};
 
 use crate::{
     server::{Link, failed},
+    session::hex_of,
     wire::text,
 };
 
@@ -40,6 +48,10 @@ use crate::{
 const KEEP_WARM: Duration = Duration::from_secs(30 * 60);
 const MAX_WARM: usize = 6;
 const LIST_WAIT: Duration = Duration::from_secs(15);
+/// What a chat waits for Codex to say how it is signed in, when only the ChatGPT plan on the disk can answer it.
+const PLAN_WAIT: Duration = Duration::from_secs(3);
+/// How long the plan is then used without asking again.
+const PLAN_KEPT: Duration = Duration::from_secs(5 * 60);
 
 /// What a run of this agent is given.
 pub struct Options {
@@ -74,6 +86,9 @@ impl SignIn {
     }
 }
 
+/// What a look at the sign-in finds: how Codex is signed in, None when it isn't installed, or why that can't be told.
+type Looked = Outcome<Option<SignIn>>;
+
 /// What the answer about the sign-in was true of.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Stamp {
@@ -95,6 +110,12 @@ pub(crate) struct Shared {
     link: tokio::sync::Mutex<Option<(Stamp, Arc<Link>)>>,
     known: Mutex<Option<(Stamp, SignIn)>>,
     asking: tokio::sync::Mutex<()>,
+    /// The newest look at the sign-in, which whoever asks while it is under way waits for too.
+    look: Mutex<Option<(Stamp, watch::Receiver<Option<Looked>>)>>,
+    /// The looks that run, ended with the agent.
+    looks: Mutex<JoinSet<()>>,
+    /// Codex didn't say in time: until then the plan answers.
+    passed_over: Mutex<Option<(Stamp, Instant)>>,
     pub(crate) store: Store,
     warm: Mutex<Vec<Warm>>,
     used: AtomicU64,
@@ -168,6 +189,23 @@ fn stamp_of(file: &Path) -> Option<(SystemTime, u64)> {
     std::fs::metadata(file).ok().and_then(|found| Some((found.modified().ok()?, found.len())))
 }
 
+/// What Codex's configuration names when something else than the sign-in in `auth.json` may answer.
+const ELSEWHERE: [&str; 5] = ["model_provider", "profile", "preferred_auth_method", "forced_login_method", "cli_auth_credentials_store"];
+
+/// Whether Codex's files speak of the ChatGPT sign-in alone. In doubt it says no, and Codex is waited for.
+fn only_plan(home: &Path) -> bool {
+    let auth = std::fs::read(home.join("auth.json")).ok().and_then(|raw| serde_json::from_slice::<Value>(&raw).ok()).unwrap_or_default();
+    let plan = text(&auth, "auth_mode").map_or(auth["OPENAI_API_KEY"].is_null(), |mode| mode == "chatgpt");
+    // What a company sets for a whole computer is in a folder of the system.
+    let system = if cfg!(windows) { std::env::var_os("ProgramData").map(|data| Path::new(&data).join("OpenAI/Codex")) } else { Some("/etc/codex".into()) };
+    let folders = [Some(home.to_owned()), system];
+    let mut files = folders.iter().flatten().flat_map(|folder| ["config.toml", "managed_config.toml"].map(|name| folder.join(name)));
+    plan && files.all(|file| match std::fs::read_to_string(file) {
+        Ok(config) => !config.lines().any(|line| !line.trim_start().starts_with('#') && ELSEWHERE.iter().any(|key| line.contains(key))),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    })
+}
+
 /// The provider a choice of model is of. A choice from before may name its connection only.
 fn owner(model: &Map<String, Value>) -> &str {
     let named = |key: &str| model.get(key).and_then(Value::as_str).map(str::trim).filter(|named| !named.is_empty());
@@ -216,14 +254,66 @@ impl Shared {
         Ok(link)
     }
 
-    /// How Codex is signed in: kept until the sign-in changes. None when Codex isn't installed.
-    async fn sign_in(&self) -> Outcome<Option<SignIn>> {
+    /// How Codex is signed in: kept until the sign-in changes.
+    ///
+    /// Where the ChatGPT plan on the disk is all there is, it can answer a chat without Codex, so a program that hangs isn't waited for long.
+    /// The look goes on, and what it finds counts from the next chat on.
+    async fn sign_in(self: &Arc<Self>) -> Looked {
+        let stamp = self.stamp();
+        if let Some(sign_in) = self.known(stamp) {
+            return Ok(Some(sign_in));
+        }
+        let plan = self.plan_answers(stamp);
+        if plan && self.passed_over.lock().is_some_and(|(at, until)| at == stamp && Instant::now() < until) {
+            return Ok(Some(SignIn::Plan));
+        }
+        let mut look = self.look(stamp);
+        let answer = async move {
+            let told = look.wait_for(Option::is_some).await.ok().and_then(|told| told.clone());
+            told.unwrap_or_else(|| Err(Failure::new("Botkins stopped asking Codex.")))
+        };
+        if !plan {
+            return answer.await;
+        }
+        tokio::time::timeout(PLAN_WAIT, answer).await.unwrap_or_else(|_| {
+            tracing::warn!("Codex didn't say in time how it is signed in: the ChatGPT plan answers for now.");
+            *self.passed_over.lock() = Some((stamp, Instant::now() + PLAN_KEPT));
+            Ok(Some(SignIn::Plan))
+        })
+    }
+
+    fn known(&self, stamp: Stamp) -> Option<SignIn> {
+        self.known.lock().as_ref().filter(|(at, _)| *at == stamp).map(|(_, sign_in)| sign_in.clone())
+    }
+
+    /// Joins the look under way for these files, or starts one. It runs on its own, so that one who gives up
+    /// neither ends it nor leaves its program behind.
+    fn look(self: &Arc<Self>, stamp: Stamp) -> watch::Receiver<Option<Looked>> {
+        let mut newest = self.look.lock();
+        // Unchanged and not closed: nothing told yet.
+        if let Some((at, answer)) = newest.as_ref()
+            && *at == stamp
+            && answer.has_changed().is_ok_and(|told| !told)
+        {
+            return answer.clone();
+        }
+        let (tell, answer) = watch::channel(None);
+        let shared = self.clone();
+        let mut looks = self.looks.lock();
+        while looks.try_join_next().is_some() {}
+        looks.spawn(async move {
+            let _ = tell.send(Some(shared.ask_codex().await));
+        });
+        *newest = Some((stamp, answer.clone()));
+        answer
+    }
+
+    /// Asks Codex, one look at a time. Only a good answer is kept.
+    async fn ask_codex(&self) -> Looked {
         let _one = self.asking.lock().await;
         let stamp = self.stamp();
-        if let Some((at, sign_in)) = self.known.lock().as_ref()
-            && *at == stamp
-        {
-            return Ok(Some(sign_in.clone()));
+        if let Some(sign_in) = self.known(stamp) {
+            return Ok(Some(sign_in));
         }
         if self.options.cli.locate().await.map_err(|error| Failure::new(error.message()))?.is_none() {
             return Ok(None);
@@ -239,6 +329,7 @@ impl Shared {
             None if self.plan_on_disk() => SignIn::Plan,
             None => SignIn::Own,
         };
+        self.keep_answer(&sign_in, stamp);
         // Nothing here will talk to Codex for this sign-in, so its program isn't left running.
         if matches!(sign_in, SignIn::Plan | SignIn::Out) {
             let mut held = self.link.lock().await;
@@ -258,6 +349,58 @@ impl Shared {
     /// Whether the ChatGPT route has what it needs, as the gateway looks for it.
     fn plan_on_disk(&self) -> bool {
         self.options.home.as_ref().is_some_and(|home| bk_gateway::chatgpt::sign_in(home).is_ok())
+    }
+
+    /// Whether the plan may answer before Codex said how it is signed in. An old ChatGPT sign-in can lie beside an API key, Amazon Bedrock
+    /// or Google Cloud, and what is paid for there must not go to the plan because Codex is slow.
+    fn plan_answers(&self, stamp: Stamp) -> bool {
+        // What Codex said last: since this start, else what was kept of it.
+        let since_start = self.known.lock().as_ref().map(|(_, last)| last.runs_here());
+        !since_start.unwrap_or_else(|| self.was_elsewhere(stamp)) && self.files_say_plan()
+    }
+
+    /// Whether Codex's files speak of the ChatGPT plan alone. Codex can still be signed in another way that only it can read.
+    fn files_say_plan(&self) -> bool {
+        self.plan_on_disk() && self.options.home.as_deref().is_some_and(only_plan)
+    }
+
+    /// Where it is kept across restarts that Codex, last asked, was signed in otherwise than its files say.
+    fn elsewhere_file(&self) -> Option<PathBuf> {
+        self.options.data_dir.as_ref().map(|folder| folder.join("last-sign-in"))
+    }
+
+    /// What the file says for this folder of Codex and this sign-in file. A new sign-in or another folder makes another line, so an old
+    /// answer counts for neither. Nothing of the sign-in is in it: the line names a hash of the folder's path and of the file's time and length.
+    fn elsewhere_line(&self, stamp: Stamp) -> Option<String> {
+        let mut of = Sha256::new();
+        of.update(self.options.home.as_ref()?.as_os_str().as_encoded_bytes());
+        let (changed, length) = stamp.auth?;
+        of.update(changed.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_nanos().to_le_bytes());
+        of.update(length.to_le_bytes());
+        Some(format!("1 elsewhere {}", hex_of(of.finalize().as_slice())))
+    }
+
+    /// Whether Codex said so before this start. A file that is missing, damaged or from another version says nothing.
+    fn was_elsewhere(&self, stamp: Stamp) -> bool {
+        let kept = self.elsewhere_file().and_then(|file| std::fs::read_to_string(file).ok());
+        kept.is_some() && kept == self.elsewhere_line(stamp)
+    }
+
+    /// Keeps it for the next start, only where the files can't tell. After any other answer nothing is kept.
+    fn keep_answer(&self, sign_in: &SignIn, stamp: Stamp) {
+        let Some(file) = self.elsewhere_file() else { return };
+        let line = if sign_in.runs_here() && self.files_say_plan() { self.elsewhere_line(stamp) } else { None };
+        let kept = match (&line, file.parent()) {
+            (Some(_), _) if self.was_elsewhere(stamp) => Ok(()),
+            (Some(line), Some(folder)) => private_dir(folder).map_err(bk_base::Error::from).and_then(|()| write_atomic(&file, line.as_bytes())),
+            _ => match std::fs::remove_file(&file) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+                _ => Ok(()),
+            },
+        };
+        if let Err(error) = kept {
+            tracing::warn!("could not keep how Codex was signed in: {error}");
+        }
     }
 
     /// The window Codex said a model has: the only place it is said for a model outside its catalog.
@@ -328,6 +471,9 @@ impl CodexAgent {
             link: tokio::sync::Mutex::new(None),
             known: Mutex::new(None),
             asking: tokio::sync::Mutex::new(()),
+            look: Mutex::new(None),
+            looks: Mutex::default(),
+            passed_over: Mutex::new(None),
             store,
             warm: Mutex::default(),
             used: AtomicU64::new(0),
@@ -434,6 +580,9 @@ impl Agent for CodexAgent {
     }
 
     async fn stop(&self) {
+        // A look under way ends first, and with it the program it was starting.
+        let mut looks = std::mem::take(&mut *self.0.looks.lock());
+        looks.shutdown().await;
         let link = self.0.link.lock().await.take();
         self.0.warm.lock().clear();
         self.0.lister.stop().await;

@@ -32,7 +32,7 @@ pub struct HttpFetch {
 impl HttpFetch {
     /// A transport that never follows a redirect and has no deadline of its own: callers set theirs.
     pub fn new() -> Result<Self, Failure> {
-        let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().map_err(|e| Failure::transport(e.to_string()))?;
+        let client = bk_trust::client().redirect(reqwest::redirect::Policy::none()).build().map_err(|e| Failure::transport(e.to_string()))?;
         Ok(Self { client })
     }
 
