@@ -216,6 +216,11 @@ regular tool list. Restricted sources-only turns, Botkins legacy and other harne
     the window kept free). `keepPercent` has no equivalent and is not mapped.
   - *Tool search.* Claude models use the bridge's tool_search, not the gateway's in-request deferral,
     because the engine names Botkins' tools with the bridge prefix.
+  - *Nothing but compaction takes tool results out.* The host in Rust sends every result until the chat
+    is compacted as Settings say (`autoCompactPercent`, `compactKeepPercent`, `compactOnResumeMinutes`).
+    What the next point says of clearing tool output is the JavaScript host and Botkins up to 0.18.4. A
+    chat with stubs from then gets its results back, all at once, when the whole request stays below the
+    set point and fits the window. Older images are still left out.
   - *What a chat's requests were changed by is kept with the chat.* The gateway clears stale tool
     output in batches, leaves old images out and adds the model meter's lines (harness/
     botkins-context.mjs, `BotkinsSession.filterResult`). The engine keeps none of that, so each chat's is
