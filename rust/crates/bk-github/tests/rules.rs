@@ -160,6 +160,13 @@ async fn nothing_polls_while_no_trigger_waits_for_github() {
     let workflow = world.github_workflow("Mentions", mention_config()).await;
     // A saved workflow starts disabled until it is resumed.
     world.call("workflowResume", vec![workflow.clone().into()]).await.expect("resumed");
+    // The first look begins at once. The timer is for the next one, and is there when that look is over.
+    for _ in 0..500 {
+        if world.github.is_scheduled() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     assert!(world.github.is_scheduled(), "no timer for an enabled trigger with a repository");
     assert_eq!(world.github.schedule().len(), 1);
     world.call("workflowPause", vec![workflow.clone().into()]).await.expect("paused");
