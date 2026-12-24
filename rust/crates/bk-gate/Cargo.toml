@@ -1,0 +1,36 @@
+[package]
+name = "bk-gate"
+description = "The gate between the network and the workspace: devices, sessions, pairing and sealing."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bk-base = { path = "../bk-base" }
+bk-core = { path = "../bk-core" }
+bk-ipc = { path = "../bk-ipc" }
+bk-link = { path = "../bk-link" }
+bk-linkhost = { path = "../bk-linkhost" }
+bk-linksync = { path = "../bk-linksync" }
+bk-proto = { path = "../bk-proto" }
+bk-relay = { path = "../bk-relay" }
+bk-team = { path = "../bk-team" }
+bytes = "1"
+if-addrs = "0.14"
+indexmap = "2"
+parking_lot = "0.12"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["sync", "rt", "time", "macros"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+tracing.workspace = true
+url = "2"
+
+[dev-dependencies]
+bk-engine = { path = "../bk-engine" }
+bk-state = { path = "../bk-state" }
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

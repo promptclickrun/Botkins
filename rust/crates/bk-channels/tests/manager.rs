@@ -1,0 +1,353 @@
+//! The channel manager at work in a workspace: the same scenarios the JavaScript ChannelManager played
+//! (tests/gen/manager.mjs), step by step, with what each answered and what went out.
+
+mod common;
+
+use bk_base::{Json, JsonMut, Map, Value, json};
+use bk_channels::adapter::Event;
+use bk_core::{Begin, Channels, Event as Host, Turn};
+use bk_state::Message;
+use common::world::World;
+use regex::Regex;
+
+/// The same ids, times and codes as the generator wrote.
+struct Normalizer {
+    ids: Vec<String>,
+    conn: Regex,
+    uuid: Regex,
+    code: Regex,
+}
+
+impl Normalizer {
+    fn new() -> Self {
+        Self {
+            ids: Vec::new(),
+            conn: Regex::new("ch_[0-9a-f]{12}").expect("pattern"),
+            uuid: Regex::new("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").expect("pattern"),
+            code: Regex::new("(approve code |pair approve |matches code \")[A-Z0-9]{6}").expect("pattern"),
+        }
+    }
+
+    fn name(&mut self, id: &str, prefix: &str) -> String {
+        let at = match self.ids.iter().position(|known| known == id) {
+            Some(at) => at,
+            None => {
+                self.ids.push(id.to_owned());
+                self.ids.len() - 1
+            }
+        };
+        format!("{prefix}{at}")
+    }
+
+    fn text(&mut self, text: &str) -> String {
+        let mut out = String::new();
+        let mut last = 0;
+        let conns: Vec<_> = self.conn.find_iter(text).map(|found| (found.start(), found.end())).collect();
+        for (start, end) in conns {
+            out.push_str(&text[last..start]);
+            out.push_str(&self.name(&text[start..end], "<conn "));
+            last = end;
+        }
+        out.push_str(&text[last..]);
+        let text = out;
+        let mut out = String::new();
+        let mut last = 0;
+        let uuids: Vec<_> = self.uuid.find_iter(&text).map(|found| (found.start(), found.end())).collect();
+        for (start, end) in uuids {
+            out.push_str(&text[last..start]);
+            out.push_str(&self.name(&text[start..end], "<id "));
+            last = end;
+        }
+        out.push_str(&text[last..]);
+        self.code.replace_all(&out, "${1}CODE").into_owned()
+    }
+
+    fn walk(&mut self, value: &Value, key: &str) -> Value {
+        match value {
+            Value::String(text) => {
+                let text = self.text(text);
+                if key == "code" { Value::String("CODE".into()) } else { Value::String(text) }
+            }
+            Value::Array(items) => Value::Array(items.iter().map(|item| self.walk(item, key)).collect()),
+            Value::Object(map) => {
+                let mut out = Map::new();
+                for (k, v) in map {
+                    let changed = match v {
+                        Value::Number(_)
+                            if ["time", "createdAt", "updatedAt", "lastEventAt", "expiresAt", "addedAt", "connectedAt", "nextRetryAt"]
+                                .contains(&k.as_str()) =>
+                        {
+                            Value::String("T".into())
+                        }
+                        Value::String(_) if k == "date" => Value::String("D".into()),
+                        _ => self.walk(v, k),
+                    };
+                    out.insert(k.clone(), changed);
+                }
+                Value::Object(out)
+            }
+            other => common::norm(other),
+        }
+    }
+}
+
+fn answer(result: bk_base::Result<Value>) -> Value {
+    match result {
+        Ok(value) => json!({"ok": value}),
+        Err(error) => json!({"err": error.message()}),
+    }
+}
+
+/// Replaces "$0" in a step's destinations with the first connection's id.
+fn resolve(value: &Value, first: &str) -> Value {
+    serde_json::from_str(&serde_json::to_string(value).expect("json").replace("$0", first)).expect("json")
+}
+
+async fn play(steps: &[Value]) -> Value {
+    let world = World::new();
+    let ws = &world.ws;
+    let manager = &world.manager;
+    world.settle().await;
+    let (mut conns, mut last_code): (Vec<String>, String) = (Vec::new(), String::new());
+    let mut answers = Vec::new();
+    for step in steps {
+        let op = step.text("op").unwrap_or_default();
+        let at = step.at("conn").as_u64().unwrap_or(0) as usize;
+        let id = conns.get(at).cloned();
+        let id_value = id.clone().map(Value::String).unwrap_or(Value::Null);
+        let named = step.has("conn");
+        let first = conns.first().cloned().unwrap_or_else(|| "$0".into());
+        let result: bk_base::Result<Value> = match op {
+            "add" => {
+                let added = manager.add(ws, step.at("input")).await;
+                if let Ok(added) = &added {
+                    conns.push(added.text("id").unwrap_or_default().to_owned());
+                }
+                added
+            }
+            "list" => Ok(manager.list_in(&ws.read())),
+            "update" => manager.update(ws, &id_value, step.at("patch")).await,
+            "enable" => manager.update(ws, &id_value, &json!({"enabled": true})).await,
+            "remove" => manager.remove(ws, &Value::String(id.clone().unwrap_or_else(|| "ch_gone".into()))).await,
+            "pause" => manager.pause(ws, &id_value).await,
+            "resume" => manager.resume(ws, &id_value).await,
+            "bind" => manager.bind(ws, &id_value, step.at("bot"), step.at("options")).await,
+            "setPolicy" => manager.set_policy(ws, &id_value, step.at("patch")),
+            "test" => manager.test(ws, &id_value).await,
+            "pairList" => Ok(Value::Array(manager.pair_list(ws, &id_value))),
+            "pairApprove" => manager.pair_approve(ws, &Value::String(last_code.clone()), &id_value).await,
+            "pairDeny" => manager.pair_deny(ws, &Value::String(last_code.clone()), &id_value),
+            "logs" => manager.logs(
+                ws,
+                if named { &id_value } else { &Value::Null },
+                &if step.at("options").is_null() { json!({}) } else { step.at("options").clone() },
+            ),
+            "notifyDestinations" => Ok(Value::Array(manager.notify_destinations(ws, if named { &id_value } else { &Value::Null }))),
+            "checkNotify" => manager
+                .check_notify_targets(
+                    ws,
+                    &resolve(step.at("targets"), &first),
+                    resolve(step.at("keep"), &first).as_array().map(Vec::as_slice).unwrap_or_default(),
+                )
+                .map(Value::Array),
+            "describeNotify" => {
+                Ok(json!(manager.describe_notify_targets(ws, resolve(step.at("targets"), &first).as_array().map(Vec::as_slice).unwrap_or_default())))
+            }
+            "notify" => Ok(manager
+                .notify(ws, &resolve(step.at("target"), &first), step.text("title").unwrap_or_default(), step.text("body").unwrap_or_default(), "src-1")
+                .await),
+            "webhook" => {
+                let request = json!({"method": "POST", "headers": {}, "rawBody": serde_json::to_string(step.at("body")).expect("json")});
+                manager.handle_webhook(ws, step.text("route").unwrap_or_default(), &request).await
+            }
+            "inbound" => manager.handle_inbound(id.as_deref().unwrap_or(""), Event::new(step.at("event").clone())).await.map(|outcome| {
+                let mut out = Map::new();
+                out.put("decision", outcome.decision.clone());
+                if let Some(reason) = &outcome.reason {
+                    out.put("reason", reason.clone());
+                }
+                if let Some(code) = &outcome.code {
+                    last_code.clone_from(code);
+                    out.put("code", code.clone());
+                }
+                if let Some(chat) = &outcome.chat_id {
+                    out.put("chatId", chat.clone());
+                }
+                if let Some(host) = &outcome.remote_host_id {
+                    out.put("remoteHostId", host.clone());
+                }
+                Value::Object(out)
+            }),
+            "interim" | "finish" => {
+                let index = step.at("chat").as_u64().unwrap_or(0) as usize;
+                let (chat, bot, run) = {
+                    let state = ws.read();
+                    let chat = &state.chats()[state.chats().len() - 1 - index];
+                    (chat.id.clone(), chat.bot_id.clone(), world.engine.runs.lock().get(&chat.id).cloned().expect("a turn was started"))
+                };
+                if op == "interim" {
+                    {
+                        let mut state = ws.write();
+                        let held = state.chat_mut(&chat).expect("chat");
+                        let mut message = Message {
+                            role: "assistant".into(),
+                            text: step.text("text").map(str::to_owned),
+                            run_id: Some(run.clone()),
+                            interim: Some(true),
+                            ..Message::default()
+                        };
+                        message.time = Some(0);
+                        held.messages.push(message);
+                    }
+                    let turn = Turn::new(ws, Begin { chat_id: chat, run_id: run, bot_id: bot, ..Begin::default() });
+                    manager.interim(ws, &turn);
+                } else {
+                    {
+                        let mut state = ws.write();
+                        let held: Vec<String> = state
+                            .chat(&chat)
+                            .map(|held| {
+                                held.messages
+                                    .iter()
+                                    .filter(|m| m.role == "assistant" && m.run_id.as_deref() == Some(run.as_str()) && m.interim == Some(true))
+                                    .filter_map(|m| m.text.clone())
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        for reply in step.list("replies") {
+                            let interim = reply.flag("interim") == Some(true);
+                            let text = reply.text("text").unwrap_or_default().to_owned();
+                            if interim && held.contains(&text) {
+                                continue;
+                            }
+                            let held_chat = state.chat_mut(&chat).expect("chat");
+                            held_chat.messages.push(Message {
+                                role: "assistant".into(),
+                                text: Some(text),
+                                run_id: Some(run.clone()),
+                                interim: interim.then_some(true),
+                                ..Message::default()
+                            });
+                        }
+                        if let Some(row) = state.run_mut(&run) {
+                            row.status = "Completed".into();
+                            for (key, value) in step.at("run").as_object().into_iter().flatten() {
+                                row.extra.insert(key.clone(), value.clone());
+                            }
+                        }
+                    }
+                    ws.tell(Host::Turn { chat, run });
+                }
+                world.settle().await;
+                Ok(Value::Null)
+            }
+            other => panic!("unknown step {other}"),
+        };
+        world.settle().await;
+        answers.push(answer(result));
+    }
+
+    let mut names = Normalizer::new();
+    let answers: Vec<Value> = answers.iter().map(|each| names.walk(each, "")).collect();
+    let sent: Vec<Value> = world.sent.lock().iter().map(|each| names.walk(each, "")).collect();
+    let submits: Vec<Value> = world
+        .engine
+        .submits
+        .lock()
+        .iter()
+        .map(|each| {
+            let attachments = each.options.get("attachments").cloned().unwrap_or_else(|| json!([]));
+            names.walk(
+                &json!({"chat": each.chat, "text": each.text, "attachments": attachments, "title": each.options.get("title").cloned().unwrap_or(Value::Null)}),
+                "",
+            )
+        })
+        .collect();
+    let alerts: Vec<Value> = world.alerts.0.lock().iter().map(|each| names.walk(each, "")).collect();
+    let chats: Vec<Value> = {
+        let state = ws.read();
+        state
+            .chats()
+            .iter()
+            .rev()
+            .map(|chat| {
+                let mut out = Map::new();
+                out.put("title", chat.title.clone().unwrap_or_default());
+                out.put("botId", chat.bot_id.clone());
+                if let Some(channel) = chat.extra.get("channel") {
+                    out.put("channel", channel.clone());
+                }
+                if let Some(established) = chat.established {
+                    out.put("established", established);
+                }
+                if let Some(restart) = chat.extra.get("restartSession") {
+                    out.put("restartSession", restart.clone());
+                }
+                out.put("messages", chat.messages.len());
+                names.walk(&Value::Object(out), "")
+            })
+            .collect()
+    };
+    let mut vault: Vec<String> = world.vault.0.lock().values().cloned().collect();
+    vault.sort();
+    for id in conns {
+        manager.stop_connection(&id).await;
+    }
+    json!({"answers": answers, "sent": sent, "submits": submits, "alerts": alerts, "chats": chats, "vault": vault})
+}
+
+fn sorted(mut value: Value) -> Value {
+    if let Some(list) = value.get_mut("vault").and_then(Value::as_array_mut) {
+        list.sort_by_key(|item| item.as_str().unwrap_or_default().to_owned());
+    }
+    value
+}
+
+async fn scenario(name: &str) {
+    let all = common::golden("manager.json");
+    let case = all.at(name);
+    let steps = case.list("steps").to_vec();
+    let got = play(&steps).await;
+    let want = case.at("expected").clone();
+    let (got, want) = (sorted(common::norm(&got)), sorted(common::norm(&want)));
+    for key in ["answers", "sent", "submits", "alerts", "chats", "vault"] {
+        if key == "answers" {
+            for (at, (got, want)) in got.list(key).iter().zip(want.list(key)).enumerate() {
+                assert_eq!(got, want, "{name}: step {at} ({}) answered differently", steps[at].text("op").unwrap_or_default());
+            }
+            assert_eq!(got.list(key).len(), want.list(key).len(), "{name}: the count of answers");
+        } else {
+            assert_eq!(got.at(key), want.at(key), "{name}: {key}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pairing_is_asked_before_a_stranger_reaches_a_model() {
+    scenario("pairing").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_policy_refuses_in_the_words_of_the_javascript() {
+    scenario("denials").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rate_limits_and_the_daily_cap() {
+    scenario("limits").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn replies_interim_lines_and_rebinding() {
+    scenario("replies").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn adding_changing_testing_and_removing_connections() {
+    scenario("management").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn notifications_to_approved_destinations_only() {
+    scenario("notify").await;
+}

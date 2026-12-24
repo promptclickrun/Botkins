@@ -8,4 +8,4 @@ export { GRANT_CAPABILITY, GRANT_LEVELS, grantMessage } from "./grant.mjs";
 export { DEFAULT_RELAY_URL, RelayLink } from "./relay.mjs";
 export { DEFAULT_STUN_URL, PEER_CAPABILITY, PeerHost, cleanIceServers, peerConfigFromEnv, resolveHostIceServers } from "./peer.mjs";
 export { BUILTIN_ROLES, EVERYONE_GROUP, MEMBER_PREFERENCE_FIELDS, TEAM_METHODS, authorize, cleanGroup, cleanRole, filterParts, formatCode, normalizeCode, teamPart } from "./team.mjs";
-export { isRoutineChat } from "./routine-chat.mjs";
+export { isQuietRoutineChat, isRoutineChat, isUnread } from "./routine-chat.mjs";

@@ -47,8 +47,9 @@ test("Tools and context offers no harness choice and keeps its own settings, wha
 });
 
 test("no message or answer sends a person to the retired Runtime page", () => {
-  const desktop = fileURLToPath(new URL("..", import.meta.url));
-  const files = globSync(["desktop/**/*.{mjs,json}", "src/**/*.{ts,tsx}", "../mobile/src/**/*.{ts,tsx}"], { cwd: desktop, exclude: ["desktop/generated/**"] });
-  assert.ok(files.length > 500);
-  assert.deepEqual(files.filter((file) => /Settings › (Advanced › )?Runtime/.test(readFileSync(desktop + file, "utf8"))), []);
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  // What is in the packages. The JavaScript host in desktop/desktop is frozen and in none of them (desktop/AGENTS.md).
+  const files = globSync(["rust/crates/*/src/**/*.{rs,json}", "desktop/desktop/{shell,skills}/**/*.{mjs,json}", "desktop/src/**/*.{ts,tsx}", "mobile/src/**/*.{ts,tsx}"], { cwd: root });
+  assert.ok(files.some((file) => file.endsWith(".rs")) && files.length > 500);
+  assert.deepEqual(files.filter((file) => /Settings › (Advanced › )?Runtime/.test(readFileSync(root + file, "utf8"))), []);
 });

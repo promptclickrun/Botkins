@@ -53,6 +53,14 @@ export function isPrivateAddress(address) {
   return (g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xffc0) === 0xfec0 || (g[0] & 0xff00) === 0xff00;
 }
 
+/** This computer's own addresses. A bot may show a site that runs here, such as one it is building. */
+export const loopback = (address) => address === "::1" || /^127\./.test(address) || /^::ffff:127\./i.test(address);
+/** True for an address literal on the local network (not this computer's own): never shown. */
+export const localNetworkLiteral = (host) => {
+  const address = String(host ?? "").replace(/^\[|\]$/g, "");
+  return isIP(address) !== 0 && isPrivateAddress(address) && !loopback(address);
+};
+
 const decode = (s) =>
   s.replace(/&(amp|lt|gt|quot|#39|apos|#x27);/g, (m, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", apos: "'", "#x27": "'" })[e] ?? m);
 /** Reads a page's preview fields. Patterns are bounded so hostile markup can't make parsing slow. */

@@ -87,11 +87,13 @@ export type Prefs = {
   threadsMenuWidth: number | null;
   /** The Botkin that Start session on the Apple Watch talks to, for each computer (serverId → bot id). Missing: the first visible bot. */
   watchPrimary: Record<string, string>;
+  /** Opening Botkins in CarPlay starts a talk with the main bot. Off: it opens on the team and waits for a tap. */
+  carListens: boolean;
   /** What this phone last knew of the person's primary bot, for each computer and person: a bot that is gone is asked about, never quietly replaced. */
   primaries?: Record<string, KeptPrimary>;
 };
 export type PanelPin = { spaceId: string; panelId: string };
-const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "bands", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, toldNotices: [], homeBot: null, carouselOrders: {}, inboxOrders: {}, inboxCleared: [], openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, watchPrimary: {} };
+const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "bands", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, toldNotices: [], homeBot: null, carouselOrders: {}, inboxOrders: {}, inboxCleared: [], openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, watchPrimary: {}, carListens: true };
 
 export const usePrefs = create<Prefs>(() => defaults);
 export const usePrefsReady = create<boolean>(() => false);
@@ -153,6 +155,7 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
     inboxCleared: fingerprints(saved.inboxCleared),
     inboxDismissed: dismissed?.day === new Date().setHours(0, 0, 0, 0) && Array.isArray(dismissed.refs)
       ? { day: dismissed.day, refs: fingerprints(dismissed.refs) } : undefined,
+    carListens: saved.carListens !== false,
     homeBot: isId(saved.homeBot) ? saved.homeBot : null,
     openSpaces: ids(saved.openSpaces),
     computerOrder: ids(saved.computerOrder),

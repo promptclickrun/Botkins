@@ -1,0 +1,50 @@
+[
+  {
+    "source": "rust/crates/bk-cards/src/a2ui_host.rs",
+    "client": "paired phone protocol",
+    "route": "Chat > Plan > Read, edit and accept",
+    "action": "Read a plan, save a new revision, attempt to accept the old one and accept the new one twice.",
+    "outcome": "Both hosts refused the stale revision. The second acceptance returned an idempotent receipt. Exactly one continuation sent the edited document to the scripted model and completed the reply.",
+    "test": "rust/tests/parity/scenarios/turns.mjs"
+  },
+  {
+    "source": "rust/crates/bk-integration/src/card_actions.rs",
+    "client": "paired phone protocol",
+    "route": "Chat > Goal letter > Mark read",
+    "action": "Ask the goal tool for an existing dated letter and press its read button.",
+    "outcome": "Both hosts returned a goal_letter receipt with read set to true. The goal then reported the same read state. No extra model request followed the button.",
+    "test": "rust/tests/parity/scenarios/turns.mjs"
+  },
+  {
+    "source": "rust/crates/bk-integration/src/card_actions.rs",
+    "client": "paired phone protocol",
+    "route": "Chat > Workflow output > Check again",
+    "action": "Start a manual workflow, then invoke the button in its output card.",
+    "outcome": "Both hosts returned a workflow receipt with a new run ID. The next card belonged to that run and the same workflow. No model was configured for this action.",
+    "test": "rust/tests/parity/scenarios/turns.mjs"
+  },
+  {
+    "source": "rust/crates/bk-integration/src/card_actions.rs",
+    "client": "paired phone protocol",
+    "route": "Chat > Waiting workflow > Approve the checklist",
+    "action": "Approve an output card while its workflow is waiting and repeat the same approval after completion.",
+    "outcome": "Both hosts resumed the original run. A second press returned an idempotent receipt. One workflow run completed and produced one approval message, without a model turn.",
+    "test": "rust/tests/parity/scenarios/turns.mjs"
+  },
+  {
+    "source": "rust/crates/bk-integration/src/card_actions.rs",
+    "client": "paired phone protocol",
+    "route": "Project chat > Files > Latest attachment",
+    "action": "Request the same report in two replies and inspect project attachments after each.",
+    "outcome": "Each reply had a distinct source message and artifact ID. Both hosts kept one project attachment pointing to the latest message. No card action needed a continuation.",
+    "test": "rust/tests/parity/scenarios/turns.mjs"
+  },
+  {
+    "source": "rust/crates/bk-integration/src/card_actions.rs",
+    "client": "paired team member protocol",
+    "route": "Team chat > Message attachments > Resolve session files",
+    "action": "Send a member's chat three media references covering its own session, another chat and a symlink to the other file.",
+    "outcome": "After one model request both hosts listed the member's own file. The member's phone received its name and two null results. Resolution started no model continuation.",
+    "test": "rust/tests/parity/scenarios/turns.mjs"
+  }
+]

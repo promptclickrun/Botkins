@@ -75,7 +75,7 @@ Pair the phone app, and your team goes with you.
 
 ### Tools and connections
 
-- **Per-bot tool policy & on-demand loading.** Choose **Always**, **On demand**, or **Off** per tool family or individual tool in each bot's **Tools** settings (desktop and phone), or from a terminal with `botkins bots tools list <bot>` and `botkins bots tools set <bot> <family|tool> <always|deferred|off>`. Only **Always** tools are sent directly on every turn; **On demand** tools stay out of the prompt until needed and are loaded through native deferral (Copilot SDK, Claude Code MCP search) or Botkins' `tool_search` / `tool_get` / `tool_call` bridge, keeping the prompt prefix cache-stable while showing the real tool names in activity.
+- **Per-bot tool policy & on-demand loading.** Choose **Always**, **On demand**, or **Off** per tool family or individual tool in each bot's **Tools** settings (desktop and phone), or from a terminal with `botkins bots tools list <bot>` and `botkins bots tools set <bot> <family|tool> <always|deferred|off>`. Only **Always** tools are sent directly on every turn; **On demand** tools stay out of the prompt until needed and are found with `tool_search`, keeping the prompt prefix cache-stable while showing the real tool names in activity.
 - **Skills.** Teach every bot a task once with a `SKILL.md` folder.
 - **MCP servers.** Add local or remote servers. Sign in with a key, a header or OAuth.
 - **MCP Tasks.** When a connected tool returns a background job, follow it in Activity on desktop or phone. The host checks progress without calling the model and brings the result back to the original chat. [Supported calls and recovery](desktop/docs/terminal.md#mcp-tasks).
@@ -102,7 +102,7 @@ In a private chat, you can ask Botkins to buy from a [connected ACP merchant](de
 
 ### Use Botkins anywhere
 
-- **macOS, Windows and Linux.** Signed and notarized on Mac. Updates check GitHub Releases.
+- **Mac with Apple silicon, Windows, Linux and Docker.** Linux on x64 and arm64. Signed and notarized on Mac. Updates check GitHub Releases.
 - **Headless servers.** Run Botkins as a service on a computer with no screen, and use it from your phone. One command installs it, and `botkins` operates it from a terminal. See [Run Botkins from a terminal](desktop/docs/terminal.md).
 - **External agents.** Give another agent an Inbox and access to selected bots without adding an owner device. See the [integration directory and tested clients](integrations/README.md).
 - **One-click Azure.** Deploy a VM that runs Botkins with its own relay, then open the pairing link it returns on your phone. It works from a phone, with no SSH key. New deployments include a virtual desktop with Chrome that you can see and control after granting access on your phone. See [Botkins on Azure](deploy/azure/README.md).
@@ -168,20 +168,20 @@ See the [full list of events](docs/telemetry.md), the [exact schema](contracts/t
 
 ## Get started
 
-1. Download the app for your computer from [GitHub Releases](https://github.com/promptclickrun/Botkins/releases/latest).
+1. Download the app for your computer from [GitHub Releases](https://github.com/promptclickrun/Botkins/releases/latest): a Mac with Apple silicon, Windows, or Linux (x64 or arm64). 0.18.2 was the last version for Intel Macs.
 2. Open Botkins. Sign in to ChatGPT, Claude or GitHub Copilot. One is enough.
 3. Add your Copilot agents as bots, or create a new bot.
 4. Say hello.
 
 For your phone, get [Botkins for iPhone](https://apps.apple.com/us/app/botkins-your-bots/id6836683371) from the App Store, or join the [Android beta](https://botkins.app/downloads). Then open **Settings → Phone** on your computer and scan the code.
 
-You can update the GitHub Copilot SDK without updating Botkins. On your computer or paired phone, open **Settings → Model providers** and refresh the list. If an update is available, open **GitHub Copilot** and choose **Install when idle**. From a terminal, run [`botkins providers update copilot`](desktop/docs/terminal.md#update-a-model-provider). The update affects only the selected computer's copy of the SDK.
+The GitHub Copilot runtime ships with Botkins and updates with it, so there is nothing to update apart. See [Update a model provider](desktop/docs/terminal.md#update-a-model-provider) for the tools that you do update yourself, such as the Codex CLI.
 
 ## Build from source
 
 | Component | Getting started |
 | --- | --- |
-| [Desktop](desktop/README.md) · Electron | In `desktop/`, run `npm ci`, then `npm start`. |
+| [Desktop](desktop/README.md) · Electron, with the [host](rust/README.md) in Rust | In `desktop/`, run `npm ci`, then `npm start`. |
 | [Mobile](mobile/README.md) · Expo and React Native | In `mobile/`, run `npm ci`. Run `npm start` for Metro, or `npm run ios` to build for an iOS simulator. |
 | [Relay](mobile/relay/README.md) · Cloudflare Worker | In `mobile/relay/`, run `npm ci` and `npm test`. |
 | [Gadget](gadget/README.md) · ESP32 firmware and its contract | In `gadget/`, run `sh firmware/build-host.sh`, then `node --test tests/*.test.mjs`. |

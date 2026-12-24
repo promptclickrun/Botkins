@@ -1,0 +1,1 @@
+[{"id":"obsidian","ok":"npx -y obsidian-mcp-server@3.7.2"},{"id":"firecrawl","ok":"npx -y firecrawl-mcp@3.38.0"},{"id":"brave-search","ok":"npx -y @brave/brave-search-mcp-server@2.1.4"},{"id":"airtable","ok":"npx -y airtable-mcp-server@1.14.0"},{"id":"resend","ok":"npx -y resend-mcp@2.28.0"},{"id":"hubspot","ok":"npx -y @hubspot/mcp-server@0.4.0"}]

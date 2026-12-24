@@ -100,14 +100,16 @@ export class ProfileManager {
       let value = saved?.protected;
       // Until it opens, only the person's next sign-in takes its place (`save`).
       this.locked = !!value;
-      if (value && this.protect?.unwrap) value = this.protect.unwrap(value);
-      else if (saved?.plain && !this.protect) value = saved.plain;
+      const plain = !value && !!saved?.plain;
+      if (plain) value = saved.plain;
+      else if (value && this.protect?.unwrap) value = this.protect.unwrap(value);
       if (typeof value !== "string") return;
       const state = JSON.parse(value);
       this.locked = false;
-      if (!this.protect?.wrap || !this.protect?.unwrap) {
-        // A development/trial folder may not have a keychain. It can remember the person's
-        // local-only choice, but never resurrect a token, verifier or profile-bound retry.
+      if (plain || !this.protect?.wrap || !this.protect?.unwrap) {
+        // A development/trial folder may not have a keychain, and a sign-out may have found it locked.
+        // Such a file can remember the person's local-only choice, but never resurrect a token,
+        // verifier or profile-bound retry.
         this.optedOut = state.optedOut === true;
         this.migrationPrompted = state.migrationPrompted === true;
         this.localLinkDisabled = state.localLinkDisabled === true;
@@ -149,9 +151,16 @@ export class ProfileManager {
       boundHosts: this.boundHosts,
     });
     mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
-    const kept = this.protect?.wrap && this.protect?.unwrap
-      ? { protected: this.protect.wrap(state) }
-      : { plain: JSON.stringify({ version: VERSION, optedOut: this.optedOut, migrationPrompted: this.migrationPrompted }) };
+    const plain = { plain: JSON.stringify({ version: VERSION, optedOut: this.optedOut, migrationPrompted: this.migrationPrompted, localLinkDisabled: this.localLinkDisabled, localDisconnected: this.localDisconnected }) };
+    let kept = plain;
+    if (this.protect?.wrap && this.protect?.unwrap) {
+      try {
+        kept = { protected: this.protect.wrap(state) };
+      } catch (error) {
+        // Signed out there is nothing to protect, and the sign-out also holds with a locked keychain.
+        if (this.session || this.pending) throw error;
+      }
+    }
     const temporary = this.file + ".tmp-" + process.pid + "-" + Math.random().toString(36).slice(2);
     try {
       writeFileSync(temporary, JSON.stringify(kept) + "\n", { mode: 0o600 });
@@ -243,7 +252,8 @@ export class ProfileManager {
   invalidate() {
     this.generation++;
     this.connecting.clear();
-    this.remoteHosts()?.dropProfileBound?.();
+    // A sign-in that doesn't open on this start is kept, and so are the pairings that came with it.
+    if (!this.locked) this.remoteHosts()?.dropProfileBound?.();
     this.session = null;
     this.directory = null;
     this.pending = null;
@@ -375,6 +385,9 @@ export class ProfileManager {
     const deviceId = this.session?.deviceId;
     this.optedOut = optedOut;
     this.migrationPrompted = true;
+    // Signing out also ends a sign-in that doesn't open on this start. Going on without a profile keeps it:
+    // the person was asked because it didn't open, not because it is gone. A trial has no say in it.
+    if (!optedOut && this.protect) this.locked = false;
     // The host's owner binding belongs to the profile. Other trusted installations still use it.
     this.invalidate();
     if (token && deviceId) {

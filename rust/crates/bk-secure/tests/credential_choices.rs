@@ -1,0 +1,367 @@
+//! What asks before a bot uses a saved credential, and what a lasting choice covers (issue 1457).
+//! Everything: no card for a web request, a command, a page fill or a native fill, except for a
+//! member's turn, another agent's turn and a saved deny. Otherwise "Always" covers the site, or the
+//! program or script with any arguments. The secret is in no answer, no card and no audit record.
+#![cfg(unix)]
+
+mod common;
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use bk_base::{Json, JsonMut, Map, Result, Value, json};
+use bk_core::{Answer, Begin, BoxFuture, Responder, Sender, Tool, ToolSource, Turn, Use, Workspace};
+use bk_credentials::credentials::{Credentials, CredentialsOptions};
+use bk_credentials::grants::{CredentialGrants, GrantsOptions};
+use bk_credentials::proton::install::{Download, Fetch};
+use bk_secure::inputs::SecureInputs;
+use bk_secure::outcome::SecureFailure;
+use bk_secure::perform::{Adapters, NativeFill, Perform, Real, Signal, UsePlan, Values};
+use bk_secure::seams::Computer;
+use bk_secure::tools::{Hub, SecureTools};
+use tokio_util::sync::CancellationToken;
+
+const SECRET: &str = "choices-canary-secret-1f8e42b7";
+const SITE: &str = "https://api.example.com/v1/jobs";
+
+/// Records what would have run. A command is really run, by the code that does it.
+#[derive(Default)]
+struct Recorder(Mutex<Vec<String>>);
+
+impl Perform for Recorder {
+    fn perform<'a>(&'a self, plan: &'a UsePlan, values: &'a Values, adapters: &'a Adapters) -> BoxFuture<std::result::Result<Option<Value>, SecureFailure>> {
+        assert!(values.iter().any(|(_, value)| value.expose() == SECRET), "the value reaches the operation");
+        self.0.lock().unwrap().push(plan.operation.clone());
+        if plan.operation == "env_exec" {
+            return Real.perform(plan, values, adapters);
+        }
+        Box::pin(async { Ok(Some(json!({"filled": ["password"], "status": 200, "ok": true}))) })
+    }
+}
+
+struct NoFetch;
+impl Fetch for NoFetch {
+    fn get<'a>(&'a self, _url: &'a str) -> std::pin::Pin<Box<dyn Future<Output = std::io::Result<Download>> + Send + 'a>> {
+        Box::pin(async { Err(std::io::Error::other("no network in tests")) })
+    }
+}
+
+fn credentials(dir: &Path) -> Arc<Credentials> {
+    Credentials::new(CredentialsOptions {
+        dir: dir.into(),
+        wrap: None,
+        search_path: Some(Vec::new()),
+        platform: None,
+        now: None,
+        on_change: None,
+        on_proton_finished: None,
+        fetcher: Arc::new(NoFetch),
+        timer: None,
+        installer: None,
+    })
+}
+
+struct Window;
+impl Computer for Window {
+    fn resolve_cached_secure_target(&self, _target: Option<&Map>) -> Result<Map> {
+        Ok(json!({"pid": 4242, "element_token": "s1:3", "app": "Notes"}).as_object().cloned().unwrap())
+    }
+}
+struct Typist;
+impl NativeFill for Typist {
+    fn set_value(&self, _: Map, _: bk_credentials::secret::Secret, _: &str, _: &str, _: Signal) -> BoxFuture<std::result::Result<Value, SecureFailure>> {
+        Box::pin(async { Ok(json!({})) })
+    }
+}
+
+struct World {
+    ws: Arc<Workspace>,
+    turn: Arc<Turn>,
+    hub: Arc<Hub>,
+    ran: Arc<Recorder>,
+    grants: Arc<Mutex<CredentialGrants>>,
+    key: String,
+    bin: PathBuf,
+    root: PathBuf,
+    _keep: tempfile::TempDir,
+}
+
+fn program(path: &Path, text: &str) {
+    std::fs::write(path, text).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn world_as(approval: &str, sender: Sender) -> World {
+    let keep = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(keep.path()).unwrap();
+    let (bin, data) = (root.join("bin"), root.join("data"));
+    std::fs::create_dir(&bin).unwrap();
+    std::fs::create_dir(&data).unwrap();
+    program(&bin.join("tool"), "#!/bin/sh\nexit 0\n");
+    program(&bin.join("python3.14"), "#!/bin/sh\nexit 0\n");
+    for script in ["one.py", "two.py"] {
+        std::fs::write(root.join(script), format!("# {script}\n")).unwrap();
+    }
+    let ws = common::workspace(&data);
+    {
+        let mut state = ws.write();
+        state.settings_mut().put("approval", approval);
+        for bot in ["pip", "dot"] {
+            state.bots_mut().push(bk_state::Bot { id: bot.into(), ..bk_state::Bot::default() });
+        }
+        state.add_chat(bk_state::Chat { id: "chat".into(), bot_id: "pip".into(), ..bk_state::Chat::default() });
+    }
+    let store = credentials(&root.join("credentials"));
+    let key = store.save(&json!({"name": "Video key", "kind": "api-key", "value": SECRET})).unwrap();
+    let grants =
+        Arc::new(Mutex::new(CredentialGrants::new(GrantsOptions { dir: Some(root.join("grants")), max_uses_per_window: 500, ..GrantsOptions::default() })));
+    let ran = Arc::new(Recorder::default());
+    let mut hub = Hub::new(Arc::new(SecureInputs::new()));
+    hub.perform = ran.clone();
+    hub.credentials = Box::new(move || Some(store.clone()) as Option<Arc<Credentials>>);
+    hub.grants = Some(grants.clone());
+    hub.settings = Box::new(|| json!({}));
+    hub.trusted_exec_dirs = Some(vec![bin.to_string_lossy().into_owned()]);
+    hub.seams.computer = Some(Arc::new(Window));
+    hub.seams.native = Some(Arc::new(Typist));
+    let turn = turn_of(&ws, "pip", sender);
+    World { ws, turn, hub: Arc::new(hub), ran, grants, key, bin, root, _keep: keep }
+}
+
+fn turn_of(ws: &Arc<Workspace>, bot: &str, sender: Sender) -> Arc<Turn> {
+    let turn = Turn::new(ws, Begin { chat_id: "chat".into(), run_id: format!("run-{bot}"), bot_id: bot.into(), sender, ..Begin::default() });
+    assert!(ws.active.begin(&mut ws.write(), &turn));
+    turn
+}
+
+fn world(approval: &str) -> World {
+    world_as(approval, Sender::default())
+}
+
+impl World {
+    /// Uses the credential, answers a card with `answer`, and gives what came back and the cards.
+    async fn used(&self, operation: &str, more: Value, answer: &str) -> (std::result::Result<String, String>, Vec<Value>) {
+        let mut args = more.as_object().cloned().unwrap();
+        args.put("credentialId", self.key.as_str());
+        args.put("operation", operation);
+        let tools: Vec<Tool> = SecureTools::new(self.hub.clone()).tools(&self.ws, &self.turn);
+        let tool = tools.iter().find(|tool| tool.name == "use_credential").unwrap();
+        let using = Use { ws: self.ws.clone(), turn: self.turn.clone(), call_id: "call".into(), args: Value::Object(args), cancel: CancellationToken::new() };
+        let pending = tokio::spawn(tool.run(using));
+        let mut cards = Vec::new();
+        while !pending.is_finished() {
+            for card in self.ws.asks.views() {
+                let by = Responder { person: "owner".into(), device: None, local: true, human: true };
+                self.ws.asks.respond(&self.ws, card.text("id").unwrap(), json!({"action": answer, "reviewed": true}), &by).unwrap();
+                cards.push(card);
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        let said = match pending.await.unwrap() {
+            Ok(Answer::Text(text)) => Ok(text),
+            Ok(_) => panic!("a text was expected"),
+            Err(error) => Err(error.message().to_owned()),
+        };
+        let seen = format!("{said:?} {cards:?} {:?}", self.audit());
+        assert!(!seen.contains(SECRET), "the secret is nowhere in what is said, shown or kept: {seen}");
+        (said, cards)
+    }
+
+    async fn web(&self, operation: &str, url: &str, answer: &str) -> usize {
+        self.used(operation, json!({"destination": url, "header": "Authorization", "prefix": "Key "}), answer).await.1.len()
+    }
+
+    async fn run(&self, name: &str, args: Value, answer: &str) -> (std::result::Result<String, String>, Vec<Value>) {
+        let more = json!({"destination": self.bin.join(name).to_string_lossy(), "args": args, "envVar": "API_KEY", "cwd": self.root.to_string_lossy()});
+        self.used("env_exec", more, answer).await
+    }
+
+    fn audit(&self) -> Vec<Value> {
+        self.grants.lock().unwrap().list_audit(&json!({}))
+    }
+
+    fn ran(&self) -> Vec<String> {
+        std::mem::take(&mut *self.ran.0.lock().unwrap())
+    }
+
+    /// The four kinds of use.
+    fn four(&self) -> [(&'static str, Value); 4] {
+        [
+            ("https_header", json!({"destination": SITE, "header": "Authorization", "prefix": "Key "})),
+            ("env_exec", json!({"destination": self.bin.join("tool").to_string_lossy(), "args": ["list"], "envVar": "API_KEY"})),
+            ("page_fill", json!({"destination": "https://app.example.com/login"})),
+            ("native_fill", json!({"target": {"pid": 4242, "element_token": "s1:3"}})),
+        ]
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_approvals_on_everything_none_of_the_four_uses_shows_a_card() {
+    let world = world("all");
+    for (operation, args) in world.four() {
+        let (said, cards) = world.used(operation, args, "deny").await;
+        assert!(cards.is_empty(), "{operation} asked");
+        assert!(said.expect(operation).contains(r#""applied":true"#), "{operation}");
+        assert_eq!(world.ran(), [operation]);
+        assert_eq!(world.audit()[0].text("outcome"), Some("allowed_by_mode"), "{operation}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_saved_deny_wins_over_everything() {
+    let world = world("ask");
+    for (operation, args) in world.four() {
+        let (_, cards) = world.used(operation, args, "deny_always").await;
+        assert_eq!(cards.len(), 1, "{operation}");
+    }
+    world.ws.write().settings_mut().put("approval", "all");
+    for (operation, args) in world.four() {
+        let (said, cards) = world.used(operation, args, "approve").await;
+        assert!(cards.is_empty(), "{operation} asked");
+        assert!(said.expect_err(operation).starts_with("Blocked: "), "{operation}");
+    }
+    // The deny holds for what an Always would have covered: another way to ask changes nothing.
+    assert_eq!(world.web("bearer_get", "https://queue.example.com/v1", "approve").await, 0);
+    assert_eq!(world.run("tool", json!(["other", "words"]), "approve").await.1.len(), 0);
+    assert!(world.ran().is_empty(), "nothing ran");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deny_of_an_older_version_holds_for_every_web_request_to_that_origin() {
+    let world = world("all");
+    let old = json!({"botId": "pip", "credentialId": world.key, "destination": "https://api.example.com", "operation": "bearer_get", "level": "deny"});
+    world.grants.lock().unwrap().set_grant(&old).unwrap();
+    for operation in ["bearer_get", "https_header", "https_form"] {
+        assert_eq!(world.web(operation, SITE, "approve").await, 0);
+    }
+    assert!(world.ran().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_or_another_agent_never_borrows_everything() {
+    // Another agent's request is asked about, each time.
+    let agent = json!({"kind": "agent", "id": "t3", "name": "T3"}).as_object().cloned();
+    let world = world_as("all", Sender { agent_origin: agent, ..Sender::default() });
+    for (operation, args) in world.four() {
+        let (_, cards) = world.used(operation, args, "deny").await;
+        assert_eq!(cards.len(), 1, "{operation}");
+    }
+    assert!(world.ran().is_empty());
+    // A member's turn isn't given the tool at all, whatever the owner's approvals are.
+    let author = json!({"memberId": "sam", "name": "Sam"}).as_object().cloned();
+    let world = world_as("all", Sender { author, ..Sender::default() });
+    assert!(!SecureTools::new(world.hub.clone()).tools(&world.ws, &world.turn).iter().any(|tool| tool.name == "use_credential"));
+    // A teammate's request that a computer sent on isn't the owner's turn either.
+    let world = world_as("all", Sender::default());
+    world.ws.write().chat_mut("chat").unwrap().extra.put("hostDispatch", true);
+    let (_, cards) = world.used("https_header", world.four()[0].1.clone(), "deny").await;
+    assert_eq!(cards.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn always_for_a_web_request_covers_the_site_and_nothing_else() {
+    let mut world = world("ask");
+    let (_, cards) = world.used("https_header", world.four()[0].1.clone(), "remember").await;
+    assert_eq!(cards.len(), 1);
+    let covers = cards[0].text("covers").unwrap();
+    assert!(covers.contains("any web request") && covers.contains("example.com and its subdomains"), "{covers}");
+    assert!(cards[0].text("detail").unwrap().contains(covers), "an app without the new line shows it in the details");
+    // The same service at another address, and another way to send the key.
+    assert_eq!(world.web("https_header", "https://queue.example.com/v2/status", "deny").await, 0);
+    assert_eq!(world.web("bearer_get", "https://example.com/", "deny").await, 0);
+    // Another site, a site that only looks like it, and another port.
+    for other in ["https://example.org/", "https://example.com.evil.net/", "https://notexample.com/", "https://api.example.com:8443/"] {
+        assert_eq!(world.web("https_header", other, "deny").await, 1, "{other}");
+    }
+    // A page on the site is another matter: filling it still asks.
+    assert_eq!(world.used("page_fill", json!({"destination": "https://app.example.com/login"}), "deny").await.1.len(), 1);
+    // Another bot.
+    world.turn = {
+        world.ws.active.end(&mut world.ws.write(), &world.turn);
+        turn_of(&world.ws, "dot", Sender::default())
+    };
+    assert_eq!(world.web("https_header", SITE, "deny").await, 1, "another bot");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_on_a_shared_host_covers_only_itself() {
+    let world = world("ask");
+    assert_eq!(world.web("https_header", "https://mine.run.app/", "remember").await, 1);
+    assert_eq!(world.web("https_header", "https://mine.run.app/other", "deny").await, 0);
+    assert_eq!(world.web("https_header", "https://theirs.run.app/", "deny").await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn always_for_a_command_covers_the_program_or_the_script_with_any_arguments() {
+    let mut world = world("ask");
+    // A program.
+    let (_, cards) = world.run("tool", json!(["list"]), "remember").await;
+    assert_eq!(cards.len(), 1);
+    assert!(cards[0].text("covers").unwrap().ends_with("/bin/tool with this credential, with any arguments."), "{:?}", cards[0].text("covers"));
+    assert!(world.run("tool", json!(["get", "--id", "7"]), "deny").await.1.is_empty());
+    // A script.
+    let one = world.root.join("one.py").to_string_lossy().into_owned();
+    let (_, cards) = world.run("python3.14", json!(["one.py", "--scene", "1"]), "remember").await;
+    assert_eq!(cards.len(), 1);
+    assert!(cards[0].text("covers").unwrap().contains(&one));
+    assert!(world.run("python3.14", json!([one, "--scene", "2"]), "deny").await.1.is_empty(), "other arguments");
+    assert_eq!(world.run("python3.14", json!(["two.py", "--scene", "1"]), "deny").await.1.len(), 1, "another script");
+    // An option that loads other code isn't covered, nor is code in an argument.
+    assert_eq!(world.run("python3.14", json!(["-m", "one.py"]), "deny").await.1.len(), 1);
+    // The script was changed: it asks again and says why.
+    std::fs::write(world.root.join("one.py"), "# changed\n").unwrap();
+    let (_, cards) = world.run("python3.14", json!(["one.py", "--scene", "3"]), "deny").await;
+    assert_eq!(cards.len(), 1);
+    assert!(cards[0].text("detail").unwrap().contains("the script changed since you allowed it"));
+    // Another bot.
+    world.turn = {
+        world.ws.active.end(&mut world.ws.write(), &world.turn);
+        turn_of(&world.ws, "dot", Sender::default())
+    };
+    assert_eq!(world.run("tool", json!(["list"]), "deny").await.1.len(), 1, "another bot");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_script_the_choice_stays_with_the_exact_command() {
+    let world = world("ask");
+    let (_, cards) = world.run("python3.14", json!(["-c", "print(1)"]), "remember").await;
+    assert!(cards[0].text("covers").unwrap().ends_with("only this exact command, with these arguments."));
+    assert!(world.run("python3.14", json!(["-c", "print(1)"]), "deny").await.1.is_empty());
+    assert_eq!(world.run("python3.14", json!(["-c", "print(2)"]), "deny").await.1.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_script_that_changes_between_the_answer_and_the_start_does_not_run() {
+    let world = world("ask");
+    let args = json!([world.root.join("one.py").to_string_lossy()]);
+    let plan = bk_secure::plan::validate_env_exec(
+        &json!({"command": world.bin.join("python3.14").to_string_lossy(), "args": args, "envVar": "API_KEY"}),
+        world.hub.trusted_exec_dirs.as_deref(),
+    )
+    .unwrap();
+    std::fs::write(world.root.join("one.py"), "# changed\n").unwrap();
+    let refused = bk_secure::plan::validate_env_exec(&plan.to_value(), world.hub.trusted_exec_dirs.as_deref()).expect_err("it changed");
+    assert_eq!(refused.message(), "The script changed since approval; re-approval required.");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_choice_saved_by_an_older_version_keeps_working() {
+    let world = world("ask");
+    let save = |destination: &str, operation: &str| {
+        let grant = json!({"botId": "pip", "credentialId": world.key, "destination": destination, "operation": operation, "level": "always"});
+        world.grants.lock().unwrap().set_grant(&grant).unwrap();
+    };
+    save("https://api.example.com", "https_header");
+    assert_eq!(world.web("https_header", SITE, "deny").await, 0);
+    assert_eq!(world.web("https_header", "https://queue.example.com/", "deny").await, 1, "it covers what it did");
+    let spec = bk_secure::plan::validate_env_exec(
+        &json!({"command": world.bin.join("tool").to_string_lossy(), "args": ["list"], "envVar": "API_KEY", "cwd": world.root.to_string_lossy()}),
+        world.hub.trusted_exec_dirs.as_deref(),
+    )
+    .unwrap();
+    save(&bk_credentials::grants::normalize_destination(&json!("env_exec"), &spec.to_value(), false).unwrap().key, "env_exec");
+    assert!(world.run("tool", json!(["list"]), "deny").await.1.is_empty());
+    assert_eq!(world.run("tool", json!(["get"]), "deny").await.1.len(), 1);
+}

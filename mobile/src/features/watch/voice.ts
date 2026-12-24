@@ -3,7 +3,7 @@
 import { WatchAudioEndpoint } from "./audio";
 import { lastOrNewChat } from "@/features/open/opening";
 import { LiveSessionController, type LiveSessionState, companionLiveKit, selectedLiveProvider } from "@/features/voice/live/session";
-import { useLiveCall } from "@/features/voice/liveCall";
+import { useCarCall, useLiveCall } from "@/features/voice/liveCall";
 import { watchPrimaryBot, watchTalkable, type WatchVoice } from "./model";
 import { usePrefs } from "@/state/prefs";
 import { attempt as tryLink, holdBackgroundLink, isSavedStorageLocked, startBotThread, syncForPush } from "@/state/link";
@@ -75,6 +75,7 @@ export async function startWatchVoice(target: WatchVoiceTarget = {}) {
 
 async function connect(attempt: number, target: WatchVoiceTarget) {
   if (useLiveCall.getState().call) throw new Error("A live voice call is already open on iPhone. End it there before starting from Watch.");
+  if (useCarCall.getState().on) throw new Error("A live voice call is already open in your car.");
   // A suspended phone can still show "online" for a dead path. Let a fresh sync reconnect before
   // starting a chat or a voice session, since either write can take effect even if its reply is lost.
   const synced = await syncForPush(12_000);

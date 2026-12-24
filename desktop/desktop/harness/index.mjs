@@ -1,7 +1,7 @@
 // The harness: what runs a bot's turn (the loop, the tools, the approvals) around the model.
 //
-// Four choices (settings.harness). The apps offer none of them; `botkins preferences set harness`
-//   changes it. The order below (HARNESSES) is the fallback order.
+// Four choices (settings.harness). Settings shows Botkins first, then "Other harnesses": Provider
+//   default, Copilot, Pi (HARNESS_MENU). The order below (HARNESSES) is the fallback order.
 //   Botkins is the default for new workspaces and for defaulted workspaces
 //   that move once via settings.harnessDefaultsVersion when Botkins is available here (Workspace's
 //   loader). Deliberate harness or engine picks stay intact. While nobody chose, a harness whose

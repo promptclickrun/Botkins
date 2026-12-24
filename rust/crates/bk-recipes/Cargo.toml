@@ -1,0 +1,38 @@
+[package]
+name = "bk-recipes"
+description = "Recipes (ready-made cards a bot picks, a person drafts and a market shares) and widgets that keep themselves up to date."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bk-a2ui = { path = "../bk-a2ui" }
+bk-base = { path = "../bk-base" }
+bk-cards = { path = "../bk-cards" }
+bk-core = { path = "../bk-core" }
+bk-routines = { path = "../bk-routines" }
+bk-state = { path = "../bk-state" }
+base64.workspace = true
+crc32fast = "1"
+flate2 = "1"
+libc = "0.2"
+ed25519-dalek.workspace = true
+parking_lot = "0.12"
+regex = "1"
+resvg = { version = "0.45", default-features = false, features = ["text", "raster-images"] }
+rustybuzz = "0.20"
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls"] }
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["sync", "rt", "time", "macros", "fs"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+tracing.workspace = true
+unicode-normalization = "0.1"
+url = "2"
+
+[dev-dependencies]
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "test-util", "net", "io-util"] }

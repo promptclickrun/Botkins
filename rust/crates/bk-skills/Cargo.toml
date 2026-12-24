@@ -1,0 +1,28 @@
+[package]
+name = "bk-skills"
+description = "The skills half of integrations.mjs: shared skills, a bot's bundled, learned and marketplace skills, linked folders and script commands."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bk-base = { path = "../bk-base" }
+bk-core = { path = "../bk-core" }
+bk-learning = { path = "../bk-learning" }
+bk-mcp = { path = "../bk-mcp" }
+bk-memory = { path = "../bk-memory" }
+bk-plugins = { path = "../bk-plugins" }
+bk-service = { path = "../bk-service" }
+bk-state = { path = "../bk-state" }
+parking_lot = "0.12"
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3.23"
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }

@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { FINGERPRINT, checkFiles, checkInstaller, checkMacManifest, checkRelease, checkSignature, expectedFiles, notedPlatforms, parseSums, readFolders, readGitHub } from "../scripts/check-release.mjs";
+import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { FINGERPRINT, checkFiles, checkInstaller, checkMacManifest, checkRelease, checkSignature, compareVersions, expectedFiles, hasLanes, laneOf, notedPlatforms, parseSums, platformsFor, readFolders, readGitHub } from "../scripts/check-release.mjs";
+import { fakeWorld } from "./fixtures/fake-release.mjs";
 
 const VERSION = "1.4.2";
 const sha = (text) => createHash("sha256").update(text).digest("hex");
@@ -43,16 +45,34 @@ function testKey(t) {
   return { fingerprint, sign: (file) => gpg(["--armor", "--detach-sign", "--output", file + ".asc", file]), exportTo: (file) => gpg(["--armor", "--output", file, "--export", fingerprint]) };
 }
 
-test("a release has sixteen files, and only a stable version names one", () => {
+test("a release has fifteen files, and only a stable version names one", () => {
   const names = expectedFiles(VERSION).map((file) => file.name);
-  assert.equal(names.length, 16);
-  assert.equal(new Set(names).size, 16);
-  for (const target of ["linux-x64", "linux-arm64", "macos-x64", "macos-arm64"]) assert.ok(names.includes("botkins-terminal-1.4.2-" + target + ".tar.gz"));
+  assert.equal(names.length, 15);
+  assert.equal(new Set(names).size, 15);
+  for (const target of ["linux-x64", "linux-arm64", "macos-arm64"]) assert.ok(names.includes("botkins-terminal-1.4.2-" + target + ".tar.gz"));
+  assert.ok(!names.includes("botkins-terminal-1.4.2-macos-x64.tar.gz"));
   assert.ok(names.includes("install.sh"));
   // What the desktop app's updaters look for (desktop/updates.mjs).
   for (const name of ["Botkins-1.4.2-arm64-mac.zip", "latest-mac.yml", "botkins-desktop-1.4.2.tar.gz", "botkins-desktop-1.4.2-arm64.tar.gz"]) assert.ok(names.includes(name));
-  assert.deepEqual(expectedFiles(VERSION).filter((file) => file.signed).length, 8);
+  assert.deepEqual(expectedFiles(VERSION).filter((file) => file.signed).length, 7);
   for (const bad of ["1.4", "v1.4.2", "1.4.2-beta.1", ""]) assert.throws(() => expectedFiles(bad), /version like 1\.2\.3/);
+});
+
+test("0.18.2 was the last release with a build for Intel Macs, and the last with no lanes", () => {
+  const before = expectedFiles("0.18.2");
+  assert.equal(before.length, 16);
+  assert.ok(before.some((file) => file.name === "botkins-terminal-0.18.2-macos-x64.tar.gz"));
+  assert.equal(expectedFiles("0.18.3").length, 15);
+  for (const [version, lanes] of [["0.18.2", false], ["0.18.3", true], ["0.19.0", true], ["1.0.0", true], ["0.18.3-preview.1", false], ["0.9.0", false]]) assert.equal(hasLanes(version), lanes, version);
+  assert.ok(compareVersions("0.18.10", "0.18.9") > 0 && compareVersions("0.18.2", "0.18.3") < 0 && compareVersions("1.0.0", "1.0.0") === 0);
+  assert.deepEqual(platformsFor("0.18.3"), ["mac-app", "windows-app", "linux-app-x64", "linux-app-arm64", "terminal-linux-x64", "terminal-linux-arm64", "terminal-macos-arm64", "docker"]);
+  assert.ok(platformsFor("0.18.2").includes("terminal-macos-x64"));
+  assert.deepEqual([laneOf({ draft: true, prerelease: true }), laneOf({ prerelease: true }), laneOf({ prerelease: false })], ["draft", "preview", "stable"]);
+
+  const { files, sums } = whole();
+  const intel = "botkins-terminal-1.4.2-macos-x64.tar.gz";
+  const problems = checkFiles({ version: VERSION, files: new Map(files).set(intel, sha("old")), sums: sums + sha("old") + "  " + intel + "\n" });
+  assert.ok(problems.includes(intel + " is for Intel Macs, and 0.18.2 was the last version for them."), problems.join("\n"));
 });
 
 test("a whole release has no problems", () => {
@@ -76,7 +96,7 @@ test("a release without the terminal host is refused, as every release before it
   const desktopOnly = new Map([...files].filter(([name]) => !name.startsWith("botkins-terminal-") && name !== "install.sh"));
   const desktopSums = sums.split("\n").filter((line) => !line.includes("botkins-terminal-")).join("\n");
   const problems = checkFiles({ version: VERSION, files: desktopOnly, sums: desktopSums });
-  assert.equal(problems.length, 5);
+  assert.equal(problems.length, 4);
   assert.ok(problems.every((problem) => / is missing\. /.test(problem)));
 });
 
@@ -92,7 +112,7 @@ test("checksums: a file left out, a file that changed, a file of another version
   assert.deepEqual(checkFiles({ version: VERSION, files, sums: stale }), ["SHA256SUMS lists botkins-desktop-1.4.1.tar.gz, which is not a file of 1.4.2."]);
 
   assert.deepEqual(parseSums("not a checksum line\n" + sums).problems, ["SHA256SUMS has a line that is not a checksum and a name: not a checksum line"]);
-  assert.deepEqual(parseSums(sums + sums).problems.length, 8);
+  assert.deepEqual(parseSums(sums + sums).problems.length, 7);
 
   const unknown = new Map(files).set("Botkins-1.4.2.AppImage", undefined);
   assert.match(checkFiles({ version: VERSION, files: unknown, sums })[0], /The checksum of Botkins-1\.4\.2\.AppImage is not known here/);
@@ -136,7 +156,7 @@ test("a folder of files is hashed and checked as a whole", { skip: !hasGpg && "G
   key.sign(join(linux, "SHA256SUMS"));
   key.exportTo(join(linux, "botkins-release.asc"));
   const found = await readFolders([mac, linux]);
-  assert.equal(found.files.size, 16);
+  assert.equal(found.files.size, 15);
   assert.deepEqual(checkRelease({ version: VERSION, ...found, fingerprint: key.fingerprint }), []);
 
   writeFileSync(join(linux, "botkins-terminal-1.4.2-macos-arm64.tar.gz"), "changed after signing");
@@ -167,6 +187,26 @@ test("a draft on GitHub is found by its tag, with GitHub's own checksums", (t) =
   assert.deepEqual(calls[1].filter((_, index) => calls[1][index - 1] === "--pattern"), ["SHA256SUMS", "SHA256SUMS.asc", "botkins-release.asc", "latest-mac.yml", "install.sh"]);
   assert.deepEqual(checkFiles({ version: VERSION, files: found.files, sums: bytes.get("SHA256SUMS") }), []);
   assert.throws(() => readGitHub("9.9.9", dir, gh), /GitHub has no release v9\.9\.9/);
+});
+
+test("it says which lane a release is on, and asks no plain release for a \"Platforms:\" line", { skip: process.platform === "win32" ? "A release is made from a Mac or from Linux." : !hasGpg && "GnuPG is not installed" }, async (t) => {
+  const at = await fakeWorld(t, { checks: [] });
+  const script = fileURLToPath(new URL("../scripts/check-release.mjs", import.meta.url));
+  const check = (version = at.version) => spawnSync(process.execPath, [script, version], { encoding: "utf8", env: { ...process.env, PATH: at.bin + delimiter + process.env.PATH, FAKE_GH_DIR: at.dir } });
+  const onlyTheKey = new RegExp("is not whole:\\n\\n  - SHA256SUMS is signed by " + at.key.fingerprint + ", not the Botkins release key \\(" + FINGERPRINT + "\\)\\.\\n\\n");
+  for (const [state, lane, then] of [
+    [{ prerelease: true, draft: true }, "(a draft on GitHub, not on a lane yet)", "Do not publish it."],
+    [{ prerelease: true, draft: false }, "(a prerelease on GitHub, on the preview lane)", "Do not promote it."],
+    [{ prerelease: false, draft: false }, "(published on GitHub, on the stable lane)", "It is already out. The next version has to put this right."],
+  ]) {
+    at.edit((s, release) => Object.assign(release, state));
+    const done = check();
+    assert.equal(done.status, 1, done.stderr);
+    assert.ok(done.stdout.startsWith("Botkins 0.18.3 " + lane + " "), done.stdout);
+    assert.match(done.stdout, onlyTheKey);
+    assert.ok(done.stdout.trimEnd().endsWith(then), done.stdout);
+  }
+  assert.equal(check("0.18.9").status, 2);
 });
 
 test("a preview is checked against the platforms its notes name, and a changed file is found", () => {

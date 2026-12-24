@@ -13,6 +13,9 @@ type LiveCall = {
 
 export const useLiveCall = create<{ call: LiveCall | null }>(() => ({ call: null }));
 
+/** Whether the car has a call. One started on the phone ends it, and one from the Watch waits for it (features/car). */
+export const useCarCall = create<{ on: boolean }>(() => ({ on: false }));
+
 let sequence = 0;
 /** Starts live voice in a chat, or brings its dock back when the call is already on there. */
 export const startLiveCall = (chatId: string, botId: string) => useLiveCall.setState(({ call }) => ({

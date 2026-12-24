@@ -1,0 +1,24 @@
+#!/bin/sh
+# A stand-in for ssh to github.com that the parity tests name in GIT_SSH_COMMAND: it runs git's own server side on a
+# bare repository under $GH_FAKE_GITHUB. It reaches no network. While $GH_FAKE_GITHUB/<owner>.down exists it fails as
+# a lost connection does.
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o | -p | -i) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+shift
+# What git asks ssh to run: git-upload-pack 'owner/name.git'
+set -- $*
+program=$1
+path=$(printf '%s' "$2" | tr -d "'")
+if [ -e "$GH_FAKE_GITHUB/${path%%/*}.down" ]; then
+  echo "ssh: connect to host github.com port 22: Connection refused" >&2
+  exit 255
+fi
+case "$program" in
+  git-upload-pack | git-receive-pack) exec "$program" "$GH_FAKE_GITHUB/$path" ;;
+esac
+exit 1

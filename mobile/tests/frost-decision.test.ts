@@ -222,7 +222,7 @@ test("Frost affects only the background and a staged choice shares one native re
       if (android) assert.ok(blur[0].props.blurTarget);
     }
     const wash = modal.findAllByType("View" as never).find(node => node.props.style?.[1]?.backgroundColor === "#012345")!;
-    assert.equal(wash.props.style[1].opacity, reduced ? 1 : 0.52);
+    assert.equal(wash.props.style[1].opacity, reduced ? 1 : 0.95);
     assert.equal(wash.children.length, 0);
     const [body, footer] = modal.findAllByType("ScrollView" as never);
     assert.ok(body.findByType("Field" as never));
@@ -231,4 +231,12 @@ test("Frost affects only the background and a staged choice shares one native re
     assert.equal(tree.findAllByType("BlurView" as never).length, 0);
     await screen.unmount();
   }
+});
+
+test("a sheet over a chat is solid enough to read over the words behind it", async () => {
+  const { FrostLayer } = decisionKit();
+  const screen = await mount(el(FrostLayer));
+  const fill = screen.root.root.findByProps({ testID: "frost-fill" }).props.style;
+  assert.ok(Object.assign({}, ...fill).opacity >= 0.9);
+  await screen.unmount();
 });

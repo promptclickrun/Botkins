@@ -1,0 +1,58 @@
+// `password-managers` with Proton Pass: what is downloaded, the sign-in it follows, the vaults chosen and disconnecting.
+const D = "\u001b[2J\u0007\u202e";
+const refuse = { $error: { message: "The service says no.", code: "REFUSED" } };
+const plan = { version: "1.2.3", url: "https://proton.example/pass-cli", sha256: "ab".repeat(32), destination: "/opt/pass" };
+const ready = { state: "ready", account: "me@proton.test", expiresAt: "2027-01-02T03:04:05Z" };
+const done = (result) => ({ done: true, result, events: [], next: 9 });
+const step = (events, next = 1) => ({ done: false, events, next });
+const open = { type: "open", url: "Go to https://account.proton.me/pass?x=1 to sign in" };
+const vaults = { type: "choose-vaults", vaults: [{ id: "v1", name: "Personal", suggested: true }, { id: "v2", name: "Work" }, { id: "v3", name: "Twin" }, { id: "v4", name: "Twin" }] };
+const cases = [];
+const add = (name, argv, replies, more) => cases.push({ name: "password-managers " + name, argv: ["password-managers", ...argv], replies, ...more });
+const flow = (...views) => ({ "protonPass.signInRead": { $seq: views }, "protonPass.signInInput": {}, "protonPass.signInCancel": {} });
+const install = (extra = {}) => ({ "protonPass.installPlan": plan, "protonPass.install": { session: "s1" }, ...flow(step([{ type: "step", name: "setting-up" }]), done(ready)), ...extra });
+
+add("install cannot ask", ["install", "proton-pass"], install());
+add("install yes", ["install", "proton-pass", "--yes"], install());
+add("install json", ["install", "proton-pass", "--yes", "--json"], install());
+add("install dirty", ["install", "proton-pass", "--yes"], install({ "protonPass.installPlan": { version: "1" + D, url: "u" + D, sha256: "s" + D, destination: "d" + D }, ...flow(done({ state: "ready", account: "a" + D })) }));
+add("install other state", ["install", "proton-pass", "--yes"], install(flow(done({ state: "signed-out" + D }))));
+add("install expiring", ["install", "proton-pass", "--yes"], install(flow(done({ state: "expiring", expiresAt: 1795000000000 }))));
+add("install failed", ["install", "proton-pass", "--yes"], install(flow({ done: true, error: "Checksum did not match." + D, code: "BAD_SHA", events: [] })));
+add("install failed uncoded", ["install", "proton-pass", "--yes"], install(flow({ done: false, error: "Broke.", events: [] })));
+add("install refused", ["install", "proton-pass", "--yes"], install({ "protonPass.install": refuse }));
+add("install plan refused", ["install", "proton-pass"], { "protonPass.installPlan": refuse });
+add("install wrong", ["install", "keepass"], {});
+add("install usage", ["install"], {});
+add("install two", ["install", "proton-pass", "x"], {});
+
+const signing = (...views) => ({ "protonPass.signInStart": { session: "s2" }, ...flow(...views) });
+add("sign-in no vaults", ["sign-in", "proton-pass"], signing(done(ready)));
+add("sign-in names", ["sign-in", "proton-pass", "--vaults", " Work , Personal,Work "], signing(step([open]), step([vaults], 2), done(ready)));
+add("sign-in names json", ["sign-in", "proton-pass", "--vaults", "Work", "--json"], signing(step([open, vaults]), done(ready)));
+add("sign-in unknown name", ["sign-in", "proton-pass", "--vaults", "Nope"], signing(step([vaults])));
+add("sign-in twin name", ["sign-in", "proton-pass", "--vaults", "Twin"], signing(step([vaults])));
+add("sign-in blank names", ["sign-in", "proton-pass", "--vaults", " , "], signing(step([vaults])));
+add("sign-in empty names", ["sign-in", "proton-pass", "--vaults", ""], signing(done(ready)));
+add("sign-in bad page", ["sign-in", "proton-pass", "--vaults", "Work"], signing(step([{ type: "open", url: "https://evil.test/account.proton.me" }])));
+add("sign-in page forms", ["sign-in", "proton-pass", "--vaults", "Work"], signing(step([{ type: "open", url: "http://account.proton.me/x https://pass.account.proton.me:443/a?b=%20#c" }]), done(ready)));
+add("sign-in extra password", ["sign-in", "proton-pass", "--vaults", "Work"], signing(step([{ type: "extra-password", attempt: 1 }]), step([{ type: "extra-password", attempt: 2 }], 2), done(ready)), { stdin: "first\nsecond\n" });
+add("sign-in extra password none", ["sign-in", "proton-pass", "--vaults", "Work"], signing(step([{ type: "extra-password", attempt: 1 }])), { stdin: "" });
+add("sign-in extra password refused", ["sign-in", "proton-pass", "--vaults", "Work"], { ...signing(step([{ type: "extra-password", attempt: 1 }])), "protonPass.signInInput": refuse }, { stdin: "pw\n" });
+add("sign-in refused", ["sign-in", "proton-pass", "--vaults", "Work"], { "protonPass.signInStart": refuse });
+add("sign-in read refused", ["sign-in", "proton-pass", "--vaults", "Work"], { "protonPass.signInStart": { session: "s2" }, "protonPass.signInRead": refuse, "protonPass.signInCancel": {} });
+add("sign-in cancel refused", ["sign-in", "proton-pass", "--vaults", "Work"], { "protonPass.signInStart": { session: "s2" }, "protonPass.signInRead": refuse, "protonPass.signInCancel": refuse });
+add("sign-in wrong", ["sign-in", "bitwarden"], {});
+add("renew", ["renew", "proton-pass", "--vaults", "Personal"], signing(step([vaults]), done(ready)));
+add("renew no vaults", ["renew", "proton-pass"], {});
+
+const off = (value, extra = {}) => ({ "protonPass.disconnect": value, ...flow(step([open]), done({ state: "disconnected" })), ...extra });
+add("disconnect cannot ask", ["disconnect", "proton-pass"], off({ state: "disconnected" }));
+add("disconnect yes", ["disconnect", "proton-pass", "--yes"], off({ state: "disconnected" }));
+add("disconnect flag", ["disconnect", "proton-pass", "--yes", "--delete-agent"], off({ state: "disconnected" }));
+add("disconnect session", ["disconnect", "proton-pass", "--yes"], off({ session: "s3" }));
+add("disconnect json", ["disconnect", "proton-pass", "--yes", "--json"], off({ state: "disconnected" }));
+add("disconnect dirty", ["disconnect", "proton-pass", "--yes"], off({ state: "gone" + D }));
+add("disconnect refused", ["disconnect", "proton-pass", "--yes"], off(refuse));
+add("disconnect wrong", ["disconnect"], {});
+export default cases;

@@ -28,7 +28,7 @@ import { cleanCommandOptions, cleanHint, parseSkill } from "./skill-format.mjs";
 import { botVoiceField } from "./voice.mjs";
 import { currentBotBundle, templateBundle, templateFileBundle, templateForReader } from "./template-bundle.mjs";
 import { hasAction, roleOfMember, projectAllowed, taskAllowed } from "./team.mjs";
-import { isRoutineChat } from "./routine-chat.mjs";
+import { isQuietRoutineChat, isRoutineChat } from "./routine-chat.mjs";
 import { ROUTINE_RUNS, routineRunDetail, routineRuns } from "./routine-runs.mjs";
 import { TASK_PIPELINES_CAPABILITY, findPipeline, nextStage, normalizeStages, pipelineIdOf, pipelinesFor, sendBackStage } from "./task-pipelines.mjs";
 import { TASK_INTERJECT_CAPABILITY } from "./task-roles.mjs";
@@ -4617,7 +4617,7 @@ export class MockBackend {
     setChatFlags(id, flags) {
       const chat = this.chat(id);
       if (flags.archived && chat.main) throw new Error("Main chat stays in your chats.");
-      Object.assign(chat, isRoutineChat(chat) && flags.unread ? { ...flags, unread: false } : flags);
+      Object.assign(chat, isQuietRoutineChat(chat) && flags.unread ? { ...flags, unread: false } : flags);
     },
     markChatsRead(ids) {
       if (!Array.isArray(ids)) throw new Error("Choose valid chats to mark as read.");
@@ -5427,6 +5427,9 @@ export class MockBackend {
     },
     goBackAppUpdate() {
       return this.updates.goBack();
+    },
+    dismissAppUpdateCopy() {
+      return this.updates.dismissCopy();
     },
     signIn() {},
     cancelSignIn() {},

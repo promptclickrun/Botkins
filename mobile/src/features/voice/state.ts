@@ -92,6 +92,9 @@ export function useVoiceSettings(target?: VoiceHostTarget): VoiceSettings | unde
   return parts.meta?.capabilities?.includes(VOICE_CAPABILITY) ? parts.voice : undefined;
 }
 
+/** The person said on the target computer that AI providers get nothing more from it. */
+export const sharingOff = (target?: VoiceHostTarget): boolean => voicePartsFor(target).settings?.aiSharing === "deny";
+
 /** Who turns speech into text right now. Without voice-v1 it is always the phone. */
 export const sttProvider = (voice = voiceSettings()): SttProvider => voice?.stt.provider ?? "device";
 export const ttsProvider = (voice = voiceSettings()): TtsProvider => voice?.tts.provider ?? "device";

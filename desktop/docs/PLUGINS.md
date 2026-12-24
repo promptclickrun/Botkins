@@ -133,30 +133,27 @@ On the **Botkins harness**, type `/` to see commands from plugins enabled for th
 
 The bot can select an agent from `agents/` with the `profile` field of `subagent_run`. A top-level `profile` sets the default for the batch. Set `profile` on an individual task to override it. Botkins checks all profiles before starting any worker. Each profiled task uses one worker on the Botkins harness with the usual approval rules. A profile's `tools` list can narrow the child's tools. An empty list means no tools. `disable-model-invocation: true` or `infer: false` keeps an agent out of the list.
 
-The **Botkins legacy harness** supports plugin skills, hooks and MCP servers, but does not load these slash commands or subagent profiles.
-
 Commands and profiles use the header's `name` when it is a valid identifier. Otherwise `brief.prompt.md` becomes `brief` and `checker.agent.md` becomes `checker`. Existing chat commands, scripts and skills keep their names. If two plugins supply the same name, the first one loaded wins.
 
-Copilot SDK sessions receive a per-bot plugin directory for supported content. Botkins configures the plugin’s MCP servers and runs supported hook events through SDK handlers. Botkins and Pi sessions get the plugin's MCP servers too, and Botkins runs the plugin's hooks itself, in the order and with the effects the Copilot runtime has:
+A chat gets the plugin's MCP servers, and Botkins runs the plugin's hooks itself:
 
 - `sessionStart` once for each harness process, before the first message. What it adds goes before that message.
 - `userPromptSubmitted` for each message, also for the message an `agentStop` block sends. It can change, add to or block the message.
 - `preToolUse` once for each call, in Botkins' approval step. It can change the arguments, ask the person or deny the call. It can't allow a call by itself.
 - `postToolUse` after a call that ran, and `postToolUseFailure` after one that failed. A refused or stopped call has neither. `postToolUse` can replace the result the model gets, and both can add guidance after it.
 - `agentStop` at the natural end of a turn. A `block` sends its reason as the next message, within Botkins' limits: three times in a row for one plugin, six for one turn. A stopped turn and a turn that ended in an error don't ask.
-- `errorOccurred` for each failed model request. As on Copilot, its answer doesn't change what happens.
+- `errorOccurred` for each failed model request. Its answer doesn't change what happens.
 - `sessionEnd` when Botkins lets the harness process go, or the process ends.
 
 Your own [standalone hooks](HOOKS.md) run at the same points, after the plugins' hooks for each event, so each hook runs once.
 
-`subagentStart` and `subagentStop` are about two kinds of child:
+Botkins runs these events with ChatGPT, Claude and GitHub Copilot plans, OpenCode, OpenRouter, Azure Foundry and OpenAI-compatible endpoints. Grok, Kiro, Antigravity, fx, and Codex with an API key, Amazon Bedrock or Google Cloud run their own conversation, so these hooks don't run on their messages and tool calls.
 
-- **Botkins' own children** (`subagent_run`), on any harness that runs hooks (Botkins, Copilot, Pi). Botkins runs the parent turn's `subagentStart` before the child's first message, and what it adds goes before the child's task. It runs `subagentStop` once when the child has answered, with the child's reply. Its `modifiedResponse` is what the parent gets. A child that fails or is stopped has no `subagentStop`. Each hook is told the child's id (the id `subagent_run` returns), `agentType` `botkins-subagent`, the label, and the parent turn. The child's own session runs the plugin's other hooks with that `agentId`, and no session or subagent hooks of its own. A turn without plugin access gives its children no hooks.
-- **The harness's own children.** Copilot's `task` children run these hooks in the Copilot runtime itself. Pi has no subagents.
+`subagentStart` and `subagentStop` are about Botkins' own subagents (`subagent_run`), with every model. Botkins runs the parent turn's `subagentStart` before the child's first message, and what it adds goes before the child's task. It runs `subagentStop` once when the child has answered, with the child's reply. Its `modifiedResponse` is what the parent gets. A child that fails or is stopped has no `subagentStop`. Each hook is told the child's id (the id `subagent_run` returns), `agentType` `botkins-subagent`, the label, and the parent turn. The child's own session runs the plugin's other hooks with that `agentId`, and no session or subagent hooks of its own. A turn without plugin access gives its children no hooks.
 
-A plugin's `subagentStop` can't keep a child going: Botkins keeps no `block` for this event, on any harness.
+A plugin's `subagentStop` can't keep a child going: Botkins keeps no `block` for this event.
 
-On Botkins and Pi a plugin's server has a short name of its own inside the harness, and Botkins shows it by the plugin's name in approvals and in the activity. A turn without plugin access, a plugin that is off, and a plugin that is not for this bot run no hook. Direct Claude, Codex, OpenCode and ACP sessions use plugin skills only. This release skips plugin language servers and hook entries that specify a matcher. Local MCP processes receive the environment keys configured for that plugin and the system variables required to start the process. A plugin that is switched off or removed loses its tools at the next turn, also in a chat whose harness is still running.
+A plugin's server has a short name of its own inside the harness, and Botkins shows it by the plugin's name in approvals and in the activity. A turn without plugin access, a plugin that is off, and a plugin that is not for this bot run no hook. This release skips plugin language servers and hook entries that specify a matcher. Local MCP processes receive the environment keys configured for that plugin and the system variables required to start the process. A plugin that is switched off or removed loses its tools at the next turn, also in a chat whose harness is still running.
 
 The public plugin contract is `plugins-v1`. Its installed list includes per-bot scope, component descriptions and whether each field has been set. On a paired client, OAuth servers use `signInMcpServer(serverId)`. A preview’s revision identifies the source the person reviewed.
 
