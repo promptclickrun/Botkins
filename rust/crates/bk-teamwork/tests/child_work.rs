@@ -97,6 +97,29 @@ async fn a_list_that_is_made_again_reads_no_steps_from_disk_again() {
     assert_eq!(list()[0].at("latest").text("label"), Some("Another name"));
 }
 
+/// After a start nothing of the list is known yet. Its steps are read before the state is held to make it.
+#[cfg(debug_assertions)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_steps_of_the_first_list_are_read_while_the_state_is_free() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let ws = workspace(dir.path());
+    load(&ws, &busy_day(|at| 100 + at * 5));
+    ws.store().flush().await.expect("saved");
+    assert!(!ws.store().rest(&HashSet::new()), "every step is on disk alone");
+    let store = ws.store();
+    let list = |hub: &Hub| Value::Array(hub.child_work_list(&ws, &ws.read(), NOW));
+    // What it reads when nobody did before.
+    let without = list(&Hub::new(Ports::default()));
+    let (needed, held) = (store.step_page_reads(), store.step_page_reads_held());
+    assert!(needed > 20 && held == needed, "{needed} pages, {held} of them while everyone waited");
+
+    let hub = Hub::new(Ports::default());
+    hub.child_work_ready(&ws, NOW);
+    assert_eq!(store.step_page_reads(), needed * 2, "it reads what the list needs and nothing else");
+    assert_eq!(list(&hub), without);
+    assert_eq!((store.step_page_reads(), store.step_page_reads_held()), (needed * 2, held), "everyone waited while steps were read");
+}
+
 struct Random(u64);
 
 impl Random {

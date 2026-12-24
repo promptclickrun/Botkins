@@ -12,7 +12,7 @@ use bk_spaces::goal_study::{
 };
 
 use crate::{
-    memory::{Env, with_env},
+    memory::{Env, with_copy},
     passes::{Cadence, Ctx, DueCtx, Fut, Pass},
     runner::ModelAsk,
     staging::promote::Outcome,
@@ -81,7 +81,7 @@ impl Pass for GoalStudy {
     fn due<'a>(&'a self, due: &'a DueCtx<'a>) -> Fut<'a, Result<bool>> {
         Box::pin(async move {
             let Some(bot_id) = due.bot_id.filter(|id| is_bot_id(id)) else { return Ok(false) };
-            with_env(due.upkeep, |env| {
+            with_copy(due.upkeep, |env| {
                 let review = env.links.hill.review_filter(env.state, bot_id);
                 Ok(has_owner_chat_activity_since(env.state, env.ground, bot_id, due.last_run_at, Some(&*review)))
             })
@@ -91,13 +91,13 @@ impl Pass for GoalStudy {
     fn run<'a>(&'a self, ctx: &'a Ctx) -> Fut<'a, Result<Option<Value>>> {
         Box::pin(async move {
             let Some(bot_id) = ctx.bot_id.as_deref().filter(|id| is_bot_id(id)) else { return Ok(None) };
-            let prepared = with_env(&ctx.upkeep, |env| {
+            let prepared = with_copy(&ctx.upkeep, |env| {
                 let review = env.links.hill.review_filter(env.state, bot_id);
                 let erased = env.erased_hashes();
                 let study = context(env, ctx, bot_id, &*review, &erased);
                 let private = |space: Option<&str>| space.is_some_and(|id| env.links.spaces.is_private(env.state, id));
                 let learning_private: Option<LearningPrivate<'_>> = if env.policy_on() { Some(&private) } else { None };
-                prepare(env.state, env.ground, env.ground.dir(), &study, learning_private)
+                prepare(env.state, env.ground, &env.dir(), &study, learning_private)
             })?;
             let Some(prepared) = prepared else { return Ok(None) };
             let (reply, cost) = if prepared.ask {
@@ -117,7 +117,7 @@ impl Pass for GoalStudy {
             } else {
                 (None, 0.0)
             };
-            let set = with_env(&ctx.upkeep, |env| finish_with(env, ctx, bot_id, &prepared, reply.as_deref()))?;
+            let set = with_copy(&ctx.upkeep, |env| finish_with(env, ctx, bot_id, &prepared, reply.as_deref()))?;
             Ok(set.map(|set| change_set_value(&set, cost)))
         })
     }
@@ -151,5 +151,5 @@ fn finish_with(env: &Env, ctx: &Ctx, bot_id: &str, prepared: &Prepared, reply: O
     let review = env.links.hill.review_filter(env.state, bot_id);
     let erased = env.erased_hashes();
     let study = context(env, ctx, bot_id, &*review, &erased);
-    finish(env.ground, env.ground.dir(), &study, prepared, reply.map(|text| (text, None)))
+    finish(env.ground, &env.dir(), &study, prepared, reply.map(|text| (text, None)))
 }

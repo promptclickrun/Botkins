@@ -219,6 +219,10 @@ pub fn pattern_key(signal: &Value) -> String {
     format!("said:{}:{}", display(kind), words.join("-"))
 }
 
+/// What [`bot_written`] reads of a turn, for who keeps no more of one than that.
+pub const READ_OF_A_RUN: [&str; 12] =
+    ["id", "chatId", "hillClimber", "upkeep", "panelId", "proactive", "recovery", "reaction", "scheduleId", "taskId", "taskReviewId", "workflowRunId"];
+
 /// Why a turn's input is not the owner's own words (so it records no correction, preference or
 /// turn), or nothing when it is. A turn whose text is bot-written may still record tool failures.
 pub fn bot_written(chat: Option<&Chat>, run: Option<&Run>, message: Option<&Message>, proactive_check: bool) -> Option<&'static str> {

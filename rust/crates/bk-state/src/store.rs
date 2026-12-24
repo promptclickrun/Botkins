@@ -130,7 +130,37 @@ struct Holding {
 /// How long the state may be held before the log names the place.
 const LONG: Duration = Duration::from_millis(250);
 
+/// The same for work on the tables that aren't part of the state.
+const LONG_QUERY: Duration = Duration::from_secs(1);
+
+/// So many turns are copied before others have the state again: a few milliseconds of work on a slow computer.
+const RUNS_AT_ONCE: usize = 1000;
+
+/// What was read back of histories while this thread has the state.
+#[derive(Clone, Copy, Debug, Default)]
+struct ReadBack {
+    /// For the connection, while somebody else read.
+    waited: Duration,
+    /// For the rows themselves: reading and parsing them.
+    took: Duration,
+    /// For what else was asked of the tables.
+    asked: Duration,
+    messages: usize,
+    steps: usize,
+}
+
+impl ReadBack {
+    fn note(with: impl FnOnce(&mut Self)) {
+        if HELD.get() {
+            let mut read = READ_BACK.get();
+            with(&mut read);
+            READ_BACK.set(read);
+        }
+    }
+}
+
 thread_local! {
+    static READ_BACK: std::cell::Cell<ReadBack> = std::cell::Cell::new(ReadBack::default());
     static HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static INNER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -140,6 +170,7 @@ impl Holding {
     fn new() -> Self {
         assert!(!INNER.get(), "the state is asked for by who has a lock that comes after it: ask for the state first");
         assert!(!HELD.replace(true), "the state is asked for again by who has it: pass it on");
+        READ_BACK.take();
         Self { place: Location::caller(), since: Instant::now(), _here: std::marker::PhantomData }
     }
 
@@ -148,11 +179,17 @@ impl Holding {
         let took = begun.elapsed();
         if took >= LONG {
             let waited = begun.saturating_duration_since(self.since).as_millis();
+            let read = READ_BACK.get();
             tracing::warn!(
-                "[slow] the state was held for {} ms at {}:{} (after a wait of {waited} ms)",
+                "[slow] the state was held for {} ms at {}:{} (after a wait of {waited} ms); in that time {} messages and {} steps were read back in {} ms, other tables were read for {} ms, and {} ms went by waiting for the database",
                 took.as_millis(),
                 self.place.file(),
-                self.place.line()
+                self.place.line(),
+                read.messages,
+                read.steps,
+                read.took.as_millis(),
+                read.asked.as_millis(),
+                read.waited.as_millis()
             );
         }
     }
@@ -226,11 +263,13 @@ impl Drop for Writing<'_> {
 
 /// A connection for reading rows back, and for the tables that features keep for themselves.
 pub(crate) struct Database {
-    /// For the tables that aren't part of the state.
+    /// For the tables that aren't part of the state. Whoever has the state asks for a row or two of
+    /// them, and everyone waits for it: nothing here takes long.
     connection: Mutex<Connection>,
-    /// For what is read back of a history. The state is held meanwhile and everyone waits for it, so
-    /// it never waits for the other connection: a search, or the sum of what is stored, takes seconds.
+    /// For what is read back of a history, also while the state is held.
     histories: Mutex<Connection>,
+    /// For what takes seconds in a large workspace, such as a search or the sum of what is stored.
+    long: Mutex<Connection>,
     /// More of a history is in memory than always is.
     kept: AtomicBool,
     /// Somebody should look whether it can go.
@@ -241,7 +280,14 @@ pub(crate) struct Database {
     #[cfg(debug_assertions)]
     step_reads: AtomicU64,
     #[cfg(debug_assertions)]
+    held_page_reads: AtomicU64,
+    #[cfg(debug_assertions)]
+    held_step_reads: AtomicU64,
+    #[cfg(debug_assertions)]
     rests: AtomicU64,
+    /// How often the state was asked for, to read.
+    #[cfg(debug_assertions)]
+    holds: AtomicU64,
 }
 
 impl Store {
@@ -256,6 +302,7 @@ impl Store {
         let database = Arc::new(Database {
             connection: Mutex::new(schema::open(&path).map_err(broken)?),
             histories: Mutex::new(schema::open(&path).map_err(broken)?),
+            long: Mutex::new(schema::open(&path).map_err(broken)?),
             kept: AtomicBool::new(false),
             pending: AtomicBool::new(false),
             retained: tokio::sync::Notify::new(),
@@ -264,7 +311,13 @@ impl Store {
             #[cfg(debug_assertions)]
             step_reads: AtomicU64::new(0),
             #[cfg(debug_assertions)]
+            held_page_reads: AtomicU64::new(0),
+            #[cfg(debug_assertions)]
+            held_step_reads: AtomicU64::new(0),
+            #[cfg(debug_assertions)]
             rests: AtomicU64::new(0),
+            #[cfg(debug_assertions)]
+            holds: AtomicU64::new(0),
         });
         let (state, saved) = load(&connection, &database).map_err(broken)?;
         let outbox = Arc::new(Outbox::default());
@@ -275,6 +328,8 @@ impl Store {
     /// The state, to read. Never keep it across an `await`, and never ask for it twice in one thread.
     #[track_caller]
     pub fn read(&self) -> Reading<'_> {
+        #[cfg(debug_assertions)]
+        self.database.holds.fetch_add(1, Ordering::Relaxed);
         let holding = Holding::new();
         let held = Some(self.held.read());
         Reading { held, begun: Instant::now(), holding }
@@ -288,9 +343,97 @@ impl Store {
         Writing { held, store: self, begun: Instant::now(), holding }
     }
 
-    /// Works on the tables that aren't part of the state. The state must not be held.
+    /// The state as it is now, to look through while everyone else goes on: for who reads files, or a whole history, to decide
+    /// something. The saved forks of the chats and the steps of the turns aren't in it, and a turn has the fields named here alone.
+    /// There can be tens of thousands of turns, so they are copied a part at a time, and others have the state in between.
+    #[track_caller]
+    pub fn copy(&self, of_a_run: &[&str]) -> State {
+        let copy = self.read().copy_but_runs();
+        let mut runs: Vec<Run> = Vec::new();
+        let mut last: Option<String> = None;
+        loop {
+            let state = self.read();
+            let all = state.runs();
+            // New ones come in front, so it goes from the end to the front, and a place is counted from the end. When some
+            // went meanwhile, the place of the one that was copied last is looked up.
+            let is_last = |run: &Run| last.as_ref() == Some(&run.id);
+            let place = all.len().checked_sub(runs.len()).filter(|at| all.get(*at).is_some_and(is_last)).or_else(|| all.iter().position(is_last));
+            let before = place.unwrap_or_else(|| {
+                runs.clear();
+                all.len()
+            });
+            let from = before.saturating_sub(RUNS_AT_ONCE);
+            runs.extend(all[from..before].iter().rev().map(|run| run.only(of_a_run)));
+            if from == 0 {
+                break;
+            }
+            last = Some(all[from].id.clone());
+        }
+        runs.reverse();
+        copy.with_runs(runs)
+    }
+
+    /// Whether this thread has the state. Who is about to read many files asks for a [`Self::copy`] instead.
+    pub fn is_held() -> bool {
+        HELD.get()
+    }
+
+    /// Reads messages that are on disk alone into memory while the state is free, so that whoever is about to look at them
+    /// doesn't read them while everyone waits. `which` names chats and the places in them. They stay until nobody needs
+    /// them ([`Self::rest`]).
+    #[track_caller]
+    pub fn read_ahead(&self, which: impl FnOnce(&State) -> Vec<(String, std::ops::Range<usize>)>) {
+        let wanted: Vec<(String, Rows<Message>, Vec<std::ops::Range<usize>>)> = {
+            let state = self.read();
+            let mut places: HashMap<String, Vec<std::ops::Range<usize>>> = HashMap::new();
+            which(&state).into_iter().for_each(|(chat, place)| places.entry(chat).or_default().push(place));
+            state.chats().iter().filter_map(|chat| Some((chat.id.clone(), chat.messages.clone(), places.remove(&chat.id)?))).collect()
+        };
+        let mut read: HashMap<String, Rows<Message>> = HashMap::new();
+        for (id, rows, places) in wanted {
+            let found = places.into_iter().map(|place| rows.fetch(place.start, place.end));
+            if found.collect::<Vec<_>>().contains(&true) {
+                read.insert(id, rows);
+            }
+        }
+        if read.is_empty() {
+            return;
+        }
+        let state = self.read();
+        for chat in state.chats() {
+            if let Some(rows) = read.get(&chat.id) {
+                chat.messages.adopt(rows);
+            }
+        }
+        drop(state);
+        self.database.history_retained();
+    }
+
+    /// Works on the tables that aren't part of the state. What takes long goes to [`Self::with_long`]:
+    /// others ask while they hold the state, and everyone waits for them.
+    #[track_caller]
     pub fn with<T>(&self, work: impl FnOnce(&mut Connection) -> rusqlite::Result<T>) -> Result<T> {
-        work(&mut self.database.connection.lock()).map_err(broken)
+        let place = Location::caller();
+        let asked = Instant::now();
+        let mut connection = self.database.connection.lock();
+        let waited = asked.elapsed();
+        let done = work(&mut connection).map_err(broken);
+        drop(connection);
+        let took = asked.elapsed() - waited;
+        ReadBack::note(|read| {
+            read.waited += waited;
+            read.asked += took;
+        });
+        if took >= LONG_QUERY {
+            tracing::warn!("[slow] a query on the shared connection took {} ms at {}:{}", took.as_millis(), place.file(), place.line());
+        }
+        done
+    }
+
+    /// The same for what goes through much of the database or tidies it up: nobody who holds the
+    /// state waits for it. The state must not be held.
+    pub fn with_long<T>(&self, work: impl FnOnce(&mut Connection) -> rusqlite::Result<T>) -> Result<T> {
+        work(&mut self.database.long.lock()).map_err(broken)
     }
 
     /// Includes transient reads, which cannot be detected by counting resident pages.
@@ -303,6 +446,24 @@ impl Store {
     #[cfg(debug_assertions)]
     pub fn step_page_reads(&self) -> u64 {
         self.database.step_reads.load(Ordering::Relaxed)
+    }
+
+    /// The pages of messages that kept everyone waiting: the state was held meanwhile.
+    #[cfg(debug_assertions)]
+    pub fn message_page_reads_held(&self) -> u64 {
+        self.database.held_page_reads.load(Ordering::Relaxed)
+    }
+
+    /// The same for the steps of turns.
+    #[cfg(debug_assertions)]
+    pub fn step_page_reads_held(&self) -> u64 {
+        self.database.held_step_reads.load(Ordering::Relaxed)
+    }
+
+    /// How often the state was asked for, to read.
+    #[cfg(debug_assertions)]
+    pub fn holds(&self) -> u64 {
+        self.database.holds.load(Ordering::Relaxed)
     }
 
     /// How often all histories were looked through for what can go.
@@ -379,17 +540,18 @@ impl Store {
     }
 
     /// Reads rows of the tables that aren't part of the state, each as the values of its columns.
+    #[track_caller]
     pub fn query(&self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>> {
-        self.with(|connection| {
-            let mut statement = connection.prepare_cached(sql)?;
-            let columns = statement.column_count();
-            let rows =
-                statement.query_map(params_from_iter(params.iter().map(to_sql)), |row| (0..columns).map(|at| Ok(from_sql(row.get_ref(at)?))).collect())?;
-            rows.collect()
-        })
+        self.with(|connection| values(connection, sql, params))
+    }
+
+    /// The same on the connection of [`Self::with_long`].
+    pub fn query_long(&self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>> {
+        self.with_long(|connection| values(connection, sql, params))
     }
 
     /// Changes those tables. Gives how many rows it changed.
+    #[track_caller]
     pub fn execute(&self, sql: &str, params: &[Value]) -> Result<usize> {
         self.with(|connection| connection.prepare_cached(sql)?.execute(params_from_iter(params.iter().map(to_sql))))
     }
@@ -574,7 +736,7 @@ impl Store {
         }
         let query = words.iter().map(|word| format!("\"{}\"", word.replace('"', "\"\""))).collect::<Vec<_>>().join(" ");
         let read = |row: &rusqlite::Row| Ok((row.get::<_, String>(0)?, usize::try_from(row.get::<_, i64>(1)?).unwrap_or(0)));
-        self.with(|connection| match chat {
+        self.with_long(|connection| match chat {
             Some(chat) => connection
                 .prepare_cached("SELECT chat_id, seq FROM messages_fts WHERE messages_fts MATCH ?1 AND chat_id = ?2")?
                 .query_map((&query, chat), read)?
@@ -583,6 +745,13 @@ impl Store {
         })
         .ok()
     }
+}
+
+fn values(connection: &Connection, sql: &str, params: &[Value]) -> rusqlite::Result<Vec<Vec<Value>>> {
+    let mut statement = connection.prepare_cached(sql)?;
+    let columns = statement.column_count();
+    let rows = statement.query_map(params_from_iter(params.iter().map(to_sql)), |row| (0..columns).map(|at| Ok(from_sql(row.get_ref(at)?))).collect())?;
+    rows.collect()
 }
 
 fn broken(error: rusqlite::Error) -> Error {
@@ -1202,6 +1371,9 @@ impl Source<Message> for Messages {
     fn read(&self, from: usize, to: usize) -> Vec<Message> {
         #[cfg(debug_assertions)]
         self.database.page_reads.fetch_add(1, Ordering::Relaxed);
+        #[cfg(debug_assertions)]
+        self.database.held_page_reads.fetch_add(u64::from(HELD.get()), Ordering::Relaxed);
+        ReadBack::note(|read| read.messages += to.saturating_sub(from));
         self.database.rows(from, to, "SELECT seq, data FROM messages WHERE chat_id = ?1 AND seq >= ?2 AND seq < ?3 ORDER BY seq", &self.chat, |row| {
             parse(&row.get::<_, String>(1)?).map(Message::from_map)
         })
@@ -1221,6 +1393,9 @@ impl Source<Step> for Steps {
     fn read(&self, from: usize, to: usize) -> Vec<Step> {
         #[cfg(debug_assertions)]
         self.database.step_reads.fetch_add(1, Ordering::Relaxed);
+        #[cfg(debug_assertions)]
+        self.database.held_step_reads.fetch_add(u64::from(HELD.get()), Ordering::Relaxed);
+        ReadBack::note(|read| read.steps += to.saturating_sub(from));
         self.database.rows(
             from,
             to,
@@ -1252,7 +1427,9 @@ impl Database {
     /// others keep their place.
     fn rows<T: Default>(&self, from: usize, to: usize, sql: &'static str, of: &str, read: impl Fn(&rusqlite::Row) -> rusqlite::Result<T>) -> Vec<T> {
         let mut rows: Vec<T> = std::iter::repeat_with(T::default).take(to.saturating_sub(from)).collect();
+        let begun = Instant::now();
         let connection = self.histories.lock();
+        let waited = begun.elapsed();
         let number = |at: usize| i64::try_from(at).unwrap_or(i64::MAX);
         let filled = connection.prepare_cached(sql).and_then(|mut statement| {
             let mut found = statement.query((of, number(from), number(to)))?;
@@ -1269,6 +1446,11 @@ impl Database {
         if let Err(error) = filled {
             tracing::error!(%error, of, "could not read rows back");
         }
+        drop(connection);
+        ReadBack::note(|read| {
+            read.waited += waited;
+            read.took += begun.elapsed() - waited;
+        });
         rows
     }
 }

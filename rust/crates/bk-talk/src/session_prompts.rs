@@ -447,12 +447,14 @@ pub struct SessionPrompts {
     dir: Option<PathBuf>,
     /// The held records, the one used longest ago first.
     records: Vec<(String, Map)>,
+    /// How often what sessions were told went out of date ([`Self::outdated`]).
+    outdated: u64,
 }
 
 impl SessionPrompts {
     /// Records kept in `dir`, or in memory only without one.
     pub fn new(dir: Option<PathBuf>) -> Self {
-        Self { dir, records: Vec::new() }
+        Self { dir, records: Vec::new(), outdated: 0 }
     }
 
     fn file(&self, key: &str) -> Option<PathBuf> {
@@ -569,9 +571,16 @@ impl SessionPrompts {
         self.dir.as_ref().and_then(|dir| fs::read_dir(dir).ok()).into_iter().flatten().flatten().map(|entry| entry.path()).collect()
     }
 
+    /// How often something a session may have been told went out of date. Whoever reads what a session is told, and then keeps it
+    /// here, reads it again when this moved in between: memory the person removed meanwhile must not get into a record.
+    pub fn outdated(&self) -> u64 {
+        self.outdated
+    }
+
     /// Has every record `matches` picks begin afresh at its session's next turn, and keeps no more of its
     /// text meanwhile: memory the person removed must not stay in a prompt or on disk.
     pub fn stale_where(&mut self, matches: &dyn Fn(&Map) -> bool) {
+        self.outdated += 1;
         let ended = |record: &mut Map| {
             record.insert("stale".into(), true.into());
             record.insert("parts".into(), Value::Object(Map::new()));
@@ -602,6 +611,7 @@ impl SessionPrompts {
     /// Removes every record `matches` picks, held or written: those of a deleted chat or bot, whose memory
     /// and context text must not outlive it.
     pub fn forget(&mut self, matches: &dyn Fn(&Map) -> bool) {
+        self.outdated += 1;
         self.records.retain(|(_, record)| !matches(record));
         for file in self.files() {
             // A damaged or half-written file: the sweep removes it in time.

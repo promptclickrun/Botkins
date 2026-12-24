@@ -87,6 +87,23 @@ impl State {
         Self { bots, chats, runs, docs, keys, changes: Changes::default() }
     }
 
+    /// All but the turns, for [`crate::Store::copy`]. The ways a chat took before aren't in it. What was said is read as in the
+    /// state itself.
+    pub(crate) fn copy_but_runs(&self) -> Self {
+        Self {
+            bots: self.bots.clone(),
+            chats: self.chats.iter().map(|chat| chat.without(&["savedForks", "compacted"])).collect(),
+            runs: Vec::new(),
+            docs: self.docs.clone(),
+            keys: self.keys.clone(),
+            changes: Changes::default(),
+        }
+    }
+
+    pub(crate) fn with_runs(self, runs: Vec<Run>) -> Self {
+        Self { runs, ..self }
+    }
+
     // ── bots ────────────────────────────────────────────────────────────────────────────────────
 
     pub fn bots(&self) -> &[Bot] {

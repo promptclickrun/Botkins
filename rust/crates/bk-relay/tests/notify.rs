@@ -47,7 +47,7 @@ fn the_rules_say_what_the_javascript_ones_say() {
                     state: options.has("state").then(|| options.at("state")).filter(|state| !state.is_null()),
                 };
                 decided += 1;
-                decide(args.at("event"), &inputs).unwrap_or(Value::Null)
+                decide(&common::taken(args.at("event")), &inputs).unwrap_or(Value::Null)
             }
             other => panic!("unknown function {other}"),
         };

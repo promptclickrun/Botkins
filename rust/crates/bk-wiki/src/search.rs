@@ -264,11 +264,17 @@ fn plan(ws: &Workspace, state: &State, asked: &Asked, scope: &Scope) -> Plan {
     Plan { chats: candidates, bot_names }
 }
 
-/// The saved forks of a chat as `(activeFork, messages)`.
+/// What [`said_of`] reads of a message.
+const READ_OF_A_MESSAGE: [&str; 4] = ["role", "text", "time", "from"];
+
+/// The saved forks of a chat as `(activeFork, messages)`. The state is held, and a fork can be a whole conversation with all
+/// that was done in it: only what the search reads is copied.
 fn forks_of(chat: &Chat) -> Vec<(Value, Vec<Value>)> {
+    let read =
+        |message: &Value| -> Value { READ_OF_A_MESSAGE.iter().filter_map(|key| Some(((*key).to_owned(), message.get(*key)?.clone()))).collect::<Map>().into() };
     chat.extra
         .object("savedForks")
-        .map(|forks| forks.values().map(|fork| (fork.at("activeFork").clone(), fork.list("messages").to_vec())).collect())
+        .map(|forks| forks.values().map(|fork| (fork.at("activeFork").clone(), fork.list("messages").iter().map(read).collect())).collect())
         .unwrap_or_default()
 }
 

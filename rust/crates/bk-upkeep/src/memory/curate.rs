@@ -16,7 +16,7 @@ use bk_memory::{
     tier::FORGET_UNDO_WINDOW_MS,
 };
 
-use super::{Env, append_target, bank_entries, ensure_migrated, promotable_daily_entries, prunable_daily_logs, read_memory, valid_bot, with_env};
+use super::{Env, append_target, bank_entries, ensure_migrated, promotable_daily_entries, prunable_daily_logs, read_memory, valid_bot, with_copy};
 use crate::{
     jsre::re,
     passes::{Cadence, Ctx, DueCtx, Fut, Pass},
@@ -48,14 +48,14 @@ impl Pass for BankCurate {
     fn due<'a>(&'a self, due: &'a DueCtx<'a>) -> Fut<'a, Result<bool>> {
         Box::pin(async move {
             let Some(bot_id) = valid_bot(due.bot_id) else { return Ok(false) };
-            with_env(due.upkeep, |env| is_due(env, bot_id, due.now))
+            with_copy(due.upkeep, |env| is_due(env, bot_id, due.now))
         })
     }
 
     fn run<'a>(&'a self, ctx: &'a Ctx) -> Fut<'a, Result<Option<Value>>> {
         Box::pin(async move {
             let Some(bot_id) = valid_bot(ctx.bot_id.as_deref()) else { return Ok(None) };
-            let change = with_env(&ctx.upkeep, |env| curate(env, bot_id, ctx.now))?;
+            let change = with_copy(&ctx.upkeep, |env| curate(env, bot_id, ctx.now))?;
             Ok(change)
         })
     }
@@ -318,7 +318,7 @@ fn curate(env: &Env, bot_id: &str, now: i64) -> Result<Option<Value>> {
     let mut per_kind: Vec<KindPlan> = Vec::new();
     let (mut purged, mut promoted) = (0usize, 0usize);
     let drop_key = {
-        let file = bk_memory::files::read_erase_key_if_present(env.ground.dir());
+        let file = bk_memory::files::read_erase_key_if_present(&env.dir());
         if file.is_empty() { env.ground.host_id().to_owned() } else { file }
     };
     for kind in BANK_KINDS {
@@ -392,7 +392,7 @@ fn curate(env: &Env, bot_id: &str, now: i64) -> Result<Option<Value>> {
 
     // Daily logs past their retention go. Looked at against the bank as it is on disk, not what is only staged, so a log that
     // still holds a note waiting for the bank is not deleted before the bank has it.
-    crate::staging::prune::remove_expired(&prunable_daily_logs(env, bot_id, &bank.all, now), env.ground.dir());
+    crate::staging::prune::remove_expired(&prunable_daily_logs(env, bot_id, &bank.all, now), &env.dir());
 
     if targets.is_empty() {
         return Ok(None);

@@ -329,10 +329,7 @@ impl Proactively {
         let mut proposals: Option<Value> = None;
         if may_propose(&check) {
             check.v.put("live", json!([]));
-            {
-                let mut state = ws.write();
-                agent.refresh_evidence(&ws, &mut state, &bot, &mut check);
-            }
+            agent.refresh(&ws, &bot, &mut check);
             let first = {
                 let state = ws.read();
                 agent.prompt(&ws, &state, &bot, &mut check)

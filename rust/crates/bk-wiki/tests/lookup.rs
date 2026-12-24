@@ -549,3 +549,44 @@ async fn a_bot_asks_about_botkins_and_past_chats_with_its_tools() {
     assert!(ws.active.end(&mut ws.write(), &turn));
     assert_eq!(used(&ws, &turn, &tools, "session_search", json!({"query": "launch"})).await.expect_err("ended"), "This turn is no longer active");
 }
+
+/// The ways a chat took before are searched too. A fork is a whole conversation, of which a search takes only what it reads.
+#[tokio::test]
+async fn a_search_finds_what_was_said_in_a_saved_fork() {
+    let (_dir, ws) = workspace();
+    say(&ws, "pip", "tea", Some("Tea"), &[("user", "Which kettle?", 1000)]);
+    {
+        let mut state = ws.write();
+        let fork = json!({"activeFork": 2, "messages": [
+            {"role": "user", "text": "Look for a copper kettle", "time": 2000, "runId": "r1", "from": {"kind": "bot", "name": "Scout", "id": "scout"}},
+            {"role": "assistant", "text": "A copper kettle costs 40.", "time": 3000, "thoughts": "copper"},
+            {"role": "tool", "text": "copper kettle", "time": 4000},
+            {"role": "user", "text": "copper kettle, but no time"},
+        ]});
+        state.chat_mut("tea").expect("the chat").extra.insert("savedForks".into(), json!({"f1": fork}));
+    }
+    ws.store().flush().await.expect("saved");
+    let found = search(&ws, &json!("copper kettle"), &scope(&ws, "pip"), &json!({}), None, 10_000).expect("a search");
+    let seen: Vec<Value> = found
+        .list("results")
+        .iter()
+        .map(|hit| {
+            json!([
+                hit.at("fork").clone(),
+                hit.at("index").clone(),
+                hit.at("role").clone(),
+                hit.at("from").clone(),
+                hit.at("time").clone(),
+                hit.at("snippet").clone()
+            ])
+        })
+        .collect();
+    assert_eq!(
+        Value::Array(seen),
+        json!([
+            [2, 1, "assistant", null, "1970-01-01T00:00:03.000Z", "A copper kettle costs 40."],
+            [2, 0, "user", {"kind": "bot", "name": "Scout"}, "1970-01-01T00:00:02.000Z", "Look for a copper kettle"],
+            [2, 3, "user", null, null, "copper kettle, but no time"],
+        ])
+    );
+}

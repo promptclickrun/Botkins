@@ -457,7 +457,7 @@ pub fn compute_workspace_stats(ws: &Workspace) -> Value {
         (stamps, ids, state.chats().len())
     };
     let queried =
-        |sql: &str| ws.store().query(sql, &[]).ok().and_then(|rows| rows.first().and_then(|row| row.first().cloned())).and_then(|value| value.as_i64());
+        |sql: &str| ws.store().query_long(sql, &[]).ok().and_then(|rows| rows.first().and_then(|row| row.first().cloned())).and_then(|value| value.as_i64());
     let runs_bytes = match (
         queried("SELECT COALESCE(SUM(LENGTH(CAST(data AS BLOB))), 0) FROM runs"),
         queried(
@@ -476,7 +476,7 @@ pub fn compute_workspace_stats(ws: &Workspace) -> Value {
     }
     let trimmed = ws
         .store()
-        .query(
+        .query_long(
             "SELECT run_id, MAX(heavy) FROM (SELECT run_id, (input IS NOT NULL OR output IS NOT NULL OR \
              CASE WHEN json_valid(data) THEN EXISTS (SELECT 1 FROM json_each(run_steps.data) WHERE key NOT IN \
              ('id','name','source','label','status','started','finished','agentId','botId','background')) ELSE 0 END) AS heavy FROM run_steps) GROUP BY run_id",
@@ -912,7 +912,7 @@ pub async fn compact_store(store: &Arc<Store>, mode: Compact, ws: &Workspace) ->
     let ask = |sql: &'static str| {
         let store = store.clone();
         async move {
-            spawn_blocking(move || store.with(|connection| connection.query_row(sql, [], |row| row.get::<_, i64>(0))))
+            spawn_blocking(move || store.with_long(|connection| connection.query_row(sql, [], |row| row.get::<_, i64>(0))))
                 .await
                 .map_err(blocked)
                 .and_then(|read| read)
@@ -935,7 +935,7 @@ pub async fn compact_store(store: &Arc<Store>, mode: Compact, ws: &Workspace) ->
                 let store = store.clone();
                 spawn_blocking(move || {
                     tracked("prune.incremental_vacuum", || {
-                        store.with(|connection| connection.execute_batch(&format!("PRAGMA incremental_vacuum({INCREMENTAL_VACUUM_PAGES});")))
+                        store.with_long(|connection| connection.execute_batch(&format!("PRAGMA incremental_vacuum({INCREMENTAL_VACUUM_PAGES});")))
                     })
                 })
                 .await
@@ -952,9 +952,10 @@ pub async fn compact_store(store: &Arc<Store>, mode: Compact, ws: &Workspace) ->
         }
         if !ws.is_closing() {
             let store = store.clone();
-            let _ =
-                spawn_blocking(move || tracked("prune.checkpoint", || store.with(|connection| connection.execute_batch("PRAGMA wal_checkpoint(PASSIVE);"))))
-                    .await;
+            let _ = spawn_blocking(move || {
+                tracked("prune.checkpoint", || store.with_long(|connection| connection.execute_batch("PRAGMA wal_checkpoint(PASSIVE);")))
+            })
+            .await;
         }
         return Some(json!({"kind": "incremental", "freedBytes": (free - left) * page}));
     }
@@ -965,7 +966,7 @@ pub async fn compact_store(store: &Arc<Store>, mode: Compact, ws: &Workspace) ->
     let store = store.clone();
     let vacuumed = spawn_blocking(move || {
         tracked("prune.vacuum", || {
-            store.with(|connection| {
+            store.with_long(|connection| {
                 connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA auto_vacuum = INCREMENTAL; VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
             })
         })

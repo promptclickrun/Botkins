@@ -3,7 +3,7 @@
 mod common;
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     fs,
     path::Path,
     sync::Arc,
@@ -18,8 +18,9 @@ use bk_core::Feature;
 use bk_core::{Headless, Opening, Registry, Workspace, people::ChatPeople};
 use bk_memory::{
     Remembers,
-    ground::Ground,
+    ground::{FtsDoc, FtsRow, Ground, Index},
     people::{rebuild_all_domains, rebuild_derived},
+    recall::rebuild_memory_fts_index_beside,
 };
 use bk_state::{Bot, Chat, Run};
 
@@ -185,6 +186,83 @@ fn a_fact_that_went_meanwhile_does_not_come_back() {
             assert!(text.contains("blue bicycle") && !text.contains("surprise party"), "{bot} {file}: {text}");
         }
     }
+}
+
+/// An index that is slow: when it is made for the first time, the owner erases a fact before it is written down.
+struct Slow {
+    world: common::World,
+    docs: RefCell<Vec<FtsDoc>>,
+    made: Cell<usize>,
+}
+
+impl Index for Slow {
+    fn rebuild(&self, docs: &[FtsDoc]) -> bool {
+        self.made.set(self.made.get() + 1);
+        if self.made.get() == 1 {
+            put(self.world.dir(), "bank/world.jsonl", &fact("mem_2", "world", "Has a blue bicycle", &["bo"], json!({})));
+        }
+        *self.docs.borrow_mut() = docs.to_vec();
+        true
+    }
+    fn upsert(&self, _doc: &FtsDoc) -> bool {
+        false
+    }
+    fn delete(&self, _entry_id: &str) -> bool {
+        false
+    }
+    fn count(&self) -> usize {
+        self.docs.borrow().len()
+    }
+    fn search(&self, _query: &str, _limit: usize) -> Option<Vec<FtsRow>> {
+        None
+    }
+}
+
+impl Ground for Slow {
+    fn dir(&self) -> &Path {
+        self.world.dir()
+    }
+    fn chat(&self, id: &str) -> Option<&Chat> {
+        self.world.chat(id)
+    }
+    fn chats(&self) -> &[Chat] {
+        self.world.chats()
+    }
+    fn run(&self, id: &str) -> Option<&Run> {
+        self.world.run(id)
+    }
+    fn bot(&self, id: &str) -> Option<&Bot> {
+        self.world.bot(id)
+    }
+    fn bots(&self) -> &[Bot] {
+        self.world.bots()
+    }
+    fn settings(&self) -> &Value {
+        self.world.settings()
+    }
+    fn chat_people(&self, chat: &Chat) -> Option<ChatPeople> {
+        self.world.chat_people(chat)
+    }
+    fn index(&self) -> Option<&dyn Index> {
+        Some(self)
+    }
+}
+
+#[test]
+fn a_fact_that_was_erased_meanwhile_does_not_come_back_into_the_index() {
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let world = common::World::new(&json!({"bots": [{"id": "ada"}, {"id": "bo"}]}), dir.path().to_owned());
+    let both = fact("mem_1", "world", "Planned a surprise party", &["bo"], json!({})) + &fact("mem_2", "world", "Has a blue bicycle", &["bo"], json!({}));
+    put(dir.path(), "bank/world.jsonl", &both);
+    let ground = Slow { world, docs: RefCell::default(), made: Cell::new(0) };
+    let settled = Cell::new(0);
+    let look = || settled.set(settled.get() + 1);
+    assert!(rebuild_memory_fts_index_beside(&ground, look));
+    let ids = || ground.docs.borrow().iter().map(|doc| doc.entry_id.clone()).collect::<Vec<_>>();
+    assert_eq!((ids(), ground.made.get(), settled.get()), (vec!["mem_2".to_owned()], 2, 2));
+    // Nothing changes: it is made once.
+    assert!(rebuild_memory_fts_index_beside(&ground, look));
+    assert_eq!((ids(), ground.made.get()), (vec!["mem_2".to_owned()], 3));
 }
 
 #[test]

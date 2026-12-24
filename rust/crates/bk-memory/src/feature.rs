@@ -478,6 +478,8 @@ impl Remembers {
 impl Feature for Remembers {
     fn start(&self, _ws: &Arc<Workspace>) {
         let Some(ws) = self.workspace() else { return };
+        // The first turn, or whatever checks a text first, then finds the patterns there.
+        std::thread::spawn(crate::patterns::ready);
         // Brings the memory of an earlier version into the tiered store, before the first turn reads it.
         let done = self.reading(&ws, |live, fx| Memory::new(live, fx).migrate_all(None));
         for (bot, outcome) in done {
@@ -496,6 +498,10 @@ impl Feature for Remembers {
 }
 
 impl Personal for Remembers {
+    fn ready(&self) {
+        crate::patterns::ready();
+    }
+
     fn context(&self, prompting: &Prompting) -> Known {
         let live = Live::new(prompting.ws, prompting.state);
         let build = Build { owner_only: prompting.owner_only, light: prompting.light, window: prompting.window.map(|window| window as f64), parts: None };
