@@ -203,6 +203,36 @@ test("a send that fails says so, and leaves nothing waiting", async () => {
   assert.equal(w.clock.size(), 0);
 });
 
+test("in a car an error's own words are left out, in the host's own sentences; elsewhere they are said", async () => {
+  const host = readFileSync(new URL("../../rust/crates/bk-voice/src/call.rs", import.meta.url), "utf8");
+  const [later, retry] = ["WHY_LATER", "TRY_LATER"].map((name) => host.match(new RegExp("const " + name + ': &str = "([^"]+)"'))[1]);
+  const why = "Turn on Ordering in Settings.";
+  const refuse = () => {
+    throw new Error(why);
+  };
+  for (const drives of [false, true]) {
+    const says = (start, end) => start + (drives ? ". " + end : ": " + why);
+    const unsent = world({}, { drives });
+    unsent.onSend = refuse;
+    assert.equal(await unsent.call.ask("Hello"), says("The message didn't reach the bot", retry));
+
+    const unstopped = world(working(), { drives });
+    unstopped.onStop = refuse;
+    assert.equal(await unstopped.call.stopWork(), says("Pip wasn't stopped", retry));
+
+    const command = world({}, { drives });
+    command.onSend = () => ({ done: Promise.reject(new Error(why)) });
+    assert.equal(await command.call.ask("/order"), says("Pip couldn't do that", retry));
+
+    const failed = world(working(), { drives });
+    failed.apply({ chat: { busy: false }, run: { id: "r1", status: "Failed", detail: why } });
+    await failed.clock.move(5000);
+    assert.equal(failed.told.length, 1);
+    assert.ok(failed.told[0].endsWith(says("Pip couldn't finish that", later)), failed.told[0]);
+    for (const w of [unsent, unstopped, command, failed]) w.call.end();
+  }
+});
+
 test("anything shaped like a key stays out of what a voice provider is told", () => {
   const secret = "sk-" + "a1B2".repeat(8);
   const text = Call.describeCall(working({ messages: [{ role: "user", text: "Use " + secret + " for it", runId: "r1" }], intent: "Calling with " + "Zz9".repeat(20) }), "Pip");

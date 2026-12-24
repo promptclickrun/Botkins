@@ -7,14 +7,17 @@ import { keptPrimary } from "@/features/bots/primary";
 import { homeChat } from "@/features/home/homeBot";
 import { carouselBots, carouselScope } from "@/features/home/useCarousel";
 import { workViewers } from "@/features/home/useWorkAccess";
-import { LiveSessionController, phoneLiveKit, selectedLiveProvider, voiceQuiet } from "@/features/voice/live/session";
+import { CallSound, canTalkInCall, micAccess } from "@/features/voice/callSound";
+import { chatAccess } from "@/features/voice/chatAccess";
+import { holdSound, LiveSessionController, phoneLiveKit, selectedLiveProvider, voiceQuiet } from "@/features/voice/live/session";
 import { endLiveCall, useCarCall, useLiveCall } from "@/features/voice/liveCall";
 import { audioModule } from "@/features/voice/native";
-import { isVoiceHostActive, voiceCapability, voicePartsFor, voiceSupported } from "@/features/voice/state";
-import { endTalk, useTalk } from "@/features/voice/talk";
+import { isVoiceHostActive, sharingOff, voiceCapability, voicePartsFor, voiceSupported } from "@/features/voice/state";
+import { endTalk, Talk, useTalk } from "@/features/voice/talk";
 import { liveWorkingSound, phoneWorkingLevel } from "@/features/voice/workingSound";
 import { endWatchVoice } from "@/features/watch/voice";
 import type { Bot } from "@/link/types";
+import { authorizeAI, onWithdrawal } from "@/state/aiChoice";
 import { loadFaces } from "@/state/faceFiles";
 import { trackResource } from "@/state/ledger";
 import { api, boot, holdBackgroundLink, isSavedStorageLocked, startBotThread, syncForPush } from "@/state/link";
@@ -24,7 +27,8 @@ import { can } from "@/state/team";
 import { hostOfId } from "@/state/unified";
 import { callRoutes } from "../../../modules/botkins-audio";
 import { carLook } from "./look";
-import { CAR_STATES, type CarBot, type CarEmpty, CarProblem, carStateTitles, carTeam, carWords, EMPTY_WORDS } from "./model";
+import { needMicrophone, phoneCameToFront } from "./microphone";
+import { CAR_STATES, type CarBot, type CarEmpty, CarProblem, carStateTitles, carTeam, carWords, EMPTY_WORDS, turnStatus } from "./model";
 import { type CarCall, type CarCallState, type CarScreen, CarSession, type CarTeam } from "./session";
 
 /** How long a tap waits for the computer. */
@@ -32,11 +36,11 @@ const REACH_MS = 15_000;
 
 const hostOf = (bot: Pick<Bot, "id" | "hostId">, state: AppState) => bot.hostId ?? hostOfId(bot.id, state.pairing?.serverId ?? null) ?? "";
 
-/** Live voice is chosen and allowed for a bot. A computer that hasn't sent its voice settings yet gets the benefit of the doubt. */
+/** Voice is allowed for a bot, live or by turns. A computer that hasn't sent its voice settings yet gets the benefit of the doubt. */
 function talkable(botId: string) {
   const parts = voicePartsFor({ botId });
   if (!can(parts, "chats", "voice")) return false;
-  return !parts.voice || !!selectedLiveProvider(botId);
+  return !parts.voice || !!selectedLiveProvider(botId) || canTalkInCall(botId);
 }
 
 export function team(): CarTeam {
@@ -80,9 +84,13 @@ async function threadOf(botId: string): Promise<string> {
   return held.make === "main" ? api.mainChat(botId) : startBotThread(botId);
 }
 
-/** One call, in the bot's thread. The car has the phone's only voice session: a call on the phone or the Watch ends first. */
+/**
+ * One call, in the bot's thread: its live voice, or without one a talk by turns, as the phone's voice button
+ * does. The car has the phone's only voice session: a call on the phone or the Watch ends first.
+ */
 export function call(bot: CarBot, tell: (state: CarCallState) => void): CarCall {
   let live: LiveSessionController | null = null;
+  let turns: { mute(on: boolean): void; end(): void } | null = null;
   let over = false;
   let muted = false;
   const release = holdBackgroundLink("voice");
@@ -94,6 +102,7 @@ export function call(bot: CarBot, tell: (state: CarCallState) => void): CarCall 
     for (const off of offs) off();
     void liveWorkingSound.stop();
     live?.end();
+    turns?.end();
   };
   const fail = (problem: unknown) => {
     if (over) return;
@@ -108,14 +117,23 @@ export function call(bot: CarBot, tell: (state: CarCallState) => void): CarCall 
     await reach(bot.host, () => !over);
     if (over) return;
     if (!team().bots.concat(team().main ?? []).some((one) => one.id === bot.id)) throw new CarProblem("gone");
-    const provider = selectedLiveProvider(bot.id);
-    if (!provider || !voiceSupported({ botId: bot.id })) throw new CarProblem("voice");
+    const provider = voiceSupported({ botId: bot.id }) ? selectedLiveProvider(bot.id) : null;
+    if (!provider) {
+      if (!canTalkInCall(bot.id)) throw new CarProblem("voice");
+      await mayListen(bot);
+      if (over) return;
+    }
     const chatId = await threadOf(bot.id);
     if (over) return;
     if (!chatId) throw new CarProblem("failed");
     // A call that is ending gives the sound back first, or it would close the one that starts here.
     await voiceQuiet();
     if (over) return;
+    if (!provider) {
+      offs.push(onWithdrawal(() => fail(new CarProblem("ai"))));
+      turns = byTurns(bot, chatId, { muted, tell, ended: fail });
+      return;
+    }
     const target = { hostId: bot.host };
     const next = live = new LiveSessionController({
       chatId, botId: bot.id, computer: bot.host, provider,
@@ -145,8 +163,63 @@ export function call(bot: CarBot, tell: (state: CarCallState) => void): CarCall 
     mute(on) {
       muted = on;
       if (live && live.current.muted !== on) live.toggleMute();
+      turns?.mute(on);
     },
     end: finish,
+  };
+}
+
+/** Everything a talk by turns needs, before anything opens. */
+async function mayListen(bot: CarBot) {
+  // The demo has its own agreement (src/features/pair/Demo.tsx).
+  if ((!useApp.getState().hostedDemo && !(await authorizeAI())) || sharingOff({ hostId: bot.host })) throw new CarProblem("ai");
+  if ((await micAccess({ hostId: bot.host })) === "granted") return;
+  needMicrophone({ hostId: bot.host });
+  throw new CarProblem("permission");
+}
+
+/** The phone's own talk (voice/talk.ts), in a sound that stays open while the car's screen or the iPhone's is off. */
+function byTurns(bot: CarBot, chatId: string, { muted, tell, ended }: { muted: boolean; tell(state: CarCallState): void; ended(problem?: unknown): void }) {
+  const giveBack = holdSound();
+  const chat = chatAccess(chatId, bot.host);
+  let phase: ReturnType<typeof turnStatus> = "starting";
+  let working = false;
+  const say = () => tell({ status: phase, muted, working });
+  const sound = new CallSound(() => ended(new CarProblem("microphone")));
+  const talk = new Talk({
+    chatId, hostId: bot.host, botId: bot.id, sound, words: carWords, drives: true, ended,
+    // Only the state goes to the car, never what was heard.
+    tell: (state) => {
+      if (!state.phase || turnStatus(state.phase) === phase) return;
+      phase = turnStatus(state.phase);
+      say();
+    },
+  });
+  const off = useApp.subscribe((now, before) => {
+    if (sharingOff({ hostId: bot.host })) return ended(new CarProblem("ai"));
+    if (now.parts.live === before.parts.live) return;
+    const busy = !!chat.read()?.busy;
+    if (busy === working) return;
+    working = busy;
+    say();
+  });
+  if (muted) talk.mute(true);
+  let over = false;
+  void sound.start().then(() => { if (!over) talk.start(); }, () => { if (!over) ended(new CarProblem("microphone")); });
+  return {
+    mute(on: boolean) {
+      if (on === muted) return;
+      muted = on;
+      talk.mute(on);
+      say();
+    },
+    end() {
+      if (over) return;
+      over = true;
+      off();
+      talk.end();
+      void sound.close().finally(giveBack);
+    },
   };
 }
 
@@ -209,6 +282,7 @@ export function listenForCar() {
       case "retry": return session.retry();
       case "dismiss": return session.dismiss();
       case "interrupted": return session.interrupted(on === true);
+      case "phone": return void phoneCameToFront();
     }
   });
 }

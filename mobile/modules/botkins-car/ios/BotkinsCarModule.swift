@@ -1,5 +1,6 @@
 import AVFAudio
 import ExpoModulesCore
+import UIKit
 
 /// Between JavaScript and the car's scene (plugins/carplay/CarScene.swift, in the app's own target and
 /// only in a build with the CarPlay switch on). It imports no CarPlay, so every build can hold it.
@@ -61,6 +62,8 @@ public enum CarBridge {
 }
 
 public final class BotkinsCarModule: Module {
+  private var phone: NSObjectProtocol?
+
   public func definition() -> ModuleDefinition {
     Name("BotkinsCar")
     Events("event")
@@ -84,12 +87,31 @@ public final class BotkinsCarModule: Module {
       DispatchQueue.main.async { MainActor.assumeIsolated { CarBridge.releaseAudio() } }
     }
 
+    // The iPhone's own window, not the car's scene.
+    AsyncFunction("phoneInFront") { () -> Bool in
+      MainActor.assumeIsolated {
+        UIApplication.shared.connectedScenes.contains { $0.session.role == .windowApplication && $0.activationState == .foregroundActive }
+      }
+    }.runOnQueue(.main)
+
     OnStartObserving("event") { [weak self] in
+      self?.phone = NotificationCenter.default.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main) { note in
+        MainActor.assumeIsolated {
+          guard let scene = note.object as? UIScene, scene.session.role == .windowApplication else { return }
+          CarBridge.send?(["type": "phone"])
+        }
+      }
       DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated {
         CarBridge.send = { fields in self?.sendEvent("event", fields) }
       } }
     }
-    OnStopObserving("event") { DispatchQueue.main.async { MainActor.assumeIsolated { CarBridge.send = nil } } }
-    OnDestroy { DispatchQueue.main.async { MainActor.assumeIsolated { CarBridge.send = nil } } }
+    OnStopObserving("event") { self.stop() }
+    OnDestroy { self.stop() }
+  }
+
+  private func stop() {
+    if let phone { NotificationCenter.default.removeObserver(phone) }
+    phone = nil
+    DispatchQueue.main.async { MainActor.assumeIsolated { CarBridge.send = nil } }
   }
 }

@@ -49,6 +49,7 @@ export type CallOptions = {
   mine?(message: CallMessage): boolean;
   name?: string;
   aloud?: boolean;
+  drives?: boolean;
   waitMs?: number;
   takeMs?: number;
   settleMs?: number;

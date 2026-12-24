@@ -558,6 +558,7 @@ test("LiveSessionController routes start, history, ask_bot send, and endLive str
 
   // 4a. WebRTC (offer) session on secondary host B
   const channels: { open(): void; receive(msg: unknown): void }[] = [];
+  const told: string[] = [];
   const fakeTrack = { enabled: true, stop() {} };
   const fakeStream = { getAudioTracks: () => [fakeTrack], getTracks: () => [fakeTrack], release() {} };
   class FakePeer {
@@ -570,7 +571,7 @@ test("LiveSessionController routes start, history, ask_bot send, and endLive str
         addEventListener(name: string, fn: (e: { data: unknown }) => void) {
           listeners.set(name, [...(listeners.get(name) ?? []), fn]);
         },
-        send() {},
+        send(text: string) { told.push(text); },
         close() {},
         open() {
           ch.readyState = "open";
@@ -607,6 +608,7 @@ test("LiveSessionController routes start, history, ask_bot send, and endLive str
 
   // Simulate assistant answering on host B when `send` arrives so `askBot` resolves cleanly.
   const defaultCallHost = env.linkStub.callHost;
+  let refuses = false;
   env.setCallHost(async (hostId, method, ...args) => {
     const result = await (async () => {
       env.rpcCalls.push({ hostId, method, args });
@@ -624,6 +626,7 @@ test("LiveSessionController routes start, history, ask_bot send, and endLive str
         };
       }
       if (method === "send") {
+        if (refuses) throw new Error("Turn on Sending in Settings.");
         queueMicrotask(() => {
           env.useApp.setState((s) => ({
             chats: {
@@ -672,6 +675,24 @@ test("LiveSessionController routes start, history, ask_bot send, and endLive str
   assert.equal((sendCall?.args[2] as { delivery?: string }).delivery, "steer", "by this phone's own busy setting");
   const endCall = env.rpcCalls.find((c) => c.method === "link.voice.endLive");
   assert.deepEqual(endCall, { hostId: HOST_B, method: "link.voice.endLive", args: [`sess-${HOST_B}`] });
+
+  // A message that can't be sent: the driver hears that, never the error's own words. On the phone they are said.
+  refuses = true;
+  for (const place of [undefined, "car"] as const) {
+    channels.length = told.length = 0;
+    const call = new LiveSessionController({
+      chatId: CHAT_B, botId: BOT_B, computer: HOST_B, provider: "openai", savesTurns: false, savesHistory: false, ...(place && { place }),
+      kit: { webrtc: { RTCPeerConnection: FakePeer, mediaDevices: { getUserMedia: async () => fakeStream } } as never, duplex: null, connect: (() => { throw new Error("not socket"); }) as never, route: async () => {} },
+    });
+    await call.start();
+    channels[0]!.open();
+    channels[0]!.receive({ type: "response.done", response: { status: "completed", output: [{ type: "function_call", call_id: "c2", name: "ask_bot", arguments: JSON.stringify({ message: "order seeds" }) }] } });
+    await tick(50);
+    call.end();
+    const answer = told.map((text) => JSON.parse(text)).find((event) => event.item?.type === "function_call_output")?.item.output;
+    assert.match(answer, place ? /^{"result":"The message didn't reach the bot\. Try again in a moment, or leave it until the drive is over\."}$/ : /Turn on Sending in Settings\./);
+  }
+  refuses = false;
 
   // The car waits until the last call's native audio has really stopped (features/car).
   let soundFree!: () => void;

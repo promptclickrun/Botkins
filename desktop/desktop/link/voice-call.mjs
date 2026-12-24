@@ -232,6 +232,10 @@ export function callInstructions({ name, snapshot, tools = false }) {
   return out;
 }
 
+/** Said in a car in place of an error's own words, which can tell the driver to open a setting. The first when the chat keeps the reason. */
+const WHY_LATER = "The reason is in the chat, for after the drive.";
+const TRY_LATER = "Try again in a moment, or leave it until the drive is over.";
+
 // ── One call ────────────────────────────────────────────────────────────────────────────────────
 
 /** Stands for the bot's name in words that are read aloud as they are, in the bot's own voice (Talk by turns). */
@@ -280,11 +284,12 @@ const RETRIES = 10;
  *                       `about.runId` is the turn whose written reply the words are. `about.wanted()` turns false when
  *                       the person was told another way while it waited: then it isn't said.
  *   mine(message)       whether this caller sent that message (a shared chat).
+ *   drives              the call is from a car: why something failed isn't said ("voice-place-v1").
  *   aloud               the words are read out as they are, by the bot's own voice: no voice model puts them in its own.
  */
 export class VoiceCall {
-  constructor({ read, send, stop, tell = () => false, mine = (message) => !message.author, name = "The bot", aloud = false, waitMs = 12_000, takeMs = 2500, settleMs = 1500, clock = realClock }) {
-    Object.assign(this, { read, send, stopTurn: stop, tell, mine, aloud, name: aloud ? ME : name, waitMs, takeMs, settleMs, clock });
+  constructor({ read, send, stop, tell = () => false, mine = (message) => !message.author, name = "The bot", aloud = false, drives = false, waitMs = 12_000, takeMs = 2500, settleMs = 1500, clock = realClock }) {
+    Object.assign(this, { read, send, stopTurn: stop, tell, mine, aloud, drives, name: aloud ? ME : name, waitMs, takeMs, settleMs, clock });
     /** Turns that had ended before the call: never said. */
     this.old = null;
     /** Turns this call says the result of: id → "before" | "asked" | "taken" | "typed" | "child". */
@@ -377,7 +382,7 @@ export class VoiceCall {
       }
     } catch (error) {
       this.sent = this.sent.filter((item) => item !== entry);
-      return with_("The message didn't reach the bot: " + (error?.message || "the computer didn't answer."));
+      return with_(this.drives ? "The message didn't reach the bot. " + TRY_LATER : "The message didn't reach the bot: " + (error?.message || "the computer didn't answer."));
     }
     if (this.over) return "The call ended. The answer will be in the chat.";
     return with_(
@@ -418,7 +423,7 @@ export class VoiceCall {
     try {
       await this.stopTurn();
     } catch (error) {
-      return this.name + " wasn't stopped: " + (error?.message || "the computer didn't answer.");
+      return this.name + (this.drives ? " wasn't stopped. " + TRY_LATER : " wasn't stopped: " + (error?.message || "the computer didn't answer."));
     }
     const still = () => {
       const now = this.read();
@@ -488,7 +493,7 @@ export class VoiceCall {
     const final = replies.filter((m) => !m.interim).map((m) => m.text.trim()).join("\n\n");
     if (final) return { text: cutForSpeech(speakable(final)) };
     if (run?.status === "Stopped") return { quiet: true, text: this.name + " was stopped before it finished." };
-    if (run && run.status !== "Completed") return { text: this.name + (run.detail ? " couldn't finish that: " + cutForSpeech(speakable(run.detail), 300) : " was interrupted before it finished.") };
+    if (run && run.status !== "Completed") return { text: this.name + (run.detail && this.drives ? " couldn't finish that. " + WHY_LATER : run.detail ? " couldn't finish that: " + cutForSpeech(speakable(run.detail), 300) : " was interrupted before it finished.") };
     // The end can arrive a moment before the reply does.
     const since = this.quietSince.get(id) ?? this.clock.now();
     if (this.clock.now() - since < this.settleMs) {
@@ -523,7 +528,7 @@ export class VoiceCall {
       const { entry } = waiter;
       if (!entry.ended || entry.runId || entry.taken) continue;
       const reply = listed(s.messages).slice(Math.max(0, entry.from - (s.from ?? 0))).findLast((m) => m.role === "assistant" && !m.voiceId && !m.runId && m.text?.trim());
-      this.answer(waiter, entry.failed ? this.name + " couldn't do that: " + cutForSpeech(speakable(entry.failed), 300) : reply ? cutForSpeech(speakable(reply.text)) : "The bot didn't answer that. Its reply, if any, is in the chat.");
+      this.answer(waiter, entry.failed && this.drives ? this.name + " couldn't do that. " + TRY_LATER : entry.failed ? this.name + " couldn't do that: " + cutForSpeech(speakable(entry.failed), 300) : reply ? cutForSpeech(speakable(reply.text)) : "The bot didn't answer that. Its reply, if any, is in the chat.");
     }
   }
   /** Something the bot needs from the person: said once, by the request's own answer when one is waiting. */

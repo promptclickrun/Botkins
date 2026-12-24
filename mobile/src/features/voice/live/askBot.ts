@@ -27,7 +27,7 @@ export type ChatAccess = {
 export type ChatCall = { work: VoiceCall; end(): void };
 
 /** Follows the bot's work for one call, from now until `end`. Ending it never stops the bot. */
-export function followChat(chat: ChatAccess, options: Pick<CallOptions, "tell" | "aloud" | "waitMs" | "takeMs" | "settleMs" | "clock">): ChatCall {
+export function followChat(chat: ChatAccess, options: Pick<CallOptions, "tell" | "aloud" | "drives" | "waitMs" | "takeMs" | "settleMs" | "clock">): ChatCall {
   const work = new VoiceCall({ ...options, name: chat.name, read: chat.read, send: chat.send, stop: chat.stop, mine: chat.mine });
   const unfollow = chat.follow(() => work.changed());
   work.begin();
