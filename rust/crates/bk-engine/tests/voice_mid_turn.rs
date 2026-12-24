@@ -231,7 +231,7 @@ async fn a_model_that_cant_take_a_message_mid_turn_leaves_it_waiting_and_the_voi
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_phones_chatgpt_voice_goes_by_the_phones_own_busy_setting_not_the_computers() {
     let call = mid_turn(Model { steers: true, busy: Some("steer") }).await;
-    assert!(call.desk.note_session("live-1", &json!("c"), None, Some("queue")).await);
+    assert!(call.desk.note_session("live-1", &json!("c"), None, Some("queue"), false).await);
     let answer = call.ask("live-1", "Only count the red ones").await;
     assert!(answer.starts_with("That waits its turn"), "{answer}");
     assert!(call.steered().is_empty());
@@ -277,7 +277,7 @@ async fn a_members_call_hears_of_the_owners_approval_without_its_words_and_cant_
     }
     call.host.ws.asks.guest_ask(&call.host.ws, view);
     let author = json!({"memberId": "ana", "name": "Ana"}).as_object().cloned();
-    assert!(call.desk.note_session("codex-9", &json!("c"), author, None).await);
+    assert!(call.desk.note_session("codex-9", &json!("c"), author, None, false).await);
     let status = call.tool("codex-9", "bot_status", json!({})).await;
     assert!(status.contains("waiting for the owner's approval") && !status.contains("12 dollars"), "{status}");
     let stopped = call.tool("codex-9", "stop_bot", json!({})).await;

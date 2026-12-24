@@ -179,6 +179,7 @@ fn request(voice: Option<&str>, chat: Option<&str>) -> CodexLive {
         bot_name: Some("Pip".into()),
         author: None,
         delivery: None,
+        drives: false,
     }
 }
 
@@ -474,4 +475,21 @@ async fn a_call_beside_the_bots_work_gives_the_backend_three_tools_and_says_the_
     assert!(said.contains("An ordinary paragraph that stays.") && !said.contains("bot_status") && !said.contains("stop_bot"), "{said}");
 
     assert_eq!(heard.sessions.lock()[0].1, json!({"chatId": "c1", "botId": "b1", "delivery": "queue"}));
+}
+
+#[tokio::test]
+async fn a_call_from_a_car_says_so_to_the_desk_and_keeps_it_for_the_voice_however_long_the_chat_is() {
+    let peer = Fake::new(false);
+    let (codex, heard) = voice(&peer);
+    let helper = Helper(codex.clone());
+    assert!(helper.refresh().await);
+    let mut call = request(Some("juniper"), Some("c1"));
+    call.drives = true;
+    call.instructions = format!("The person is driving.\n\n{}\n\n{}", call.instructions, "One more line of the chat.\n".repeat(1000));
+    helper.live(call).await.unwrap();
+
+    assert_eq!(heard.sessions.lock()[0].1, json!({"chatId": "c1", "botId": "b1", "place": "car"}));
+    let said = peer.calls("thread/realtime/start")[0].at("initialItems")[0].text("text").unwrap().to_owned();
+    assert!(said.contains("The person is driving."), "{said}");
+    assert!(peer.calls("thread/start")[0].text("baseInstructions").unwrap().starts_with("The person is driving."));
 }
