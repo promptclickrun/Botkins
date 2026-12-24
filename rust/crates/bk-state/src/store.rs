@@ -920,6 +920,46 @@ impl Order {
         self.0 = ids.iter().zip(&numbers).map(|(id, number)| ((*id).to_owned(), *number)).collect();
         numbers
     }
+
+    /// Like [`Self::settle`], and says what differs. A message a person sends adds a turn to thousands of others: those stay as they are, and
+    /// nobody waits while they are copied and looked through.
+    fn follow(&mut self, ids: &[&str]) -> Placed {
+        if let Some(moved) = self.added(ids) {
+            self.0.extend(moved.iter().map(|(id, number)| (id.clone(), *number)));
+            return Placed { moved, gone: false };
+        }
+        let before = std::mem::take(&mut self.0);
+        self.0.clone_from(&before);
+        let numbers = self.settle(ids);
+        let moved = ids.iter().zip(numbers).filter(|(id, number)| before.get(**id) != Some(number)).map(|(id, number)| ((*id).to_owned(), number)).collect();
+        Placed { moved, gone: true }
+    }
+
+    /// The numbers of the new ones, when all others are still there, in the order they had, and the new ones came before or behind them.
+    fn added(&self, ids: &[&str]) -> Option<HashMap<String, i64>> {
+        let number = |id: &&str| self.0.get(*id).copied();
+        let first = ids.iter().position(|id| number(id).is_some())?;
+        let known: Vec<i64> = ids[first..].iter().map_while(number).collect();
+        let (front, back) = (*known.first()?, *known.last()?);
+        let behind = first + known.len();
+        if known.len() != self.0.len() || known.windows(2).any(|pair| pair[0] >= pair[1]) || ids[behind..].iter().any(|id| number(id).is_some()) {
+            return None;
+        }
+        let before = ids[..first].iter().enumerate().map(|(at, id)| (id, front - (first - at) as i64));
+        let after = ids[behind..].iter().enumerate().map(|(at, id)| (id, back + 1 + at as i64));
+        let moved: HashMap<String, i64> = before.chain(after).map(|(id, number)| ((*id).to_owned(), number)).collect();
+        // One that is there twice is for the long way.
+        (moved.len() == ids.len() - known.len()).then_some(moved)
+    }
+}
+
+/// What [`Order::follow`] found.
+#[derive(Default)]
+struct Placed {
+    /// The new ones, and those that have another number now.
+    moved: HashMap<String, i64>,
+    /// Whether one that had a number may not be there any more.
+    gone: bool,
 }
 
 impl Saved {
@@ -1043,19 +1083,19 @@ impl Saved {
         let mut moved: HashMap<String, i64> = HashMap::new();
         if changes.chat_list {
             let ids: Vec<&str> = state.chats().iter().map(|chat| chat.id.as_str()).collect();
-            let before = std::mem::take(&mut self.chat_order.0);
-            self.chat_order.0.clone_from(&before);
-            let numbers = self.chat_order.settle(&ids);
-            moved = ids.iter().zip(numbers).filter(|(id, number)| before.get(**id) != Some(number)).map(|(id, number)| ((*id).to_owned(), number)).collect();
-            let kept: HashSet<&str> = ids.iter().copied().collect();
+            let placed = self.chat_order.follow(&ids);
             let count = self.chats.len();
-            self.chats.retain(|id, _| {
-                let stays = kept.contains(id.as_str());
-                if !stays {
-                    work.statements.push(Statement::Drop { table: "chats", unit: Some(id.clone()), id: id.clone() });
-                }
-                stays
-            });
+            if placed.gone {
+                let kept: HashSet<&str> = ids.iter().copied().collect();
+                self.chats.retain(|id, _| {
+                    let stays = kept.contains(id.as_str());
+                    if !stays {
+                        work.statements.push(Statement::Drop { table: "chats", unit: Some(id.clone()), id: id.clone() });
+                    }
+                    stays
+                });
+            }
+            moved = placed.moved;
             changes.chat_list = !moved.is_empty() || self.chats.len() != count;
         }
         let ids: Vec<String> = changes.chats.iter().chain(moved.keys()).cloned().collect::<HashSet<_>>().into_iter().collect();
@@ -1155,19 +1195,19 @@ impl Saved {
         let mut moved: HashMap<String, i64> = HashMap::new();
         if changes.run_list {
             let ids: Vec<&str> = state.runs().iter().map(|run| run.id.as_str()).collect();
-            let before = std::mem::take(&mut self.run_order.0);
-            self.run_order.0.clone_from(&before);
-            let numbers = self.run_order.settle(&ids);
-            moved = ids.iter().zip(numbers).filter(|(id, number)| before.get(**id) != Some(number)).map(|(id, number)| ((*id).to_owned(), number)).collect();
-            let kept: HashSet<&str> = ids.iter().copied().collect();
+            let placed = self.run_order.follow(&ids);
             let count = self.runs.len();
-            self.runs.retain(|id, _| {
-                let stays = kept.contains(id.as_str());
-                if !stays {
-                    work.statements.push(Statement::Drop { table: "runs", unit: None, id: id.clone() });
-                }
-                stays
-            });
+            if placed.gone {
+                let kept: HashSet<&str> = ids.iter().copied().collect();
+                self.runs.retain(|id, _| {
+                    let stays = kept.contains(id.as_str());
+                    if !stays {
+                        work.statements.push(Statement::Drop { table: "runs", unit: None, id: id.clone() });
+                    }
+                    stays
+                });
+            }
+            moved = placed.moved;
             changes.run_list = !moved.is_empty() || self.runs.len() != count;
         }
         let ids: Vec<String> = changes.runs.iter().chain(moved.keys()).cloned().collect::<HashSet<_>>().into_iter().collect();
@@ -1693,6 +1733,37 @@ mod tests {
     use std::sync::mpsc;
 
     use super::*;
+
+    /// The short way for new ones must give what the long way gives.
+    #[test]
+    fn new_ones_get_the_numbers_they_always_got() {
+        let start = || {
+            let mut order = Order::default();
+            order.settle(&["b", "c", "d"]);
+            order
+        };
+        for (ids, short) in [
+            (&["b", "c", "d"][..], true),
+            (&["b", "c", "d", "e", "f"], true),
+            (&["y", "z", "b", "c", "d"], true),
+            (&["z", "b", "c", "d", "e"], true),
+            (&["b", "c"], false),
+            (&["b", "d", "c"], false),
+            (&["b", "x", "c", "d"], false),
+            (&["b", "c", "d", "e", "e"], false),
+            (&["b", "c", "e"], false),
+            (&[], false),
+        ] {
+            let (mut long, mut order) = (start(), start());
+            let numbers = long.settle(ids);
+            let differ: HashMap<String, i64> =
+                ids.iter().zip(&numbers).filter(|(id, number)| start().0.get(**id) != Some(number)).map(|(id, number)| ((*id).to_owned(), *number)).collect();
+            assert_eq!(order.added(ids).is_some(), short, "{ids:?}");
+            let placed = order.follow(ids);
+            assert_eq!((&placed.moved, &order.0), (&differ, &long.0), "{ids:?}");
+            assert!(placed.gone || ["b", "c", "d"].iter().all(|id| ids.contains(id)), "{ids:?}");
+        }
+    }
 
     /// Everyone waits for who has the state, so that one waits for nobody: not for who reads a long history while the state is
     /// free, nor for a change of a table that is being written.
