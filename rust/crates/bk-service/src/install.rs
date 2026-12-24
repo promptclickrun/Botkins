@@ -348,6 +348,10 @@ pub trait Managed: Send + Sync {
     /// Puts them back as a snapshot has them. `written` is what the refresh said it wrote (nothing: it never said).
     fn restore<'a>(&'a self, saved: &'a Option<crate::manager::Snapshot>, written: Option<&'a [String]>) -> BoxFuture<'a, Result<bool>>;
     fn restart(&self) -> BoxFuture<'_, Result<()>>;
+    /// Has the service run the version that is in place now, after that version's refresh said it wrote `written`.
+    fn restart_after<'a>(&'a self, _written: Option<&'a [String]>) -> BoxFuture<'a, Result<()>> {
+        self.restart()
+    }
     /// Whether the service runs, and its process.
     fn status(&self) -> BoxFuture<'_, Result<ServiceStatus>>;
 }
@@ -631,7 +635,7 @@ async fn proceed(options: &Switch<'_>, top: &str, target: &Path, current: &Path,
         }
     }
     keep_going(options, Step::Refreshed)?;
-    manager.restart().await?;
+    manager.restart_after(run.written.as_deref()).await?;
     keep_going(options, Step::Restarted)?;
     // The new version has to stay up, as one process, for the whole watch.
     let until = Instant::now() + options.health;
