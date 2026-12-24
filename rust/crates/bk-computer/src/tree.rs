@@ -19,6 +19,25 @@ pub const DEFAULT_APPS_LIMIT: i64 = 50;
 /// The most apps one call may ask for.
 pub const MAX_APPS_LIMIT: i64 = 500;
 
+/// Whether the app took a value that was set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Taken {
+    Yes,
+    /// The value was sent, and nothing shows that the app took it.
+    Unproven,
+    No,
+}
+
+/// What the driver says of a value it set. A Mac's says it in `committed` where it can tell. Every other driver, and a Mac's for a
+/// password field of an app's own, whose text can't be read back, says in `effect` whether the value was seen in the field.
+pub fn taken(data: &Value) -> Taken {
+    match (data.text("committed"), data.text("effect")) {
+        (Some("committed"), _) | (None, None | Some("confirmed")) => Taken::Yes,
+        (Some("not_committed"), _) => Taken::No,
+        _ => Taken::Unproven,
+    }
+}
+
 /// A control of a window, as the driver names it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Node {

@@ -5,7 +5,7 @@
 //! stopped; it is never started at app start-up, and no other copy on the computer is ever in the call path.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     process::Stdio,
     sync::{
@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-use bk_base::{Error, Json, Map, Result, Value, js, json};
+use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json};
 use bk_core::BoxFuture;
 use parking_lot::Mutex;
 use tokio::{
@@ -40,6 +40,10 @@ pub const CUA_DRIVER_MCP_ARGS: [&str; 2] = ["mcp", "--direct"];
 /// a standalone app; Botkins ships the driver, so its own update notice and telemetry are off.
 pub const CUA_DRIVER_EMBEDDED_ENV: [(&str, &str); 3] =
     [("CUA_DRIVER_EMBEDDED", "1"), ("CUA_DRIVER_RS_UPDATE_CHECK", "false"), ("CUA_DRIVER_RS_TELEMETRY_ENABLED", "false")];
+
+/// How an input is to be delivered. Where a tool has one way only (a Mac's `set_value`, which goes through accessibility and needs
+/// no window in front), the driver refuses the call for this word.
+const DELIVERY: &str = "delivery_mode";
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
 /// How long a call to the driver may take.
@@ -210,6 +214,10 @@ pub fn resolve_bundled_cua_driver(places: &Places) -> Option<Bundled> {
 pub trait Driver: Send + Sync {
     /// One tool of the driver. Ends with the signal's own sentence when it stops first; an action that was under way is cut off.
     fn call_tool(&self, name: &str, args: Value, signal: Option<&Signal>) -> BoxFuture<Result<Reply>>;
+    /// Whether the driver said that this tool has one way of delivery. Asking for another way would be the same call again.
+    fn one_way(&self, _name: &str) -> bool {
+        false
+    }
     /// Ends the driver process now. The next call starts a new one.
     fn stop(&self) {}
     /// Waits until every process that was stopped is gone.
@@ -238,6 +246,8 @@ struct Session {
     /// Ends the process: the writer lets go of the pipe at once, and the monitor kills it if it stays. Needs no lock.
     closing: CancellationToken,
     live: AtomicBool,
+    /// The tools of this driver that have one way of delivery and take no word on it.
+    one_way: Mutex<HashSet<String>>,
 }
 
 impl Session {
@@ -383,6 +393,7 @@ impl StdioDriver {
             next: AtomicU64::new(1),
             closing: CancellationToken::new(),
             live: AtomicBool::new(true),
+            one_way: Mutex::default(),
         });
         // Driver diagnostics can contain a field value. They are read and thrown away, never put in a tool error.
         tokio::spawn(async move {
@@ -425,6 +436,10 @@ impl StdioDriver {
         {
             *held = None;
         }
+    }
+
+    async fn ask(&self, session: &Arc<Session>, name: &str, args: &Value, signal: Option<&Signal>, deadline: Instant) -> Result<Reply> {
+        parse_mcp_result(&self.request(session, "tools/call", json!({"name": name, "arguments": args}), signal, deadline).await?)
     }
 
     async fn request(&self, session: &Arc<Session>, method: &str, params: Value, signal: Option<&Signal>, deadline: Instant) -> Result<Value> {
@@ -587,9 +602,24 @@ impl Driver for StdioDriver {
                 _ = aborted.stopped() => return Err(Error::new("Computer use request was aborted.")),
                 _ = tokio::time::sleep_until(deadline) => return Err(Error::new("cua-driver timed out waiting for tools/call.")),
             };
-            let raw = me.request(&session, "tools/call", json!({"name": name, "arguments": args}), signal.as_ref(), deadline).await?;
-            parse_mcp_result(&raw)
+            let mut args = args;
+            if session.one_way.lock().contains(&name) {
+                args.drop_field(DELIVERY);
+            }
+            match me.ask(&session, &name, &args, signal.as_ref(), deadline).await {
+                // It looks at the arguments before it does anything, so nothing was done yet.
+                Err(error) if args.has(DELIVERY) && error.message().contains("unknown argument delivery_mode") => {
+                    args.drop_field(DELIVERY);
+                    session.one_way.lock().insert(name.clone());
+                    me.ask(&session, &name, &args, signal.as_ref(), deadline).await
+                }
+                said => said,
+            }
         })
+    }
+
+    fn one_way(&self, name: &str) -> bool {
+        self.current.lock().as_ref().is_some_and(|session| session.one_way.lock().contains(name))
     }
 
     fn stop(&self) {
