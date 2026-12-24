@@ -10,7 +10,8 @@
 // Before it: `npm ci` and `npm run build` in desktop/ (a smoke starts the built window with Electron).
 // Options: --logs=<folder> keeps each smoke's whole output there (else a folder in the system's
 // temporary place, named at the end when something failed); --minutes=<n> is the time limit for
-// one smoke (5). A smoke gets no sign-in, no keychain and no real model turn: the switches for
+// one smoke (5); --quiet has the app's windows unseen and out of the way of who works at this
+// computer (fixtures/quiet-windows.cjs). A smoke gets no sign-in, no keychain and no real model turn: the switches for
 // those are taken out of its environment here, and the app under it runs signed out
 // (BOTKINS_SIGNED_OUT=1), also on a computer whose owner is signed in.
 //
@@ -48,6 +49,34 @@ export const BY_CHANCE = {
 
 /** Switches that would make a smoke sign in, use a keychain or run a real model turn. */
 const NOT_FOR_A_SMOKE = ["BOTKINS_KEYCHAIN", "BOTKINS_COPILOT_SIGNIN", "BOTKINS_COPILOT_RUNTIME", "BOTKINS_LIVE", "COMMANDER_LIVE"];
+
+export function smokeEnv(base, live) {
+  const env = { ...base };
+  for (const key of NOT_FOR_A_SMOKE) delete env[key];
+  // Signed out, whatever this computer is signed in to: a smoke never uses a person's own token,
+  // and it gives the same result here and on a runner. A smoke that needs a signed-in window uses
+  // a stand-in (test/welcome-helper.mjs, `home`).
+  // With --live a smoke runs as this computer is signed in. That is for the smokes that run real
+  // model turns (LEFT_OUT, where "signed-out"), by hand, on a computer whose owner agrees to it.
+  if (!live) {
+    env.BOTKINS_SIGNED_OUT = "1";
+    delete env.BOTKINS_COPILOT_TOKEN;
+    // Only the provider that comes with the app starts, unless a smoke names others itself: the
+    // other providers are tools of this computer with sign-ins of their own, and a runner has none.
+    env.BOTKINS_PROVIDERS = "copilot";
+    delete env.COMMANDER_PROVIDERS;
+    // The Rust workspace runs in a separate process, outside the JS fetch stand-in.
+    // Keep both spellings so an inherited lowercase proxy cannot bypass the fixture.
+    if (env.BOTKINS_HOST?.toLowerCase() === "rust") {
+      env.NODE_USE_ENV_PROXY = "1";
+      env.http_proxy = env.HTTP_PROXY = env.https_proxy = env.HTTPS_PROXY = "http://127.0.0.1:9";
+      env.no_proxy = env.NO_PROXY = "127.0.0.1,localhost,::1";
+      // A new program that listens to the network makes macOS ask the person about it.
+      env.BOTKINS_LINK_BIND = "127.0.0.1";
+    }
+  }
+  return env;
+}
 
 export const allSmokes = () =>
   readdirSync(here)
@@ -136,21 +165,9 @@ async function main(argv) {
   const minutes = Number(options.minutes ?? 5);
   const logs = options.logs ?? mkdtempSync(join(tmpdir(), "botkins-smokes-"));
   mkdirSync(logs, { recursive: true });
-  const env = { ...process.env };
-  for (const key of NOT_FOR_A_SMOKE) delete env[key];
-  // Signed out, whatever this computer is signed in to: a smoke never uses a person's own token,
-  // and it gives the same result here and on a runner. A smoke that needs a signed-in window uses
-  // a stand-in (test/welcome-helper.mjs, `home`).
-  // With --live a smoke runs as this computer is signed in. That is for the smokes that run real
-  // model turns (LEFT_OUT, where "signed-out"), by hand, on a computer whose owner agrees to it.
-  if (!live) {
-    env.BOTKINS_SIGNED_OUT = "1";
-    delete env.BOTKINS_COPILOT_TOKEN;
-    // Only the provider that comes with the app starts, unless a smoke names others itself: the
-    // other providers are tools of this computer with sign-ins of their own, and a runner has none.
-    env.BOTKINS_PROVIDERS = "copilot";
-    delete env.COMMANDER_PROVIDERS;
-  }
+  const env = smokeEnv(process.env, live);
+
+  if (options.quiet) env.NODE_OPTIONS = [env.NODE_OPTIONS, '--require "' + join(here, "fixtures/quiet-windows.cjs") + '"'].filter(Boolean).join(" ");
 
   const started = Date.now();
   const tally = { pass: 0, fail: 0, time: 0, skip: 0 };

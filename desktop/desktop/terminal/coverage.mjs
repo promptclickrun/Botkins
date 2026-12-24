@@ -562,7 +562,7 @@ export const WORKSPACE = {
   inviteToChat: cmd("team chat invite"),
   removeFromChat: cmd("team chat remove"),
   // ── This computer: updates, phones, the relay ──
-  ...each("appUpdateStatus checkAppUpdate installAppUpdate goBackAppUpdate", cmd("update")),
+  ...each("appUpdateStatus checkAppUpdate installAppUpdate goBackAppUpdate dismissAppUpdateCopy", cmd("update")),
   ...each("setAppUpdateAuto setAppUpdatePreview", cmd("config set")),
   ...each("snapshot appInfo phoneLink", cmd("status")),
   sendFeedback: cmd("feedback"),

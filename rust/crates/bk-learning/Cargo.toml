@@ -1,0 +1,28 @@
+[package]
+name = "bk-learning"
+description = "What a bot learns from how it is used: signals, lessons, learned skills, and the policy of who may learn from what."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bk-base = { path = "../bk-base" }
+bk-core = { path = "../bk-core" }
+bk-memory = { path = "../bk-memory" }
+bk-state = { path = "../bk-state" }
+fancy-regex = "0.14"
+indexmap = "2"
+parking_lot = "0.12"
+regex = "1"
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["sync", "rt", "time", "macros"] }
+tokio-util = "0.7"
+tracing.workspace = true
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread"] }

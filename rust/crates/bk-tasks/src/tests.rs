@@ -1,0 +1,692 @@
+//! The board at work: what the dispatcher starts and in what order, what a finished, stopped or failed turn does to its task,
+//! what a restart finds, and the calls and the listener a host puts in. Ported from desktop/test/tasks.test.mjs.
+
+use std::{sync::Arc, time::Duration};
+
+use bk_base::{Json, JsonMut, Result, Value, json};
+use bk_core::{Args, BoxFuture, Call, Caller, Engine, Event, Feature, Headless, Opening, Registry, Sent, Workspace};
+use bk_state::{Bot, Docs, Message, Run};
+use parking_lot::Mutex;
+use tempfile::TempDir;
+use tokio_util::sync::CancellationToken;
+
+use crate::{Tasks, feature::install_with, links::Links};
+
+/// A message the engine was asked to send.
+#[derive(Clone, Debug)]
+struct Sending {
+    chat: String,
+    text: String,
+    options: bk_base::Map,
+}
+
+/// An engine that starts nothing and remembers what it was asked.
+#[derive(Default)]
+struct Scripted {
+    sent: Mutex<Vec<Sending>>,
+    refuse: Mutex<Option<String>>,
+}
+
+impl Engine for Scripted {
+    fn submit(&self, ws: &Arc<Workspace>, chat: &str, text: &str, options: bk_base::Map) -> Result<Sent> {
+        self.send(ws, chat, text, options)
+    }
+
+    fn tell(&self, ws: &Arc<Workspace>, chat: &str, text: &str, options: bk_base::Map) -> Result<Sent> {
+        self.send(ws, chat, text, options)
+    }
+
+    fn send(&self, _ws: &Arc<Workspace>, chat: &str, text: &str, options: bk_base::Map) -> Result<Sent> {
+        if let Some(reason) = self.refuse.lock().clone() {
+            return Err(bk_base::Error::new(reason));
+        }
+        self.sent.lock().push(Sending { chat: chat.into(), text: text.into(), options });
+        Ok(Sent::default())
+    }
+}
+
+struct World {
+    ws: Arc<Workspace>,
+    registry: Registry,
+    tasks: Arc<Tasks>,
+    engine: Arc<Scripted>,
+    _dir: TempDir,
+}
+
+impl World {
+    fn new(bots: &[&str], stop_idle_ms: i64) -> Self {
+        let dir = tempfile::tempdir().expect("a temporary folder");
+        let ws = Workspace::open(Opening {
+            dir: dir.path().join("data"),
+            version: "test".into(),
+            host: Arc::new(Headless::default()),
+            scrub: None,
+            closing: CancellationToken::new(),
+        })
+        .expect("a workspace");
+        let engine = Arc::new(Scripted::default());
+        ws.put_engine(engine.clone());
+        {
+            let mut state = ws.write();
+            for id in bots {
+                state.bots_mut().push(Bot { id: (*id).into(), name: id.to_uppercase(), ..Bot::default() });
+            }
+        }
+        let mut registry = Registry::default();
+        let tasks = install_with(&ws, &mut registry, Links::default(), stop_idle_ms);
+        Self { ws, registry, tasks, engine, _dir: dir }
+    }
+
+    /// Saves a task as the person does.
+    fn save(&self, fields: Value) -> String {
+        self.tasks.with(&self.ws, |cx| cx.save(&fields, "person", false, None, None)).expect("the task is saved")
+    }
+
+    fn refused(&self, fields: Value) -> String {
+        self.tasks.with(&self.ws, |cx| cx.save(&fields, "person", false, None, None)).expect_err("the task is refused").to_string()
+    }
+
+    fn task(&self, id: &str) -> Value {
+        self.tasks.with(&self.ws, |cx| cx.find(id)).expect("a task")
+    }
+
+    fn status(&self, id: &str) -> String {
+        self.task(id).text("status").unwrap_or_default().to_owned()
+    }
+
+    fn limits(&self, settings: Value) {
+        let mut state = self.ws.write();
+        for (key, value) in settings.as_object().expect("settings").iter() {
+            state.settings_mut().put(key, value.clone());
+        }
+    }
+
+    fn working(&self) -> Vec<Value> {
+        self.tasks.with(&self.ws, |cx| cx.all().iter().filter(|t| t.text("status") == Some("working")).cloned().collect())
+    }
+
+    /// A turn of this task ends with this status.
+    fn ends(&self, id: &str, status: &str, detail: Option<&str>) {
+        self.ends_saying(id, status, detail, None);
+    }
+
+    /// A turn of this task ends with this status, after the bot said `reply`.
+    fn ends_saying(&self, id: &str, status: &str, detail: Option<&str>, reply: Option<&str>) {
+        let chat = self.task(id).text("chatId").expect("a chat").to_owned();
+        if let Some(reply) = reply {
+            let message = Message { role: "assistant".into(), text: Some(reply.into()), run_id: Some(format!("run-{id}")), ..Message::default() };
+            self.ws.write().chat_mut(&chat).expect("its chat").messages.push(message);
+        }
+        let run = Run {
+            id: format!("run-{id}"),
+            chat_id: chat,
+            status: status.into(),
+            detail: detail.map(str::to_owned),
+            task_id: Some(id.into()),
+            ..Run::default()
+        };
+        self.tasks.with(&self.ws, |cx| cx.finished(&run));
+    }
+
+    async fn call(&self, name: &str, args: Vec<Value>) -> Result<Value> {
+        let call = Call { ws: self.ws.clone(), method: name.into(), args: Args(args), caller: Caller::local(), cancel: CancellationToken::new() };
+        let Some(answer) = self.registry.dispatch(call) else { panic!("no call named {name}") };
+        let answer: BoxFuture<Result<Value>> = answer;
+        answer.await
+    }
+
+    fn sent(&self) -> Vec<Sending> {
+        self.engine.sent.lock().clone()
+    }
+}
+
+fn ready(world: &World, title: &str, bot: &str, priority: &str) -> String {
+    world.save(json!({"title": title, "botId": bot, "priority": priority, "status": "ready"}))
+}
+
+#[tokio::test]
+async fn tasks_are_saved_validated_and_moved_between_lanes() {
+    let world = World::new(&["pip"], 1000);
+    let id = world.save(json!({"title": " Draft the newsletter ", "body": "Two paragraphs", "botId": "pip", "priority": "high"}));
+    let task = world.task(&id);
+    assert_eq!(
+        (task.text("title"), task.text("status"), task.text("priority"), task.text("createdBy")),
+        (Some("Draft the newsletter"), Some("later"), Some("high"), Some("person"))
+    );
+    assert!(world.refused(json!({"title": "x", "priority": "asap"})).contains("low, normal, high or urgent"));
+    assert!(world.refused(json!({"title": "x", "status": "done"})).contains("Later or Ready"));
+    assert!(world.refused(json!({"title": "x", "botId": "nope"})).contains("Unknown bot"));
+    let moved = world.call("moveTask", vec![id.as_str().into(), "working".into()]).await.expect_err("working is refused").to_string();
+    assert!(moved.contains("start working on their own"), "{moved}");
+    world.call("moveTask", vec![id.as_str().into(), "done".into()]).await.expect("moves to done");
+    assert_eq!(world.status(&id), "done");
+    world.call("deleteTask", vec![id.as_str().into()]).await.expect("deletes");
+    assert!(world.tasks.with(&world.ws, |cx| cx.get(&id.as_str().into())).unwrap_err().to_string().contains("no longer exists"));
+}
+
+#[tokio::test]
+async fn the_dispatcher_starts_the_most_urgent_ready_task_and_a_finished_task_waits_for_review() {
+    let world = World::new(&["pip"], 1000);
+    let low = ready(&world, "Low one", "pip", "low");
+    let urgent = ready(&world, "Urgent one", "pip", "urgent");
+    let unassigned = world.save(json!({"title": "Unassigned", "status": "ready"}));
+    world.limits(json!({"tasksPerBot": 1}));
+    world.tasks.tick();
+    assert_eq!(world.status(&urgent), "working");
+    assert_eq!(world.status(&low), "ready", "one task per bot at a time when the bot's limit is 1");
+    let task = world.task(&urgent);
+    let chat = task.text("chatId").expect("its own chat").to_owned();
+    assert_eq!(world.ws.read().chat(&chat).and_then(|c| c.title.clone()).as_deref(), Some("Task · Urgent one"));
+    let sent = world.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!((sent[0].chat.as_str(), sent[0].options.text("taskId")), (chat.as_str(), Some(urgent.as_str())));
+    assert!(sent[0].text.contains("Urgent one"), "the prompt carries the task");
+    world.ends(&urgent, "Completed", None);
+    assert_eq!(world.status(&urgent), "review");
+    world.tasks.tick();
+    assert_eq!(world.status(&low), "working");
+    world.ends(&low, "Completed", None);
+    assert_eq!(world.status(&low), "review");
+    assert_eq!(world.status(&unassigned), "ready", "a task without a bot waits");
+}
+
+#[tokio::test]
+async fn one_tick_starts_every_ready_task_by_default_and_only_as_many_as_a_cap_allows() {
+    let world = World::new(&["pip", "scout", "third"], 1000);
+    let bots: Vec<&str> = [vec!["pip"; 20], vec!["scout"; 5], vec!["third"]].concat();
+    for (i, bot) in bots.iter().enumerate() {
+        ready(&world, &format!("Many {i}"), bot, "normal");
+    }
+    world.tasks.tick();
+    let working = world.working();
+    assert_eq!(working.len(), 26, "every ready task starts: no limit on the computer");
+    assert_eq!(working.iter().filter(|t| t.text("botId") == Some("pip")).count(), 20, "no limit for one bot either");
+    let chats: std::collections::HashSet<_> = working.iter().filter_map(|t| t.text("chatId")).collect();
+    assert_eq!(chats.len(), 26, "each in its own chat");
+    for task in &working {
+        world.ends(task.text("id").unwrap(), "Completed", None);
+    }
+    for task in world.tasks.with(&world.ws, |cx| cx.all().to_vec()) {
+        world.call("deleteTask", vec![task.at("id").clone()]).await.expect("deletes");
+    }
+    world.limits(json!({"tasksMax": 2, "tasksPerBot": 1}));
+    for (i, bot) in ["pip", "pip", "scout", "scout", "third"].iter().enumerate() {
+        ready(&world, &format!("Job {i}"), bot, "normal");
+    }
+    world.tasks.tick();
+    let working = world.working();
+    assert_eq!(working.len(), 2, "the computer's setting caps it");
+    let bots: std::collections::HashSet<_> = working.iter().filter_map(|t| t.text("botId")).collect();
+    assert_eq!(bots, ["pip", "scout"].into_iter().collect(), "one task per bot with that setting");
+}
+
+#[tokio::test]
+async fn a_task_that_waits_on_others_starts_only_when_each_is_done() {
+    let world = World::new(&["pip", "scout"], 1000);
+    let research = ready(&world, "Research", "scout", "normal");
+    let draft = world.save(json!({"title": "Draft", "botId": "pip", "status": "ready", "dependsOn": [research]}));
+    let history = world.task(&draft).list("history").to_vec();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].text("note"), Some("Waits on “Research”: it starts when it is Done."));
+    world.tasks.tick();
+    assert_eq!((world.status(&research), world.status(&draft)), ("working".into(), "ready".into()), "Pip is free, and Draft still waits");
+    world.ends_saying(&research, "Completed", None, Some("Done: Task: Research"));
+    assert_eq!(world.status(&research), "review");
+    world.tasks.tick();
+    assert_eq!(world.status(&draft), "ready", "a result that waits for review is not Done");
+    world.call("moveTask", vec![research.as_str().into(), "done".into()]).await.expect("moves");
+    world.tasks.tick();
+    assert_eq!(world.status(&draft), "working");
+    let message = world.sent().into_iter().find(|s| s.text.contains("Task: Draft")).expect("its prompt").text;
+    assert!(message.contains("Results of the tasks this one waited on"), "{message}");
+    assert!(message.contains("• Research (SCOUT):\nDone: Task: Research\n\nDo the work with your tools."), "{message}");
+}
+
+#[tokio::test]
+async fn a_chat_at_work_for_an_outside_agent_is_named_with_its_request() {
+    let world = World::new(&["pip"], 1000);
+    let id = ready(&world, "Research", "pip", "normal");
+    world.tasks.tick();
+    let chat = world.task(&id).text("chatId").expect("a chat").to_owned();
+    let requests = || bk_core::Tasks::external_requests(&*world.tasks, &world.ws.read());
+    assert_eq!(requests(), vec![], "nobody outside asked");
+    let dispatch = |value: Value| {
+        world.tasks.with(&world.ws, |cx| {
+            let mut task = cx.find(&id).expect("the task");
+            task.put("externalDispatch", value);
+            cx.put(&task);
+        });
+    };
+    dispatch(json!({"requestId": "r1", "chatId": chat}));
+    assert_eq!(requests(), vec![(chat.clone(), "r1".to_owned())]);
+    dispatch(json!({"requestId": "r1", "chatId": chat, "settled": true}));
+    assert_eq!(requests(), vec![], "answered");
+}
+
+#[tokio::test]
+async fn a_task_that_cannot_start_is_blocked_and_try_again_sends_it_back_to_ready() {
+    let world = World::new(&["pip"], 1000);
+    *world.engine.refuse.lock() = Some("Rate limited".into());
+    let id = ready(&world, "Fragile", "pip", "normal");
+    world.tasks.tick();
+    let task = world.task(&id);
+    assert_eq!((task.text("status"), task.text("problem")), (Some("blocked"), Some("Rate limited")));
+    world.call("moveTask", vec![id.as_str().into(), "ready".into()]).await.expect("moves");
+    assert!(!world.task(&id).has("problem"));
+}
+
+#[tokio::test]
+async fn a_failed_turn_blocks_its_task_with_the_reason_and_a_stopped_one_waits_out_the_idle_window() {
+    let world = World::new(&["pip"], 1000);
+    let failed = ready(&world, "Fails", "pip", "normal");
+    let stopped = ready(&world, "Stops", "pip", "normal");
+    world.tasks.tick();
+    world.ends(&failed, "Failed", Some("Out of credit"));
+    let task = world.task(&failed);
+    assert_eq!((task.text("status"), task.text("problem")), (Some("blocked"), Some("Out of credit")));
+    world.ends(&stopped, "Stopped", None);
+    let task = world.task(&stopped);
+    assert_eq!(task.text("status"), Some("working"), "a plain stop does not block at once");
+    let at = task.number("stoppedAt").expect("when it stopped") as i64;
+    world.tasks.with(&world.ws, |cx| cx.expire_stopped(at + 999));
+    assert_eq!(world.status(&stopped), "working", "still inside the window");
+    world.tasks.with(&world.ws, |cx| cx.expire_stopped(at + 1000));
+    let task = world.task(&stopped);
+    assert_eq!((task.text("status"), task.text("problem")), (Some("blocked"), Some("Stopped")));
+    assert!(!task.has("stoppedAt"));
+}
+
+#[tokio::test]
+async fn a_stopped_task_frees_the_bots_place_for_the_next_ready_task() {
+    let world = World::new(&["pip"], 60_000);
+    world.limits(json!({"tasksPerBot": 1}));
+    let first = ready(&world, "First task", "pip", "urgent");
+    let second = ready(&world, "Second task", "pip", "normal");
+    world.tasks.tick();
+    assert_eq!((world.status(&first), world.status(&second)), ("working".into(), "ready".into()));
+    world.ends(&first, "Stopped", None);
+    world.tasks.tick();
+    assert_eq!(world.status(&second), "working", "the stopped task does not hold the bot's slot");
+    assert_eq!(world.status(&first), "working", "and still waits out its window");
+}
+
+#[tokio::test]
+async fn a_task_left_working_on_restart_is_blocked_and_a_stopped_one_keeps_its_window() {
+    let world = World::new(&["pip"], 1000);
+    let cut = ready(&world, "Interrupted", "pip", "normal");
+    let parked = ready(&world, "Parked", "pip", "normal");
+    world.tasks.tick();
+    let now = bk_base::now_ms();
+    world.tasks.with(&world.ws, |cx| {
+        let mut task = cx.find(&parked).unwrap();
+        task.put("stoppedAt", now);
+        cx.put(&task);
+    });
+    {
+        let mut state = world.ws.write();
+        world.tasks.migrate(&mut state);
+    }
+    let task = world.task(&cut);
+    assert_eq!((task.text("status"), task.text("problem")), (Some("blocked"), Some("Botkins closed before this task finished.")));
+    assert_eq!(world.status(&parked), "working", "inside its window it stays");
+    world.tasks.with(&world.ws, |cx| {
+        let mut task = cx.find(&parked).unwrap();
+        task.put("stoppedAt", now - 5000);
+        cx.put(&task);
+    });
+    {
+        let mut state = world.ws.write();
+        world.tasks.migrate(&mut state);
+    }
+    let task = world.task(&parked);
+    assert_eq!((task.text("status"), task.text("problem")), (Some("blocked"), Some("Stopped")));
+}
+
+#[tokio::test]
+async fn nothing_is_waited_for_unless_a_stopped_task_has_a_window_to_end() {
+    let world = World::new(&["pip"], 5000);
+    assert_eq!(world.tasks.next_deadline(&world.ws, &world.ws.read(), 1_000_000), None, "an empty board sets no timer");
+    let id = ready(&world, "Waits", "pip", "normal");
+    assert_eq!(world.tasks.next_deadline(&world.ws, &world.ws.read(), 1_000_000), None, "a ready task sets no timer either");
+    world.tasks.tick();
+    assert_eq!(world.tasks.next_deadline(&world.ws, &world.ws.read(), 1_000_000), None, "a working task sets none");
+    world.ends(&id, "Stopped", None);
+    let stopped = world.task(&id).number("stoppedAt").unwrap() as i64;
+    let wait = world.tasks.next_deadline(&world.ws, &world.ws.read(), stopped + 1000).expect("a window to end");
+    assert_eq!(wait, Duration::from_millis(4001));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_dispatcher_starts_a_task_when_the_board_changes_and_blocks_a_stopped_one_when_its_window_ends() {
+    let world = World::new(&["pip"], 150);
+    Feature::start(world.tasks.as_ref(), &world.ws);
+    let id = ready(&world, "Soon", "pip", "normal");
+    for _ in 0..200 {
+        if world.status(&id) == "working" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(world.status(&id), "working", "a Ready task starts without anyone asking");
+    world.ws.tell(Event::Turn { chat: "x".into(), run: "y".into() });
+    world.ends(&id, "Stopped", None);
+    world.ws.tell(Event::Turn { chat: "x".into(), run: "y".into() });
+    for _ in 0..300 {
+        if world.status(&id) == "blocked" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(world.task(&id).text("problem"), Some("Stopped"), "no poll was needed: the window ended the wait");
+    world.tasks.stop(&world.ws).await;
+    assert!(world.tasks.is_closed());
+}
+
+#[tokio::test]
+async fn a_completed_turn_goes_to_done_on_auto_review() {
+    let world = World::new(&["pip"], 1000);
+    let auto = world.save(json!({"title": "Auto", "botId": "pip", "status": "ready", "review": "auto"}));
+    world.tasks.tick();
+    world.ends(&auto, "Completed", None);
+    assert_eq!(world.status(&auto), "done");
+    assert_eq!(world.task(&auto).list("history").last().and_then(|h| h.text("note")), Some("Auto-accepted."));
+}
+
+#[tokio::test]
+async fn deleting_a_bot_unassigns_its_tasks() {
+    let world = World::new(&["pip"], 1000);
+    let id = world.save(json!({"title": "Mine", "botId": "pip"}));
+    {
+        let mut state = world.ws.write();
+        world.tasks.bot_goes(&world.ws, &mut state, "pip");
+    }
+    assert!(world.task(&id).at("botId").is_null());
+}
+
+#[tokio::test]
+async fn limits_and_tasks_are_shown_and_the_calls_are_registered() {
+    let world = World::new(&["pip"], 1000);
+    let id = world.save(json!({"title": "Shown", "botId": "pip"}));
+    let shown = |name: &str| {
+        let item = world.registry.shown().iter().find(|item| item.name == name).unwrap_or_else(|| panic!("{name} is shown"));
+        (item.make)(&world.ws, &world.ws.read())
+    };
+    let tasks = shown("tasks").as_array().cloned().unwrap_or_default();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].text("id"), Some(id.as_str()));
+    assert_eq!(shown("taskLimits").at("tasksMax"), &json!(0));
+    for name in [
+        "saveTask",
+        "moveTask",
+        "reviewTask",
+        "interjectTask",
+        "taskNotes",
+        "taskPipelines",
+        "saveTaskPipeline",
+        "deleteTaskPipeline",
+        "setProjectPipeline",
+        "setProjectShipBypassRules",
+        "setTaskPipeline",
+        "moveTaskStage",
+        "taskStageGate",
+        "startTask",
+        "deleteTask",
+    ] {
+        assert!(world.registry.has(name), "{name} is registered");
+    }
+}
+
+#[tokio::test]
+async fn ship_bypass_rules_take_a_true_or_false_and_a_known_project() {
+    let world = World::new(&["pip"], 1000);
+    let error = world.call("setProjectShipBypassRules", vec!["nope".into(), "yes".into()]).await.expect_err("a word is no boolean").to_string();
+    assert_eq!(error, "Use true or false for shipBypassRules.");
+    let error = world.call("setProjectShipBypassRules", vec!["nope".into(), true.into()]).await.expect_err("no such project").to_string();
+    assert_eq!(error, "Unknown project");
+}
+
+#[tokio::test]
+async fn a_live_update_is_framed_for_the_bot_and_noted_in_the_tasks_history() {
+    use bk_core::Tasks as _;
+    let world = World::new(&["pip"], 1000);
+    let id = ready(&world, "Live", "pip", "normal");
+    let prompt = {
+        let mut state = world.ws.write();
+        world.tasks.live_update(&mut state, &id, "Use the blue one", None)
+    }
+    .expect("a prompt");
+    assert!(prompt.contains("Use the blue one"), "{prompt}");
+    assert!(
+        world.task(&id).list("history").iter().all(|h| !h.text("note").is_some_and(|note| note.starts_with("Live update accepted"))),
+        "taking it is not yet said"
+    );
+    world.tasks.live_updated(&mut world.ws.write(), &id, "Use the blue one", None);
+    let note = world.task(&id).list("history").last().and_then(|h| h.text("note").map(str::to_owned)).expect("a history line");
+    assert_eq!(note, "Live update accepted: Use the blue one");
+    let plain = {
+        let mut state = world.ws.write();
+        world.tasks.live_update(&mut state, "gone", "Hello", None)
+    };
+    assert_eq!(plain.as_deref(), Some("Hello"), "without a task the words go as they are");
+}
+
+#[tokio::test]
+async fn an_update_to_a_task_that_is_not_running_is_kept_for_its_next_turn() {
+    let world = World::new(&["pip"], 1000);
+    let id = ready(&world, "Waiting", "pip", "normal");
+    let made = world.call("interjectTask", vec![id.as_str().into(), "Mind the edge cases".into(), json!({})]).await.expect("an update");
+    assert_eq!(made.text("id"), Some(id.as_str()));
+    assert_eq!(made.at("update").text("text"), Some("Mind the edge cases"));
+    let stored = world.task(&id);
+    assert_eq!(stored.list("updates").len(), 1);
+    world.tasks.tick();
+    let prompt = world.sent().pop().expect("started").text;
+    assert!(prompt.contains("Mind the edge cases"), "the first turn carries what was said before it began: {prompt}");
+}
+
+#[tokio::test]
+async fn pipelines_are_listed_and_a_new_one_is_checked_before_it_is_kept() {
+    let world = World::new(&["pip"], 1000);
+    let listed = world.call("taskPipelines", vec![]).await.expect("a list");
+    let ids: Vec<&str> = listed.as_array().expect("a list").iter().filter_map(|p| p.text("id")).collect();
+    assert_eq!(ids, ["builtin:software", "builtin:software-autonomous"]);
+    let error = world.call("saveTaskPipeline", vec![json!({"name": "Empty", "stages": []})]).await.expect_err("no stages").to_string();
+    assert!(!error.is_empty());
+    let error = world.call("deleteTaskPipeline", vec!["builtin:software".into()]).await.expect_err("built in").to_string();
+    assert!(error.to_lowercase().contains("built"), "{error}");
+}
+
+/// A task the bot `pip` made from this chat for `scout`, ready to run, and what the board told about creators.
+fn made_by_pip(world: &World, review: &str) -> (String, String, Arc<Mutex<Vec<Value>>>) {
+    let chat = world.tasks.with(&world.ws, |cx| cx.create_chat("pip", "Orchestration", None)).expect("a chat");
+    let id = world
+        .tasks
+        .with(&world.ws, |cx| {
+            cx.save(
+                &json!({"title": "Generate report", "botId": "scout", "status": "ready", "review": review, "createdChatId": chat}),
+                "pip",
+                false,
+                None,
+                None,
+            )
+        })
+        .expect("the bot's task is saved");
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let heard = told.clone();
+    world.ws.events.on(move |_, event| {
+        if let Event::Told { name: "task.creatorNotified", about } = event {
+            heard.lock().push(about.clone());
+        }
+    });
+    (id, chat, told)
+}
+
+#[tokio::test]
+async fn an_auto_accepted_task_of_a_bot_goes_straight_to_done_and_tells_its_creator() {
+    let world = World::new(&["pip", "scout"], 1000);
+    let (id, chat, told) = made_by_pip(&world, "auto");
+    world.tasks.tick();
+    world.ends_saying(&id, "Completed", None, Some("Generated weekly report."));
+    // The notice is told once the state is let go.
+    for _ in 0..100 {
+        if !told.lock().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let task = world.task(&id);
+    assert_eq!(task.text("status"), Some("done"));
+    assert!(!task.has("reviewerBotId"));
+    let told = told.lock().clone();
+    assert_eq!(told.len(), 1);
+    assert_eq!((told[0].at("autoAccepted"), told[0].text("chatId")), (&json!(true), Some(chat.as_str())));
+}
+
+#[tokio::test]
+async fn a_creator_reviewed_task_goes_to_review_with_its_creator_bot_who_is_told() {
+    let world = World::new(&["pip", "scout"], 1000);
+    let (id, chat, told) = made_by_pip(&world, "creator");
+    world.tasks.tick();
+    world.ends_saying(&id, "Completed", None, Some("Implemented feature and ran unit tests."));
+    for _ in 0..100 {
+        if !told.lock().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let task = world.task(&id);
+    assert_eq!((task.text("status"), task.text("reviewerBotId")), (Some("review"), Some("pip")), "routed to the creator bot");
+    let told = told.lock().clone();
+    assert_eq!(told.len(), 1);
+    assert_eq!((told[0].at("autoAccepted"), told[0].text("chatId")), (&json!(false), Some(chat.as_str())));
+    let sent = world.sent();
+    assert!(
+        sent.iter().any(|s| s.chat == chat && s.text.contains("[Task ready for your review]") && s.text.contains(&id)),
+        "the creator's chat got the review prompt: {sent:?}"
+    );
+}
+
+/// A big board: most tasks are finished, some wait for review, some are unassigned or wait on a task that is Later.
+fn crowd(world: &World, count: usize) {
+    let mut state = world.ws.write();
+    let tasks = state.docs_mut(Docs::Tasks);
+    for i in 0..count {
+        let task = match i % 20 {
+            0..=11 => json!({"id": format!("t{i}"), "title": format!("Done {i}"), "status": "done", "createdAt": 1}),
+            12..=14 => json!({"id": format!("t{i}"), "title": format!("Later {i}"), "status": "later", "createdAt": 1}),
+            15 | 16 => json!({"id": format!("t{i}"), "title": format!("Review {i}"), "status": "review", "botId": "pip", "createdAt": 1}),
+            17 => json!({"id": format!("t{i}"), "title": format!("Unassigned {i}"), "status": "ready", "createdAt": 1}),
+            18 => json!({"id": format!("t{i}"), "title": format!("Waits {i}"), "status": "ready", "botId": "pip", "dependsOn": ["t12"], "createdAt": 1}),
+            _ => json!({"id": format!("t{i}"), "title": format!("Blocked {i}"), "status": "blocked", "problem": "x", "createdAt": 1}),
+        };
+        tasks.push(task);
+    }
+}
+
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    for _ in 0..400 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("{what}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn marks_that_cannot_matter_cause_no_tick_while_a_change_and_a_deadline_still_dispatch_promptly() {
+    use std::sync::atomic::Ordering;
+    let world = World::new(&["pip"], 300);
+    crowd(&world, 10_000);
+    Feature::start(world.tasks.as_ref(), &world.ws);
+    until("the first look", || world.tasks.ticks.load(Ordering::Relaxed) >= 1).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let before = world.tasks.ticks.load(Ordering::Relaxed);
+    for i in 0..1000 {
+        world.ws.mark(if i % 2 == 0 { "stream" } else { "live" });
+        if i % 10 == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(world.tasks.ticks.load(Ordering::Relaxed), before, "a reply streaming does not make the board look again");
+
+    // A relevant change starts a task at once, though streaming goes on.
+    let id = ready(&world, "Now", "pip", "urgent");
+    until("the new task starts", || world.status(&id) == "working").await;
+
+    // A stopped task's window ends on its own deadline, and the marks in between do not move it.
+    let now = bk_base::now_ms();
+    world.tasks.with(&world.ws, |cx| {
+        let mut task = cx.find(&id).unwrap();
+        task.put("stoppedAt", now);
+        cx.put(&task);
+    });
+    let started = std::time::Instant::now();
+    while world.status(&id) != "blocked" && started.elapsed() < Duration::from_secs(3) {
+        world.ws.mark("stream");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    let waited = started.elapsed();
+    assert_eq!(world.task(&id).text("problem"), Some("Stopped"));
+    assert!(waited < Duration::from_millis(700), "the window of 300 ms ended after {waited:?}");
+    // Each step that a change takes on disk may bring a look of its own. The marks of the stream above would bring a hundred.
+    let extra = world.tasks.ticks.load(Ordering::Relaxed) - before;
+    assert!(extra <= 12, "{extra} looks for two changes and one deadline");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_overdue_window_that_a_queue_holds_back_sets_no_timer_and_ends_when_the_queue_clears() {
+    use std::sync::atomic::Ordering;
+    let world = World::new(&["pip"], 100);
+    crowd(&world, 10_000);
+    Feature::start(world.tasks.as_ref(), &world.ws);
+    let id = ready(&world, "Held", "pip", "urgent");
+    until("the task starts", || world.status(&id) == "working").await;
+    let chat = world.task(&id).text("chatId").expect("a chat").to_owned();
+    // A message waits in the chat, and the task was stopped long ago: its window is over, but the queue is to drain first.
+    {
+        let mut state = world.ws.write();
+        let queue = state.key_mut(bk_core::QUEUES);
+        if !queue.is_object() {
+            *queue = json!({});
+        }
+        queue.as_object_mut().expect("queues").insert(chat.clone(), json!([{"text": "Next", "id": "q1"}]));
+    }
+    world.tasks.with(&world.ws, |cx| {
+        let mut task = cx.find(&id).unwrap();
+        task.put("stoppedAt", bk_base::now_ms() - 10_000);
+        cx.put(&task);
+    });
+    assert_eq!(world.tasks.next_deadline(&world.ws, &world.ws.read(), bk_base::now_ms()), None, "a held window sets no timer");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let before = world.tasks.ticks.load(Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(world.tasks.ticks.load(Ordering::Relaxed), before, "the board is not looked at again while the queue holds the task");
+    assert_eq!(world.status(&id), "working");
+    // The queue clears: that wakes the board, and the overdue window ends at once.
+    world.ws.write().key_mut(bk_core::QUEUES).as_object_mut().expect("queues").remove(&chat);
+    world.ws.mark("queues");
+    until("the window ends", || world.status(&id) == "blocked").await;
+    assert_eq!(world.task(&id).text("problem"), Some("Stopped"));
+}
+
+#[tokio::test]
+async fn one_look_at_ten_thousand_tasks_is_quick_and_writes_nothing() {
+    use std::sync::atomic::Ordering;
+    let world = World::new(&["pip"], 300);
+    crowd(&world, 10_000);
+    world.tasks.tick();
+    let marks = world.ws.notices.follow();
+    world.ws.notices.take(&marks);
+    let rounds = 20;
+    let started = std::time::Instant::now();
+    for _ in 0..rounds {
+        world.tasks.tick();
+    }
+    let each = started.elapsed() / rounds;
+    eprintln!("one tick over 10,000 tasks: {each:?}");
+    assert_eq!(world.tasks.ticks.load(Ordering::Relaxed), rounds as usize + 1);
+    assert!(world.ws.notices.take(&marks).is_empty(), "a tick that starts nothing changes nothing");
+    assert!(each < Duration::from_millis(250), "a tick took {each:?}");
+}

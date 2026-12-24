@@ -54,8 +54,12 @@ export async function setHostUpdatePreview(id: string, on: boolean): Promise<voi
   setUpdate(id, await callHost<AppUpdate>(id, "setAppUpdatePreview", on));
 }
 
+export async function dismissHostUpdateCopy(id: string): Promise<void> {
+  setUpdate(id, await callHost<AppUpdate>(id, "dismissAppUpdateCopy"));
+}
+
 /**
- * Installs on one computer, or takes it from a preview back to stable. The restart can cut the
+ * Installs on one computer, or takes it back to an earlier version. The restart can cut the
  * reply short, so a failed call asks where it stands first.
  */
 export async function installHostUpdate(id: string, method: "installAppUpdate" | "goBackAppUpdate" = "installAppUpdate"): Promise<FleetResult> {

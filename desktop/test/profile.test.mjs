@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { ProfileManager } from "../desktop/profile.mjs";
+import { RemoteHosts } from "../desktop/remotehosts.mjs";
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "botkins-profile-"));
@@ -245,6 +246,58 @@ test("a sign-in that doesn't open is written over only by the next sign-in", asy
       manager.save();
       assert.equal(readFileSync(file, "utf8") === locked, !kept, "a trial has nothing to keep a sign-in with");
     }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("signing out while the keychain is locked holds at the next start", async () => {
+  const root = mkdtempSync(join(tmpdir(), "botkins-profile-"));
+  const file = join(root, "profile.json");
+  const hostsFile = join(root, "remote-hosts.json");
+  let answers = true;
+  const wrap = (text) => "sealed:" + Buffer.from(text).toString("base64");
+  const protect = {
+    wrap: (text) => { if (!answers) throw new Error("The keychain is locked."); return wrap(text); },
+    unwrap: (kept) => answers ? Buffer.from(kept.slice(7), "base64").toString() : null,
+  };
+  const pairing = (id) => ({ wrapped: wrap(JSON.stringify({ serverId: id, serverKey: "public", secretKey: "secret of " + id, hosts: ["127.0.0.1:9"], name: id })) });
+  const saved = JSON.stringify({ current: "cloud", hosts: [
+    { name: "Studio", addedAt: 5, pairing: pairing("studio") },
+    { name: "Cloud", addedAt: 6, profileBound: true, pairing: pairing("cloud") },
+  ] });
+  const session = JSON.stringify({ protected: wrap(JSON.stringify({ session: { token: "private-token", profileId: "p", deviceId: "d", name: "Ada" } })) });
+  const start = () => {
+    const remote = new RemoteHosts({ file: hostsFile, protect, persistProfileKeys: true, lib: { LinkClient: class { start() {} stop() {} watch() {} } } });
+    const manager = new ProfileManager({ file, protect, lib: { profileApi: () => ({}) }, local: { status: () => ({}) }, remote });
+    return { remote, manager, names: () => remote.list().map((host) => host.name) };
+  };
+  try {
+    writeFileSync(hostsFile, saved);
+    writeFileSync(file, session);
+    answers = false;
+    const signedOut = start();
+    assert.deepEqual(signedOut.names(), ["Studio", "Cloud"]);
+    await signedOut.manager.signOut();
+    assert.deepEqual(signedOut.names(), ["Studio"], "a computer the person paired by hand stays");
+    answers = true;
+    const after = start();
+    assert.equal(after.manager.status().signedIn, false);
+    assert.equal(after.manager.status({ existing: true }).migration.needed, false);
+    assert.deepEqual(after.names(), ["Studio"]);
+    after.remote.resume();
+    assert.equal(after.remote.inUse(), null, "the computer that was in use came through the profile");
+    // Asked to sign in because the sign-in didn't open, the person goes on without: nothing is lost by it.
+    writeFileSync(hostsFile, saved);
+    writeFileSync(file, session);
+    answers = false;
+    const running = start();
+    await running.manager.optOut();
+    assert.deepEqual(running.names(), ["Studio", "Cloud"]);
+    answers = true;
+    const next = start();
+    assert.equal(next.manager.status().signedIn, true);
+    assert.deepEqual(next.remote.list().map((host) => host.id), ["studio", "cloud"]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -1,0 +1,42 @@
+[package]
+name = "bk-bundles"
+description = "Making a bot into a bundle and a bundle into a bot: the workspace side of converting a computer into a node."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait = "0.1"
+base64.workspace = true
+bk-base = { path = "../bk-base" }
+bk-cards = { path = "../bk-cards" }
+bk-convert = { path = "../bk-convert" }
+bk-core = { path = "../bk-core" }
+bk-memory = { path = "../bk-memory" }
+bk-node = { path = "../bk-node" }
+bk-plugins = { path = "../bk-plugins" }
+bk-prefs = { path = "../bk-prefs" }
+bk-proactive = { path = "../bk-proactive" }
+bk-routines = { path = "../bk-routines" }
+bk-skills = { path = "../bk-skills" }
+bk-spaces = { path = "../bk-spaces" }
+bk-state = { path = "../bk-state" }
+bk-teamwork = { path = "../bk-teamwork" }
+bk-upkeep = { path = "../bk-upkeep" }
+parking_lot = "0.12"
+regex = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["sync", "rt", "time", "macros"] }
+tracing.workspace = true
+
+[dev-dependencies]
+bk-convert = { path = "../bk-convert", features = ["crash-points"] }
+bk-learning = { path = "../bk-learning" }
+bk-tools = { path = "../bk-tools" }
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }

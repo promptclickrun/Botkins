@@ -392,8 +392,58 @@ test("a pairing that doesn't open stays in the file, is shown as locked and come
   const later = open(keychain);
   await later.forget(later.list()[0].id);
   assert.deepEqual(saved().hosts, [before.hosts[1]]);
-  later.dropProfileBound();
+  assert.equal(later.dropProfileBound(), 1);
   assert.deepEqual(later.list(), []);
+  assert.deepEqual(saved().hosts, []);
+  answers = true;
+  assert.deepEqual(open(keychain).list(), [], "and at the next start");
+});
+
+// Someone who sees a computer as locked may pair it again. The earlier pairing came back beside the new one at the next
+// start, and its credential was the one that was used.
+test("a locked computer that is paired again is there once, with its new credential", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const used = [];
+  const lib = { LinkClient: class { constructor(pairing) { this.pairing = pairing; } start() { used.push(this.pairing.secretKey); } stop() {} watch() {} } };
+  let answers = false;
+  const seal = (value) => ({ wrapped: "sealed:" + Buffer.from(JSON.stringify(value)).toString("base64") });
+  const read = (kept) => JSON.parse(Buffer.from(kept.slice(7), "base64").toString());
+  const keychain = { wrap: (text) => seal(JSON.parse(text)).wrapped, unwrap: (kept) => answers ? JSON.stringify(read(kept)) : null };
+  const pairing = (id, secretKey) => ({ serverId: id, serverKey: "public", secretKey, hosts: ["127.0.0.1:9"], name: id });
+  for (const [when, whileItRuns, lockedAtTheNextStart] of [["at the next start", false, false], ["a while after the next start", false, true], ["while the app runs", true, false]]) {
+    const file = join(tempDir(t), "remote-hosts.json");
+    writeFileSync(file, JSON.stringify({
+      current: null, unified: false,
+      hosts: [
+        { name: "Studio", addedAt: 5, pairing: seal(pairing("studio", "studio's")) },
+        { name: "Cloud", addedAt: 6, pairing: seal(pairing("cloud", "the earlier one")) },
+      ],
+    }));
+    const saved = () => JSON.parse(readFileSync(file, "utf8")).hosts;
+    const open = () => new RemoteHosts({ file, protect: keychain, persistProfileKeys: true, lib });
+    answers = false;
+    const first = open();
+    first.adoptPairing(pairing("cloud", "the new one"), { name: "Cloud" });
+    assert.equal(first.list().filter((h) => h.state === "locked").length, 2, when);
+    if (whileItRuns) {
+      answers = true;
+      t.mock.timers.tick(15_000);
+      assert.equal(first.list().length, 2, when);
+    }
+    assert.equal(saved().length, whileItRuns ? 2 : 3, when);
+    first.stopAll?.();
+    answers = !lockedAtTheNextStart;
+    const next = open();
+    if (lockedAtTheNextStart) {
+      answers = true;
+      t.mock.timers.tick(15_000);
+    }
+    assert.deepEqual(next.list().map((h) => h.id).sort(), ["cloud", "studio"], when);
+    used.length = 0;
+    next.use("cloud");
+    assert.deepEqual(used, ["the new one"], when);
+    assert.deepEqual(saved().map((entry) => read(entry.pairing.wrapped).secretKey).sort(), ["studio's", "the new one"], when + ": and the next save has each once");
+  }
 });
 
 test("a file of pairings that can't be read is kept beside the new one", (t) => {

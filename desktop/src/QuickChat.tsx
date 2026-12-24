@@ -6,6 +6,7 @@ import { readChatDisplay } from "./chatDisplay";
 import { defaultThreadProject } from "./threadProject";
 import { AvatarAnimations, BotAvatar } from "./Avatar";
 import { WindowState, type HotMessage } from "./hotState";
+import { pageBefore } from "./windowHistory";
 import { RichText } from "./RichText";
 import { errorText } from "./SettingsRows";
 import { detectClientTimeZone } from "./shared/timezones";
@@ -160,10 +161,30 @@ export default function QuickChat() {
     () => false,
   );
 
-  const sessionMessages = useMemo(() => {
-    if (!activeChat) return [];
-    return activeChat.messages.slice(Math.min(baselineCount, activeChat.messages.length));
+  // The main window may be reading another chat. Its preview is clipped, so fetch only
+  // the conversation since Quick Chat opened, even if a whole response arrived at once.
+  const [session, setSession] = useState<{ id: string; start: number; messages: Chat["messages"] }>();
+  useEffect(() => {
+    if (!activeChat?.loaded?.local) {
+      setSession(undefined);
+      return;
+    }
+    const { id, loaded } = activeChat;
+    let current = true;
+    void (async () => {
+      const pages: Chat["messages"][] = [];
+      for (let before = loaded.total; current && before > baselineCount;) {
+        const page = await pageBefore(activeChat, before);
+        pages.push(page.messages.slice(Math.max(0, baselineCount - page.from)));
+        before = page.from;
+      }
+      if (current) setSession({ id, start: baselineCount, messages: pages.reverse().flat() });
+    })().catch(error => { if (current) setError(errorText(error)); });
+    return () => { current = false; };
   }, [activeChat, baselineCount]);
+  const sessionMessages = activeChat?.loaded?.local
+    ? session?.id === activeChat.id && session.start === baselineCount ? session.messages : []
+    : activeChat?.messages.slice(Math.max(0, baselineCount - (activeChat.loaded?.from ?? 0))) ?? [];
 
   useEffect(() => {
     requestAnimationFrame(() => {
@@ -210,7 +231,7 @@ export default function QuickChat() {
           chatId = project ? await api.startProjectChat([activeBot.id], project.id) : await api.createChat(activeBot.id);
         }
         const existing = state.chats.find((c) => c.id === chatId);
-        setBaselineCount(existing ? existing.messages.length : 0);
+        setBaselineCount(existing?.loaded?.total ?? existing?.messages.length ?? 0);
         setActiveChatId(chatId);
       }
       savePickedBot(activeBot.id);

@@ -1,0 +1,27 @@
+[package]
+name = "bk-claude"
+description = "The person's Claude plan, through their own Claude Code: a Messages request in, a stream of events out."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { version = "0.8.8", default-features = false, features = ["http1", "tokio"] }
+base64.workspace = true
+bk-base = { path = "../bk-base" }
+bytes.workspace = true
+flate2 = "1"
+futures-util = { version = "0.3.31", default-features = false, features = ["std"] }
+http = "1.3"
+regex = "1"
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls", "stream"] }
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+url = "2"
+
+[dev-dependencies]
+tempfile = "3.23"

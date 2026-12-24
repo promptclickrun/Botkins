@@ -1,6 +1,6 @@
 // Find in chat (Cmd/Ctrl+F): a bar over the transcript that marks matches with the CSS Custom
 // Highlight API. Ranges point into the rendered messages; their DOM is never changed.
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 
 const ALL = "botkins-find";
@@ -55,6 +55,8 @@ export function ChatFind({
   chatId,
   onScreen,
   onSearching,
+  indexed,
+  locate,
   reveal,
 }: {
   /** The transcript's scroller. */
@@ -63,6 +65,8 @@ export function ChatFind({
   chatId: string;
   onScreen: boolean;
   onSearching?: (active: boolean) => void;
+  indexed?: readonly { text: string }[];
+  locate?: (index: number) => void;
   /** Called before a match is scrolled to, so the chat stops following the latest message. */
   reveal: () => void;
 }) {
@@ -126,7 +130,24 @@ export function ChatFind({
   }, [open, query, root, chatId]);
 
   useEffect(() => setActive(0), [query]);
-  const current = ranges.length ? Math.min(active, ranges.length - 1) : -1;
+  // Messages outside the sliding DOM window have no Range. Keep counts per row so even
+  // a single-letter query doesn't allocate a Range (or an object) for every match.
+  const matches = useMemo(() => {
+    if (!indexed || !query) return;
+    let count = 0;
+    const rows = indexed.flatMap((message, index) => {
+      const length = matchOffsets(message.text ?? "", query).length;
+      count += length;
+      return length ? [{ index, start: count - length, end: count }] : [];
+    });
+    return count ? { count, rows } : undefined;
+  }, [indexed, query]);
+  const count = matches?.count ?? ranges.length;
+  const current = count ? Math.min(active, count - 1) : -1;
+  const match = matches?.rows.find(row => row.end > current);
+  const selected = match ? ranges.filter(range =>
+    range.startContainer.parentElement?.closest('[id^="message-"]')?.id === `message-${chatId}-${match.index}`
+  )[current - match.start] : ranges[current];
 
   useLayoutEffect(() => {
     const reg = registry();
@@ -137,19 +158,19 @@ export function ChatFind({
       return;
     }
     reg.highlights.set(ALL, new reg.Highlight(...ranges));
-    reg.highlights.set(ACTIVE, new reg.Highlight(ranges[current]));
+    if (selected) reg.highlights.set(ACTIVE, new reg.Highlight(selected));
     return () => {
       reg.highlights.delete(ALL);
       reg.highlights.delete(ACTIVE);
     };
-  }, [open, ranges, current]);
+  }, [open, ranges, selected]);
 
   // Only a move by the person scrolls; a recount while a reply streams leaves the view alone.
   const go = (step: number) => {
-    if (!ranges.length) return;
-    const next = (current + step + ranges.length) % ranges.length;
+    if (!count) return;
+    const next = (current + step + count) % count;
     setActive(next);
-    scrollTo(ranges[next]);
+    if (!matches) scrollTo(ranges[next]);
   };
   const scrollTo = (range: Range) => {
     const scroller = root.current;
@@ -161,13 +182,26 @@ export function ChatFind({
     scroller.scrollTop += box.top - view.top - scroller.clientHeight / 2 + box.height / 2;
   };
   const shownFirst = useRef("");
+  const located = useRef("");
   useEffect(() => {
+    if (match && open) {
+      const key = JSON.stringify([query, current, match.index]);
+      if (selected && shownFirst.current !== key) {
+        shownFirst.current = key;
+        scrollTo(selected);
+      } else if (!selected && located.current !== key && shownFirst.current !== key) {
+        located.current = key;
+        reveal();
+        locate?.(match.index);
+      }
+      return;
+    }
     if (!ranges.length || shownFirst.current === query) return;
     shownFirst.current = query;
     scrollTo(ranges[0]);
-  }, [ranges, query]);
+  }, [ranges, query, match, selected, current, open, locate]);
   useEffect(() => {
-    if (!open) shownFirst.current = "";
+    if (!open) shownFirst.current = located.current = "";
   }, [open]);
 
   if (!open) return null;
@@ -196,12 +230,12 @@ export function ChatFind({
         }}
       />
       <small className="chat-find-count" aria-live="polite">
-        {query ? (ranges.length ? `${current + 1}/${ranges.length}` : "0/0") : ""}
+        {query ? (count ? `${current + 1}/${count}` : "0/0") : ""}
       </small>
-      <button className="icon-btn" aria-label="Previous match" title="Previous (Shift+Enter)" disabled={!ranges.length} onClick={() => go(-1)}>
+      <button className="icon-btn" aria-label="Previous match" title="Previous (Shift+Enter)" disabled={!count} onClick={() => go(-1)}>
         <ChevronUp size={15} />
       </button>
-      <button className="icon-btn" aria-label="Next match" title="Next (Enter)" disabled={!ranges.length} onClick={() => go(1)}>
+      <button className="icon-btn" aria-label="Next match" title="Next (Enter)" disabled={!count} onClick={() => go(1)}>
         <ChevronDown size={15} />
       </button>
       <button className="icon-btn" aria-label="Close find" title="Close (Esc)" onClick={close}>
