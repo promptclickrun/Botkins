@@ -23,7 +23,6 @@ use crate::{
     isolated, options,
     plans::{leave_plan, remove_plans},
     reaction::{Reacted, set_reaction},
-    start::{Attempt, Begun},
     turn::{close_steps, command_line, settle_quiet},
 };
 
@@ -407,59 +406,6 @@ impl TurnEngine {
             }
         });
     }
-
-    // ── after a restart ─────────────────────────────────────────────────────────────────────────
-
-    /// Until [`Self::resume`], no chat goes on: what a feature finds waiting as it starts must not take the chat of a
-    /// turn that a restart cut off.
-    pub fn hold_drains(&self) {
-        *self.held_drains.lock() = Some(Default::default());
-    }
-
-    /// Goes on with the turns that a restart cut off, and with the messages that waited. Once, when
-    /// every feature is there.
-    pub fn resume(self: &Arc<Self>, ws: &Arc<Workspace>) -> usize {
-        let runs: Vec<(String, String)> = ws.read().runs().iter().filter(|run| run.is_working()).map(|run| (run.id.clone(), run.chat_id.clone())).collect();
-        let mut resumed = 0;
-        for (run_id, chat_id) in runs {
-            let begun = {
-                let mut state = ws.write();
-                if self.is_busy(ws, &chat_id) {
-                    continue;
-                }
-                let message = self.rejoined(&state, &chat_id, &run_id).or_else(|| {
-                    let (chat, run) = (state.chat(&chat_id)?, state.run(&run_id)?);
-                    ws.inbox().resume_message(&state, run, chat)
-                });
-                let Some(message) = message else { continue };
-                match self.begin(ws, &mut state, &run_id, message, Attempt::Resumed) {
-                    Ok(turn) => Begun { turn: Some(turn), ..Begun::default() },
-                    Err(error) => {
-                        tracing::warn!("A turn could not go on: {error}");
-                        continue;
-                    }
-                }
-            };
-            resumed += 1;
-            self.go(ws, &chat_id, begun);
-        }
-        // A run that nothing goes on with says so.
-        let stranded: Vec<String> = ws.read().runs().iter().filter(|run| run.is_working() && !ws.active.has(&run.chat_id)).map(|run| run.id.clone()).collect();
-        for run in stranded {
-            self.end_orphan(ws, &run, "Interrupted", "interrupted", "The original message or bot is missing.");
-        }
-        let held = self.held_drains.lock().take().unwrap_or_default();
-        let mut waiting: Vec<String> = ws.read().key(bk_core::QUEUES).as_object().into_iter().flat_map(Map::keys).cloned().collect();
-        waiting.extend(held.into_iter().filter(|chat| !waiting.contains(chat)).collect::<Vec<_>>());
-        for chat in waiting {
-            self.drain_now(ws, &chat);
-        }
-        let reacting: Vec<String> = ws.read().chats().iter().filter(|chat| chat.extra.truthy("pendingReactions")).map(|chat| chat.id.clone()).collect();
-        for chat in reacting {
-            self.plan_reactions(ws, &chat);
-        }
-        resumed
-    }
 }
 
 /// How long after a start the old records of sessions are looked for.
@@ -471,6 +417,10 @@ impl Feature for TurnEngine {
         let working: Vec<String> = state.runs().iter().filter(|run| run.is_working()).map(|run| run.id.clone()).collect();
         for id in working {
             close_cut_off(state, &id);
+            // A routine's script that was cut off: whoever is told when a routine ends hears of it once everybody listens.
+            if let Some(run) = state.run(&id).filter(|run| run.status == "Interrupted" && !run.extra.at("scheduleId").is_null()) {
+                self.ended_unseen.lock().push((run.chat_id.clone(), id));
+            }
         }
     }
 
@@ -483,7 +433,12 @@ impl Feature for TurnEngine {
             tokio::select! {
                 () = closing.cancelled() => {}
                 () = tokio::time::sleep(SWEEP_AFTER) => {
-                    let _ = tokio::task::spawn_blocking(move || engine.prompts.lock().sweep(RECORD_DAYS, now_ms())).await;
+                    // Only the list is made with the records held: a turn that wants its own would wait for the whole sweep.
+                    let sweep = move || {
+                        let files = engine.prompts.lock().files();
+                        bk_talk::session_prompts::SessionPrompts::sweep_files(files, RECORD_DAYS, now_ms())
+                    };
+                    let _ = tokio::task::spawn_blocking(sweep).await;
                 }
             }
         });
@@ -499,6 +454,7 @@ impl Feature for TurnEngine {
 /// Ends what a cut off turn had open, and the turn itself when nothing can go on with it.
 fn close_cut_off(state: &mut State, id: &str) {
     let Some(run) = state.run_mut(id) else { return };
+    crate::cut_off::note_open_calls(run);
     let open: Vec<usize> = (0..run.steps.len()).filter(|at| run.steps.get(*at).is_some_and(|step| step.extra.has("stoppable"))).collect();
     for at in open {
         if let Some(step) = run.steps.get_mut(at) {
@@ -560,11 +516,14 @@ fn close_cut_off(state: &mut State, id: &str) {
         run.status = status.into();
         run.ending = Some(ending.into());
         run.detail = Some(detail.into());
-        for key in ["stopRequested", "scriptRunning", "recovery"] {
+        for key in ["stopRequested", "scriptRunning", "recovery", crate::cut_off::OPEN_CALLS] {
             run.extra.shift_remove(key);
         }
         settle_quiet(run);
         panel = run.panel_id.clone().map(|panel| (panel, json!({"time": run.time, "runId": run.id, "status": run.status, "detail": run.detail})));
+    }
+    if let Some((chat, run)) = state.chat_and_run_mut(&chat_id, id) {
+        rules::mark_interrupted(chat, run);
     }
     if let Some((panel, about)) = panel
         && let Some(panel) = state.doc_mut(bk_state::Docs::Panels, &panel)

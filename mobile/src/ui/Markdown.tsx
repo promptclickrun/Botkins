@@ -25,6 +25,9 @@ import { type InlineTags, InlineTagsContext, useTagIcon, withTags } from "./inli
 import { labelSpans, tagInk } from "../../../desktop/src/shared/promptTags";
 import { parsedOnce, parseStreamingMarkdown, type MarkdownStreamCache } from "./markdownCache";
 import { codePreview, type CodePreview, FOLD_LINES } from "./codePreview";
+import { type Release, releaseIn } from "../../../desktop/src/shared/replyPace";
+import { writingMarkdown } from "../../../desktop/src/shared/replyParts";
+import { Reveal, type RevealProps } from "./Reveal";
 import { CELL_PAD, tableWidths } from "./tables";
 import { Tap } from "./Tap";
 import { type Colors, radius, space, type TypeScale, useTheme } from "./theme";
@@ -131,7 +134,7 @@ function fenceClosed(raw: string): boolean {
 export type PathLinks = { has: (path: string) => boolean; find: (text: string) => { start: number; end: number; path: string }[]; open: (path: string) => void };
 
 /** `scale` is the type scale at the person's text size and in their font. */
-type Ctx = PromptTags & { tail?: (text: string) => ReactNode; tagIcon?: TextStyle; colors: Colors; scale: TypeScale; base: TextStyle; customInk?: string; highlight: boolean; wrap: boolean; foldCode: boolean; notes: Map<string, number>; onLink: (url: string) => void; hold: LinkHoldApi | null; paths?: PathLinks; /** A chat's "@Name" tags. */ tags: InlineTags | null; /** How wide a top-level block is, when the caller knows: a table then needs no layout pass to fit. */ width?: number };
+type Ctx = PromptTags & { /** A reply on its way: gives each piece of text its share of the new letters. */ ink?: InkShare; tagIcon?: TextStyle; colors: Colors; scale: TypeScale; base: TextStyle; customInk?: string; highlight: boolean; wrap: boolean; foldCode: boolean; notes: Map<string, number>; onLink: (url: string) => void; hold: LinkHoldApi | null; paths?: PathLinks; /** A chat's "@Name" tags. */ tags: InlineTags | null; /** How wide a top-level block is, when the caller knows: a table then needs no layout pass to fit. */ width?: number };
 
 /** Text with the paths in it that open something drawn as links. Without any, the text as it is. */
 function withPaths(text: string, paths: PathLinks | undefined, color: string, k: string): ReactNode {
@@ -161,9 +164,8 @@ function withPaths(text: string, paths: PathLinks | undefined, color: string, k:
 
 const unescape = (text: string) => text.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 
-function inline(tokens: Token[] | undefined, parent: Ctx, key = "i"): ReactNode[] {
-  return (tokens ?? []).map((token, index, list) => {
-    const ctx = parent.tail && index < list.length - 1 ? { ...parent, tail: undefined } : parent;
+function inline(tokens: Token[] | undefined, ctx: Ctx, key = "i"): ReactNode[] {
+  return (tokens ?? []).map((token, index) => {
     const k = key + index;
     switch (token.type) {
       case "strong":
@@ -235,7 +237,6 @@ function inline(tokens: Token[] | undefined, parent: Ctx, key = "i"): ReactNode[
         const text = token as Tokens.Text;
         if (text.tokens) return inline(text.tokens, ctx, k);
         if (ctx.promptTags?.length) return promptWords(ctx, String(ctx.base.color)).words(unescape(text.text), k);
-        if (ctx.tail && !ctx.paths && !text.text.includes("@")) return <Text key={k}>{ctx.tail(unescape(text.text))}</Text>;
         return withTags(unescape(text.text), ctx.tags, ctx.base.color as string | undefined, k, (piece, at) => withPaths(piece, ctx.paths, ctx.customInk ?? ctx.colors.accentText, at));
       }
       case "escape":
@@ -448,6 +449,64 @@ function TableBlock({ table, ctx, k }: { table: Tokens.Table; ctx: Ctx; k: strin
   );
 }
 
+// ---------------------------------------------------------------------------------------------
+// New letters. The native view finds what is new in a text it already shows. It needs to be told only how
+// much of a text the person had seen before the view was there, and when the first new letter starts.
+
+/** Hands a block's new letters out to its texts, in the order they are drawn. */
+type InkShare = (letters: number) => RevealProps;
+
+/** How many letters inline tokens draw. */
+function letters(tokens: Token[] | undefined): number {
+  let count = 0;
+  for (const token of tokens ?? []) {
+    if ("tokens" in token && token.tokens) count += letters(token.tokens);
+    else if (token.type === "br") count++;
+    else if (token.type !== "checkbox") count += "text" in token ? unescape(String(token.text)).length : 0;
+  }
+  return count;
+}
+
+/** The same for blocks, without what shows whole: code and tables. */
+function blockLetters(tokens: Token[]): number {
+  let count = 0;
+  for (const token of tokens) {
+    if (token.type === "code" || token.type === "table" || token.type === "space" || token.type === "hr") continue;
+    if (token.type === "list") for (const item of (token as Tokens.List).items) count += blockLetters(item.tokens);
+    else if (token.type === "blockquote") count += blockLetters((token as Tokens.Blockquote).tokens);
+    else count += "tokens" in token || "text" in token ? letters([token]) : 0;
+  }
+  return count;
+}
+
+/** How much of one top-level block was there before its newest letters. */
+class SeenLetters {
+  private raw: string | undefined;
+  private all = 0;
+  private seen = 0;
+
+  draw(token: Token, ctx: Ctx, k: string, on: boolean, release: Release | undefined): ReactNode {
+    if (token.raw !== this.raw) {
+      const all = blockLetters([token]);
+      if (this.raw !== undefined) this.seen = Math.min(this.all, all);
+      else if (!release) this.seen = all;
+      else this.seen = release.from ? Math.min(all, blockLetters(lex(writingMarkdown(token.raw.slice(0, release.from))))) : 0;
+      this.all = all;
+      this.raw = token.raw;
+    }
+    let drawn = 0;
+    const ink: InkShare = (count) => {
+      const start = drawn;
+      drawn += count;
+      const seen = release ? Math.min(count, Math.max(0, this.seen - start)) : count;
+      return { on, seen, at: release ? release.at + Math.max(0, start - this.seen) * release.pace : 0, pace: release?.pace ?? 0 };
+    };
+    return block(token, { ...ctx, ink }, k);
+  }
+}
+
+const inked = (ctx: Ctx, k: string, count: number, text: ReactNode) => (ctx.ink ? <Reveal key={k} {...ctx.ink(count)}>{text}</Reveal> : text);
+
 function blocks(tokens: Token[], ctx: Ctx, key = "b"): ReactNode[] {
   const out: ReactNode[] = [];
   tokens.forEach((token, index) => {
@@ -465,24 +524,24 @@ function block(token: Token, ctx: Ctx, k: string): ReactNode {
       return null;
     case "heading": {
       const heading = token as Tokens.Heading;
-      return (
+      return inked(ctx, k, letters(heading.tokens),
         <Text key={k} accessibilityRole="header" selectable style={headingStyle(heading.depth, base, scale)}>
           {inline(heading.tokens, ctx, k)}
-        </Text>
+        </Text>,
       );
     }
     case "paragraph":
-      return (
+      return inked(ctx, k, letters((token as Tokens.Paragraph).tokens),
         <Text key={k} selectable style={base}>
           {inline((token as Tokens.Paragraph).tokens, ctx, k)}
-        </Text>
+        </Text>,
       );
     case "text": {
       const text = token as Tokens.Text;
-      return (
+      return inked(ctx, k, letters([text]),
         <Text key={k} selectable style={base}>
           {text.tokens ? inline(text.tokens, ctx, k) : unescape(text.text)}
-        </Text>
+        </Text>,
       );
     }
     case "code": {
@@ -537,18 +596,19 @@ function block(token: Token, ctx: Ctx, k: string): ReactNode {
     default:
       // Block HTML and anything unknown stays as the text that was written.
       if ("raw" in token && String(token.raw).trim())
-        return (
+        return inked(ctx, k, String(token.raw).trim().length,
           <Text key={k} selectable style={base}>
             {String(token.raw).trim()}
-          </Text>
+          </Text>,
         );
       return null;
   }
 }
 
 /** One top-level block. It renders again only when its own source changes (or the look does). */
-const Block = memo(function Block({ token, ctx, index }: { token: Token; ctx: Ctx; index: number }) {
-  return <>{block(token, ctx, "b" + index)}</>;
+const Block = memo(function Block({ token, ctx, index, ink, release }: { token: Token; ctx: Ctx; index: number; ink?: boolean; release?: Release }) {
+  const [seen] = useState(() => new SeenLetters());
+  return <>{ink === undefined ? block(token, ctx, "b" + index) : seen.draw(token, ctx, "b" + index, ink, release)}</>;
 });
 
 const Footnotes = memo(function Footnotes({ notes, ctx }: { notes: Footnote[]; ctx: Ctx }) {
@@ -671,8 +731,10 @@ export type MarkdownProps = PromptTags & {
   paths?: PathLinks;
   /** The text is still arriving. Only blocks followed by a blank-line separator are cached. */
   streaming?: boolean;
-  /** A live reply may animate its final run without reparsing previous blocks. */
-  tail?: (text: string) => ReactNode;
+  /** New letters fade in (Reveal.tsx). Undefined: this text never does. False: not now. */
+  ink?: boolean;
+  /** The part of `text` that is new. */
+  release?: Release;
   /**
    * The identity of a finished message (its chat and its place in it). Its parse is then kept
    * while the text stays the same, so a list that mounts the message again doesn't parse it again.
@@ -700,7 +762,7 @@ function MarkdownWithPrefs(props: MarkdownProps) {
   return <MarkdownBody {...props} highlight={props.highlight ?? prefHighlight} wrapCode={props.wrapCode ?? prefWrap} />;
 }
 
-function MarkdownBody({ text, color, italic = false, size = "body", plain, user, inline: inlineOnly, highlight: doHighlight, wrapCode: wrap, foldCode = true, paths, streaming = false, tail, cacheKey, width, promptTags, tagAction }: MarkdownProps & { highlight: boolean; wrapCode: boolean }) {
+function MarkdownBody({ text, color, italic = false, size = "body", plain, user, inline: inlineOnly, highlight: doHighlight, wrapCode: wrap, foldCode = true, paths, streaming = false, ink, release, cacheKey, width, promptTags, tagAction }: MarkdownProps & { highlight: boolean; wrapCode: boolean }) {
   const { colors, type: scale } = useTheme();
   const openLink = useContext(MessageLink);
   const hold = useContext(LinkHold);
@@ -729,15 +791,23 @@ function MarkdownBody({ text, color, italic = false, size = "body", plain, user,
   }, [colors, scale, base, customInk, doHighlight, wrap, foldCode, noteKey, hold, paths, openLink, tags, width, tagIcon, promptTags, tagAction]);
 
   if (inlineOnly || (plain && (user || openLink !== defaultOpenLink))) return <InlineOnly text={text} base={base} paths={paths} plain={!inlineOnly && plain} promptTags={promptTags} tagAction={tagAction} />;
-  if (!parsed)
-    return (
+  if (!parsed) {
+    const words = (
       <Text selectable maxFontSizeMultiplier={1.35} style={base}>
         {withTags(text, tags, base.color as string | undefined, "plain", (piece, at) => withPaths(piece, paths, customInk ?? colors.accentText, at))}
       </Text>
     );
+    return ink === undefined ? words : <Reveal on={ink} at={release?.at ?? 0} pace={release?.pace ?? 0} seen={release?.from ?? text.length}>{words}</Reveal>;
+  }
+  let from = 0;
   return (
     <View style={{ gap: user ? 6 : 10, minWidth: 0 }}>
-      {parsed.tokens.map((token, index) => (token.type === "space" ? null : <Block key={index} token={token} ctx={tail && index === parsed.tokens.length - 1 && (token.type === "paragraph" || token.type === "heading") ? { ...ctx, tail } : ctx} index={index} />))}
+      {parsed.tokens.map((token, index) => {
+        const start = from;
+        from += token.raw.length;
+        if (token.type === "space") return null;
+        return <Block key={index} token={token} ctx={ctx} index={index} ink={ink} release={ink ? releaseIn(release, start, from) : undefined} />;
+      })}
       {parsed.notes.length > 0 && <Footnotes notes={parsed.notes} ctx={ctx} />}
     </View>
   );

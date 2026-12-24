@@ -595,7 +595,7 @@ test("mac-tools: on a computer that is not a Mac the app's own answer is passed 
 test("preferences set changes the thinking scene and refuses unknown styles", { skip }, async (t) => {
   const { botkins } = await service(t);
   const set = (style) => botkins(["preferences", "set", "appearance.thinkingStyle", style, "--json"]);
-  assert.equal((await set("orbit")).json().value, "orbit");
+  assert.equal((await set("peek")).json().value, "peek");
   assert.equal((await set("flux")).exit, 1);
   assert.ok((await botkins(["preferences", "set", "--help"])).out.includes("appearance.thinkingStyle"));
 });

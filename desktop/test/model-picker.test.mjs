@@ -1,15 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it, test } from "node:test";
 import {
-  areAllProvidersFolded,
-  isProviderFolded,
   modelMatchesQuery,
   readFoldedProviders,
-  toggleAllProvidersFold,
   toggleProviderFold,
   writeFoldedProviders,
 } from "../src/modelFold.ts";
-import { levelIssue, pickModel, pickerWords, pickerTarget, pickerScopes, routerAllowed, pickerChange, favoriteKey, validSelection } from "../src/shared/modelPicker.ts";
+import { levelIssue, pickModel, pickerWords, pickerTarget, pickerScopes, routerAllowed, pickerChange, favoriteKey, validSelection, cleanPicks, levelFrom, modelLine, olderModels, pickerFilters, planLine, quickPicks, rememberPick } from "../src/shared/modelPicker.ts";
 
 describe("modelMatchesQuery", () => {
   const sample = {
@@ -32,32 +29,13 @@ describe("modelMatchesQuery", () => {
   });
 });
 
-describe("provider folding helpers", () => {
-  it("toggles individual providers without mutating the input array", () => {
+describe("saved star helpers", () => {
+  it("toggles one key without mutating the input array", () => {
     const initial = ["copilot"];
     const folded = toggleProviderFold(initial, "claude");
     assert.deepEqual(folded, ["copilot", "claude"]);
     assert.deepEqual(initial, ["copilot"]);
     assert.deepEqual(toggleProviderFold(folded, "copilot"), ["claude"]);
-  });
-
-  it("auto-unfolds folded providers while searching without changing saved state", () => {
-    const folded = ["copilot", "opencode"];
-    assert.equal(isProviderFolded(folded, "copilot", false), true);
-    assert.equal(isProviderFolded(folded, "claude", false), false);
-    assert.equal(isProviderFolded(folded, "copilot", true), false);
-  });
-
-  it("folds all when some or none are folded, and opens all only when every provider is folded", () => {
-    const providers = ["copilot", "claude", "opencode"];
-    assert.equal(areAllProvidersFolded([], providers), false);
-    assert.equal(areAllProvidersFolded(["copilot"], providers), false);
-    assert.equal(areAllProvidersFolded([], []), false);
-
-    assert.deepEqual(toggleAllProvidersFold([], providers), providers);
-    assert.deepEqual(toggleAllProvidersFold(["copilot"], providers), providers);
-    assert.equal(areAllProvidersFolded(["opencode", "copilot", "claude"], providers), true);
-    assert.deepEqual(toggleAllProvidersFold(["opencode", "copilot", "claude"], providers), []);
   });
 
   it("reads and writes folded providers safely across valid, corrupt, and failing storage", () => {
@@ -194,3 +172,66 @@ test("a level the new model lacks is explained and refused, never swapped or inv
   assert.equal(pickModel(router, "high", "claude").reasoningEffort, undefined);
   assert.equal(pickModel(wide, "ultra", "botkins-router").reasoningEffort, undefined);
 });
+
+test("a model's line and version come from its id, whatever stamps follow", () => {
+  for (const [id, line, version] of [
+    ["claude-opus-5-6", "claude-opus", [5, 6]], ["claude-opus-4-1-20250805", "claude-opus", [4, 1]], ["claude-3-5-sonnet-latest", "claude-sonnet", [3, 5]],
+    ["claude-sonnet-4.5[1m]", "claude-sonnet", [4, 5]], ["gpt-6.2-sol", "gpt-sol", [6, 2]], ["gpt-4o", "gpt", [4]], ["o3-mini", "o-mini", [3]],
+    ["gemini-3.1-pro-preview-05-06", "gemini-pro", [3, 1]], ["anthropic/claude-haiku-5-5", "claude-haiku", [5, 5]], ["kimi-k2-0905", "kimi-k", [2]],
+    ["mystery", "mystery", []],
+  ]) assert.deepEqual(modelLine(id), { line, version }, id);
+});
+
+test("older is decided by line and version, within one provider", () => {
+  const model = (id, more = {}) => ({ id, provider: "claude", available: true, ...more });
+  const list = [
+    model("opus", { resolvedModel: "claude-opus-5-6" }), model("claude-opus-5-5"), model("claude-opus-4-1-20250805"), model("claude-sonnet-5-5"),
+    model("claude-haiku-5-5"), model("claude-haiku-4-5"), model("claude-fable-5-2"),
+    model("claude-opus-5-5", { provider: "copilot" }), model("gpt-6-luna", { provider: "codex" }), model("gpt-6.3-astra", { provider: "codex" }), model("custom", { provider: "codex" }),
+  ];
+  assert.deepEqual([...olderModels(list)].map((m) => m.provider + "/" + m.id), ["claude/claude-opus-5-5", "claude/claude-opus-4-1-20250805", "claude/claude-haiku-4-5"]);
+  // A model this account can't use, or an unverified listing, replaces nothing.
+  for (const newer of [{ available: false }, { supplemental: true }]) {
+    assert.equal(olderModels([model("claude-sonnet-5-5"), model("claude-sonnet-5-6", newer)]).size, 0);
+  }
+});
+
+test("one filter for each provider with models, in the catalog's order", () => {
+  const models = [{ provider: "claude", providerName: "Claude" }, { provider: "codex", providerName: "ChatGPT" }, { provider: "claude", providerName: "Claude" }, { provider: "kiro" }];
+  assert.deepEqual(pickerFilters(models, (id) => id.toUpperCase()), [{ provider: "claude", name: "Claude" }, { provider: "codex", name: "ChatGPT" }, { provider: "kiro", name: "KIRO" }]);
+});
+
+test("quick picks are the starred models, then the last ones set, each at its last level", () => {
+  const model = (id, efforts = ["low", "high"], available = true) => ({ id, provider: "claude", available, efforts });
+  const models = ["a", "b", "c", "d", "e", "f", "g", "h"].map((id) => model(id)).concat(model("gone", ["low"], false));
+  const key = (id) => favoriteKey("home", models.find((m) => m.id === id));
+  let picks;
+  for (const [at, id] of ["a", "b", "c", "d", "e", "f", "g", "gone"].entries()) picks = rememberPick(picks, key(id), id === "g" ? "max" : "high", at + 1);
+  const quick = quickPicks(models, [key("h"), key("b"), key("gone")], picks, "home");
+  assert.deepEqual(quick.map(({ model, effort }) => [model.id, effort]), [["b", "high"], ["h", undefined], ["g", undefined], ["f", "high"], ["e", "high"], ["d", "high"], ["c", "high"]]);
+  assert.deepEqual(quickPicks(models, [], undefined, "home"), []);
+  assert.deepEqual(quickPicks(models, [key("h")], picks, "another computer").map(({ model }) => model.id), []);
+});
+
+test("saved picks are read with care and stay small", () => {
+  assert.deepEqual(cleanPicks({ a: { at: 1, effort: "low" }, b: { at: "soon" }, c: null, d: { at: 2, effort: 3 } }), { a: { at: 1, effort: "low" } });
+  for (const bad of [null, [], "x", 4]) assert.deepEqual(cleanPicks(bad), {});
+  let picks;
+  for (let i = 0; i < 80; i++) picks = rememberPick(picks, "m" + i, undefined, i);
+  assert.equal(Object.keys(picks).length, 60);
+  assert.equal(picks.m79.at, 79);
+  assert.equal(picks.m0, undefined);
+});
+
+test("the card says the plan, what is left and where the level comes from", () => {
+  assert.equal(planLine("Claude", "Max", 60), "Claude Max \u00b7 60% left");
+  assert.equal(planLine("Claude", "Claude Max 20x"), "Claude Max 20x");
+  assert.equal(planLine("OpenRouter", undefined, undefined, true), "OpenRouter \u00b7 billed by use");
+  const here = { settings: { model: { model: "base", reasoningEffort: "low" } }, bot: { id: "b", model: { model: "writer", reasoningEffort: "medium" } }, chat: { id: "c" } };
+  const chat = pickerTarget("chat", here);
+  assert.equal(levelFrom(chat, "Gordie", null), "Gordie\u2019s default");
+  assert.equal(levelFrom(chat, "Gordie", { model: "writer", reasoningEffort: "high" }), "This chat");
+  assert.equal(levelFrom(chat, "Gordie", { model: "writer" }), "Model default");
+  assert.equal(levelFrom(pickerTarget("chat", { ...here, bot: { id: "b" } }), "Gordie", null), "Global default");
+});
+

@@ -3,7 +3,7 @@
 export const CONTROLS: Readonly<Record<string, readonly string[]>> = {
   appearance: ["Mode", "Light", "Dark", "Theme", "Accent", "Backdrop", "Font", "Text size", "Agent messages", "Default bubble color", "Controls", "Avatar animations", "Haptics"],
   chat: [
-    "Work in chat", "Updates", "Thinking", "Tool calls", "Real-time emoji reactions", "Text streaming", "Timestamps", "Show model used under each turn", "Show usage under replies", "Show",
+    "Work in chat", "Updates", "Thinking", "Tool calls", "Real-time emoji reactions", "Text streaming", "Animate replies", "Timestamps", "Show model used under each turn", "Show usage under replies", "Show",
     "Default project", "Proactive signals", "Show routine chats", "Position after response completes", "Markdown", "Color code", "Wrap code", "Composer style",
     "When sending during a reply", "Return sends", "Keep keyboard open after send", "Read replies aloud", "Auto-summarize", "Bots learn from chats", "Background upkeep",
     "Changes per review", "Share memory bank across bots", "Personal continuity context",

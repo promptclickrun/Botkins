@@ -133,14 +133,24 @@ const RESULT = "\\b(?:jobs?|scripts?|results?|outputs?|process|task)\\b";
 const SERVICE = "\\b(?:servers?|apps?|applications?|site|website|page|previews?|services?|daemons?|watchers?|containers?|tunnels?|proxy|emulators?|simulators?|metro|storybook|localhost|https?|ports?|phone|device|browser|requests?|connections?|clients?|changes|events|input)\\b";
 /** Somebody else who works for the bot. Their result has its own way back. */
 const HELPER = "\\b(?:workers?|sub-?agents?|agents?|teammates?|helpers?|bots?|reviewers?|reviews?|approvals?|you|your)\\b";
-/** Work on another computer: the bot's own only while one of its commands watches it. */
-const REMOTE = /\b(?:ci|github|actions|workflows?|pipelines?|checks|prs?|pull requests?|remote|deploy(?:s|ment)?|testflight|firebase)\b/;
-const WATCHES = /\b(?:gh|glab|curl|ssh|sleep)\b/;
+/** Tests in watch mode go on until somebody stops them, though tests end by themselves. */
+const WATCH_MODE = /\bwatch[ -]mode\b|--watch\b/;
+/** Work on another computer: the bot's own only while one of its commands follows it. */
+const REMOTE = /\b(?:ci|github|actions|workflows?|pipelines?|prs?|pull requests?|remote|deploy(?:s|ment)?|testflight|firebase)\b/;
+const FOLLOWS_REMOTE = /\b(?:gh|glab|ssh)\b|\bcurl\b.*\bhttps:/;
+/** "The checks" are a pull request's, unless the reply calls them local or a running command is one. */
+const CHECKS = /\bchecks\b/;
+const LOCAL = /\blocal(?:ly)?\b/;
+const RUNS_CHECKS = /\bchecks?\b|\btype-?check|\blint|\btsc\b/;
+/** A command that watches files never ends. `gh pr checks --watch` and `gh run watch` do. */
+const ENDLESS = /--watch(?:-?all)?(?:=true)?(?:[\s;&|"')]|$)|(?:^|[\s:])watch(?:[\s;&|"')]|$)|\btsc\b.*\s-w(?:\s|$)|\bnodemon\b/i;
 const hasJob = new RegExp(JOB), hasResult = new RegExp(JOB + "|" + RESULT), hasOther = new RegExp(SERVICE + "|" + HELPER);
 /** "server tests" are tests: the word before a job only says which one. */
 const KIND_OF_JOB = new RegExp("(?:" + SERVICE + "|" + HELPER + ")(?:-\\w+)?\\s+(?:(?:and|or|&)\\s+\\w+\\s+)?(" + JOB + ")", "g");
 /** What a phrase is about: "the tests against the dev server" is about the tests. */
 const headOf = (phrase) => phrase.replace(/\s(?:against|using|with|for|from|of|in|on|that|which|so|because|before)\s.*$/, "");
+/** Without what it runs beside, or what comes after it: "still running beside the watcher", "before I open the PR". */
+const withoutAsides = (phrase) => phrase.replace(/\s(?:against|with|using|beside|besides|alongside|next to|before|after|because)\s.*$/, "");
 
 const WAIT_LEAD = "^(?:[^:]{0,60}:\\s*)?" + LEAD + "(?:(?:i'm|i am|we're|just|still|now|only|currently)\\s+)*";
 /** "Waiting on the full suite", "I'll wait for the build to finish". */
@@ -156,20 +166,27 @@ const NOT_NOW = /\b(?:if|when|whether|unless|no|none|was|were|had|been)\b/;
 /**
  * Whether a reply says it is waiting for a command the bot left running, anywhere in it: "Waiting on
  * the full suite; it will wake me when it finishes. Nothing is pushed yet." `commands` are the ones
- * still running. A server, a helper, a person, or a remote job no command watches is not such a wait.
+ * still running. A server, a watcher, a helper, a person, or a remote job no command follows is not
+ * such a wait.
  */
 export function awaitsCommand(text, commands = []) {
+  const running = commands.map((command) => String(command ?? ""));
+  const remote = running.map((command) => FOLLOWS_REMOTE.test(command));
+  // Nothing that runs will finish, whatever the reply says.
+  if (running.length && running.every((command, i) => !remote[i] && ENDLESS.test(command))) return false;
+  const following = remote.includes(true);
+  const checking = running.some((command, i) => !remote[i] && !ENDLESS.test(command) && RUNS_CHECKS.test(command));
   const said = linesOf(String(text ?? "").replace(/```[\s\S]*?(?:```|$)/g, "")).flatMap(sentencesOf).map(normal)
-    .filter((each) => !each.endsWith("?")).map((each) => each.replace(KIND_OF_JOB, "$1"));
-  const watching = commands.some((command) => WATCHES.test(command ?? ""));
-  const here = (phrase) => watching || !REMOTE.test(phrase);
-  const own = (phrase) => !hasOther.test(phrase) && here(phrase);
-  const names = (phrase, job) => {
-    const head = headOf(phrase);
-    return (job.test(head) || (watching && REMOTE.test(head))) && own(head) && here(phrase);
+    .filter((each) => !each.endsWith("?")).map((each) => each.replace(KIND_OF_JOB, "$1").replace(/,\s+(in watch[ -]mode)/g, " $1"));
+  const here = (phrase) => following || (!REMOTE.test(phrase) && (!CHECKS.test(phrase) || checking || LOCAL.test(phrase)));
+  const own = (phrase) => !hasOther.test(phrase) && !WATCH_MODE.test(phrase);
+  // `where` is all that is said about the job: "still running in the simulator", "still running on CI".
+  const names = (phrase, job, where = phrase) => {
+    const head = headOf(phrase), about = withoutAsides(where);
+    return (job.test(head) || (following && REMOTE.test(head))) && own(head) && !WATCH_MODE.test(about) && here(about);
   };
   // "It" can be anything the reply spoke of. "I'll let you know" is not about the person.
-  const it = (phrase) => PRONOUN.test(phrase) && said.every((each) => own(each.replace(/\byou\b/g, "")));
+  const it = (phrase) => PRONOUN.test(phrase) && said.every((each) => own(each.replace(/\byou\b/g, "")) && here(each));
   return said.some((sentence) => {
     const done = !/\bif\b/.test(sentence) && SAYS_LATER.test(sentence) && WHEN_DONE.exec(sentence)?.[1];
     if (done && (names(done, hasResult) || it(done))) return true;
@@ -178,8 +195,7 @@ export function awaitsCommand(text, commands = []) {
       if (wait && (names(wait, hasResult) || it(wait))) return true;
       const [, subject, rest] = STILL_GOING.exec(clause) ?? [];
       if (!subject || NOT_NOW.test(subject)) return false;
-      // Where it runs counts too: "still running in the simulator", "still running on CI".
-      return names(subject, hasJob) && own(rest.replace(/\s(?:against|with|using)\s.*$/, "")) && here(clause);
+      return names(subject, hasJob, clause) && own(withoutAsides(rest));
     });
   });
 }

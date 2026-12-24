@@ -195,6 +195,10 @@ try {
         continue;
       }
       if (kind === "handoffs") {
+        // These cards are updates, which a person's chat holds in the pill under the face
+        // (test/updates-chatview.mjs). A routine's own chat keeps them inline.
+        chat.schedules = [{ routine: true }];
+        await p.evaluate(data => window.update(data), snap());
         const text = "Two checks need another pass. " + "Keep the earlier result available for comparison. ".repeat(16) + "\n\n```js\nconst preserved = true;\n```";
         const from = { kind: "bot", name: "Pip", botId: "other", via: "teamwork" };
         const now = Date.now();
@@ -574,6 +578,10 @@ try {
       }
       if (kind === "long") assert.deepEqual({ ...r.answer.answers }, { design: "Glass", opening: "Dashboard" });
       if (kind === "short") {
+        // These cards are updates, which a person's chat holds in the pill under the face
+        // (test/updates-chatview.mjs). A routine's own chat keeps them inline.
+        chat.schedules = [{ routine: true }];
+        await p.evaluate(data => window.update(data), snap());
         const update = (id, body) => ({
           role: "user",
           taskUpdate: true,

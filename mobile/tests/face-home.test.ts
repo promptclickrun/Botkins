@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, createElement as el, Fragment, useEffect, useImperativeHandle, useState } from "react";
-import { contrast, faceColors, FACE_MOTION, faceStatus } from "../../desktop/src/shared/face";
+import { contrast, FACE_BANDS, faceColors, FACE_MOTION, faceStatus } from "../../desktop/src/shared/face";
 import { countAttention } from "../../desktop/src/shared/faceAttention";
 import { create } from "zustand";
 import { bottom, faceLayout } from "../src/features/face/layout/geometry";
@@ -78,7 +78,7 @@ function load(options: Options = {}) {
       IconButton: "IconButton", Tap: passthrough("Tap"), haptic: { tap: () => {} },
     },
     "./useFaceAttention": { useAttentionCount: (id: string) => countAttention(id === "b" ? [{ group: "answer" }, { group: "answer" }] : []) },
-    "./FaceMenu": { FACE_FONT: "Gabarito-ExtraBold", FaceMenu: "FaceMenu" },
+    "./FaceMenu": { FACE_FONT: "Gabarito-ExtraBold" },
     "./BandFace": { BandFace: "BandFace" },
     "./FaceFlight": {
       openingChat: () => now.getState().opening,
@@ -188,7 +188,7 @@ test("larger type makes the bands taller and the roster scroll, and a long name 
   const { fitName } = load();
   const plan = (count: number, width: number, height: number, scale = 1, rtl = false) => {
     const box = windowOf(width, height);
-    return homePlan(Array.from({ length: count }, (_, i) => "b" + i), faceLayout(box, undefined, rtl), { width, height, rail: null }, scale, rtl).areas[0]!;
+    return homePlan(Array.from({ length: count }, (_, i) => "b" + i), faceLayout(box, undefined, rtl), { width, height }, scale, rtl).areas[0]!;
   };
   const large = plan(6, 390, 600, 2);
   assert.equal(Math.round(plan(6, 390, 844).height), 844);
@@ -201,6 +201,16 @@ test("larger type makes the bands taller and the roster scroll, and a long name 
   assert.equal(fitName("Proof", 40, 300, 1), 40);
   assert.equal(fitName("Proof", 40, 300, 2), 80);
   assert.ok(fitName("Donaudampfschifffahrt", 40, 200, 2) < 20);
+});
+
+test("a band breaks a name between words only: one word keeps to one line and shrinks", async (t) => {
+  const names = ["Al", "Gordiehausen", "Mary Jane", "Donaudampfschifffahrtsgesellschaft", "Donaudampfschifffahrtsgesellschaft Kapitän", "阿尔法机器人助手"];
+  const { FaceHome } = load({ bots: names.map((name, i) => ({ ...bots[0]!, id: "n" + i, name })), window: windowOf(390, 1600) });
+  const screen = await mount(el(FaceHome));
+  t.after(screen.unmount);
+  const drawn = screen.root.root.findAllByType("T" as never).filter((node) => names.includes(node.props.children));
+  assert.deepEqual(drawn.map((node) => [node.props.children, node.props.numberOfLines]), names.map((name, i) => [name, i === 2 || i === 5 ? 2 : 1]));
+  assert.ok(drawn.every((node) => node.props.adjustsFontSizeToFit && node.props.minimumFontScale === 0.6));
 });
 
 test("coming back from a chat shows its band and puts a screen reader on it", async (t) => {
@@ -233,7 +243,7 @@ test("folding keeps every bot, its order and the reader's place, and opens nothi
 });
 
 test("with two parts, coming back scrolls the one holding that bot, and a fold keeps the first bot on show", async (t) => {
-  const plan = (box: WindowBox) => homePlan(team.map((bot) => bot.id), faceLayout(box), { width: box.width, height: box.height, rail: box.shape.rail }).areas;
+  const plan = (box: WindowBox) => homePlan(team.map((bot) => bot.id), faceLayout(box), { width: box.width, height: box.height }).areas;
   const { FaceHome, calls, scrolled, fold } = load({ bots: team, window: book, roster: true, left: "b9" });
   const screen = await mount(el(FaceHome));
   t.after(screen.unmount);
@@ -259,16 +269,51 @@ test("with two parts, coming back scrolls the one holding that bot, and a fold k
   assert.deepEqual(calls, ["reveal b9"], "folding is not navigation");
 });
 
-test("beside a rail the clock is off the bands and keeps the app's own ink, also after a fold", async (t) => {
+test("beside a rail the icons are on the bands and take dark ink, also in dark mode and after a fold", async (t) => {
   const { FaceHome, fold } = load({ bots: team, window: windowOf(669, 951), dark: true });
   const screen = await mount(el(FaceHome));
   t.after(screen.unmount);
   const ink = () => screen.root.root.findAllByType("Stack.Screen" as never).map((node) => node.props.options.statusBarStyle);
-  assert.deepEqual(ink(), ["dark"], "over the first band");
-  await fold(openWide);
-  assert.deepEqual(ink(), ["light"]);
-  await fold(windowOf(669, 951));
-  assert.deepEqual(ink(), ["dark"]);
+  for (const posture of [openWide, cover, windowOf(466, 678, { left: 84 }), windowOf(669, 951)]) {
+    await fold(posture);
+    assert.deepEqual(ink(), ["dark"]);
+  }
+});
+
+test("dark ink reads on every color a band can have, so no scroll position needs another", () => {
+  const hex = (h: number, s: number) => {
+    const f = (n: number) => { const k = (n + h / 30) % 12; return Math.round(255 * (0.4 - s * 0.4 * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, "0"); };
+    return "#" + f(0) + f(8) + f(4);
+  };
+  const fills = Object.keys(FACE_BANDS).map((head) => faceColors({ head, palette: "original" }, "#000000").fill);
+  for (let hue = 0; hue < 360; hue += 2) for (const s of [0, 0.2, 0.6, 1]) fills.push(faceColors({ head: "mallow", palette: "custom" }, hex(hue, s)).fill);
+  for (const fill of fills) assert.ok(contrast(fill, "#000000") >= 4.5, fill);
+});
+
+test("beside a rail only the color goes under it: faces, names and Menu stay where they were", () => {
+  const postures: [string, ReturnType<typeof windowOf>][] = [
+    ["cover right", windowOf(466, 678, { right: 84 })], ["cover left", windowOf(466, 678, { left: 84 })],
+    ["short", windowOf(678, 466, { right: 84 })], ["open right", windowOf(951, 669, { right: 84 })], ["open left", windowOf(951, 669, { left: 84 })],
+    ["book", book], ["upright", windowOf(669, 951, { right: 84 })],
+  ];
+  for (const [name, box] of postures) for (const rtl of [false, true]) for (const count of [1, 2, 4, 6, 14]) {
+    const ids = Array.from({ length: count }, (_, i) => "b" + i);
+    const plan = homePlan(ids, faceLayout(box, undefined, rtl), { width: box.width, height: box.height }, 1, rtl);
+    const usable = faceLayout(box, undefined, rtl).usable;
+    const cells = plan.areas.flatMap((part) => part.cells.map((cell) => ({ part,
+      paint: { ...cell.paint, x: cell.paint.x + part.frame.x }, safe: { ...cell.safe, x: cell.safe.x + part.frame.x } })));
+    const said = name + (rtl ? " rtl " : " ") + count;
+    // Nothing that is read or drawn over the color leaves the safe part.
+    for (const { safe } of cells) assert.ok(safe.x >= usable.x - 0.5 && safe.x + safe.width <= usable.x + usable.width + 0.5, said + " safe");
+    // Some band reaches each edge of the window, and at the top of the strip there is color.
+    assert.ok(cells.some(({ paint }) => paint.x <= 0.5), said + " left");
+    assert.ok(cells.some(({ paint }) => paint.x + paint.width >= box.width - 0.5), said + " right");
+    const stripX = box.shape.rail === "left" ? 40 : box.width - 40;
+    for (const y of [1, 120, 230]) assert.ok(cells.some(({ part, paint }) => paint.x <= stripX && paint.x + paint.width >= stripX && part.frame.y + paint.y <= y && part.frame.y + paint.y + paint.height >= y), said + " color under the icons at " + y);
+    // The bands fill to the bottom, with one bot or a few.
+    assert.ok(cells.some(({ part, paint }) => part.frame.y + paint.y + paint.height >= box.height - 0.5), said + " bottom");
+    assert.ok(plan.menu.x >= usable.x && plan.menu.x + 48 <= usable.x + usable.width, said + " menu");
+  }
 });
 
 test("in right-to-left text the same arrangement is read from the other side, mirrored once", async (t) => {
@@ -276,8 +321,8 @@ test("in right-to-left text the same arrangement is read from the other side, mi
   const screen = await mount(el(FaceHome));
   t.after(screen.unmount);
   const parts = screen.root.root.findAllByType("Viewport" as never).map((part) => part.props.style);
-  // `left` is mirrored by the system: 84 there is the page that ends at 867, before the rail.
-  assert.deepEqual(parts.map((style) => [style.left, style.width]), [[84, 381], [486, 465]]);
+  // `left` is mirrored by the system: 0 there is the page that ends at the window's right edge, under the rail.
+  assert.deepEqual(parts.map((style) => [style.left, style.width]), [[0, 465], [486, 465]]);
 });
 
 test("the menu button opens the five places and closes again", async (t) => {
@@ -285,13 +330,12 @@ test("the menu button opens the five places and closes again", async (t) => {
   const screen = await mount(el(FaceHome));
   t.after(screen.unmount);
   const tree = screen.root.root;
-  const button = tree.findAllByType("IconButton" as never).find((node) => node.props.label === "Menu")!;
-  assert.ok(button.props.size >= 44, "the menu button is a full touch target");
-  assert.equal(tree.findByType("FaceMenu" as never).props.visible, false);
-  await act(async () => button.props.onPress());
-  assert.equal(tree.findByType("FaceMenu" as never).props.visible, true);
-  await act(async () => tree.findByType("FaceMenu" as never).props.close());
-  assert.equal(tree.findByType("FaceMenu" as never).props.visible, false);
+  // The button itself has its own test (tests/main-screen-menu.test.ts): Home holds the menu's state for its clock.
+  const button = () => tree.findByType("FaceMenuButton" as never).props;
+  assert.ok(button().size >= 44, "the menu button is a full touch target");
+  // Home hears when it opens, for its clock.
+  await act(async () => button().onMenu(true));
+  await act(async () => button().onMenu(false));
 });
 
 test("a start screen saved before Face is ignored, and the person's own choices are kept", () => {
@@ -307,21 +351,21 @@ test("a start screen saved before Face is ignored, and the person's own choices 
 test("the Face menu opens each of the five places, and leaves out the ones this person can't open", async (t) => {
   const opened: string[] = [];
   const router = { push: (path: string) => opened.push(path), navigate: (path: string) => opened.push(path), dismissTo: (path: string) => opened.push("back to " + path) };
-  const load = (places: string[], bots = true, at = "/face", OS: "ios" | "android" = "ios") => phoneModule("../src/features/face/FaceMenu", {
+  const load = (places: string[], bots = true, at = "/face") => phoneModule("../src/features/face/FaceMenu", {
     "expo-router": { usePathname: () => at, router },
     "./navigation": phoneModule("../src/features/face/navigation", { "expo-router": { router }, "./FaceFlight": { flyHome: (go: () => void) => go() } }),
     "./tokens": { useFaceType: () => ({ display: {} }) },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
-    "react-native": { I18nManager: { isRTL: false }, Modal: "Modal", Platform: { OS }, ScrollView: "ScrollView", View: "View", StyleSheet: { absoluteFill: {} } },
+    "react-native": { I18nManager: { isRTL: false }, Keyboard: { dismiss() {} }, ScrollView: "ScrollView", View: "View", StyleSheet: { absoluteFill: {} } },
     "./layout/useFaceWindow": { useFaceWindow: () => windowOf(390, 844) },
     "@/features/all/open": { openAllBots: () => opened.push("all bots"), openChannels: () => opened.push("channels"), openPlace: (id: string) => opened.push("place " + id), openSearch: () => opened.push("search") },
     "@/features/all/usePlaces": { usePlaces: () => places },
     "@/state/hooks": { useCan: () => bots },
-    "@/ui": { FaceCover: ({ children }: { children: never }) => children, Glass: "Glass", IconButton: "IconButton", space: {}, T: "T", Tap: "Tap", tint: () => "", useMotion: () => false, useTheme: () => ({ colors: {} }) },
-  }, OS).FaceMenu;
+    "@/ui": { Glass: "Glass", IconButton: "IconButton", space: {}, T: "T", Tap: "Tap", tint: () => "", useTheme: () => ({ colors: {} }) },
+  }).FaceMenuPanel;
   let closed = 0;
   const FaceMenu = load(["chats", "routines", "market", "projects"]);
-  const screen = await mount(el(FaceMenu, { visible: true, close: () => closed++ }));
+  const screen = await mount(el(FaceMenu, { close: () => closed++ }));
   t.after(screen.unmount);
   const rows = () => screen.root.root.findAll((node) => node.type === ("Tap" as never) && node.props.accessibilityRole === "menuitem");
   assert.deepEqual(rows().map((row) => row.props.accessibilityLabel), ["Bots", "Channels", "Flows", "Marketplace", "Settings"]);
@@ -330,31 +374,29 @@ test("the Face menu opens each of the five places, and leaves out the ones this 
   assert.equal(closed, 5, "choosing a place closes the menu");
 
   const Limited = load(["chats"], false);
-  const limited = await mount(el(Limited, { visible: true, close: () => {} }));
+  const limited = await mount(el(Limited, { close: () => {} }));
   t.after(limited.unmount);
   const labels = limited.root.root.findAll((node) => node.type === ("Tap" as never) && node.props.accessibilityRole === "menuitem").map((row) => row.props.accessibilityLabel);
   assert.deepEqual(labels, ["Channels", "Settings"], "a member without those places sees only what they can open; Settings is always there");
 
   const Elsewhere = load(["chats"], false, "/settings");
-  const elsewhere = await mount(el(Elsewhere, { visible: true, close: () => {} }));
+  const elsewhere = await mount(el(Elsewhere, { close: () => {} }));
   t.after(elsewhere.unmount);
   const away = elsewhere.root.root.findAll((node) => node.type === ("Tap" as never) && node.props.accessibilityRole === "menuitem");
   assert.deepEqual(away.map((row) => row.props.accessibilityLabel), ["Home", "Channels", "Settings"], "away from Home the menu leads back to it");
   await act(async () => away[0].props.onPress());
   assert.equal(opened.at(-1), "back to /face");
 
-  // Search is the way to the places the menu leaves out. On iOS its sheet waits for the menu to be gone.
-  for (const OS of ["ios", "android"] as const) {
-    opened.length = 0;
-    const Menu = load(["chats"], true, "/face", OS);
-    const menu = await mount(el(Menu, { visible: true, close: () => opened.push("closed") }));
-    t.after(menu.unmount);
-    const search = menu.root.root.findAll((node) => node.type === ("IconButton" as never) && node.props.label === "Search")[0];
-    await act(async () => search.props.onPress());
-    assert.deepEqual(opened, OS === "ios" ? ["closed"] : ["closed", "search"], OS);
-    await act(async () => menu.root.root.findByType("Modal" as never).props.onDismiss());
-    assert.deepEqual(opened, ["closed", "search"], OS);
-  }
+  // Search is the way to the places the menu leaves out: its sheet opens once the menu has gone back.
+  opened.length = 0;
+  let then: (() => void) | undefined;
+  const Menu = load(["chats"]);
+  const menu = await mount(el(Menu, { close: (next?: () => void) => { then = next; } }));
+  t.after(menu.unmount);
+  await act(async () => menu.root.root.findAll((node) => node.type === ("IconButton" as never) && node.props.label === "Search")[0]!.props.onPress());
+  assert.deepEqual(opened, []);
+  then!();
+  assert.deepEqual(opened, ["search"]);
 });
 
 test("setup ends on Face Home with the new bot, without opening its chat over it", async () => {

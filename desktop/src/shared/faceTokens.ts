@@ -21,7 +21,15 @@ export const FACE_TYPE = {
   read: { size: 17, line: 24, weight: 450, tracking: 0 },
   /** A label, a state or a caption. Use tabular figures for limits and durations. */
   label: { size: 14, line: 18, weight: 520, tracking: 0 },
+  /** A place in the menu. */
+  menu: { size: 22, line: 28, weight: 600, tracking: -0.01 },
 } as const;
+
+/**
+ * Letter spacing in logical units for the size in use. A style's tight spacing is made for large type:
+ * under 30 points it is never tighter than -0.02 em, or the letters run into each other.
+ */
+export const faceTracking = (size: number, tracking: number) => size * (size < 30 ? Math.max(tracking, -0.02) : tracking);
 
 /** The smallest and largest a name is drawn on a band. */
 export const FACE_DISPLAY_RANGE = { min: 34, max: 86 } as const;

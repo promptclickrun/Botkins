@@ -1,7 +1,7 @@
 // "Position after response completes" (Settings › Chat): where a chat lands once a reply has
-// finished. "Keep at latest content" (the default) follows the reply to its end, as the chat always
-// did. "Show beginning of completed response" scrolls once so the top of the final reply is at the
-// top of the view, so it is read from the start. While a reply streams, both behave the same.
+// finished. "Show beginning of completed response" (the default) scrolls once so the top of the final
+// reply is at the top of the view, so it is read from the start. "Keep at latest content" follows the
+// reply to its end. While a reply streams, both behave the same.
 //
 // The rules (the same as Hermex's, github.com/uzairansaruzi/hermex, ChatView.swift):
 // - Once per run, and only for a run this phone saw under way that finished with a reply. An error,
@@ -16,16 +16,14 @@
 //   moves the list by itself, which is not the person scrolling.
 // Plain logic with no React Native imports: tests/completion.test.ts runs it.
 import type { Message, Run } from "@/link/types";
+import type { CompletionPosition } from "../../../../desktop/src/shared/completionPosition";
 
-export type CompletionPosition = "latest" | "beginning";
+export { type CompletionPosition, completionPositionOf } from "../../../../desktop/src/shared/completionPosition";
 
 export const COMPLETION_POSITIONS: { value: CompletionPosition; label: string; subtitle: string }[] = [
   { value: "latest", label: "Keep at latest content", subtitle: "Follows the reply to its end" },
   { value: "beginning", label: "Show beginning of completed response", subtitle: "Scrolls to where the reply starts" },
 ];
-
-/** A saved choice as it is used: anything unknown is "latest". */
-export const completionPositionOf = (value: unknown): CompletionPosition => (value === "beginning" ? "beginning" : "latest");
 
 /** What became of a run: still going, ended without a reply, or finished with its final reply at `index` (its place in the whole chat). */
 export type Outcome = { kind: "pending" } | { kind: "failed" } | { kind: "completed"; index: number };

@@ -374,6 +374,8 @@ A **person** is the owner (id `"owner"`) or a member (their member id). The owne
 
 **What a member is sent** beyond the cut above: bots without `origin`, and without `instructions` and `clarificationInstructions` unless the role manages bots; no `sections`; `panels` and `board` only for bots the role may see; a custom view in a chat (`link.frame.*`) and a chat's card (`link.push.activity`) only for chats they are in; a view on a Today panel they are sent follows Today's rule. A chat a member starts is marked read for them from the start.
 
+**A routine's own chat** (a `chat.schedules[]` entry with `routine: true`) is not unread for what the routine says: its results live with the routine. It is unread only when a run of it ended as interrupted, whatever the routine's alerts are. Its summary then carries `unread: true` with `unreadFor: "interrupted"` until the person has seen it, and the lists show it even while routine chats are hidden. `setChatFlags(id, { unread: true })` doesn't mark one unread. Both apps read the rule from `routine-chat.mjs` (`isUnread`, `isQuietRoutineChat`). A client that doesn't know `unreadFor` leaves such a chat as it was: hidden and read.
+
 **Routines.** When the app names `routine-owner-v1` (it stamps `createdBy` on a member's routine and its chat), a member may change, run, enable, duplicate or delete only a routine they made.
 
 Not built: projects, tasks and artifacts for members. They are the owner's.
@@ -878,7 +880,7 @@ Throughput and stuck tasks are worked out on each device from `task.stageHistory
 
 ### Thinking style
 
-`settings.appearance.thinkingStyle` syncs like `backdrop` through `setPreferences`. It accepts `coast`, `current` or `orbit`. Missing or invalid saved values use `coast`. `avatarAnimations` remains local to each device.
+`settings.appearance.thinkingStyle` syncs like `backdrop` through `setPreferences`. It accepts `bands`, `peek`, `crew`, `juggle` or `melt`. Missing, invalid and earlier saved values (`coast`, `current`, `orbit`) use `bands`. An earlier style sent by an older app is accepted and leaves the computer's style as it was. An app that reads an earlier style from the computer keeps its own and doesn't send `thinkingStyle` to it. `avatarAnimations` remains local to each device.
 
 ### Work in chat ("work-in-chat-v1")
 
@@ -918,3 +920,12 @@ Owner-device-only management for external principals (`workspace.inbox.principal
 
 - `setup` holds client guide preferences only. CLI and SDK support manual or externally scheduled checks (`intervalMinutes` is an integer from 5 through 60). MCP and A2A are on demand. Offer `json` live pickup only when `listener.stream` is true. `delivery.observed` is `offline`, `unverified`, `live` or `disconnected`. Only a positive `delivery.streams` count confirms a live Inbox subscription. A registered webhook, a preference or a legacy response without a stream count cannot confirm delivery.
 - On a computer without `external-agents-v1`, clients show an update notice (`Update <host> to manage external agents from here.`) instead of calling these methods.
+
+## Updates kept out of a chat (`chat-updates-v1`)
+
+Updates (what lands without the person asking at that moment: other bots' messages, task updates and results, project result cards, routine, flow and proactive messages) are counted in a pill under the face instead of filling the chat. The rules both apps follow are in `desktop/src/shared/chatUpdates.ts`.
+
+- A chat summary carries `updatesSeenAt` (ms): how far this person has seen the chat's updates. It is per person for team members.
+- `setChatFlags(chatId, { updatesSeenAt })` moves it forward, never back. It needs only the right to see the chat.
+- A routine's message posted into another chat carries `fromRoutine: { id, name }`.
+- Without the capability, apps leave updates in the conversation.

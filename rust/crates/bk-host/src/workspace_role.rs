@@ -51,10 +51,9 @@ impl Opening {
     /// Starts to answer. Who says hello before the workspace is open waits.
     pub fn new(ctx: &RoleContext, version: &str) -> Result<Self> {
         ctx.paths.ensure()?;
-        let listener = bk_rt::hub::listen(&bk_rt::hub::address(&ctx.paths, &ctx.boot))?;
         let closing = CancellationToken::new();
         let hub = Hub::new(&ctx.boot, version, &ctx.paths.data_dir());
-        let listening = tokio::spawn(hub.clone().listen(listener, closing.clone()));
+        let listening = hub.clone().listen_apart(&bk_rt::hub::address(&ctx.paths, &ctx.boot), closing.clone())?;
         Ok(Self { hub, listening, closing })
     }
 

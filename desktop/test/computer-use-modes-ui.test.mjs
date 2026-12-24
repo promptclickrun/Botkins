@@ -60,9 +60,9 @@ test("Settings: the live switch under Computer use, its labels, prerequisites an
     plugins: [{
       name: "no-avatar-kit",
       setup(b) {
-        b.onResolve({ filter: /^\.\/(Avatar|botkins)$/ }, (args) => ({ path: args.path, namespace: "no-avatar" }));
+        b.onResolve({ filter: /^\.\.?\/(Avatar|botkins)$/ }, (args) => ({ path: args.path, namespace: "no-avatar" }));
         b.onLoad({ filter: /.*/, namespace: "no-avatar" }, () => ({
-          contents: "export const lookOf = () => ({ head: 'mallow', palette: 'original' }); export const colorOf = () => '#ffc4d7'; export const BotAvatar = () => null, hasHead = () => false, activityLabel = () => '', botActivity = () => 'idle', chatActivity = () => 'idle';",
+          contents: "export const lookOf = () => ({ head: 'mallow', palette: 'original' }); export const colorOf = () => '#ffc4d7'; export const botkinArt = () => () => {}; export const useAvatarAnimations = () => false; export const BotAvatar = () => null, hasHead = () => false, activityLabel = () => '', botActivity = () => 'idle', chatActivity = () => 'idle';",
           loader: "js",
         }));
       },

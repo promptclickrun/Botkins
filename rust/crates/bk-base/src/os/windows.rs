@@ -263,6 +263,11 @@ pub fn uid() -> Option<u32> {
     None
 }
 
+/// The account's own home folder.
+pub fn account_home() -> Option<std::path::PathBuf> {
+    std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).filter(|home| home.is_absolute())
+}
+
 /// The heap gives large pieces back by itself here.
 pub const FRUGAL: &[(&str, &str)] = &[];
 pub fn frugal() {}

@@ -817,9 +817,9 @@ async fn flags(req: Req) -> Result<Value> {
     }
 }
 
-/// An unread chat that `chats.read --bot` or `--all` marks: not archived, and not a routine's own.
+/// An unread chat that `chats.read --bot` or `--all` marks: not an archived one.
 fn unread_there(chat: &Value) -> bool {
-    !chat.truthy("archived") && !chat.list("schedules").iter().any(|entry| entry.yes("routine")) && chat.truthy("unread")
+    !chat.truthy("archived") && bk_team::routine_chat::is_unread(chat)
 }
 
 /// Marks chats of another computer as read; their ids as the command line gives them.
@@ -905,7 +905,7 @@ async fn read(req: Req) -> Result<Value> {
         state
             .chats()
             .iter()
-            .filter(|entry| entry.archived != Some(true) && !bk_core::people::is_routine_chat(entry) && entry.unread == Some(true))
+            .filter(|entry| entry.archived != Some(true) && bk_core::people::is_unread(entry))
             .filter(|entry| who.is_none_or(|who| entry.panel_id.is_none() && json!(entry.bot_id) == *who))
             .map(|entry| json!(entry.id))
             .collect()

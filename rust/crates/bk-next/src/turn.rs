@@ -6,7 +6,7 @@
 //! because the events are heard one at a time and a tell is a synchronous push.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map::Entry},
     sync::Arc,
 };
 
@@ -61,6 +61,8 @@ pub struct Steers {
     pub early: HashMap<String, usize>,
     pub endings: usize,
     pub ended_meanwhile: bool,
+    /// Ends once the engine has answered the one that is on its way.
+    pub posting: Option<oneshot::Receiver<()>>,
 }
 
 /// Commands that went on in the background when their call ended.
@@ -72,10 +74,21 @@ pub struct Shells {
     pub commands: HashMap<String, String>,
     /// Those that were meant to be waited for and ran out of the tool's time.
     pub foreground_timeouts: HashSet<String>,
+    /// The call of each command, a helper's too, that went on without its result. None once the engine has its end.
+    pub open: HashMap<String, Option<String>>,
     /// Inbox items that will bring a command's result, by their id.
     pub inbox: HashMap<String, String>,
     pub waiting: bool,
     pub revision: u64,
+    /// Those a steer moved to the background, or is moving: the engine's interrupt doesn't reach them. Each with what
+    /// waits for its end while a Stop ends it.
+    pub moved: HashMap<String, Option<oneshot::Sender<()>>>,
+    /// Inbox items whose delivery says that a moved command's end has reached the idle session.
+    pub receipts: HashMap<String, String>,
+    /// A Stop is ending the moved commands. Their receipts wake the session, and the interrupt that follows ends the turn.
+    pub ending: bool,
+    /// Counts the steers that asked for commands to be moved: the latest one's question goes on.
+    pub releasing: u64,
 }
 
 #[derive(Debug, Default)]
@@ -209,6 +222,8 @@ pub enum After {
     Goal,
     /// The engine took a steer: the held-back reply text is shown.
     Delivered,
+    /// A command started behind a steer that the model hasn't read yet.
+    Release,
 }
 
 /// A stream's held-back tail.
@@ -342,6 +357,13 @@ impl Live {
         }
     }
 
+    /// The engine has the end of a command that went on in the background.
+    fn job_ended(&mut self, ctx: &Ctx, shell: &str, said: Option<&Value>) {
+        let Some(call) = self.turn.as_mut().and_then(|turn| turn.shells.open.insert(shell.to_owned(), None).flatten()) else { return };
+        let said = ctx.scrubber.replace(said.and_then(Value::as_str).unwrap_or_default());
+        self.emit(ctx, "job.ended", json!({"toolCallId": call, "result": {"content": said}}), None, None);
+    }
+
     fn shell_delivered(&mut self, ctx: &Ctx, shell: &str) {
         let Some(turn) = self.turn.as_mut() else { return };
         if !turn.shells.running.remove(shell) {
@@ -362,6 +384,12 @@ impl Live {
     pub fn finish_execution(&mut self, ctx: &Ctx, after: &mut Vec<After>) {
         let Some(turn) = self.turn.as_ref() else { return };
         if turn.ended {
+            return;
+        }
+        if turn.shells.ending {
+            if let Some(turn) = self.turn.as_mut() {
+                turn.shells.waiting = true;
+            }
             return;
         }
         let last = turn.text.last().cloned().unwrap_or_default();
@@ -394,8 +422,52 @@ impl Live {
         }
     }
 
+    /// The turn's own commands that the engine still waits for while a steer it took is unread.
+    pub fn holding_steer(&self, turn: &str) -> Vec<String> {
+        let held = |turn: &&Turn| !turn.ended && !turn.interrupted && !turn.shells.ending && !turn.cancel.is_cancelled() && !turn.steers.waiting.is_empty();
+        if self.turn.as_ref().filter(|now| now.id == turn).filter(held).is_none() {
+            return Vec::new();
+        }
+        self.calls.values().filter(|call| call.name == "shell" && call.agent.is_none() && !call.done).filter_map(|call| call.shell.clone()).collect()
+    }
+
+    /// A moved command is over once its call or its background receipt says so.
+    fn moved_heard(&mut self, kind: &str, data: &Value) {
+        let Some(turn) = self.turn.as_mut().filter(|turn| !turn.shells.moved.is_empty()) else { return };
+        let text = |path: &str| data.pointer(path).and_then(Value::as_str);
+        let of_call = || self.calls.get(text("/id")?)?.shell.clone();
+        let over = match kind {
+            "session.tool.failed" => of_call(),
+            "session.tool.success" if text("/metadata/status") != Some("running") => of_call(),
+            "session.inbox.enqueued" if text("/item/payload/metadata/source") == Some("shell") => {
+                let shell = text("/item/payload/metadata/shellID").unwrap_or_default().to_owned();
+                // An idle session starts on the receipt only after this event. It is interrupted once it has.
+                if turn.shells.moved.get(&shell).is_some_and(Option::is_some) && (turn.ended || turn.shells.waiting) {
+                    turn.shells.receipts.insert(text("/inboxID").unwrap_or_default().to_owned(), shell);
+                    return;
+                }
+                Some(shell)
+            }
+            "session.inbox.delivered" => turn.shells.receipts.remove(text("/inboxID").unwrap_or_default()),
+            _ => None,
+        };
+        if let Some(Some(waits)) = over.and_then(|shell| turn.shells.moved.remove(&shell)) {
+            let _ = waits.send(());
+        }
+    }
+
     /// One event of this session's engine session, or of a helper it started (`child`).
     pub fn hear(&mut self, ctx: &Ctx, kind: &str, data: &Value, child: bool, after: &mut Vec<After>) {
+        if !child {
+            self.moved_heard(kind, data);
+        }
+        if kind == "session.inbox.enqueued"
+            && let Some(item) = data.pointer("/item/payload")
+            && item.pointer("/metadata/source").and_then(Value::as_str) == Some("shell")
+            && let Some(shell) = item.pointer("/metadata/shellID").and_then(Value::as_str)
+        {
+            self.job_ended(ctx, shell, item.get("text"));
+        }
         let text = |name: &str| data.get(name).and_then(Value::as_str).unwrap_or_default();
         let message = || data.pointer("/error/message").or_else(|| data.get("message")).and_then(Value::as_str).map(str::to_owned);
         let agent = if child { Some(text("sessionID").to_owned()) } else { None };
@@ -542,6 +614,10 @@ impl Live {
                         earlier.cancel();
                     }
                     after.push(After::Watch { call: id.to_owned(), shell: shell.to_owned(), agent: agent.clone(), stop });
+                    // After its approval, say: it would hold the steer as well.
+                    if !child {
+                        after.push(After::Release);
+                    }
                     self.emit(ctx, "task.changed", json!({"toolCallId": id}), None, None);
                 }
                 let progress = meta("message").or(meta("status")).map(str::to_owned);
@@ -674,11 +750,19 @@ impl Live {
         }
         // A command goes on in the background when it was asked to, or when it ran out of the tool's
         // time. Only the engine's own word for it counts.
-        if ok
-            && name == "shell"
+        let left = (ok && name == "shell" && data.pointer("/metadata/status").and_then(Value::as_str) == Some("running"))
+            .then(|| data.pointer("/metadata/shellID").and_then(Value::as_str))
+            .flatten();
+        // Told before the call's receipt, which is no result: a host that ends in between knows that it has none.
+        if let Some(shell) = left
+            && let Some(turn) = self.turn.as_mut()
+            && let Entry::Vacant(open) = turn.shells.open.entry(shell.to_owned())
+        {
+            open.insert(Some(id.clone()));
+            self.emit(ctx, "job.left_running", json!({"toolCallId": id}), None, None);
+        }
+        if let Some(shell) = left
             && !child
-            && data.pointer("/metadata/status").and_then(Value::as_str) == Some("running")
-            && let Some(shell) = data.pointer("/metadata/shellID").and_then(Value::as_str)
             && let Some(turn) = self.turn.as_mut()
             && turn.shells.launched.insert(shell.to_owned())
         {
@@ -899,7 +983,8 @@ impl Live {
             let reply = texts.join("\n");
             let answered = !turn.shells.waiting && !turn.shells.running.is_empty() && !turn.awaits_shell(&reply, &ctx.plan_rows);
             if !answered {
-                for (_, id) in &results {
+                for (at, id) in &results {
+                    self.job_ended(ctx, id, messages[*at].get("text"));
                     self.shell_delivered(ctx, id);
                 }
                 let still = self.turn.as_ref().is_none_or(|turn| !turn.shells.running.is_empty());

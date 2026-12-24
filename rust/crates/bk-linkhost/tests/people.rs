@@ -101,6 +101,18 @@ async fn joins_of_one_key_at_the_same_moment_make_one_request() {
     assert_eq!(world.link.team_value().list("requests").len(), 1);
 }
 
+/// Whether no half file stays. The host saves in the background too, one write after another, so there can be one for a moment.
+fn no_half_stays(world: &World) -> bool {
+    let half = world.link_dir().join("link.json.tmp");
+    (0..200).any(|_| {
+        let gone = !half.exists();
+        if !gone {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        gone
+    })
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_write_that_fails_at_any_step_leaves_the_file_as_it_was_and_says_so() {
     for step in STEPS {
@@ -124,7 +136,7 @@ async fn a_write_that_fails_at_any_step_leaves_the_file_as_it_was_and_says_so() 
 
         // The file is what it was, the memory is what the file is, and nobody was told that it worked.
         assert_eq!(file_of(&world), before, "{step}");
-        assert!(!world.link_dir().join("link.json.tmp").exists(), "{step}: a half file is left");
+        assert!(no_half_stays(&world), "{step}: a half file is left");
         assert_eq!(world.counts(), (0, 0, 0.0), "{step}");
         assert_eq!(world.edge.configured(), configured, "{step}: the edge was told of a device that was not kept");
         assert!(told.lock().iter().all(|event| !event.contains("Status") || !event.contains("Paired")), "{step}");

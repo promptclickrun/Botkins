@@ -106,7 +106,8 @@ fn rig() -> Rig {
     let socket = bk_rt::hub::address(&bk_rt::Paths::new(folder.path()), BOOT);
     let hub = Hub::new(BOOT, "0.0.0", folder.path());
     let closing = CancellationToken::new();
-    tokio::spawn(hub.clone().listen(bk_rt::hub::listen(&socket).unwrap(), closing.clone()));
+    // As the workspace does.
+    hub.clone().listen_apart(&socket, closing.clone()).unwrap();
     Rig { hub, socket, closing, _folder: folder }
 }
 
@@ -256,4 +257,94 @@ async fn the_ones_that_are_there_hear_that_the_host_is_stopping() {
     let _line = rig.connect(Role::Cli).await.unwrap();
     rig.closing.cancel();
     until("the process is told", || told.load(Ordering::SeqCst) == 1).await;
+}
+
+/// What the workspace holds while it asks the app, and what the app's own question then waits for.
+struct Asking(Arc<Mutex<()>>);
+
+impl Handler for Asking {
+    fn request(&self, _call: Incoming, _cancel: CancellationToken) -> BoxFuture<Result<Box<RawValue>, RpcError>> {
+        let held = self.0.clone();
+        Box::pin(async move {
+            drop(held.lock());
+            reply(&"the team")
+        })
+    }
+
+    fn event(&self, _event: Incoming) -> BoxFuture<()> {
+        Box::pin(async {})
+    }
+}
+
+struct App(Arc<Mutex<()>>, Arc<Mutex<Option<Peer>>>);
+
+impl Serves for App {
+    fn handler(&self, _number: u64) -> Arc<dyn Handler> {
+        Arc::new(Asking(self.0.clone()))
+    }
+
+    fn arrived(&self, peer: Peer, _number: u64) -> BoxFuture<()> {
+        *self.1.lock() = Some(peer);
+        Box::pin(async {})
+    }
+}
+
+/// The desktop app: asked for a key, its window asks the workspace something before the answer comes.
+struct Window(Arc<std::sync::OnceLock<Peer>>);
+
+impl Handler for Window {
+    fn request(&self, _call: Incoming, _cancel: CancellationToken) -> BoxFuture<Result<Box<RawValue>, RpcError>> {
+        let workspace = self.0.clone();
+        Box::pin(async move {
+            let workspace = workspace.get().expect("connected").clone();
+            tokio::spawn(async move { workspace.request::<_, String>("team", &json!({})).await });
+            // So that the workspace is already at work on that when the key arrives.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            reply(&"the key")
+        })
+    }
+
+    fn event(&self, _event: Incoming) -> BoxFuture<()> {
+        Box::pin(async {})
+    }
+}
+
+/// The app is asked for a key where the asker stands, holding what others then wait for (`bk_host::shell`, the key store).
+/// Its answer must be read however little of the workspace is free: a start of the desktop app hung on this.
+#[test]
+fn an_answer_is_read_while_everybody_else_waits_for_the_asker() {
+    let runtime = || tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    // One thread for the workspace's work, so that what is a matter of luck with four is certain.
+    let (workspace, app) = (runtime(), runtime());
+    let folder = short_folder();
+    #[cfg(unix)]
+    let socket = folder.path().join("hub.sock");
+    #[cfg(windows)]
+    let socket = bk_rt::hub::address(&bk_rt::Paths::new(folder.path()), BOOT);
+    let (held, there) = (Arc::new(Mutex::new(())), Arc::new(Mutex::new(None)));
+    let hub = {
+        let _inside = workspace.enter();
+        let hub = Hub::new(BOOT, "0.0.0", folder.path());
+        hub.clone().listen_apart(&socket, CancellationToken::new()).unwrap();
+        hub.serve(Role::Shell, Arc::new(App(held.clone(), there.clone())));
+        hub.open();
+        hub
+    };
+    let window = Arc::new(std::sync::OnceLock::new());
+    let peer = app.block_on(bk_rt::hub::connect(&socket, Role::Shell, BOOT, Window(window.clone()))).unwrap().0;
+    let _ = window.set(peer);
+    let (done, answered) = std::sync::mpsc::channel();
+    workspace.spawn(async move {
+        let asked = there.lock().clone().expect("the app is there");
+        let _held = held.lock();
+        let runtime = tokio::runtime::Handle::current();
+        let key = tokio::task::block_in_place(|| runtime.block_on(asked.request::<_, String>("key", &json!({}))));
+        let _ = done.send(key.expect("an answer"));
+    });
+    let key = answered.recv_timeout(Duration::from_secs(10));
+    // A thread that stands for ever is left behind: waiting for it would hang the test.
+    workspace.shutdown_background();
+    app.shutdown_background();
+    drop(hub);
+    assert_eq!(key.as_deref(), Ok("the key"), "the app answered, and nobody read it");
 }
