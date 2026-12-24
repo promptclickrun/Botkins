@@ -5,13 +5,12 @@
 use std::{fs, sync::LazyLock};
 
 use bk_base::js;
-use fancy_regex::Regex;
 
 use crate::{
     files::bot_memory_dir,
     ground::Ground,
     guard::{is_bot_id, truncate_utf8_bytes},
-    jsre::{re, test},
+    jsre::{Regex, re, test},
 };
 
 /// The sections of a synthesis, in order.
@@ -43,8 +42,8 @@ pub fn parse_fixed_sections(markdown: &str, expected: &[&str], allow_subset: boo
     let mut sections: Sections = Vec::new();
     for raw in markdown.replace("\r\n", "\n").split('\n') {
         let trimmed = js::trim(js::trim_end(raw));
-        if let Ok(Some(found)) = SECTION_HEADING.captures(trimmed) {
-            let heading = found.get(1).map_or("", |m| m.as_str());
+        if let Some(found) = SECTION_HEADING.captures(trimmed) {
+            let heading = found.get(1).unwrap_or_default();
             if !expected.contains(&heading) || sections.iter().any(|(h, _)| h == heading) {
                 return Err("invalid-headings");
             }
@@ -210,10 +209,7 @@ pub fn apply_whole_context_cap(profile: &str, synthesis: &str, memory: &str, win
     }
     if !next_synthesis.is_empty() {
         let trimmed = js::trim(&next_synthesis).to_owned();
-        let inner = [&WRAPPED_A, &WRAPPED_B]
-            .iter()
-            .find_map(|pattern| pattern.captures(&trimmed).ok().flatten())
-            .map(|c| c.get(1).map_or(String::new(), |m| m.as_str().to_owned()));
+        let inner = [&WRAPPED_A, &WRAPPED_B].iter().find_map(|pattern| pattern.captures(&trimmed)).map(|found| found.get(1).unwrap_or_default().to_owned());
         let raw_body = inner.unwrap_or_else(|| next_synthesis.clone());
         let room = max_bytes.saturating_sub(profile_bytes).saturating_sub(next_memory.len()).saturating_sub(framing_bytes());
         next_synthesis = wrap_synthesis(&trim_synthesis_body(&raw_body, room, window));

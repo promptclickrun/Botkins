@@ -69,6 +69,55 @@ impl Ground for Live<'_> {
     }
 }
 
+/// What the views of bots need of the state: the bots and the settings, copied, so that the state can be let go while the views are made.
+/// It has no chats, so it is no ground for a guard that looks up a source.
+pub struct Kept {
+    dir: std::path::PathBuf,
+    bots: Vec<Bot>,
+    settings: Value,
+}
+
+impl Kept {
+    pub fn new(ws: &Workspace) -> Self {
+        let state = ws.read();
+        Self { dir: ws.dir().to_owned(), bots: state.bots().to_vec(), settings: state.settings().clone() }
+    }
+}
+
+impl Ground for Kept {
+    fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn chat(&self, _id: &str) -> Option<&Chat> {
+        None
+    }
+
+    fn chats(&self) -> &[Chat] {
+        &[]
+    }
+
+    fn run(&self, _id: &str) -> Option<&Run> {
+        None
+    }
+
+    fn bot(&self, id: &str) -> Option<&Bot> {
+        self.bots.iter().find(|bot| bot.id == id)
+    }
+
+    fn bots(&self) -> &[Bot] {
+        &self.bots
+    }
+
+    fn settings(&self) -> &Value {
+        &self.settings
+    }
+
+    fn chat_people(&self, _chat: &Chat) -> Option<ChatPeople> {
+        None
+    }
+}
+
 /// One thing memory asked of its neighbours.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {

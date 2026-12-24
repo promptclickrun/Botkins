@@ -4,14 +4,16 @@
 //! `people_ops.rs`. Files keep the names, formats and order of writes the JavaScript host uses.
 
 use std::{
-    collections::HashSet,
+    cell::{OnceCell, RefCell},
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::LazyLock,
 };
 
 use bk_base::{Json, JsonMut, Map, Value, js, json::json, time};
-use fancy_regex::Regex;
+use parking_lot::Mutex;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::{
@@ -22,10 +24,9 @@ use crate::{
     },
     ground::{FtsDoc, Ground},
     guard::{
-        ENTRY_MAX, GuardOptions, OWNER_SCOPE, SENSITIVE_CONFIDENCE_MIN, caps, continuity_guard, detect_sensitive_kind, is_bot_id, is_child_relation,
-        truncate_utf8_bytes,
+        BANK_KINDS, ENTRY_MAX, GuardOptions, OWNER_SCOPE, SENSITIVE_CONFIDENCE_MIN, caps, continuity_guard, is_bot_id, is_child_relation, truncate_utf8_bytes,
     },
-    jsre::{re, replace_all, test},
+    jsre::{Regex, re, replace_all, test},
     tier::{HOT_CONFIDENCE_MIN, to_fts_doc},
     val::{finite, locale_cmp, number_or_zero, strings_at, text_of},
 };
@@ -651,32 +652,46 @@ pub fn visible_entries_for_bot(
     caller: &str,
     scoped: bool,
 ) -> Result<Visible, Failure> {
-    let raw_live: Vec<Value> = entries.iter().filter(|e| is_live_entry(e)).cloned().collect();
+    let (visible, entries) = seen_of_page(ws, bot_id, entity_type, record, entries, caller, scoped)?;
+    Ok(Visible { visible, entries: entries.into_iter().cloned().collect() })
+}
+
+/// [`visible_entries_for_bot`], without copying the entries.
+fn seen_of_page<'a>(
+    ws: &dyn Ground,
+    bot_id: &str,
+    entity_type: &str,
+    record: Option<&Value>,
+    entries: &'a [Value],
+    caller: &str,
+    scoped: bool,
+) -> Result<(bool, Vec<&'a Value>), Failure> {
+    let raw_live = entries.iter().filter(|e| is_live_entry(e));
     let is_scoped = scoped || record.is_some_and(|r| r.yes("_scopedCollision"));
     let scope: Option<Vec<String>> = record.filter(|_| is_scoped).map(|r| strings_at(r, "bots")).filter(|b| !b.is_empty());
-    let live: Vec<Value> = match &scope {
-        Some(scope) => raw_live.into_iter().filter(|e| e.list("bots").iter().any(|b| b.as_str().is_some_and(|b| scope.iter().any(|s| s == b)))).collect(),
-        None => raw_live,
+    let live: Vec<&Value> = match &scope {
+        Some(scope) => raw_live.filter(|e| e.list("bots").iter().any(|b| b.as_str().is_some_and(|b| scope.iter().any(|s| s == b)))).collect(),
+        None => raw_live.collect(),
     };
     if caller == "owner" || bot_id == OWNER_SCOPE {
-        return Ok(Visible { visible: true, entries: live });
+        return Ok((true, live));
     }
     let id = crate::files::safe_bot_id(bot_id)?;
     let is_child =
         entity_type == "person" && is_child_relation(record.and_then(|r| r.text("relation")), record.is_some_and(|r| r.at("isChild") == &Value::Bool(true)));
     if is_child {
-        let own: Vec<Value> = live.iter().filter(|e| e.list("bots").iter().any(|b| b.as_str() == Some(id))).cloned().collect();
+        let own: Vec<&Value> = live.iter().filter(|e| e.list("bots").iter().any(|b| b.as_str() == Some(id))).copied().collect();
         let has_meta = record.is_some_and(|r| r.list("bots").iter().any(|b| b.as_str() == Some(id)));
-        return Ok(Visible { visible: !own.is_empty() || (live.is_empty() && has_meta), entries: own });
+        return Ok((!own.is_empty() || (live.is_empty() && has_meta), own));
     }
-    let seen: Vec<Value> = live.iter().filter(|e| can_bot_see_entry(ws, id, e)).cloned().collect();
+    let seen: Vec<&Value> = live.iter().filter(|e| can_bot_see_entry(ws, id, e)).copied().collect();
     if !seen.is_empty() {
-        return Ok(Visible { visible: true, entries: seen });
+        return Ok((true, seen));
     }
     if let Some(record) = record.filter(|_| live.is_empty()) {
-        return Ok(Visible { visible: can_bot_see_entry(ws, id, &meta_entry(entity_type, record, record.at("bots").clone())), entries: Vec::new() });
+        return Ok((can_bot_see_entry(ws, id, &meta_entry(entity_type, record, record.at("bots").clone())), Vec::new()));
     }
-    Ok(Visible { visible: false, entries: Vec::new() })
+    Ok((false, Vec::new()))
 }
 
 /// Whether a bot sees a page at all.
@@ -689,8 +704,91 @@ pub fn prompt_safe(ws: &dyn Ground, text: &str) -> bool {
     continuity_guard(&Value::String(text.to_owned()), &GuardOptions { ground: Some(ws), forbid_sensitive: true, ..GuardOptions::default() }).is_ok()
 }
 
+/// The rows of a page index, and for each whether another row has its slug.
+struct Rows {
+    all: Vec<Value>,
+    shared: Vec<bool>,
+}
+
+/// A kind and a slug.
+type Page = (&'static str, String);
+
+/// What the views of several bots are made of, read and checked once for all of them: the pages, the bank, and the guard's word on a
+/// text. Nothing in here depends on a bot. It lives for one rebuild, as the files may change after it.
+pub struct Once<'a> {
+    ws: &'a dyn Ground,
+    safe: RefCell<HashMap<String, bool>>,
+    rows: RefCell<HashMap<&'static str, Rc<Rows>>>,
+    slugs: RefCell<HashMap<&'static str, Rc<Vec<String>>>>,
+    pages: RefCell<HashMap<Page, Rc<Vec<Value>>>>,
+    bank: OnceCell<Vec<Value>>,
+}
+
+impl<'a> Once<'a> {
+    pub fn new(ws: &'a dyn Ground) -> Self {
+        Self { ws, safe: RefCell::default(), rows: RefCell::default(), slugs: RefCell::default(), pages: RefCell::default(), bank: OnceCell::new() }
+    }
+
+    /// [`prompt_safe`], which costs dozens of patterns a text.
+    fn safe(&self, text: &str) -> bool {
+        if let Some(known) = self.safe.borrow().get(text) {
+            return *known;
+        }
+        let safe = prompt_safe(self.ws, text);
+        self.safe.borrow_mut().insert(text.to_owned(), safe);
+        safe
+    }
+
+    fn rows(&self, entity_type: &'static str) -> Rc<Rows> {
+        let make = || {
+            let all = read_entity_index(self.ws.dir(), entity_type);
+            let mut count: HashMap<&str, usize> = HashMap::new();
+            for record in &all {
+                *count.entry(record.text("slug").unwrap_or_default()).or_default() += 1;
+            }
+            let shared = all.iter().map(|record| count.get(record.text("slug").unwrap_or_default()).is_some_and(|n| *n > 1)).collect();
+            Rc::new(Rows { all, shared })
+        };
+        self.rows.borrow_mut().entry(entity_type).or_insert_with(make).clone()
+    }
+
+    /// The slugs that have a page file.
+    fn slugs(&self, entity_type: &'static str) -> Rc<Vec<String>> {
+        let make = || Rc::new(page_files(self.ws.dir(), &entity_dir(self.ws.dir(), entity_type)).into_iter().map(|(slug, _)| slug).collect());
+        self.slugs.borrow_mut().entry(entity_type).or_insert_with(make).clone()
+    }
+
+    fn page(&self, entity_type: &'static str, slug: &str) -> Result<Rc<Vec<Value>>, Failure> {
+        let key = (entity_type, slug.to_owned());
+        if let Some(known) = self.pages.borrow().get(&key) {
+            return Ok(known.clone());
+        }
+        let page = Rc::new(read_entity_entries(self.ws.dir(), entity_type, slug)?);
+        self.pages.borrow_mut().insert(key, page.clone());
+        Ok(page)
+    }
+
+    /// The entries of the bank that may be in a domain view of some bot.
+    fn bank(&self) -> &[Value] {
+        self.bank.get_or_init(|| {
+            let fits = |entry: &Value| {
+                is_live_entry(entry)
+                    && entry.text("sensitivity") == Some("normal")
+                    && num_of(entry, "confidence") >= PEOPLE_INDEX_CONFIDENCE_MIN
+                    && entry.text("domain").is_some_and(|domain| PUBLIC_DOMAINS.contains(&domain))
+            };
+            read_all_bank_entries(self.ws.dir()).into_iter().filter(fits).collect()
+        })
+    }
+}
+
 /// Whether a bot may read the summary of a page row. Fails closed on a sensitive or unguarded text.
 pub fn can_bot_see_record_summary(ws: &dyn Ground, bot_id: &str, entity_type: &str, record: &Value, caller: &str) -> Result<bool, Failure> {
+    summary_is_for_bot(&Once::new(ws), bot_id, entity_type, record, caller)
+}
+
+fn summary_is_for_bot(once: &Once<'_>, bot_id: &str, entity_type: &str, record: &Value, caller: &str) -> Result<bool, Failure> {
+    let ws = once.ws;
     let Some(summary) = record.filled("summary") else { return Ok(false) };
     if entity_type == "person" && is_child_relation(record.text("relation"), record.at("isChild") == &Value::Bool(true)) {
         return Ok(false);
@@ -699,7 +797,8 @@ pub fn can_bot_see_record_summary(ws: &dyn Ground, bot_id: &str, entity_type: &s
         return Ok(true);
     }
     let id = crate::files::safe_bot_id(bot_id)?;
-    if detect_sensitive_kind(summary, &json!({})).sensitive || !prompt_safe(ws, summary) {
+    // The guard refuses what is sensitive too.
+    if !once.safe(summary) {
         return Ok(false);
     }
     let sees = |bots: Vec<String>| can_bot_see_entry(ws, id, &meta_entry(entity_type, record, ids_value(&bots)));
@@ -894,7 +993,7 @@ fn cmp_desc(a: f64, b: f64) -> std::cmp::Ordering {
     b.partial_cmp(&a).unwrap_or(std::cmp::Ordering::Equal)
 }
 
-fn format_people_index_line(ws: &dyn Ground, entity_type: &str, record: &Value, visible: &[Value], bot_id: &str) -> Result<String, Failure> {
+fn format_people_index_line(once: &Once<'_>, entity_type: &str, record: &Value, visible: &[&Value], bot_id: &str) -> Result<String, Failure> {
     let name = clean_single_line(record.at("name"), 80);
     if name.is_empty() {
         return Ok(String::new());
@@ -905,22 +1004,21 @@ fn format_people_index_line(ws: &dyn Ground, entity_type: &str, record: &Value, 
             None => "child".to_owned(),
         };
         let line = format!("- {name} · {relation}");
-        return Ok(if prompt_safe(ws, &line) { line } else { String::new() });
+        return Ok(if once.safe(&line) { line } else { String::new() });
     }
-    let mut qualifying: Vec<&Value> = visible
-        .iter()
-        .filter(|e| e.text("sensitivity") != Some("sensitive") && num_of(e, "confidence") >= PEOPLE_INDEX_CONFIDENCE_MIN)
-        .filter(|e| e.text("text").is_some_and(|t| prompt_safe(ws, t)))
-        .collect();
+    let mut qualifying: Vec<&Value> =
+        visible.iter().filter(|e| e.text("sensitivity") != Some("sensitive") && num_of(e, "confidence") >= PEOPLE_INDEX_CONFIDENCE_MIN).copied().collect();
     qualifying.sort_by(|a, b| cmp_desc(num_of(a, "confidence"), num_of(b, "confidence")).then_with(|| cmp_desc(updated_or_created(a), updated_or_created(b))));
-    let allow_summary = can_bot_see_record_summary(ws, bot_id, entity_type, record, "bot")?;
+    // Only the best one is told, so the guard looks no further than the first it lets through.
+    let best = qualifying.into_iter().find(|e| e.text("text").is_some_and(|t| once.safe(t)));
+    let allow_summary = summary_is_for_bot(once, bot_id, entity_type, record, "bot")?;
     let explicit = if allow_summary { record.filled("summary").map(trim_to_summary).unwrap_or_default() } else { String::new() };
-    let summary_ok = !explicit.is_empty() && prompt_safe(ws, &explicit);
-    if qualifying.is_empty() && !summary_ok {
+    let summary_ok = !explicit.is_empty() && once.safe(&explicit);
+    if best.is_none() && !summary_ok {
         return Ok(String::new());
     }
-    let summary = if summary_ok { explicit } else { qualifying.first().map(|e| trim_to_summary(e.text("text").unwrap_or_default())).unwrap_or_default() };
-    let safe_aliases: Vec<String> = strings_at(record, "aliases").into_iter().filter(|a| prompt_safe(ws, a)).collect();
+    let summary = if summary_ok { explicit } else { best.map(|e| trim_to_summary(e.text("text").unwrap_or_default())).unwrap_or_default() };
+    let safe_aliases: Vec<String> = strings_at(record, "aliases").into_iter().filter(|a| once.safe(a)).collect();
     let alias_part = if safe_aliases.is_empty() { String::new() } else { format!(" ({})", safe_aliases.join(", ")) };
     let fallback = if entity_type == "group" { "group" } else { "" };
     let relation = clean_line_text(record.filled("relation").unwrap_or(fallback), 40);
@@ -932,7 +1030,7 @@ fn format_people_index_line(ws: &dyn Ground, entity_type: &str, record: &Value, 
         parts.push(summary);
     }
     let line = parts.join(" · ");
-    Ok(if prompt_safe(ws, &line) { line } else { String::new() })
+    Ok(if once.safe(&line) { line } else { String::new() })
 }
 
 struct Candidate {
@@ -946,41 +1044,54 @@ struct Candidate {
 /// The body of a bot's people index: one line a page, the nearest first, within what it may see and
 /// within `max_bytes` (the last lines go).
 pub fn render_people_index_for_bot(ws: &dyn Ground, bot_id: &str, now: i64, max_bytes: usize) -> Result<String, Failure> {
+    render_people_index(&Once::new(ws), bot_id, now, max_bytes)
+}
+
+fn render_people_index(once: &Once<'_>, bot_id: &str, now: i64, max_bytes: usize) -> Result<String, Failure> {
+    let ws = once.ws;
     let id = crate::files::safe_bot_id(bot_id)?;
     let mut candidates: Vec<Candidate> = Vec::new();
     for entity_type in ["person", "group"] {
         let mut seen: HashSet<String> = HashSet::new();
         let consider = |record: &Value, candidates: &mut Vec<Candidate>| -> Result<(), Failure> {
             let slug = record.text("slug").unwrap_or_default().to_owned();
-            let entries = read_entity_entries(ws.dir(), entity_type, &slug)?;
-            let vis = visible_entries_for_bot(ws, id, entity_type, Some(record), &entries, "bot", false)?;
-            if !vis.visible {
+            let entries = once.page(entity_type, &slug)?;
+            let (visible, seen) = seen_of_page(ws, id, entity_type, Some(record), &entries, "bot", false)?;
+            if !visible {
                 return Ok(());
             }
             if entity_type == "person" && is_child_relation(record.text("relation"), record.at("isChild") == &Value::Bool(true)) {
-                let qualifies = vis.entries.iter().any(|e| num_of(e, "confidence") >= SENSITIVE_CONFIDENCE_MIN)
+                let qualifies = seen.iter().any(|e| num_of(e, "confidence") >= SENSITIVE_CONFIDENCE_MIN)
                     || (entries.is_empty() && record.list("bots").iter().any(|b| b.as_str() == Some(id)));
                 if !qualifies {
                     return Ok(());
                 }
             }
-            let line = format_people_index_line(ws, entity_type, record, &vis.entries, id)?;
+            let line = format_people_index_line(once, entity_type, record, &seen, id)?;
             if line.is_empty() {
                 return Ok(());
             }
             candidates.push(Candidate { entity_type, slug, closeness: compute_closeness(record, now), last_seen: num_of(record, "lastSeen"), line });
             Ok(())
         };
-        for record in read_entity_index_for_bot(ws, entity_type, id)? {
-            seen.insert(record.text("slug").unwrap_or_default().to_owned());
-            consider(&record, &mut candidates)?;
+        let rows = once.rows(entity_type);
+        for (record, shared) in rows.all.iter().zip(&rows.shared) {
+            if !*shared {
+                seen.insert(record.text("slug").unwrap_or_default().to_owned());
+                consider(record, &mut candidates)?;
+            } else if is_record_in_bot_scope(ws, id, entity_type, record, &rows.all, "bot")? {
+                seen.insert(record.text("slug").unwrap_or_default().to_owned());
+                let mut row = record.clone();
+                row.put("_scopedCollision", true);
+                consider(&row, &mut candidates)?;
+            }
         }
         // Pages with no row in the index (migrated ones) count too.
-        for (slug, _) in page_files(ws.dir(), &entity_dir(ws.dir(), entity_type)) {
-            if !is_slug(&slug) || seen.contains(&slug) {
+        for slug in once.slugs(entity_type).iter() {
+            if !is_slug(slug) || seen.contains(slug) {
                 continue;
             }
-            let entries = read_entity_entries(ws.dir(), entity_type, &slug)?;
+            let entries = once.page(entity_type, slug)?;
             let live: Vec<&Value> = entries.iter().filter(|e| is_live_entry(e)).collect();
             if live.is_empty() {
                 continue;
@@ -1034,21 +1145,125 @@ pub fn people_index_derived_path(dir: &Path, bot_id: &str) -> Result<PathBuf, Fa
 
 /// Writes a bot's people index file, or takes it away when there is nothing to say.
 pub fn rebuild_people_index_for_bot(ws: &dyn Ground, bot_id: &str, now: i64) -> Result<bool, Failure> {
-    let id = crate::files::safe_bot_id(bot_id)?;
-    let out = people_index_derived_path(ws.dir(), id)?;
-    if !is_safe_path(ws.dir(), &out, true) {
+    let id = crate::files::safe_bot_id(bot_id)?.to_owned();
+    make_views(ws, std::slice::from_ref(&id), Which { people: Some(now), domains: false }).map(|said| said.people)
+}
+
+fn write_people_index(dir: &Path, id: &str, content: &str) -> Result<bool, Failure> {
+    let out = people_index_derived_path(dir, id)?;
+    if !is_safe_path(dir, &out, true) {
         return Ok(false);
     }
-    let content = render_people_index_for_bot(ws, id, now, PEOPLE_PROMPT_MAX_BYTES)?;
     if content.is_empty() {
         if out.exists() {
             let _ = fs::remove_file(&out);
         }
         return Ok(false);
     }
-    make_dirs(&bot_memory_dir(ws.dir(), id)?.join("derived"), None).map_err(|e| e.to_string())?;
-    bk_credentials::atomic::write_atomic(&out, format!("{content}\n").as_bytes()).map_err(|e| e.to_string())?;
+    make_dirs(&bot_memory_dir(dir, id)?.join("derived"), None).map_err(|e| e.to_string())?;
+    write_view(&out, content)?;
     Ok(true)
+}
+
+/// Writes a file of the views when it says something else than before. Each write is flushed to the disk, which can take longer than
+/// everything else, and most views stay as they are.
+fn write_view(file: &Path, content: &str) -> Result<(), Failure> {
+    let data = format!("{content}\n");
+    if fs::read(file).is_ok_and(|held| held == data.as_bytes()) {
+        return Ok(());
+    }
+    bk_credentials::atomic::write_atomic(file, data.as_bytes()).map_err(|e| e.to_string())
+}
+
+// ── Making the views ──
+
+/// Which views to make: the people index as of a time, the domain files.
+#[derive(Clone, Copy)]
+struct Which {
+    people: Option<i64>,
+    domains: bool,
+}
+
+/// Whether there was anything to say in the last bot's people index and domain files.
+#[derive(Clone, Copy, Default)]
+struct Said {
+    people: bool,
+    domains: bool,
+}
+
+/// One bot's views, not written yet.
+struct Views<'a> {
+    id: &'a str,
+    people: Option<String>,
+    domains: Option<Domains>,
+}
+
+/// Held while views are written.
+static WRITING: Mutex<()> = Mutex::new(());
+
+/// Makes the views of these bots and writes those that changed.
+///
+/// It may run while somebody changes the memories, as the state need not be held. Views of what was there before must then not take the
+/// place of newer ones: a fact that was erased would be back. So before it writes it looks whether the files it read are still the same.
+/// Whoever changes them makes the views again afterwards, and waits here for a write that goes on.
+fn make_views(ws: &dyn Ground, ids: &[String], which: Which) -> Result<Said, Failure> {
+    for _ in 0..3 {
+        let before = stamps(ws.dir());
+        let views = draw_views(ws, ids, which)?;
+        let _writing = WRITING.lock();
+        if stamps(ws.dir()) == before {
+            return write_views(ws.dir(), &views);
+        }
+    }
+    let _writing = WRITING.lock();
+    write_views(ws.dir(), &draw_views(ws, ids, which)?)
+}
+
+fn draw_views<'a>(ws: &dyn Ground, ids: &'a [String], which: Which) -> Result<Vec<Views<'a>>, Failure> {
+    let once = Once::new(ws);
+    let draw = |id: &'a String| {
+        Ok(Views {
+            id,
+            people: which.people.map(|now| render_people_index(&once, id, now, PEOPLE_PROMPT_MAX_BYTES)).transpose()?,
+            domains: which.domains.then(|| render_domains(&once, id, caps::DOMAIN_DIGEST_BYTES, caps::DOMAIN_VIEW_BYTES)).transpose()?,
+        })
+    };
+    ids.iter().map(draw).collect()
+}
+
+fn write_views(dir: &Path, views: &[Views<'_>]) -> Result<Said, Failure> {
+    let mut said = Said::default();
+    for view in views {
+        if let Some(content) = &view.people {
+            said.people = write_people_index(dir, view.id, content)?;
+        }
+        if let Some(domains) = &view.domains {
+            said.domains = write_domains(dir, view.id, domains)?;
+        }
+    }
+    Ok(said)
+}
+
+/// What tells whether a file is still the one that was read: its place, its length, when it was written, and on Unix which file it is.
+type Stamp = (PathBuf, u64, Option<std::time::SystemTime>, u64);
+
+/// The stamps of every file the views are made of.
+fn stamps(dir: &Path) -> Vec<Stamp> {
+    let mut files: Vec<PathBuf> = BANK_KINDS.iter().filter_map(|kind| crate::files::owner_bank_path(dir, kind).ok()).collect();
+    for entity_type in ["person", "group"] {
+        files.push(entity_index_path(dir, entity_type));
+        files.extend(page_files(dir, &entity_dir(dir, entity_type)).into_iter().map(|(_, file)| file));
+    }
+    files.sort();
+    let stamp = |file: PathBuf| {
+        let meta = fs::symlink_metadata(&file).ok()?;
+        #[cfg(unix)]
+        let inode = std::os::unix::fs::MetadataExt::ino(&meta);
+        #[cfg(not(unix))]
+        let inode = 0;
+        Some((file, meta.len(), meta.modified().ok(), inode))
+    };
+    files.into_iter().filter_map(stamp).collect()
 }
 
 /// The bots to make views for: those named that are ids, or every bot with memory and every bot.
@@ -1072,9 +1287,14 @@ pub fn bots_to_rebuild(ws: &dyn Ground, bot_ids: Option<&[String]>) -> Vec<Strin
 /// Makes the people index of these bots (all of them when none are named).
 pub fn rebuild_all_people_indexes(ws: &dyn Ground, bot_ids: Option<&[String]>, now: i64) -> Result<Vec<String>, Failure> {
     let ids = bots_to_rebuild(ws, bot_ids);
-    for id in &ids {
-        rebuild_people_index_for_bot(ws, id, now)?;
-    }
+    make_views(ws, &ids, Which { people: Some(now), domains: false })?;
+    Ok(ids)
+}
+
+/// Makes the people index and the domain files of these bots (all of them when none are named).
+pub fn rebuild_derived(ws: &dyn Ground, bot_ids: Option<&[String]>, now: i64) -> Result<Vec<String>, Failure> {
+    let ids = bots_to_rebuild(ws, bot_ids);
+    make_views(ws, &ids, Which { people: Some(now), domains: true })?;
     Ok(ids)
 }
 
@@ -1144,18 +1364,19 @@ pub struct Domains {
 
 /// The domain views of a bot from the bank entries it sees. `health` and `finance` never appear.
 pub fn render_domains_for_bot(ws: &dyn Ground, bot_id: &str, max_digest_bytes: usize, max_domain_bytes: usize) -> Result<Domains, Failure> {
+    render_domains(&Once::new(ws), bot_id, max_digest_bytes, max_domain_bytes)
+}
+
+fn render_domains(once: &Once<'_>, bot_id: &str, max_digest_bytes: usize, max_domain_bytes: usize) -> Result<Domains, Failure> {
+    let ws = once.ws;
     let id = crate::files::safe_bot_id(bot_id)?;
-    let mut by_domain: Vec<(&str, Vec<Value>)> = PUBLIC_DOMAINS.iter().map(|d| (*d, Vec::new())).collect();
-    for entry in read_all_bank_entries(ws.dir()) {
-        if !is_live_entry(&entry) || entry.text("sensitivity") != Some("normal") || num_of(&entry, "confidence") < PEOPLE_INDEX_CONFIDENCE_MIN {
-            continue;
-        }
+    let mut by_domain: Vec<(&str, Vec<&Value>)> = PUBLIC_DOMAINS.iter().map(|d| (*d, Vec::new())).collect();
+    for entry in once.bank() {
         let Some(domain) = entry.text("domain") else { continue };
         let Some(slot) = by_domain.iter_mut().find(|(d, _)| *d == domain) else { continue };
-        if !can_bot_see_entry(ws, id, &entry) || !entry.text("text").is_some_and(|t| prompt_safe(ws, t)) {
-            continue;
+        if can_bot_see_entry(ws, id, entry) {
+            slot.1.push(entry);
         }
-        slot.1.push(entry);
     }
     let mut out = Domains::default();
     let mut digest_lines: Vec<String> = Vec::new();
@@ -1172,9 +1393,13 @@ pub fn render_domains_for_bot(ws: &dyn Ground, bot_id: &str, max_digest_bytes: u
         let mut page_lines = vec![format!("# {domain}"), String::new()];
         let mut page_bytes = page_lines.join("\n").len();
         let mut included: Vec<String> = Vec::new();
-        for entry in &list {
+        for entry in list {
+            // The page ends long before the entries do, so the guard is asked here and not for all of them.
+            if !entry.text("text").is_some_and(|text| once.safe(text)) {
+                continue;
+            }
             let bullet = format!("- {}", clean_single_line(entry.at("text"), ENTRY_MAX));
-            if !prompt_safe(ws, &bullet) {
+            if !once.safe(&bullet) {
                 continue;
             }
             let next = page_bytes + 1 + bullet.len();
@@ -1191,7 +1416,7 @@ pub fn render_domains_for_bot(ws: &dyn Ground, bot_id: &str, max_digest_bytes: u
         out.pages.push((domain.to_owned(), page_lines.join("\n")));
         let summary = included.iter().take(2).cloned().collect::<Vec<_>>().join("; ");
         let line = truncate_utf8_bytes(&format!("- {domain}: {summary}"), 220.min(max_digest_bytes) as i64);
-        if !prompt_safe(ws, &line) {
+        if !once.safe(&line) {
             continue;
         }
         let extra = if digest_lines.is_empty() { line.len() } else { 1 + line.len() };
@@ -1206,15 +1431,18 @@ pub fn render_domains_for_bot(ws: &dyn Ground, bot_id: &str, max_digest_bytes: u
 
 /// Makes the domain files of a bot again: a page a domain and the digest. Stale pages go.
 pub fn rebuild_domains_for_bot(ws: &dyn Ground, bot_id: &str) -> Result<bool, Failure> {
-    let id = crate::files::safe_bot_id(bot_id)?;
-    let root = bot_memory_dir(ws.dir(), id)?.join("derived");
+    let id = crate::files::safe_bot_id(bot_id)?.to_owned();
+    make_views(ws, std::slice::from_ref(&id), Which { people: None, domains: true }).map(|said| said.domains)
+}
+
+fn write_domains(dir: &Path, id: &str, Domains { digest, pages }: &Domains) -> Result<bool, Failure> {
+    let root = bot_memory_dir(dir, id)?.join("derived");
     let digest_path = root.join("domains.md");
     let domains_dir = root.join("domains");
-    if !is_safe_path(ws.dir(), &digest_path, true) {
+    if !is_safe_path(dir, &digest_path, true) {
         return Ok(false);
     }
-    let Domains { digest, pages } = render_domains_for_bot(ws, id, caps::DOMAIN_DIGEST_BYTES, caps::DOMAIN_VIEW_BYTES)?;
-    if domains_dir.exists() && is_safe_path(ws.dir(), &domains_dir, false) {
+    if domains_dir.exists() && is_safe_path(dir, &domains_dir, false) {
         for entry in list_dir(&domains_dir) {
             let Ok(name) = entry.file_name().into_string() else { continue };
             let Ok(kind) = entry.file_type() else { continue };
@@ -1224,7 +1452,7 @@ pub fn rebuild_domains_for_bot(ws: &dyn Ground, bot_id: &str) -> Result<bool, Fa
             let domain = &name[..name.len() - 3];
             if !pages.iter().any(|(d, _)| d == domain) || SENSITIVE_DOMAINS.contains(&domain) {
                 let full = domains_dir.join(&name);
-                if is_safe_path(ws.dir(), &full, false) {
+                if is_safe_path(dir, &full, false) {
                     let _ = fs::remove_file(&full);
                 }
             }
@@ -1232,15 +1460,15 @@ pub fn rebuild_domains_for_bot(ws: &dyn Ground, bot_id: &str) -> Result<bool, Fa
     }
     if !pages.is_empty() {
         make_dirs(&domains_dir, None).map_err(|e| e.to_string())?;
-        for (domain, body) in &pages {
+        for (domain, body) in pages {
             if SENSITIVE_DOMAINS.contains(&domain.as_str()) {
                 continue;
             }
             let file = domains_dir.join(format!("{domain}.md"));
-            if !is_safe_path(ws.dir(), &file, true) {
+            if !is_safe_path(dir, &file, true) {
                 continue;
             }
-            bk_credentials::atomic::write_atomic(&file, format!("{body}\n").as_bytes()).map_err(|e| e.to_string())?;
+            write_view(&file, body)?;
         }
     }
     if digest.is_empty() {
@@ -1250,15 +1478,13 @@ pub fn rebuild_domains_for_bot(ws: &dyn Ground, bot_id: &str) -> Result<bool, Fa
         return Ok(false);
     }
     make_dirs(&root, None).map_err(|e| e.to_string())?;
-    bk_credentials::atomic::write_atomic(&digest_path, format!("{digest}\n").as_bytes()).map_err(|e| e.to_string())?;
+    write_view(&digest_path, digest)?;
     Ok(true)
 }
 
 /// Makes the domain files of these bots (all of them when none are named).
 pub fn rebuild_all_domains(ws: &dyn Ground, bot_ids: Option<&[String]>) -> Result<Vec<String>, Failure> {
     let ids = bots_to_rebuild(ws, bot_ids);
-    for id in &ids {
-        rebuild_domains_for_bot(ws, id)?;
-    }
+    make_views(ws, &ids, Which { people: None, domains: true })?;
     Ok(ids)
 }
