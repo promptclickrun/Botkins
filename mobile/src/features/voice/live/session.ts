@@ -487,7 +487,6 @@ export class LiveSessionController {
     if(this.hostId && activeFor(this.hostId,this.options.chatId,this.rawBotId))cancelQuestion();
     if (this.ended) return;
     this.ended = true;
-    sounding.delete(this);
     traceVoice("call-ended");
     this.releaseBackgroundHold?.();
     this.releaseBackgroundHold = null;
@@ -497,7 +496,8 @@ export class LiveSessionController {
     this.work?.end();
     this.work = null;
     this.transport?.end();
-    if (!this.transport) void this.options.kit.duplex?.stop().catch(() => {});
+    // Native audio stops after this returns. A second stop is harmless, and it answers once the sound is really free.
+    void Promise.resolve(this.options.kit.duplex?.stop()).catch(() => {}).then(() => sounding.delete(this));
     for (const off of this.offs) off();
     this.offs = [];
     this.options.kit.callRoutes?.endCall?.();
