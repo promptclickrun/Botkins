@@ -30,7 +30,7 @@ env:
   DO_NOT_TRACK: "1"
   OLD_VERSION: "0.18.2"
   # The lead sets the real one later.
-  NEW_VERSION: "0.18.3"
+  NEW_VERSION: "0.18.4"
   T: desktop/test/move-from-0.18.2
 
 jobs:
