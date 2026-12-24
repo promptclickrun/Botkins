@@ -5,14 +5,13 @@
 use std::{fs, path::Path, sync::LazyLock};
 
 use bk_base::{Json, Map, Value, js};
-use fancy_regex::Regex;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::{
     files::{Failure, bot_memory_dir},
     ground::{Ground, Neighbours},
     guard::strip_precise_location_lines,
-    jsre::{re, replace_all, test},
+    jsre::{Regex, re, replace_all, test},
     memory::{MEMORY_NOTE, Memory, PROMPT_MAX},
     preferences::{NEVER, PREFERENCES_FILE, TOOLS_FILE, section_text},
     profile_files::{PROMPT_PROFILE_FILES, profile_context, read_profile},

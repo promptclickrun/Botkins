@@ -9,14 +9,13 @@ use std::{
 
 use bk_base::{Json, JsonMut, Map, Value, js, json::truthy};
 use bk_state::Bot;
-use fancy_regex::Regex;
 use unicode_normalization::UnicodeNormalization as _;
 
 use crate::{
     files::read_erase_key_if_present,
     ground::Ground,
     guard::{continuity_text_hash, is_bot_id, normalize_continuity_text, resolve_chat_source},
-    jsre::{re, test},
+    jsre::{Regex, re, test},
     val::{finite_at, integer_at, is_live_entry, list_has, str_at, strings_at},
 };
 
@@ -156,7 +155,7 @@ fn content_tokens(text: &str) -> Vec<String> {
 pub fn owner_message_corroborates_fact(owner_text: &str, fact_text: &str) -> bool {
     let msg_norm = normalize_continuity_text(owner_text);
     let fact_norm = normalize_continuity_text(fact_text);
-    let fact_norm = OWNER_PREFIX.replace(&fact_norm, "").into_owned();
+    let fact_norm = OWNER_PREFIX.replace_all(&fact_norm, "").into_owned();
     if msg_norm.is_empty() || fact_norm.is_empty() {
         return false;
     }

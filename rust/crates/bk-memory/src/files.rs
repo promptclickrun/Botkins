@@ -10,11 +10,10 @@ use std::{
 };
 
 use bk_base::{Map, Value, js, time};
-use fancy_regex::Regex;
 
 use crate::{
     guard::{BANK_KINDS, OWNER_SCOPE, is_bot_id, sha256_hex},
-    jsre::re,
+    jsre::{Regex, re},
 };
 
 /// Marks a file of the store that is replaced in one step.
