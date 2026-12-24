@@ -25,6 +25,10 @@ fn value(answer: Value) -> Result<Option<Answer>> {
     Ok(Some(Answer::Value(answer)))
 }
 
+fn begin_options(options: &Value) -> BeginOptions {
+    BeginOptions { provider: options.text("provider").map(str::to_owned), azure_origin: options.text("azureOrigin").map(str::to_owned) }
+}
+
 /// An object's own fields without one key (`const { key, ...rest } = object`).
 fn without(object: &Value, key: &str) -> Map {
     let mut rest = object.as_object().cloned().unwrap_or_default();
@@ -270,7 +274,27 @@ impl Router {
         if using.is_none() && target != LOCAL_LIVE && (name == "pickSkillUpload" || name == "importMcpServerFile") {
             return value(self.unified_dialogs(&target).call(name, Some(args.to_vec())).await?);
         }
+        // The voice settings of the computer a call is with: the window names it, and a call to its bot runs there.
+        if name == "voiceSettings"
+            && let Some(host) = arg(args, 0).text("hostId")
+        {
+            if using.is_some() || !self.fleet.is_unified() {
+                return Ok(None);
+            }
+            if host == LOCAL_LIVE {
+                return Ok(Some(self.run_local(name, Vec::new()).await?));
+            }
+            return Ok(Some(self.fleet.call_host(host, name, Vec::new()).await?));
+        }
+        // In the unified view a live voice belongs to the computer that has the chat.
+        let there = (using.is_none() && self.fleet.is_unified() && LIVE.contains(&name)).then(|| arg(args, 0).as_str().and_then(parse_scoped_id)).flatten();
         match name {
+            "beginLiveVoice" if there.is_some() => {
+                let Some(there) = there else { return Ok(None) };
+                let handle = self.live.begin_on(self.fleet.bind_call(&there.host_id)?, &there.raw_id, &begin_options(&arg(args, 1)))?;
+                self.window.lock().0.begun_on.insert(handle.clone(), there.host_id);
+                return value(json!({ "handle": handle }));
+            }
             "beginLiveVoice" => return self.begin_live(args, using_id).await.map(Some),
             "beginDictation" => return self.begin_dictation(args, using_id.as_deref()).await.map(Some),
             "endDictation" => {
@@ -295,7 +319,7 @@ impl Router {
                 }
                 return Ok(Some(self.run_local(name, vec![arg(args, 0), Value::Object(without(&arg(args, 1), "handle"))]).await?));
             }
-            if using_id.as_deref() != Some(began.as_str()) {
+            if using_id.as_deref().or(there.as_ref().map(|there| there.host_id.as_str())) != Some(began.as_str()) {
                 return Err(Error::new(SWITCHED));
             }
         }
@@ -310,6 +334,23 @@ impl Router {
         }
         if using.is_some() && LIVE.contains(&name) {
             return self.live_call(name, args).await.map(Some);
+        }
+        if let Some(there) = there {
+            // The start names the chat, by the id it has on its own computer.
+            let mut own = args.to_vec();
+            own[0] = Value::String(there.raw_id);
+            return self.live_call(name, &own).await.map(Some);
+        }
+        if LIVE.contains(&name) {
+            // What follows names the session. With no name, every call ends: those there, and then this computer's.
+            let session = arg(args, 0);
+            let session = session.as_str().unwrap_or_default();
+            if self.live.knows(session) {
+                return self.live_call(name, args).await.map(Some);
+            }
+            if name == "endLiveVoice" && session.is_empty() {
+                self.live.end("").await;
+            }
         }
         // A skill file holds the computer it was picked on ("local" for this one): its upload and replace
         // step go there or nowhere.
@@ -385,9 +426,7 @@ impl Router {
             self.window.lock().0.begun_on.insert(handle.clone(), LOCAL_LIVE.to_owned());
             return Ok(Answer::Value(json!({ "handle": handle })));
         };
-        let options = arg(args, 1);
-        let options = BeginOptions { provider: options.text("provider").map(str::to_owned), azure_origin: options.text("azureOrigin").map(str::to_owned) };
-        let handle = self.live.begin(arg(args, 0).as_str().unwrap_or_default(), &options)?;
+        let handle = self.live.begin(arg(args, 0).as_str().unwrap_or_default(), &begin_options(&arg(args, 1)))?;
         self.window.lock().0.begun_on.insert(handle.clone(), using);
         Ok(Answer::Value(json!({ "handle": handle })))
     }
@@ -588,15 +627,15 @@ mod tests {
         fn member_id(&self) -> Option<String> {
             None
         }
-        fn chat(&self, _chat_id: &str) -> Option<Value> {
-            None
+        fn chat(&self, chat_id: &str) -> Option<Value> {
+            self.setup.hosts.at(&self.id).at("chats").get(chat_id).cloned()
         }
         fn follow(&self, _chat_id: &str) {}
         fn on_change(&self, _listener: Listener) -> Unsub {
             Box::new(|| {})
         }
         fn live_provider(&self, _bot_id: &str) -> Option<String> {
-            None
+            self.setup.hosts.at(&self.id).text("live").map(str::to_owned)
         }
         fn ai_off(&self) -> bool {
             false
@@ -762,6 +801,70 @@ mod tests {
             }
         }
         assert!(steps > 60, "{steps} steps");
+    }
+
+    /// Two computers in one view: a call with the other one's bot runs there from its first step to its last.
+    #[tokio::test]
+    async fn in_the_unified_view_a_call_runs_on_the_computer_that_has_the_chat() {
+        let setup = Arc::new(Setup {
+            using: Mutex::new(None),
+            unified: true,
+            selection: AtomicU64::new(1),
+            hosts: json!({"h1": {"name": "Cloud", "caps": ["live-endpoint-v1"], "live": "gemini", "chats": {"c1": {"botId": "pip", "botName": "Pip", "work": {}}}}}),
+            still: Mutex::default(),
+            remote: json!({
+                "voiceSettings": {"live": {"provider": "gemini"}},
+                "link.voice.live": {"id": "s1", "kind": "gemini-ws", "provider": "gemini", "expiresAt": 9_999_999_999_999_u64, "setup": {},
+                    "url": "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=t",
+                    "input": {"sampleRate": 16000}, "output": {"sampleRate": 24000}},
+            }),
+            local: json!({}),
+            log: Arc::default(),
+        });
+        let fake = Arc::new(Fake(setup.clone()));
+        let router = Router::new(fake.clone(), fake.clone(), Arc::new(Quiet)).expect("a router");
+        let scoped = "rh~h1~c1";
+        let call = async |name: &str, args: Vec<Value>| {
+            setup.log.lock().clear();
+            let answer = router.here(name, &args, "local").await;
+            (answer.map(|answer| answer.map(Answer::into_json)), Value::Array(setup.log.lock().clone()))
+        };
+
+        let (settings, log) = call("voiceSettings", vec![json!({"hostId": "h1"})]).await;
+        assert_eq!(settings.expect("settings").expect("answered").at("live").text("provider"), Some("gemini"));
+        assert_eq!(log, json!([["host", "h1", "voiceSettings", []]]));
+
+        let begin = vec![json!(scoped), json!({"provider": "gemini", "selection": 1})];
+        let (begun, _) = call("beginLiveVoice", begin.clone()).await;
+        let handle = begun.expect("begun").expect("answered").at("handle").clone();
+        let (started, log) = call("startLiveVoice", vec![json!(scoped), json!({"handle": handle})]).await;
+        assert_eq!(started.expect("started").expect("answered").text("id"), Some("s1"));
+        assert_eq!(log, json!([["bound", "h1", "link.voice.live", [{"chatId": "c1", "botId": "pip"}]]]), "asked there, by that computer's own id");
+        assert!(router.live.has("s1"));
+
+        // What follows names only the session.
+        let (_, log) = call("liveVoiceTranscript", vec![json!("s1"), json!("hello"), json!(true), json!({"role": "user"})]).await;
+        assert!(log[0][0] == "bound", "written there: {log}");
+        let (ended, _) = call("endLiveVoice", vec![json!("s1")]).await;
+        assert!(ended.expect("ended").is_some());
+        assert!(!router.live.has("s1"));
+
+        // A call that is given up before it started, and one for all of them.
+        let (begun, _) = call("beginLiveVoice", begin.clone()).await;
+        let handle = begun.expect("begun").expect("answered").at("handle").clone();
+        call("endLiveVoice", vec![handle]).await.0.expect("ended");
+        assert_eq!(router.live.waiting(), 0);
+        call("beginLiveVoice", begin).await.0.expect("begun");
+        let (ended, _) = call("endLiveVoice", vec![json!("")]).await;
+        assert!(ended.expect("ended").is_none(), "this computer's own calls end too");
+        assert_eq!(router.live.waiting(), 0);
+
+        // This computer's own chat stays here.
+        let (begun, _) = call("beginLiveVoice", vec![json!("mine"), json!({"provider": "gemini", "selection": 1})]).await;
+        let handle = begun.expect("begun").expect("answered").at("handle").clone();
+        assert!(handle.as_str().is_some_and(|handle| handle.starts_with("local:")));
+        let (_, log) = call("startLiveVoice", vec![json!("mine"), json!({"handle": handle})]).await;
+        assert_eq!(log, json!([["local", "startLiveVoice", ["mine", {}]]]));
     }
 
     fn plain_log(log: &Value) -> Value {

@@ -203,6 +203,10 @@ impl Fleet for Hosts {
         Ok(self.0.bind_host(host)? as Arc<dyn LiveBound>)
     }
 
+    fn bind_call(&self, host: &str) -> Result<Arc<dyn LiveBound>> {
+        Ok(self.0.bind_call(host)? as Arc<dyn LiveBound>)
+    }
+
     fn snapshot(&self, own: &Value) -> Value {
         self.0.snapshot(own)
     }

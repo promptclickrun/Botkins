@@ -3247,7 +3247,7 @@ declare global {
       /** Asks macOS for a permission and opens the page of System Settings where it is switched on. */
       grantMacTool(permission: "fullDisk" | "messagesAutomation" | "mailAutomation"): Promise<MacToolsStatus>;
       // Voice (Settings › Voice, desktop/voicedesk.mjs). Only this window can make these calls. No key ever comes back.
-      voiceSettings(): Promise<DeskVoiceSettings>;
+      voiceSettings(of?: { hostId: string }): Promise<DeskVoiceSettings>;
       setVoice(patch: VoicePatch): Promise<DeskVoiceSettings>;
       /** Saves a key (a string) or removes it (null). The answer only says whether one is saved. */
       setVoiceKey(provider: VoiceKeyProvider, key: string | null): Promise<DeskVoiceSettings>;

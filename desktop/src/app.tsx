@@ -1216,6 +1216,7 @@ function App() {
         botName={topicChannel ? chat.title : isGroupChat ? "The group" : (agent ?? target).name}
         botLook={(agent ?? target).look}
         botVoice={(agent ?? target).voice}
+        hostId={state!.remote?.unified ? (chat.hostId ?? "local") : undefined}
         asking={state!.requests.some((request) => request.chatId === key && !request.detached)}
         noVoice={!!projectChat}
         agent={projectChat ? (

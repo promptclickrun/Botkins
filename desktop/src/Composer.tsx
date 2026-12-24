@@ -107,6 +107,8 @@ type Props = {
   botLook?: BotLook;
   /** That bot's voice of its own, if it has one: Live Voice starts with it. */
   botVoice?: BotVoice;
+  /** The computer that has the chat, where the window shows several at once. */
+  hostId?: string;
   /** Makes a chat to talk in when there is none yet (the home composer). */
   startChat?: () => Promise<string>;
   /** In a project chat: the picker of the agent the next message goes to, beside the model ("project-chat-v1"). */
@@ -152,6 +154,7 @@ export default function Composer({
   asking,
   botLook,
   botVoice,
+  hostId,
   startChat,
   agent,
   noVoice,
@@ -285,7 +288,7 @@ export default function Composer({
   }, [listId, mentionAt, mentioning]);
   const quote = reply?.quote || "";
   // Dictation and Live Voice (src/ComposerVoice.tsx).
-  const voice = useComposerVoice({ selection, chatId, bot: members?.length || textOnly || noVoice ? undefined : { id: botId, look: botLook }, botName, botVoice, draft, change, input, startChat, asking });
+  const voice = useComposerVoice({ selection, chatId, bot: members?.length || textOnly || noVoice ? undefined : { id: botId, look: botLook }, botName, botVoice, hostId, draft, change, input, startChat, asking });
   // Stop between the press and the reply ending (composerStop.ts). A Stop belongs to one chat.
   const [stopPhase, setStopPhase] = useState<StopPhase>(null);
   const [stopChat, setStopChat] = useState(chatId);
