@@ -23,7 +23,7 @@ use bk_base::json::{Json, JsonMut, Map, Value};
 use bk_base::{Error, Result, js, json};
 use bk_core::BoxFuture;
 use bk_state::Message;
-use bk_voice::call::{CallHost, CallOptions, Sending, Snapshot, Told, VOICE_CALL, View, VoiceCall, ask_wait, asks_of, is_update};
+use bk_voice::call::{CallHost, CallOptions, Sending, Snapshot, Told, VOICE_CALL, VOICE_PLACE, View, VoiceCall, ask_wait, asks_of, is_update};
 use bk_voice::history::VoiceTurns;
 use parking_lot::Mutex;
 use tokio::runtime::Handle;
@@ -135,6 +135,8 @@ pub struct StartOptions {
     pub handle: Option<String>,
     /// For WebRTC, the offer.
     pub sdp: Option<String>,
+    /// The person is driving ("voice-place-v1").
+    pub drives: bool,
 }
 
 /// The window's `liveVoiceTranscript` options.
@@ -195,6 +197,7 @@ struct Asked<'a> {
     provider: &'a str,
     azure_origin: Option<&'a str>,
     sdp: Option<&'a str>,
+    drives: bool,
 }
 
 struct Pending {
@@ -275,10 +278,10 @@ impl Inner {
     }
 
     /// Follows the bot's work there for one call ([`bk_voice::call`]), from what the bound client is sent.
-    fn follow_work(&self, call: &Arc<Call>, name: &str, provider: &str) {
+    fn follow_work(&self, call: &Arc<Call>, name: &str, provider: &str, drives: bool) {
         let wait = self.options.timeout.unwrap_or_else(|| ask_wait(provider));
         let holder = Holder { bound: call.bound.clone(), chat_id: call.chat_id.clone(), call: Arc::downgrade(call), say: self.options.say.clone() };
-        let work = VoiceCall::new(Arc::new(holder), CallOptions { settle: self.options.settle, ..CallOptions::new(name, wait) });
+        let work = VoiceCall::new(Arc::new(holder), CallOptions { settle: self.options.settle, drives, ..CallOptions::new(name, wait) });
         // Changes come from wherever the client hears them, many at a time while a reply streams: the call looks
         // once for all of them, in a task of its own.
         let changed = Arc::new(Notify::new());
@@ -554,7 +557,15 @@ impl RemoteLive {
         }
         let name = now.as_ref().and_then(|now| now.text("botName")).unwrap_or("The bot").to_owned();
         inner.watch(&call);
-        let asked = Asked { chat_id, bot_id: &bot_id, name: &name, provider: &provider, azure_origin: azure_origin.as_deref(), sdp: options.sdp.as_deref() };
+        let asked = Asked {
+            chat_id,
+            bot_id: &bot_id,
+            name: &name,
+            provider: &provider,
+            azure_origin: azure_origin.as_deref(),
+            sdp: options.sdp.as_deref(),
+            drives: options.drives,
+        };
         let started = self.begin_session(&call, &bound, asked).await;
         match started {
             Ok(answer) => {
@@ -569,7 +580,7 @@ impl RemoteLive {
     }
 
     async fn begin_session(&self, call: &Arc<Call>, bound: &Arc<dyn LiveBound>, asked: Asked<'_>) -> Result<Value> {
-        let Asked { chat_id, bot_id, name, provider, azure_origin, sdp } = asked;
+        let Asked { chat_id, bot_id, name, provider, azure_origin, sdp, drives } = asked;
         let inner = &self.inner;
         bound.follow(chat_id);
         // The offer never goes to the other computer: it asks for a socket session (a short-lived secret), and this
@@ -578,6 +589,11 @@ impl RemoteLive {
         // A computer that knows a call beside the bot's work gives the voice its tools for that work.
         if bound.capabilities().iter().any(|known| known == VOICE_CALL) {
             wanted.put("call", true);
+        }
+        // An older computer isn't told of the car, and what it tells its voice may name the chat on screen. What this
+        // window tells the voice is worded for a car either way.
+        if drives && bound.capabilities().iter().any(|known| known == VOICE_PLACE) {
+            wanted.put("place", "car");
         }
         let session = bound.call("link.voice.live", vec![wanted]).await?;
         let session_id = session.get("id").filter(|id| json::truthy(id));
@@ -618,14 +634,14 @@ impl RemoteLive {
         }
         check_session(&session, webrtc, azure_origin)?;
         let Some(sdp) = sdp.filter(|_| webrtc) else {
-            inner.follow_work(call, name, provider);
+            inner.follow_work(call, name, provider, drives);
             return Ok(session);
         };
         let answered = exchange_offer(&session, sdp, &*inner.options.offers, azure_origin).await?;
         if !call.live() {
             return Err(Error::new(SWITCHED));
         }
-        inner.follow_work(call, name, provider);
+        inner.follow_work(call, name, provider, drives);
         Ok(answered)
     }
 

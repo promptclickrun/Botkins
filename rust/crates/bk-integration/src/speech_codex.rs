@@ -99,7 +99,14 @@ async fn deliver(ws: &Arc<Workspace>, desk: &Arc<Desk>, told: Told) {
     match told {
         // A session the link started for a phone says which chat it is for, so its tool calls run there.
         Told::Session(session, about) => {
-            desk.note_session(&session, about.at("chatId"), about.at("author").as_object().cloned(), about.text("delivery")).await;
+            desk.note_session(
+                &session,
+                about.at("chatId"),
+                about.at("author").as_object().cloned(),
+                about.text("delivery"),
+                about.text("place") == Some("car"),
+            )
+            .await;
         }
         // Only this window's own session is shown here and decides its peer-to-peer rule: a phone's
         // session, which the link started, is the phone's to show.
