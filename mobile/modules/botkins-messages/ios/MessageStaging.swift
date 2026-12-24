@@ -1,6 +1,6 @@
 // The Messages sheet's plain rules, its attachment staging and the life of one sheet. Foundation only
 // (no UIKit, MessageUI or Expo), so tests/message-sheet.test.ts compiles this file with swiftc on a Mac
-// and drives it. BotkinsMessagesModule.swift is the native half that shows the sheet.
+// and drives it. ComposeSheet.swift shows the sheet and BotkinsMessagesModule.swift is its Expo module.
 import Foundation
 
 enum MessageRules {
@@ -71,12 +71,16 @@ struct MessageOutcome: Error, Equatable {
   let status: String
   var reason: String? = nil
   var index: Int? = nil
+  /// The class of what is in the way, for a report. Never a title, a name or any text on the screen.
+  var detail: String? = nil
 
   static let submitted = MessageOutcome(status: "submitted")
   static let cancelled = MessageOutcome(status: "cancelled")
   static let interrupted = MessageOutcome(status: "cancelled", reason: "interrupted")
   static func failed(_ reason: String) -> MessageOutcome { MessageOutcome(status: "failed", reason: reason) }
-  static func busy(_ reason: String) -> MessageOutcome { MessageOutcome(status: "busy", reason: reason) }
+  /// The sheet was asked for and never came.
+  static let notShown = MessageOutcome(status: "failed", reason: "not-shown")
+  static func busy(_ reason: String, _ detail: String? = nil) -> MessageOutcome { MessageOutcome(status: "busy", reason: reason, detail: detail) }
   static func unavailable(_ reason: String) -> MessageOutcome { MessageOutcome(status: "unavailable", reason: reason) }
   static func invalid(_ reason: String, _ index: Int? = nil) -> MessageOutcome { MessageOutcome(status: "invalid", reason: reason, index: index) }
 
@@ -84,6 +88,7 @@ struct MessageOutcome: Error, Equatable {
     var out: [String: Any] = ["status": status]
     if let reason { out["reason"] = reason }
     if let index { out["index"] = index }
+    if let detail { out["detail"] = detail }
     return out
   }
 }
@@ -116,17 +121,27 @@ final class SettleOnce<Value> {
   }
 }
 
-/// One sheet from presentation to its single answer. The delegate's result decides the outcome; it is
-/// delivered once the sheet is gone, so the next request can present. Anything that ends the sheet
-/// without a result (its presenter went away, the module was destroyed) settles as interrupted.
+/// One sheet from the request to its single answer. ComposeSheet.swift says what UIKit shows; this
+/// decides. iOS holds a Messages sheet back until its other process is ready, often for seconds, and
+/// says nothing meanwhile. So a sheet that isn't there yet is on its way, never refused.
 final class ComposeLifecycle {
+  enum Step: Equatable { case wait, close(animated: Bool), done }
+
+  /// How long a sheet may take to come. MessageUI itself gives up after about six seconds.
+  static let comes: TimeInterval = 10
+  /// How long a sheet that was answered as "not shown" is still looked out for.
+  static let late: TimeInterval = 60
+
   private let settle: SettleOnce<MessageOutcome>
   private(set) var outcome: MessageOutcome?
+  private(set) var shown = false
   private var attemptedDismissal = false
 
   init(settle: @escaping (MessageOutcome) -> Void) { self.settle = SettleOnce(settle) }
 
   var isSettled: Bool { settle.isDone }
+  /// The person may still be editing it: nothing closes it but them.
+  var isDraft: Bool { outcome == nil && !isSettled }
 
   /// The delegate's answer. Only the first one counts.
   func finished(_ outcome: MessageOutcome) {
@@ -136,44 +151,77 @@ final class ComposeLifecycle {
   /// The sheet left the screen: after the delegate's answer, or swiped away with none.
   func dismissed() { settle(outcome ?? .cancelled) }
 
-  /// The sheet ended some other way. A result the delegate already gave still stands.
-  func interrupted() { settle(outcome ?? .interrupted) }
-
-  /// The sheet never reached the screen.
-  func notPresented() { settle(.busy("presenter")) }
-
-  /// UIKit may ignore a dismissal during a transition. Once Messages has a result,
-  /// retry without animation if the sheet is still there on the next observation.
-  /// An unfinished draft can stay open indefinitely. Never guess that it was sent.
-  func check(stillThere: Bool, transitioning: Bool = false, dismiss: (Bool) -> Void = { _ in }) {
-    guard !isSettled else { return }
-    guard stillThere else { return interrupted() }
-    guard outcome != nil, !transitioning else { return }
-    let animate = !attemptedDismissal
+  /// The app gave the request up (its module went away). The sheet closes, also one still on its way.
+  func abandoned() {
     attemptedDismissal = true
-    dismiss(animate)
+    settle(outcome ?? .interrupted)
+  }
+
+  /// One look at the screen, and what to do next. A draft the person hasn't finished stays, however
+  /// long. One with a result, or whose request already has its answer, closes: UIKit may ignore a
+  /// dismissal during a transition, so it is tried again without animation until the sheet is gone.
+  func look(attached: Bool, moving: Bool, waited: TimeInterval) -> Step {
+    if attached {
+      shown = true
+      if isDraft || moving { return .wait }
+      let animated = !attemptedDismissal
+      attemptedDismissal = true
+      return .close(animated: animated)
+    }
+    if moving { return .wait }
+    if shown {
+      // Gone without a word: its scene or presenter was torn down. A result already given still stands.
+      settle(outcome ?? .interrupted)
+      return .done
+    }
+    // "Cancelled" before anything showed is MessageUI giving up, not the person.
+    if outcome != nil || waited >= Self.comes { settle(.notShown) }
+    return isSettled && waited >= Self.late ? .done : .wait
   }
 }
 
-/// One view controller in the foreground window's modal chain, root first, as UIKit describes it.
+/// One view controller in the app window's modal chain, root first, as UIKit describes it.
 struct PresenterLink: Equatable {
-  /// Its class comes from the app (its own binary or a framework inside it), not from iOS.
+  /// Its class, for a report.
+  var name = ""
+  /// It comes from the app (its own binary or a framework inside it), not from iOS.
   var appOwned: Bool
-  /// It is on its way in or out, or a transition is running on it.
+  /// It is on its way in, or a transition is running on it.
   var transitioning: Bool
-  var isAlert: Bool = false
+  /// It is on its way out, with everything over it.
+  var leaving = false
+  var isAlert = false
+}
+
+/// What keeps the sheet from opening.
+struct Obstacle: Equatable {
+  let reason: String
+  var detail: String? = nil
+  /// It goes away by itself, so it is worth a short wait.
+  var passing = false
 }
 
 enum PresenterCheck {
-  /// nil when the sheet may be presented from the last link, else why not. The root is the app's
-  /// window and may be anything; every controller presented over it must be the app's own screen (an
-  /// alert, a share sheet, a picker or another system sheet means the person is busy with it). Any
-  /// visible window above the app's with something on it also counts as busy.
-  static func problem(foreground: Bool, chain: [PresenterLink], overlayBusy: Bool) -> String? {
-    guard foreground, !chain.isEmpty else { return "presenter" }
-    if overlayBusy || chain.contains(where: { $0.transitioning || $0.isAlert }) { return "presenter" }
-    if chain.dropFirst().contains(where: { !$0.appOwned }) { return "presenter" }
-    return nil
+  /// nil when the sheet may open from the last link, else what is in the way. The root is the app's
+  /// window and may be anything; every controller over it must be the app's own screen (an alert, a
+  /// share sheet, a picker or another system sheet means the person is busy with it). `above` is the
+  /// modal chain of a window over the app's that has the keyboard: React Native shows its alerts there.
+  static func obstacle(chain: [PresenterLink], above: [PresenterLink]? = nil) -> Obstacle? {
+    if let above {
+      if let link = above.dropFirst().first(where: { !$0.leaving }) {
+        return Obstacle(reason: link.isAlert ? "alert" : "window", detail: link.name)
+      }
+      return Obstacle(reason: "window", detail: above.last?.name, passing: true)
+    }
+    guard !chain.isEmpty else { return Obstacle(reason: "no-screen", passing: true) }
+    var moving: Obstacle?
+    for (index, link) in chain.enumerated() {
+      if link.leaving { return Obstacle(reason: "moving", detail: link.name, passing: true) }
+      if index > 0, link.isAlert { return Obstacle(reason: "alert", detail: link.name) }
+      if index > 0, !link.appOwned { return Obstacle(reason: "system-sheet", detail: link.name) }
+      if link.transitioning, moving == nil { moving = Obstacle(reason: "moving", detail: link.name, passing: true) }
+    }
+    return moving
   }
 }
 
