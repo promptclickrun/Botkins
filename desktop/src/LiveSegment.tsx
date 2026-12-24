@@ -11,7 +11,10 @@ import { BotAvatar } from "./Avatar";
 import { BrandIcon } from "./BrandIcon";
 import { brandId, toolLine } from "./shared/chatActivity";
 import { KindIcon } from "./ChatActivity";
-import { activeCalls, groupMarks, type LiveMark, liveMark } from "./shared/liveMark";
+import { isComposioCall } from "./shared/composioMark";
+import { activeCalls, groupMarks, type LiveMark, liveMarks, markWords } from "./shared/liveMark";
+import { AppLogo } from "./AppLogo";
+import { useComposioKits } from "./composioKits";
 import type { Bot, Run, Step } from "./types";
 import type { WorkInChat } from "./shared/workStory";
 import { type StoryNote, turnStory, useLineOpen, WorkCall, WorkHistory } from "./WorkStory";
@@ -38,6 +41,7 @@ const iconOf = (name: string) => {
 
 function MarkIcon({ mark, bots }: { mark: LiveMark; bots: readonly Bot[] }) {
   if (mark.kind === "bot") return <BotAvatar bot={bots.find(bot => bot.id === mark.botId)} size={20} />;
+  if (mark.kind === "app" && mark.logo !== undefined) return <AppLogo app={{ name: mark.name, logo: mark.logo }} size={20} />;
   if (mark.kind === "app") return <BrandIcon id={mark.id} name={mark.name} size={20} />;
   const Icon = mark.tool === "images" ? Images : mark.tool === "places" ? MapPin : mark.tool === "web" ? Globe : undefined;
   return Icon ? <Icon size={18} /> : <KindIcon kind={mark.tool as StepKind} size={18} />;
@@ -86,11 +90,13 @@ export function LiveSegment({ lineKey, work, thinking, run, bots, jobs, openJob,
   }, [expanded, story, jobs]);
 
   const lines = active.map(step => ({ step, line: toolLine(step, actionWords(step)) }));
-  const marks = lines.map(({ step, line }) => liveMark(step, { run, bots, line, iconOf, tool: classifyStep(step) ?? "search-files" }));
+  const kits = useComposioKits(active.some(isComposioCall));
+  const each = lines.map(({ step, line }) => liveMarks(step, { run, bots, line, iconOf, tool: classifyStep(step) ?? "search-files", kits }));
+  const marks = each.flat();
   const { shown, more } = groupMarks(marks);
-  const now = marks.at(-1);
+  const now = each.at(-1);
   const said = intent?.replace(/\s+/g, " ").trim().replace(/(…|\.\.\.)$/, "");
-  const words = !visible ? "Working" : now ? (now.kind === "bot" ? "Asking " + now.name : lines.at(-1)!.line.label) : said || "Working";
+  const words = !visible ? "Working" : now ? markWords(now) ?? lines.at(-1)!.line.label : said || "Working";
   const name = [words, active.length > 1 && active.length + " calls under way", running > 0 && running + " in background"].filter(Boolean).join(", ");
   return <div className={"live-work" + (expanded ? " expanded" : "")}>
     {story && run && <div className="live-work-history" id={historyId} ref={history} onScroll={({ currentTarget: el }) => {

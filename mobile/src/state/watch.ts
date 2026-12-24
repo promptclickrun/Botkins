@@ -372,7 +372,7 @@ export async function startWatchCompanion() {
       previousVoice = voice;
       if (previous && previous.status === voice.status && previous.sessionId === voice.sessionId &&
           previous.chatId === voice.chatId && previous.muted === voice.muted &&
-          previous.push === voice.push && previous.problem === voice.problem) return;
+          previous.push === voice.push && !!previous.working === !!voice.working && previous.problem === voice.problem) return;
       void refreshPage(false, true);
       publishSoon(true);
     }),

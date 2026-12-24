@@ -3,6 +3,7 @@
 import ExpoModulesCore
 import Foundation
 import AVFoundation
+import OSLog
 import UIKit
 import WatchConnectivity
 
@@ -92,7 +93,7 @@ public final class BotkinsWatchModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("BotkinsWatch")
-    Events("command", "frame", "reachability", "output", "interrupted", "rtcMessage", "rtcState", "rtcLevel", "rtcInterrupted")
+    Events("command", "frame", "reachability", "output", "interrupted", "trace", "rtcMessage", "rtcState", "rtcLevel", "rtcInterrupted")
 
     OnDestroy {
       Task { @MainActor [bridge = self.bridge] in bridge.shutdown() }
@@ -129,6 +130,9 @@ public final class BotkinsWatchModule: Module {
     }
     Function("flush") { (sessionId: String) in
       DispatchQueue.main.async { self.bridge.flush(sessionId) }
+    }
+    Function("voiceWorking") { (sessionId: String, working: Bool) in
+      DispatchQueue.main.async { self.bridge.voiceWorking(sessionId, working) }
     }
     AsyncFunction("rtcStart") { (sessionId: String, promise: Promise) -> Void in
       Task { @MainActor in
@@ -177,13 +181,25 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
     rtc = nil
     if voiceSession != nil { try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation]) }
     voiceSession = nil
+    resetOutput()
     stopKeepAliveAudio()
     endStartBackgroundTask()
     emit = nil
   }
   private var voiceSession: String?
   private var inputSequence: UInt32 = 0
-  private var outputSequence: UInt32 = 0
+  private static let log = Logger(subsystem: "app.botkins.mobile", category: "watch-voice")
+  /// The bot's sound that the Watch doesn't have yet.
+  private var outbox: WatchAudioOutbox?
+  /// This Watch says which packets it has. An older one doesn't, and gets each packet once.
+  private var acknowledges = false
+  private var outputRetry: Task<Void, Never>?
+  private var outputFailures = 0
+  /// The bot still works on something for this call.
+  private var working = false
+  private var heardWhileAway = false
+  private var lastQueued = ContinuousClock.now
+  private var lastReachable = true
   private var outputRate: UInt32 = 24_000
   private var lastSnapshot: String?
   private var disconnect: Task<Void, Never>?
@@ -267,6 +283,7 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
   func clear() {
     let hadCall = self.voiceSession != nil
     self.voiceSession = nil
+    self.resetOutput()
     self.lastSnapshot = nil
     self.rtc?.close()
     self.rtc = nil
@@ -289,7 +306,8 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
     self.disconnect = nil
     self.voiceSession = sessionId
     self.inputSequence = 0
-    self.outputSequence = 0
+    self.resetOutput()
+    self.outbox = WatchAudioOutbox(sessionId: sessionId, rate: outputRate)
     self.lastRtcLevel = Date.distantPast
     self.outputRate = UInt32(max(1, outputRate))
     // Best-effort iPhone background audio keep-alive: when the iPhone is locked or backgrounded,
@@ -304,15 +322,16 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
       try audio.setActive(true)
       try self.startKeepAliveAudio()
     } catch {
+      trace("keepalive-refused", (error as NSError).code)
       self.stopKeepAliveAudio()
       try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     }
     do {
-      let message: [String: Any] = ["kind": "voiceStarted", "sessionId": sessionId, "inputRate": inputRate, "outputRate": outputRate]
-      try await withCheckedThrowingContinuation { (reply: CheckedContinuation<Void, Error>) in
+      let message: [String: Any] = ["kind": "voiceStarted", "sessionId": sessionId, "inputRate": inputRate, "outputRate": outputRate, "acknowledges": true]
+      let answers = try await withCheckedThrowingContinuation { (reply: CheckedContinuation<Bool, Error>) in
         session.sendMessage(message) { result in
           if result["sessionId"] as? String == sessionId, result["microphoneReady"] as? Bool == true {
-            reply.resume()
+            reply.resume(returning: result["acknowledges"] as? Bool == true)
           } else {
             let reason = result["problem"] as? String ?? "Update Botkins on your Watch to start voice."
             reply.resume(throwing: Exception(name: "E_WATCH_MIC", description: reason))
@@ -324,6 +343,8 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
       guard voiceSession == sessionId else {
         throw Exception(name: "E_WATCH_ENDED", description: "The Watch call ended.")
       }
+      acknowledges = answers
+      trace("watch-ready", answers ? 1 : 0)
       if keepAliveEngine?.isRunning == true {
         endStartBackgroundTask()
       }
@@ -336,6 +357,7 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
   func voiceEnded(_ sessionId: String, _ reason: String?) {
     guard self.voiceSession == sessionId else { return }
     self.voiceSession = nil
+    self.resetOutput()
     self.stopKeepAliveAudio()
     try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     self.endStartBackgroundTask()
@@ -348,28 +370,19 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
 
   func play(_ sessionId: String, _ base64: String) {
     guard self.voiceSession == sessionId,
-          let pcm = Data(base64Encoded: base64), !pcm.isEmpty,
-          let session = self.session, session.isReachable else { return }
-    // Keep each WatchConnectivity binary packet well below the ~65 KB payload ceiling.
-    let maxChunkBytes = 12_288
-    var offset = 0
-    while offset < pcm.count {
-      let end = min(offset + maxChunkBytes, pcm.count)
-      let slice = offset == 0 && end == pcm.count ? pcm : Data(pcm[offset..<end])
-      self.outputSequence &+= 1
-      let packet = WatchAudioPacket(kind: .output, sessionId: sessionId, sampleRate: self.outputRate, sequence: self.outputSequence, pcm: slice)
-      if let data = packet.data() {
-        sendOutputPacket(data, over: session, sessionId: sessionId)
-      }
-      offset = end
-    }
+          let pcm = Data(base64Encoded: base64), !pcm.isEmpty else { return }
+    queueOutput(pcm)
+  }
+
+  func voiceWorking(_ sessionId: String, _ working: Bool) {
+    guard voiceSession == sessionId else { return }
+    self.working = working
   }
 
   func flush(_ sessionId: String) {
-    guard self.voiceSession == sessionId, let session = self.session, session.isReachable else { return }
-    self.outputSequence &+= 1
-    let packet = WatchAudioPacket(kind: .flush, sessionId: sessionId, sampleRate: self.outputRate, sequence: self.outputSequence, pcm: Data())
-    if let data = packet.data() { session.sendMessageData(data, replyHandler: nil, errorHandler: nil) }
+    guard self.voiceSession == sessionId else { return }
+    self.outbox?.flush()
+    self.pumpOutput()
   }
 
   func rtcStart(_ sessionId: String) async throws -> String {
@@ -385,7 +398,10 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
         Task { @MainActor in self?.emit?("rtcState", ["sessionId": sessionId, "state": state]) }
       },
       onPlayout: { [weak self] pcm in
-        Task { @MainActor in self?.sendRtcAudio(sessionId: sessionId, pcm: pcm) }
+        Task { @MainActor in
+          guard let self, self.voiceSession == sessionId else { return }
+          self.queueOutput(pcm)
+        }
       },
       onLevel: { [weak self] mic, output in
         Task { @MainActor in
@@ -406,6 +422,7 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
       guard self.voiceSession == sessionId else { throw error }
       self.rtc = nil
       self.voiceSession = nil
+      self.resetOutput()
       self.stopKeepAliveAudio()
       try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
       self.send(["kind": "voiceEnded", "sessionId": sessionId, "reason": "The Watch voice connection could not start."])
@@ -437,7 +454,7 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
   func rtcFlush(_ sessionId: String) {
     guard self.rtc?.sessionId == sessionId else { return }
     self.rtc?.flush()
-    self.flushAudio(sessionId: sessionId)
+    self.flush(sessionId)
   }
 
   func rtcEnd(_ sessionId: String) {
@@ -445,6 +462,7 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
     self.rtc?.close()
     self.rtc = nil
     self.voiceSession = nil
+    self.resetOutput()
     self.stopKeepAliveAudio()
     try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     self.endStartBackgroundTask()
@@ -489,37 +507,114 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
     keepAliveEngine = nil
   }
 
-  private func sendRtcAudio(sessionId: String, pcm: Data) {
-    guard voiceSession == sessionId, let session, session.isReachable else { return }
-    outputSequence &+= 1
-    let packet = WatchAudioPacket(kind: .output, sessionId: sessionId, sampleRate: 24_000, sequence: outputSequence, pcm: pcm)
-    if let data = packet.data() {
-      sendOutputPacket(data, over: session, sessionId: sessionId)
-    }
+  // MARK: The bot's sound
+
+  private func resetOutput() {
+    outputRetry?.cancel()
+    outputRetry = nil
+    outputFailures = 0
+    outbox = nil
+    acknowledges = false
+    working = false
+    heardWhileAway = false
+    lastReachable = session?.isReachable ?? false
   }
 
-  private func sendOutputPacket(_ data: Data, over session: WCSession, sessionId: String) {
-    session.sendMessageData(data, replyHandler: nil) { [weak self] error in
-      // Live audio cannot be replayed. Drop individual frames lost during a wrist transition.
-      if let code = (error as? WCError)?.code, code == .notReachable || code == .deliveryFailed { return }
-      Task { @MainActor in
-        guard let self, self.voiceSession == sessionId else { return }
-        let event = self.rtc?.sessionId == sessionId ? "rtcInterrupted" : "interrupted"
-        self.emit?(event, ["sessionId": sessionId, "began": true, "failed": true,
-                           "problem": "Audio could not reach the Watch. " + error.localizedDescription])
+  private func queueOutput(_ pcm: Data) {
+    // Once for each stretch of sound, not for each piece of it.
+    if lastQueued.duration(to: .now) > .seconds(2) { trace("sound-queued") }
+    lastQueued = .now
+    let full = (outbox?.refused ?? 0) > 0
+    if outbox?.add(pcm) == false, !full { trace("sound-refused", outbox?.bytes) }
+    pumpOutput()
+  }
+
+  /// Sends what may go now. Out of reach, it waits in the outbox until the Watch is back.
+  private func pumpOutput() {
+    guard let id = voiceSession, outbox?.sessionId == id, outputRetry == nil,
+          let session, session.isReachable else { return }
+    while let packet = outbox?.next() {
+      let wire = WatchAudioPacket(
+        kind: packet.isFlush ? .flush : .output, sessionId: id, sampleRate: outputRate, sequence: packet.sequence, pcm: packet.pcm)
+      guard let data = wire.data() else {
+        outbox?.delivered(through: packet.sequence)
+        continue
+      }
+      let failed: (Error) -> Void = { [weak self] error in
+        Task { @MainActor in self?.outputFailed(packet.sequence, error, sessionId: id) }
+      }
+      if acknowledges {
+        session.sendMessageData(data, replyHandler: { [weak self] reply in
+          Task { @MainActor in self?.outputAnswered(packet.sequence, reply, sessionId: id) }
+        }, errorHandler: failed)
+      } else {
+        outbox?.delivered(through: packet.sequence)
+        session.sendMessageData(data, replyHandler: nil, errorHandler: failed)
       }
     }
   }
 
-  private func flushAudio(sessionId: String) {
-    guard voiceSession == sessionId, let session, session.isReachable else { return }
-    outputSequence &+= 1
-    let packet = WatchAudioPacket(kind: .flush, sessionId: sessionId, sampleRate: outputRate, sequence: outputSequence, pcm: Data())
-    if let data = packet.data() { session.sendMessageData(data, replyHandler: nil, errorHandler: nil) }
+  private func outputAnswered(_ sequence: UInt32, _ reply: Data, sessionId: String) {
+    guard voiceSession == sessionId else { return }
+    let last = WatchAudioOutbox.lastTaken(in: reply)
+    if let last { outbox?.delivered(through: last) }
+    if let last, last >= sequence {
+      outputFailures = 0
+      pumpOutput()
+    } else if outbox?.failed(sequence) == true {
+      // The Watch is between two audio engines, or misses an earlier packet.
+      retryOutput(code: 0)
+    }
+  }
+
+  private func outputFailed(_ sequence: UInt32, _ error: Error, sessionId: String) {
+    guard voiceSession == sessionId else { return }
+    let code = (error as? WCError)?.code
+    switch code {
+    case .notReachable, .deliveryFailed, .messageReplyTimedOut, .messageReplyFailed, .transferTimedOut:
+      if outbox?.failed(sequence) == true { retryOutput(code: code?.rawValue ?? 0) }
+    default:
+      soundFailed("Audio could not reach the Watch. " + error.localizedDescription, sessionId: sessionId)
+    }
+  }
+
+  private func retryOutput(code: Int) {
+    guard outputRetry == nil, let id = voiceSession else { return }
+    outputFailures += 1
+    if outputFailures == 1 { trace("send-retry", code) }
+    if outputFailures > 60, session?.isReachable == true {
+      soundFailed("Audio could not reach the Watch.", sessionId: id)
+      return
+    }
+    outputRetry = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(500))
+      guard !Task.isCancelled, let self, self.voiceSession == id else { return }
+      self.outputRetry = nil
+      self.pumpOutput()
+    }
+  }
+
+  private func soundFailed(_ problem: String, sessionId: String) {
+    trace("send-failed", outputFailures)
+    let event = rtc?.sessionId == sessionId ? "rtcInterrupted" : "interrupted"
+    emit?(event, ["sessionId": sessionId, "began": true, "failed": true, "problem": problem])
+  }
+
+  /// A step of the call, for Diagnostics and the system log. Fixed names and numbers only, never content.
+  private func trace(_ event: String, _ value: Int? = nil, age: Int? = nil) {
+    guard let id = voiceSession, event.count <= 40 else { return }
+    Self.log.info("\(event, privacy: .public) \(value ?? 0, privacy: .public)")
+    var body: [String: Any] = ["sessionId": id, "event": event]
+    body["value"] = value
+    body["age"] = age
+    emit?("trace", body)
   }
 
   private func tellReachability(_ session: WCSession) {
     let reachable = session.isReachable
+    if voiceSession != nil, reachable != lastReachable { trace(reachable ? "reach-on" : "reach-off", outbox?.bytes) }
+    let back = reachable && !lastReachable
+    lastReachable = reachable
     emit?("reachability", [
       "reachable": reachable,
       "paired": session.isPaired,
@@ -529,24 +624,38 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
     if reachable || !session.isPaired || !session.isWatchAppInstalled {
       disconnect?.cancel()
       disconnect = nil
+      if reachable {
+        outputFailures = 0
+        if back { outbox?.resend() }
+        pumpOutput()
+      }
       return
     }
     // iPhone reachability describes interactive delivery to the Watch. Its microphone can
-    // still be live. Only end after a full minute with neither reachability nor call audio.
+    // still be live. End after a minute with neither reachability nor call audio, or ten while
+    // the bot works or its answer waits here.
     guard let id = voiceSession, disconnect == nil else { return }
     lastContact = .now
+    heardWhileAway = false
     disconnect = Task { @MainActor [weak self] in
+      var waited = false
       while let self, self.voiceSession == id, !Task.isCancelled {
-        let deadline = self.lastContact.advanced(by: .seconds(60))
+        // An answer that came while we waited keeps the longer limit.
+        waited = waited || self.working || self.outbox?.isEmpty == false
+        let deadline = self.lastContact.advanced(by: WatchAudioOutbox.patience(waiting: waited))
         try? await Task.sleep(until: deadline, clock: .continuous)
         guard !Task.isCancelled, self.voiceSession == id else { return }
         if session.isReachable {
           self.tellReachability(session)
           return
         }
-        if self.lastContact.duration(to: .now) < .seconds(60) { continue }
+        waited = waited || self.working || self.outbox?.isEmpty == false
+        if self.lastContact.duration(to: .now) < WatchAudioOutbox.patience(waiting: waited) { continue }
+        self.trace("away-too-long", self.outbox?.bytes)
         let event = self.rtc?.sessionId == id ? "rtcInterrupted" : "interrupted"
-        let reason = "The Watch and iPhone lost their connection."
+        let reason = waited
+          ? "The Watch and iPhone were out of reach for 10 minutes. The answer will be in the chat."
+          : "The Watch and iPhone lost their connection."
         self.emit?(event, ["sessionId": id, "began": true, "failed": true, "problem": reason])
         self.rtc?.close()
         self.rtc = nil
@@ -697,7 +806,12 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
           packet.sessionId == voiceSession,
           packet.sequence > inputSequence else { return }
     inputSequence = packet.sequence
-    if disconnect != nil { lastContact = .now }
+    if disconnect != nil {
+      lastContact = .now
+      // The Watch still reaches the iPhone while the iPhone can't reach the Watch.
+      if !heardWhileAway { trace("mic-while-away") }
+      heardWhileAway = true
+    }
     if rtc?.sessionId == packet.sessionId {
       rtc?.input(packet.pcm)
       return
@@ -714,6 +828,12 @@ private final class PhoneWatchSession: NSObject, WCSessionDelegate {
     if message["kind"] as? String == "outputLevel" {
       if let id = message["sessionId"] as? String, let level = message["level"] as? Double, id == voiceSession {
         emit?("output", ["sessionId": id, "level": max(0, min(level, 1))])
+      }
+      return
+    }
+    if message["kind"] as? String == "voiceTrace" {
+      if let id = message["sessionId"] as? String, id == voiceSession, let event = message["event"] as? String {
+        trace(event, message["value"] as? Int, age: message["age"] as? Int)
       }
       return
     }

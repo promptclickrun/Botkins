@@ -148,6 +148,11 @@ export class MicGate {
     this.loud = [];
   }
 
+  /** For how long the bot's queued sound still plays (ms). Infinity while the provider says it plays. */
+  restMs(): number {
+    return this.sounding ? Infinity : Math.max(0, this.until - this.now());
+  }
+
   /** The bot's sound is playing, or its echo may still be in the room. */
   botSounding(): boolean {
     return this.sounding || this.now() < this.until + this.echoTailMs;

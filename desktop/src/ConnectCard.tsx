@@ -5,7 +5,7 @@
 import { useEffect, useState } from "react";
 import A2uiSurface from "./A2uiSurface";
 import { statusSurface } from "./shared/statusSurface";
-import { AppLogo } from "./MarketApps";
+import { AppLogo } from "./AppLogo";
 import { FrostCard } from "./FrostSheet";
 import { errorText } from "./SettingsRows";
 import { connectView, NOT_NOW } from "./shared/connectCard";

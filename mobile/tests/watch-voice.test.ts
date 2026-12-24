@@ -63,6 +63,10 @@ test("Watch WebRTC sends provider events while feeding the Watch as the peer aud
   assert.equal(rtc.flushed, 1);
   assert.ok(rtc.inputs.at(-1) === true, "Watch mic opens after interruption");
 
+  // The person speaks while an answer still waits for the Watch: it is dropped.
+  rtc.message({ type: "input_audio_buffer.speech_started", item_id: "u1" });
+  assert.equal(rtc.flushed, 2);
+
   transport.mute(true);
   assert.equal(rtc.inputs.at(-1), false);
   transport.end();

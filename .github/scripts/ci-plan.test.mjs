@@ -47,8 +47,12 @@ test("a release title only skips version manifests", () => {
   assert.deepEqual(checks([...files, "desktop/src/app.tsx"], { title }), ["desktop"]);
 });
 
-test("quick dispatch runs core suites, full dispatch and nightly include all integrations", () => {
+test("quick dispatch runs core suites, and full dispatch includes all integrations", () => {
   assert.deepEqual(checks([], { manual: true }), ["desktop", "mobile", "relay"]);
   for (const manual of [true, false]) assert.deepEqual(checks([], { manual, full: true }),
     ["desktop", "mobile", "relay", "mac", "terminal", "update", "docker", "runtime", "full"]);
+});
+
+test("the nightly run tests both apps, the relay and the Mac, and packages no JavaScript host", () => {
+  assert.deepEqual(checks([], { nightly: true }), ["desktop", "mobile", "relay", "mac"]);
 });

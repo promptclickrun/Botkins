@@ -23,6 +23,8 @@ export type WatchVoice = {
   push: boolean;
   problem?: string;
   level: number;
+  /** The bot still works on something for this call. */
+  working?: boolean;
 };
 export type WatchBot = {
   id: string;
@@ -193,6 +195,7 @@ export function watchSnapshotOf({ state, revision, voice = {}, chatId, primaryId
       ...(voice.chatId && { chatId: voice.chatId }),
       muted: voice.muted ?? false,
       push: voice.push ?? false,
+      ...(voice.working && { working: true }),
       ...(voice.problem && { problem: clip(voice.problem, 500) }),
       level: Math.max(0, Math.min(voice.level ?? 0, 1)),
     },
