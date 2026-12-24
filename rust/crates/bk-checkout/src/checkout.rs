@@ -1118,10 +1118,36 @@ impl Checkout {
             return unknown(self);
         }
         futures_util::future::join_all(guards.iter().map(|guard| guard.wait_for_block(Some(150.0), self.cancel.as_ref()))).await;
-        if guards.iter().any(|guard| guard.blocked().is_some()) {
+        // The page may have asked to leave without the browser having come to it: what happened to the order is known only when that is decided.
+        if guards.iter().any(|guard| guard.blocked().is_some()) || !self.settled(&guards).await || guards.iter().any(|guard| guard.blocked().is_some()) {
             return unknown(self);
         }
         self.outcome(lock, amount, filled, &fields, None, None, true)
+    }
+
+    /// Whether everything the page did up to now was heard, and what it sent to another site was decided. False when that is not known in time.
+    ///
+    /// The browser's messages come in order, so an answer of the page comes after the news of all it did before. A page that is leaving does not
+    /// answer until the next document is there, which is as slow as the shop: where it goes is known by then, so nobody waits for it.
+    async fn settled(&self, guards: &[SubmitGuard]) -> bool {
+        let Some(top) = self.sessions.iter().position(|(session, _)| *session == self.tab.session_id).and_then(|index| guards.get(index)) else { return false };
+        let limit = Duration::from_secs(5);
+        let decided = async {
+            // A page that shows a dialog answers nothing, and does nothing, until the dialog is closed.
+            if self.tab.pending_dialog().is_none() {
+                tokio::select! {
+                    // An error is an answer too: the document that was asked is gone.
+                    _ = self.cdp.send("Runtime.evaluate", json!({"expression": "0", "silent": true}), self.tab.options(None, Some(10_000))) => {}
+                    () = top.leaves() => {}
+                }
+            }
+            futures_util::future::join_all(guards.iter().map(SubmitGuard::decided)).await;
+            !self.cdp.is_closed() && !top.expired()
+        };
+        tokio::select! {
+            settled = decided => settled,
+            _ = pause_or_stop(self.cancel.as_ref(), limit) => false,
+        }
     }
 
     /// `close()`: lets go of the page's objects and of the frames' sessions the checkout attached.

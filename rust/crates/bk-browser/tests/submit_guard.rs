@@ -6,8 +6,8 @@ use std::{sync::Arc, time::Duration};
 use async_trait::async_trait;
 use bk_base::{Json, Value, json};
 use bk_browser::{
-    cdp::CdpClient,
-    guard::{ArmOptions, GuardOptions, NavigationGuard},
+    cdp::{CdpClient, SendOptions},
+    guard::{ArmOptions, GuardOptions, NavigationGuard, SubmitGuard},
     policy::Resolver,
 };
 use tokio::sync::mpsc;
@@ -22,6 +22,7 @@ impl Resolver for Dns {
 }
 
 struct Browser {
+    cdp: CdpClient,
     said: mpsc::Receiver<String>,
     tells: mpsc::Sender<String>,
 }
@@ -50,7 +51,7 @@ async fn card_data_reaches_the_named_processor_api_and_nowhere_else() {
     let (out, said) = mpsc::channel(16);
     let (tells, input) = mpsc::channel(16);
     let cdp = CdpClient::from_frames(out, input);
-    let mut browser = Browser { said, tells };
+    let mut browser = Browser { cdp: cdp.clone(), said, tells };
     let installing = tokio::spawn({
         let cdp = cdp.clone();
         async move { NavigationGuard::install(&cdp, "S1", GuardOptions::new(Arc::new(Dns))).await }
@@ -75,4 +76,115 @@ async fn card_data_reaches_the_named_processor_api_and_nowhere_else() {
         assert_eq!(browser.post(request, url, "n=4242424242424242").await, "Fetch.failRequest");
     }
     assert!(armed.blocked().is_some());
+}
+
+/// A guard on session `S1` that watches the submission of the page `F1` of `https://shop.example`, and the browser it talks to.
+async fn watching() -> (Browser, NavigationGuard, SubmitGuard) {
+    let (out, said) = mpsc::channel(16);
+    let (tells, input) = mpsc::channel(16);
+    let cdp = CdpClient::from_frames(out, input);
+    let mut browser = Browser { cdp: cdp.clone(), said, tells };
+    let installing = tokio::spawn(async move { NavigationGuard::install(&cdp, "S1", GuardOptions::new(Arc::new(Dns))).await });
+    browser.command().await;
+    let guard = installing.await.expect("a task").expect("a guard");
+    let armed = guard
+        .arm_submit_guard(ArmOptions {
+            expected_origin: json!("https://shop.example"),
+            main_frame_id: Some("F1".to_owned()),
+            secrets: vec!["4242424242424242".to_owned()],
+            card_fill_only: true,
+            ..ArmOptions::default()
+        })
+        .expect("an armed guard");
+    (browser, guard, armed)
+}
+
+impl Browser {
+    /// Tells the client of an event, and gives it time to read it: the answer to a command comes after it.
+    async fn tell(&mut self, method: &str, params: Value) {
+        self.tells.send(json!({"method": method, "sessionId": "S1", "params": params}).to_string()).await.expect("an open pipe");
+        let cdp = self.cdp.clone();
+        let (answer, _) = tokio::join!(cdp.send("Runtime.evaluate", json!({}), SendOptions::session("S1")), self.command());
+        answer.expect("an answer");
+    }
+
+    async fn asks_to_go(&mut self, frame: &str, url: &str, reason: &str) {
+        self.tell("Page.frameRequestedNavigation", json!({"frameId": frame, "url": url, "reason": reason, "disposition": "currentTab"})).await;
+    }
+}
+
+/// Whether it ends soon.
+async fn ends(wait: impl Future<Output = ()>) -> bool {
+    tokio::time::timeout(Duration::from_millis(100), wait).await.is_ok()
+}
+
+#[tokio::test]
+async fn a_navigation_the_page_asked_for_is_undecided_until_the_browser_comes_to_it() {
+    let (mut browser, _guard, armed) = watching().await;
+    assert!(ends(armed.decided()).await, "nothing was sent");
+    assert!(!ends(armed.leaves()).await, "the page stays");
+
+    browser.asks_to_go("F1", "https://elsewhere.example/pay", "scriptInitiated").await;
+    assert!(!ends(armed.leaves()).await);
+    assert!(!ends(armed.decided()).await, "the browser has not come to it");
+    assert_eq!(armed.blocked(), None);
+
+    let params = json!({"requestId": "a", "networkId": "L1", "frameId": "F1", "resourceType": "Document", "request": {"url": "https://elsewhere.example/pay", "method": "GET"}});
+    browser.tells.send(json!({"method": "Fetch.requestPaused", "sessionId": "S1", "params": params}).to_string()).await.expect("an open pipe");
+    assert_eq!(browser.command().await.text("method"), Some("Fetch.failRequest"));
+    assert!(ends(armed.decided()).await && ends(armed.leaves()).await);
+    assert!(armed.blocked().is_some());
+    assert!(!armed.expired());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_watch_that_ended_by_itself_is_not_one_that_heard_everything() {
+    let (_browser, _guard, armed) = watching().await;
+    assert!(!armed.expired());
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(armed.expired());
+}
+
+#[tokio::test]
+async fn a_navigation_that_comes_to_nothing_or_is_replaced_is_not_waited_for() {
+    let (mut browser, guard, armed) = watching().await;
+    // Another program takes it, and the page stays.
+    browser.asks_to_go("F1", "mailto:shop@shop.example", "scriptInitiated").await;
+    assert!(!ends(armed.decided()).await);
+    browser.tell("Page.frameStoppedLoading", json!({"frameId": "F1"})).await;
+    assert!(ends(armed.decided()).await);
+    // The page changes its mind.
+    browser.asks_to_go("F1", "https://elsewhere.example/", "scriptInitiated").await;
+    assert!(!ends(armed.decided()).await);
+    browser.asks_to_go("F1", "https://shop.example/thanks", "scriptInitiated").await;
+    assert!(ends(armed.decided()).await && ends(armed.leaves()).await);
+    // And back: the last one counts.
+    browser.asks_to_go("F1", "https://elsewhere.example/", "scriptInitiated").await;
+    assert!(!ends(armed.decided()).await && !ends(armed.leaves()).await);
+    guard.notify_navigation_complete();
+    assert!(ends(armed.decided()).await && ends(armed.leaves()).await, "the page went on");
+    assert!(!armed.active() && !armed.expired());
+    assert_eq!(armed.blocked(), None);
+}
+
+#[tokio::test]
+async fn only_what_would_be_stopped_is_waited_for() {
+    let (mut browser, _guard, armed) = watching().await;
+    let sent = |id: &str, kind: &str, url: &str, body: &str| json!({"requestId": id, "frameId": "F1", "type": kind, "request": {"url": url, "method": "POST", "postData": body}});
+    // A frame of the bank, a statistic, the check of a cross-origin call, and the shop's own.
+    browser.asks_to_go("F2", "https://bank.example/check", "scriptInitiated").await;
+    browser.tell("Network.requestWillBeSent", sent("1", "Ping", "https://stats.example/", "page=checkout")).await;
+    browser.tell("Network.requestWillBeSent", sent("2", "Preflight", "https://stats.example/", "")).await;
+    browser.tell("Network.requestWillBeSent", sent("3", "Fetch", "https://shop.example/order", "n=4242424242424242")).await;
+    assert!(ends(armed.decided()).await);
+    assert!(!ends(armed.leaves()).await);
+    // A form of a frame, and the card.
+    browser.asks_to_go("F2", "https://elsewhere.example/", "formSubmissionPost").await;
+    assert!(!ends(armed.decided()).await);
+    browser.tell("Page.frameDetached", json!({"frameId": "F2"})).await;
+    assert!(ends(armed.decided()).await);
+    browser.tell("Network.requestWillBeSent", sent("4", "Fetch", "https://elsewhere.example/", "n=4242424242424242")).await;
+    assert!(!ends(armed.decided()).await);
+    browser.tell("Network.loadingFailed", json!({"requestId": "4"})).await;
+    assert!(ends(armed.decided()).await);
 }
