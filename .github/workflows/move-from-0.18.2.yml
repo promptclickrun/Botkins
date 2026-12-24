@@ -61,8 +61,7 @@ jobs:
       - name: Install the Rust toolchain, and what builds for older systems too
         if: ${{ steps.packages.outputs.cache-hit != 'true' }}
         run: |
-          rustup toolchain install stable --profile minimal && rustup default stable
-          rustup target add ${{ matrix.triple }}
+          (cd rust && rustup toolchain install && rustc --version)
           python3 -m venv "$RUNNER_TEMP/zig"
           "$RUNNER_TEMP/zig/bin/pip" install --quiet cargo-zigbuild ziglang
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"

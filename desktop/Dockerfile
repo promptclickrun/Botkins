@@ -24,6 +24,9 @@ FROM scratch AS botkins-rust
 FROM rust:1-bookworm AS botkins-programs
 ARG TARGETARCH
 WORKDIR /build
+# The Rust it is built with is the one of the sources, whichever the image brings.
+COPY --from=botkins-rust rust-toolchain.toml ./rust/
+RUN cd rust && rustup toolchain install && rustc --version
 COPY --from=botkins-rust Cargo.toml Cargo.lock ./rust/
 COPY --from=botkins-rust crates ./rust/crates
 COPY package.json ./desktop/

@@ -51,7 +51,7 @@ impl Hearing for ByProviders {
             && live.device_id.as_deref() == Some(device)
             && live.member_id.as_deref() == member
             && said.text("role") == Some("assistant")
-            && args.get(1).is_some_and(&belongs)
+            && args.get(1).is_some_and(belongs)
             && said.get("afterVoiceId").is_none_or(belongs)
             && said.get("runId").is_none_or(Value::is_string)
     }

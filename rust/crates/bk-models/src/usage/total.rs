@@ -230,7 +230,7 @@ impl Performance {
         out.insert("firstPromptSamples".into(), number(self.prompt.len() as f64));
         out.insert("toolSchemaTokens".into(), at(median(&self.schema)));
         out.insert("toolSchemaSamples".into(), number(self.schema.len() as f64));
-        out.insert("toolsPerTurn".into(), at((self.counted > 0.0).then(|| self.tools / self.counted)));
+        out.insert("toolsPerTurn".into(), at((self.counted > 0.0).then_some(self.tools / self.counted)));
         out.insert("finished".into(), number(self.finished));
         out.insert("failed".into(), number(self.failed));
         out.insert("stopped".into(), number(self.stopped));
