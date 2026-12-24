@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
-import { clone, digest, expand, load, rep, run, write } from "../lib.mjs";
+import { clone, expand, load, rep, run, write } from "../lib.mjs";
 
-const { BotkinsContexts, fitBotkinsRequest, compactBotkinsResults, capBotkinsImages } = await load("harness/botkins-context.mjs");
+// Images only. The JavaScript host also cleared tool results by itself, at a size and after a rest. This host
+// never does (fit.rs, whole_results.rs), so what is recorded here is the JavaScript's image limit on its own.
+const { BotkinsContexts, capBotkinsImages } = await load("harness/botkins-context.mjs");
 
 const PNG = { type: "base64", media_type: "image/png", data: "AAAA" };
 /** One tool call and its result, in a format's own words. */
@@ -78,9 +80,13 @@ for (const scenario of scenarios) {
     const input = "body" in step ? step.body : conversation(scenario.api, step.specs);
     const body = expand(clone(input) ?? null);
     const target = step.stateless ? null : state;
-    const result = run(() => fitBotkinsRequest(body, scenario.api, target, { cacheRetention: step.retention ?? "short", now: step.now, warming: step.warming === true }));
+    const evicted = target?.images.evicted.size;
+    const result = run(() => {
+      const imagesLeftOut = capBotkinsImages(body, scenario.api, target?.images ?? null);
+      return { imagesLeftOut, changed: target ? target.images.evicted.size !== evicted : false };
+    });
     const whole = JSON.stringify(body);
-    log.push({ in: { ...("body" in step ? { body: input } : { specs: step.specs }), now: step.now, warming: step.warming ?? false, retention: step.retention ?? "short", stateless: step.stateless ?? false }, out: { result, body: { length: whole.length, sha: createHash("sha256").update(whole).digest("hex").slice(0, 16) }, state: { cleared: digest([...state.cleared]), evicted: [...state.images.evicted], resultsAtSweep: state.resultsAtSweep, lastAt: state.lastAt } } });
+    log.push({ in: { ...("body" in step ? { body: input } : { specs: step.specs }), now: step.now, warming: step.warming ?? false, retention: step.retention ?? "short", stateless: step.stateless ?? false }, out: { result, body: { length: whole.length, sha: createHash("sha256").update(whole).digest("hex").slice(0, 16) }, evicted: [...state.images.evicted] } });
   }
   out.push({ name: scenario.name, api: scenario.api, settings: scenario.settings, bridge, log });
 }

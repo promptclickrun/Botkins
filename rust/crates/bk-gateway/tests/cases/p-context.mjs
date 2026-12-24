@@ -16,6 +16,8 @@ const files = [
   { ...full, meter: [["m", "line"], ["m", "other"], [1, 2]] }, { ...full, meter: [] },
   { ...full, extra: { more: 1 } },
 ];
+// This host has no sweeps, so it reads past the count that the JavaScript keeps of its last one, and writes none.
+const plain = (text) => text.replace(/"resultsAtSweep":(?:null|\d+),/, "");
 const outcomes = [];
 for (const [index, file] of files.entries()) {
   const dir = mkdtempSync(join(tmpdir(), "ctx-golden-"));
@@ -24,7 +26,7 @@ for (const [index, file] of files.entries()) {
   const contexts = new BotkinsContexts({ dir });
   const state = contexts.state("botkins-0001");
   contexts.keep("botkins-0001", true);
-  outcomes.push({ file: text, written: readFileSync(join(dir, "botkins-0001.json"), "utf8"), images: [...state.images.evicted], lastAt: state.lastAt, resultsAtSweep: state.resultsAtSweep, index });
+  outcomes.push({ file: text, written: plain(readFileSync(join(dir, "botkins-0001.json"), "utf8")), images: [...state.images.evicted], lastAt: state.lastAt, index });
 }
 // A file that is not JSON at all.
 {
@@ -34,7 +36,7 @@ for (const [index, file] of files.entries()) {
     const contexts = new BotkinsContexts({ dir });
     const state = contexts.state("botkins-0002");
     contexts.keep("botkins-0002", true);
-    outcomes.push({ file: text, written: readFileSync(join(dir, "botkins-0002.json"), "utf8"), images: [...state.images.evicted], lastAt: state.lastAt, resultsAtSweep: state.resultsAtSweep });
+    outcomes.push({ file: text, written: plain(readFileSync(join(dir, "botkins-0002.json"), "utf8")), images: [...state.images.evicted], lastAt: state.lastAt });
   }
 }
 write("context-files", outcomes);

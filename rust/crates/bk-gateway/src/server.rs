@@ -284,8 +284,8 @@ impl Work {
         Err(Failure::Plan(PlanError::not_found()))
     }
 
-    /// The Botkins harness's requests: cleaned of the engine's own text, results checked, images and
-    /// stale tool output fitted, and the model's stable tool names put in.
+    /// The Botkins harness's requests: cleaned of the engine's own text, results checked, older
+    /// images left out, and the model's stable tool names put in.
     async fn prepare(&mut self, body: &mut Value, headers: &HeaderMap) -> Result<(), Failure> {
         let shared = self.shared.clone();
         let api = Api::of_path(&self.path);
@@ -329,15 +329,13 @@ impl Work {
             shared.log("gateway: refused a Botkins harness request: tool results with no session to check them.");
             return Err(plan(400, "invalid_request_error", UNCHECKED_MESSAGE));
         }
-        // Stale tool output cleared and only the newest images sent, per session and in batches so
-        // the cached prefix holds.
+        // Only the newest images are sent, per session and in batches so the cached prefix holds.
         let retention = self.bridge.as_deref().and_then(|bridge| shared.timings.get_retention(bridge));
-        let long = retention.as_deref() == Some("long");
         let now = bk_base::now_ms();
         let state = self.bridge.as_deref().and_then(|bridge| shared.contexts.state(bridge));
         let fitted = match &state {
-            Some(state) => fit_botkins_request(body, api, Some(&mut state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())), long, now, warming),
-            None => fit_botkins_request(body, api, None, long, now, warming),
+            Some(state) => fit_botkins_request(body, api, Some(&mut state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())), now, warming),
+            None => fit_botkins_request(body, api, None, now, warming),
         };
         // Kept with the chat, so a restart of Botkins sends the same again.
         if let Some(bridge) = self.bridge.as_deref().filter(|_| !warming) {

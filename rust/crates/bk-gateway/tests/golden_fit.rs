@@ -1,4 +1,5 @@
-//! Replays the golden fitting scenarios (`harness/botkins-context.mjs`): a session's requests one after another.
+//! Replays the golden fitting scenarios (the image limit of `harness/botkins-context.mjs`): a session's requests one
+//! after another. Everything but older images is sent as the engine has it.
 mod common;
 
 use bk_gateway::context::BotkinsContexts;
@@ -85,30 +86,20 @@ fn scenarios() {
             let mut body = if input.get("body").is_some() { input["body"].clone() } else { conversation(api, &input["specs"]) };
             let mut shared = state.lock().expect("the state");
             let now = input["now"].as_i64().unwrap_or(0);
-            let long = input["retention"] == "long";
             let fitted = if input["stateless"] == true {
-                fit_botkins_request(&mut body, api, None, long, now, input["warming"] == true)
+                fit_botkins_request(&mut body, api, None, now, input["warming"] == true)
             } else {
-                fit_botkins_request(&mut body, api, Some(&mut shared), long, now, input["warming"] == true)
+                fit_botkins_request(&mut body, api, Some(&mut shared), now, input["warming"] == true)
             };
             let result = json!({"ok": {
-                "reapplied": fitted.compacted.reapplied,
-                "cleared": fitted.compacted.cleared,
-                "reason": fitted.compacted.reason,
                 "imagesLeftOut": fitted.images_left_out,
                 "changed": fitted.changed,
             }});
             let label = json!({"scenario": scenario["name"], "step": at});
             same(&label, &result, &step["out"]["result"]);
             same(&label, &fingerprint(&body), &step["out"]["body"]);
-            let cleared = Value::Array(shared.cleared.iter().map(|(key, stub)| json!([key, stub])).collect());
-            let snapshot = json!({
-                "cleared": common::digest(&cleared),
-                "evicted": shared.images.evicted.iter().collect::<Vec<_>>(),
-                "resultsAtSweep": shared.results_at_sweep,
-                "lastAt": shared.last_at,
-            });
-            same(&label, &snapshot, &step["out"]["state"]);
+            same(&label, &json!(shared.images.evicted.iter().collect::<Vec<_>>()), &step["out"]["evicted"]);
+            assert_eq!((fitted.stubs, shared.cleared.len()), (0, 0), "{label}: a result was taken out");
         }
     }
 }

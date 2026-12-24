@@ -36,9 +36,8 @@ fn state_files_read_and_write_as_in_js() {
             "written": fs::read_to_string(dir.path().join(format!("{bridge}.json"))).expect("the file written"),
             "images": state.images.evicted.iter().collect::<Vec<_>>(),
             "lastAt": state.last_at,
-            "resultsAtSweep": state.results_at_sweep,
         });
-        let mut want = json!({"file": case["file"], "written": case["written"], "images": case["images"], "lastAt": case["lastAt"], "resultsAtSweep": case["resultsAtSweep"]});
+        let mut want = json!({"file": case["file"], "written": case["written"], "images": case["images"], "lastAt": case["lastAt"]});
         want["lastAt"] = want["lastAt"].clone();
         same(&case, &got, &want);
     }
@@ -105,7 +104,7 @@ fn files_are_private_and_whole() {
     let file = dir.join("botkins-1.json");
     #[cfg(unix)]
     assert_eq!(fs::metadata(&file).expect("the file").permissions().mode() & 0o777, 0o600);
-    assert_eq!(fs::read_to_string(&file).expect("text"), r#"{"v":1,"lastAt":0,"resultsAtSweep":null,"images":[],"cleared":[["c1","[stub]"]],"meter":[]}"#);
+    assert_eq!(fs::read_to_string(&file).expect("text"), r#"{"v":1,"lastAt":0,"images":[],"cleared":[["c1","[stub]"]],"meter":[]}"#);
     assert_eq!(read_dir_names(&dir), ["botkins-1.json"], "no temporary file is left");
 }
 
@@ -120,7 +119,6 @@ fn a_restart_reads_the_state_back() {
             held.cleared.insert("c1".to_owned(), "[one]".to_owned());
             held.images.evicted.insert("m:abc:1".to_owned());
             held.last_at = 1_700_000_000_000;
-            held.results_at_sweep = Some(3);
         }
         contexts.keep("botkins-1", true);
     }
@@ -129,7 +127,7 @@ fn a_restart_reads_the_state_back() {
     let held = state.lock().expect("state");
     assert_eq!(held.cleared.get("c1").map(String::as_str), Some("[one]"));
     assert!(held.images.evicted.contains("m:abc:1"));
-    assert_eq!((held.last_at, held.results_at_sweep), (1_700_000_000_000, Some(3)));
+    assert_eq!(held.last_at, 1_700_000_000_000);
 }
 
 #[test]

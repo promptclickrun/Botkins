@@ -14,15 +14,13 @@ pub mod chatgpt;
 pub mod context;
 /// GitHub Copilot: headers, URLs, request bodies and the borrowed-header relay.
 pub mod copilot;
-/// Fits a request: stale tool output cleared, older images left out.
+/// Fits a request: older images left out, and nothing else.
 pub mod fit;
 mod http_client;
 /// The most images one model request carries.
 pub mod images;
 /// The key providers: settings, connections and model lists.
 pub mod keyed;
-/// Which stale tool output to clear.
-pub mod micro_compaction;
 /// The one stable tool name the model sees, and the engine's own names in the answer.
 pub mod names;
 /// An OpenCode model as the model behind another harness.

@@ -1,11 +1,13 @@
-//! The conversation the Botkins harness sends, fitted the way the legacy Botkins harness fits its
-//! own before each model request. Follows the functions of
-//! `desktop/desktop/harness/botkins-context.mjs`: only the newest images are kept and stale tool
-//! output is cleared. The engine keeps the whole conversation; only what is sent changes, for the
-//! three formats the `/botkins` routes carry. Tool output is cleared before images are counted.
+//! The conversation the Botkins harness sends, as it goes to the model: whole, with only the newest
+//! images. The engine keeps every image; only what is sent changes, for the three formats the
+//! `/botkins` routes carry. Which images were left out is remembered (`ContextState`), so every later
+//! request carries the same prefix until the next batch.
 //!
-//! Both stay cache-safe: each session remembers which images it left out and which tool results it
-//! cleared (`ContextState`), so every later request carries the same prefix until the next batch.
+//! Nothing else is taken out here. When a chat's context is reduced is the person's setting
+//! (Settings: when to compact, how much to keep, after how long a rest), and the engine and
+//! `bk-engine` do it. Up to 0.18.4 the gateway also cleared tool results by itself. A chat from then
+//! has stubs in their place (`ContextState::cleared`): it gets the results back as soon as that is
+//! safe ([`give_back_cleared`]).
 
 use std::collections::HashMap;
 
@@ -17,9 +19,8 @@ use sha2::{Digest, Sha256};
 use crate::{
     context::ContextState,
     images::{IMAGE_LEFT_OUT, ImageCapState, ImageSlots, KEEP_IMAGES, MAX_IMAGES, cap_images},
-    micro_compaction::{Block, Projected, Role, options_for_window, plan},
     request_prompt::Api,
-    results::{Step, at_path, parsed_args},
+    results::{Step, at_path},
 };
 
 fn image_type(api: Api) -> &'static str {
@@ -145,274 +146,128 @@ pub fn cap_botkins_images(body: &mut Value, api: Api, state: Option<&mut ImageCa
     count
 }
 
-/// How one result is put back in the request.
-enum Setter {
-    /// A Messages `tool_result` block: its `content`.
-    Block,
-    /// A Responses `function_call_output`: its `output`.
-    Output,
-    /// A Chat tool message: its `content`.
-    Message,
+/// Where a tool result's content is: the block, item or message that holds it, and the field.
+struct Slot {
+    path: Vec<Step>,
+    field: &'static str,
 }
 
-struct Slot {
-    entry: usize,
-    path: Vec<Step>,
-    setter: Setter,
+/// The tool results of a request that are in `ids`, by their place.
+fn results_named(body: &Value, api: Api, ids: &IndexMap<String, String>) -> Vec<(String, Slot)> {
+    let mut found = Vec::new();
+    let mut add = |id: &Value, path: Vec<Step>, field: &'static str| {
+        if let Some((id, _)) = id.as_str().and_then(|id| ids.get_key_value(id)) {
+            found.push((id.clone(), Slot { path, field }));
+        }
+    };
+    let list = if api == Api::Responses { "input" } else { "messages" };
+    for (at, item) in body.list(list).iter().enumerate() {
+        let path = step_index(step_key(Vec::new(), list), at);
+        match api {
+            Api::Messages => {
+                for (k, block) in item.list("content").iter().enumerate() {
+                    if block.text("type") == Some("tool_result") {
+                        add(block.at("tool_use_id"), step_index(step_key(path.clone(), "content"), k), "content");
+                    }
+                }
+            }
+            Api::Responses if item.text("type") == Some("function_call_output") => add(item.at("call_id"), path, "output"),
+            Api::Chat if item.text("role") == Some("tool") => add(item.at("tool_call_id"), path, "content"),
+            _ => {}
+        }
+    }
+    found
 }
 
 fn set_result(body: &mut Value, api: Api, slot: &Slot, stub: &str) {
     let Some(holder) = at_path(body, &slot.path) else { return };
-    let (field, marked_part) = match slot.setter {
-        Setter::Block => ("content", true),
-        Setter::Output => ("output", false),
-        Setter::Message => ("content", false),
-    };
-    let content = holder.at(field).clone();
+    let content = holder.at(slot.field).clone();
     let value = if content.is_string() {
         Value::from(stub)
     } else {
-        let marked = if marked_part { content.as_array().and_then(|parts| parts.iter().rev().find(|part| truthy(part.at("cache_control")))) } else { None };
+        // Only Anthropic's format has cache marks inside a result.
+        let parts = content.as_array().filter(|_| api == Api::Messages);
+        let marked = parts.and_then(|parts| parts.iter().rev().find(|part| truthy(part.at("cache_control"))));
         json!([text_part(api, stub, marked)])
     };
-    holder.put(field, value);
+    holder.put(slot.field, value);
 }
 
-fn pi_content(content: &Value) -> Vec<Block> {
-    if let Some(text) = content.as_str() {
-        return vec![Block::Text(text.to_owned())];
-    }
-    content
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|part| {
-            if matches!(part.text("type"), Some("image" | "image_url" | "input_image")) {
-                Some(Block::Image)
-            } else {
-                part.text("text").map(|text| Block::Text(text.to_owned()))
-            }
-        })
-        .collect()
-}
+/// The window the engine is told of a model that names none (`bk-next`'s `engine_model`).
+const UNKNOWN_WINDOW: f64 = 128_000.0;
+/// Bytes of a request for one token: about what English and code come to, and the least that dense
+/// text (hashes, numbers) comes to.
+const BYTES_PER_TOKEN: f64 = 3.5;
+const BYTES_PER_TOKEN_DENSE: f64 = 2.5;
+/// An image's place in the count: about 1,400 tokens, whatever its file's size.
+const IMAGE_BYTES: usize = 4_800;
 
-/// The engine's `read` names its file `filePath`; the planner reads `path`.
-fn call_args(args: Value) -> Value {
-    if args.at("filePath").is_string() && args.at("path").is_null() {
-        let mut args = args;
-        let file = args.at("filePath").clone();
-        args.put("path", file);
-        args
-    } else {
-        args
+/// The bytes a model reads of a value, an image counted as one.
+fn weight(value: &Value) -> usize {
+    match value {
+        Value::String(text) => text.len(),
+        Value::Array(items) => items.iter().map(weight).sum(),
+        Value::Object(_) if matches!(value.text("type"), Some("image" | "image_url" | "input_image")) => IMAGE_BYTES,
+        Value::Object(fields) => fields.iter().map(|(key, field)| key.len() + 4 + weight(field)).sum(),
+        _ => 4,
     }
 }
 
-struct Conversation {
-    entries: Vec<Projected>,
-    results: IndexMap<String, Slot>,
+/// Whether a request fits as it is: below the point where the chat is compacted, so that getting its
+/// results back doesn't have it summarized, and with its reply inside the window even when its text
+/// is dense. The engine can't tell: it goes by the size of the last request, which had the stubs.
+fn fits_whole(body: &Value, settings: &Value) -> bool {
+    let window = settings.number("contextWindow").filter(|window| window.is_finite() && *window > 0.0).unwrap_or(UNKNOWN_WINDOW);
+    let percent = settings.at("compaction").number("triggerPercent").filter(|percent| percent.is_finite()).map_or(50.0, |percent| percent.clamp(25.0, 95.0));
+    let bytes = weight(body) as f64;
+    let reply = ["max_tokens", "max_output_tokens", "max_completion_tokens"].iter().find_map(|key| body.number(key)).unwrap_or(0.0);
+    bytes / BYTES_PER_TOKEN < window * percent / 100.0 && bytes / BYTES_PER_TOKEN_DENSE + reply < window
 }
 
-/// The request as the planner reads it, and each tool result by its call id.
-fn conversation(body: &Value, api: Api) -> Conversation {
-    let mut conversation = Conversation { entries: Vec::new(), results: IndexMap::new() };
-    let mut names: HashMap<String, String> = HashMap::new();
-    let mut pushed = 0usize;
-    let mut push = |conversation: &mut Conversation, role: Role, content: Vec<Block>| {
-        conversation.entries.push(Projected { role, content, tool_call_id: String::new(), tool_name: None, entry_id: format!("m{pushed}"), is_message: false });
-        pushed += 1;
-    };
-    let call = |names: &mut HashMap<String, String>, id: &Value, name: &Value, args: &Value| {
-        let id = if id.is_null() { "undefined".to_owned() } else { js::string(id) };
-        names.insert(id.clone(), if name.is_null() { String::new() } else { js::string(name) });
-        Block::ToolCall { id, name: if name.is_null() { String::new() } else { js::string(name) }, arguments: call_args(parsed_args(args)) }
-    };
-    let assistant = |names: &mut HashMap<String, String>, content: &Value| -> Vec<Block> {
-        if let Some(text) = content.as_str() {
-            return vec![Block::Text(text.to_owned())];
-        }
-        content
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|part| {
-                if part.text("type") == Some("tool_use") {
-                    Some(call(names, part.at("id"), part.at("name"), part.at("input")))
-                } else if part.text("type") == Some("thinking") && part.at("thinking").is_string() {
-                    Some(Block::Thinking(part.text("thinking").unwrap_or_default().to_owned()))
-                } else {
-                    part.text("text").map(|text| Block::Text(text.to_owned()))
-                }
-            })
-            .collect()
-    };
-    let result = |conversation: &mut Conversation, names: &HashMap<String, String>, id: &Value, content: &Value, path: Vec<Step>, setter: Setter| {
-        let key = if id.is_null() { String::new() } else { js::string(id) };
-        if key.is_empty() {
-            return;
-        }
-        let entry = conversation.entries.len();
-        conversation.entries.push(Projected {
-            role: Role::ToolResult,
-            content: pi_content(content),
-            tool_call_id: key.clone(),
-            tool_name: names.get(&key).cloned(),
-            entry_id: key.clone(),
-            is_message: true,
-        });
-        conversation.results.insert(key, Slot { entry, path, setter });
-    };
-    match api {
-        Api::Messages => {
-            let system = match body.at("system") {
-                Value::String(text) => text.clone(),
-                other => other
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|part| if part.at("text").is_null() { String::new() } else { js::string(part.at("text")) })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            };
-            if !system.is_empty() {
-                push(&mut conversation, Role::User, vec![Block::Text(system)]);
-            }
-            for (at, message) in body.list("messages").iter().enumerate() {
-                if message.text("role") == Some("assistant") {
-                    let blocks = assistant(&mut names, message.at("content"));
-                    push(&mut conversation, Role::Assistant, blocks);
-                    continue;
-                }
-                let own = match message.at("content") {
-                    Value::String(text) => Value::from(text.clone()),
-                    other => Value::Array(other.as_array().into_iter().flatten().filter(|part| part.text("type") != Some("tool_result")).cloned().collect()),
-                };
-                push(&mut conversation, Role::User, pi_content(&own));
-                for (k, block) in message.list("content").iter().enumerate() {
-                    if block.text("type") == Some("tool_result") {
-                        let path = step_index(step_key(step_index(step_key(Vec::new(), "messages"), at), "content"), k);
-                        result(&mut conversation, &names, block.at("tool_use_id"), block.at("content"), path, Setter::Block);
-                    }
-                }
-            }
-        }
-        Api::Responses => {
-            if body.text("instructions").is_some_and(|text| !text.is_empty()) {
-                push(&mut conversation, Role::User, vec![Block::Text(body.text("instructions").unwrap_or_default().to_owned())]);
-            }
-            for (at, item) in body.list("input").iter().enumerate() {
-                let path = step_index(step_key(Vec::new(), "input"), at);
-                match item.text("type") {
-                    Some("function_call") => {
-                        let block = call(&mut names, item.at("call_id"), item.at("name"), item.at("arguments"));
-                        push(&mut conversation, Role::Assistant, vec![block]);
-                    }
-                    Some("function_call_output") => result(&mut conversation, &names, item.at("call_id"), item.at("output"), path, Setter::Output),
-                    Some("reasoning") => {
-                        let blocks = item
-                            .list("summary")
-                            .iter()
-                            .map(|part| Block::Thinking(if part.at("text").is_null() { String::new() } else { js::string(part.at("text")) }))
-                            .collect();
-                        push(&mut conversation, Role::Assistant, blocks);
-                    }
-                    _ if item.text("role") == Some("assistant") => {
-                        let blocks = assistant(&mut names, item.at("content"));
-                        push(&mut conversation, Role::Assistant, blocks);
-                    }
-                    _ => push(&mut conversation, Role::User, pi_content(item.at("content"))),
-                }
-            }
-        }
-        Api::Chat => {
-            for (at, message) in body.list("messages").iter().enumerate() {
-                let path = step_index(step_key(Vec::new(), "messages"), at);
-                if message.text("role") == Some("assistant") {
-                    let mut blocks = assistant(&mut names, message.at("content"));
-                    for each in message.list("tool_calls") {
-                        blocks.push(call(&mut names, each.at("id"), each.at("function").at("name"), each.at("function").at("arguments")));
-                    }
-                    push(&mut conversation, Role::Assistant, blocks);
-                } else if message.text("role") == Some("tool") {
-                    result(&mut conversation, &names, message.at("tool_call_id"), message.at("content"), path, Setter::Message);
-                } else {
-                    push(&mut conversation, Role::User, pi_content(message.at("content")));
-                }
-            }
-        }
+/// A chat whose results were cleared by an earlier release gets them back, all at once, when its
+/// request fits with them: the cached prefix is written anew one time. Until then the stubs stay
+/// where they were, so the prefix holds, and the next compaction takes them away with the results
+/// they stand for. A keep-alive repeats the last request, so it changes nothing. Returns how many
+/// stubs this request has.
+fn give_back_cleared(body: &mut Value, api: Api, state: &mut ContextState, warming: bool) -> usize {
+    if state.cleared.is_empty() {
+        return 0;
     }
-    conversation
-}
-
-/// What clearing stale tool output came to.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Compacted {
-    /// Results the session had cleared before, cleared again.
-    pub reapplied: usize,
-    /// Results cleared by this request's batch.
-    pub cleared: usize,
-    pub reason: Option<&'static str>,
-}
-
-/// Clears stale tool output, in place: results the session cleared before are cleared again (the
-/// cached prefix holds), and when the cache is cold or the conversation is past its trigger the next
-/// batch is picked. A keep-alive only replays earlier edits: at five minutes a short cache already
-/// looks cold, and a new sweep would lose the prefix.
-pub fn compact_botkins_results(body: &mut Value, api: Api, state: &mut ContextState, long_cache: bool, now: i64, warming: bool) -> Compacted {
-    let mut conversation = conversation(body, api);
-    let mut reapplied = 0;
-    for (id, stub) in &state.cleared {
-        let Some(slot) = conversation.results.get(id) else { continue };
-        set_result(body, api, slot, stub);
-        conversation.entries[slot.entry].content = vec![Block::Text(stub.clone())];
-        reapplied += 1;
+    let found = results_named(body, api, &state.cleared);
+    // A request with none of them (a title, a side question) says nothing about the conversation.
+    if found.is_empty() {
+        return 0;
     }
-    if warming {
-        return Compacted { reapplied, cleared: 0, reason: None };
+    if !warming && fits_whole(body, state.settings.as_ref().unwrap_or(&Value::Null)) {
+        state.cleared.clear();
+        return 0;
     }
-    // Fewer results than at the last sweep: the engine compacted or the chat was rebuilt. The prefix
-    // is new (its cache cold), so it may be swept at once, as a fresh session.
-    if state.results_at_sweep.is_some_and(|at| conversation.results.len() < at) {
-        state.results_at_sweep = None;
+    for (id, slot) in &found {
+        set_result(body, api, slot, &state.cleared[id]);
     }
-    let settings = state.settings.clone().unwrap_or(Value::Null);
-    let options = options_for_window(settings.at("contextWindow"), settings.at("compaction")).unwrap_or_default();
-    let idle = if state.last_at > 0 { (now - state.last_at).max(0) as f64 } else { 0.0 };
-    let since = state.results_at_sweep.map_or(f64::INFINITY, |at| conversation.results.len() as f64 - at as f64);
-    let picked = plan(&conversation.entries, 0.0, idle, long_cache, since, &options);
-    for draft in &picked.drafts {
-        state.cleared.insert(draft.target_id.clone(), draft.stub.clone());
-        if let Some(slot) = conversation.results.get(&draft.target_id) {
-            set_result(body, api, slot, &draft.stub);
-        }
-    }
-    if !picked.drafts.is_empty() {
-        state.results_at_sweep = Some(conversation.results.len());
-    }
-    Compacted { reapplied, cleared: picked.drafts.len(), reason: picked.reason }
+    found.len()
 }
 
 /// What fitting one request came to.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Fitted {
-    pub compacted: Compacted,
+    /// Results an earlier release cleared that this request still has a stub for.
+    pub stubs: usize,
     pub images_left_out: usize,
     /// The session's state now says to send something other than before: it is to be kept.
     pub changed: bool,
 }
 
-/// Fits one Botkins request as the legacy harness fits its own: stale tool output cleared first
-/// (the session's earlier stubs, then any new batch), then only the newest images. A cleared
-/// result's images are gone, so they never count toward the limit. Without a session's state
-/// nothing is cleared: a sweep that isn't remembered would bust the cache each time.
-pub fn fit_botkins_request(body: &mut Value, api: Api, state: Option<&mut ContextState>, long_cache: bool, now: i64, warming: bool) -> Fitted {
+/// Fits one Botkins request: only the newest images are sent. A stub's images are gone, so they never
+/// count toward the limit.
+pub fn fit_botkins_request(body: &mut Value, api: Api, state: Option<&mut ContextState>, now: i64, warming: bool) -> Fitted {
     let Some(state) = state else {
         return Fitted { images_left_out: cap_botkins_images(body, api, None), ..Fitted::default() };
     };
-    let mark = |state: &ContextState| (state.cleared.len(), state.images.evicted.len(), state.results_at_sweep);
+    let mark = |state: &ContextState| (state.cleared.len(), state.images.evicted.len());
     let before = mark(state);
-    let compacted = compact_botkins_results(body, api, state, long_cache, now, warming);
+    let stubs = give_back_cleared(body, api, state, warming);
     let images_left_out = cap_botkins_images(body, api, Some(&mut state.images));
     state.last_at = now;
-    Fitted { compacted, images_left_out, changed: mark(state) != before }
+    Fitted { stubs, images_left_out, changed: mark(state) != before }
 }
