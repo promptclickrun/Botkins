@@ -1,4 +1,5 @@
 // Chat display is a preference of the viewer, including when it connects to another host.
+import { type CompletionPosition, completionPositionOf } from "./shared/completionPosition.ts";
 import { isWorkInChat, settleWorkSwitches, workFromPair, type WorkInChat } from "./shared/workStory.ts";
 
 export type ChatDisplay = {
@@ -11,7 +12,9 @@ export type ChatDisplay = {
   showThinking: boolean;
   /** Settings › Chat › Tool calls: show tool calls and code steps in the chat. */
   tools: boolean;
-  completionPosition: "latest" | "beginning";
+  completionPosition: CompletionPosition;
+  /** The position was chosen: only then does "latest" stand against the default. */
+  completionPicked?: boolean;
   /** How a turn's steps show in the chat. Open is the live island (ActivityIsland.tsx); the activity rail always keeps all of them. */
   steps: "folded" | "open" | "failed";
   /** How a turn's reasoning shows in the chat. Open puts its newest lines in the island. Updates are their own switch (`showUpdates`). */
@@ -25,6 +28,8 @@ export type ChatDisplay = {
   inboxPinView: "half" | "full";
   /** What sending a message while a reply is running does by default. Steer is the default. */
   busyDelivery: "steer" | "queue" | "interrupt";
+  /** Settings › Chat › Animate replies: a reply's words fade in as it is written. On this device only. */
+  animateReplies: boolean;
 };
 type Saved = Omit<Partial<ChatDisplay>, "steps" | "thinking" | "work" | "showThinking" | "tools"> & {
   work?: unknown;
@@ -70,7 +75,7 @@ export function settleChatDisplay(saved: Saved, showThinking = true): ChatDispla
     work,
     showThinking: switches.showThinking,
     tools: switches.tools,
-    completionPosition: saved?.completionPosition === "beginning" ? "beginning" : "latest",
+    completionPosition: completionPositionOf(saved?.completionPosition, saved?.completionPicked),
     steps,
     thinking,
     // An old Every/Open choice was the explicit "keep finished work open" choice. Do not let a
@@ -81,6 +86,7 @@ export function settleChatDisplay(saved: Saved, showThinking = true): ChatDispla
     defaultProjectRef: typeof saved?.defaultProjectRef === "string" ? saved.defaultProjectRef : undefined,
     inboxPinView: "half",
     busyDelivery: saved?.busyDelivery === "queue" || saved?.busyDelivery === "interrupt" ? saved.busyDelivery : "steer",
+    animateReplies: saved?.animateReplies !== false,
   };
 }
 export function readChatDisplay(): Saved {

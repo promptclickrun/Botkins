@@ -37,8 +37,8 @@ mod video;
 pub use apple_home::{HOME_ACTIONS, HomeTool, home_reading, home_receipt, is_home_tool, valid_home_request};
 pub use calls::{Extras, Hosts, MAX_FILE, export_input, install, install_full, install_with};
 pub use deltas::{
-    Delivered, LIGHT_STEP_TEXT, MAX_CHAT_PAGE_BASE_BYTES, MAX_CHAT_PAGE_BASES, Part, Snapshot, chat_page_for, chat_rows_for, is_background_step, light_part,
-    light_run, remember_chat_page_base, run_rows_for,
+    ChatRow, ChatRows, Delivered, LIGHT_STEP_TEXT, MAX_CHAT_PAGE_BASE_BYTES, MAX_CHAT_PAGE_BASES, Part, Snapshot, chat_page_for, chat_rows_for,
+    is_background_step, light_part, light_run, remember_chat_page_base, run_rows_for,
 };
 pub use device::{
     DEVICE_LEVELS, DEVICE_SOURCES, DeviceCall, DeviceHost, DeviceTool, DeviceTools, MAX_RESULT as DEVICE_MAX_RESULT, MAX_SEND as DEVICE_MAX_SEND,

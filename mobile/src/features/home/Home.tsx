@@ -18,7 +18,7 @@ import { PLACES } from "@/features/all/places";
 import { usePlaces } from "@/features/all/usePlaces";
 import { useSpaces, useSpacesOn } from "@/features/spaces/data";
 import { HomeAttention } from "@/features/face/FaceAttention";
-import { FaceMenu } from "@/features/face/FaceMenu";
+import { FaceMenuButton } from "@/features/face/FaceMenuButton";
 import { leaveFacePage } from "@/features/face/navigation";
 import { HomePins } from "@/features/spaces/HomePins";
 import { makeSeenSignal, TodayContent } from "@/features/today/Today";
@@ -437,7 +437,6 @@ export default function Home({ back }: { back?: boolean } = {}) {
     sections: rawSections,
   });
 
-  const [menu, setMenu] = useState(false);
   // The page, for scrolling it under a dragged bot; and whether a drag is under way, which stops its own scrolling.
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const scrollOffset = useSharedValue(0);
@@ -454,7 +453,7 @@ export default function Home({ back }: { back?: boolean } = {}) {
     <HomeFrame scroll={scroll} scrollEnabled={!dragging} onScrolled={seen.scrolled} quietLink={link !== "revoked"}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md }}>
         <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.sm }}>
-          <IconButton icon={back ? ChevronLeft : Menu} label={back ? "Back" : "Menu"} variant="soft" size={48} onPress={back ? leaveFacePage : () => setMenu(true)} />
+          {back ? <IconButton icon={ChevronLeft} label="Back" variant="soft" size={48} onPress={leaveFacePage} /> : <FaceMenuButton variant="soft" />}
           {/* A tap opens the computer's page; a hold opens the switcher. */}
           <HoldMenu title="Computers" actions={computerActions(computers, inUse, directoryHosts, computerOrder, unified)} onPressAction={({ nativeEvent }) => runComputerChoice(nativeEvent.event)} style={{ flexShrink: 1 }}>
             <Tap
@@ -499,7 +498,6 @@ export default function Home({ back }: { back?: boolean } = {}) {
         setDragging={setDragging}
         seen={seen}
       />
-      {!back && <FaceMenu visible={menu} close={() => setMenu(false)} />}
     </HomeFrame>
   );
 }

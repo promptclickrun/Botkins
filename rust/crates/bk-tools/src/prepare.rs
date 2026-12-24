@@ -14,12 +14,16 @@ use bk_state::{Doc, State};
 use crate::{
     bridge::bridge_tools,
     decide::{Ask, Listing, Lookup, Scene, Task, evaluate, policy_for},
-    families::resolve_bot_tool_setting,
+    families::{Catalog, resolve_bot_tool_setting},
+    scope::is_tool_verified_read_only,
     search::{BRIDGE_TOOL_NAMES, format_deferred_prompt_line, recent_tools_for_run, resolve_deferral_mode, tool_loading_for},
     summary::locale_compare,
     tools::{Reads, Tools},
     view::view,
 };
+
+/// The harness's own tools that change nothing on the computer or elsewhere.
+const HARNESS_READS: [&str; 7] = ["read", "glob", "grep", "list", "webfetch", "websearch", "skill"];
 
 /// The harness Botkins runs its own turns on.
 const HARNESS: &str = "botkins";
@@ -309,5 +313,10 @@ impl Policy for ToolPolicy {
 
     fn loading(&self, state: &State) -> &'static str {
         tool_loading_for(state.settings(), HARNESS)
+    }
+
+    fn only_reads(&self, tool: &str) -> bool {
+        let row = self.tools.data().catalog_entry(tool).map(|row| Catalog::from([(tool.to_owned(), row.to_json())]));
+        HARNESS_READS.contains(&tool) || is_tool_verified_read_only(Some(tool), None, row.as_ref())
     }
 }

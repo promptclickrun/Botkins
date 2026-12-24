@@ -101,7 +101,7 @@ function verifyDesktopSignatures(files, version) {
       if (!existsSync(file)) throw Error("Missing bundled sherpa/" + name + " inside Botkins.app.");
       run("codesign", ["--verify", "--strict", file]);
     }
-    run("unzip", ["-q", files.get("Botkins-" + version + "-win.zip"), "Botkins.exe", "resources/cua-driver/cua-driver.exe", "resources/ptts/ptts.exe", "resources/sherpa/sherpa-onnx-offline.exe", "resources/host/botkins-host.exe", "-d", temp]);
+    run("unzip", ["-q", files.get("Botkins-" + version + "-win.zip"), "Botkins.exe", "resources/cua-driver/cua-driver.exe", "resources/ptts/ptts.exe", "resources/sherpa/sherpa-onnx-offline.exe", "resources/host/botkins-host.exe", "resources/host/bk-exec.exe", "-d", temp]);
     if (!existsSync(join(temp, "resources", "cua-driver", "cua-driver.exe"))) {
       throw Error("Missing bundled cua-driver.exe in Windows zip.");
     }
@@ -109,7 +109,10 @@ function verifyDesktopSignatures(files, version) {
     if (!existsSync(join(temp, "resources", "ptts", "ptts.exe"))) throw Error("Missing bundled ptts.exe in Windows zip.");
     if (!existsSync(join(temp, "resources", "sherpa", "sherpa-onnx-offline.exe"))) throw Error("Missing bundled sherpa-onnx-offline.exe in Windows zip.");
     const ca = process.env.BOTKINS_WINDOWS_CA_FILE;
-    run("osslsigncode", ["verify", ...(ca ? ["-CAfile", ca, "-TSA-CAfile", ca] : []), "-in", join(temp, "Botkins.exe")]);
+    // The app, and the programs it starts for every chat.
+    for (const file of ["Botkins.exe", "resources/host/botkins-host.exe", "resources/host/bk-exec.exe"]) {
+      run("osslsigncode", ["verify", ...(ca ? ["-CAfile", ca, "-TSA-CAfile", ca] : []), "-in", join(temp, file)]);
+    }
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

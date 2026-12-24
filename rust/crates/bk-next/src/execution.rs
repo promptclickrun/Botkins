@@ -86,7 +86,6 @@ impl Session {
     pub(crate) async fn admit_native(&self, host: &Host, id: Option<&str>) -> (&'static str, Option<&'static str>) {
         let rejected = ("reject", None);
         let Some(compute) = host.compute().cloned() else { return rejected };
-        let epoch = self.epoch();
         let Some((call, spec)) = id.and_then(|id| self.lock().live.calls.get(id).cloned()).zip(self.spec()) else { return rejected };
         let Some(id) = id.filter(|id| call.complete && call.name == "shell" && !self.lock().native_jobs.contains_key(*id)) else { return rejected };
         let cancel = CancellationToken::new();
@@ -104,7 +103,7 @@ impl Session {
         request.cwd = Some(input.get("cwd").and_then(Value::as_str).map_or_else(|| spec.folder.clone(), str::to_owned));
         match compute.acquire(&request, Some(&cancel)).await {
             Ok(lease) => {
-                if epoch != self.epoch() || cancel.is_cancelled() || lease.cancelled() {
+                if cancel.is_cancelled() || lease.cancelled() {
                     lease.finish(false);
                     self.lock().native_jobs.remove(id);
                     return rejected;

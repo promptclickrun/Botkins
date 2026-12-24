@@ -45,32 +45,44 @@ const TASK_ENDED: Record<string, "done" | "failed" | "stopped"> = { done: "done"
 /** An ask ends when it is answered, failed or stopped. */
 const ASK_ENDED: Record<string, "done" | "failed" | "stopped"> = { answered: "done", failed: "failed", stopped: "stopped" };
 
+/** A chat several bots answer in: a group, a channel or one of its threads. Each reply there carries its bot's face and name. */
+export const sharedChat = (chat: { botIds?: readonly string[]; topicChannel?: unknown; projectChat?: boolean; thread?: unknown }) =>
+  !!(chat.topicChannel || chat.projectChat || chat.thread || (chat.botIds?.length ?? 0) > 1);
+
 /**
  * The dividers a turn's agent calls draw in the chat, in time order: each call's "called" divider
  * at its start and, once it ended, its "responded" (or "failed", "stopped") divider at its end.
  * A call with no end time on record (an older record) gets its end divider right after its start,
  * so a reload never moves one and never draws one twice.
+ *
+ * In a shared chat (`sharedChat`), pass `shown`: the bots this turn already shows there, by a reply
+ * or by their failure said beside it. Nothing says who called whom or who answered; a bot that
+ * failed or was stopped and isn't shown still gets its one line.
  */
-export function callDividers(run: CallRun, bots: readonly Named[], person = "You"): CallDivider[] {
+export function callDividers(run: CallRun, bots: readonly Named[], person = "You", shown?: ReadonlySet<string>): CallDivider[] {
   const out: CallDivider[] = [];
-  const add = (callId: string, from: string, to: string, started: number, status: string | undefined, finished: number | undefined, deferred = false) => {
+  const add = (callId: string, botId: string, from: string, to: string, started: number, status: string | undefined, finished: number | undefined, deferred = false) => {
+    if (shown) {
+      if ((status === "failed" || status === "stopped") && !shown.has(botId)) out.push({ id: callId + ":ended", callId, at: finished ?? started, edge: "ended", text: to + " " + endWord(status), live: false });
+      return;
+    }
     out.push({ id: callId + ":called", callId, at: started, edge: "called", text: from + " called " + to, live: !status && !deferred });
     if (status) out.push({ id: callId + ":ended", callId, at: finished ?? started, edge: "ended", text: to + " " + endWord(status), live: false });
   };
   for (const call of run.calls ?? []) {
     const to = nameOf(bots, call.botId, "A bot");
     const from = call.fromBotId ? nameOf(bots, call.fromBotId, "A bot") : call.fromName || person;
-    add(call.id, from, to, call.started, call.status === "running" ? undefined : call.status, call.finished);
+    add(call.id, call.botId, from, to, call.started, call.status === "running" ? undefined : call.status, call.finished);
   }
   for (const ask of run.teamwork ?? []) {
     // A node_* tool (node_exec's system.run, list_node_files, ...) records a "node:" ask: it is a tool call,
     // shown in the activity feed (agentRailModel.ts isNodeAsk), never a bot-to-bot divider.
     if (ask.botId.startsWith("node:")) continue;
     const to = ask.remote?.botName || nameOf(bots, ask.botId, "A teammate");
-    add(ask.id, nameOf(bots, ask.fromBotId ?? run.botId, "A bot"), to, ask.started, ASK_ENDED[ask.status], ask.finished);
+    add(ask.id, ask.botId, nameOf(bots, ask.fromBotId ?? run.botId, "A bot"), to, ask.started, ASK_ENDED[ask.status], ask.finished);
   }
   for (const handoff of run.taskHandoffs ?? []) {
-    add(handoff.id, nameOf(bots, handoff.fromBotId ?? run.botId, "A bot"), nameOf(bots, handoff.botId, "A bot"), handoff.started, handoff.stopped ? "stopped" : TASK_ENDED[handoff.status], handoff.finished, handoff.status === "later");
+    add(handoff.id, handoff.botId, nameOf(bots, handoff.fromBotId ?? run.botId, "A bot"), nameOf(bots, handoff.botId, "A bot"), handoff.started, handoff.stopped ? "stopped" : TASK_ENDED[handoff.status], handoff.finished, handoff.status === "later");
   }
   // Same moment: a call's start before its end, then the order the calls were recorded in.
   return out.map((d, i) => ({ d, i })).sort((a, b) => a.d.at - b.d.at || a.i - b.i).map(({ d }) => d);

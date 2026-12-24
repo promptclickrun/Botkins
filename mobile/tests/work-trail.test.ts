@@ -86,15 +86,15 @@ test("a listed worker owns nested helper calls, but a real child worker keeps it
 test("what is outside the trail: N in background while it runs, and what outlived the turn once it ended", () => {
   assert.equal(backgroundWords({ running: 2, waiting: 0, failed: 0 }), "2 in background");
   assert.equal(backgroundWords({ running: 0, waiting: 1, failed: 0 }), "");
-  const fold = { lead: "Completed · 3 actions · 42s", failed: "", spoken: "Completed, 3 actions, 42 seconds" };
-  assert.deepEqual(workedLine(fold, { running: 2, waiting: 0, failed: 0 }), { lead: fold.lead, failed: "", running: "2 still running", spoken: "Completed, 3 actions, 42 seconds, 2 still running" });
-  const waits = workedLine(fold, { running: 1, waiting: 1, failed: 0 });
-  assert.equal(waits.lead, "Needs attention · 3 actions · 42s", "work it started waits on the person");
+  const row = (id: string, status: "running" | "waiting" | "done" | "failed") => ({ key: id, kind: "helper" as const, id, label: id, status, depth: 0, started: 0 });
+  // "a" is the call that started the first helper: one event, not two.
+  const fold = { calls: ["a", "b"], updates: ["Looking."], took: 42_000 };
+  assert.deepEqual(workedLine(fold, [row("a", "running"), row("c", "running")]), { lead: "Completed · 4 events · 42s", running: "2 still running", spoken: "Completed, 4 events, 42 seconds, 2 still running" });
+  const waits = workedLine(fold, [row("a", "running"), row("c", "waiting")]);
+  assert.equal(waits.lead, "Needs attention · 4 events · 42s", "work it started waits on the person");
   assert.match(waits.spoken, /^Needs attention, .*1 needs you$/);
-  const late = workedLine({ ...fold, failed: "1 failed", spoken: fold.spoken + ", 1 failed" }, { running: 0, waiting: 0, failed: 1 });
-  assert.equal(late.failed, "2 failed", "a background failure stays with its turn");
-  assert.equal(late.spoken, "Needs attention, 3 actions, 42 seconds, 2 failed", "each failure said once");
-  assert.equal(workedLine({ lead: "Stopped · 14 actions", failed: "", spoken: "Stopped, 14 actions" }, { running: 0, waiting: 1, failed: 0 }).lead, "Stopped · 14 actions");
+  assert.deepEqual(workedLine(fold, [row("c", "failed")]), { lead: "Completed · 4 events · 42s", running: "", spoken: "Completed, 4 events, 42 seconds" }, "a failure shows in its row");
+  assert.equal(workedLine({ ...fold, ending: "stopped" }, [row("c", "waiting")]).lead, "Stopped · 4 events · 42s");
 });
 
 test("a finished turn's line sits directly above its final reply, not in the reply's footer", async () => {

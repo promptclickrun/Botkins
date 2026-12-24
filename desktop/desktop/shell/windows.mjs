@@ -6,6 +6,7 @@
 // Nothing of Electron is imported: the app passes in the classes and functions it uses
 // (`electron`), so that Node can run this with fakes.
 import { pathToFileURL } from "node:url";
+import { titleBarOptions } from "../title-bar.mjs";
 import { RpcError } from "./ipc.mjs";
 
 const pageOf = (win) => (win && !win.isDestroyed() ? win : null);
@@ -150,6 +151,7 @@ export function createWindows(options) {
       // The theme's own paper, so the window never flashes another color while its page loads.
       backgroundColor: paper(),
       autoHideMenuBar: true,
+      ...titleBarOptions(platform),
       webPreferences: webPreferences({
         // The preload also runs inside each custom view's frame, in a world of its own that the
         // view's page cannot reach (desktop/preload.cjs). There it only says when the person

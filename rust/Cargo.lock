@@ -2315,6 +2315,7 @@ name = "bk-window"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "bk-base",
  "bk-cards",
  "bk-core",
@@ -2322,6 +2323,7 @@ dependencies = [
  "bk-engine",
  "bk-fleet",
  "bk-linkclient",
+ "bk-linkhost",
  "bk-linksync",
  "bk-methods",
  "bk-plugins",

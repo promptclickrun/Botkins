@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import afterPack from "../scripts/after-pack.mjs";
 import { buildCommand, buildHost, builtPath, programName, stageHost, tripleFor } from "../scripts/build-host.mjs";
 import { linuxBuild } from "../scripts/package-linux.mjs";
 import { macBuild } from "../scripts/package-mac.mjs";
@@ -93,6 +94,23 @@ test("Windows gets no command line: it has no control socket to talk to", () => 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// electron-builder signs what sits beside Botkins.exe, and nothing under resources/.
+test("a Windows package has the host's programs signed too", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "bk-pack-"));
+  const before = { ...process.env };
+  t.after(() => {
+    process.env = before;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  for (const program of ["botkins-host.exe", "bk-exec.exe"]) writeFileSync(join(dir, program), "MZ " + version);
+  Object.assign(process.env, { BOTKINS_HOST_BIN: join(dir, "botkins-host.exe"), BOTKINS_SKIP_PTTS_DOWNLOAD: "1", BOTKINS_SKIP_SHERPA_DOWNLOAD: "1", BOTKINS_SKIP_CUA_DRIVER_DOWNLOAD: "1" });
+  delete process.env.BOTKINS_SKIP_HOST_BUNDLE;
+  const signed = [];
+  await afterPack({ electronPlatformName: "win32", arch: 1, appOutDir: join(dir, "out"), packager: { signIf: async (file) => signed.push(file) } });
+  assert.deepEqual(signed, ["botkins-host.exe", "bk-exec.exe"].map((name) => join(dir, "out", "resources", "host", name)));
 });
 
 test("a host or a program beside it that is not there is said so, and nothing is staged", () => {

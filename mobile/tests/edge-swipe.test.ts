@@ -478,7 +478,7 @@ test("static audit: Android predictive back, native swipe options, Reduce Motion
   assert.match(paneSheet, /edgeStripHitSlop\("leading",\s*rtl\)/);
   // Both ways out of a Duo sheet must respect focus and the route's removal guards.
   const sheet = layout.slice(layout.indexOf("const screenLayout ="), layout.indexOf("<GestureHandlerRootView"));
-  assert.match(sheet, /if \(!duoSheets \|\| !isSheet\(props\.route\.name\)\) return screen/);
+  assert.match(sheet, /if \(!duoSheets \|\| !isSheet\(props\.route\.name\)\) return <PullHost>\{screen\}<\/PullHost>/);
   assert.match(sheet, /navigation\.isFocused\(\) && navigation\.canGoBack\(\)\) navigation\.goBack\(\)/);
   assert.match(sheet, /<Pressable[^>]+accessibilityLabel="Dismiss sheet"[^>]+onPress=\{close\}/);
   assert.match(sheet, /<SwipeAway close=\{close\}/);

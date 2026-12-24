@@ -216,6 +216,10 @@ impl Routines {
             if let Some(surfaces) = &reply.surfaces {
                 message.extra.insert("a2uiSurfaces".into(), surfaces.clone().into());
             }
+            // Which routine sent it, so the chat can keep it with its other updates ("chat-updates-v1").
+            if !proactive {
+                message.extra.insert("fromRoutine".into(), json!({"id": entry.at("id"), "name": entry.at("name")}));
+            }
             if let Some(alert) = alert {
                 message.extra.insert("proactiveRunId".into(), run_id.into());
                 message.extra.insert("alert".into(), alert);

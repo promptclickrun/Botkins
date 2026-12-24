@@ -16,7 +16,7 @@ export function switchTo(serverId: string) {
 }
 
 /** Brings all paired computers together in one unified view. */
-export function useAllComputers() {
+export function showAllComputers() {
   setUnifiedHosts(true);
   showToast("Operating all computers in one view", "success");
 }
@@ -33,7 +33,7 @@ export function runComputerChoice(event: string) {
   const choice = computerChoice(event);
   if (!choice) return;
   setTimeout(() => {
-    if (choice === "all") return useAllComputers();
+    if (choice === "all") return showAllComputers();
     if (choice === "add") return addComputer();
     if (choice.profile) {
       const host = useProfile.getState().home?.hosts.find((item) => item.serverId === choice.use);

@@ -41,10 +41,11 @@ await build({
         b.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }));
         b.onResolve({ filter: /^\.\/Backdrop$/ }, () => ({ path: "Backdrop", namespace: "test-backdrop" }));
         b.onLoad({ filter: /.*/, namespace: "test-backdrop" }, () => ({ contents: `export const Backdrop = () => null; export const BackdropPreview = () => null;`, loader: "js" }));
-        b.onResolve({ filter: /^\.\/Avatar$/ }, () => ({ path: "Avatar", namespace: "test-avatar" }));
+        b.onResolve({ filter: /^\.\.?\/Avatar$/ }, () => ({ path: "Avatar", namespace: "test-avatar" }));
         b.onLoad({ filter: /.*/, namespace: "test-avatar" }, () => ({
           contents: `import React from "react";
-export function BotAvatar() { return React.createElement("span", { className: "avatar-stub" }); }`,
+export function BotAvatar() { return React.createElement("span", { className: "avatar-stub" }); }
+export const useAvatarAnimations = () => false;`,
           loader: "js",
         }));
         b.onResolve({ filter: /^\.\/Pages$/ }, () => ({ path: "Pages", namespace: "test-pages" }));

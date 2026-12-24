@@ -33,9 +33,9 @@ test("All defaults: Avatar generation is the owner's, Automatic by default, and 
     plugins: [{
       name: "no-avatar-kit",
       setup(b) {
-        b.onResolve({ filter: /^\.\/(Avatar|botkins)$/ }, (args) => ({ path: args.path, namespace: "no-avatar" }));
+        b.onResolve({ filter: /^\.\.?\/(Avatar|botkins)$/ }, (args) => ({ path: args.path, namespace: "no-avatar" }));
         b.onLoad({ filter: /.*/, namespace: "no-avatar" }, () => ({
-          contents: "export const lookOf = () => ({ head: 'mallow', palette: 'original' }); export const colorOf = () => '#ffc4d7'; export const BotAvatar = () => null, hasHead = () => false, activityLabel = () => '', botActivity = () => 'idle', chatActivity = () => 'idle';",
+          contents: "export const lookOf = () => ({ head: 'mallow', palette: 'original' }); export const colorOf = () => '#ffc4d7'; export const botkinArt = () => () => {}; export const useAvatarAnimations = () => false; export const BotAvatar = () => null, hasHead = () => false, activityLabel = () => '', botActivity = () => 'idle', chatActivity = () => 'idle';",
           loader: "js",
         }));
       },
@@ -87,7 +87,9 @@ test("All defaults: Avatar generation is the owner's, Automatic by default, and 
   await dialog.getByRole("option", { name: /Quick One/ }).waitFor();
   assert.equal(await dialog.getByRole("option", { name: /Botkins Router/ }).count(), 0, "Router is never the avatar model");
   await dialog.getByRole("option", { name: /Quick One/ }).click();
-  await dialog.getByRole("radio", { name: "Low", exact: true }).click();
+  const level = dialog.getByRole("slider", { name: "Reasoning" });
+  await level.press("Home");
+  assert.equal(await level.getAttribute("aria-valuetext"), "Low");
   await dialog.getByRole("button", { name: "Apply" }).click();
   await dialog.waitFor({ state: "detached" });
   assert.deepEqual(calls.filter(([name]) => name === "setModel"), [["setModel", "avatar", null, { model: "quick", provider: "codex", reasoningEffort: "low" }]]);

@@ -258,6 +258,11 @@ pub fn with_chat_flags(view: &Value, chat_id: &str, flags: Option<&Value>, time:
         }
         None => {}
     }
+    // How far this member has seen the chat's updates, theirs like the other flags.
+    if let Some(at) = D(flags).g("updatesSeenAt").0.and_then(Value::as_f64).filter(|at| at.is_finite() && *at >= 0.0) {
+        let before = held.get("updatesSeenAt").and_then(Value::as_f64).unwrap_or(0.0);
+        held.insert("updatesSeenAt".into(), bk_base::json::number(at.max(before)));
+    }
     let mut chats = spread(view.g("chats"));
     chats.insert(chat_id.to_owned(), Value::Object(held));
     let mut out = spread(view);

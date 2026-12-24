@@ -17,7 +17,7 @@ import {
   TOOL_LOADING_VALUES,
   toolLoadingField,
 } from "./tool-defer.mjs";
-import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, THINKING_STYLES, usageViewsField } from "./link/settings-sync.mjs";
+import { carouselOrderField, chatChipOrderField, chatDisplayField, DEFAULT_CHAT_DISPLAY, OLD_THINKING_STYLES, THINKING_STYLES, usageViewsField } from "./link/settings-sync.mjs";
 import { taskFiltersField } from "./link/task-factory.mjs";
 import { BACKGROUND_SYNC_MAC_SOURCES, backgroundSyncField, defaultBackgroundSync } from "./background-sync.mjs";
 import { normalizeRecordTypes } from "./link/proactive-rules.mjs";
@@ -222,7 +222,7 @@ export function appearanceField(saved) {
   if (!isContrast(appearance.contrast)) appearance.contrast = 0;
   if (!TEXT_SIZES.includes(appearance.textSize)) appearance.textSize = "default";
   if (!BACKDROPS.includes(appearance.backdrop)) appearance.backdrop = DEFAULT_BACKDROP;
-  if (!THINKING_STYLES.includes(appearance.thinkingStyle)) appearance.thinkingStyle = "coast";
+  if (!THINKING_STYLES.includes(appearance.thinkingStyle)) appearance.thinkingStyle = "bands";
   // The font works the same way, in `fontPicked`: the system's face until the person picks one.
   // Before that was kept, any saved font but the old usual one counts as a pick.
   const font = FONT_IDS.includes(value.font) ? value.font : null;
@@ -410,7 +410,7 @@ export const defaultSettings = {
     textSize: "default",
     // Selectable backdrop behind the glass UI: "clean" keeps the solid theme surface.
     backdrop: "clean",
-    thinkingStyle: "coast",
+    thinkingStyle: "bands",
     // One of the fonts in desktop/themes.json: the system's face until the person picks one
     // (fontPicked). "botkins" is the design kit's pairing.
     font: "system",
@@ -590,6 +590,8 @@ export function changeSettings(settings, patch, { ruleAuthor } = {}) {
       case "appearance": {
         if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid appearance choice");
         const appearance = { ...appearanceField(settings.appearance), ...value };
+        // An older app still offers the old thinking styles: accepted, and the computer keeps its own.
+        if (OLD_THINKING_STYLES.includes(value.thinkingStyle)) appearance.thinkingStyle = appearanceField(settings.appearance).thinkingStyle;
         if (
           !["system", "light", "dark"].includes(appearance.theme) ||
           !THEME_IDS.includes(appearance.colorTheme) ||

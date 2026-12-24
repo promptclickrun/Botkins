@@ -35,15 +35,15 @@ test("while a turn runs, its helpers are no row in the chat: the rail's Agents s
   }
 });
 
-test("once the turn ended, finished crew is said in the turn's line; a still-running command stays reachable through the turn's activity", () => {
+test("once the turn ended, finished crew is one count with the rest of the turn's line; a still-running command stays reachable through the turn's activity", () => {
   const done = run({ status: "Completed", finished: at(20), steps: steps.map((s) => ({ ...s, status: "Done", finished: s.started + 1000 })), agents: [helper("h1", 3, { status: "Done", finished: at(9), result: "Found two places." })] });
   for (const work of ["off", "lines", "full"] as const) {
     const items = chatTimeline(input({ messages: [ask, reply], runs: { r1: done }, prefs: { work } }));
     assert.deepEqual(kinds(items), ["user", "assistant", "fold"], work);
     const fold = items.at(-1);
     assert.ok(fold?.kind === "fold");
-    assert.match(fold.line, /1 helper finished/);
-    assert.equal(fold.extra, "1 helper finished");
+    // The line is Completed, one count of events and the time: a finished helper gets no words of its own.
+    assert.match(fold.line, /^Completed · \d+ events?( · |$)/);
   }
   // A background command still running after its turn ended: no card in the chat; the line opens the
   // activity, whose Crew section lists it with Stop (RunActivity.tsx).
@@ -52,7 +52,7 @@ test("once the turn ended, finished crew is said in the turn's line; a still-run
   const bgItems = chatTimeline(input({ messages: [ask, reply], runs: { r1: withBg } }));
   assert.deepEqual(kinds(bgItems), ["user", "assistant", "fold"]);
   const bgFold = bgItems.at(-1);
-  assert.ok(bgFold?.kind === "fold" && !/command/.test(bgFold.extra), "a command still running is not 'finished'");
+  assert.ok(bgFold?.kind === "fold" && !/finished/.test(bgFold.line), "a command still running is not 'finished'");
 });
 
 test("a turn without helpers or background commands has no crew row either", () => {

@@ -42,7 +42,13 @@ export default async function afterPack(context) {
   if (staged && existsSync(staged)) cpSync(staged, resourcesDirFor(context), { recursive: true });
   // The host program is what the app starts (desktop/shell/host-process.mjs). A Mac signs it with the app.
   if (process.env.BOTKINS_SKIP_HOST_BUNDLE === "1") console.log("Skipping the Botkins host (BOTKINS_SKIP_HOST_BUNDLE=1).");
-  else stageHost({ platform, arch: targetArch, destDir: join(resourcesDirFor(context), "host"), log: console.log });
+  else {
+    const host = join(resourcesDirFor(context), "host");
+    stageHost({ platform, arch: targetArch, destDir: host, log: console.log });
+    // On Windows electron-builder signs only what sits beside Botkins.exe, so these are asked for here.
+    // It signs nothing when signing is off.
+    if (platform === "win32") for (const name of ["botkins-host.exe", "bk-exec.exe"]) await context.packager.signIf(join(host, name));
+  }
   if (platform === "darwin" && targetArch === "arm64") await stageSimulatorTouch(join(resourcesDirFor(context), "simulator-touch"));
   if (process.env.BOTKINS_SKIP_PTTS_DOWNLOAD === "1") console.log("Skipping ptts bundling (BOTKINS_SKIP_PTTS_DOWNLOAD=1).");
   else await stagePtts({ platform, arch: targetArch, destDir: join(resourcesDirFor(context), "ptts"), log: console.log });

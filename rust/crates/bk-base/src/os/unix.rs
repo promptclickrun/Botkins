@@ -25,6 +25,22 @@ pub fn uid() -> Option<u32> {
     Some(unsafe { libc::getuid() })
 }
 
+/// The account's own home folder, whatever `HOME` says.
+pub fn account_home() -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut buffer = vec![0u8; 4096];
+    let mut entry = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut found: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: the buffer outlives the call, and its length is passed along; `found` points into `entry` or is null.
+    let status = unsafe { libc::getpwuid_r(libc::getuid(), entry.as_mut_ptr(), buffer.as_mut_ptr().cast(), buffer.len(), &mut found) };
+    if status != 0 || found.is_null() {
+        return None;
+    }
+    // SAFETY: `getpwuid_r` filled `entry` and `pw_dir` points into `buffer`, a C string.
+    let dir = unsafe { std::ffi::CStr::from_ptr((*found).pw_dir) };
+    Some(std::path::PathBuf::from(std::ffi::OsString::from_vec(dir.to_bytes().to_vec()))).filter(|home| home.is_absolute())
+}
+
 /// The environment a process of the host is started with, so that large pieces of memory go back to the system once they
 /// are free. A Mac's allocator keeps up to 128 of them otherwise, each as large as the largest text that was written, and
 /// lets go of none when it is asked to. It reads this before the program begins.

@@ -8,7 +8,7 @@ import { resultOf } from "../model.mjs";
 import { memberPhone, ownerPhone, scene } from "../team-lib.mjs";
 
 const title = (text) => text.startsWith("<conversation>") && text.endsWith("Reply with the title.");
-const content = (message) => typeof message.content === "string" ? message.content : message.content.map(part => part.text ?? "").join("");
+const content = (message) => typeof message.content === "string" ? message.content : (message.content ?? []).map(part => part.text ?? "").join("");
 const nameOf = (tool) => tool.function.name.replace(/^botkins(?:-[0-9a-f]{16})?_/, "");
 const tool = (body, name) => body.tools?.find(item => nameOf(item) === name)?.function;
 /** The settings the host wrote for the engine it runs. */
@@ -45,6 +45,40 @@ const reaction = (text, body) => {
 
 const draft = "# Offline drafts\n\n## Local copy\nKeep a draft.\n\n## Reconnect\nKeep both versions.";
 const edit = draft + "\n\n## Testing\nConfirm the saved copy.";
+
+/** A bot that runs one long command, which notes its process, and says the command's result once it has it. */
+const longCommand = seconds => (text, body) => {
+  if (title(text)) return "The tests";
+  if (body.messages.some(message => content(message).includes("result=8123"))) return "The result is 8123.";
+  const file = /Run the tests in (.*processes\d*)\./.exec(text)?.[1];
+  if (!file || resultOf(body) !== null) return "Noted, the tests are still running.";
+  return { tools: [{ name: tool(body, "shell").name, arguments: { command: `echo $$ >> '${file}'; sleep ${seconds}; echo result=$((8000+123))` } }] };
+};
+/** The chats that such a command is started in. */
+const commandChats = async h => {
+  const { create } = await setup(h);
+  await h.raw("setPreferences", { approval: "all" });
+  let last = 0;
+  /** Sends the message that starts it. The command is running when this returns. */
+  return async (begin = "") => {
+    const file = join(h.host.root, "processes" + ++last);
+    const id = await create("The tests " + last);
+    await h.raw("send", id, `${begin}Run the tests in ${file}.`);
+    const processes = () => existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map(Number) : [];
+    await h.until(() => processes().length, "the command to start", 30000);
+    const running = () => { try { return process.kill(processes()[0], 0); } catch { return false; } };
+    const run = h.parts.runs.find(one => one.chatId === id && one.status === "Working");
+    const asked = () => h.model.asked.filter(one => !title(one.last)).map(one => one.body.messages.map(content).join("\n")).filter(words => words.includes(file));
+    const now = () => h.parts.runs.find(one => one.id === run.id);
+    const over = (ms = 30000) => h.until(() => now().status !== "Working" && now(), "the end of the run", ms);
+    const steer = text => h.raw("send", id, text, { delivery: "steer" });
+    return { id, file, run, processes, running, asked, now, over, steer, read: text => h.until(() => asked().some(words => words.includes(text)), "the bot to read the message", 5000) };
+  };
+};
+const startCommand = async h => (await commandChats(h))();
+/** The commands of the chats that were stopped. */
+const stopped = new Set();
+const times = (words, part) => words.split(part).length - 1;
 
 export default [
   {
@@ -560,6 +594,200 @@ export default [
       assert.equal(added?.steeredRunId, active.id);
       assert.equal(end.status, "Completed");
       assert.equal(messages.at(-1).text, "Green.");
+    },
+  },
+  {
+    // #1433: the model used to read the message only when the command ended.
+    name: "a message sent during a long command is read before it ends, and its result comes once",
+    model: longCommand(8),
+    async run(h) {
+      const { id, run, processes, running, asked, now } = await startCommand(h);
+      const sent = Date.now();
+      await h.raw("send", id, "Use the short report", { delivery: "steer" });
+      await h.until(() => asked().some(words => words.includes("Use the short report")), "the bot to read the message", 5000);
+      const took = Date.now() - sent;
+      assert.ok(took < 4000, `read after ${took} ms`);
+      assert.equal(asked().length, 2);
+      assert.ok(!asked()[1].includes("result=8123"), "read before the result");
+      assert.ok(running(), "the command goes on when the message is read");
+      await h.sleep(1500);
+      assert.ok(running(), "the command goes on after the message was read");
+      assert.equal(now().status, "Working", "the turn waits for the result");
+      const end = await h.until(() => now().status !== "Working" && now(), "the result", 30000);
+      const messages = await transcript(h, id);
+      const added = messages.find(m => m.text === "Use the short report");
+      const said = messages.filter(m => m.role === "assistant" && !m.interim).map(m => m.text);
+      h.keep("outcome", { status: end.status, said, commands: processes().length, requests: asked().length,
+        "same turn": added?.steeredRunId === run.id, results: asked().at(-1).split("result=8123").length - 1,
+        runs: h.parts.runs.filter(one => one.chatId === id).length });
+      assert.equal(end.status, "Completed");
+      assert.equal(added?.steeredRunId, run.id);
+      assert.equal(processes().length, 1, "the command ran once");
+      assert.equal(asked().length, 3, "the bot is asked for the result once");
+      assert.equal(asked().at(-1).split("result=8123").length - 1, 1, "the result is given once");
+      assert.equal(messages.filter(m => m.text?.includes("The result is 8123.")).length, 1);
+      assert.ok(said.at(-1).endsWith("The result is 8123."));
+    },
+  },
+  {
+    name: "Stop ends a command that goes on behind a message, and the bot isn't asked again",
+    model: longCommand(60),
+    async run(h) {
+      const { id, running, asked, now } = await startCommand(h);
+      await h.raw("send", id, "Use the short report", { delivery: "steer" });
+      await h.until(() => asked().some(words => words.includes("Use the short report")), "the bot to read the message", 5000);
+      await h.sleep(500);
+      assert.ok(running(), "the command goes on");
+      const at = Date.now();
+      await h.raw("stop", id);
+      const end = await h.until(() => now().status !== "Working" && now(), "the stopped run", 10000);
+      await h.until(() => !running(), "the command to end", 3000);
+      const took = Date.now() - at;
+      assert.ok(took < 5000, `stopped after ${took} ms`);
+      const before = asked().length;
+      await h.sleep(1500);
+      h.keep("outcome", { status: end.status, "asked again": asked().length - before });
+      assert.equal(end.status, "Stopped");
+      assert.equal(asked().length, before);
+    },
+  },
+  {
+    name: "messages sent together or one after another during a long command are all read once in its turn",
+    model: longCommand(8),
+    async run(h) {
+      const start = await commandChats(h);
+      const outcome = await Promise.all([true, false].map(async together => {
+        const { id, run, processes, running, asked, over, steer, read } = await start();
+        const said = ["Use the short report", "Name the slowest test"];
+        if (together) await Promise.all(said.map(steer));
+        else for (const text of said) {
+          await steer(text);
+          await read(text);
+        }
+        for (const text of said) await read(text);
+        assert.ok(running(), "the command goes on");
+        assert.ok(!asked().at(-1).includes("result=8123"), "read before the result");
+        const end = await over();
+        const added = (await transcript(h, id)).filter(m => said.includes(m.text));
+        assert.deepEqual(said.map(text => times(asked().at(-1), text)), [1, 1], "each is read once");
+        return { status: end.status, added: added.map(m => m.steeredRunId === run.id), commands: processes().length, results: times(asked().at(-1), "result=8123"),
+          runs: h.parts.runs.filter(one => one.chatId === id).length };
+      }));
+      h.keep("outcome", outcome);
+      for (const one of outcome) assert.deepEqual(one, { status: "Completed", added: [true, true], commands: 1, results: 1, runs: 1 });
+    },
+  },
+  {
+    // A message that the running turn has taken is stopped with it. One that Stop was ahead of goes next, in a run of its own.
+    // The end of the command wakes the engine, so it can ask the bot once more before the Stop reaches it.
+    name: "Stop right after a message leaves no command running, and nothing goes on without a run that shows it",
+    model(text, body) {
+      const file = [...stopped].find(one => body.messages.some(message => content(message).includes(one + ".")));
+      if (!file || title(text)) return longCommand(60)(text, body);
+      return JSON.stringify(body.messages).includes("echo after") ? "The short report." : { tools: [{ name: tool(body, "shell").name, arguments: { command: `echo after >> '${file}.after'` } }] };
+    },
+    async run(h) {
+      const start = await commandChats(h);
+      const outcome = await Promise.all([0, 5, 20, 60].map(async ms => {
+        const { id, file, run, processes, running, asked, over, steer } = await start();
+        const sent = steer("Use the short report");
+        await h.sleep(ms);
+        stopped.add(file);
+        await h.raw("stop", id);
+        await sent.catch(() => {});
+        const end = await over(10000);
+        await h.until(() => !running(), "the command to end", 3000);
+        const said = async () => (await transcript(h, id)).filter(m => m.role === "assistant").map(m => m.text);
+        const taken = (await transcript(h, id)).some(m => m.role === "user" && m.steeredRunId === run.id);
+        const others = () => h.parts.runs.filter(one => one.chatId === id && one.id !== run.id);
+        if (taken) {
+          const [before, words] = [asked().length, await said()];
+          await h.sleep(3000);
+          assert.ok(asked().length - before <= 1, "it is asked once more at most");
+          assert.deepEqual(await said(), words, "nothing is said after it");
+        } else await h.until(() => others().length && others().every(one => one.status === "Completed"), "the message's own run", 20000);
+        const after = existsSync(file + ".after") ? times(readFileSync(file + ".after", "utf8"), "after") : 0;
+        return { ms, taken, status: end.status, commands: processes().length, after, others: others().length, answered: (await said()).includes("The short report.") };
+      }));
+      for (const { ms, taken, ...one } of outcome) assert.deepEqual({ ms, taken, ...one }, { ms, taken, status: "Stopped", commands: 1, after: taken ? 0 : 1, others: taken ? 0 : 1, answered: !taken });
+      h.keep("outcome", outcome.map(({ ms, status, commands }) => ({ ms, status, commands })));
+    },
+  },
+  {
+    name: "a turn that fails after a message leaves no command running, and no reply behind it",
+    model: (text, body) => !title(text) && body.messages.some(message => content(message).includes("Use the short report"))
+      ? { status: 400, error: { message: "The request is not valid.", type: "invalid_request_error" } } : longCommand(60)(text, body),
+    async run(h) {
+      const { id, processes, running, asked, over, steer, read } = await startCommand(h);
+      await steer("Use the short report");
+      await read("Use the short report");
+      const end = await over(20000);
+      await h.until(() => !running(), "the command to end", 3000);
+      const before = asked().length;
+      await h.sleep(3000);
+      h.keep("outcome", { status: end.status, "asked again": asked().length - before, commands: processes().length, working: h.parts.runs.filter(one => one.chatId === id && one.status === "Working").length });
+      assert.notEqual(end.status, "Completed");
+      assert.equal(asked().length, before);
+      assert.equal(processes().length, 1);
+    },
+  },
+  {
+    name: "an approval that waits beside a long command stays open when a message moves the command",
+    model(text, body) {
+      if (title(text)) return "The tests";
+      const words = body.messages.map(content).join("\n");
+      if (words.includes("result=8123")) return "The result is 8123.";
+      const file = /Run the tests in (.*processes\d*)\./.exec(text)?.[1];
+      if (!file || resultOf(body) !== null) return "Noted, the tests are still running.";
+      const shell = tool(body, "shell").name;
+      return { tools: [`echo $$ >> '${file}'; sleep 10; echo result=$((8000+123))`, `echo second >> '${file}.second'; echo second is done`].map(command => ({ name: shell, arguments: { command } })) };
+    },
+    async run(h) {
+      const { create } = await setup(h);
+      await h.raw("setPreferences", { approval: "ask" });
+      const file = join(h.host.root, "processes1");
+      const id = await create("The tests");
+      await h.raw("send", id, `Run the tests in ${file}.`);
+      const cards = () => (h.parts.live?.requests ?? []).filter(one => one.chatId === id);
+      const about = part => cards().find(card => JSON.stringify(card).includes(part));
+      await h.until(() => about("sleep 10") && about("second is done"), "both cards", 30000);
+      const card = about("second is done");
+      await h.raw("respond", about("sleep 10").id, { action: "approve", reviewed: true });
+      await h.until(() => existsSync(file), "the command to start", 10000);
+      await h.raw("send", id, "Use the short report", { delivery: "steer" });
+      await h.sleep(2000);
+      h.keep("the card", { open: cards().map(one => one.id === card.id), ran: existsSync(file + ".second") });
+      assert.deepEqual(cards().map(one => one.id), [card.id], "the card is the same");
+      await h.raw("respond", card.id, { action: "approve", reviewed: true });
+      const run = () => h.parts.runs.find(one => one.chatId === id);
+      await h.until(() => run().status !== "Working", "the end of the run", 40000);
+      const last = h.model.asked.filter(one => !title(one.last)).at(-1).body.messages.map(content).join("\n");
+      h.keep("outcome", { status: run().status, first: times(readFileSync(file, "utf8"), "\n"), second: readFileSync(file + ".second", "utf8"), read: times(last, "Use the short report"), results: times(last, "result=8123") });
+      assert.equal(run().status, "Completed");
+      assert.equal(readFileSync(file + ".second", "utf8"), "second\n");
+      assert.equal(times(last, "result=8123"), 1);
+    },
+  },
+  {
+    name: "a goal goes on past a long command that a message moved, and has its result once",
+    model(text, body) {
+      if (!text.includes('{"verdict":"done"')) return longCommand(8)(text, body);
+      const done = body.messages.some(message => content(message).includes("result=8123"));
+      return JSON.stringify(done ? { verdict: "done", reason: "The result is 8123." } : { verdict: "wait", reason: "The tests are still running." });
+    },
+    async run(h) {
+      const { id, run, processes, running, asked, over, steer, read } = await (await commandChats(h))("/goal ");
+      await steer("Use the short report");
+      await read("Use the short report");
+      assert.ok(running(), "the command goes on");
+      assert.ok(!asked().some(words => words.includes("result=8123")), "read before the result");
+      const end = await over(60000);
+      const said = (await transcript(h, id)).filter(m => m.role === "assistant" && m.text?.includes("The result is 8123.")).length;
+      h.keep("outcome", { status: end.status, commands: processes().length, results: times(asked().at(-1), "result=8123"), said, runs: h.parts.runs.filter(one => one.chatId === id).length });
+      assert.equal(end.status, "Completed");
+      assert.equal(processes().length, 1, "the command ran once");
+      assert.equal(times(asked().at(-1), "result=8123"), 1, "the result is given once");
+      assert.equal(said, 1);
     },
   },
   {

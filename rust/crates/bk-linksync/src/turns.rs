@@ -70,22 +70,24 @@ impl Turns {
         let mut cards = false;
         if all || marks.state.run_list {
             moved.list = true;
-            self.working.clear();
-            let mut before = std::mem::take(&mut self.facts);
+            // Of thousands of runs one came or went: the others stay as they are held.
             for run in state.runs() {
-                let held = before.remove(&run.id);
-                let fact = match held {
-                    Some(held) if !all && !held.working && !marks.state.runs.contains(&run.id) => held,
-                    held => {
-                        let fact = Fact::of(ws, run);
-                        cards |= compare(held.as_ref(), &fact, &mut moved);
-                        fact
-                    }
-                };
+                let held = self.facts.get(&run.id);
+                if !all && held.is_some_and(|held| !held.working) && !marks.state.runs.contains(&run.id) {
+                    continue;
+                }
+                let fact = Fact::of(ws, run);
+                cards |= compare(held, &fact, &mut moved);
                 self.keep(&run.id, fact);
             }
-            for gone in before.into_values() {
-                cards |= compare(Some(&gone), &Fact { chat: gone.chat.clone(), ..Fact::default() }, &mut moved);
+            if self.facts.len() != state.runs().len() {
+                let there: HashSet<&str> = state.runs().iter().map(|run| run.id.as_str()).collect();
+                let gone: Vec<String> = self.facts.keys().filter(|id| !there.contains(id.as_str())).cloned().collect();
+                for id in gone {
+                    self.working.remove(&id);
+                    let Some(gone) = self.facts.remove(&id) else { continue };
+                    cards |= compare(Some(&gone), &Fact { chat: gone.chat.clone(), ..Fact::default() }, &mut moved);
+                }
             }
         } else {
             for id in &marks.state.runs {
@@ -125,6 +127,8 @@ impl Turns {
     fn keep(&mut self, run: &str, fact: Fact) {
         if fact.working {
             self.working.insert(run.to_owned());
+        } else {
+            self.working.remove(run);
         }
         self.facts.insert(run.to_owned(), fact);
     }
