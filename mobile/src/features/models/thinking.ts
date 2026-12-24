@@ -1,26 +1,6 @@
 import type { FastMode } from "@/link/types";
-import { sliderIndex, stopX } from "../../../../desktop/src/shared/thinkingStops";
+import { sliderIndex } from "../../../../desktop/src/shared/thinkingStops";
 export * from "../../../../desktop/src/shared/thinkingStops";
-
-/** Stagger only when neighboring captions or their touch targets would overlap. */
-export function stopLabels(width: number, sizes: readonly { width: number; height: number }[]) {
-  const count = sizes.length;
-  const step = count > 1 ? stopX(1, count, width) - stopX(0, count, width) : width;
-  const height = Math.max(44, ...sizes.map(size => size.height + 12));
-  let rows = 1;
-  while (rows < count && sizes.some(({ width }, i) => {
-    if (i < rows) return false;
-    const separation = (width + sizes[i - rows].width) / 2;
-    return step * rows < Math.max(44, separation + 2);
-  })) rows++;
-  const labels = sizes.map((_, i) => {
-    const x = stopX(i, count, width);
-    const room = Math.min(x, width - x) * 2;
-    const target = Math.max(44, Math.min(room, step * rows));
-    return { left: x - target / 2, top: (i % rows) * height, width: target, height };
-  });
-  return { labels, height: rows * height };
-}
 
 /** What the thinking slider shows when a scope picks a model directly or inherits one. */
 export type SliderTarget = {

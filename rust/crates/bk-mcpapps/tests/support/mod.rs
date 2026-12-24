@@ -157,6 +157,7 @@ impl World {
                 uri: &uri,
                 args: &args,
                 result: &result,
+                show: None,
                 alive: &alive,
             })
             .await;

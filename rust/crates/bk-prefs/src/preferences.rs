@@ -229,7 +229,7 @@ pub const TEXT_SIZES: [&str; 4] = ["small", "default", "large", "larger"];
 /// The backdrops behind the glass.
 pub const BACKDROPS: [&str; 4] = ["clean", "mesh", "botkins", "grid"];
 /// The thinking styles.
-pub use bk_team::settings_sync::THINKING_STYLES;
+pub use bk_team::settings_sync::{OLD_THINKING_STYLES, THINKING_STYLES};
 /// The backdrop worn until the person picks one.
 pub const DEFAULT_BACKDROP: &str = "clean";
 /// How agent messages show.
@@ -272,7 +272,7 @@ fn default_appearance() -> Value {
         "contrast": 0,
         "textSize": "default",
         "backdrop": "clean",
-        "thinkingStyle": "coast",
+        "thinkingStyle": "bands",
         "font": "system",
         "fontPicked": false,
         "bubble": "theme",
@@ -336,7 +336,7 @@ pub fn appearance_field(saved: &Value) -> Value {
         appearance.put("backdrop", DEFAULT_BACKDROP);
     }
     if !one_of(&THINKING_STYLES, appearance.at("thinkingStyle")) {
-        appearance.put("thinkingStyle", "coast");
+        appearance.put("thinkingStyle", "bands");
     }
     // The font works the same way, in `fontPicked`: the system's face until the person picks one.
     let font = if THEMES.has_font(value.at("font")) { value.text("font") } else { None };
@@ -789,6 +789,10 @@ fn appearance_change(settings: &Value, value: &Value) -> Result<Value> {
     }
     let before = appearance_field(settings.at("appearance"));
     let mut appearance = spread(&before, value);
+    // An older app still offers the old thinking styles: accepted, and the computer keeps its own.
+    if one_of(&OLD_THINKING_STYLES, value.at("thinkingStyle")) {
+        appearance.put("thinkingStyle", before.at("thinkingStyle").clone());
+    }
     let valid = one_of(&["system", "light", "dark"], appearance.at("theme"))
         && THEMES.has_theme(appearance.at("colorTheme"))
         && (appearance.at("darkColorTheme").is_null() || THEMES.has_theme(appearance.at("darkColorTheme")))

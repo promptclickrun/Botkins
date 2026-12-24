@@ -1,0 +1,138 @@
+# Everybody on 0.18.2, the last JavaScript version, moves to the Rust one with the updater that 0.18.2
+# really has, and can go back. On real Linux machines, x64 and arm64.
+#
+# This checkout's Linux packages are built once, as rust-packages.yml does, under the plain version
+# NEW_VERSION. Each scenario then starts on a clean machine: 0.18.2's published files, checked against
+# the Botkins release key, and the new ones, signed with a key made for the run, are served by a
+# stand-in GitHub on the machine itself (names in /etc/hosts, a certificate in the machine's store).
+# In the installed 0.18.2 only the trusted key and its fingerprint are changed, and each job says
+# which bytes. The scripts are in desktop/test/move-from-0.18.2.
+name: Move from 0.18.2
+
+on:
+  push:
+    branches: ["rust-ci-linux-move*", "rust-ci-0.18.3*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: move-from-0.18.2-${{ github.ref }}
+  cancel-in-progress: true
+
+# A step's limit is there to end a hang, not to time it: the install steps wait for the machine's
+# package mirror, which has taken 17 minutes on its own.
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  BOTKINS_TELEMETRY: "0"
+  DO_NOT_TRACK: "1"
+  OLD_VERSION: "0.18.2"
+  # The lead sets the real one later.
+  NEW_VERSION: "0.18.3"
+  T: desktop/test/move-from-0.18.2
+
+jobs:
+  build:
+    name: Build the new version (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, os: ubuntu-latest, triple: x86_64-unknown-linux-gnu }
+    steps:
+      - uses: actions/checkout@v7
+      # Built once: a run that changes only the tests takes the packages of the run before it.
+      - name: The packages of these sources, when they were built before
+        id: packages
+        uses: actions/cache/restore@v5
+        with:
+          path: built
+          key: move-packages-symbols-1-${{ matrix.arch }}-${{ env.NEW_VERSION }}-${{ hashFiles('rust/**', '!rust/tests/**', '!rust/crates/*/tests/**', 'desktop/**', '!desktop/test/**', '!desktop/docs/**') }}
+          lookup-only: true
+      - uses: actions/setup-node@v7
+        if: ${{ steps.packages.outputs.cache-hit != 'true' }}
+        with:
+          node-version: 24
+      - name: Install the Rust toolchain, and what builds for older systems too
+        if: ${{ steps.packages.outputs.cache-hit != 'true' }}
+        run: |
+          rustup toolchain install stable --profile minimal && rustup default stable
+          rustup target add ${{ matrix.triple }}
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install --quiet cargo-zigbuild ziglang
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+      - name: Stamp the version
+        if: ${{ steps.packages.outputs.cache-hit != 'true' }}
+        run: |
+          node -e 'const fs=require("fs"),f="desktop/package.json",p=JSON.parse(fs.readFileSync(f));p.version=process.env.NEW_VERSION;fs.writeFileSync(f,JSON.stringify(p,null,2)+"\n")'
+          grep -m1 '"version"' desktop/package.json
+      # The C library of Debian 10 and RHEL 8, as scripts/build-host.mjs asks for on a Mac.
+      - name: Build the host's programs
+        if: ${{ steps.packages.outputs.cache-hit != 'true' }}
+        working-directory: rust
+        run: |
+          export CARGO_PROFILE_RELEASE_STRIP=none CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
+          BOTKINS_VERSION=$NEW_VERSION cargo zigbuild --release --locked -p bk-host -p bk-compute -p bk-cli --bins --target ${{ matrix.triple }}.2.28
+          echo "BOTKINS_HOST_BIN=$PWD/target/${{ matrix.triple }}/release/botkins-host" >> "$GITHUB_ENV"
+      - name: Package the terminal host and the desktop app
+        if: ${{ steps.packages.outputs.cache-hit != 'true' }}
+        working-directory: desktop
+        env:
+          # The bundled driver's release is looked up at GitHub, which answers nobody for long without a token.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund && node scripts/build-widget-icons.mjs
+          node scripts/package-terminal.mjs --only linux-${{ matrix.arch }} --out ../built
+          npm run build
+          node scripts/package-linux.mjs --only ${{ matrix.arch }} --unsigned
+          cp release/"$NEW_VERSION"/linux/*.tar.gz release/"$NEW_VERSION"/linux/*.AppImage ../built/
+          ls -l ../built
+      - uses: actions/cache/save@v5
+        if: ${{ steps.packages.outputs.cache-hit != 'true' }}
+        with:
+          path: built
+          key: ${{ steps.packages.outputs.cache-primary-key }}
+
+  hang:
+    name: A start that does not open (${{ matrix.n }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - id: packages
+        uses: actions/cache/restore@v5
+        with:
+          path: built
+          key: move-packages-symbols-1-x64-${{ env.NEW_VERSION }}-${{ hashFiles('rust/**', '!rust/tests/**', '!rust/crates/*/tests/**', 'desktop/**', '!desktop/test/**', '!desktop/docs/**') }}
+          fail-on-cache-miss: true
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: Make the machine ready (stand-in GitHub, stand-in model)
+        run: |
+          (cd desktop && npm ci --ignore-scripts --no-audit --no-fund > /dev/null)
+          bash $T/setup.sh desktop built
+      - name: "0.18.2 with data"
+        id: install
+        timeout-minutes: 40
+        run: bash $T/desktop.sh install
+      - name: "the update, so that the new version is unpacked"
+        timeout-minutes: 20
+        run: bash $T/desktop.sh update
+      - name: "starts, many times over"
+        timeout-minutes: 60
+        run: bash $T/desktop.sh hang
+      - name: Keep the logs and the findings
+        if: ${{ always() }}
+        run: bash $T/collect.sh "A start that does not open (${{ matrix.n }})"
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with: { name: "logs-hang-${{ matrix.n }}", path: logs }

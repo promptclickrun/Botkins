@@ -6,6 +6,8 @@
 
 use std::{
     collections::HashMap,
+    io,
+    path::Path,
     sync::{Arc, OnceLock},
     task::Poll,
 };
@@ -18,7 +20,11 @@ use bk_proto::{
 use bk_rt::hub::Listener;
 use parking_lot::Mutex;
 use serde_json::{json, value::RawValue};
-use tokio::sync::watch;
+use tokio::{
+    runtime::Handle,
+    sync::watch,
+    task::{JoinHandle, JoinSet},
+};
 use tokio_util::sync::CancellationToken;
 
 /// Who serves a role.
@@ -123,8 +129,36 @@ impl Hub {
         all
     }
 
+    /// [`Self::listen`], with the connections read and written on a thread that does nothing else. What they ask is still
+    /// worked on here. Part of the workspace asks the app for a key and waits where it stands, holding what others then wait
+    /// for: the app's answer must be read even when every thread here waits for that one.
+    pub fn listen_apart(self: Arc<Self>, address: &Path, closing: CancellationToken) -> io::Result<JoinHandle<()>> {
+        let work = Handle::current();
+        let apart = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let listener = {
+            let _there = apart.enter();
+            bk_rt::hub::listen(address)?
+        };
+        let (done, listened) = tokio::sync::oneshot::channel();
+        std::thread::Builder::new().name("bk-hub".into()).spawn(move || {
+            apart.block_on(async move {
+                self.take(listener, closing, Some(work)).await;
+                let _ = done.send(());
+                // The connections that are still open live here: this thread ends with the process.
+                std::future::pending::<()>().await;
+            });
+        })?;
+        Ok(tokio::spawn(async move {
+            let _ = listened.await;
+        }))
+    }
+
     /// Takes connections until the host stops. Then the others are told, so that they end quietly.
-    pub async fn listen(self: Arc<Self>, mut listener: Listener, closing: CancellationToken) {
+    pub async fn listen(self: Arc<Self>, listener: Listener, closing: CancellationToken) {
+        self.take(listener, closing, None).await;
+    }
+
+    async fn take(self: Arc<Self>, mut listener: Listener, closing: CancellationToken, work: Option<Handle>) {
         // A host that has no file left for a connection stays so for a while: it is said every few seconds, not at each try.
         let mut said: Option<tokio::time::Instant> = None;
         loop {
@@ -142,7 +176,7 @@ impl Hub {
                     }
                 },
             };
-            let connection = Arc::new(Connection { hub: self.clone(), peer: OnceLock::new(), role: OnceLock::new() });
+            let connection = Arc::new(Connection { hub: self.clone(), peer: OnceLock::new(), role: OnceLock::new(), work: work.clone() });
             let peer = Peer::connect(reader, writer, Forward(connection.clone()), Options::default());
             let _ = connection.peer.set(peer);
         }
@@ -165,6 +199,8 @@ struct Connection {
     hub: Arc<Hub>,
     peer: OnceLock<Peer>,
     role: OnceLock<Arc<dyn Handler>>,
+    /// Where what this connection asks is worked on, when it is read on a thread of its own.
+    work: Option<Handle>,
 }
 
 impl Connection {
@@ -218,43 +254,64 @@ fn same(given: &str, own: &str) -> bool {
 
 struct Forward(Arc<Connection>);
 
+/// Does `made` where the work is done. It ends with whoever waits for it, and a panic in it is theirs.
+async fn there<T: Send + 'static>(work: Option<Handle>, made: BoxFuture<T>) -> T {
+    let Some(work) = work else { return made.await };
+    let mut one = JoinSet::new();
+    one.spawn_on(made, &work);
+    match one.join_next().await.expect("one was started") {
+        Ok(done) => done,
+        Err(error) => std::panic::resume_unwind(error.into_panic()),
+    }
+}
+
 impl Handler for Forward {
     fn request(&self, call: Incoming, cancel: CancellationToken) -> BoxFuture<Result<Box<RawValue>, RpcError>> {
-        match self.0.role.get() {
-            Some(handler) => handler.request(call, cancel),
-            None => {
-                let connection = self.0.clone();
-                Box::pin(async move { connection.hello(&call).await })
+        let connection = self.0.clone();
+        let made: BoxFuture<_> = Box::pin(async move {
+            match connection.role.get() {
+                Some(handler) => handler.request(call, cancel).await,
+                None => connection.hello(&call).await,
             }
-        }
+        });
+        Box::pin(there(self.0.work.clone(), made))
     }
 
     fn answer(&self, call: Incoming, cancel: CancellationToken) -> BoxFuture<Result<Answer, RpcError>> {
-        match self.0.role.get() {
-            Some(handler) => handler.answer(call, cancel),
-            None => {
-                let hello = self.request(call, cancel);
-                Box::pin(async move { hello.await.map(Answer::from) })
+        let connection = self.0.clone();
+        let made: BoxFuture<_> = Box::pin(async move {
+            match connection.role.get() {
+                Some(handler) => handler.answer(call, cancel).await,
+                None => connection.hello(&call).await.map(Answer::from),
             }
-        }
+        });
+        Box::pin(there(self.0.work.clone(), made))
     }
 
     fn event(&self, event: Incoming) -> BoxFuture<()> {
-        match self.0.role.get() {
-            Some(handler) => handler.event(event),
-            None => Box::pin(async {}),
-        }
+        let connection = self.0.clone();
+        let made: BoxFuture<()> = Box::pin(async move {
+            if let Some(handler) = connection.role.get() {
+                handler.event(event).await;
+            }
+        });
+        Box::pin(there(self.0.work.clone(), made))
     }
 
     fn replied(&self, id: u64) {
-        if let Some(handler) = self.0.role.get() {
-            handler.replied(id);
+        let Some(handler) = self.0.role.get().cloned() else { return };
+        match &self.0.work {
+            // It goes on with a turn, which is work.
+            Some(work) => drop(work.spawn(async move { handler.replied(id) })),
+            None => handler.replied(id),
         }
     }
 
     fn closed(&self) {
-        if let Some(handler) = self.0.role.get() {
-            handler.closed();
+        let Some(handler) = self.0.role.get().cloned() else { return };
+        match &self.0.work {
+            Some(work) => drop(work.spawn(async move { handler.closed() })),
+            None => handler.closed(),
         }
     }
 }

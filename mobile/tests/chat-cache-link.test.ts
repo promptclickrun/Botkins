@@ -117,6 +117,9 @@ test("a chat opened, left and opened after a restart shows at once, then takes t
   link.primeChat(chat.id);
   let leave = link.watchChat(chat.id, true);
   await until(() => store.useApp.getState().chats[chat.id]?.messages.length === 30, "the chat's page");
+  // A reaction the computer doesn't take says so (the drawer is already closed).
+  await link.attempt(link.reactToMessage(chat.id, 999, null, "🎉"));
+  assert.equal(store.useApp.getState().toast?.tone, "error", "a failed reaction is never silent");
   leave();
   await until(() => inserts(0) === 30, "the chat written on leaving");
 

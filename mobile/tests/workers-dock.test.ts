@@ -829,7 +829,6 @@ test("Composer places dock in-bounds above composer-surface and ChatScreen avoid
     },
     "../voice/api": {
       useDictation: () => ({}),
-      endTalk: () => {},
       startChatVoice: () => {},
       useLiveVoiceReady: () => false,
       useTalk: () => false,

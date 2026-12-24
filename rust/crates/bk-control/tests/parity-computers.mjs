@@ -216,7 +216,9 @@ export async function compareComputers(sides, { run, parsed, normaliser, differe
 
     // ── all of them together ──
     await step(["hosts", "focus", "local"]);
-    await step(["hosts", "unified", "on"]);
+    // The connections have only just begun: whether the first is through already is a matter of milliseconds. The way to
+    // each computer is compared below, once both are there.
+    await step(["hosts", "unified", "on"], (said) => ({ ...said, hosts: said.hosts.map(({ route, transport, ...host }) => host) }));
     await until("saw both", online(["Alpha", "Beta"]));
     await step(["hosts", "list"]);
     await step(["status"], computersIn);

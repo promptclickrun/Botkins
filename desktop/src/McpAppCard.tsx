@@ -5,11 +5,12 @@
 // over postMessage with the official AppBridge, which has no MCP client here: each call it makes goes
 // to the computer ("mcpApps.callTool", "mcpApps.readResource"), which sends it only to the card's own
 // server and checks the chat's access each time. A tool that may change something, and a link, ask
-// the person first, in the card. Showing the card again never runs the tool again.
+// the person first, in the card. Showing the card again never runs the tool again. The view's own
+// full screen takes the card to the top layer (a popover): the frame is never moved or loaded again.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { PanelRight, PanelRightClose } from "lucide-react";
+import { AppWindow, PanelRight, PanelRightClose, X } from "lucide-react";
 import A2uiSurface from "./A2uiSurface";
-import { appSurface } from "./shared/statusSurface";
+import { appSurface, repeatsName } from "./shared/statusSurface";
 import { AppBridge, PostMessageTransport, type McpUiHostContext } from "@modelcontextprotocol/ext-apps/app-bridge";
 import { APPEARANCE_EVENT } from "./appearance";
 import { FrostSheet } from "./FrostSheet";
@@ -31,6 +32,20 @@ type Ask = { text: string; yes: string; answer: (yes: boolean) => void };
 // MCP Apps calls a view alongside the conversation "pip". The host owns the
 // destination; an app can only request a mode, never supply a card or URL.
 export type AppMode = "inline" | "pip";
+/** A lookup the bot made for itself (`quiet`): one line of the turn's work, which opens its app. */
+export function QuietApp({ chatId, card, open, expanded }: { chatId: string; card: Card; open?: () => void; expanded?: boolean }) {
+  const [own, setOwn] = useState(false);
+  const name = card.title || card.tool;
+  return (
+    <div className="mcp-app-quiet">
+      <AppWindow size={14} aria-hidden="true" />
+      <span>{name}</span>
+      <button type="button" className="link-button" aria-label={"Open " + name} aria-haspopup="dialog" aria-expanded={open ? !!expanded : own} onClick={open ?? (() => setOwn(true))}>Open app</button>
+      {own && <FrostSheet title={name} close={() => setOwn(false)}><McpAppCard chatId={chatId} card={card} /></FrostSheet>}
+    </div>
+  );
+}
+
 export function McpAppCard({ chatId, card, mode = "inline", changeMode }: {
   chatId: string; card: Card; mode?: AppMode; changeMode?: (mode: AppMode) => void;
 }) {
@@ -42,6 +57,11 @@ export function McpAppCard({ chatId, card, mode = "inline", changeMode }: {
   const [phase, setPhase] = useState<"loading" | "ready" | "failed">("loading");
   const [height, setHeight] = useState(220);
   const [ask, setAsk] = useState<Ask | null>(null);
+  const section = useRef<HTMLElement>(null);
+  const [full, setFull] = useState(false);
+  const fullRef = useRef(false);
+  /** Tells the view its mode and room as they are now; set while the bridge is up. */
+  const tell = useRef<() => void>(undefined);
 
   useEffect(() => {
     let live = true;
@@ -77,15 +97,32 @@ export function McpAppCard({ chatId, card, mode = "inline", changeMode }: {
             },
           });
         });
-    const context: McpUiHostContext = {
-      theme: theme(), platform: "desktop", displayMode: mode,
-      availableDisplayModes: canSwitch ? ["inline", "pip"] : [mode],
-      toolInfo: { tool: { ...view.tool, inputSchema: { type: "object", ...view.tool.inputSchema } } },
-      ...(mode === "inline" && { containerDimensions: { maxHeight: MAX } }),
+    const element = ref.current!;
+    // The chat's sheet grows with the view (at most MAX); the side pane and full screen fix its height.
+    const now = (): McpUiHostContext => {
+      const box = element.getBoundingClientRect();
+      const width = Math.round(box.width), height = Math.round(box.height);
+      const fixed = fullRef.current || mode === "pip";
+      return {
+        theme: theme(), platform: "desktop", displayMode: fullRef.current ? "fullscreen" : mode,
+        availableDisplayModes: canSwitch ? ["inline", "pip", "fullscreen"] : [mode, "fullscreen"],
+        toolInfo: { tool: { ...view.tool, inputSchema: { type: "object", ...view.tool.inputSchema } } },
+        ...(fixed ? width && { containerDimensions: { width, height } } : { containerDimensions: { ...(width && { width }), maxHeight: MAX } }),
+      };
     };
+    const context = now();
     const bridge = new AppBridge(null, { name: "Botkins", version: "1" }, { openLinks: {}, serverTools: {}, serverResources: {} }, { hostContext: context });
     bridge.onrequestdisplaymode = async ({ mode: requested }) => {
-      if (!open || switching || asking || !change.current || requested === mode || (requested !== "inline" && requested !== "pip")) return { mode };
+      const shown = fullRef.current ? "fullscreen" : mode;
+      if (!open || switching || asking) return { mode: shown };
+      if (requested === "fullscreen") {
+        // A page may not open itself: the person is in it and has just done something (the browser's own record).
+        if (!fullRef.current && !(document.activeElement === element && navigator.userActivation.isActive)) return { mode: shown };
+        setFull(true);
+        return { mode: requested };
+      }
+      setFull(false);
+      if (!change.current || requested === mode || (requested !== "inline" && requested !== "pip")) return { mode };
       // The SDK posts the reply after this handler returns. Start teardown in
       // the next task so the frame receives that reply before React removes it.
       switching = true;
@@ -127,7 +164,7 @@ export function McpAppCard({ chatId, card, mode = "inline", changeMode }: {
       await api.openLink(url);
       return {};
     };
-    if (mode === "inline") bridge.onsizechange = ({ height: next }) => setHeight((now) => clamp(next, now));
+    if (mode === "inline") bridge.onsizechange = ({ height: next }) => { if (!fullRef.current) setHeight((was) => clamp(next, was)); };
     bridge.oninitialized = () => {
       if (!open) return;
       setPhase("ready");
@@ -136,30 +173,68 @@ export function McpAppCard({ chatId, card, mode = "inline", changeMode }: {
     };
     void bridge.connect(new PostMessageTransport(frame, frame));
     const late = setTimeout(() => open && setPhase((now) => (now === "loading" ? "failed" : now)), PATIENCE);
-    const retheme = () => bridge.setHostContext({ ...context, theme: theme() });
-    window.addEventListener(APPEARANCE_EVENT, retheme);
+    const update = () => bridge.setHostContext(now());
+    tell.current = update;
+    window.addEventListener(APPEARANCE_EVENT, update);
+    // Sends only what changed: a resized window, pane or text size.
+    const resized = new ResizeObserver(update);
+    resized.observe(element);
     return () => {
       open = false;
       asking?.(false);
       clearTimeout(late);
-      window.removeEventListener(APPEARANCE_EVENT, retheme);
+      window.removeEventListener(APPEARANCE_EVENT, update);
+      resized.disconnect();
+      tell.current = undefined;
       if (!switching) void bridge.teardownResource({}).catch(() => {});
       void bridge.close().catch(() => {});
     };
   }, [view, chatId, card.id, mode, canSwitch]);
 
+  useEffect(() => { if (phase === "failed") setFull(false); }, [phase]);
+  useLayoutEffect(() => {
+    const node = section.current;
+    if (!node || !full) return;
+    fullRef.current = true;
+    node.setAttribute("popover", "manual");
+    node.showPopover();
+    tell.current?.();
+    // Escape leaves full screen before it closes the sheet around the card.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || node.querySelector(".mcp-app-ask") || document.querySelector("[role=alertdialog]")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setFull(false);
+    };
+    window.addEventListener("keydown", escape, true);
+    return () => {
+      fullRef.current = false;
+      window.removeEventListener("keydown", escape, true);
+      node.hidePopover();
+      node.removeAttribute("popover");
+      tell.current?.();
+    };
+  }, [full]);
+
   const name = card.title || card.tool;
   return (
     <section
+      ref={section}
+      data-full={full || undefined}
       className={"mcp-app-card" + (mode === "inline" ? " chat-card" : "") + (view?.prefersBorder === false ? " borderless" : "")}
       data-card-capture="true"
       data-card-title={name}
       aria-label={name + " from " + card.server}
     >
-      {mode === "pip" && phase !== "failed" ? <span className="muted">{card.server}</span> : (
+      {full ? (
+        <div className="mcp-app-bar">
+          <strong>{name}</strong>
+          <button type="button" className="secondary" aria-label={"Close " + name} onClick={() => setFull(false)}><X size={16} aria-hidden="true" /> Close</button>
+        </div>
+      ) : mode === "pip" && phase !== "failed" ? <span className="muted">{repeatsName(card.server, name) ? "" : card.server}</span> : (
         <div role="status"><A2uiSurface chatId={chatId} surface={appSurface(card, phase === "failed")} /></div>
       )}
-      {changeMode && phase === "ready" && (
+      {changeMode && phase === "ready" && !full && (
         <button type="button" className="secondary mcp-app-mode" disabled={!!ask} onClick={() => changeMode(mode === "inline" ? "pip" : "inline")}>
           {mode === "inline" ? <><PanelRight size={16} aria-hidden="true" /> Open in side pane</> : <><PanelRightClose size={16} aria-hidden="true" /> Back to chat</>}
         </button>
@@ -167,7 +242,7 @@ export function McpAppCard({ chatId, card, mode = "inline", changeMode }: {
       {phase !== "failed" && (
         view && (
           <div className={"mcp-app-frame" + (phase === "loading" ? " loading" : "")}>
-            <iframe ref={ref} title={name} src={"botkins-app://mcpview-" + card.id + "/"} sandbox="allow-scripts" referrerPolicy="no-referrer" style={{ height: mode === "pip" ? "100%" : height }} />
+            <iframe ref={ref} title={name} src={"botkins-app://mcpview-" + card.id + "/"} sandbox="allow-scripts" referrerPolicy="no-referrer" style={{ height: full || mode === "pip" ? "100%" : height }} />
           </div>
         )
       )}

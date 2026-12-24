@@ -13,6 +13,7 @@ pub mod harness_link;
 pub mod harness_role;
 pub mod hub;
 pub mod link;
+pub mod own_folder;
 pub mod platform;
 pub mod shell;
 pub mod supervisor;

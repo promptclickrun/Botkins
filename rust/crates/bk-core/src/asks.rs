@@ -350,6 +350,11 @@ impl Asks {
         self.open.lock().insert(id.clone(), entry);
         // Whoever stops waiting takes the card away with them.
         let mut guard = Guard { asks: self.clone(), ws: ws.clone(), id: id.clone(), over: false };
+        // After a restart the turn goes on whenever that is: it waits for the person, and the call that asks hasn't run.
+        if let Some(turn) = &turn {
+            let waits = json!({"id": id, "call": shown.at("toolCallId")});
+            turn.change_run(&mut ws.write(), |run| run.extra.object_mut("recovery").list_mut("asks").push(waits));
+        }
         if grouped {
             self.keep(ws);
         }
@@ -380,6 +385,15 @@ impl Asks {
             }
         };
         guard.over = self.open.lock().get(&id).is_none_or(|entry| entry.detached);
+        if let Some(turn) = turn.as_ref().filter(|_| !ws.is_closing()) {
+            turn.change_run(&mut ws.write(), |run| {
+                let recovery = run.extra.object_mut("recovery");
+                recovery.list_mut("asks").retain(|ask| ask.text("id") != Some(&id));
+                if recovery.list("asks").is_empty() {
+                    recovery.shift_remove("asks");
+                }
+            });
+        }
         Ok(answered)
     }
 

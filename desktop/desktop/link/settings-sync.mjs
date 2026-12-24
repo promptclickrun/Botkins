@@ -16,7 +16,9 @@ export const AVATAR_MODEL_CAP = "avatar-generation-v2";
 export function requiresAvatarCapability(method, args) {
   return (method === "setModel" && args[0] === "avatar") || (method === "avatars.generate" && Object.hasOwn(args[0] ?? {}, "refine"));
 }
-export const THINKING_STYLES = ["coast", "current", "orbit"];
+export const THINKING_STYLES = ["bands", "peek", "crew", "juggle", "melt"];
+/** The styles before these. A saved one becomes Bands; one an older app sends is accepted and left alone. */
+export const OLD_THINKING_STYLES = ["coast", "current", "orbit"];
 
 function patchesComputerUse(method, args, key) {
   const patch = args[0];
@@ -63,7 +65,7 @@ export const DEFAULT_CHAT_DISPLAY = Object.freeze({
   thinking: "folded",
   updates: true,
   foldFinishedSteps: true,
-  completionPosition: "latest",
+  completionPosition: "beginning",
   botTap: "main",
   busyDelivery: "steer",
   richCards: true,
@@ -77,9 +79,19 @@ export const DEFAULT_CHAT_DISPLAY = Object.freeze({
   usageLineShows: "cost",
 });
 
+/**
+ * A saved record without a completion position nobody chose. Records are saved whole, so "latest" without
+ * `completionPicked` was the old default: without it, the record takes today's.
+ */
+export function chosenChatDisplay(record) {
+  if (!record || typeof record !== "object" || record.completionPicked === true) return record;
+  const { completionPosition: _unchosen, ...rest } = record;
+  return rest;
+}
+
 /** Validates and merges a partial `settings.chatDisplay` patch against `current`. */
 export function chatDisplayField(value, current = DEFAULT_CHAT_DISPLAY) {
-  const base = { ...DEFAULT_CHAT_DISPLAY, ...(current && typeof current === "object" && !Array.isArray(current) ? current : {}) };
+  const base = { ...DEFAULT_CHAT_DISPLAY, ...(current && typeof current === "object" && !Array.isArray(current) ? chosenChatDisplay(current) : {}) };
   if (value === undefined || value === null) return base;
   if (typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid chat display setting");
   const next = { ...base };
@@ -101,6 +113,8 @@ export function chatDisplayField(value, current = DEFAULT_CHAT_DISPLAY) {
       case "completionPosition":
         if (!CHAT_COMPLETION_POSITIONS.includes(entry)) throw new Error("Choose latest or beginning");
         next.completionPosition = entry;
+        // Naming it is choosing it, from an older app too.
+        next.completionPicked = true;
         break;
       case "botTap":
         if (!CHAT_BOT_TAPS.includes(entry)) throw new Error("Choose main, latest, or new");
@@ -128,6 +142,7 @@ export function chatDisplayField(value, current = DEFAULT_CHAT_DISPLAY) {
       case "timestamps":
       case "realtimeReactions":
       case "usageLine":
+      case "completionPicked":
         if (typeof entry !== "boolean") throw new Error("Choose on or off for " + key);
         next[key] = entry;
         break;
@@ -187,7 +202,7 @@ export function cleanChatDisplay(value) {
   if (CHAT_BUSY_DELIVERIES.includes(value.busyDelivery)) out.busyDelivery = value.busyDelivery;
   if (CHAT_USAGE_LINES.includes(value.usageLineShows)) out.usageLineShows = value.usageLineShows;
   if (CHAT_WORK.includes(value.work)) out.work = value.work;
-  for (const key of ["updates", "showThinking", "tools", "foldFinishedSteps", "richCards", "markdown", "highlight", "wrapCode", "timestamps", "usageLine", "realtimeReactions"]) {
+  for (const key of ["updates", "showThinking", "tools", "foldFinishedSteps", "completionPicked", "richCards", "markdown", "highlight", "wrapCode", "timestamps", "usageLine", "realtimeReactions"]) {
     if (typeof value[key] === "boolean") out[key] = value[key];
   }
   return Object.keys(out).length ? out : null;
@@ -464,8 +479,9 @@ export function hostAppearanceToMobilePrefs(appearance) {
   if (typeof appearance.backdrop === "string" && ["clean", "mesh", "botkins", "grid"].includes(appearance.backdrop)) {
     patch.backdrop = appearance.backdrop;
   }
-  if (appearance.thinkingStyle !== undefined) {
-    patch.thinkingStyle = THINKING_STYLES.includes(appearance.thinkingStyle) ? appearance.thinkingStyle : "coast";
+  // An older computer still holds an old style: the phone keeps its own pick.
+  if (THINKING_STYLES.includes(appearance.thinkingStyle)) {
+    patch.thinkingStyle = appearance.thinkingStyle;
   }
   if (typeof appearance.font === "string" && appearance.font) {
     patch.font = appearance.font;

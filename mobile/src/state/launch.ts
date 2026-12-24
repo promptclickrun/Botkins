@@ -77,3 +77,6 @@ export function linkBannerTone(kind: LinkBannerKind): LinkBannerTone | undefined
   if (kind === "revoked") return "danger";
   return undefined;
 }
+
+/** Whether a computer this phone already synced with still counts as there: up, or slow to answer once. A second missed answer makes it offline. */
+export const stillThere = (link: LinkState | undefined): boolean => link === "online" || link === "connecting";

@@ -31,7 +31,7 @@ import Today from "./Today";
 import type { Artifact, BoardItem, Bot, State } from "./types";
 import type { ChildWorkRow } from "./shared/childWork";
 import { ActivityPage } from "./Work";
-import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
+import { isQuietRoutineChat, isUnread } from "../desktop/link/routine-chat.mjs";
 import "./agents.css";
 import "./botSpace.css";
 import "./face/faceParts.css";
@@ -172,7 +172,7 @@ function openFile(state: State, item: Artifact, fail: (e: unknown) => void) {
   void (item.url ? window.botkins.openLink(item.url) : remote ? window.botkins.artifactCopy(item.id, "open") : window.botkins.openChatPath(item.path, "open")).catch(fail);
 }
 
-const isRoutineOf = (state: State) => (state.settings.showRoutineChats ? undefined : (chat: State["chats"][number]) => isRoutineChat(chat));
+const isRoutineOf = (state: State) => (state.settings.showRoutineChats ? undefined : (chat: State["chats"][number]) => isQuietRoutineChat(chat));
 
 type Go = (view: BotView, more?: Partial<BotPlace>) => void;
 
@@ -218,7 +218,7 @@ function BotHome(props: Props & { colors: ReturnType<typeof faceColors>; go: Go 
     feed: () => cardRows("feed"),
     idea: () => cardRows("idea"),
     goal: () => cardRows("goal"),
-    threads: () => threads.slice(0, PEEK).map((c) => <FaceRow key={c.id} icon={c.botIds && c.botIds.length > 1 ? <Users size={20} /> : <MessageSquare size={20} />} title={c.title} time={shortTime(c.time)} unread={c.unread} onClick={() => actions.open(c.id)} />),
+    threads: () => threads.slice(0, PEEK).map((c) => <FaceRow key={c.id} icon={c.botIds && c.botIds.length > 1 ? <Users size={20} /> : <MessageSquare size={20} />} title={c.title} time={shortTime(c.time)} unread={isUnread(c)} onClick={() => actions.open(c.id)} />),
     work: () => openTasks.slice(0, PEEK).map((t) => <FaceRow key={t.id} icon={<ListChecks size={20} />} title={t.title} sub={TASK_WORDS[t.status]} onClick={() => go("work", { item: t.id })} />),
     activity: () => rows.slice(0, PEEK).map((row) => {
       const Icon = ACTIVITY_ICONS[row.kind];

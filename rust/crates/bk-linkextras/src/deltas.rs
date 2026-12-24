@@ -55,9 +55,108 @@ impl Snapshot {
     }
 }
 
+/// One chat's row as text: whole, and without its context, which a session with "chat-row-deltas" reads apart.
+#[derive(Clone, Debug)]
+pub struct ChatRow {
+    pub whole: Arc<str>,
+    lean: Arc<str>,
+}
+
+impl ChatRow {
+    pub fn of(row: &Value) -> Self {
+        let whole: Arc<str> = js::stringify(row).into();
+        let lean = match row.as_object().filter(|fields| fields.contains_key("context")) {
+            Some(fields) => {
+                let mut fields = fields.clone();
+                fields.shift_remove("context");
+                js::stringify(&Value::Object(fields)).into()
+            }
+            None => whole.clone(),
+        };
+        Self { whole, lean }
+    }
+}
+
+/// The rows of all chats, by id and in order. A workspace can have thousands, of which one changed: the text of the others
+/// is shared from one set to the next, and nothing is read back from it.
+#[derive(Debug, Default)]
+pub struct ChatRows {
+    rows: IndexMap<String, ChatRow>,
+}
+
+impl ChatRows {
+    /// None when two rows have the same id, or one has none: such a part is told as a whole.
+    pub fn new(rows: impl IntoIterator<Item = (String, ChatRow)>) -> Option<Self> {
+        let mut held = IndexMap::new();
+        for (id, row) in rows {
+            if id.is_empty() || held.insert(id, row).is_some() {
+                return None;
+            }
+        }
+        Some(Self { rows: held })
+    }
+
+    pub fn get(&self, id: &str) -> Option<&ChatRow> {
+        self.rows.get(id)
+    }
+
+    fn list<'a>(texts: impl Iterator<Item = &'a Arc<str>> + Clone) -> String {
+        let mut out = String::with_capacity(2 + texts.clone().map(|text| text.len() + 1).sum::<usize>());
+        out.push('[');
+        for (at, text) in texts.enumerate() {
+            if at > 0 {
+                out.push(',');
+            }
+            out.push_str(text);
+        }
+        out.push(']');
+        out
+    }
+
+    /// The part "chats" as text.
+    pub fn whole(&self) -> String {
+        Self::list(self.rows.values().map(|row| &row.whole))
+    }
+
+    fn lean(&self) -> String {
+        Self::list(self.rows.values().map(|row| &row.lean))
+    }
+
+    /// What `rows_delta` and `patch_of` say, from the texts. None when nothing changed.
+    fn patch(&self, before: &Self, base: Option<i64>) -> Option<String> {
+        let same = |a: &Arc<str>, b: &Arc<str>| Arc::ptr_eq(a, b) || a == b;
+        let changed = |(id, row): &(&String, &ChatRow)| !before.rows.get(*id).is_some_and(|held| same(&held.lean, &row.lean));
+        let set: Vec<&Arc<str>> = self.rows.iter().filter(changed).map(|(_, row)| &row.lean).collect();
+        let ids = |ids: &[&String]| js::stringify(&ids.iter().map(|id| Value::from(id.as_str())).collect::<Vec<_>>().into());
+        let removed: Vec<&String> = before.rows.keys().filter(|id| !self.rows.contains_key(*id)).collect();
+        let kept = before.rows.keys().filter(|id| self.rows.contains_key(*id));
+        let resulting = kept.chain(self.rows.keys().filter(|id| !before.rows.contains_key(*id)));
+        let reordered = !resulting.eq(self.rows.keys());
+        if set.is_empty() && removed.is_empty() && !reordered {
+            return None;
+        }
+        let mut out = format!("{{\"patch\":\"chats\",\"base\":{}", base.map_or_else(|| "null".to_owned(), |base| base.to_string()));
+        if !set.is_empty() {
+            out.push_str(",\"set\":");
+            out.push_str(&Self::list(set.into_iter()));
+        }
+        if !removed.is_empty() {
+            out.push_str(",\"remove\":");
+            out.push_str(&ids(&removed));
+        }
+        if reordered {
+            out.push_str(",\"order\":");
+            out.push_str(&ids(&self.rows.keys().collect::<Vec<_>>()));
+        }
+        out.push('}');
+        Some(out)
+    }
+}
+
 #[derive(Debug)]
 enum Baseline {
     Rows(Rows),
+    Chats(Arc<ChatRows>),
     Steps { id: String, metadata: Value, rows: Rows },
     Page(Box<Page>),
 }
@@ -380,9 +479,25 @@ pub struct Part {
     page_light: OnceLock<Delivery>,
     page_full: OnceLock<Delivery>,
     other: OnceLock<Arc<Part>>,
+    /// The rows it is made of, when it is the list of chats.
+    chats: Option<Arc<ChatRows>>,
 }
 
 impl Part {
+    /// The list of chats, with its rows.
+    pub fn of_chats(version: i64, json: impl Into<Arc<str>>, rows: Arc<ChatRows>) -> Self {
+        Self { chats: Some(rows), ..Self::new(version, json) }
+    }
+
+    /// The same text under another version: somebody's own cut that takes this part as it is.
+    pub fn again(&self, version: i64) -> Self {
+        Self { chats: self.chats.clone(), ..Self::new(version, self.json.clone()) }
+    }
+
+    pub fn chats(&self) -> Option<&Arc<ChatRows>> {
+        self.chats.as_ref()
+    }
+
     pub fn new(version: i64, json: impl Into<Arc<str>>) -> Self {
         Self {
             version,
@@ -393,6 +508,7 @@ impl Part {
             page_light: OnceLock::new(),
             page_full: OnceLock::new(),
             other: OnceLock::new(),
+            chats: None,
         }
     }
 
@@ -483,6 +599,9 @@ fn rows_of(baseline: &Baseline) -> Option<&Rows> {
 /// none when no row changed (only a context did): the part is then not sent, and the client moves
 /// its base to the new version.
 pub fn chat_rows_for(part: &Part, previous: Option<&Arc<Snapshot>>, acknowledged: Option<i64>) -> Result<Delivered> {
+    if let (None, Some(rows)) = (part.chat_rows.get(), &part.chats) {
+        let _ = part.chat_rows.set(Delivery::new(rows.lean().into(), Some(Baseline::Chats(rows.clone())), part.version));
+    }
     if part.chat_rows.get().is_none() {
         let rows = part.parse()?;
         let lean = match rows {
@@ -504,6 +623,9 @@ pub fn chat_rows_for(part: &Part, previous: Option<&Arc<Snapshot>>, acknowledged
     }
     let delivery = part.chat_rows.get().ok_or_else(|| Error::new("no delivery"))?;
     Ok(delivery.deliver(previous, acknowledged, |before, now| {
+        if let (Baseline::Chats(before), Baseline::Chats(now)) = (&before.baseline, &now.baseline) {
+            return now.patch(before, acknowledged).map_or(Made::Empty, |text| Made::Patch { text, progress: false });
+        }
         let (Some(before), Some(now)) = (rows_of(&before.baseline), rows_of(&now.baseline)) else { return Made::None };
         let delta = rows_delta(before, now);
         if delta.is_empty() { Made::Empty } else { Made::Patch { text: js::stringify(&patch_of("chats", acknowledged, None, None, &delta)), progress: false } }

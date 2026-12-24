@@ -34,6 +34,14 @@ test("Settings: orchestration rules list, edit with catalog choices, preview, sa
       loader: "tsx", resolveDir: fileURLToPath(new URL("../src/", import.meta.url)),
     },
     bundle: true, write: false, jsx: "automatic", outdir: "out", loader: { ".ttf": "empty", ".png": "empty", ".svg": "empty", ".webp": "empty", ".woff2": "empty" },
+    // The thinking slider's characters come from Vite's kit (virtual:botkins-kit); this page draws none.
+    plugins: [{
+      name: "no-avatar-kit",
+      setup(b) {
+        b.onResolve({ filter: /^\.\.?\/(Avatar|botkins)$/ }, (args) => ({ path: args.path, namespace: "no-avatar" }));
+        b.onLoad({ filter: /.*/, namespace: "no-avatar" }, () => ({ contents: "export const botkinArt = () => () => {}; export const useAvatarAnimations = () => false;", loader: "js" }));
+      },
+    }],
   });
   const { chromium } = await import("playwright-core");
   const browser = await chromium.launch({ executablePath, headless: true });
@@ -81,7 +89,7 @@ test("Settings: orchestration rules list, edit with catalog choices, preview, sa
   await sheet.getByLabel("Work", { exact: true }).selectOption("subagent");
   await sheet.getByLabel("Provider").selectOption("p1");
   await sheet.getByLabel("Model match").selectOption("model");
-  await sheet.getByLabel("Default thinking").selectOption("low");
+  await sheet.getByRole("slider", { name: "Default thinking" }).press("Home");
   await sheet.getByRole('button', { name: 'Save' }).click();
   await sheet.getByRole('alert').filter({ hasText: /Choose a model/ }).waitFor();
   assert.equal(calls.filter(([name]) => name === 'save').length, 0);
@@ -90,10 +98,13 @@ test("Settings: orchestration rules list, edit with catalog choices, preview, sa
   assert.deepEqual(await allowed.getByRole("checkbox").evaluateAll((boxes) => boxes.map((b) => b.parentElement.textContent.trim())), ["Low", "Medium"]);
   await allowed.getByLabel("Low").check();
   await allowed.getByLabel("Medium").check();
-  await sheet.getByLabel("Default thinking").selectOption("low");
+  await sheet.getByRole("slider", { name: "Default thinking" }).press("Home");
   await page.waitForFunction(() => /Runs on Provider One Model A Mini · Low · 2 rules apply/.test(document.querySelector(".orch-preview")?.textContent ?? ""));
   if (process.env.OUT) await page.screenshot({ path: process.env.OUT + "/orchestration-rule-editor.png", fullPage: true });
-  const preview = calls.findLast(([name]) => name === "previewOrchestration")[1];
+  // Right after a click the page can still show the line from before Medium was checked, so wait for the whole draft.
+  const lastPreview = () => calls.findLast(([name]) => name === "previewOrchestration")[1];
+  for (let i = 0; i < 80 && lastPreview().rules[2]?.allowedEfforts?.length !== 2; i++) await page.waitForTimeout(50);
+  const preview = lastPreview();
   assert.equal(preview.rules.length, 3, "the draft is previewed with the saved rules");
   assert.deepEqual(preview.rules[2], { id: preview.rules[2].id, provider: "p1", model: "model-a-mini", role: "subagent", defaultEffort: "low", allowedEfforts: ["low", "medium"] });
 

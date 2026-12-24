@@ -22,7 +22,7 @@
 .guest-dialog::backdrop { background: rgb(0 0 0 / .42); }
 .guest-dialog p { margin: 0; }
 .guest-top { display: flex; align-items: center; gap: 8px; }
-.guest-dialog h2 { margin: 0; outline: none; font: 780 calc(28px * var(--text-scale)) / 1.08 var(--face-display); letter-spacing: -.035em; }
+.guest-dialog h2 { margin: 0; outline: none; font: 780 calc(28px * var(--text-scale)) / 1.08 var(--face-display); letter-spacing: -.02em; }
 .guest-dialog :is(h3, h4, legend, b, strong, .guest-field) { font-family: var(--face-display); }
 .guest-dialog :is(.guest-back, .guest-quiet, .guest-off) {
   all: unset;

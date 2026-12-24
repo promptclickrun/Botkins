@@ -14,7 +14,7 @@ export const CONTROLS: Partial<Record<SectionId, readonly string[]>> = {
   ],
   sliders: ["Thinking style"],
   chats: [
-    "Bot replies in bubbles", "Work in chat", "Updates", "Thinking", "Tool calls", "Real-time emoji reactions", "Show routine chats", "Show usage under replies", "Show", "When sending during a reply",
+    "Bot replies in bubbles", "Work in chat", "Updates", "Thinking", "Tool calls", "Real-time emoji reactions", "Animate replies", "Show routine chats", "Show usage under replies", "Show", "When sending during a reply",
     "Position after response completes", "Default project", "Proactive signals", "Auto-summarize", "Bots learn from chats", "Background upkeep", "Changes per review",
     "Share memory bank across bots", "Personal continuity context", "Approval level", "Remembered approvals", "Custom question instructions",
   ],

@@ -269,6 +269,9 @@ pub struct Reply {
 
 const NO_TURNS: &str = "This host can't run a bot's turn.";
 
+/// Gives a display that a turn controls the person's words. Whether it took them.
+pub type Corrects = Arc<dyn Fn(String) -> BoxFuture<Result<bool>> + Send + Sync>;
+
 /// The turn engine. `options` of a message are the ones the apps send with it (`attachments`,
 /// `quote`, `author`, `from`, `taskId` and so on).
 pub trait Engine: Send + Sync {
@@ -316,6 +319,9 @@ pub trait Engine: Send + Sync {
     ) -> BoxFuture<Value> {
         Box::pin(async { json!({"steered": false, "reason": "not_steerable"}) })
     }
+    /// What the person says goes straight to the display this turn controls from now on, also while its model waits for the
+    /// tool; `None` when the turn lets go of the display.
+    fn corrects_display(&self, _ws: &Arc<Workspace>, _turn: &Arc<Turn>, _how: Option<Corrects>) {}
     fn is_compacting(&self, _chat: &str) -> bool {
         false
     }
@@ -809,6 +815,10 @@ pub trait Policy: Send + Sync {
     /// "deferred" when tools are found on demand on Botkins' harness, else "always".
     fn loading(&self, _state: &State) -> &'static str {
         "always"
+    }
+    /// Whether a tool is known to change nothing, by its name alone. False when that isn't known.
+    fn only_reads(&self, _tool: &str) -> bool {
+        false
     }
 }
 

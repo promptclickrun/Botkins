@@ -12,7 +12,7 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-use bk_base::{Json, Map, Result, Value, js, json, refuse};
+use bk_base::{Json, JsonMut, Map, Result, Value, js, json, refuse};
 use bk_state::{Chat, Message, Run, State};
 use regex::Regex;
 
@@ -357,6 +357,34 @@ pub fn chat_card(chat: &Chat) -> Value {
 /// sends to.
 pub fn is_routine_chat(chat: &Chat) -> bool {
     chat.schedules.iter().flatten().any(|entry| entry.yes("routine"))
+}
+
+/// Of a routine's own chat: why it is unread, which it otherwise never is.
+pub const UNREAD_FOR: &str = "unreadFor";
+
+/// Whether the chat has something new for the person. What a routine says lives with the routine, so its own chat has
+/// something new only when a run of it was cut off.
+pub fn is_unread(chat: &Chat) -> bool {
+    chat.unread == Some(true) && (!is_routine_chat(chat) || chat.extra.text(UNREAD_FOR) == Some("interrupted"))
+}
+
+/// The person has seen the chat.
+pub fn mark_read(chat: &mut Chat) {
+    chat.unread = Some(false);
+    chat.extra.shift_remove(UNREAD_FOR);
+}
+
+/// Marks the chat of a routine's run that ended as interrupted, whatever the routine's alerts are: the person finds out that
+/// it did not get to its end. Not for the refresh of a panel or a Proactive check, which have a place of their own for it.
+pub fn mark_interrupted(chat: &mut Chat, run: &Run) {
+    let routine = !run.extra.at("scheduleId").is_null() && run.panel_id.is_none() && !run.extra.truthy("proactive");
+    if run.status != "Interrupted" || !routine || chat.extra.truthy("temporary") {
+        return;
+    }
+    chat.unread = Some(true);
+    if is_routine_chat(chat) {
+        chat.extra.put(UNREAD_FOR, "interrupted");
+    }
 }
 
 /// Everybody the state and the team know, read together.

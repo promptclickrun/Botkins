@@ -1039,6 +1039,8 @@ export class Routines {
           ...(textFromCards ? { textFromCards: true } : {}),
           time,
           ...(a2uiSurfaces ? { a2uiSurfaces } : {}),
+          // Which routine sent it, so the chat can keep it with its other updates ("chat-updates-v1").
+          ...(!run.proactive && { fromRoutine: { id: entry.id, name: entry.name } }),
           ...(run.proactive && { proactiveRunId: run.id, alert: this.ws.proactive.alertOf(run, proactiveCheck) }),
         });
         this.ws.artifactEvents?.messages(target);
