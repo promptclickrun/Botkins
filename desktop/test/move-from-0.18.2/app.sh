@@ -119,6 +119,31 @@ look() {
   say "Check: $(json '.status' <<< "$answer"), latest $(json '.latest' <<< "$answer"), can install: $(json '.canInstall' <<< "$answer") $(json '.message' <<< "$answer")"
 }
 
+# Settings → About, "Go back to an earlier version": its button pressed as a person does, with a yes to its question.
+# Prints the button's words and the question's.
+press_back() {
+  win "(async () => {
+    const button = () => {
+      const label = [...document.querySelectorAll('.set-row label')].find((one) => one.textContent === 'Go back to an earlier version');
+      const found = label && document.getElementById(label.htmlFor);
+      return found && !found.disabled ? found : null;
+    };
+    for (let tries = 0; tries < 150 && !button(); tries++) {
+      // After an update from 0.18.2 the app first offers a profile, over everything else, Settings too.
+      const no = [...document.querySelectorAll('button')].find((one) => one.textContent.trim() === 'Continue without a profile');
+      if (no && !no.disabled) no.click();
+      if (tries % 5 === 0) window.dispatchEvent(new CustomEvent('botkins-open-settings', { detail: 'about' }));
+      await new Promise((done) => setTimeout(done, 200));
+    }
+    if (!button()) return { pressed: '', page: document.body.innerText.slice(-1500) };
+    const pressed = button().textContent;
+    let asked = '';
+    window.confirm = (question) => { asked = question; return true; };
+    button().click();
+    return { pressed, asked };
+  })()"
+}
+
 # Printed whole when it finds something: what a desktop on a test machine lacks is no fault of the move.
 app_doctor() {
   bk doctor > "$MOVE/doctor.txt" 2>&1 || true

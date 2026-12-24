@@ -25,6 +25,9 @@ case $(uname -m) in
   aarch64 | arm64) ARCH=arm64 SUFFIX=-arm64 ;;
   *) echo "No Botkins for $(uname -m)" >&2; exit 2 ;;
 esac
+# SIGNED=1: the new version is a published release with its real signature, and the old one is not
+# touched at all (.github/workflows/signed-packages.yml).
+SIGNED=${SIGNED:-0}
 mkdir -p "$MOVE"
 
 step() { printf '\n## %s\n' "$*"; }
@@ -74,6 +77,7 @@ manifest() { (cd "$1" && sudo find . -type f -print0 | sudo xargs -0 sha256sum |
 # A helper that trusts this run's key instead of Botkins' release key: the fingerprint, and nothing else.
 trust_in_helper() {
   local file=$1 key
+  [ "$SIGNED" = 0 ] || { say "$file stays as it was published."; return 0; }
   key=$(cat "$MOVE/fingerprint")
   [ "$(sudo grep -c "$REAL_KEY" "$file")" = 1 ] || fail "$file does not name the release key's fingerprint exactly once."
   sudo cp "$file" "$MOVE/helper.before"

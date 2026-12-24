@@ -1,0 +1,38 @@
+name: Try
+on:
+  push:
+    branches: ["try-*"]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  TZ: America/Chicago
+jobs:
+  try:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy && rustup default stable
+        shell: bash
+      - shell: bash
+        run: |
+          (cd desktop && npm ci --ignore-scripts --no-audit --no-fund && node scripts/build-widget-icons.mjs) > /dev/null
+          (cd mobile && npm ci --ignore-scripts --no-audit --no-fund) > /dev/null
+      - shell: bash
+        working-directory: rust
+        run: bash ../.github/try.sh
