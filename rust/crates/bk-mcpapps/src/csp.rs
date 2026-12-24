@@ -83,14 +83,16 @@ fn drop_default_port(origin: &str) -> String {
 }
 
 /// The view's content security policy: what the server declared, cut to what Botkins allows. Scripts and styles
-/// may be inline. There are no nested frames, no forms sent anywhere and no base URL.
+/// may be inline, and maps and 3D views may compile code and start workers they made themselves. There are no nested
+/// frames, no forms sent anywhere and no base URL.
 pub fn view_csp(declared: &Value) -> ViewCsp {
     let resource_domains = origins(declared.at("resourceDomains"), &HTTPS_ORIGIN);
     let connect_domains = origins(declared.at("connectDomains"), &CONNECT_ORIGIN);
     let from = |base: &str| std::iter::once(base).chain(resource_domains.iter().map(String::as_str)).collect::<Vec<_>>().join(" ");
     let header = [
         "default-src 'none'".to_owned(),
-        format!("script-src {}", from("'unsafe-inline'")),
+        format!("script-src {}", from("'unsafe-inline' 'unsafe-eval' blob:")),
+        format!("worker-src {}", from("blob:")),
         format!("style-src {}", from("'unsafe-inline'")),
         format!("img-src {}", from("data: blob:")),
         format!("font-src {}", from("data:")),

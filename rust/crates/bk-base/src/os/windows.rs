@@ -16,7 +16,7 @@ use std::{
 };
 
 use windows_sys::Win32::{
-    Foundation::{ERROR_INVALID_PARAMETER, HANDLE, LocalFree, STILL_ACTIVE, WAIT_OBJECT_0},
+    Foundation::{ERROR_INVALID_PARAMETER, FILETIME, HANDLE, LocalFree, STILL_ACTIVE, WAIT_OBJECT_0},
     Security::{
         Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
         GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
@@ -32,9 +32,9 @@ use windows_sys::Win32::{
             TerminateJobObject,
         },
         Threading::{
-            BELOW_NORMAL_PRIORITY_CLASS, CreateEventW, EVENT_MODIFY_STATE, GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenEventW, OpenProcess,
-            OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_TERMINATE, SetEvent, SetPriorityClass, TerminateProcess,
-            WaitForSingleObject,
+            BELOW_NORMAL_PRIORITY_CLASS, CreateEventW, EVENT_MODIFY_STATE, GetCurrentProcess, GetCurrentThread, GetExitCodeProcess, GetThreadTimes, INFINITE,
+            OpenEventW, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_TERMINATE, SetEvent,
+            SetPriorityClass, TerminateProcess, WaitForSingleObject,
         },
     },
 };
@@ -185,6 +185,20 @@ pub fn complete_environment(command: &mut std::process::Command) {
     }
 }
 
+/// The CPU time this thread has had, as `process.threadCpuUsage` tells it. It moves in steps of the system's clock, some
+/// 16 ms each.
+pub fn thread_cpu_time() -> std::time::Duration {
+    // SAFETY: the structures are plain numbers, for which zero is a value.
+    let mut times: [FILETIME; 4] = unsafe { zeroed() };
+    let [created, ended, kernel, user] = &mut times;
+    // SAFETY: the handle of the current thread needs no closing, and the call writes only the four structures.
+    if unsafe { GetThreadTimes(GetCurrentThread(), created, ended, kernel, user) } == 0 {
+        return std::time::Duration::ZERO;
+    }
+    let tenths = |time: &FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
+    std::time::Duration::from_nanos((tenths(kernel) + tenths(user)) * 100)
+}
+
 /// The `errno` of a failure, as Node reports it here: Linux's numbers, which the words for them are matched on.
 pub fn errno(error: &io::Error) -> Option<i32> {
     error.raw_os_error().and_then(super::windows_errno)
@@ -261,6 +275,11 @@ impl DirBuilderExt for fs::DirBuilder {
 /// Files have no owner a program compares with: Node has no `getuid` here.
 pub fn uid() -> Option<u32> {
     None
+}
+
+/// The account's own home folder.
+pub fn account_home() -> Option<std::path::PathBuf> {
+    std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).filter(|home| home.is_absolute())
 }
 
 /// The heap gives large pieces back by itself here.

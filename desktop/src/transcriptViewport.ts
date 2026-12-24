@@ -316,12 +316,7 @@ export function createScrollChaser(
   };
 }
 
-/* ------------------- 3. Word-Boundary Secret Hold & Grapheme Burst Pacer */
-
-export const PACE_BURST_CHARS = 96;
-export const PACE_CATCHUP_MS = 90;
-export const PACE_MIN_CHARS_PER_SEC = 140;
-export const PACE_STALE_FRAME_MS = 250;
+/* ------------------- 3. Word-Boundary Secret Hold (shared/replyPace.ts paces the words) */
 
 // Hold possible credentials before their value starts, even inside Markdown. A URL's
 // authority can contain credentials; its path can stream once the authority ends.
@@ -375,86 +370,6 @@ export function redactStreamingSecrets(text: string): string {
 /** Keep incomplete sensitive values out of the renderer and redact completed ones. */
 export function safeStreamingText(text: string, done: boolean): string {
   return redactStreamingSecrets(wordBoundary(text, done));
-}
-
-const COMBINING_MARK = /\p{M}/u;
-
-function isUnsafeSplitPoint(text: string, index: number): boolean {
-  if (index <= 0 || index >= text.length) return false;
-  const code = text.charCodeAt(index);
-  // Low UTF-16 surrogate (U+DC00..U+DFFF): never split a surrogate pair.
-  if (code >= 0xdc00 && code <= 0xdfff) return true;
-  // Zero-Width Joiner (ZWJ) either right after or right before the split point.
-  if (code === 0x200d || text.charCodeAt(index - 1) === 0x200d) return true;
-  // Variation selectors (FE0E/FE0F) and skin-tone modifiers (U+1F3FB..U+1F3FF).
-  if (code === 0xfe0e || code === 0xfe0f) return true;
-  // Combining marks (\p{M}) belong to the preceding base character.
-  if (COMBINING_MARK.test(text[index])) return true;
-  // Regional indicator / emoji modifier trailing pair check via codePointAt.
-  const cp = text.codePointAt(index);
-  if (cp !== undefined && cp >= 0x1f3fb && cp <= 0x1f3ff) return true;
-  return false;
-}
-
-export type PacerOptions = {
-  burstChars?: number;
-  catchupMs?: number;
-  minRate?: number;
-  staleMs?: number;
-  reduced?: boolean;
-  hidden?: boolean;
-};
-
-/**
- * Computes the next visible prefix length when pacing bursts > 96 chars at >= 140 ch/s
- * with a 90 ms catchup horizon. Cuts only at whitespace when available and never splits
- * before combining marks (\p{M}), ZWJ (\u200d), or low UTF-16 surrogates.
- * Flushes immediately when hidden, dt > 250 ms, reduced motion, or delta <= 96 chars.
- */
-export function nextPacedLength(
-  shown: number,
-  target: string,
-  dtMs: number,
-  options: PacerOptions = {},
-): number {
-  const {
-    burstChars = PACE_BURST_CHARS,
-    catchupMs = PACE_CATCHUP_MS,
-    minRate = PACE_MIN_CHARS_PER_SEC,
-    staleMs = PACE_STALE_FRAME_MS,
-    reduced = false,
-    hidden = false,
-  } = options;
-  const safeShown = Math.max(0, Math.min(shown, target.length));
-  const remaining = target.length - safeShown;
-  if (remaining <= 0) return target.length;
-  if (reduced || hidden || dtMs > staleMs || remaining <= burstChars) {
-    return target.length;
-  }
-  const dt = Math.min(CHASE_DT_MAX_MS, Math.max(CHASE_DT_MIN_MS, dtMs));
-  const step = Math.max(Math.ceil((remaining * dt) / catchupMs), Math.ceil((minRate * dt) / 1000));
-  let cut = Math.min(target.length, safeShown + step);
-  if (cut >= target.length) return target.length;
-
-  // Prefer cutting cleanly after whitespace ([ \n]) within the step window.
-  const space = Math.max(target.lastIndexOf(" ", cut - 1), target.lastIndexOf("\n", cut - 1));
-  if (space >= safeShown) {
-    cut = space + 1;
-  }
-  // Never leave cut pointing before a combining mark, ZWJ, or low surrogate.
-  while (cut > safeShown && isUnsafeSplitPoint(target, cut)) {
-    cut--;
-  }
-  // If backing up hit safeShown (e.g., a single giant grapheme cluster or word with no spaces
-  // that begins with a cluster larger than `step`), advance forward to the next safe boundary
-  // so pacing always makes progress without splitting a grapheme.
-  if (cut <= safeShown) {
-    cut = Math.min(target.length, safeShown + step);
-    while (cut < target.length && isUnsafeSplitPoint(target, cut)) {
-      cut++;
-    }
-  }
-  return cut;
 }
 
 /* ------- 4. Staged First-Frame Paint, Switch Hold & Selection-Safe Window */

@@ -540,3 +540,38 @@ test("ChatGPT banked resets: sanitization, persistence across reloads, and refre
   assert.equal(refreshed?.limits[0]?.percentRemaining, 100);
   assert.equal(refreshed?.ordinaryUsageAllowed, true);
 });
+
+test("a finished turn reads its own provider again behind it, at most once every two minutes", async (t) => {
+  const { service, calls, clock, state, changes } = rig(t);
+  service.providers.status = async (id) => state.statuses.find((status) => status.id === id);
+  await service.list();
+  calls.length = 0;
+  // Just read: a turn now asks for nothing.
+  await service.turnEnded("claude");
+  assert.deepEqual(calls, []);
+  clock.now += 120_000;
+  // A burst of turns shares one read, and the screens hear that it came.
+  const before = changes();
+  await Promise.all(Array.from({ length: 8 }, () => service.turnEnded("claude")));
+  assert.deepEqual([calls, changes() - before], [["claude"], 1], "only the turn's provider");
+  await service.turnEnded("claude");
+  assert.deepEqual(calls, ["claude"]);
+  // A provider that is off, unknown or not named is left alone.
+  for (const id of ["copilot", "acp", "nobody", undefined]) await service.turnEnded(id);
+  assert.deepEqual(calls, ["claude"]);
+});
+
+test("a failed read after a turn keeps the last numbers and doesn't try again at once", async (t) => {
+  const { service, calls, clock, state } = rig(t);
+  service.providers.status = async (id) => state.statuses.find((status) => status.id === id);
+  const [before] = await service.list();
+  state.usage.claude = async () => { throw new Error("offline"); };
+  t.mock.method(console, "error", () => {});
+  clock.now += 120_000;
+  calls.length = 0;
+  await service.turnEnded("claude");
+  await service.turnEnded("claude");
+  assert.deepEqual(calls, ["claude"]);
+  const after = service.view(state.statuses[0]);
+  assert.deepEqual([after.limits, after.updatedAt], [before.limits, before.updatedAt]);
+});

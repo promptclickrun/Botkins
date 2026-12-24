@@ -14,7 +14,7 @@ use bk_host::terminal::serve as headless;
 use bk_host::{
     assemble::{AppParts, LinkSetting},
     harness_role::{self, HarnessRole},
-    platform,
+    own_folder, platform,
     supervisor::{self, ChildSpec, Supervisor, Timing},
     terminal::{launch, note_stop},
     workspace_role::{self, CALL, METHODS, SHOW, WorkspaceRole},
@@ -231,6 +231,9 @@ async fn supervise(paths: Paths, run: Run, mut serving: Option<launch::Serving>)
         Some(_) => launch::quiet_logging(),
         None => bk_rt::init_logging("host"),
     }
+    if run.trial {
+        own_folder::check(&paths.root, true).map_err(anyhow::Error::msg)?;
+    }
     paths.ensure().context("could not make the host's folders")?;
     // Held until this process ends, however it ends. Whoever hasn't got it writes nothing here: the
     // secret of this start, and later its removal, are the running host's alone.
@@ -241,6 +244,9 @@ async fn supervise(paths: Paths, run: Run, mut serving: Option<launch::Serving>)
             bail!("Botkins is already running on this data folder.");
         }
         bail!("Botkins already runs in {}.", paths.root.display());
+    }
+    if !run.trial {
+        own_folder::check(&paths.root, false).map_err(anyhow::Error::msg)?;
     }
     let boot: String = bk_base::random_bytes::<32>().iter().map(|byte| format!("{byte:02x}")).collect();
     write_private(&paths.run_dir().join("boot"), &boot)?;
@@ -318,10 +324,28 @@ fn watched(paths: &Paths) -> supervisor::Watch {
     let paths = paths.clone();
     let answers = Arc::new(move || -> bk_ipc::BoxFuture<bool> {
         let paths = paths.clone();
-        // A refusal is an answer too: only a workspace that says nothing is stuck.
-        Box::pin(async move { tokio::time::timeout(bk_rt::look::answer_wait(), ask(&paths, bk_proto::ctl::STATUS, json!({}))).await.is_ok() })
+        Box::pin(async move { tokio::time::timeout(bk_rt::look::answer_wait(), heard_from(&paths)).await.is_ok() })
     });
     supervisor::Watch { asked, answers }
+}
+
+/// Returns when the workspace says anything to a question: a refusal is an answer too, only one that says nothing is
+/// stuck. One that can't be reached has said nothing: on Windows a stuck workspace takes no further connection, and the
+/// attempt fails where on the other systems it would wait.
+async fn heard_from(paths: &Paths) {
+    loop {
+        // With no boot file there is nothing to ask.
+        let Ok(boot) = std::fs::read_to_string(paths.run_dir().join("boot")) else { return };
+        let boot = boot.trim();
+        match bk_rt::hub::connect(&bk_rt::hub::address(paths, boot), Role::Cli, boot, bk_ipc::Mute).await {
+            Ok((peer, _)) => {
+                let _ = peer.request::<_, Value>(bk_proto::ctl::STATUS, &json!({})).await;
+                return;
+            }
+            Err(error) if error.code.as_deref() == Some("CONNECT") => tokio::time::sleep(Duration::from_millis(100)).await,
+            Err(_) => return,
+        }
+    }
 }
 
 /// The workspace of `serve`, which has a log of its own.

@@ -164,9 +164,37 @@ fn has_result() -> &'static Regex {
     js_re!(&format!("{JOB}|{RESULT}"))
 }
 
-/// Work on another computer: the bot's own only while one of its commands watches it.
+/// Tests in watch mode go on until somebody stops them, though tests end by themselves.
+fn in_watch_mode(phrase: &str) -> bool {
+    js_re!(r"\bwatch[ -]mode\b|--watch\b").is_match(phrase)
+}
+
+/// Work on another computer: the bot's own only while one of its commands follows it.
 fn is_remote(phrase: &str) -> bool {
-    js_re!(r"\b(?:ci|github|actions|workflows?|pipelines?|checks|prs?|pull requests?|remote|deploy(?:s|ment)?|testflight|firebase)\b").is_match(phrase)
+    js_re!(r"\b(?:ci|github|actions|workflows?|pipelines?|prs?|pull requests?|remote|deploy(?:s|ment)?|testflight|firebase)\b").is_match(phrase)
+}
+
+fn follows_remote(command: &str) -> bool {
+    js_re!(r"\b(?:gh|glab|ssh)\b|\bcurl\b[^\n\r\u2028\u2029]*\bhttps:").is_match(command)
+}
+
+/// "The checks" are a pull request's, unless the reply calls them local or a running command is one.
+fn says_checks(phrase: &str) -> bool {
+    js_re!(r"\bchecks\b").is_match(phrase)
+}
+
+fn says_local(phrase: &str) -> bool {
+    js_re!(r"\blocal(?:ly)?\b").is_match(phrase)
+}
+
+fn runs_checks(command: &str) -> bool {
+    js_re!(r"\bchecks?\b|\btype-?check|\blint|\btsc\b").is_match(command)
+}
+
+/// A command that watches files never ends. `gh pr checks --watch` and `gh run watch` do.
+fn is_endless(command: &str) -> bool {
+    js_re!(r#"(?i)--watch(?:-?all)?(?:=true)?(?:[\s;&|"')]|$)|(?:^|[\s:])watch(?:[\s;&|"')]|$)|\btsc\b[^\n\r\u2028\u2029]*\s-w(?:\s|$)|\bnodemon\b"#)
+        .is_match(command)
 }
 
 /// "Waiting on the full suite", "I'll wait for the build to finish": what is waited for.
@@ -201,37 +229,45 @@ fn head_of(phrase: &str) -> String {
     js_re!(r"\s(?:against|using|with|for|from|of|in|on|that|which|so|because|before)\s[^\n\r\u2028\u2029]*$").replace(phrase, "").into_owned()
 }
 
+/// Without what it runs beside, or what comes after it: "still running beside the watcher", "before I open the PR".
+fn without_asides(phrase: &str) -> String {
+    js_re!(r"\s(?:against|with|using|beside|besides|alongside|next to|before|after|because)\s[^\n\r\u2028\u2029]*$").replace(phrase, "").into_owned()
+}
+
+/// Not a server's, a helper's or a person's, nor something that watches.
+fn is_own(phrase: &str) -> bool {
+    !js_re!(&format!("{SERVICE}|{HELPER}")).is_match(phrase) && !in_watch_mode(phrase)
+}
+
 /// What a reply that was given while commands still run says of them.
 struct Waits {
     /// Its sentences, without the questions.
     said: Vec<String>,
-    /// One of the commands watches work on another computer.
-    watching: bool,
+    /// One of the commands follows work on another computer.
+    following: bool,
+    /// One of them runs checks on this one.
+    checking: bool,
 }
 
 impl Waits {
     fn is_here(&self, phrase: &str) -> bool {
-        self.watching || !is_remote(phrase)
+        self.following || (!is_remote(phrase) && (!says_checks(phrase) || self.checking || says_local(phrase)))
     }
 
-    /// Not a server's, a helper's or a person's.
-    fn is_own(&self, phrase: &str) -> bool {
-        !js_re!(&format!("{SERVICE}|{HELPER}")).is_match(phrase) && self.is_here(phrase)
-    }
-
-    fn names(&self, phrase: &str, job: &Regex) -> bool {
-        let head = head_of(phrase);
-        (job.is_match(&head) || (self.watching && is_remote(&head))) && self.is_own(&head) && self.is_here(phrase)
+    /// `place` is all that is said about the job: "still running in the simulator", "still running on CI".
+    fn names(&self, phrase: &str, job: &Regex, place: &str) -> bool {
+        let (head, about) = (head_of(phrase), without_asides(place));
+        (job.is_match(&head) || (self.following && is_remote(&head))) && is_own(&head) && !in_watch_mode(&about) && self.is_here(&about)
     }
 
     /// "It" can be anything the reply spoke of. "I'll let you know" is not about the person.
     fn is_it(&self, phrase: &str) -> bool {
         js_re!(r"^(?:it|that|this|they|them|these|those|everything)\b").is_match(phrase)
-            && self.said.iter().all(|each| self.is_own(&js_re!(r"\byou\b").replace_all(each, "")))
+            && self.said.iter().all(|each| is_own(&js_re!(r"\byou\b").replace_all(each, "")) && self.is_here(each))
     }
 
     fn waits(&self, phrase: &str) -> bool {
-        self.names(phrase, has_result()) || self.is_it(phrase)
+        self.names(phrase, has_result(), phrase) || self.is_it(phrase)
     }
 
     fn in_clause(&self, clause: &str) -> bool {
@@ -240,12 +276,9 @@ impl Waits {
         }
         let Some(going) = still_going().captures(clause) else { return false };
         let (subject, rest) = (&going[1], &going[2]);
-        // Where it runs counts too: "still running in the simulator", "still running on CI".
-        let place = js_re!(r"\s(?:against|with|using)\s[^\n\r\u2028\u2029]*$").replace(rest, "");
         !js_re!(r"\b(?:if|when|whether|unless|no|none|was|were|had|been)\b").is_match(subject)
-            && self.names(subject, has_job())
-            && self.is_own(&place)
-            && self.is_here(clause)
+            && self.names(subject, has_job(), clause)
+            && is_own(&without_asides(rest))
     }
 
     fn in_sentence(&self, sentence: &str) -> bool {
@@ -256,14 +289,25 @@ impl Waits {
 
 /// Whether a reply says it is waiting for a command the bot left running, anywhere in it: "Waiting on
 /// the full suite; it will wake me when it finishes. Nothing is pushed yet." `commands` are the ones
-/// still running. A server, a helper, a person, or a remote job no command watches is not such a wait.
-pub fn awaits_command<'a>(text: &str, mut commands: impl Iterator<Item = &'a str>) -> bool {
+/// still running. A server, a watcher, a helper, a person, or a remote job no command follows is not
+/// such a wait.
+pub fn awaits_command<'a>(text: &str, commands: impl Iterator<Item = &'a str>) -> bool {
+    let running: Vec<&str> = commands.collect();
+    let here = || running.iter().filter(|command| !follows_remote(command));
+    let following = running.iter().any(|command| follows_remote(command));
+    // Nothing that runs will finish, whatever the reply says.
+    if !running.is_empty() && !following && running.iter().all(|command| is_endless(command)) {
+        return false;
+    }
+    let checking = here().any(|command| !is_endless(command) && runs_checks(command));
     // "Server tests" are tests: the word before a job only says which one.
     let kind = js_re!(&format!(r"(?:{SERVICE}|{HELPER})(?:-\w+)?\s+(?:(?:and|or|&)\s+\w+\s+)?({JOB})"));
+    let aside = js_re!(r",\s+(in watch[ -]mode)");
     let prose = js_re!(r"```(?s:.)*?(?:```|$)").replace_all(text, "");
     let sentences = lines_of(&prose).iter().flat_map(|line| sentences_of(line)).map(|each| normal(&each)).collect::<Vec<_>>();
-    let said = sentences.iter().filter(|each| !each.ends_with('?')).map(|each| kind.replace_all(each, "$1").into_owned()).collect();
-    let waits = Waits { said, watching: commands.any(|command| js_re!(r"\b(?:gh|glab|curl|ssh|sleep)\b").is_match(command)) };
+    let told = |each: &String| aside.replace_all(&kind.replace_all(each, "$1"), " $1").into_owned();
+    let said = sentences.iter().filter(|each| !each.ends_with('?')).map(told).collect();
+    let waits = Waits { said, following, checking };
     waits.said.iter().any(|sentence| waits.in_sentence(sentence))
 }
 

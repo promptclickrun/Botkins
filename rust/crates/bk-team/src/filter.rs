@@ -21,7 +21,7 @@ use crate::{
     authorize::role_sees_chat,
     dynamic::{D, fields_of, find_id, greater, ident, put_defined, spread, spread_without},
     roles::{MEMBER_PREFERENCE_FIELDS, actions_of, allows, role_for, role_limits, visible_d},
-    routine_chat::is_routine_chat,
+    routine_chat::{is_routine_chat, is_unread},
     settings_sync::{AVATAR_MODEL_CAP, COMPUTER_USE_MODEL_CAP},
     silent_reply::SILENT,
     space_rules::{BUILTINS, LinkOf, SpaceContext, panel_view, space_can, space_view},
@@ -810,7 +810,7 @@ pub fn filter_parts(parts: &Value, principal: &Value, team: &Value, extra: &Extr
         .iter()
         .map(|chat| {
             let chat_d = D::of(chat);
-            let mut rest = spread_without(chat_d, &["pinned", "archived", "folder", "unread", "canGoal", "chatGoal"]);
+            let mut rest = spread_without(chat_d, &["pinned", "archived", "folder", "updatesSeenAt", "unread", "unreadFor", "canGoal", "chatGoal"]);
             if D::of(&Value::Object(rest.clone())).g("inboxActions").truthy() {
                 let held = Value::Object(rest.clone());
                 let actions: Vec<Value> = D::of(&held)
@@ -842,7 +842,8 @@ pub fn filter_parts(parts: &Value, principal: &Value, team: &Value, extra: &Extr
             }
             let own = view_d.g("chats").by(chat_d.g("id"));
             let mine = chat_d.g("createdBy") == me_d;
-            let fresh = !is_routine_chat(chat)
+            let routine = is_routine_chat(chat);
+            let fresh = (!routine || is_unread(chat))
                 && (own.g("unread").is_true()
                     || if own.g("seen").defined() {
                         greater(chat_d.g("time"), own.g("seen"))
@@ -859,6 +860,9 @@ pub fn filter_parts(parts: &Value, principal: &Value, team: &Value, extra: &Extr
                 let cleaned = schedules.iter().map(|entry| Value::Object(spread_without(D::of(entry), &["notifyChannels", "scriptInput"]))).collect();
                 rest.insert("schedules".into(), Value::Array(cleaned));
             }
+            if own.g("updatesSeenAt").defined() {
+                rest.insert("updatesSeenAt".into(), own.g("updatesSeenAt").0.cloned().unwrap_or(Value::Null));
+            }
             if own.g("pinned").truthy() {
                 rest.insert("pinned".into(), true.into());
             }
@@ -867,6 +871,9 @@ pub fn filter_parts(parts: &Value, principal: &Value, team: &Value, extra: &Extr
             }
             if fresh {
                 rest.insert("unread".into(), true.into());
+                if routine {
+                    rest.insert("unreadFor".into(), "interrupted".into());
+                }
             }
             if !people.invited.is_empty() {
                 rest.insert("invited".into(), Value::Array(people.invited));

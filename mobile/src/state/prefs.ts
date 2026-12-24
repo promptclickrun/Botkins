@@ -4,6 +4,7 @@ import { preferenceWrites } from "./preferenceWrites";
 import { create } from "zustand";
 import { type BackdropId, DEFAULT_BACKDROP, isBackdrop } from "@/ui/backdrops";
 import { type ThinkingStyle, thinkingStyleOf } from "../features/models/thinkingScene";
+import { cleanPicks, type ModelPicks } from "../../../desktop/src/shared/modelPicker";
 import { DEFAULT_FONT, FONT_IDS, type FontId } from "@/ui/fonts";
 import { DEFAULT_THEME, THEMES } from "@/ui/themes";
 import { TEXT_SIZE_DEFAULT } from "@/ui/textSize";
@@ -42,9 +43,9 @@ export type Prefs = {
   avatarAnimations: boolean;
   /** Whether Today is open on Home. */
   todayOpen: boolean;
-  /** The model providers folded shut in the model picker. */
-  foldedProviders: string[];
   favoriteModels?: string[];
+  /** The models set on this phone lately, each with when and at which level: the picker's quick picks. */
+  modelPicks?: ModelPicks;
   /** What the Marketplace tab showed last: apps (Composio) or plugins. */
   /** Notices shown one time and closed (a plugin the computer switched off): one key for each computer, plugin and place. */
   toldNotices: string[];
@@ -90,7 +91,7 @@ export type Prefs = {
   primaries?: Record<string, KeptPrimary>;
 };
 export type PanelPin = { spaceId: string; panelId: string };
-const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "coast", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, foldedProviders: [], toldNotices: [], homeBot: null, carouselOrders: {}, inboxOrders: {}, inboxCleared: [], openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, watchPrimary: {} };
+const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "bands", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, toldNotices: [], homeBot: null, carouselOrders: {}, inboxOrders: {}, inboxCleared: [], openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, watchPrimary: {} };
 
 export const usePrefs = create<Prefs>(() => defaults);
 export const usePrefsReady = create<boolean>(() => false);
@@ -163,8 +164,8 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
     excludedUnifiedHosts: ids(saved.excludedUnifiedHosts),
     settingsHost: isId(saved.settingsHost) ? saved.settingsHost : null,
     homePanels: Array.isArray(saved.homePanels) ? saved.homePanels.filter((pin): pin is PanelPin => !!pin && isId((pin as PanelPin).spaceId) && isId((pin as PanelPin).panelId)).map(({ spaceId, panelId }) => ({ spaceId, panelId })).slice(0, 24) : defaults.homePanels,
-    foldedProviders: Array.isArray(saved.foldedProviders) ? saved.foldedProviders.filter((id): id is string => typeof id === "string" && id.length <= 100).slice(0, 100) : defaults.foldedProviders,
     favoriteModels: Array.isArray(saved.favoriteModels) ? saved.favoriteModels.filter((key): key is string => typeof key === "string" && key.length <= 1024) : undefined,
+    modelPicks: cleanPicks(saved.modelPicks),
     agentMessages: saved.agentMessages === "bubbles" ? "bubbles" : defaults.agentMessages,
     agentBubbleColor: normalizeAgentBubbleColor(saved.agentBubbleColor),
     threadsMenuMode: saved.threadsMenuMode === "sticky" ? "sticky" : defaults.threadsMenuMode,

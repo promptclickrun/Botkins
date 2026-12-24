@@ -29,18 +29,21 @@ fn scenario(name: &str, spec: Value, retention: &str, steps: Vec<Value>) -> Valu
 fn node(scenarios: &[Value]) -> Vec<Value> {
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/integration_astra/step-meter.mjs");
     let home = tempfile::tempdir().expect("home");
-    let mut child = Command::new(std::env::var("NODE").unwrap_or_else(|_| "node".into()))
+    let mut command = Command::new(std::env::var("NODE").unwrap_or_else(|_| "node".into()));
+    command
         .arg("--no-warnings")
         .arg(&script)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
         .env("TMPDIR", home.path())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("node starts");
+        .stderr(std::process::Stdio::piped());
+    // Node doesn't start on Windows without `SystemRoot`.
+    bk_base::os::complete_environment(&mut command);
+    let mut child = command.spawn().expect("node starts");
     std::io::Write::write_all(&mut child.stdin.take().expect("stdin"), serde_json::to_string(scenarios).expect("json").as_bytes()).expect("scenarios sent");
     let done = child.wait_with_output().expect("node ends");
     assert!(done.status.success(), "node failed: {}", String::from_utf8_lossy(&done.stderr));

@@ -12,6 +12,7 @@ pub mod oauth_clients;
 pub mod phone;
 mod sends;
 pub mod servers;
+pub mod show_view;
 pub mod spans;
 pub mod tasks;
 pub mod upstream;

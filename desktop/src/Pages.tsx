@@ -1,6 +1,6 @@
 import { orderedRowBots } from "./botRowOrder";
 import { HostChip } from "./RemoteHosts";
-import { isRoutineChat } from "../desktop/link/routine-chat.mjs";
+import { isQuietRoutineChat, isUnread } from "../desktop/link/routine-chat.mjs";
 import {
   memo,
   useEffect,
@@ -593,7 +593,7 @@ function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskF
       run: () => run(actions, api().setChatFlags(chat.id, { pinned: !chat.pinned })),
     },
     // Only when the computer in use keeps sections; without them the menu is as before.
-    ...(!isRoutineChat(chat)
+    ...(!isQuietRoutineChat(chat)
       ? [
           {
             label: chat.unread ? "Mark read" : "Mark unread",
@@ -765,7 +765,7 @@ const ThreadRow = memo(function ThreadRow({
   const time = useMemo(() => shortTimeFrom(chat.time, today), [chat.time, today]);
   if (!b) return null;
   const project = chat.projectId ? ctx.projects?.find((p) => p.id === chat.projectId) : undefined;
-  const unread = !!chat.unread && !isRoutineChat(chat);
+  const unread = isUnread(chat);
   const controls = !!ctx.menu && (ctx.canChat || (unread && ctx.canRead));
   const lastMessage = chat.messages.at(-1);
   const preview = lastMessage?.text ? previewOfMessage(lastMessage) : "";

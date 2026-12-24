@@ -1,4 +1,5 @@
-//! The stand-in for the `claude` program (`tests/fixtures/claude-stand-in.sh`), and what a run of it is given.
+//! The stand-in for the `claude` program (`tests/fixtures/claude-stand-in.sh`, or `.cjs` on Windows), and what a run of
+//! it is given.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
@@ -7,7 +8,19 @@ use bk_claude::command::Env;
 use bk_claude_artifacts::RunRequest;
 use tokio_util::sync::CancellationToken;
 
+/// The program on Windows: a `.cmd` as npm writes one, and the script it names beside it.
+#[cfg(windows)]
+pub fn install(dir: &Path) -> PathBuf {
+    let package = dir.join("node_modules").join("claude-stand-in");
+    std::fs::create_dir_all(&package).expect("a package");
+    std::fs::copy(format!("{}/tests/fixtures/claude-stand-in.cjs", env!("CARGO_MANIFEST_DIR")), package.join("cli.js")).expect("the stand-in");
+    let binary = dir.join("claude.cmd");
+    std::fs::write(&binary, "@node \"%~dp0\\node_modules\\claude-stand-in\\cli.js\" %*\r\n").expect("a program");
+    binary
+}
+
 /// The program, copied into `dir` and made runnable.
+#[cfg(not(windows))]
 pub fn install(dir: &Path) -> PathBuf {
     let binary = dir.join("claude");
     std::fs::copy(format!("{}/tests/fixtures/claude-stand-in.sh", env!("CARGO_MANIFEST_DIR")), &binary).expect("the stand-in");
@@ -32,7 +45,8 @@ pub fn rig(dir: &Path, binary: &Path, name: &str, lines: &[String]) -> Rig {
     std::fs::create_dir_all(&cwd).expect("a folder");
     std::fs::write(cwd.join("artifact.html"), "<p>staged</p>").expect("the page");
     let scenario = dir.join(format!("scenario-{name}.txt"));
-    let cwd_text = cwd.to_string_lossy().into_owned();
+    // The lines that name the folder are JSON, where a backslash is written twice.
+    let cwd_text = cwd.to_string_lossy().replace('\\', "\\\\");
     std::fs::write(&scenario, lines.iter().map(|line| line.replace("$CWD", &cwd_text)).collect::<Vec<_>>().join("\n") + "\n").expect("the script");
     let log = dir.join(format!("log-{name}.txt"));
     std::fs::write(&log, "").expect("the log");

@@ -22,7 +22,9 @@ pub const WORK_IN_CHAT_CAP: &str = "work-in-chat-v1";
 /// Independent Settings › Chat visibility switches (`showThinking`, `tools`, alongside `updates`).
 pub const CHAT_DISPLAY_SWITCHES_CAP: &str = "chat-display-switches-v1";
 /// Thinking styles a person can pick.
-pub const THINKING_STYLES: [&str; 3] = ["coast", "current", "orbit"];
+pub const THINKING_STYLES: [&str; 5] = ["bands", "peek", "crew", "juggle", "melt"];
+/// The styles before these. A saved one becomes Bands; one an older app sends is accepted and left alone.
+pub const OLD_THINKING_STYLES: [&str; 3] = ["coast", "current", "orbit"];
 
 /// Whether a call needs the computer to have avatar generation (v2).
 pub fn requires_avatar_capability(method: &str, args: &[Value]) -> bool {
@@ -79,7 +81,7 @@ pub fn default_chat_display() -> Map {
         "thinking": "folded",
         "updates": true,
         "foldFinishedSteps": true,
-        "completionPosition": "latest",
+        "completionPosition": "beginning",
         "botTap": "main",
         "busyDelivery": "steer",
         "richCards": true,
@@ -101,11 +103,21 @@ fn in_list(list: &[&str], value: &Value) -> bool {
     value.as_str().is_some_and(|text| list.contains(&text))
 }
 
+/// A saved record without a completion position nobody chose. Records are saved whole, so "latest" without
+/// `completionPicked` was the old default: without it, the record takes today's.
+pub fn chosen_chat_display(record: &Map) -> Map {
+    let mut chosen = record.clone();
+    if chosen.get("completionPicked") != Some(&Value::Bool(true)) {
+        chosen.shift_remove("completionPosition");
+    }
+    chosen
+}
+
 /// Checks and merges a partial `settings.chatDisplay` patch into `current`.
 pub fn chat_display_field(value: Option<&Value>, current: Option<&Value>) -> Result<Value> {
     let mut base = default_chat_display();
     if let Some(held) = D(current).obj() {
-        base.extend(held.iter().map(|(key, value)| (key.clone(), value.clone())));
+        base.extend(chosen_chat_display(held));
     }
     let value = D(value);
     if value.nullish() {
@@ -140,6 +152,8 @@ pub fn chat_display_field(value: Option<&Value>, current: Option<&Value>) -> Res
                     return Err(Error::new("Choose latest or beginning"));
                 }
                 next.insert(key.clone(), entry.clone());
+                // Naming it is choosing it, from an older app too.
+                next.insert("completionPicked".into(), true.into());
             }
             "botTap" => {
                 if !in_list(&CHAT_BOT_TAPS, entry) {
@@ -164,8 +178,8 @@ pub fn chat_display_field(value: Option<&Value>, current: Option<&Value>) -> Res
                     return Err(Error::new("Choose off, lines, or full for work in chat"));
                 }
             }
-            "updates" | "showThinking" | "tools" | "foldFinishedSteps" | "richCards" | "markdown" | "highlight" | "wrapCode" | "timestamps"
-            | "realtimeReactions" | "usageLine" => {
+            "updates" | "showThinking" | "tools" | "foldFinishedSteps" | "completionPicked" | "richCards" | "markdown" | "highlight" | "wrapCode"
+            | "timestamps" | "realtimeReactions" | "usageLine" => {
                 if !entry.is_boolean() {
                     return Err(Error::new(format!("Choose on or off for {key}")));
                 }
@@ -264,6 +278,7 @@ pub fn clean_chat_display(value: Option<&Value>) -> Option<Value> {
         "showThinking",
         "tools",
         "foldFinishedSteps",
+        "completionPicked",
         "richCards",
         "markdown",
         "highlight",
@@ -615,8 +630,9 @@ pub fn host_appearance_to_mobile_prefs(appearance: Option<&Value>) -> Option<Val
     if let Some(backdrop) = appearance.g("backdrop").str().filter(|backdrop| ["clean", "mesh", "botkins", "grid"].contains(backdrop)) {
         patch.insert("backdrop".into(), backdrop.into());
     }
-    if appearance.g("thinkingStyle").defined() {
-        patch.insert("thinkingStyle".into(), appearance.g("thinkingStyle").str().filter(|style| THINKING_STYLES.contains(style)).unwrap_or("coast").into());
+    // An older computer still holds an old style: the phone keeps its own pick.
+    if let Some(style) = appearance.g("thinkingStyle").str().filter(|style| THINKING_STYLES.contains(style)) {
+        patch.insert("thinkingStyle".into(), style.into());
     }
     if let Some(font) = appearance.g("font").str().filter(|font| !font.is_empty()) {
         patch.insert("font".into(), font.into());

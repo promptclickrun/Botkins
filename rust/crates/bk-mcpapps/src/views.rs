@@ -71,8 +71,8 @@ pub struct Views {
     pub(crate) recipients: Option<Arc<std::sync::Mutex<RecipientGrants>>>,
     pub(crate) scopes: Arc<dyn Scopes>,
     pub(crate) now: Arc<dyn Fn() -> i64 + Send + Sync>,
-    /// A run's id → how many views its calls began to read, so calls side by side can't pass the limit together.
-    started: Mutex<indexmap::IndexMap<String, usize>>,
+    /// A run's id → how many views its calls began to read, shown and quiet, so calls side by side can't pass a limit together.
+    started: Mutex<indexmap::IndexMap<String, [Option<usize>; 2]>>,
     /// An approval's ticket → what it was given for.
     pub(crate) tickets: Mutex<indexmap::IndexMap<String, crate::calls::Ticket>>,
 }
@@ -121,6 +121,8 @@ pub struct NewCard<'a> {
     pub uri: &'a str,
     pub args: &'a Value,
     pub result: &'a Value,
+    /// What the model said of showing the view, when it said something.
+    pub show: Option<bool>,
     pub alive: &'a Alive,
 }
 
@@ -212,15 +214,18 @@ impl Views {
     /// Reads the view of a tool through the connection that made the call and puts its card on the turn.
     ///
     /// The page, the tool's input and its whole result are kept on this computer; the turn's run gets only the
-    /// card's identity. A reply shows at most [`MAX_CARDS`] views.
+    /// card's identity. A reply shows at most [`MAX_CARDS`] views, and as many again as one quiet line each: a few lookups never leave
+    /// no room for the view the bot means to show.
     pub async fn card(&self, new: NewCard<'_>) -> Result<()> {
-        let NewCard { chat_id, run_id, turn, server, upstream, tool, uri, args, result, alive } = new;
+        let NewCard { chat_id, run_id, turn, server, upstream, tool, uri, args, result, show, alive } = new;
+        let quiet = bk_mcp::show_view::quiet(tool, show);
         {
             let state = self.ws.read();
-            let already = state.run(run_id).map_or(0, |run| run.extra.list("mcpApps").len());
+            let already = || state.run(run_id).map_or(0, |run| run.extra.list("mcpApps").iter().filter(|card| card.truthy("quiet") == quiet).count());
             let mut started = self.started.lock();
-            let count = started.get(run_id).copied().unwrap_or(already) + 1;
-            started.insert(run_id.to_owned(), count);
+            let counts = started.entry(run_id.to_owned()).or_default();
+            let count = counts[usize::from(quiet)].unwrap_or_else(already) + 1;
+            counts[usize::from(quiet)] = Some(count);
             while started.len() > 256 {
                 started.shift_remove_index(0);
             }
@@ -307,7 +312,11 @@ impl Views {
         self.kept.write(&id, &html, &text)?;
         let named = text_of(tool.at("title"));
         let title = clip(if named.is_empty() { text_of(tool.at("name")) } else { named }, 80);
-        let shown = json!({"id": id, "server": server.name, "tool": tool.at("name"), "title": title, "summary": "Interactive result", "at": bk_base::now_ms()});
+        let mut shown =
+            json!({"id": id, "server": server.name, "tool": tool.at("name"), "title": title, "summary": "Interactive result", "at": bk_base::now_ms()});
+        if quiet {
+            shown.put("quiet", true);
+        }
         let kept = {
             let mut state = self.ws.write();
             let current = self.ws.active.is(turn) && turn.is_live() && turn.chat_id == chat_id && turn.run_id == run_id;

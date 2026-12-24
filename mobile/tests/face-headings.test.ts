@@ -17,10 +17,10 @@ test("group headings, sheet titles and the roster's sections share one type", ()
   for (const file of ["ui/List.tsx", "ui/Screen.tsx", "features/home/BotBoard.tsx"]) assert.match(read(file), /useHeadingFace\(\)/, file);
 });
 
-test("a Face style drawn at a size of its own has its own spacing too", () => {
+test("a Face style is never given another size by hand: at(size) brings the spacing with it", () => {
   // The largest type is set tight. Kept at a third of the size, that spacing runs the letters into each other.
   const files = (readdirSync(src, { recursive: true }) as string[]).filter((file) => file.endsWith(".tsx"));
-  const styles = files.flatMap((file) => [...read(file).matchAll(/type\.(?:display|title)\b[^}\n]*\bfontSize:[^}\n]*/g)].map(([style]) => ({ file, style })));
-  assert.ok(styles.length > 5);
-  assert.deepEqual(styles.filter(({ style }) => !style.includes("letterSpacing:")), []);
+  const byHand = files.filter((file) => [...read(file).matchAll(/type\.(?:display|title|menu)\b[^}\n]*\bfontSize:/g)].length);
+  // The model picker is being rebuilt in its own task; its one heading already has a spacing of its own.
+  assert.deepEqual(byHand.map((file) => file.replaceAll("\\", "/")), ["features/models/ModelPicker.tsx"]);
 });

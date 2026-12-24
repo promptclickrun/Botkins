@@ -1,5 +1,7 @@
 import { load, run, write } from "../lib.mjs";
-import { dirname, isAbsolute, join, normalize } from "node:path";
+import { posix, win32 } from "node:path";
+
+const { dirname, isAbsolute, join, normalize } = posix;
 
 const cli = await load("providers/cli.mjs");
 const search = await load("providers/cli-search.mjs");
@@ -8,6 +10,12 @@ const parts = [["a", "b"], ["/a", "b", "../c"], ["", "x"], [], [""], ["a/", "/b"
 write("cli-join", parts.map((p) => ({ i: p, o: run(() => join(...p)) })));
 const paths = ["", "/", "//", "a", "a/", "/a", "/a/b/", "/a/b/c.txt", "a/b", "./a", "../a", "a/../..", "/..", "/a/./b/../c", "///a///b"];
 write("cli-path", paths.map((p) => ({ i: p, n: normalize(p), d: dirname(p), a: isAbsolute(p) })));
+
+// Node's `path` as it is on Windows, which it gives on any system.
+const winParts = [["a", "b"], ["C:\\a", "b", "..\\c"], ["C:\\Users\\me\\AppData\\Roaming", "npm"], ["C:\\Windows", "System32", "cmd.exe"], ["", "x"], [], [""], ["a/", "/b"], ["C:", "a"], ["C:/", "a/b/"], ["\\", ".."], ["..\\..", "x"], ["a", ".", "b", "."], ["/home/me", ".local/share"], ["a", "..", ".."], ["\\\\server\\share", "a", "..", "b"], ["//server", "share"], ["\\", "\\server", "share"], ["C:\\a\\", "c\\"]];
+write("cli-join-win32", winParts.map((p) => ({ i: p, o: run(() => win32.join(...p)) })));
+const winPaths = ["", ".", "\\", "/", "C:", "C:\\", "C:/", "c:\\Program Files\\nodejs\\", "C:\\x\\codex.cmd", "C:x\\y", "a", "a\\", "\\a", "/a/b/c.txt", "a/b", ".\\a", "..\\a", "a\\..\\..", "C:\\..", "C:\\a\\.\\b\\..\\c", "\\\\server\\share", "\\\\server\\share\\", "\\\\server\\share\\a\\b", "\\\\?\\C:\\a", "C:\\a//b\\\\c"];
+write("cli-path-win32", winPaths.map((p) => ({ i: p, n: win32.normalize(p), d: win32.dirname(p), a: win32.isAbsolute(p) })));
 
 const envs = [{}, { APPDATA: "/ad", LOCALAPPDATA: "/lad", ProgramFiles: "/pf", ProgramData: "/pd" }, { APPDATA: "", LOCALAPPDATA: "" }];
 const folders = [];

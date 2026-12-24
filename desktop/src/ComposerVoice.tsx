@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { MessageInput } from "./MarkdownField";
-import { AudioLines, Info, Mic, Square } from "lucide-react";
+import { Info, Mic, Phone, PhoneOff, Square } from "lucide-react";
 import { dictationPhase, phaseLine, secondLine } from "./shared/voicePhase";
-import { Recorder, startLive, toSttWav, useLive, voiceError } from "./voice";
+import { endLive, Recorder, startLive, toSttWav, useLive, voiceError } from "./voice";
 import { effectiveLive } from "./botVoice";
 import type { BotAvatarProps } from "./Avatar";
 import type { BotVoice } from "./types";
@@ -22,16 +22,33 @@ const openVoiceSettings = () => window.dispatchEvent(new CustomEvent("botkins-op
 
 type Note = { text: string; settings?: boolean; error?: boolean };
 
-// The chats whose message box is on screen, and how each starts live voice. The bot's card has a
-// Talk button of its own (ChatSide.tsx); it starts the call as the box's button does, with the same
-// checks and the same notes.
+// The chats whose message box is on screen, and how each starts live voice. The chat header's call
+// button and the Talk button of the bot's card (ChatSide.tsx) start the call here, with the same
+// checks, and the notes show over the message box.
 const talkers = new Map<string, () => void>();
-/** Starts live voice in a chat on screen, as its message box's Live voice button does. */
+/** Starts live voice in a chat on screen. */
 export const talk = (chatId: string) => talkers.get(chatId)?.();
 
 /**
+ * The chat header's call button: starts live voice at any time, also while a turn runs, and hangs up
+ * the call that is on here. Hanging up never stops the bot's turn.
+ */
+export function CallButton({ chatId, botName }: { chatId: string; botName: string }) {
+  const call = useLive();
+  const going = !!call && call.status !== "error";
+  const on = going && call.chatId === chatId;
+  const label = on ? "End voice call" : "Start voice call";
+  return (
+    <button type="button" className="face-round face-call" data-live={on || undefined} aria-label={label} title={on ? label : "Talk with " + botName + " out loud"}
+      disabled={going && !on} onClick={() => (on ? endLive() : talk(chatId))}>
+      {on ? <PhoneOff size={20} aria-hidden="true" /> : <Phone size={20} aria-hidden="true" />}
+    </button>
+  );
+}
+
+/**
  * The composer's voice: the microphone (dictation into the message box, never sent by itself) and
- * the Live Voice button. `strip` goes above the message box; `mic` and `live` are its buttons.
+ * live voice. `strip` goes above the message box; `mic` is its button.
  * While live voice is on in this chat, `strip` holds the voice dock and `docked` tells the composer
  * to leave its message box out, until the person asks to type.
  */
@@ -316,11 +333,6 @@ export function useComposerVoice({
         onClick={() => void dictate()}
       >
         {recorder ? <Square size={12} fill="currentColor" strokeWidth={0} aria-hidden="true" /> : <Mic size={16} strokeWidth={2.2} aria-hidden="true" />}
-      </button>
-    ),
-    live: (
-      <button type="button" className="composer-send live-voice" aria-label="Live voice" title={"Talk with " + (botName || "the bot") + " out loud"} disabled={!!liveState && liveState.status !== "error"} onClick={() => void live()}>
-        <AudioLines size={16} strokeWidth={2.2} aria-hidden="true" />
       </button>
     ),
   };

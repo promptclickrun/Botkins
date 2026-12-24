@@ -348,7 +348,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
           {section === "appearance" && (
             <AppearanceSettings settings={preferences} change={changePreferences} fail={fail} bot={previewBot} open={setSection} manageConversations={teamCan(state, "settings", "manage")} />
           )}
-          {section === "sliders" && <ThinkingStyleSettings settings={preferences} change={changePreferences} fail={fail} bot={previewBot} />}
+          {section === "sliders" && <ThinkingStyleSettings settings={preferences} change={changePreferences} fail={fail} />}
           {section === "chats" && <>
             {preferences.appearance && <AppearanceStudio appearance={preferences.appearance} bot={previewBot} />}
             <ChatDisplaySettings

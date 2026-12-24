@@ -428,7 +428,9 @@ mod tests {
             ("OPENAI_API_KEY".to_owned(), "sk-x".to_owned()),
         ]);
         let env = engine_env(&base, &dirs, "word");
-        assert_eq!((env["HOME"].as_str(), env["PATH"].as_str(), env["OPENCODE_DISABLE_SHARE"].as_str()), ("/data/engine/home", "/bin", "1"));
+        let own = Path::new("/data").join("engine").join("home").display().to_string();
+        assert_eq!((env["HOME"].as_str(), env["PATH"].as_str(), env["OPENCODE_DISABLE_SHARE"].as_str()), (own.as_str(), "/bin", "1"));
+        assert_eq!(env["USERPROFILE"], own);
         assert!(!env.contains_key("OPENAI_API_KEY") && !env.values().any(|value| value.contains("person")));
         let shell = shell_env(&base, Some("bot"), &json!({"HOME": "/member"}));
         assert_eq!((shell["HOME"].as_str(), shell["BOTKINS_BOT_ID"].as_str()), (Some("/member"), Some("bot")));

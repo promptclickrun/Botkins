@@ -115,10 +115,12 @@ async fn claude_code_gives_the_plan_its_models_and_its_limits() {
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_code_that_doesnt_say_whether_it_is_signed_in_is_a_problem_not_signed_out() {
     let world = World::new(&["claude"]);
-    world.program(
-        "claude",
-        "case \"$1\" in --version) echo '2.1.0 (Claude Code)';; auth) echo 'unknown option';; *) echo '--print --output-format stream-json';; esac",
-    );
+    let silent = if cfg!(windows) {
+        "const first = process.argv[2];\nconsole.log(first === '--version' ? '2.1.0 (Claude Code)' : first === 'auth' ? 'unknown option' : '--print --output-format stream-json');"
+    } else {
+        "case \"$1\" in --version) echo '2.1.0 (Claude Code)';; auth) echo 'unknown option';; *) echo '--print --output-format stream-json';; esac"
+    };
+    world.program("claude", silent);
     let list = world.call("providers", vec![]).await.expect("the providers");
     let claude = find(&list, "claude");
     assert_eq!(claude["connected"], false);
@@ -235,4 +237,89 @@ fn a_supplemental_id_never_doubles_a_claude_model_or_makes_a_list() {
             "description": "Supplemental listing. Account access unverified.", "tools": true})
     );
     assert!(bk_plans::providers::claude::claude_models(&[], &reported, &supplement).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_turn_reads_its_own_provider_again_behind_it_at_most_once_every_two_minutes() {
+    use bk_plans::usage::{ProviderUsage, Timing};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicI64, AtomicUsize, Ordering::SeqCst},
+    };
+    let world = World::new(&["claude", "codex"]);
+    let usage = r#"{"rate_limits":{"five_hour":{"utilization":25.5,"resets_at":"2099-01-01T00:00:00Z"}}}"#;
+    world.program("claude", &common::world::claude_script(SUBSCRIBED, r#"{"models":[]}"#, usage));
+    let (clock, changes) = (Arc::new(AtomicI64::new(1_000_000)), Arc::new(AtomicUsize::new(0)));
+    let (now, changed) = (clock.clone(), changes.clone());
+    let service = ProviderUsage::new(
+        world.plans.providers().clone(),
+        None,
+        Timing::default(),
+        Arc::new(move || now.load(SeqCst)),
+        Arc::new(move || {
+            changed.fetch_add(1, SeqCst);
+        }),
+    );
+    let status = world.plans.providers().status_of("claude").await.expect("asked").expect("claude");
+    let updated = || service.view(&status).whole("updatedAt");
+    service.list(false).await;
+    assert_eq!(updated(), Some(1_000_000));
+    // Just read: a turn now asks for nothing.
+    clock.store(1_119_999, SeqCst);
+    service.turn_ended("claude").await;
+    assert_eq!((updated(), changes.load(SeqCst)), (Some(1_000_000), 0));
+    // A burst of turns shares one read, and the screens hear once that it came.
+    clock.store(1_120_000, SeqCst);
+    let burst: Vec<_> = (0..8).map(|_| service.clone()).map(|service| tokio::spawn(async move { service.turn_ended("claude").await })).collect();
+    for one in burst {
+        one.await.expect("ended");
+    }
+    assert_eq!((updated(), changes.load(SeqCst)), (Some(1_120_000), 1));
+    // A failed read keeps the last numbers and isn't tried again at once.
+    clock.store(1_240_000, SeqCst);
+    // Signed in, and it ends at once when it is asked for the limits.
+    let offline = if cfg!(windows) {
+        "if (process.argv[2] === '-p') { process.stderr.write('offline\\n'); process.exit(1); }"
+    } else {
+        "if [ \"$1\" = -p ]; then echo 'offline' >&2; exit 1; fi"
+    };
+    world.program("claude", &format!("{offline}\n{}", common::world::claude_script(SUBSCRIBED, "{}", "{}")));
+    service.turn_ended("claude").await;
+    let after = service.view(&status);
+    assert_eq!((after.whole("updatedAt"), after.list("limits").len(), changes.load(SeqCst)), (Some(1_120_000), 1, 2));
+    assert!(after.filled("error").is_some());
+    service.turn_ended("claude").await;
+    // One that is off, signed out or unknown is left alone.
+    for id in ["codex", "copilot", "nobody", ""] {
+        service.turn_ended(id).await;
+    }
+    assert_eq!(changes.load(SeqCst), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_names_the_provider_that_answered_it_and_the_apps_hear_of_the_new_numbers() {
+    use bk_core::Event;
+    let world = World::with(&["claude"], |config| config.usage.fresh_ms = 0);
+    let usage = r#"{"rate_limits":{"five_hour":{"utilization":25.5,"resets_at":"2099-01-01T00:00:00Z"}}}"#;
+    world.program("claude", &common::world::claude_script(SUBSCRIBED, r#"{"models":[]}"#, usage));
+    bk_core::Feature::start(world.plans.as_ref(), &world.ws);
+    let run = |id: &str, model: Value, router: Value| {
+        let mut run = bk_state::Run { id: id.into(), chat_id: "chat".into(), model: model.as_object().cloned(), ..Default::default() };
+        run.extra.insert("router".into(), router);
+        world.ws.write().add_run(run);
+        world.ws.tell(Event::Turn { chat: "chat".into(), run: id.into() });
+    };
+    let mut changes = world.plans.changes();
+    changes.mark_unchanged();
+    // No provider of its own to read: a plan that isn't there, and a router that picked nothing.
+    run("other", json!({"provider": "codex", "model": "a"}), Value::Null);
+    run("nothing", json!({"provider": "botkins-router", "model": "router"}), Value::Null);
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(500), changes.changed()).await.is_err());
+    for (id, model, router) in [
+        ("plain", json!({"provider": "claude", "model": "opus"}), Value::Null),
+        ("routed", json!({"provider": "botkins-router", "model": "router"}), json!({"parent": {"provider": "claude", "model": "opus"}})),
+    ] {
+        run(id, model, router);
+        tokio::time::timeout(std::time::Duration::from_secs(20), changes.changed()).await.expect("read again").expect("told");
+    }
 }

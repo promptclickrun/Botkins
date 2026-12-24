@@ -1,7 +1,8 @@
 // The marks of the model providers, drawn as in T3 Code (MIT). They are trademarks of their
 // owners and are shown only to name the provider a model comes from.
 import { Image } from "expo-image";
-import { View } from "react-native";
+import type { Ref } from "react";
+import { type LayoutChangeEvent, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { T } from "./Text";
 import { useTheme } from "./theme";
@@ -104,13 +105,26 @@ export type ProviderIconProps = {
   size?: number;
   /** Draws the mark on a rounded tile, for rows. Without it the mark stands alone, for pills. */
   tile?: boolean;
+  /** The drawing itself, to make a picture of it, and when it is laid out. */
+  svgRef?: Ref<Svg>;
+  onLayout?: (event: LayoutChangeEvent) => void;
 };
 
-export function ProviderIcon({ provider, name, size = 20, tile }: ProviderIconProps) {
+const markFor = (provider: string | undefined): Mark | undefined => {
+  const id = provider ? (ALIASES[provider] ?? provider) : "";
+  return MARKS[id] ?? SHARED_MARKS[id];
+};
+/** The mark has colors of its own. One without takes the color of the text around it. */
+export const markColored = (provider: string) => {
+  const mark = markFor(provider);
+  return !!mark && [mark.fill, ...mark.paths.map((path) => path.fill)].some((fill) => typeof fill === "string");
+};
+
+export function ProviderIcon({ provider, name, size = 20, tile, svgRef, onLayout }: ProviderIconProps) {
   const { colors, dark } = useTheme();
   const id = provider ? (ALIASES[provider] ?? provider) : "";
   // Botkins' own mark (and any the computer's app has that the phone hasn't drawn) comes from the shared marks.
-  const mark: Mark | undefined = MARKS[id] ?? SHARED_MARKS[id];
+  const mark = markFor(provider);
   const glyph = tile ? Math.round(size * 0.58) : size;
   const pick = (fill: string | [string, string] | undefined) => (Array.isArray(fill) ? fill[dark ? 1 : 0] : fill);
 
@@ -119,7 +133,7 @@ export function ProviderIcon({ provider, name, size = 20, tile }: ProviderIconPr
   else if (mark) {
     const base = pick(mark.fill) ?? colors.ink;
     body = (
-      <Svg width={glyph} height={glyph} viewBox={mark.viewBox}>
+      <Svg ref={svgRef} onLayout={onLayout} width={glyph} height={glyph} viewBox={mark.viewBox}>
         {mark.paths.map((path, index) => (
           <Path key={index} d={path.d} fill={pick(path.fill) ?? base} fillRule={path.evenOdd ? "evenodd" : "nonzero"} clipRule={path.evenOdd ? "evenodd" : "nonzero"} />
         ))}

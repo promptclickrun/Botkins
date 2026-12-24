@@ -16,6 +16,7 @@ use bk_plans::{
     updates::{Ask, Fetch, Fetched, Pending},
 };
 use parking_lot::Mutex;
+use serde_json::json;
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
 
@@ -79,6 +80,11 @@ impl Fetch for Latest {
     }
 }
 
+/// Windows: a stand-in program is a Node of its own, and a dozen that start at once can take longer than the few
+/// seconds a copy of a program is given to answer. So the tests with a made-up computer take turns there.
+#[cfg(windows)]
+static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub struct World {
     pub ws: Arc<Workspace>,
     pub registry: Registry,
@@ -90,6 +96,9 @@ pub struct World {
     /// The one folder on this computer's `PATH`.
     pub bin: PathBuf,
     pub dir: TempDir,
+    /// Given up last, once the plans are stopped and the folder is gone.
+    #[cfg(windows)]
+    _turn: std::sync::MutexGuard<'static, ()>,
 }
 
 impl World {
@@ -100,6 +109,8 @@ impl World {
 
     /// The same, with the settings changed by `tune` before the plans start.
     pub fn with(only: &[&str], tune: impl FnOnce(&mut Config)) -> Self {
+        #[cfg(windows)]
+        let turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = tempfile::tempdir().expect("a temporary folder");
         let (home, bin, data) = (dir.path().join("home"), dir.path().join("bin"), dir.path().join("data"));
         for folder in [&home, &bin] {
@@ -133,7 +144,19 @@ impl World {
         tune(&mut config);
         let mut registry = Registry::default();
         let plans = bk_plans::install_with(&ws, &mut registry, config).expect("the plans");
-        Self { ws, registry, plans, safe, web, latest, home, bin, dir }
+        Self {
+            ws,
+            registry,
+            plans,
+            safe,
+            web,
+            latest,
+            home,
+            bin,
+            dir,
+            #[cfg(windows)]
+            _turn: turn,
+        }
     }
 
     /// Writes a program into the folder on the `PATH` and makes it runnable.
@@ -150,25 +173,71 @@ impl World {
     }
 }
 
+/// Stops the plans as a host that quits does. Windows reads a program's pipes on a thread that the runtime waits for
+/// when it ends, so a program that a test left running, as a Codex app-server is, would hold that test for ever.
+#[cfg(windows)]
+impl Drop for World {
+    fn drop(&mut self) {
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            tokio::task::block_in_place(|| runtime.block_on(bk_core::Feature::stop(self.plans.as_ref(), &self.ws)));
+        }
+    }
+}
+
 /// A program of a few lines of shell, in this folder.
+#[cfg(not(windows))]
 pub fn write_program(folder: &Path, name: &str, script: &str) -> PathBuf {
     let file = folder.join(name);
     let script = if script.starts_with("#!") { script.to_owned() } else { format!("#!/bin/sh\n{script}\n") };
-    #[cfg(not(unix))]
-    std::fs::write(&file, script).expect("a program");
     // Written by a process of its own. While this one had it open for writing, a program that another test starts would have
     // it open too for a moment, and Linux starts no file that is ("Text file busy").
-    #[cfg(unix)]
-    {
-        let written = std::process::Command::new("/bin/sh").args(["-c", "printf '%s' \"$1\" > \"$0\" && chmod 755 \"$0\""]).arg(&file).arg(script).status();
-        assert!(written.expect("a shell").success());
+    let written = std::process::Command::new("/bin/sh").args(["-c", "printf '%s' \"$1\" > \"$0\" && chmod 755 \"$0\""]).arg(&file).arg(script).status();
+    assert!(written.expect("a shell").success());
+    file
+}
+
+/// A program of a few lines of JavaScript, in this folder. Windows starts no shell script, so it is laid out as npm
+/// installs a package there (which is how most people get these programs): a `.cmd`, the script it names, and Node.
+#[cfg(windows)]
+pub fn write_program(folder: &Path, name: &str, script: &str) -> PathBuf {
+    let package = folder.join("node_modules").join(format!("{name}-stand-in"));
+    std::fs::create_dir_all(&package).expect("a package");
+    std::fs::write(package.join("cli.js"), script).expect("a script");
+    // Beside the `.cmd`, where it is looked for first: the made-up computer's `PATH` has no other folder.
+    let node = folder.join("node.exe");
+    if !node.exists() {
+        let named = std::env::var_os("BOTKINS_NODE").map(PathBuf::from);
+        let found = named
+            .or_else(|| std::env::split_paths(&std::env::var_os("PATH")?).map(|folder| folder.join("node.exe")).find(|file| file.is_file()))
+            .expect("Node on the search path");
+        std::fs::hard_link(&found, &node).or_else(|_| std::fs::copy(&found, &node).map(drop)).expect("Node");
     }
+    // The first start of a Node at a new place can be slow, so it is not left to the few seconds the program is given.
+    std::process::Command::new(&node).arg(package.join("cli.js")).arg("--version").stdin(std::process::Stdio::null()).output().expect("a first start");
+    let file = folder.join(format!("{name}.cmd"));
+    std::fs::write(&file, format!("@\"%~dp0\\node.exe\" \"%~dp0\\node_modules\\{name}-stand-in\\cli.js\" %*\r\n")).expect("a program");
     file
 }
 
 /// A `codex` that speaks the app server's line protocol: it answers each request by its method from the table, with
-/// `result` as given (only shell built-ins are used: the program runs with just the folders of a made-up computer), and says "Method not found" to any other. `--version` prints a version.
+/// `result` as given, and says "Method not found" to any other. `--version` prints a version. It is in the language
+/// [`write_program`] takes; the shell one uses built-ins only, as it runs with just the folders of a made-up computer.
 pub fn codex_script(answers: &[(&str, &str)]) -> String {
+    if cfg!(windows) {
+        let answers: Vec<String> = answers.iter().map(|(method, result)| json!([method, result]).to_string()).collect();
+        return format!(
+            r#"if (process.argv[2] === '--version') console.log('codex-cli 0.200.1');
+else {{
+  const answers = new Map([{}]);
+  require('node:readline').createInterface({{ input: process.stdin }}).on('line', (line) => {{
+    const {{ id, method }} = JSON.parse(line);
+    if (answers.has(method)) console.log(`{{"id":${{id}},"result":${{answers.get(method)}}}}`);
+    else if (method !== 'initialized' && id !== undefined) console.log(JSON.stringify({{ id, error: {{ code: -32601, message: 'Method not found' }} }}));
+  }});
+}}"#,
+            answers.join(", ")
+        );
+    }
     let mut arms = String::new();
     for (method, result) in answers {
         arms.push_str(&format!("    *'\"method\":\"{method}\"'*) printf '{{\"id\":%s,\"result\":%s}}\\n' \"$id\" '{result}';;\n"));
@@ -186,8 +255,26 @@ done"#
 }
 
 /// A `claude` that says it is signed in as `auth` (the JSON of `claude auth status --json`), and answers the two control
-/// questions of a probe: `models` for `initialize`, `usage` for `get_usage`. Built-ins only, like [`codex_script`].
+/// questions of a probe: `models` for `initialize`, `usage` for `get_usage`. In a language like [`codex_script`]'s.
 pub fn claude_script(auth: &str, models: &str, usage: &str) -> String {
+    if cfg!(windows) {
+        let (auth, models, usage) = (json!(auth), json!(models), json!(usage));
+        return format!(
+            r#"const [first, second] = process.argv.slice(2);
+if (first === '--version') console.log('2.1.0 (Claude Code)');
+else if (first === 'auth') {{
+  if (second === 'status') console.log({auth});
+  else if (second === 'logout') console.error('logged out');
+  else process.exitCode = 1;
+}} else if (first === '-p') {{
+  require('node:readline').createInterface({{ input: process.stdin }}).on('line', (line) => {{
+    const {{ request_id, request }} = JSON.parse(line);
+    const answer = {{ initialize: {models}, get_usage: {usage} }}[request?.subtype];
+    if (answer) console.log(`{{"type":"control_response","response":{{"subtype":"success","request_id":"${{request_id}}","response":${{answer}}}}}}`);
+  }});
+}} else console.log('--print --output-format stream-json');"#
+        );
+    }
     format!(
         r#"case "$1" in
   --version) echo "2.1.0 (Claude Code)"; exit 0;;

@@ -591,9 +591,9 @@ fn path_dirs(ctx: &Ctx<'_>, value: &str) -> Vec<String> {
         .split(ctx.delimiter)
         .take(128)
         .filter(|dir| !dir.is_empty() && is_absolute(dir))
+        // `path.resolve`: no separator at the end, but for a root.
         .map(normalize)
-        .map(|dir| dir.trim_end_matches('/').to_owned())
-        .map(|dir| if dir.is_empty() { "/".into() } else { dir })
+        .map(|dir| if dir.len() > 1 && dirname(&dir) != dir { dir.trim_end_matches(std::path::is_separator).to_owned() } else { dir })
         .collect()
 }
 
@@ -620,7 +620,11 @@ fn same(ctx: &Ctx<'_>, a: &str, b: &str) -> bool {
 }
 
 fn inside(parent: &str, child: &str) -> bool {
-    Path::new(child).strip_prefix(parent).is_ok()
+    // As `path.relative` compares them: Windows doesn't tell letter cases apart.
+    if cfg!(windows) {
+        return Path::new(&child.to_lowercase()).starts_with(parent.to_lowercase());
+    }
+    Path::new(child).starts_with(parent)
 }
 
 // ---- Scopes ----------------------------------------------------------------------------------

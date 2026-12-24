@@ -118,26 +118,29 @@ impl RemoteHosts {
 
     /// Shows a host in the window (its id), or this computer (`None`).
     pub fn use_host(&self, id: Option<&str>) -> Result<Option<Value>> {
+        // A computer that can't be used now changes nothing of what the window shows.
+        let host = id.filter(|id| !id.is_empty()).map(|id| self.find(id)).transpose()?;
         let was_unified = {
             let mut state = self.inner.state.lock();
+            // What was in use before a credential didn't open is no longer the person's choice.
+            state.resting_current = None;
             std::mem::take(&mut state.unified)
         };
         if was_unified {
             self.stop_pool();
         }
-        let Some(id) = id.filter(|id| !id.is_empty()) else {
+        let Some(host) = host else {
             let actions = {
                 let mut state = self.inner.state.lock();
                 let actions = self.stop_state(&mut state);
                 state.current = None;
-                self.save(&state);
+                self.save(&mut state);
                 actions
             };
             self.finish_stop(actions);
             self.changed();
             return Ok(None);
         };
-        let host = self.find(id)?;
         let waking = {
             let state = self.inner.state.lock();
             if state.current.as_deref() == Some(&host.id) { state.active.as_ref().map(|slot| (slot.state != "online", slot.client.clone())) } else { None }
@@ -155,7 +158,7 @@ impl RemoteHosts {
             let actions = self.stop_state(&mut state);
             state.selection += 1;
             state.current = Some(host.id.clone());
-            self.save(&state);
+            self.save(&mut state);
             state.serial += 1;
             (actions, state.serial)
         };
@@ -237,7 +240,7 @@ impl RemoteHosts {
             let mut state = self.inner.state.lock();
             state.hosts.retain(|held| held.id != id);
             state.hosts.push(host);
-            self.save(&state);
+            self.save(&mut state);
             state.unified
         };
         if in_use {
@@ -383,7 +386,7 @@ impl RemoteHosts {
             if let Some(held) = state.host_mut(id) {
                 held.name = name.clone();
             }
-            self.save(&state);
+            self.save(&mut state);
         }
         self.changed();
         Ok(json!({ "name": name, "synced": synced }))
@@ -391,6 +394,10 @@ impl RemoteHosts {
 
     /// Unpairs. The host is told when it can be reached; either way the credential is gone from here.
     pub async fn forget(&self, id: &str) -> Result<()> {
+        if self.forget_resting(id) {
+            self.changed();
+            return Ok(());
+        }
         let host = self.find(id)?;
         enum Where {
             Current(Option<Arc<LinkClient>>),
@@ -431,7 +438,7 @@ impl RemoteHosts {
             let mut state = self.inner.state.lock();
             state.excluded.retain(|held| held != id);
             state.hosts.retain(|held| held.id != host.id);
-            self.save(&state);
+            self.save(&mut state);
         }
         self.changed();
         Ok(())
@@ -522,7 +529,7 @@ impl RemoteHosts {
                     Some(held) => *held = entry,
                     None => state.joins.push(entry),
                 }
-                self.save(&state);
+                self.save(&mut state);
             }
             self.changed();
             let mut view = self.team_join_view(&id);
@@ -564,7 +571,7 @@ impl RemoteHosts {
                     let reply = json!({ "id": host.id, "team": team, "status": "approved" });
                     state.hosts.retain(|held| held.id != paired.server_id);
                     state.hosts.push(host);
-                    self.save(&state);
+                    self.save(&mut state);
                     reply
                 };
                 self.changed();
@@ -574,7 +581,7 @@ impl RemoteHosts {
                 {
                     let mut state = self.inner.state.lock();
                     state.joins.retain(|entry| entry.id != id);
-                    self.save(&state);
+                    self.save(&mut state);
                 }
                 self.changed();
                 json!({ "id": id, "team": team, "status": "denied" })
@@ -603,7 +610,7 @@ impl RemoteHosts {
                             entry.team = named;
                         }
                     }
-                    self.save(&state);
+                    self.save(&mut state);
                 }
                 Ok(self.team_join_view(id))
             }
@@ -612,7 +619,7 @@ impl RemoteHosts {
                 {
                     let mut state = self.inner.state.lock();
                     state.joins.retain(|entry| entry.id != id);
-                    self.save(&state);
+                    self.save(&mut state);
                 }
                 self.changed();
                 Ok(json!({ "id": id, "team": team, "status": "closed" }))
@@ -636,7 +643,7 @@ impl RemoteHosts {
             state.joins.retain(|entry| entry.id != id);
             let removed = state.joins.len() != before;
             if removed {
-                self.save(&state);
+                self.save(&mut state);
             }
             removed
         };

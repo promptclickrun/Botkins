@@ -274,7 +274,8 @@ async fn play(ops: &[Value]) -> Vec<Value> {
                 // Where no process list can be had (an emulator has no PowerShell), this one is known by its number.
                 let me = i64::from(std::process::id());
                 let rows = bk_compute::system::processes(Some(me)).await.expect("a list");
-                let own = rows.first().map_or_else(|| Identity { pid: me, birth: String::new() }, Identity::of);
+                // Windows lists every process, whichever is asked for.
+                let own = rows.iter().find(|row| row.pid == me).map_or_else(|| Identity { pid: me, birth: String::new() }, Identity::of);
                 let mut patch: bk_compute::Patch = Vec::new();
                 for (name, value) in step.at("changes").as_object().cloned().unwrap_or_default() {
                     let value = match (name.as_str(), &value) {

@@ -7,10 +7,12 @@ import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider, useNavigationCon
 import * as SplashScreen from "expo-splash-screen";
 import { useFonts } from "expo-font";
 import { TagFontReady } from "@/ui/inlineTags";
+import { PullHost } from "@/ui/PullPanel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Appearance, AppState, I18nManager, Platform, Pressable, StyleSheet, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
+import { PortalProvider } from "react-native-teleport";
 import { useReducedMotion } from "react-native-reanimated";
 import { loadFaces } from "@/state/faceFiles";
 import { screenNavigation } from "@/state/screenNavigation";
@@ -247,7 +249,8 @@ export default function RootLayout() {
   const screenLayout = (props: Parameters<typeof settingsLayout>[0] & { navigation: { isFocused: () => boolean; canGoBack: () => boolean; goBack: () => void; getState: () => { routes: readonly { key: string; name: string }[] } }; route: { key: string } }) => {
     const gated = settingsLayout(props);
     const screen = isIOS && !duoSheets && !isSheet(props.route.name) ? <BelowStatusBar on={inSheet(props.navigation.getState().routes, props.route.key)}>{gated}</BelowStatusBar> : gated;
-    if (!duoSheets || !isSheet(props.route.name)) return screen;
+    // Each screen has one layer for its pulled panels (ui/PullPanel.tsx).
+    if (!duoSheets || !isSheet(props.route.name)) return <PullHost>{screen}</PullHost>;
     const { navigation } = props;
     const close = () => {
       if (navigation.isFocused() && navigation.canGoBack()) navigation.goBack();
@@ -258,7 +261,7 @@ export default function RootLayout() {
           style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} />
         <SwipeAway close={close} style={{ ...place(duoSheet, faceWindow.width, I18nManager.isRTL),
           borderRadius: duoSheet.floats ? 28 : 0, borderTopLeftRadius: 28, borderTopRightRadius: 28, overflow: "hidden", backgroundColor: screenBg }}>
-          {screen}
+          <PullHost>{screen}</PullHost>
         </SwipeAway>
       </View>
     );
@@ -267,7 +270,7 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: screenBg }} onTouchStart={demo ? noteDemoActivity : undefined}>
       {asking && <LaunchConsent onLayout={coverShown} />}
-      {ready && <KeyboardProvider>
+      {ready && <KeyboardProvider><PortalProvider>
         {/* A measuring probe, in the bundle only when Metro was started with EXPO_PUBLIC_BOTKINS_PERF=1 (src/dev/PerfProbe.tsx). */}
         <PerfProbe where={pathname}>
         <TagFontReady.Provider value={tagFontReady}>
@@ -436,7 +439,7 @@ export default function RootLayout() {
               <Stack.Screen name="market/tool" options={tall} />
               <Stack.Screen name="market/hooks" />
               <Stack.Screen name="market/hook" options={tall} />
-              <Stack.Screen name="settings/index" />
+              <Stack.Screen name="settings/index" options={destination} />
               <Stack.Screen name="settings/connections" />
               <Stack.Screen name="settings/people" />
               <Stack.Screen name="settings/personalities" />
@@ -534,7 +537,7 @@ export default function RootLayout() {
         </ThemeProvider>
         </TagFontReady.Provider>
         </PerfProbe>
-      </KeyboardProvider>}
+      </PortalProvider></KeyboardProvider>}
       {!asking && cover !== "off" && <LaunchCover holding={!ready || cover === "unknown" || holding} status={launchStatus({ elapsedMs, unified, name })} onLayout={coverShown} onGone={coverGone} />}
     </GestureHandlerRootView>
   );

@@ -295,7 +295,7 @@ mod tests {
         let zeta = read(&support.list, &json!("/Zeta")).expect("a skill");
         let zeta: Value = serde_json::from_str(&zeta).expect("json");
         assert_eq!(zeta["instructions"], "Zeta body.");
-        assert_eq!(zeta["files"], json!(["scripts/run.sh"]));
+        assert_eq!(zeta["files"], json!([Path::new("scripts").join("run.sh")]));
         assert_eq!(read(&support.list, &json!("nope")), Err("You have no skill named \"nope\". Your skills: alpha, beta, zeta.".into()));
         assert_eq!(choices(&support.list)[2]["hint"], "<what>");
         assert!(super::support(&spec(folder.path(), &["alpha", "beta", "zeta"])).tools.is_empty());

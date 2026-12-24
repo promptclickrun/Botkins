@@ -177,10 +177,9 @@ fn cpu_time() -> Duration {
         let time = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
         Duration::new(u64::try_from(time.tv_sec).unwrap_or(0), u32::try_from(time.tv_nsec).unwrap_or(0))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        static START: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
-        START.elapsed()
+        bk_base::os::thread_cpu_time()
     }
 }
 
@@ -740,5 +739,12 @@ mod tests {
         pause.made(Duration::from_millis(400), at(2000));
         assert!(!pause.hurry(at(2990)));
         assert_eq!(pause.hurried, Some(at(2101)));
+    }
+
+    #[test]
+    fn a_build_that_waits_for_the_computer_has_not_cost_anything() {
+        let before = cpu_time();
+        std::thread::sleep(COSTLY * 4);
+        assert!(cpu_time() - before < COSTLY, "{:?}", cpu_time() - before);
     }
 }

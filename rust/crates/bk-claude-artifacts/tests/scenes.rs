@@ -51,7 +51,10 @@ fn tree(folder: &Path) -> Value {
 fn normal(value: &Value, root: &str) -> Value {
     static UUID: std::sync::LazyLock<Regex> =
         std::sync::LazyLock::new(|| Regex::new("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").expect("a pattern"));
-    let text = serde_json::to_string(value).unwrap_or_default().replace(root, "$DIR");
+    static UNDER: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new("\\$DIR[^\"]*").expect("a pattern"));
+    // A backslash is written twice in JSON. The answers were recorded on a Mac: the paths under the folder get its separators.
+    let text = serde_json::to_string(value).unwrap_or_default().replace(&root.replace('\\', "\\\\"), "$DIR");
+    let text = UNDER.replace_all(&text, |found: &regex::Captures| found[0].replace("\\\\", "/"));
     serde_json::from_str(&UUID.replace_all(&text, "<uuid>")).unwrap_or(Value::Null)
 }
 

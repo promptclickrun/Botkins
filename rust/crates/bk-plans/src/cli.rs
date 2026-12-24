@@ -70,25 +70,38 @@ impl Machine {
     }
 }
 
+/// Node's `os.homedir()`. Windows has its own name for it, and a `HOME` there is some Unix tool's.
 fn bk_rt_home() -> Option<String> {
-    std::env::var("HOME").ok().or_else(|| std::env::var("USERPROFILE").ok()).filter(|home| !home.is_empty())
+    let names = if cfg!(windows) { ["USERPROFILE", "HOME"] } else { ["HOME", "USERPROFILE"] };
+    names.into_iter().find_map(|name| std::env::var(name).ok().filter(|home| !home.is_empty()))
 }
 
-/// `path.join` of Node: parts joined with `/`, `.` and `..` settled, repeated separators merged.
+/// `path.join` of Node on this computer. The JavaScript's `path` is the host's, whatever platform it is asked about, and
+/// so is this: `\\` and drive letters on Windows, `/` elsewhere.
 pub fn join(parts: &[&str]) -> String {
-    let joined = parts.iter().filter(|part| !part.is_empty()).copied().collect::<Vec<_>>().join("/");
-    if joined.is_empty() {
-        return ".".into();
-    }
-    normalize(&joined)
+    if cfg!(windows) { win32::join(parts) } else { posix::join(parts) }
 }
 
-/// `path.normalize` of Node, for `/` paths.
+/// `path.normalize` of Node on this computer.
 pub fn normalize(path: &str) -> String {
-    let absolute = path.starts_with('/');
-    let trailing = path.ends_with('/');
+    if cfg!(windows) { win32::normalize(path) } else { posix::normalize(path) }
+}
+
+/// `path.dirname` of Node on this computer.
+pub fn dirname(path: &str) -> String {
+    if cfg!(windows) { win32::dirname(path) } else { posix::dirname(path) }
+}
+
+/// `path.isAbsolute` of Node on this computer. On Windows that is a drive or a share, and also a path that only begins
+/// with a separator.
+pub fn is_absolute(path: &str) -> bool {
+    if cfg!(windows) { win32::is_absolute(path) } else { posix::is_absolute(path) }
+}
+
+/// The `.` and `..` of the parts of a path, settled.
+fn settled<'a>(parts: impl Iterator<Item = &'a str>, absolute: bool) -> Vec<&'a str> {
     let mut kept: Vec<&str> = Vec::new();
-    for part in path.split('/') {
+    for part in parts {
         match part {
             "" | "." => {}
             ".." => {
@@ -101,46 +114,179 @@ pub fn normalize(path: &str) -> String {
             other => kept.push(other),
         }
     }
-    let mut out = kept.join("/");
-    if out.is_empty() && !absolute {
-        out = ".".into();
-    }
-    if trailing && !out.is_empty() && out != "/" {
-        out.push('/');
-    }
-    if absolute { format!("/{out}") } else { out }
+    kept
 }
 
-/// `path.dirname` of Node, for `/` paths: everything before the last separator that follows a name.
-pub fn dirname(path: &str) -> String {
-    let bytes = path.as_bytes();
-    if bytes.is_empty() {
-        return ".".into();
+/// Node's `path.posix`.
+pub mod posix {
+    pub fn join(parts: &[&str]) -> String {
+        let joined = parts.iter().filter(|part| !part.is_empty()).copied().collect::<Vec<_>>().join("/");
+        if joined.is_empty() {
+            return ".".into();
+        }
+        normalize(&joined)
     }
-    let rooted = bytes[0] == b'/';
-    let mut end = None;
-    let mut only_slashes = true;
-    for at in (1..bytes.len()).rev() {
-        if bytes[at] == b'/' {
-            if !only_slashes {
-                end = Some(at);
-                break;
+
+    pub fn normalize(path: &str) -> String {
+        let absolute = is_absolute(path);
+        let trailing = path.ends_with('/');
+        let mut out = super::settled(path.split('/'), absolute).join("/");
+        if out.is_empty() && !absolute {
+            out = ".".into();
+        }
+        if trailing && !out.is_empty() && out != "/" {
+            out.push('/');
+        }
+        if absolute { format!("/{out}") } else { out }
+    }
+
+    /// Everything before the last separator that follows a name.
+    pub fn dirname(path: &str) -> String {
+        let bytes = path.as_bytes();
+        if bytes.is_empty() {
+            return ".".into();
+        }
+        let rooted = bytes[0] == b'/';
+        let mut end = None;
+        let mut only_slashes = true;
+        for at in (1..bytes.len()).rev() {
+            if bytes[at] == b'/' {
+                if !only_slashes {
+                    end = Some(at);
+                    break;
+                }
+            } else {
+                only_slashes = false;
             }
-        } else {
-            only_slashes = false;
+        }
+        match end {
+            None if rooted => "/".into(),
+            None => ".".into(),
+            Some(1) if rooted => "//".into(),
+            Some(at) => path[..at].to_owned(),
         }
     }
-    match end {
-        None if rooted => "/".into(),
-        None => ".".into(),
-        Some(1) if rooted => "//".into(),
-        Some(at) => path[..at].to_owned(),
+
+    pub fn is_absolute(path: &str) -> bool {
+        path.starts_with('/')
     }
 }
 
-/// `path.isAbsolute` (the POSIX kind; a Windows drive path counts too, as the JavaScript host accepts them).
-pub fn is_absolute(path: &str) -> bool {
-    path.starts_with('/')
+/// Node's `path.win32`.
+pub mod win32 {
+    fn separator(byte: u8) -> bool {
+        byte == b'/' || byte == b'\\'
+    }
+
+    /// What a path begins with: how long it is, the drive or share it names, and whether it is absolute.
+    struct Root {
+        length: usize,
+        device: Option<String>,
+        absolute: bool,
+    }
+
+    fn root(path: &str) -> Root {
+        let bytes = path.as_bytes();
+        let at = |index: usize| bytes.get(index).copied().unwrap_or(0);
+        let next = |mut from: usize, wanted: bool| {
+            while from < bytes.len() && separator(bytes[from]) == wanted {
+                from += 1;
+            }
+            from
+        };
+        if separator(at(0)) {
+            // `\\server\share`
+            if separator(at(1)) {
+                let server = next(2, false);
+                let share = next(server, true);
+                let end = next(share, false);
+                if server > 2 && server < bytes.len() && share < bytes.len() {
+                    return Root { length: end, device: Some(format!("\\\\{}\\{}", &path[2..server], &path[share..end])), absolute: true };
+                }
+                return Root { length: 0, device: None, absolute: true };
+            }
+            return Root { length: 1, device: None, absolute: true };
+        }
+        if at(0).is_ascii_alphabetic() && at(1) == b':' {
+            let absolute = separator(at(2));
+            return Root { length: if absolute { 3 } else { 2 }, device: Some(path[..2].to_owned()), absolute };
+        }
+        Root { length: 0, device: None, absolute: false }
+    }
+
+    pub fn join(parts: &[&str]) -> String {
+        let parts: Vec<&str> = parts.iter().filter(|part| !part.is_empty()).copied().collect();
+        let Some(first) = parts.first() else { return ".".into() };
+        let mut joined = parts.join("\\");
+        // Only a first part that begins with exactly two separators names a share.
+        let begins = first.bytes().take_while(|byte| separator(*byte)).count();
+        if begins != 2 || first.len() == 2 {
+            let all = joined.bytes().take_while(|byte| separator(*byte)).count();
+            if all >= 2 {
+                joined = format!("\\{}", &joined[all..]);
+            }
+        }
+        normalize(&joined)
+    }
+
+    pub fn normalize(path: &str) -> String {
+        if path.is_empty() {
+            return ".".into();
+        }
+        let Root { length, device, absolute } = root(path);
+        let mut tail = super::settled(path[length..].split(['/', '\\']), absolute).join("\\");
+        if tail.is_empty() && !absolute {
+            tail = ".".into();
+        }
+        if !tail.is_empty() && path.len() > length && path.ends_with(['/', '\\']) {
+            tail.push('\\');
+        }
+        match (device, absolute) {
+            (None, true) => format!("\\{tail}"),
+            (None, false) => tail,
+            (Some(device), true) => format!("{device}\\{tail}"),
+            (Some(device), false) => format!("{device}{tail}"),
+        }
+    }
+
+    pub fn dirname(path: &str) -> String {
+        let bytes = path.as_bytes();
+        if bytes.is_empty() {
+            return ".".into();
+        }
+        let Root { length, device, .. } = root(path);
+        // A share by itself has no folder above it.
+        if device.as_ref().is_some_and(|device| device.starts_with('\\')) && length == path.len() {
+            return path.to_owned();
+        }
+        let length = if device.as_ref().is_some_and(|device| device.starts_with('\\')) { length + 1 } else { length };
+        let mut end = None;
+        let mut only_separators = true;
+        for at in (length..bytes.len()).rev() {
+            if separator(bytes[at]) {
+                if !only_separators {
+                    end = Some(at);
+                    break;
+                }
+            } else {
+                only_separators = false;
+            }
+        }
+        match end {
+            Some(end) => path[..end].to_owned(),
+            None if length == 0 => ".".into(),
+            None => path[..length.min(path.len())].to_owned(),
+        }
+    }
+
+    pub fn is_absolute(path: &str) -> bool {
+        let bytes = path.as_bytes();
+        match bytes {
+            [first, ..] if separator(*first) => true,
+            [drive, b':', after, ..] => drive.is_ascii_alphabetic() && separator(*after),
+            _ => false,
+        }
+    }
 }
 
 /// Where command-line tools are usually installed, for an app that was not started from a shell.

@@ -213,8 +213,11 @@ mod tests {
 
     #[test]
     fn a_grant_for_a_relative_path_is_not_offered() {
-        assert!(file_read("/a/b", true).remember.is_some());
+        // On Windows "/a/b" names no drive, so it is a different file from one project to the next.
+        let whole = if cfg!(windows) { "C:\\a\\b" } else { "/a/b" };
+        assert!(file_read(whole, true).remember.is_some());
         assert!(file_read("a/b", true).remember.is_none());
-        assert!(file_read("/a/b", false).remember.is_none());
+        assert!(file_read(whole, false).remember.is_none());
+        assert_eq!(file_read("/a/b", true).remember.is_some(), !cfg!(windows));
     }
 }

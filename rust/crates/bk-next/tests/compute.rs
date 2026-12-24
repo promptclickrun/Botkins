@@ -1,6 +1,6 @@
 //! The commands of a session as the ledger sees them: the token its shells are given, the call that is
 //! told to the ledger, the stop that ends what a session started, and (as on Windows) the admission of
-//! the engine's own shell by its permission and its receipt.
+//! the engine's own shell by its permission and its receipt. Both ways are tried on every system.
 
 mod support;
 
@@ -14,6 +14,17 @@ use support::*;
 fn ledger(dir: &std::path::Path) -> Arc<Compute> {
     let options = ComputeOptions { helper: bk_compute::Helper::new("/usr/bin/true", Vec::new()), ..ComputeOptions::default() };
     Compute::open(dir.join("ledger"), options).expect("a ledger")
+}
+
+/// A host whose shells carry the session's token, as everywhere but on Windows. There the engine keeps its own shell, and
+/// the tests further down ask for that.
+async fn token_rig(compute: &Arc<Compute>) -> Rig {
+    let held = compute.clone();
+    Rig::with(move |options| {
+        options.compute = Some(held);
+        options.native_admission = false;
+    })
+    .await
 }
 
 fn working(rig: &Rig, compute: &Compute, id: &str) -> Spec {
@@ -49,10 +60,7 @@ fn gated(rig: &Rig, id: &'static str, mut steps: Vec<Step>) -> tokio::task::Join
 async fn a_session_has_its_own_token_and_the_hashed_ids_of_what_it_works_for() {
     let dir = tempfile::tempdir().expect("a folder");
     let compute = ledger(dir.path());
-    let rig = {
-        let compute = compute.clone();
-        Rig::with(move |options| options.compute = Some(compute)).await
-    };
+    let rig = token_rig(&compute).await;
     rig.open_spec(working(&rig, &compute, "chat-a")).await;
     rig.fake.script(reply("One."));
     rig.send("chat-a", "t1", "hi").await.expect("a reply");
@@ -81,10 +89,7 @@ async fn a_session_has_its_own_token_and_the_hashed_ids_of_what_it_works_for() {
 async fn a_shell_call_is_told_to_the_ledger_and_a_failed_turn_ends_what_the_session_started() {
     let dir = tempfile::tempdir().expect("a folder");
     let compute = ledger(dir.path());
-    let rig = {
-        let compute = compute.clone();
-        Rig::with(move |options| options.compute = Some(compute)).await
-    };
+    let rig = token_rig(&compute).await;
     rig.open_spec(working(&rig, &compute, "chat-d")).await;
     let steps = vec![
         Step::Event("session.tool.called", json!({"id": "call-1", "name": "shell", "input": {"command": "make test", "background": false}})),
@@ -113,10 +118,7 @@ async fn a_shell_call_is_told_to_the_ledger_and_a_failed_turn_ends_what_the_sess
 async fn a_stop_ends_what_the_session_started() {
     let dir = tempfile::tempdir().expect("a folder");
     let compute = ledger(dir.path());
-    let rig = {
-        let compute = compute.clone();
-        Rig::with(move |options| options.compute = Some(compute)).await
-    };
+    let rig = token_rig(&compute).await;
     rig.open_spec(working(&rig, &compute, "chat-e")).await;
     let sending = gated(&rig, "chat-e", vec![Step::Gate("never")]);
     eventually("the session's variables reached the engine", || variables(&rig).get("BOTKINS_EXEC_TOKEN").is_some()).await;
@@ -180,6 +182,25 @@ async fn the_engines_own_shell_is_asked_for_and_holds_capacity_from_its_permissi
     assert_eq!(states, ["cleanup uncertain"]);
 }
 
+/// The engine ends the processes of its own shell (`real_engine.rs`). The harness gives back what they held, and tells
+/// the engine to stop.
+#[tokio::test]
+async fn a_stop_releases_what_the_engines_own_shell_holds() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let (rig, compute) = native_rig(dir.path()).await;
+    rig.open_spec(working(&rig, &compute, "chat-h")).await;
+    let mut steps = shell_permission("call-2", "cargo test");
+    steps.push(Step::Gate("never"));
+    let sending = gated(&rig, "chat-h", steps);
+    rig.fake.open_gate("go");
+    eventually("the permission was answered", || !rig.fake.requests_to("POST", "/permission/perm-call-2/reply").is_empty()).await;
+    assert_eq!(compute.live().len(), 1);
+    rig.call(call::ABORT, json!({"sessionId": "chat-h"})).await.expect("aborted");
+    tokio::time::timeout(std::time::Duration::from_secs(5), sending).await.expect("ended in time").expect("joined").expect("a stopped turn is not a failure");
+    assert!(compute.live().is_empty(), "{:?}", compute.live());
+    assert!(!rig.fake.requests_to("POST", "/interrupt").is_empty());
+}
+
 #[tokio::test]
 async fn a_command_that_cannot_be_admitted_is_refused_in_the_words_of_the_javascript() {
     let dir = tempfile::tempdir().expect("a folder");
@@ -197,6 +218,8 @@ async fn a_command_that_cannot_be_admitted_is_refused_in_the_words_of_the_javasc
         all
     });
     rig.send("chat-g", "t", "build it").await.expect("a reply");
+    // The first look at this process takes Windows a moment, so the answer can come after the engine's last words.
+    eventually("the permission was answered", || !rig.fake.requests_to("POST", "/permission/perm-call-9/reply").is_empty()).await;
     let reply = &rig.fake.requests_to("POST", "/permission/perm-call-9/reply")[0].body;
     assert_eq!(reply["decision"], "reject");
     assert_eq!(reply["message"], "Could not reserve computer resources.");

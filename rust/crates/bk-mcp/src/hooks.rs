@@ -30,8 +30,14 @@ pub struct Completed<'a> {
 
 /// What other parts of the host decide for MCP servers.
 pub trait Hooks: Send + Sync {
-    /// A view is optional. Losing a view must not turn a completed operation into a retry.
-    fn view<'a>(&'a self, _call: Completed<'a>, _uri: &'a str) -> BoxFuture<'a, ()> {
+    /// Whether the turn can show a card: a chat's own turn, not a check of the host's and not one that asked for no views.
+    fn shows_views(&self, _ws: &Arc<Workspace>, _turn: &Arc<Turn>) -> bool {
+        false
+    }
+
+    /// A view is optional. Losing a view must not turn a completed operation into a retry. `show` is what the model said of
+    /// showing it, when it said something ([`crate::show_view`]).
+    fn view<'a>(&'a self, _call: Completed<'a>, _uri: &'a str, _show: Option<bool>) -> BoxFuture<'a, ()> {
         Box::pin(async {})
     }
 

@@ -426,6 +426,21 @@ export class ProviderUsage {
     );
   }
   /**
+   * A turn on this provider ended, so its numbers moved: read them again behind it, at most once
+   * every `freshMs`. Nothing waits for this, and a provider nobody uses is never read.
+   */
+  async turnEnded(id) {
+    const due = () => {
+      const entry = this.entries.get(id);
+      return !entry || (!entry.loading && this.now() - entry.checkedAt >= this.freshMs);
+    };
+    if (!id || !due()) return;
+    const status = await this.providers.status(id);
+    if (!status?.enabled || !status?.connected || !due()) return;
+    await this.read(status);
+    this.changed();
+  }
+  /**
    * Forces a fresh read for one provider immediately after a state-changing action (such as
    * redeeming a banked reset credit), bypassing `againMs` throttling and notifying listeners.
    */

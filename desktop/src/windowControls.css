@@ -1,0 +1,139 @@
+/* macOS has no title bar (desktop/title-bar.mjs): the close, minimize and zoom buttons sit over the
+   page. src/windowControls.ts marks the root while they show and gives --window-controls, the width
+   they take. Full screen drops the mark, and Windows, Linux, quick chat and dictation never have it.
+   The buttons are centered 36px from the top, and so is each row of controls beside them. */
+:root[data-window-controls] {
+  /* Where a top-left control starts. The width the overlay reports moves with the window's size
+     (100px, then 89px after a resize), so a floor keeps the controls still. */
+  --window-clear: max(92px, var(--window-controls) - 8px);
+}
+
+/* The top of the window drags it, and a double-click zooms. It comes first in the page, so every
+   control after it cuts itself out. Home's bands are buttons that fill the window: their top drags. */
+:root[data-window-controls] body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: 52px;
+  pointer-events: none;
+  -webkit-app-region: drag;
+}
+:root[data-window-controls] :is(button:not(.face-band), a, input, textarea, select, label, summary, iframe, webview, dialog, [popover], [contenteditable], [draggable="true"], [tabindex="0"], [role="alert"], .host-banner, .shell-request, [role="button"], [role="dialog"], [role="menu"], [role="listbox"], [role="option"], [role="menuitem"], [role="tab"], [role="slider"], [role="separator"]) {
+  -webkit-app-region: no-drag;
+}
+
+/* Home's menu, a page's bar and the lines above a page start past the buttons. */
+:root[data-window-controls] .face-menu-trigger {
+  inset-inline-start: var(--window-clear);
+}
+:root[data-window-controls] .face-page-bar {
+  padding-left: var(--window-clear);
+}
+:root[data-window-controls] .shell > main > :is(.host-banner, .shell-request, .error):first-child {
+  margin-left: var(--window-clear);
+}
+/* Under one of those lines, a page's own controls are already below the buttons. */
+:root[data-window-controls] .shell > main > :is(.host-banner, .shell-request:not(:empty), .error) ~ * {
+  --window-clear: 18px;
+}
+/* The Face menu's title row moves up to the buttons' line. Its empty first column clears them. At the
+   smallest window it scrolls, so its last row stays in reach. */
+:root[data-window-controls] .face-menu {
+  padding-top: 2px;
+  overflow-y: auto;
+}
+
+/* A chat's floating header keeps its height, so nothing under it moves. */
+:root[data-window-controls] .face-chat .chathead.face-head {
+  padding-left: var(--window-clear);
+  padding-bottom: 12px;
+}
+
+/* A work pane that covers the chat: a whole page clears the buttons, a sheet starts under them. */
+:root[data-window-controls] .work-pane[data-layout="page"] .work-head {
+  min-height: 72px;
+  padding-block: 14px;
+  padding-left: var(--window-clear);
+}
+:root[data-window-controls] .work-pane[data-layout="sheet"] {
+  top: 52px;
+}
+
+/* Settings: the list's title, and in a narrow window the page's top line. */
+:root[data-window-controls] .settings-page.settings-study.settings-study {
+  & .set-nav-head { min-height: 72px; padding: 0 12px 0 var(--window-clear); }
+  & .set-title { font-size: calc(22px * var(--text-scale)); }
+  & .set-search { margin-top: 0; }
+  & .set-topline { min-height: 72px; }
+  @media (min-width: 741px) {
+    grid-template-columns: clamp(244px, 23.4vw, 266px) minmax(0, 1fr);
+  }
+  @media (max-width: 740px) {
+    & .set-topline { min-height: 62px; padding-left: calc(var(--window-clear) - 5px); }
+  }
+}
+
+/* The Markdown reader fills the window, with its Close button at the top left. */
+:root[data-window-controls] .plan-reader header {
+  min-height: 72px;
+  box-sizing: border-box;
+  padding-block: 14px;
+  padding-left: var(--window-clear);
+  -webkit-app-region: drag;
+}
+/* A panel or an app that fills the window starts under the buttons; the strip above it drags. */
+:root[data-window-controls] .space-opened[open]::before {
+  content: "";
+  flex: none;
+  height: 52px;
+  -webkit-app-region: drag;
+}
+:root[data-window-controls] .space-opened-actions {
+  top: 16px;
+}
+:root[data-window-controls] .space-opened .app-back {
+  left: var(--window-clear);
+}
+:root[data-window-controls] .mcp-app-card.mcp-app-card[data-full] {
+  padding-top: 20px;
+
+  & .mcp-app-bar {
+    min-height: 32px;
+    padding-left: calc(var(--window-clear) - 12px);
+    -webkit-app-region: drag;
+  }
+}
+:root[data-window-controls] .media-lightbox-bar {
+  min-height: 72px;
+  padding-left: var(--window-clear);
+  -webkit-app-region: drag;
+}
+:root[data-window-controls] .pdf-studio.as-sheet {
+  height: min(860px, calc(100vh - 104px));
+}
+
+/* Tall dialogs and sheets stop short of the buttons. Those anchored to the bottom need less room. */
+:where(:root[data-window-controls]) dialog {
+  max-height: min(85vh, 100dvh - 104px);
+}
+:root[data-window-controls] body dialog:is(.bot-sheet, .bot-studio, .sketch-dialog) {
+  max-height: calc(100dvh - 104px);
+}
+:root[data-window-controls] body dialog:is(.frost-sheet, .studio-review, .goal-sheet[open]) {
+  max-height: calc(100dvh - 62px);
+}
+
+/* The screens that stand in for the whole window start under the buttons, and what scrolls stops there. */
+:root[data-window-controls] :is(.consent, .firstrun, .welcome) {
+  padding-top: 56px;
+
+  &::before {
+    content: "";
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 1;
+    height: 52px;
+    background: inherit;
+    pointer-events: none;
+  }
+}

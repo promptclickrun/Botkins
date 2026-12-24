@@ -104,7 +104,8 @@ pub struct Spy {
 
 impl Links for Spy {
     fn record(&self, _ws: &Arc<Workspace>, path: &Path, entry: &Recorded) -> Option<String> {
-        let relative = path.strip_prefix(self.dir.parent().unwrap_or(&self.dir)).unwrap_or(path).to_string_lossy().into_owned();
+        // With the separators the JavaScript's answers have, which were recorded on a Mac.
+        let relative = path.strip_prefix(self.dir.parent().unwrap_or(&self.dir)).unwrap_or(path).to_string_lossy().replace('\\', "/");
         self.recorded.lock().push(json!({
             "path": relative,
             "entry": { "botId": entry.bot_id, "chatId": entry.chat_id, "messageIndex": entry.message_index, "source": "claude", "time": entry.time, "title": entry.title, "url": entry.url },

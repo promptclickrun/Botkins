@@ -26,12 +26,17 @@ function load({ canGoBack = true, font = true } = {}) {
       useShape: () => ({ left: 0, right: 0, margins: {}, viewport: { insets: { top: 59, bottom: 34 } } }),
       useTheme: theme,
     },
-    "./FaceMenu": { FaceMenu: "FaceMenu" },
+    "./FaceMenuButton": phoneModule("../src/features/face/FaceMenuButton", {
+      "expo-router": { useIsFocused: () => true }, "lucide-react-native": { Menu: "MenuIcon" }, "react-native": { Keyboard: { dismiss() {} } },
+      "@/features/chat/DuoWork": { DuoBar: "DuoBar" }, "@/ui": { IconButton: "IconButton", useShape: () => ({ hasWorkRail: false, viewport: { height: 800 } }) },
+      "./FaceMenu": { menuPanel: () => { opened.push("menu"); return {}; } },
+    }),
     "./navigation": phoneModule("../src/features/face/navigation", { "expo-router": { router }, "./FaceFlight": { flyHome: (go: () => void) => go() } }),
   });
   return { FacePage, went };
 }
 
+const opened: string[] = [];
 async function show(t: { after: (run: () => unknown) => void }, options: Parameters<typeof load>[0], props: object) {
   const { FacePage, went } = load(options);
   const screen = await mount(el(FacePage, { title: "Flows", ...props } as never, el("Rows")));
@@ -56,11 +61,11 @@ test("Back goes to the page before, or Home when a link opened the app here", as
 });
 
 test("a page without Back has the Face menu in its place", async (t) => {
-  const { root, button } = await show(t, {}, { back: false });
+  const { button } = await show(t, {}, { back: false });
   assert.equal(button("Back"), undefined);
-  assert.equal(root.findByType("FaceMenu" as never).props.visible, false);
+  opened.length = 0;
   await act(async () => button("Menu")!.props.onPress());
-  assert.equal(root.findByType("FaceMenu" as never).props.visible, true);
+  assert.deepEqual(opened, ["menu"]);
 });
 
 test("the title is a heading in Face's type, the accent colors the wash, and a list can own the scrolling", async (t) => {
@@ -69,6 +74,9 @@ test("the title is a heading in Face's type, the accent colors the wash, and a l
   assert.equal(title.props.accessibilityRole, "header");
   assert.equal(title.props.children, "Flows");
   assert.equal(title.props.numberOfLines, undefined, "a long title wraps");
+  assert.equal(title.props.fit, undefined);
+  const name = await show(t, {}, { title: "Gordiehausen", fitTitle: true });
+  assert.equal(name.root.findByType("T" as never).props.fit, true, "a bot's name shrinks instead");
   assert.equal(title.props.style.fontFamily, "Gabarito-Bold");
   assert.equal(root.findByType("Wash" as never).props.colors[0], "#ff8800");
   assert.equal(root.findAllByType("Action" as never).length, 1);

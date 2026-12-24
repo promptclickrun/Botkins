@@ -38,7 +38,8 @@ async fn a_run_reads_and_answers_the_program_as_the_javascript_did() {
             rig.request.timeout_ms = limit;
         }
         rig.request.prompt = format!("PROMPT {index}");
-        let cwd = rig.cwd.to_string_lossy().into_owned();
+        // What was said and answered is JSON, where a backslash is written twice.
+        let cwd = rig.cwd.to_string_lossy().replace('\\', "\\\\");
         let got = Process.run(rig.request.clone()).await;
         let told: Vec<String> = std::fs::read_to_string(&rig.log).unwrap_or_default().trim_end().split('\n').map(|text| text.replace(&cwd, "$CWD")).collect();
         let name = case.text("name").unwrap_or_default();

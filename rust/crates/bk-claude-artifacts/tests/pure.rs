@@ -45,6 +45,12 @@ fn the_pure_functions_answer_as_the_javascript_did() {
     let link = outside.path().join("link");
     #[cfg(unix)]
     std::os::unix::fs::symlink(stage.path(), &link).expect("a symlink");
+    // A junction: a folder's other name, as the link is, which takes no privilege to make.
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(stage.path()).output().expect("cmd");
+        assert!(made.status.success(), "{made:?}");
+    }
     let link = link.to_string_lossy().into_owned();
 
     let count = replay("pure", |case| {
