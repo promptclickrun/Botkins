@@ -12,6 +12,7 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex, PoisonError},
+    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -25,6 +26,9 @@ use crate::{
     session::Message,
     workspace::Workspace,
 };
+
+/// How long the list of plans waits for an agent to say whether it answers, as the list of models does.
+const LIST_WAIT: Duration = Duration::from_secs(15);
 
 /// What an agent's session gets from the harness.
 #[derive(Clone)]
@@ -190,7 +194,7 @@ impl Agents {
             let Some(id) = plan["id"].as_str().map(str::to_owned) else { continue };
             let Some(agent) = self.list.iter().find(|agent| agent.id() == id) else { continue };
             let model = Map::from_iter([("provider".to_owned(), Value::from(id))]);
-            if plan["connected"] != true && agent.runs(&model).await {
+            if plan["connected"] != true && tokio::time::timeout(LIST_WAIT, agent.runs(&model)).await.unwrap_or(false) {
                 plan["connected"] = Value::Bool(true);
                 plan["description"] = Value::from(format!("Use models from {}.", plan["name"].as_str().unwrap_or_default()));
                 if let Some(plan) = plan.as_object_mut() {
