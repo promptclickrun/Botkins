@@ -730,6 +730,14 @@ async fn systemctl(arguments: &[&str], patience: Duration) -> Option<String> {
     done.status.success().then(|| String::from_utf8_lossy(&done.stdout).trim().to_owned())
 }
 
+/// Asks systemd for a job and waits for it. False when the job couldn't be asked for, or failed. The job that
+/// installs a release restarts this app, and systemd stops the `systemctl` that waits along with the rest of the
+/// service: one that a signal ended says nothing against the job, which the system goes on with.
+async fn asked(mut asker: tokio::process::Command) -> bool {
+    let run = asker.stdin(std::process::Stdio::null()).kill_on_drop(true).output();
+    matches!(tokio::time::timeout(Duration::from_secs(480), run).await, Ok(Ok(done)) if done.status.success() || done.status.code().is_none())
+}
+
 impl AppUpdater {
     pub fn of(shell: &Arc<Shell>) -> Arc<Self> {
         let told = shell.told.lock();
@@ -775,8 +783,9 @@ impl Updater for AppUpdater {
         // The system has the job and the look at how it went, also after this program was started again.
         Box::pin(async move {
             let unit = linux_unit(restart.kind);
-            let done = systemctl(&["--no-ask-password", "start", unit], Duration::from_secs(480)).await;
-            done.map(drop).ok_or_else(|| InstallError::new(format!("{unit} did not start")))
+            let mut asker = tokio::process::Command::new("systemctl");
+            asker.args(["--no-ask-password", "start", unit]);
+            if asked(asker).await { Ok(()) } else { Err(InstallError::new(format!("{unit} did not start"))) }
         })
     }
 
@@ -976,6 +985,20 @@ mod tests {
         let mut saved: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
         saved["key"] = key;
         std::fs::write(file, saved.to_string()).unwrap();
+    }
+
+    // A "failed" install switches automatic updates on again and removes the copy of the data made for a preview.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_asker_that_the_restart_stopped_is_no_failed_install() {
+        let shell = |script: &str| {
+            let mut command = tokio::process::Command::new("sh");
+            command.args(["-c", script]);
+            command
+        };
+        assert!(asked(shell("kill -TERM $$")).await, "stopped with the service that the job restarts");
+        assert!(asked(shell("exit 0")).await);
+        assert!(!asked(shell("exit 1")).await, "the job failed, or could not be asked for");
     }
 
     #[test]
