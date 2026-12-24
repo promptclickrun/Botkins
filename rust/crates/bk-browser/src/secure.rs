@@ -7,7 +7,7 @@
 //! [`NativeBrowserEngine::bind_tab`] and [`NativeBrowserEngine::secure_fill`]. Both are meant to
 //! run inside the checkout's credential access.
 
-use std::sync::atomic::Ordering;
+use std::{sync::atomic::Ordering, time::Duration};
 
 use bk_base::{Error, Json, Map, Value, js, json, now_ms};
 use tokio_util::sync::CancellationToken;
@@ -17,7 +17,7 @@ use crate::{
     cdp::CdpError,
     engine::{NativeBrowserEngine, SecretLock, Tab},
     execution::StepError,
-    guard::ArmOptions,
+    guard::{ArmOptions, SubmitGuard},
     policy::extract_secret_needles,
     scripts,
 };
@@ -286,6 +286,7 @@ impl NativeBrowserEngine {
         let (context, frame_id) = self.get_isolated_world(&tab, cancel).await?;
         let mut objects: Vec<String> = Vec::new();
         let mut submit_guard = None;
+        let mut settle = 0.0;
         let mut keep_armed = false;
 
         let outcome = async {
@@ -324,7 +325,7 @@ impl NativeBrowserEngine {
             let mut formless = false;
             if let Some(guard) = tab.guard() {
                 let asked = js::to_number(payload.at("guardSettleMs"));
-                let settle = (if asked.is_nan() || asked == 0.0 { if wants_submit { 2500.0 } else { 800.0 } } else { asked }).clamp(500.0, 5000.0);
+                settle = (if asked.is_nan() || asked == 0.0 { if wants_submit { 2500.0 } else { 800.0 } } else { asked }).clamp(500.0, 5000.0);
                 let armed = guard.arm_submit_guard(ArmOptions {
                     expected_origin: Value::String(expected_origin.clone()),
                     allow_local_http,
@@ -397,11 +398,18 @@ impl NativeBrowserEngine {
                 let default_wait = if wants_submit && submitted { 250.0 } else { 120.0 };
                 let asked = js::to_number(payload.at("submitSettleMs"));
                 let wait = (if asked.is_nan() || asked == 0.0 { default_wait } else { asked }).clamp(50.0, 2000.0);
-                if let Some(blocked) = armed.wait_for_block(Some(wait), cancel).await {
+                let mut blocked = armed.wait_for_block(Some(wait), cancel).await;
+                if blocked.is_none() {
+                    // The page may have sent it without the browser having come to it. What is still undecided at the end is stopped when
+                    // the browser comes to it: the watch goes on for that.
+                    keep_armed = !self.settled(&tab, armed, settle, cancel).await;
+                    blocked = armed.blocked();
+                }
+                if blocked.is_some() || keep_armed {
                     return Err(SecureError {
                         message: "Blocked cross-origin credential submission at the browser boundary.".into(),
                         secure_code: Some("cross_site_submit".into()),
-                        blocked: Some(blocked),
+                        blocked,
                         tab_id: Some(tab.id),
                         ..SecureError::default()
                     });
@@ -445,6 +453,32 @@ impl NativeBrowserEngine {
             let _ = self.send(&tab, "Runtime.releaseObject", json!({"objectId": object}), None, Some(1000)).await;
         }
         outcome
+    }
+
+    /// Waits until the browser has decided about what the page sent to another site up to now. False when that takes too long.
+    ///
+    /// The browser's messages come in order, so an answer of the page comes after the news of all it did before. A page that is leaving, or
+    /// shows a dialog, does not answer: nobody waits for it, nor for any page longer than the watch lasts (`watch_ms`).
+    async fn settled(&self, tab: &Tab, armed: &SubmitGuard, watch_ms: f64, cancel: Option<&CancellationToken>) -> bool {
+        if tab.pending_dialog().is_none() {
+            tokio::select! {
+                // An error is an answer too: the document that was asked is gone.
+                _ = self.send(tab, "Runtime.evaluate", json!({"expression": "0", "silent": true}), cancel, Some(watch_ms as u64)) => {}
+                () = armed.leaves() => {}
+            }
+        }
+        let stopped = async {
+            match cancel {
+                Some(cancel) => cancel.cancelled().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            () = armed.decided() => true,
+            () = tokio::time::sleep(Duration::from_secs(5)) => false,
+            () = stopped => false,
+        }
     }
 
     /// The error for a secure fill the page refused, with the sentence for its reason.

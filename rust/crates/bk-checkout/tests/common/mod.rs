@@ -3,11 +3,17 @@
 
 #![allow(dead_code)]
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
 use bk_base::{Error, Json, Value, json};
 use bk_browser::{
-    cdp::SendOptions,
+    cdp::{Filter, SendOptions, Subscription},
     engine::{EngineOptions, FixedSettings, NativeBrowserEngine},
     router::Context,
 };
@@ -241,6 +247,35 @@ pub fn refused(error: &Error) -> bool {
 
 pub async fn pause(ms: u64) {
     tokio::time::sleep(Duration::from_millis(ms)).await;
+}
+
+/// Holds the page's navigation to `/away` for `delay` before the browser asks the guard about it. A second DevTools session that watches the same
+/// requests is asked first, and the guard hears of a request only when that one has let it go. Gives how many it held.
+pub async fn hold_leaving(engine: &NativeBrowserEngine, tab_id: u64, delay: Duration) -> (Subscription, Arc<AtomicUsize>) {
+    let cdp = engine.cdp().expect("a browser");
+    let target = engine.tab(tab_id).expect("the tab").target_id.clone();
+    let attached = cdp.send("Target.attachToTarget", json!({"targetId": target, "flatten": true}), SendOptions::default()).await.expect("a second session");
+    let session = attached.text("sessionId").expect("its id").to_owned();
+    let held = Arc::new(AtomicUsize::new(0));
+    let (client, answering, count) = (cdp.clone(), session.clone(), held.clone());
+    let listening = cdp.on_event(Filter::Session(session.clone()), move |method, params, _| {
+        if method != "Fetch.requestPaused" {
+            return;
+        }
+        let (client, session, request) = (client.clone(), answering.clone(), params.at("requestId").clone());
+        let wait = if params.at("request").text("url").is_some_and(|url| url.ends_with("/away")) {
+            count.fetch_add(1, Ordering::SeqCst);
+            delay
+        } else {
+            Duration::ZERO
+        };
+        tokio::spawn(async move {
+            tokio::time::sleep(wait).await;
+            let _ = client.send("Fetch.continueRequest", json!({"requestId": request}), SendOptions::session(&session)).await;
+        });
+    });
+    cdp.send("Fetch.enable", json!({"patterns": [{"urlPattern": "*", "requestStage": "Request"}]}), SendOptions::session(&session)).await.expect("it watches");
+    (listening, held)
 }
 
 /// The host's own answers about a turn, which a test can change.
