@@ -189,6 +189,9 @@ const config: ExpoConfig = {
     "./plugins/withBackgroundVoice.js",
     // Sharing the whole screen keeps running in other apps (modules/botkins-screen, iOS 27).
     "./plugins/withScreenCapture.js",
+    // Botkins in CarPlay. Off by default: the entitlement has to be in the app's profile first, or signing
+    // fails. A build with it: BOTKINS_CARPLAY=1 for the prebuild.
+    ...(process.env.BOTKINS_CARPLAY === "1" ? ["./plugins/withCarPlay"] : []),
     // The icons a person can pick in Settings › Appearance (modules/botkins-app-icon).
     "./plugins/withAppIcons.js",
     // Android: a sheet stays open when the page under it goes away (plugins/withScreenStackFix.js).

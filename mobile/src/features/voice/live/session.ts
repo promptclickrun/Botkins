@@ -59,7 +59,18 @@ export type LiveSessionOptions = {
   kit: Kit;
   savesTurns: boolean;
   savesHistory: boolean;
+  /** The person is driving: it always listens hands-free, and a computer with "voice-place-v1" picks its words for that. */
+  place?: "car";
+  /** Rewords what the app tells the voice about the bot's work, for where the person is. */
+  words?: (text: string) => string;
 };
+
+/** Calls that have the phone's sound now. A new one waits for them, so neither closes the other's audio session. */
+const sounding = new Set<object>();
+/** Resolves once no call on this phone has the sound, or after `ms`. */
+export async function voiceQuiet(ms = 2_000): Promise<void> {
+  for (const until = Date.now() + ms; sounding.size && Date.now() < until; ) await new Promise((resolve) => setTimeout(resolve, 50));
+}
 
 const connect: Connect = (url, protocols, headers) => {
   const NativeSocket = WebSocket as unknown as new (url: string, protocols?: string[] | null, options?: { headers: Record<string, string> } | null) => import("./types").SocketLike & { binaryType: string };
@@ -163,6 +174,8 @@ export class LiveSessionController {
     inputItem(id: string): void;
   }) {
     this.transport = next;
+    // Muted while it was still connecting: the microphone opens shut.
+    if (this.state.muted) next.mute(true);
     const routes = this.options.kit.callRoutes;
     if (routes) {
       const refresh = () => {
@@ -228,12 +241,15 @@ export class LiveSessionController {
         if (!this.ended && !this.sameComputer()) this.end("The computer is no longer connected.");
       }),
     );
+    sounding.add(this);
     this.update({ started: true });
     traceVoice("call-started");
 
     // "voice-call-v1": the computer gives the voice the tools for the work under way.
     const calls = voiceCapability(VOICE_CALL, { hostId });
     const asked = calls ? { call: true as const, ...(provider === "codex" && { delivery: useChatPrefs.getState().busyDelivery ?? "steer" }) } : {};
+    const { place } = this.options;
+    const where = place && voiceCapability("voice-place-v1", { hostId }) ? { place } : {};
     const writer = new VoiceHistoryWriter(
       async (line) => {
         if (!this.sameComputer()) throw new Error("Computer changed.");
@@ -272,12 +288,13 @@ export class LiveSessionController {
       if (this.sessionId && this.options.savesTurns && provider !== "codex") history().start("input-" + item);
     };
     const chat = chatAccess(chatId, hostId);
+    const words = this.options.words ?? ((text: string) => text);
     const work = provider === "codex" ? null : (this.work = followChat(chat, {
       waitMs: askWaitMs(provider),
       // Each step of a late answer leaves a mark without its words (trace.ts), so a silent call can be followed.
       tell: async (text, about) => {
         traceVoice("answer-offered", text.length);
-        const took = (await this.transport?.tell(text, about)) ?? false;
+        const took = (await this.transport?.tell(words(text), about)) ?? false;
         traceVoice(took ? "answer-told" : "answer-refused");
         return took;
       },
@@ -298,7 +315,7 @@ export class LiveSessionController {
     }) : async () => "The computer runs this voice's tools.";
     const run:typeof regular = async(name,args)=>{
       const screen = activeFor(hostId,chatId,this.rawBotId);
-      if(!screen || name!=='ask_bot' || typeof args.message!=='string')return regular(name,args);
+      if(!screen || name!=='ask_bot' || typeof args.message!=='string')return words(await regular(name,args));
       if(this.ended || !this.sameComputer())return 'The call ended.';
       try { return await visualTurn(screen,args.message,true); }
       catch { return 'No reliable current view. Ask the person to show the relevant screen again. Do not infer a step from history.'; }
@@ -319,7 +336,7 @@ export class LiveSessionController {
       // peer can receive audio before negotiation has applied that mode.
       let mode: InputMode = "push";
       const syncMode = (target: LiveTransport | null) => {
-        const loaded = usePhoneVoice.getState().liveInput;
+        const loaded = this.options.place === "car" ? "conversation" : usePhoneVoice.getState().liveInput;
         if (loaded !== mode) {
           mode = loaded;
           target?.setInput(mode);
@@ -341,6 +358,7 @@ export class LiveSessionController {
             provider,
             sdp,
             ...asked,
+            ...where,
             ...(context && { context }),
           });
           this.sessionId = session.id;
@@ -379,6 +397,7 @@ export class LiveSessionController {
           botId: this.rawBotId,
           provider,
           ...asked,
+          ...where,
           ...(context && { context }),
         });
         this.sessionId = session.id;
@@ -468,6 +487,7 @@ export class LiveSessionController {
     if(this.hostId && activeFor(this.hostId,this.options.chatId,this.rawBotId))cancelQuestion();
     if (this.ended) return;
     this.ended = true;
+    sounding.delete(this);
     traceVoice("call-ended");
     this.releaseBackgroundHold?.();
     this.releaseBackgroundHold = null;
