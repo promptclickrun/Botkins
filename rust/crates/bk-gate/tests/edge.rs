@@ -19,6 +19,7 @@ use bk_gate::{
     relay::{Relay, RelayStatus},
 };
 use bk_ipc::{BoxFuture, Handler, Incoming, Options, Peer, RpcError, reply};
+use bk_linkhost::Edge as _;
 use bk_linksync::sync::Via;
 use bk_proto::{
     edge::{self, Answer, Credit, Dial, Listen, Listening, Of, Request, Socket, What, ask, call, said, tell},
@@ -49,6 +50,8 @@ struct Standin {
     /// The sessions it was told are over.
     over: Mutex<Vec<String>>,
     listens: Mutex<Vec<Listen>>,
+    /// How often it was asked to stop listening.
+    quiets: AtomicUsize,
     peer: OnceLock<Peer>,
     /// While this is set, it doesn't get on with what it is sent.
     hold: watch::Sender<bool>,
@@ -67,6 +70,7 @@ impl Standin {
             frames: Mutex::default(),
             over: Mutex::default(),
             listens: Mutex::default(),
+            quiets: AtomicUsize::new(0),
             peer: OnceLock::new(),
             hold: watch::channel(false).0,
             begun: watch::channel(0).0,
@@ -86,7 +90,11 @@ impl Handler for Edge {
                     me.listens.lock().push(asked.parse()?);
                     reply(&Listening { port: me.port })
                 }
-                call::QUIET | HOST_STOPPING => reply(&true),
+                call::QUIET => {
+                    me.quiets.fetch_add(1, Ordering::SeqCst);
+                    reply(&true)
+                }
+                HOST_STOPPING => reply(&true),
                 other => Err(RpcError::coded("UNKNOWN_METHOD", format!("Unknown method: {other}"))),
             }
         })
@@ -178,6 +186,56 @@ async fn turning_on_phone_access_waits_for_a_process_that_is_about_to_come() {
     tokio::time::timeout(Duration::from_secs(5), asked).await.unwrap().unwrap().expect("it is on");
     assert_eq!(one.standin.listens.lock().len(), 1);
     assert_eq!(world.gate.edge.listens().unwrap().port, 4101);
+}
+
+/// It listens before it is saved as on. Something else that changes in between doesn't turn it off again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn phone_access_that_is_being_turned_on_is_not_turned_off_by_another_change() {
+    let world = world(&["a"]);
+    let one = connect(&world, 1, Options::default(), 4101);
+    let closing = CancellationToken::new();
+    let kept = tokio::spawn(world.gate.clone().keep(closing.clone()));
+    // The status is told between the two: here the gate is told of a change then, and gets the time to act on it.
+    let (gate, link) = (Arc::downgrade(&world.gate), Arc::downgrade(&world.link));
+    world.link.on_event(Arc::new(move |_| {
+        let (Some(gate), Some(link)) = (gate.upgrade(), link.upgrade()) else { return };
+        if gate.edge.listens().is_some() && !link.enabled() {
+            gate.configure();
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }));
+    world.link.set_enabled(true).await.expect("it is on");
+    assert_eq!(one.standin.quiets.load(Ordering::SeqCst), 0, "it was never turned off");
+    assert!(world.gate.edge.listens().is_some());
+    world.link.start_pairing(None).await.expect("a code can be asked for at once");
+
+    // Turned off, it is quiet.
+    world.link.set_enabled(false).await.expect("it is off");
+    until("it is quiet", || one.standin.quiets.load(Ordering::SeqCst) == 1).await;
+    assert!(world.gate.edge.listens().is_none());
+    closing.cancel();
+    kept.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn phone_access_that_could_not_be_saved_ends_with_nothing_that_listens() {
+    let world = world(&["a"]);
+    let one = connect(&world, 1, Options::default(), 4101);
+    let closing = CancellationToken::new();
+    let kept = tokio::spawn(world.gate.clone().keep(closing.clone()));
+    let (edge, file) = (world.gate.edge.clone(), world.folder.path().join("link/link.json"));
+    world.link.on_event(Arc::new(move |_| {
+        // It listens, and from here on nothing can be saved: a folder is where the file belongs.
+        if edge.listens().is_some() && !file.is_dir() {
+            let _ = std::fs::remove_file(&file);
+            std::fs::create_dir_all(file.join("in the way")).unwrap();
+        }
+    }));
+    world.link.set_enabled(true).await.expect_err("it can't be saved");
+    until("it is quiet", || one.standin.quiets.load(Ordering::SeqCst) == 1).await;
+    assert!(world.gate.edge.listens().is_none() && !world.link.enabled());
+    closing.cancel();
+    kept.await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
