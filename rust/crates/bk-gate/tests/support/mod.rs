@@ -95,7 +95,7 @@ pub struct World {
     pub sync: Arc<LinkSync>,
     pub gate: Arc<Gate>,
     pub server_id: String,
-    _folder: tempfile::TempDir,
+    pub folder: tempfile::TempDir,
 }
 
 /// A device that is paired, with the key it and the gate know it by.
@@ -124,7 +124,7 @@ pub fn world_saying(chats: &[&str], script: impl Fn(&str, &str) -> host::Play + 
     let gate = Gate::new(link.clone(), sync.clone(), dispatch, options);
     link.set_edge(gate.clone());
     let server_id = link.store.read(|data| data.server_id.clone());
-    World { host, link, sync, gate, server_id, _folder: folder }
+    World { host, link, sync, gate, server_id, folder }
 }
 
 impl World {
