@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { expectedFiles } from "../scripts/check-release.mjs";
-import { packageRelease, uploadDraft } from "../scripts/release-draft.mjs";
+import { nextSteps, packageRelease, uploadDraft } from "../scripts/release-draft.mjs";
 
 const version = "1.2.3";
 const desktop = "Botkins-1.2.3-win.zip";
@@ -15,10 +15,11 @@ const local = {
   paths: new Map(names.map(name => [name, "/fixture/" + name])),
   files: new Map(names.map((name, i) => [name, i.toString(16).repeat(64)])),
 };
-function fixture({ existing = false, published = false, rejectGate = false } = {}) {
+function fixture({ existing = false, published = false, rejectGate = false, prerelease = true } = {}) {
   const calls = [];
   const assets = [];
   let draft = existing;
+  let marked = prerelease;
   const run = (tool, args) => {
     calls.push([tool, args]);
     if (tool === process.execPath) {
@@ -31,8 +32,10 @@ function fixture({ existing = false, published = false, rejectGate = false } = {
     if (action === "create") {
       assert.ok(args.includes("--draft") && args.includes("--verify-tag"));
       draft = true;
+      marked = args.includes("--prerelease");
     } else if (action === "view") {
-      return JSON.stringify({ isDraft: draft, assets });
+      assert.ok(args.includes("isDraft,isPrerelease,assets"));
+      return JSON.stringify({ isDraft: draft, isPrerelease: marked, assets });
     } else if (action === "upload") {
       assert.ok(draft && !published);
       assert.ok(!args.includes("--clobber"));
@@ -51,21 +54,38 @@ test("uploads installer and terminal assets and ends by checking the GitHub draf
   const mock = fixture();
   prepare(mock);
   assert.deepEqual(mock.assets.map(a => a.name), names);
-  assert.equal(names.filter(name => name.startsWith("botkins-terminal-")).length, 4);
+  assert.equal(names.filter(name => name.startsWith("botkins-terminal-")).length, 3);
   assert.ok(names.includes("install.sh"));
   assert.deepEqual(mock.calls.at(-1), [process.execPath, ["scripts/check-release.mjs", version]]);
 });
-test("a preview's draft is a prerelease that can never be the latest", () => {
-  const calls = [];
-  const run = (tool, args) => {
-    calls.push(args);
-    if (args[1] === "list") return "[]";
-    if (args[1] === "view") return JSON.stringify({ isDraft: true, assets: [] });
-    return "";
-  };
-  uploadDraft({ version: "1.2.4-preview.1", names: [], local, run });
-  const create = calls.find((args) => args[1] === "create");
-  assert.ok(create.includes("--prerelease") && create.includes("--latest=false") && create.includes("--draft"));
+const created = (mock) => mock.calls.find(([, args]) => args[1] === "create")[1];
+
+test("a plain version's draft is a prerelease that is not the latest, and so is a preview's", () => {
+  for (const version of ["1.2.3", "1.2.4-preview.1"]) {
+    const mock = fixture();
+    uploadDraft({ version, names: [], local, run: mock.run });
+    assert.ok(["--prerelease", "--latest=false", "--draft"].every((flag) => created(mock).includes(flag)), version);
+  }
+});
+test("a draft of the latest release is made only when it is asked for, and never of a preview", () => {
+  const mock = fixture();
+  prepare(mock, { latest: true });
+  assert.ok(created(mock).includes("--draft") && !created(mock).some((flag) => /^--(prerelease|latest)/.test(flag)));
+  const preview = fixture();
+  assert.throws(() => uploadDraft({ version: "1.2.4-preview.1", names: [], local, latest: true, run: preview.run }), /never the latest/);
+  assert.equal(preview.calls.length, 0);
+});
+test("a draft that is marked the other way is not filled", () => {
+  const full = fixture({ existing: true, prerelease: false });
+  assert.throws(() => prepare(full), /is not marked as a prerelease\. Mark it: `gh release edit v1\.2\.3 /);
+  const marked = fixture({ existing: true });
+  assert.throws(() => prepare(marked, { latest: true }), /is marked as a prerelease\. Leave --latest out/);
+  for (const mock of [full, marked]) assert.ok(!mock.calls.some(([, args]) => ["upload", "edit"].includes(args[1])));
+});
+test("what to do with the draft is said, for each kind of release", () => {
+  assert.match(nextSteps("0.18.3", false), /--draft=false --prerelease --latest=false\n[\s\S]*npm run promote -- 0\.18\.3$/);
+  assert.match(nextSteps("0.18.3", true), /latest release at once[\s\S]*--draft=false --latest$/);
+  assert.doesNotMatch(nextSteps("0.18.3-preview.1", false), /promote/);
 });
 test("a missing terminal build stops before a draft is created", () => {
   const mock = fixture();

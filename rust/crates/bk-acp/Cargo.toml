@@ -1,0 +1,31 @@
+[package]
+name = "bk-acp"
+description = "The Agent Client Protocol programs that are model providers (Grok, Kiro, Antigravity, fx): their accounts and models, and the conversations they run."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait = "0.1"
+bk-base = { path = "../bk-base" }
+bk-compute = { path = "../bk-compute", default-features = false }
+bk-core = { path = "../bk-core" }
+bk-models = { path = "../bk-models" }
+bk-next = { path = "../bk-next" }
+bk-plans = { path = "../bk-plans" }
+bk-proto = { path = "../bk-proto" }
+hex = "0.4"
+parking_lot = "0.12"
+regex = "1"
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+tracing.workspace = true
+
+[dev-dependencies]
+bk-ipc = { path = "../bk-ipc" }
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

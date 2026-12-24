@@ -131,6 +131,9 @@ try {
     const done = await until(() => {
       const live = parts.live?.streams?.[chatId];
       if (typeof live === "string" && live.length) seen.add(live.length);
+      // Through the relay the words come as a part of their own: what was added, and where.
+      const words = parts["text:" + chatId]?.stream;
+      if (words?.add) seen.add(words.from + words.add.length);
       const chat = parts["chat:" + chatId];
       const reply = chat?.messages?.findLast((message) => message.role === "assistant" && !message.interim && message.text);
       const working = Object.hasOwn(parts.live?.streams ?? {}, chatId);

@@ -1,0 +1,691 @@
+{
+ "texts": [
+  {
+   "text": "",
+   "length": 0,
+   "trim": "",
+   "oneLine": "",
+   "head": [
+    "",
+    "",
+    "",
+    "",
+    ""
+   ],
+   "tail": [
+    "",
+    "",
+    ""
+   ],
+   "encoded": ""
+  },
+  {
+   "text": "plain",
+   "length": 5,
+   "trim": "plain",
+   "oneLine": "plain",
+   "head": [
+    "",
+    "p",
+    "pla",
+    "plain",
+    "plain"
+   ],
+   "tail": [
+    "n",
+    "lain",
+    "plain"
+   ],
+   "encoded": "plain"
+  },
+  {
+   "text": "  padded ﻿",
+   "length": 10,
+   "trim": "padded",
+   "oneLine": "padded",
+   "head": [
+    "",
+    " ",
+    "  p",
+    "  padde",
+    "  padded ﻿"
+   ],
+   "tail": [
+    "﻿",
+    "ed ﻿",
+    "  padded ﻿"
+   ],
+   "encoded": "%20%20padded%C2%A0%EF%BB%BF"
+  },
+  {
+   "text": "ab",
+   "length": 3,
+   "trim": "ab",
+   "oneLine": "ab",
+   "head": [
+    "",
+    "a",
+    "ab",
+    "ab",
+    "ab"
+   ],
+   "tail": [
+    "b",
+    "ab",
+    "ab"
+   ],
+   "encoded": "a%C2%85b"
+  },
+  {
+   "text": "two  words\n\tthree",
+   "length": 17,
+   "trim": "two  words\n\tthree",
+   "oneLine": "two words three",
+   "head": [
+    "",
+    "t",
+    "two",
+    "two  wo",
+    "two  words\n\tthree"
+   ],
+   "tail": [
+    "e",
+    "hree",
+    "two  words\n\tthree"
+   ],
+   "encoded": "two%20%20words%0A%09three"
+  },
+  {
+   "text": "emoji 👩‍👩‍👧 end",
+   "length": 18,
+   "trim": "emoji 👩‍👩‍👧 end",
+   "oneLine": "emoji 👩‍👩‍👧 end",
+   "head": [
+    "",
+    "e",
+    "emo",
+    "emoji ",
+    "emoji 👩‍👩‍👧 end"
+   ],
+   "tail": [
+    "d",
+    " end",
+    "emoji 👩‍👩‍👧 end"
+   ],
+   "encoded": "emoji%20%F0%9F%91%A9%E2%80%8D%F0%9F%91%A9%E2%80%8D%F0%9F%91%A7%20end"
+  },
+  {
+   "text": "é́ combining",
+   "length": 12,
+   "trim": "é́ combining",
+   "oneLine": "é́ combining",
+   "head": [
+    "",
+    "é",
+    "é́ ",
+    "é́ comb",
+    "é́ combining"
+   ],
+   "tail": [
+    "g",
+    "ning",
+    "é́ combining"
+   ],
+   "encoded": "%C3%A9%CC%81%20combining"
+  },
+  {
+   "text": "👍👍👍",
+   "length": 6,
+   "trim": "👍👍👍",
+   "oneLine": "👍👍👍",
+   "head": [
+    "",
+    "",
+    "👍",
+    "👍👍👍",
+    "👍👍👍"
+   ],
+   "tail": [
+    "",
+    "👍👍",
+    "👍👍👍"
+   ],
+   "encoded": "%F0%9F%91%8D%F0%9F%91%8D%F0%9F%91%8D"
+  },
+  {
+   "text": "日本語テキスト",
+   "length": 7,
+   "trim": "日本語テキスト",
+   "oneLine": "日本語テキスト",
+   "head": [
+    "",
+    "日",
+    "日本語",
+    "日本語テキスト",
+    "日本語テキスト"
+   ],
+   "tail": [
+    "ト",
+    "テキスト",
+    "日本語テキスト"
+   ],
+   "encoded": "%E6%97%A5%E6%9C%AC%E8%AA%9E%E3%83%86%E3%82%AD%E3%82%B9%E3%83%88"
+  },
+  {
+   "text": " line",
+   "length": 5,
+   "trim": "line",
+   "oneLine": "line",
+   "head": [
+    "",
+    " ",
+    " li",
+    " line",
+    " line"
+   ],
+   "tail": [
+    "e",
+    "line",
+    " line"
+   ],
+   "encoded": "%E2%80%A8line"
+  }
+ ],
+ "numbers": [
+  {
+   "number": 0,
+   "text": "0",
+   "fixed": [
+    "0",
+    "0.0",
+    "0.00",
+    "0.000"
+   ],
+   "grouped": "0",
+   "round": 0
+  },
+  {
+   "number": "-0",
+   "text": "0",
+   "fixed": [
+    "0",
+    "0.0",
+    "0.00",
+    "0.000"
+   ],
+   "grouped": "-0",
+   "round": "-0"
+  },
+  {
+   "number": 1,
+   "text": "1",
+   "fixed": [
+    "1",
+    "1.0",
+    "1.00",
+    "1.000"
+   ],
+   "grouped": "1",
+   "round": 1
+  },
+  {
+   "number": -1,
+   "text": "-1",
+   "fixed": [
+    "-1",
+    "-1.0",
+    "-1.00",
+    "-1.000"
+   ],
+   "grouped": "-1",
+   "round": -1
+  },
+  {
+   "number": 5,
+   "text": "5",
+   "fixed": [
+    "5",
+    "5.0",
+    "5.00",
+    "5.000"
+   ],
+   "grouped": "5",
+   "round": 5
+  },
+  {
+   "number": 0.1,
+   "text": "0.1",
+   "fixed": [
+    "0",
+    "0.1",
+    "0.10",
+    "0.100"
+   ],
+   "grouped": "0.1",
+   "round": 0
+  },
+  {
+   "number": 0.30000000000000004,
+   "text": "0.30000000000000004",
+   "fixed": [
+    "0",
+    "0.3",
+    "0.30",
+    "0.300"
+   ],
+   "grouped": "0.3",
+   "round": 0
+  },
+  {
+   "number": 1e+21,
+   "text": "1e+21",
+   "fixed": [
+    "1e+21",
+    "1e+21",
+    "1e+21",
+    "1e+21"
+   ],
+   "grouped": "1,000,000,000,000,000,000,000",
+   "round": 1e+21
+  },
+  {
+   "number": 1e-7,
+   "text": "1e-7",
+   "fixed": [
+    "0",
+    "0.0",
+    "0.00",
+    "0.000"
+   ],
+   "grouped": "0",
+   "round": 0
+  },
+  {
+   "number": 123456789.123456,
+   "text": "123456789.123456",
+   "fixed": [
+    "123456789",
+    "123456789.1",
+    "123456789.12",
+    "123456789.123"
+   ],
+   "grouped": "123,456,789.123",
+   "round": 123456789
+  },
+  {
+   "number": 2.5,
+   "text": "2.5",
+   "fixed": [
+    "3",
+    "2.5",
+    "2.50",
+    "2.500"
+   ],
+   "grouped": "2.5",
+   "round": 3
+  },
+  {
+   "number": 3.5,
+   "text": "3.5",
+   "fixed": [
+    "4",
+    "3.5",
+    "3.50",
+    "3.500"
+   ],
+   "grouped": "3.5",
+   "round": 4
+  },
+  {
+   "number": -2.5,
+   "text": "-2.5",
+   "fixed": [
+    "-3",
+    "-2.5",
+    "-2.50",
+    "-2.500"
+   ],
+   "grouped": "-2.5",
+   "round": -2
+  },
+  {
+   "number": 1.005,
+   "text": "1.005",
+   "fixed": [
+    "1",
+    "1.0",
+    "1.00",
+    "1.005"
+   ],
+   "grouped": "1.005",
+   "round": 1
+  },
+  {
+   "number": 1234.5678,
+   "text": "1234.5678",
+   "fixed": [
+    "1235",
+    "1234.6",
+    "1234.57",
+    "1234.568"
+   ],
+   "grouped": "1,234.568",
+   "round": 1235
+  },
+  {
+   "number": 0.0005,
+   "text": "0.0005",
+   "fixed": [
+    "0",
+    "0.0",
+    "0.00",
+    "0.001"
+   ],
+   "grouped": "0.001",
+   "round": 0
+  },
+  {
+   "number": 999.9995,
+   "text": "999.9995",
+   "fixed": [
+    "1000",
+    "1000.0",
+    "1000.00",
+    "1000.000"
+   ],
+   "grouped": "1,000",
+   "round": 1000
+  },
+  {
+   "number": 1000000,
+   "text": "1000000",
+   "fixed": [
+    "1000000",
+    "1000000.0",
+    "1000000.00",
+    "1000000.000"
+   ],
+   "grouped": "1,000,000",
+   "round": 1000000
+  },
+  {
+   "number": 12345678901234567000,
+   "text": "12345678901234567000",
+   "fixed": [
+    "12345678901234567168",
+    "12345678901234567168.0",
+    "12345678901234567168.00",
+    "12345678901234567168.000"
+   ],
+   "grouped": "12,345,678,901,234,567,000",
+   "round": 12345678901234567000
+  },
+  {
+   "number": -1234567.891,
+   "text": "-1234567.891",
+   "fixed": [
+    "-1234568",
+    "-1234567.9",
+    "-1234567.89",
+    "-1234567.891"
+   ],
+   "grouped": "-1,234,567.891",
+   "round": -1234568
+  },
+  {
+   "number": 0.5,
+   "text": "0.5",
+   "fixed": [
+    "1",
+    "0.5",
+    "0.50",
+    "0.500"
+   ],
+   "grouped": "0.5",
+   "round": 1
+  },
+  {
+   "number": 1.45,
+   "text": "1.45",
+   "fixed": [
+    "1",
+    "1.4",
+    "1.45",
+    "1.450"
+   ],
+   "grouped": "1.45",
+   "round": 1
+  },
+  {
+   "number": 8.345,
+   "text": "8.345",
+   "fixed": [
+    "8",
+    "8.3",
+    "8.35",
+    "8.345"
+   ],
+   "grouped": "8.345",
+   "round": 8
+  },
+  {
+   "number": 1000,
+   "text": "1000",
+   "fixed": [
+    "1000",
+    "1000.0",
+    "1000.00",
+    "1000.000"
+   ],
+   "grouped": "1,000",
+   "round": 1000
+  },
+  {
+   "number": 999,
+   "text": "999",
+   "fixed": [
+    "999",
+    "999.0",
+    "999.00",
+    "999.000"
+   ],
+   "grouped": "999",
+   "round": 999
+  },
+  {
+   "number": 100000.5,
+   "text": "100000.5",
+   "fixed": [
+    "100001",
+    "100000.5",
+    "100000.50",
+    "100000.500"
+   ],
+   "grouped": "100,000.5",
+   "round": 100001
+  }
+ ],
+ "values": [
+  {
+   "value": null,
+   "string": "null",
+   "number": "0",
+   "truthy": false
+  },
+  {
+   "value": true,
+   "string": "true",
+   "number": "1",
+   "truthy": true
+  },
+  {
+   "value": false,
+   "string": "false",
+   "number": "0",
+   "truthy": false
+  },
+  {
+   "value": 0,
+   "string": "0",
+   "number": "0",
+   "truthy": false
+  },
+  {
+   "value": 1.5,
+   "string": "1.5",
+   "number": "1.5",
+   "truthy": true
+  },
+  {
+   "value": "x",
+   "string": "x",
+   "number": "NaN",
+   "truthy": true
+  },
+  {
+   "value": "",
+   "string": "",
+   "number": "0",
+   "truthy": false
+  },
+  {
+   "value": [],
+   "string": "",
+   "number": "0",
+   "truthy": true
+  },
+  {
+   "value": [
+    1
+   ],
+   "string": "1",
+   "number": "1",
+   "truthy": true
+  },
+  {
+   "value": [
+    1,
+    [
+     2,
+     null
+    ]
+   ],
+   "string": "1,2,",
+   "number": "NaN",
+   "truthy": true
+  },
+  {
+   "value": {},
+   "string": "[object Object]",
+   "number": "NaN",
+   "truthy": true
+  },
+  {
+   "value": {
+    "a": 1
+   },
+   "string": "[object Object]",
+   "number": "NaN",
+   "truthy": true
+  },
+  {
+   "value": "12",
+   "string": "12",
+   "number": "12",
+   "truthy": true
+  },
+  {
+   "value": " 12 ",
+   "string": " 12 ",
+   "number": "12",
+   "truthy": true
+  },
+  {
+   "value": "0x1f",
+   "string": "0x1f",
+   "number": "31",
+   "truthy": true
+  },
+  {
+   "value": "1e3",
+   "string": "1e3",
+   "number": "1000",
+   "truthy": true
+  },
+  {
+   "value": "abc",
+   "string": "abc",
+   "number": "NaN",
+   "truthy": true
+  },
+  {
+   "value": "Infinity",
+   "string": "Infinity",
+   "number": "Infinity",
+   "truthy": true
+  }
+ ],
+ "documents": [
+  {
+   "document": {
+    "a": 1,
+    "b": [
+     1.5,
+     0,
+     1e+21,
+     1e-7
+    ],
+    "c": "tab\t    é",
+    "d": {},
+    "e": [],
+    "f": {
+     "g": [
+      {
+       "h": null
+      }
+     ]
+    }
+   },
+   "text": "{\"a\":1,\"b\":[1.5,0,1e+21,1e-7],\"c\":\"tab\\t    é\",\"d\":{},\"e\":[],\"f\":{\"g\":[{\"h\":null}]}}",
+   "indented": "{\n  \"a\": 1,\n  \"b\": [\n    1.5,\n    0,\n    1e+21,\n    1e-7\n  ],\n  \"c\": \"tab\\t    é\",\n  \"d\": {},\n  \"e\": [],\n  \"f\": {\n    \"g\": [\n      {\n        \"h\": null\n      }\n    ]\n  }\n}"
+  },
+  {
+   "document": [],
+   "text": "[]",
+   "indented": "[]"
+  },
+  {
+   "document": {},
+   "text": "{}",
+   "indented": "{}"
+  },
+  {
+   "document": "x",
+   "text": "\"x\"",
+   "indented": "\"x\""
+  },
+  {
+   "document": 3,
+   "text": "3",
+   "indented": "3"
+  }
+ ],
+ "times": [
+  {
+   "ms": 0,
+   "iso": "1970-01-01T00:00:00.000Z"
+  },
+  {
+   "ms": 1797885715193,
+   "iso": "2026-12-21T20:41:55.193Z"
+  },
+  {
+   "ms": -1,
+   "iso": "1969-12-31T23:59:59.999Z"
+  },
+  {
+   "ms": 253402300799999,
+   "iso": "9999-12-31T23:59:59.999Z"
+  }
+ ]
+}

@@ -51,7 +51,7 @@ function withTimeout(promise, ms, message) {
     if (timer) clearTimeout(timer);
   });
 }
-import { isRoutineChat } from "./link/routine-chat.mjs";
+import { isRoutineChat, isUnread } from "./link/routine-chat.mjs";
 import { findHumanMentions } from "./human-mentions.mjs";
 import { stripVTControlCharacters } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
@@ -971,7 +971,10 @@ export class Workspace {
       }
     }
     for (const chat of this.state.chats) {
-      if (chat.unread && isRoutineChat(chat)) chat.unread = false;
+      if (chat.unread && !isUnread(chat)) {
+        chat.unread = false;
+        delete chat.unreadFor;
+      }
     }
     backfillChatTimes(this.state.chats, this.state.runs);
     migrateAgents(this.state);

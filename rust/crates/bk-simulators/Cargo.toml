@@ -1,0 +1,31 @@
+[package]
+name = "bk-simulators"
+description = "The iOS Simulators and Android emulators of this computer, seen and worked from the app and by a bot."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait = "0.1"
+base64.workspace = true
+bk-base = { path = "../bk-base" }
+bk-core = { path = "../bk-core" }
+bk-state = { path = "../bk-state" }
+flate2 = "1"
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+icu_collator = "2"
+rustix = { version = "1", features = ["process"] }
+parking_lot = "0.12"
+regex = "1"
+serde_json.workspace = true
+sha2.workspace = true
+tar = "0.4"
+tokio = { workspace = true, features = ["sync", "rt", "time", "macros", "process", "io-util", "fs", "net"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

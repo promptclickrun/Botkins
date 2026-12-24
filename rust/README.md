@@ -1,0 +1,139 @@
+# The Botkins host in Rust
+
+The host is the part of Botkins that runs on your computer: it keeps your chats and files, runs your bots, and answers the desktop window, your phone and the `botkins` command. This is that host written in Rust. The desktop window and the phone app are the same as before and don't know the difference. It opens the data of the JavaScript host in `desktop/desktop/`, and that host can open what this one leaves.
+
+Bots run on the Botkins harness, the one built on OpenCode V2. There is no other harness here. Your plans and keys give it its models: ChatGPT, Claude, GitHub Copilot, OpenCode, OpenRouter, Foundry and services that speak the OpenAI API.
+
+## Run it
+
+You need Rust 1.96 or later and Node.js 24.
+
+The desktop app, on a data folder of its own beside the installed app's:
+
+```sh
+cd desktop
+npm ci
+npm start
+```
+
+The first build takes some minutes. If macOS asks whether `botkins-host` may accept incoming connections, choose Allow, or phones can't reach it. Then open Settings › Phone and scan the code with the phone app. A new build can make macOS ask again.
+
+Without a window, for a server or a terminal:
+
+```sh
+cd rust
+cargo build --release -p bk-host -p bk-compute -p bk-cli --bins
+target/release/botkins serve
+target/release/botkins pair
+```
+
+`botkins help` lists the commands. They are the ones that [the terminal guide](../desktop/docs/terminal.md) describes.
+
+The first message downloads the engine of the harness, a pinned release that is checked against its SHA-256.
+
+## How it is built
+
+Each part is a process of its own. When one ends, it is started again and the others go on. A phone stays paired, and a turn that was cut off is resumed.
+
+| Process | Job |
+| --- | --- |
+| Supervisor | Starts the others and starts one again that ended |
+| Workspace | Chats, bots, tasks, routines, files and settings. Holds the keys. The only one that writes the database |
+| Harness | Runs a turn on the engine, a server process that it starts and stops. Stands between the engine and the model service |
+| Link | Every network socket: phones on your network, the relay, direct connections. It has no key, and can't read what it carries |
+
+They talk over one private socket (`bk-ipc`), each after a hello with a secret that is new at every start. Messages on it keep their order: what a reply shows always comes before the reply ends.
+
+The desktop app is a shell around the host (`desktop/desktop/shell/`): windows, menus, notifications and the system's key store. It starts `botkins-host` and connects to the same socket.
+
+Two more programs belong to it. `bk-exec` runs a bot's shell commands, so that a command and everything it started end together. `botkins` is the command line, which finds a running host by its control socket.
+
+### Where things are
+
+| Crates | What is in them |
+| --- | --- |
+| `bk-host` | The program: its processes, put together from the features |
+| `bk-core`, `bk-state` | What every feature stands on: the state, who calls, what changed, and the database |
+| `bk-engine`, `bk-next`, `bk-gateway`, `bk-claude`, `bk-plans` | Turns: how one begins and ends, the harness, and the plans and keys behind it |
+| `bk-gate`, `bk-edge`, `bk-linkhost`, `bk-linksync`, `bk-relay`, `bk-peer` | Phones: pairing, sealed sessions, what each is sent, the relay and direct connections |
+| `bk-window` | What the desktop window is shown |
+| `bk-control`, `bk-cli`, `bk-service` | The command line and the service |
+| `bk-integration` | Where features meet that don't know each other |
+| The others | One feature each. The first lines of each `src/lib.rs` say which |
+
+`cargo doc --no-deps --open` shows them all.
+
+### Rules that keep it whole
+
+- The state is held for a moment and never across an `await`. Asking for it twice in one thread ends the process, so a test finds it.
+- A call that changes something is answered when the change is on disk.
+- Nothing wakes up without a reason. A timer runs only while something is due, and a computer that slept is looked at again.
+- Every queue has a limit. What is slow is told less often. It never makes a queue grow.
+- A secret is never in an argument, an environment that a tool sees, or a log.
+
+## Tests
+
+```sh
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+These run the whole host. Build it first, and give them the engine so that none of them downloads it:
+
+```sh
+cargo build -p bk-host -p bk-compute -p bk-cli --bins
+export BOTKINS_TEST_ENGINE="$(node tests/engine.mjs target/engine)"
+
+# The same steps on this host and on the JavaScript one, as a paired phone makes them, and where the answers differ
+node tests/parity/run.mjs --bin-ready --serial --area base
+
+# The same beside an outside agent that the owner let in, on both hosts
+BOTKINS_TEST_AGENT=1 node tests/parity/run.mjs --bin-ready --serial --area turns
+
+# The real programs beside an outside agent, and what stays hidden after a start and a crash
+node tests/parity/outside-agent.mjs --bin-ready
+node tests/parity/after-start.mjs --bin-ready
+
+# A one-time routine whose host is killed at nineteen moments while it runs, about five minutes
+node tests/parity/once-killed.mjs --bin-ready
+
+# The same data folder opened by one host and then by the other
+node tests/parity/takeover.mjs
+
+# A folder of the JavaScript host whose bots ran on another harness (Pi has to be on this computer)
+node tests/parity/harness-move.mjs --bin-ready
+
+# The desktop app's side, the phone app's own client, and phones that are away
+node --test --test-concurrency=1 tests/shell/shell.test.mjs tests/link/phone-app.test.mjs tests/link/away.test.mjs
+
+# The desktop app itself on this host (after `npm run build` in desktop/): a chat, an approval, a notification,
+# Quick Chat, a crash and a restart. Its windows are drawn unseen
+node --test --test-concurrency=1 tests/shell/app.test.mjs tests/shell/computer.test.mjs
+
+# The command line at both hosts
+node --test tests/terminal/terminal.test.mjs
+```
+
+The areas are the files in `tests/parity/scenarios/`. A scripted model on this computer says what the bots say, so no account is used. `tests/integration_astra/bench/` measures memory, processor time and the start of both hosts.
+
+The same comparisons run a Windows build under [Wine](https://www.winehq.org) on a Mac. `BOTKINS_TEST_WINE` names Wine's loader, `BOTKINS_TEST_HOST` the `botkins-host.exe`, and `BOTKINS_TEST_WINE_ENGINE` the Windows engine, for turns. With `BOTKINS_TEST_WIN_NODE` set to a Windows `node.exe`, the JavaScript host runs under Wine too, so both sides are on the same system. Give the Wine prefix its null graphics driver first (`HKCU\Software\Wine\Drivers`, `Graphics`=`null`), so that nothing appears on the screen. Rust's own tests are Windows programs after `cargo xwin test --no-run`.
+
+For a Windows package, unzip it and point `BOTKINS_TEST_HOST` at its `resources/host/botkins-host.exe`: `node tests/parity/wine-package.mjs` then pairs a phone, has a message answered by the scripted model, stops the host and starts it again.
+
+## Packages
+
+Each desktop package is made from a folder with the page, the shell and what the host reads (`desktop/scripts/stage-app.mjs`). The host's programs go in beside it (`desktop/scripts/build-host.mjs`). The JavaScript host is in none of them. `npm run package:terminal` in `desktop/` makes the terminal release, with no Node.js in it. For another system than your own you need that system's tools: `cargo-zigbuild` and Zig for Linux, `cargo-xwin` for Windows.
+
+To try the packaged Mac app on the Mac you build it on, leave notarizing out:
+
+```sh
+cd desktop
+BOTKINS_NOTARIZE=off npm run package   # with your Developer ID certificate
+BOTKINS_SIGN=off npm run package       # with none
+```
+
+Neither copy replaces itself with a release. An unsigned one opens the installed app's data like a signed one does, but macOS first asks for your password, because the key to your saved credentials belongs to the installed app. Give a copy a data folder of its own with `BOTKINS_DATA_DIR` to leave the installed app's data alone.
+
+`BOTKINS_APP=<Botkins.app> node --test tests/shell/app.test.mjs` runs the test of the desktop app on a packaged one.
+
+In a checkout, `BOTKINS_HOST=js` starts the desktop app on the JavaScript host.

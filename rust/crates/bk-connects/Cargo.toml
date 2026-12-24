@@ -1,0 +1,32 @@
+[package]
+name = "bk-connects"
+description = "How a person gives their bots an app: the direct apps catalog, Composio's apps and Connect cards, and the marketplace of skills, packs and templates."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+bk-base = { path = "../bk-base" }
+bk-core = { path = "../bk-core" }
+bk-mcp = { path = "../bk-mcp" }
+bk-plugins = { path = "../bk-plugins" }
+bk-secure = { path = "../bk-secure" }
+bk-state = { path = "../bk-state" }
+bk-tools = { path = "../bk-tools" }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+parking_lot = "0.12"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["sync", "rt", "time", "macros"] }
+url = "2"
+
+[dev-dependencies]
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+async-trait = "0.1"
+tempfile = "3.23"
+tokio = { workspace = true, features = ["rt-multi-thread"] }

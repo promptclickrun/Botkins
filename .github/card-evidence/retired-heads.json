@@ -1,0 +1,18 @@
+[
+  {
+    "source": "mobile/link-host/cards.mjs",
+    "client": "Phone",
+    "route": "Lock Screen and Live Activity card > a chat whose bot has no saved look",
+    "test": "mobile/tests/cards.test.ts",
+    "action": "Build the card for a bot with no saved look, and compare the card's default character rule with the one the apps use.",
+    "outcome": "The card takes the apps' own default, which is one of the ten kept characters and the same one the apps draw for that bot."
+  },
+  {
+    "source": "desktop/desktop/link/cards.mjs",
+    "client": "Desktop",
+    "route": "Computer's copy of the phone card > default character for a bot with no saved look",
+    "test": "desktop/test/retired-heads.test.mjs",
+    "action": "Ask the computer's card module for the default look of many bot ids, including an empty one.",
+    "outcome": "Only the ten kept characters come back. None of the 20 retired ids is sent in a card."
+  }
+]

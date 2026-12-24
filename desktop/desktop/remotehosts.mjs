@@ -56,7 +56,7 @@ export function isSkippedMarkReadError(message) {
 export const HERE = new Set([
   "installedFaces", "faceCatalog", "installFace", "ensureFaces", "removeFace", "purgeFaces",
   "renderGeneratedFace",
-  "snapshot", "appInfo", "sendFeedback", "appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto", "openAppRelease",
+  "snapshot", "appInfo", "sendFeedback", "appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto", "setAppUpdatePreview", "goBackAppUpdate", "dismissAppUpdateCopy", "openAppRelease",
   // About's usage and diagnostics: this install's own switch, Object ID and Device ID, whichever computer is on view.
   "telemetryStatus", "setTelemetry",
   "viewing",
@@ -409,7 +409,7 @@ export class RemoteHosts {
       for (const [at, entry] of (Array.isArray(saved?.hosts) ? saved.hosts : []).entries()) {
         const host = this.hostOf(entry);
         if (host) {
-          this.hosts.push(host);
+          this.take(host);
           continue;
         }
         const shown = !!entry?.pairing?.wrapped;
@@ -464,23 +464,45 @@ export class RemoteHosts {
     if (!pairing?.serverId || !pairing.secretKey) return null;
     return { id: pairing.serverId, name: text(entry.name) || text(pairing.name) || "Computer", team: text(entry.team), member: pairing.member === true, profileBound: entry.profileBound === true, addedAt: Number(entry.addedAt) || Date.now(), pairing };
   }
+  /**
+   * Puts a computer whose credential opened in the list. One that is there already was paired again while its
+   * credential was locked: the later pairing counts. Says how it went: "new", "later", or "earlier" for one that is let go.
+   */
+  take(host, at = this.hosts.length) {
+    const there = this.hosts.findIndex((held) => held.id === host.id);
+    if (there < 0) this.hosts.splice(Math.min(at, this.hosts.length), 0, host);
+    else if (host.addedAt > this.hosts[there].addedAt) this.hosts[there] = host;
+    else return "earlier";
+    return there < 0 ? "new" : "later";
+  }
   /** Tries the credentials that didn't open once more. Gives what did, by the id each had until then. */
   openResting() {
-    const opened = new Map();
+    const ids = new Map();
+    const later = new Set();
+    let twice = false;
     for (const rest of this.resting.filter((rest) => rest.shown)) {
       const host = this.hostOf(rest.entry);
       if (!host) continue;
       this.resting = this.resting.filter((held) => held !== rest);
-      // Paired again meanwhile: the newer pairing is the one that counts.
-      const there = this.hosts.find((held) => held.id === host.id);
-      if (!there) this.hosts.splice(Math.min(rest.at, this.hosts.length), 0, host);
-      opened.set(rest.id, there ?? host);
+      const took = this.take(host, rest.at);
+      if (took !== "new") twice = true;
+      if (took === "later") later.add(host.id);
+      ids.set(rest.id, host.id);
     }
-    if (opened.size) {
+    // The entry that was let go leaves the file too, or the next start finds both.
+    if (twice) {
+      try {
+        this.save();
+      } catch (error) {
+        this.log("The paired computers couldn't be saved (" + error.message + ")");
+      }
+    }
+    for (const id of later) if (this.retire(id)) this.use(id);
+    if (ids.size) {
       if (this.unified) this.syncPool();
       this.changed();
     }
-    return opened;
+    return new Map([...ids].map(([rest, id]) => [rest, this.hosts.find((host) => host.id === id)]));
   }
   /** Tries again, less and less often, as long as something is locked and the app runs. */
   tryAgainLater(tries = 0) {
@@ -861,6 +883,17 @@ export class RemoteHosts {
       client.stop();
     }
   }
+  /** Ends the connection to a computer whose pairing is replaced. Whether it was the one in use. */
+  retire(id) {
+    const inUse = this.current === id;
+    if (inUse) {
+      this.stop();
+      this.current = null;
+    }
+    this.pool.get(id)?.client.stop();
+    this.pool.delete(id);
+    return inUse;
+  }
   /** Stores a pairing returned by the profile directory's sealed connection flow. */
   adoptPairing(pairing, { name, member = false, team } = {}) {
     if (!pairing?.serverId || !pairing?.serverKey || !pairing?.secretKey) throw new Error("That profile computer returned an invalid pairing.");
@@ -874,16 +907,7 @@ export class RemoteHosts {
       addedAt: earlier?.addedAt || Date.now(),
       pairing,
     };
-    const inUse = this.current === host.id;
-    if (inUse) {
-      this.stop();
-      this.current = null;
-    }
-    const pooled = this.pool.get(host.id);
-    if (pooled) {
-      pooled.client.stop();
-      this.pool.delete(host.id);
-    }
+    const inUse = this.retire(host.id);
     this.hosts = [...this.hosts.filter((item) => item.id !== host.id), host];
     this.save();
     if (inUse) this.use(host.id);
@@ -893,9 +917,12 @@ export class RemoteHosts {
   }
   /** Drops credentials obtained through the profile directory on account loss. Manual pairings remain. */
   dropProfileBound() {
-    this.resting = this.resting.filter((rest) => rest.entry.profileBound !== true);
+    const resting = this.resting.filter((rest) => rest.entry.profileBound !== true);
+    const unopened = this.resting.length - resting.length;
+    this.resting = resting;
+    if (!resting.length) this.restingCurrent = null;
     const removed = this.hosts.filter((host) => host.profileBound === true);
-    if (!removed.length) return 0;
+    if (!removed.length && !unopened) return 0;
     if (this.current && removed.some((host) => host.id === this.current)) {
       this.stop();
       this.current = null;
@@ -905,7 +932,7 @@ export class RemoteHosts {
     if (this.unified) this.syncPool();
     this.save();
     this.changed();
-    return removed.length;
+    return removed.length + unopened;
   }
   /** The host in use as the window names it, or null for this computer. */
   inUse() {
@@ -1089,16 +1116,7 @@ export class RemoteHosts {
     const earlier = this.hosts.find((host) => host.id === pairing.serverId);
     const entry = { id: pairing.serverId, name: earlier?.name || text(pairing.name) || text(target.name) || "Computer", addedAt: Date.now(), pairing };
     // Pairing again with the host in use: the window goes on with the new credential.
-    const inUse = this.current === entry.id;
-    if (inUse) {
-      this.stop();
-      this.current = null;
-    }
-    const pooled = this.pool.get(entry.id);
-    if (pooled) {
-      pooled.client.stop();
-      this.pool.delete(entry.id);
-    }
+    const inUse = this.retire(entry.id);
     // The host is told to drop this app's earlier entry, so it lists this app once.
     if (earlier && earlier.pairing.deviceId !== pairing.deviceId) await this.once(pairing, "link.devices.remove", earlier.pairing.deviceId);
     this.hosts = [...this.hosts.filter((host) => host.id !== entry.id), entry];

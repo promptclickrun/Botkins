@@ -51,7 +51,7 @@ export const CONTROLS: Partial<Record<SectionId, readonly string[]>> = {
   node: ["Local workspace", "Interrupted conversion", "Status", "Node name", "Last completed request", "Backup location", "Commands", "Add allowlist rule", "Whole computer file access", "Stop being a node host"],
   experimental: ["Proactive agent"],
   feedback: ["Kind", "Title"],
-  about: ["Version", "Updates", "Install updates automatically", "Preview builds", "Go back to stable", "Data copy", "Electron", "Chromium", "Platform", "Share usage and diagnostics"],
+  about: ["Version", "Updates", "Install updates automatically", "Preview builds", "Go back to an earlier version", "Data copy", "Electron", "Chromium", "Platform", "Share usage and diagnostics"],
 };
 
 /** The setting on a page that a search means, to name it under the page. */

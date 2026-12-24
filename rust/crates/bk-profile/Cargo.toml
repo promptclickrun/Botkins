@@ -1,0 +1,36 @@
+[package]
+name = "bk-profile"
+description = "The person's Botkins profile on this computer: signing in, the directory of their computers, and the sealed channel between those computers."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait = "0.1"
+bk-base = { path = "../bk-base" }
+bk-channels = { path = "../bk-channels" }
+bk-core = { path = "../bk-core" }
+bk-credentials = { path = "../bk-credentials" }
+bk-gate = { path = "../bk-gate" }
+bk-link = { path = "../bk-link" }
+bk-linkclient = { path = "../bk-linkclient" }
+bk-linkhost = { path = "../bk-linkhost" }
+bk-node = { path = "../bk-node" }
+bk-secure = { path = "../bk-secure" }
+bk-state = { path = "../bk-state" }
+bk-teamwork = { path = "../bk-teamwork" }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+parking_lot = "0.12"
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls"] }
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+bk-relay = { path = "../bk-relay" }
+tempfile = "3"
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

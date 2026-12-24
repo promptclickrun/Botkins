@@ -1,0 +1,24 @@
+[package]
+name = "bk-models"
+description = "What is known about models and what they cost: ids, names, limits, list prices, billing kinds, and the usage reports made from past runs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bk-base = { path = "../bk-base" }
+bk-state = { path = "../bk-state" }
+base64.workspace = true
+icu_collator = "2"
+indexmap = "2"
+regex = "1"
+# float_roundtrip: a price such as 2e-7 must be read as the same number JavaScript reads, not one unit in the last place off.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha2.workspace = true
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["macros", "rt"] }
