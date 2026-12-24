@@ -1,0 +1,4 @@
+/target
+
+# Made-up keys that the credential tests read.
+!/crates/bk-credentials/tests/golden/files/**/*.key

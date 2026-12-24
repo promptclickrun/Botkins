@@ -3,7 +3,7 @@
 // plus UI-thread swipe thresholds and rubber-band damping.
 import type { ChatSummary } from "@/link/types";
 import { EDGE_SWIPE_ZONE } from "@/ui/edgeSwipe";
-import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
+import { isQuietRoutineChat } from "../../../link-host/routine-chat.mjs";
 
 export const SWIPE_READ = {
   /** Horizontal inward travel before the swipe claims the touch (past DRAG.SWIPE_SLOP). */
@@ -52,15 +52,15 @@ export type ReadTogglePermissions = {
 /**
  * Whether a chat row can toggle read/unread, and which state it transitions to.
  * Mirrors the hold-menu permission rules:
- * - Archived chats and routine chats never get the action.
+ * - Archived chats never get the action, and a routine's chat only while it is unread.
  * - `canChat` toggles both ways (`unread: !chat.unread`).
  * - View-only (`canView && !canChat`) may only mark an unread chat as read (`unread: false`).
  */
 export function readToggleForChat(
-  chat: Pick<ChatSummary, "unread" | "archived" | "schedules">,
+  chat: Pick<ChatSummary, "unread" | "unreadFor" | "archived" | "schedules">,
   { canView, canChat }: ReadTogglePermissions,
 ): ReadToggle | null {
-  if (chat.archived || isRoutineChat(chat)) return null;
+  if (chat.archived || isQuietRoutineChat(chat)) return null;
   if (canChat) {
     return chat.unread
       ? { nextUnread: false, swipeLabel: "Read", actionLabel: "Mark as read", menuImage: "envelope.open" }

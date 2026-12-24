@@ -21,6 +21,7 @@ type ScrollTimelineProps = {
   chatId: string;
   messages: readonly Message[];
   loadedFrom: number;
+  onVisible?: (visible: boolean) => void;
   scrollerRef: RefObject<HTMLDivElement | null>;
   onJump: (anchor: TimelineAnchor, options: { highlight: boolean; instant?: boolean }) => void;
 };
@@ -40,7 +41,7 @@ function isInteractiveSpaceTarget(target: EventTarget | null): boolean {
   return !!target.closest("button, a[href], summary, [role='button'], [role='link'], [role='slider']");
 }
 
-export function ScrollTimeline({ chatId, messages, loadedFrom, scrollerRef, onJump }: ScrollTimelineProps) {
+export function ScrollTimeline({ chatId, messages, loadedFrom, scrollerRef, onJump, onVisible }: ScrollTimelineProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const ticksRef = useRef<HTMLDivElement>(null);
   const [availableHeight, setAvailableHeight] = useState(420);
@@ -48,6 +49,7 @@ export function ScrollTimeline({ chatId, messages, loadedFrom, scrollerRef, onJu
   const [focusPos, setFocusPos] = useState<number | null>(null);
   const [keyboardFocused, setKeyboardFocused] = useState(false);
   const [visible, setVisible] = useState(false);
+  useEffect(() => { onVisible?.(visible); }, [visible, onVisible]);
   const draggingRef = useRef(false);
   const lastDragAnchorRef = useRef<number>(-1);
   const visibilityRef = useRef<TimelineVisibilityController | null>(null);

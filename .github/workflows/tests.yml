@@ -1,5 +1,6 @@
 # Pull requests run the affected suites in parallel. See .github/scripts/ci-plan.mjs.
-# A nightly run adds the Mac. A manual full run adds the complete end-to-end matrix.
+# A nightly run adds the Mac and the Docker image. A manual full run also runs every test on the Mac.
+# The Rust host is tested by rust.yml and its packages by rust-packages.yml.
 name: Tests
 
 on:
@@ -10,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       full:
-        description: Run the full suite (macOS, Docker, display e2e, real runtime)
+        description: Run the full suite (every test on macOS too, and the Docker image)
         type: boolean
         default: true
 
@@ -30,11 +31,8 @@ jobs:
       packages: ${{ steps.plan.outputs.packages }}
       desktop: ${{ steps.plan.outputs.desktop }}
       mac: ${{ steps.plan.outputs.mac }}
-      terminal: ${{ steps.plan.outputs.terminal }}
-      update: ${{ steps.plan.outputs.update }}
       relay: ${{ steps.plan.outputs.relay }}
-      docker: ${{ steps.plan.outputs.docker }}
-      runtime: ${{ steps.plan.outputs.runtime }}
+      image: ${{ steps.plan.outputs.image }}
       full: ${{ steps.plan.outputs.full }}
     steps:
       - uses: actions/checkout@v7
@@ -187,16 +185,19 @@ jobs:
   image:
     name: Docker image
     needs: changes
-    if: needs.changes.outputs.docker == 'true'
+    if: needs.changes.outputs.image == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The host is compiled in the image here, as `docker compose up --build` compiles it.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
-      # The image a release publishes (.github/workflows/release.yml), built for this machine only.
+      # The image a release publishes (.github/workflows/release.yml), built for this machine only,
+      # with the programs built from this checkout.
       - uses: docker/build-push-action@v7
         with:
           context: desktop
+          build-contexts: botkins-rust=rust
           target: terminal
           load: true
           tags: botkins:check
@@ -204,99 +205,3 @@ jobs:
           cache-to: type=gha,mode=max,ignore-error=true
       - name: The image serves, and reports this version
         run: sh .github/scripts/check-image.sh botkins:check "$(jq -r .version desktop/package.json)"
-
-  display:
-    name: Docker host with a screen (two containers)
-    needs: changes
-    if: needs.changes.outputs.docker == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - uses: docker/setup-buildx-action@v4
-      - name: The job builds what Compose builds
-        working-directory: desktop
-        run: |
-          expected='{"host":{"dockerfile":"Dockerfile","target":"host","args":null},"workspace":{"dockerfile":"Dockerfile","target":"workspace","args":null},"images":[null,null]}'
-          found=$(docker compose -p botkins-display-e2e --profile display config --format json |
-            jq -c '.services | {host: (.host.build | {dockerfile, target, args}), workspace: (.workspace.build | {dockerfile, target, args}), images: [.host.image, .workspace.image]}')
-          if [ "$found" != "$expected" ]; then
-            echo "desktop/docker-compose.yml builds the host or the workspace another way than this job does:" >&2
-            echo "  the file: $found" >&2
-            echo "  this job: $expected" >&2
-            echo "Change the two build steps of the job \"display\" in .github/workflows/tests.yml to match, and this line." >&2
-            exit 1
-          fi
-      - name: Build the host image
-        uses: docker/build-push-action@v7
-        with:
-          context: desktop
-          target: host
-          load: true
-          tags: botkins-display-e2e-host
-          cache-from: type=gha,scope=display-host
-          cache-to: type=gha,mode=max,ignore-error=true,scope=display-host
-      - name: Build the workspace image
-        uses: docker/build-push-action@v7
-        with:
-          context: desktop
-          target: workspace
-          load: true
-          tags: botkins-display-e2e-workspace
-          cache-from: type=gha,scope=display-workspace
-          cache-to: type=gha,mode=max,ignore-error=true,scope=display-workspace
-      - name: An owner's phone and a member's phone use the two containers
-        run: sh desktop/test/display-e2e/run.sh --no-build
-
-  runtime:
-    name: The real runtime still asks
-    needs: changes
-    if: needs.changes.outputs.runtime == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    defaults:
-      run:
-        working-directory: desktop
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
-      - run: npm ci
-      - name: The permission question, a hook's changed command, and the limits
-        run: npm run test:runtime
-
-  terminal-macos:
-    name: Terminal host on macOS, end to end
-    needs: changes
-    if: needs.changes.outputs.terminal == 'true'
-    runs-on: macos-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: desktop
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
-      - run: npm ci
-      - name: Install as a launchd job, pair a stand-in phone, restart, kill, stop and refresh
-        run: bash test/terminal-e2e/macos.sh --no-relay
-      - name: GnuPG, from the runner's image or from Homebrew
-        if: needs.changes.outputs.update == 'true'
-        run: command -v gpg || brew install gnupg
-      - name: An update between versions, from the packaged file, started from the running service
-        if: needs.changes.outputs.update == 'true'
-        run: |
-          if ! bash test/terminal-e2e/macos-update.sh; then
-            echo "::warning::The macOS update check failed once. It gets one more try, because launchd can start a job late on a busy machine."
-            bash test/terminal-e2e/macos-update.sh
-          fi

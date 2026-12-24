@@ -21,7 +21,7 @@ export type PaletteItem = {
 
 export type PaletteSource = {
   bots: { id: string; name: string; role?: string; hidden?: boolean }[];
-  chats: { id: string; title: string; botId?: string; archived?: boolean; time: number; routine?: boolean; /** A bot's Main chat, which goes by the bot's name. */ main?: boolean; messages?: { role: string; text: string }[] }[];
+  chats: { id: string; title: string; botId?: string; archived?: boolean; time: number; routine?: boolean; /** A bot's Main chat, which goes by the bot's name. */ main?: boolean; from?: number; messages?: { role: string; text: string }[] }[];
   projects?: { id: string; name: string }[];
   places: { id: string; title: string }[];
   /** What a person can start from here, such as a new chat. Opens like a place. */
@@ -104,7 +104,7 @@ const ranked = <T>(list: T[], score: (item: T) => number, limit: number): T[] =>
  * What a query finds, in the palette's order. An empty query offers the latest threads, what can be
  * started, then the places. A query that starts with "@" offers bots for a quick thread instead, when `canStart`.
  */
-export function paletteResults(query: string, source: PaletteSource, canStart = true): PaletteItem[] {
+export function paletteResults(query: string, source: PaletteSource, canStart = true, hits?: ReadonlyMap<string, { index: number; text: string }>): PaletteItem[] {
   const q = query.trim();
   const botName = new Map(source.bots.map((bot) => [bot.id, bot.name]));
   const live = source.chats.filter((chat) => !chat.archived).sort((a, b) => b.time - a.time);
@@ -147,11 +147,13 @@ export function paletteResults(query: string, source: PaletteSource, canStart = 
   if (q.length >= 2) {
     const needle = norm(q);
     for (const chat of live) {
-      const list = chat.messages ?? [];
+      const hit = hits?.get(chat.id);
+      const list = hit ? [{ role: "user", text: hit.text }] : chat.messages ?? [];
       for (let i = list.length - 1; i >= Math.max(0, list.length - MESSAGES_PER_CHAT) && messages.length < LIMIT.message; i--) {
         const message = list[i]!;
         if (message.role === "command" || !message.text || !norm(message.text).includes(needle)) continue;
-        messages.push({ key: "message:" + chat.id + ":" + i, kind: "message", title: snippet(message.text, q), detail: chat.title || "New chat", target: chat.id, messageIndex: i });
+        const at = hit?.index ?? (chat.from ?? 0) + i;
+        messages.push({ key: "message:" + chat.id + ":" + at, kind: "message", title: snippet(message.text, q), detail: chat.title || "New chat", target: chat.id, messageIndex: at });
         break; // One match per chat keeps the list varied.
       }
       if (messages.length >= LIMIT.message) break;

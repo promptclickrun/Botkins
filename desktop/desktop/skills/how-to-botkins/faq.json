@@ -611,7 +611,7 @@
     {
      "id": "platform-gaps",
      "question": "Platform gaps",
-     "answer": "- No Intel Mac desktop build. The server version does run on Intel Macs.\n- Android has no push notifications, network auto-discovery, server screen-sharing switch, Live Activities, widgets, Apple Music or Health yet.\n- Neither phone app is in the public app stores yet.\n- The browser extension isn't in the Chrome or Edge stores yet.\n- Built-in system dictation and global hold-to-dictate into other apps work only on macOS; Windows and Linux can still dictate in chat using a local speech model or a cloud speech service.\n- iMessage and Mail tools are Mac only.\n- Proton Pass's managed tool doesn't work on Alpine Linux or Windows on Arm.",
+     "answer": "- No Intel Mac build. 0.18.2 was the last version for Intel Macs.\n- Android has no push notifications, network auto-discovery, server screen-sharing switch, Live Activities, widgets, Apple Music or Health yet.\n- Neither phone app is in the public app stores yet.\n- The browser extension isn't in the Chrome or Edge stores yet.\n- Built-in system dictation and global hold-to-dictate into other apps work only on macOS; Windows and Linux can still dictate in chat using a local speech model or a cloud speech service.\n- iMessage and Mail tools are Mac only.\n- Proton Pass's managed tool doesn't work on Alpine Linux or Windows on Arm.",
      "url": "https://botkins.app/faq#platform-gaps"
     },
     {

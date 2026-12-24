@@ -1,0 +1,28 @@
+[package]
+name = "bk-codex"
+description = "Codex's own program running the turns of a chat whose sign-in isn't a ChatGPT plan."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait = "0.1"
+bk-base = { path = "../bk-base" }
+bk-gateway = { path = "../bk-gateway" }
+bk-models = { path = "../bk-models" }
+bk-next = { path = "../bk-next" }
+bk-plans = { path = "../bk-plans" }
+bk-proto = { path = "../bk-proto" }
+parking_lot = "0.12"
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "fs", "macros"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+tracing.workspace = true
+
+[dev-dependencies]
+futures-util = "0.3"
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

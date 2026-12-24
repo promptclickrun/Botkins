@@ -1,0 +1,32 @@
+[package]
+name = "bk-prefs"
+description = "Preferences, the look of the app and of bots, quick chat, starting at login, bot templates, exporting and importing bots, starters, and bots themselves."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bk-base = { path = "../bk-base" }
+bk-core = { path = "../bk-core" }
+bk-state = { path = "../bk-state" }
+bk-team = { path = "../bk-team" }
+bk-talk = { path = "../bk-talk" }
+bk-tasks = { path = "../bk-tasks" }
+bk-tools = { path = "../bk-tools" }
+bk-models = { path = "../bk-models" }
+bk-methods = { path = "../bk-methods" }
+bk-routines = { path = "../bk-routines" }
+bk-memory = { path = "../bk-memory" }
+regex = "1"
+serde_json.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+unicode-normalization = "0.1"
+parking_lot = "0.12"
+
+[dev-dependencies]
+tempfile = "3"
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

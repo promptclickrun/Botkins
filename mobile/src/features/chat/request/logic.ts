@@ -114,7 +114,7 @@ export function wordsFor(
       remember: "Always allow for " + (recipientLabel || "this recipient"),
     };
   }
-  if (credentialGrant && kind === "permission") return { quiet: "Deny", main: "Allow this time", remember: "Always allow for this site" };
+  if (credentialGrant && kind === "permission") return { quiet: "Deny", main: "Allow this time", remember: "Always allow" };
   if (dispatch && kind === "permission") return { quiet: "Deny", main: "Allow this time", remember: "Always allow" };
   if (artifactGrant && kind === "permission") return { quiet: "Deny", main: "Allow for this chat", remember: botName ? "Always allow for " + botName : "Always allow" };
   if (kind === "permission") return { quiet: "Deny", main: "Allow once", remember: "Allow for this chat" };

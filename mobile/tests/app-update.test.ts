@@ -9,9 +9,9 @@ import { after, test } from "node:test";
 import { LinkHost } from "../link-host/index.mjs";
 import { remoteArgs, REMOTE_METHODS } from "../link-host/methods.mjs";
 import { MockBackend } from "../link-host/mock-backend.mjs";
-import { DEMO_LATEST, DEMO_PREVIEW, DEMO_VERSION, DemoUpdates } from "../link-host/mock-update.mjs";
+import { DEMO_BEFORE, DEMO_LATEST, DEMO_PREVIEW, DEMO_VERSION, DemoUpdates } from "../link-host/mock-update.mjs";
 import { authorize, TEAM_METHODS } from "../link-host/team.mjs";
-import { afterRestart, gaveUpLine, goBackQuestion, installQuestion, lastLine, previewLine, RESTART_BANNER_MS, restartPending, RESTART_MS, restartStep, updateButton, updateLine } from "../src/features/settings/updates";
+import { afterRestart, copyLine, gaveUpLine, goBackQuestion, installQuestion, lastLine, previewLine, RESTART_BANNER_MS, restartPending, RESTART_MS, restartStep, updateButton, updateLine } from "../src/features/settings/updates";
 import { checkJoin, type FetchLike, LinkClient, pair, type Pairing, startJoin } from "../src/link/client";
 import { agree, fromUtf8, hkdf, open, unb64u, utf8 } from "../src/link/crypto";
 import type { AppUpdate } from "../src/link/types";
@@ -21,7 +21,7 @@ const folders: string[] = [];
 after(() => {
   for (const folder of folders) rmSync(folder, { recursive: true, force: true });
 });
-const CALLS = ["appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto", "setAppUpdatePreview", "goBackAppUpdate"];
+const CALLS = ["appUpdateStatus", "checkAppUpdate", "installAppUpdate", "setAppUpdateAuto", "setAppUpdatePreview", "goBackAppUpdate", "dismissAppUpdateCopy"];
 /** What a call takes: one of the two switches takes a boolean, the rest nothing. */
 const argsOf = (method: string): unknown[] => (method === "setAppUpdateAuto" || method === "setAppUpdatePreview" ? [true] : []);
 const update = (more: Partial<AppUpdate>): AppUpdate => ({ status: "idle", current: "0.16.4", canInstall: false, ...more });
@@ -315,6 +315,26 @@ test("the phone's words for preview builds: what it means, what is saved first, 
   assert.match(previewLine({ ...update, previewNote: "Preview 0.19.0-preview.1 has no build for this computer yet, so it stays on stable." }), /may have bugs\. Preview 0\.19\.0-preview\.1 has no build/);
   const question = goBackQuestion("Studio", { version: "0.18.0", canInstall: true, warning: "Botkins can't promise that." });
   assert.deepEqual(question, { title: "Go back to Botkins 0.18.0 on Studio?", message: "Botkins on Studio restarts. Botkins can't promise that." });
+});
+
+test("a preview with a plain version is one because the computer says so", () => {
+  const update: AppUpdate = { status: "available", current: "0.18.2", latest: "0.18.3", latestIsPreview: true, currentIsPreview: false, canInstall: true, preview: true };
+  assert.equal(updateLine(update), "Preview 0.18.3 is available.");
+  assert.equal(updateLine({ ...update, latestIsPreview: false }), "Version 0.18.3 is available.");
+  assert.match(installQuestion("Studio", update.latest, update.current, update).message, /restarts to install preview 0\.18\.3\. It saves a copy of your data first\./);
+  assert.doesNotMatch(installQuestion("Studio", "0.18.4", "0.18.3", { latestIsPreview: true, currentIsPreview: true }).message, /saves a copy/);
+  assert.match(installQuestion("Studio", "0.18.3", "0.18.2", { latestIsPreview: false, currentIsPreview: false }).message, /restarts to install version 0\.18\.3\./);
+});
+
+test("the page says how the copy of the data goes, and keeps saying that there is none until it is dismissed", async () => {
+  assert.equal(copyLine(update({}), "Studio"), null);
+  assert.match(copyLine(update({ dataCopy: { state: "saving" } }), "Studio") ?? "", /is copying your data from the version before on Studio\. You can go on working\./);
+  assert.equal(copyLine(update({ backup: "/older", dataCopy: { state: "failed", message: "There is not enough room." } }), "Studio"), "There is not enough room.");
+  assert.equal(copyLine(update({ backup: "/data/before-preview/0.18.2" }), "Studio"), "A copy of your earlier data is on Studio: /data/before-preview/0.18.2");
+  const demo = new DemoUpdates(new MockBackend({ speed: 0.01 }), "moved");
+  assert.equal((await demo.check()).dataCopy?.state, "failed", "a check doesn't take the notice away");
+  assert.deepEqual([demo.status().back?.version, demo.status().back?.warning], [DEMO_BEFORE, undefined]);
+  assert.equal(demo.dismissCopy().dataCopy, undefined);
 });
 
 test("the demo goes back from a preview, warned first, and switches preview builds", async () => {

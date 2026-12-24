@@ -297,7 +297,7 @@ test("a file with a setting of the person's own that can't be carried is left as
 test("a line is carried only when it is written in a form that is read as systemd reads it; any other form leaves the file alone", { skip }, async (t) => {
   // The forms of an Environment= line, and how systemd 252 itself reads each (asked of it with a
   // unit of these lines, `systemctl show -p Environment` and the environment the process got;
-  // test/terminal-e2e/units.sh asks it again at each run). `true`: read here exactly as systemd
+  // an end-to-end run of 0.18.2 asked it again each time). `true`: read here exactly as systemd
   // reads it, so it can be written anew. `false`: the person's own way of writing it.
   for (const [value, carried, why] of [
     ["A=plain", true],

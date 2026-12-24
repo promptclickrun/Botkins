@@ -6,7 +6,7 @@
     "clientId": "dba38688ae3a6a9f075169e6c0086802",
     "exchangeUrl": "https://auth.botkins.app/shop/v1"
   },
-  "version": "0.18.2",
+  "version": "0.18.3",
   "private": true,
   "type": "module",
   "main": "desktop/start.mjs",
@@ -16,12 +16,15 @@
   "description": "Your bots, on your computer",
   "scripts": {
     "prepare": "node scripts/build-widget-icons.mjs",
-    "start": "npm run build && node scripts/start.cjs",
+    "start": "npm run build && npm run build:host && node scripts/start-rust.cjs",
+    "start:javascript": "npm run build && node scripts/start.cjs",
     "build": "tsc --noEmit && vite build",
+    "build:host": "node scripts/build-host.mjs",
     "test": "node --test --test-timeout=180000 test/*.test.mjs",
     "smokes": "node test/run-smokes.mjs",
-    "package": "npm run build && electron-builder --publish never",
+    "package": "npm run build && node scripts/package-mac.mjs",
     "release": "node scripts/release-draft.mjs",
+    "promote": "node scripts/promote.mjs",
     "package:windows": "npm run build && node scripts/package-windows.mjs",
     "package:linux": "npm run build && node scripts/package-linux.mjs",
     "package:terminal": "node scripts/package-terminal.mjs --sums",
@@ -38,17 +41,6 @@
     "detectUpdateChannel": false,
     "asar": false,
     "afterPack": "scripts/after-pack.mjs",
-    "files": [
-      "dist/**",
-      "desktop/**",
-      "src/fonts/**",
-      "cli/**",
-      "design/botkins-kit/customize.js",
-      "design/botkins-kit/motion/**",
-      "design/botkins-kit/avatars/**",
-      "package.json",
-      "!node_modules/@anthropic-ai/claude-agent-sdk-*/**"
-    ],
     "directories": {
       "output": "release/${version}"
     },

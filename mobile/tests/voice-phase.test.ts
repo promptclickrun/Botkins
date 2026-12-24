@@ -9,6 +9,7 @@ import {
   liveWireStatus,
   type LiveStatus,
   phaseLine,
+  phoneCallProblem,
   phoneProblem,
   phoneProblemOf,
   secondLine,
@@ -75,6 +76,29 @@ test("remote model failures and Gemini permission refusals stay distinct from ph
   const deployment = "Azure couldn't find the deployment “failed-preview” on this resource. Check its name in Microsoft Foundry.";
   assert.equal(phoneProblemOf(Object.assign(new Error(deployment), { code: "remote" })), deployment);
   assert.equal(phoneProblemOf(new Error("Microphone permission denied")), phoneProblem("mic-blocked"));
+});
+
+test("only this phone's own sound can say that the microphone is blocked", () => {
+  // The provider's and the computer's own permissions and blocks, in the words they use.
+  for (const said of [
+    "ElevenLabs refused the call: Override for field 'first_message' is not allowed by config.",
+    "ElevenLabs ended the call: This agent is blocked.",
+    "Gemini ended the call: Permission denied on resource project.",
+    "OpenAI ended the call: Access denied.",
+  ]) {
+    assert.equal(phoneCallProblem(new Error(said)), said);
+    assert.equal(phoneCallProblem(said), said);
+  }
+  const remote = "Your ChatGPT plan is not allowed to use live voice.";
+  assert.equal(phoneCallProblem(Object.assign(new Error(remote), { code: "remote" })), remote);
+  assert.equal(phoneProblemOf(Object.assign(new Error("OpenAI returned 403: You don't have permission to transcribe."), { code: "remote" }), "transcribe-failed"), phoneProblem("transcribe-failed"));
+  // A programming error still never reaches the screen.
+  assert.equal(phoneCallProblem(new TypeError("Cannot read property 'sdp' of undefined")), phoneProblem("start-failed"));
+  // What the phone's own microphone failed with keeps its words, whatever else was said.
+  const off = Object.assign(new Error("Microphone access is off. Turn it on for Botkins in Settings."), { code: "E_MICROPHONE" });
+  assert.equal(phoneCallProblem(off.message, off), phoneProblem("mic-blocked"));
+  const held = Object.assign(new Error("The microphone could not be started."), { code: "E_AUDIO" });
+  assert.equal(phoneCallProblem(held.message, held), phoneProblem("mic-unavailable"));
 });
 
 test("the Watch and the PiP window get their older words for every phase", () => {

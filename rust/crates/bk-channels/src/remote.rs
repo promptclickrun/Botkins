@@ -1,0 +1,380 @@
+//! The other end of a remote channel turn: this computer runs the agent for an iMessage
+//! conversation that another of the owner's computers is connected to.
+//!
+//! Follows desktop/desktop/channels/index.mjs (`receiveRemoteTurn`, `findOrCreateRemoteChat`,
+//! `pruneRemoteTurns`, `remoteTurnSnapshot`). The host's peer transport calls
+//! [`ChannelManager::receive_remote_turn`] for `channel.bots`, `channel.submit`, `channel.status`
+//! and `channel.cancel`, after it checked that the other computer has the same owner.
+
+use std::sync::{Arc, LazyLock};
+
+use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, now_ms};
+use bk_core::Workspace;
+use bk_state::Chat;
+use regex::Regex;
+use sha2::{Digest, Sha256};
+
+use crate::{
+    manager::{ChannelManager, RemoteRow},
+    security::frame_channel_message,
+    types::{clean_string, normalize_inbound_event},
+};
+
+const RETENTION_MS: i64 = 30 * 60_000;
+const MAX_TURNS: usize = 500;
+const LONGEST_TEXT: usize = 32_000;
+
+static TURN_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").expect("a fixed pattern"));
+
+/// The computer that asks, as the peer transport verified it.
+#[derive(Clone, Debug, Default)]
+pub struct RemotePeer {
+    pub profile_id: String,
+    pub server_id: String,
+    pub server_key: String,
+    pub target_id: String,
+    pub target_key: String,
+    /// The asking computer's name.
+    pub name: String,
+    /// This computer's name, as the other one calls it.
+    pub target_name: String,
+}
+
+/// SHA-256 of the JSON of a list of values, in hex.
+fn digest(values: &Value) -> String {
+    Sha256::digest(js::stringify(values).as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn snapshot(row: &RemoteRow) -> Value {
+    let mut out = Map::new();
+    out.put("status", row.status.clone());
+    if !row.reply.is_empty() {
+        out.put("reply", row.reply.clone());
+    }
+    if row.silent {
+        out.put("silent", true);
+    }
+    if !row.error.is_empty() {
+        out.put("error", row.error.clone());
+    }
+    if !row.turn_id.is_empty() {
+        out.put("turnId", row.turn_id.clone());
+    }
+    Value::Object(out)
+}
+
+fn active(row: &RemoteRow) -> bool {
+    matches!(row.status.as_str(), "pending" | "working")
+}
+
+struct Asked {
+    connection_id: String,
+    kind: String,
+    label: String,
+    bot_id: String,
+    conversation_id: String,
+    thread_id: String,
+    sender_display: String,
+    tool_profile: &'static str,
+    notify_phone: bool,
+}
+
+impl ChannelManager {
+    /// Forgets the answers nobody asked for in half an hour, and the oldest ones past 500.
+    fn prune_remote_turns(&self) {
+        let cutoff = now_ms() - RETENTION_MS;
+        let mut remote = self.remote.lock();
+        remote.rows.retain(|_, row| active(row) || row.updated_at >= cutoff);
+        while remote.rows.len() > MAX_TURNS {
+            let Some((key, row)) = remote.rows.get_index(0) else { break };
+            if active(row) {
+                break;
+            }
+            let key = key.clone();
+            remote.rows.shift_remove(&key);
+        }
+    }
+
+    /// The chat on this computer for a conversation of another computer's iMessage channel.
+    fn find_or_create_remote_chat(&self, ws: &Arc<Workspace>, peer: &RemotePeer, asked: &Asked) -> String {
+        let mut state = ws.write();
+        let existing = state
+            .chats()
+            .iter()
+            .find(|chat| {
+                let channel = chat.extra.at("channel");
+                channel.text("remoteHostId") == Some(peer.server_id.as_str())
+                    && channel.text("connectionId") == Some(asked.connection_id.as_str())
+                    && channel.text("conversationId") == Some(asked.conversation_id.as_str())
+                    && crate::types::text_or_empty(channel.at("threadId")) == asked.thread_id
+            })
+            .map(|chat| chat.id.clone());
+        if let Some(id) = existing {
+            if let Some(chat) = state.chat_mut(&id) {
+                if !asked.bot_id.is_empty() && chat.bot_id != asked.bot_id {
+                    chat.bot_id = asked.bot_id.clone();
+                    chat.extra.put("restartSession", true);
+                }
+                let channel = chat.extra.object_mut("channel");
+                channel.put("label", asked.label.clone());
+                channel.put("toolProfile", asked.tool_profile);
+                channel.put("notifyPhone", asked.notify_phone);
+                let name = if !peer.name.is_empty() { peer.name.clone() } else { crate::types::text_or_empty(channel.at("remoteHostName")) };
+                channel.put("remoteHostName", name);
+            }
+            return id;
+        }
+        let shown = if asked.sender_display.is_empty() { &asked.conversation_id } else { &asked.sender_display };
+        let title = js::head(&format!("{}: {shown}", asked.label), 80).to_owned();
+        let now = now_ms();
+        let mut chat = Chat {
+            id: bk_base::uuid(),
+            bot_id: asked.bot_id.clone(),
+            title: Some(title),
+            time: now,
+            created_at: Some(now),
+            established: Some(false),
+            ..Chat::default()
+        };
+        let mut channel = Map::new();
+        channel.put("connectionId", asked.connection_id.clone());
+        channel.put("remoteHostId", peer.server_id.clone());
+        if !peer.name.is_empty() {
+            channel.put("remoteHostName", peer.name.clone());
+        }
+        channel.put("kind", asked.kind.clone());
+        channel.put("label", asked.label.clone());
+        channel.put("conversationId", asked.conversation_id.clone());
+        if !asked.thread_id.is_empty() {
+            channel.put("threadId", asked.thread_id.clone());
+        }
+        channel.put("toolProfile", asked.tool_profile);
+        channel.put("notifyPhone", asked.notify_phone);
+        chat.extra.put("channel", Value::Object(channel));
+        let id = chat.id.clone();
+        state.add_chat(chat);
+        id
+    }
+
+    /// One request of another computer: `channel.bots`, `channel.submit`, `channel.status` or `channel.cancel`.
+    pub async fn receive_remote_turn(&self, ws: &Arc<Workspace>, peer: &RemotePeer, operation: &str, payload: &Value) -> Result<Value> {
+        if ws.is_closing() {
+            return Err(Error::new("The destination computer is closing."));
+        }
+        let identity = [&peer.profile_id, &peer.server_id, &peer.server_key, &peer.target_id, &peer.target_key];
+        if identity.iter().any(|part| part.is_empty()) {
+            return Err(Error::new("Missing host identity."));
+        }
+
+        if operation == "channel.bots" {
+            let bots: Vec<Value> = ws
+                .read()
+                .bots()
+                .iter()
+                .filter(|bot| bot.hidden != Some(true) && bot.created_by.as_deref().is_none_or(str::is_empty))
+                .map(|bot| {
+                    let mut row = Map::new();
+                    row.put("id", bot.id.clone());
+                    row.put("name", bot.name.clone());
+                    if let Some(role) = bot.role.as_deref().map(js::trim).filter(|role| !role.is_empty()) {
+                        row.put("role", role);
+                    }
+                    Value::Object(row)
+                })
+                .collect();
+            return Ok(json!({"hostName": peer.target_name, "bots": bots}));
+        }
+        if !["channel.submit", "channel.status", "channel.cancel"].contains(&operation) {
+            return Err(Error::new(format!("Unsupported channel peer operation \"{operation}\".")));
+        }
+        let turn_id = payload.text("id").filter(|id| TURN_ID.is_match(id)).map(str::to_owned);
+        let Some(turn_id) = turn_id else { return Err(Error::new("Invalid remote channel turn ID.")) };
+
+        self.prune_remote_turns();
+        let host_hash = digest(&json!(identity));
+        let key = format!("{host_hash}:{turn_id}");
+
+        if operation == "channel.cancel" {
+            let mut stop_chat = None;
+            let status = {
+                let mut remote = self.remote.lock();
+                match remote.rows.get_mut(&key) {
+                    None => {
+                        remote.rows.insert(key, RemoteRow { id: turn_id, status: "cancelled".into(), updated_at: now_ms(), ..RemoteRow::default() });
+                        return Ok(json!({"status": "cancelled"}));
+                    }
+                    Some(row) if active(row) => {
+                        row.status = "cancelled".into();
+                        row.updated_at = now_ms();
+                        let chat = row.chat_id.clone();
+                        if let Some(queue) = remote.queue.get_mut(&chat) {
+                            let at = queue.iter().position(|held| *held == key);
+                            if let Some(at) = at {
+                                queue.remove(at);
+                            }
+                            if queue.is_empty() {
+                                remote.queue.remove(&chat);
+                            }
+                            if at == Some(0) {
+                                stop_chat = Some(chat);
+                            }
+                        }
+                        "cancelled".to_owned()
+                    }
+                    Some(row) => row.status.clone(),
+                }
+            };
+            if let Some(chat) = stop_chat {
+                let _ = ws.engine().stop(ws, &chat, Map::new()).await;
+            }
+            return Ok(json!({"status": status}));
+        }
+
+        if operation == "channel.status" {
+            return match self.remote.lock().rows.get(&key) {
+                Some(row) => Ok(snapshot(row)),
+                None => Err(Error::new("Unknown remote channel turn.")),
+            };
+        }
+
+        // channel.submit
+        {
+            let remote = self.remote.lock();
+            if let Some(row) = remote.rows.get(&key)
+                && row.status == "cancelled"
+                && row.fingerprint.is_none()
+            {
+                return Ok(snapshot(row));
+            }
+        }
+        let kind = crate::types::clean_text(&crate::types::text_or_empty(payload.at("kind")), 32).to_lowercase();
+        if kind != "imessage" {
+            return Err(Error::new("Remote channel turns are only supported for iMessage."));
+        }
+        let clean = |value: &Value, max: usize| clean_string(&if value.is_null() { Value::String(String::new()) } else { value.clone() }, max);
+        let connection_id = clean(payload.at("connectionId"), 120);
+        let label = Some(clean(payload.at("label"), 80)).filter(|label| !label.is_empty()).unwrap_or_else(|| "iMessage".to_owned());
+        let bot_ref = clean(payload.at("botId"), 120);
+        let conversation_id = clean(payload.at("conversationId"), 240);
+        let thread_id = clean(payload.at("threadId"), 240);
+        let sender = payload.at("sender");
+        let sender_id = clean(sender.at("id"), 240);
+        let shown = if sender.has("display") && !sender.at("display").is_null() { sender.at("display").clone() } else { Value::String(sender_id.clone()) };
+        let sender_display = clean(&shown, 160);
+        let text = payload.text("text").unwrap_or_default().to_owned();
+        if connection_id.is_empty() || bot_ref.is_empty() || conversation_id.is_empty() || sender_id.is_empty() || js::len(&text) > LONGEST_TEXT {
+            return Err(Error::new("Invalid remote channel message payload."));
+        }
+
+        let fingerprint = digest(&json!([connection_id, bot_ref, conversation_id, thread_id, sender_id, text]));
+        {
+            let remote = self.remote.lock();
+            if let Some(row) = remote.rows.get(&key) {
+                if row.fingerprint.as_deref() != Some(fingerprint.as_str()) {
+                    return Err(Error::new("This remote channel turn ID already identifies a different message."));
+                }
+                return Ok(snapshot(row));
+            }
+        }
+
+        let bot = ws
+            .read()
+            .bots()
+            .iter()
+            .find(|bot| {
+                bot.hidden != Some(true)
+                    && bot.created_by.as_deref().is_none_or(str::is_empty)
+                    && (bot.id == bot_ref || bot.name.to_lowercase() == bot_ref.to_lowercase())
+            })
+            .map(|bot| bot.id.clone());
+        let Some(bot) = bot else { return Err(Error::new(format!("Agent \"{bot_ref}\" is unavailable on this computer."))) };
+
+        let tool_profile = if payload.text("toolProfile") == Some("standard") { "standard" } else { "restricted" };
+        let notify_phone = payload.at("notifyPhone") == &Value::Bool(true);
+        let asked = Asked {
+            connection_id: connection_id.clone(),
+            kind: kind.clone(),
+            label: label.clone(),
+            bot_id: bot,
+            conversation_id: conversation_id.clone(),
+            thread_id: thread_id.clone(),
+            sender_display: sender_display.clone(),
+            tool_profile,
+            notify_phone,
+        };
+        let chat = self.find_or_create_remote_chat(ws, peer, &asked);
+
+        let synthetic = json!({"id": connection_id, "kind": kind, "label": label, "policy": {"toolProfile": tool_profile}});
+        let mut raw = Map::new();
+        raw.put("channel", kind.clone());
+        raw.put("conversationId", conversation_id.clone());
+        if !thread_id.is_empty() {
+            raw.put("threadId", thread_id.clone());
+        }
+        raw.put("sender", json!({"id": sender_id, "display": sender_display}));
+        raw.put("text", self.scrub_text(&text));
+        raw.put("isDirect", json::truthy(payload.at("isDirect")));
+        raw.put("mentionsBot", json::truthy(payload.at("mentionsBot")));
+        let safe = normalize_inbound_event(&Value::Object(raw), &[]);
+        let framed = frame_channel_message(&safe.to_json(), &synthetic);
+
+        let row = RemoteRow {
+            id: turn_id.clone(),
+            fingerprint: Some(fingerprint),
+            framed_text: framed.clone(),
+            chat_id: chat.clone(),
+            status: "working".into(),
+            updated_at: now_ms(),
+            ..RemoteRow::default()
+        };
+        let first = {
+            let mut remote = self.remote.lock();
+            remote.rows.insert(key.clone(), row);
+            remote.queue.entry(chat.clone()).or_default().push(key.clone());
+            snapshot(&remote.rows[&key])
+        };
+
+        let mut options = Map::new();
+        options.put("title", js::head(&format!("{label}: {sender_display}"), 100));
+        options.put("clientMessageId", turn_id);
+        match ws.engine().submit(ws, &chat, &framed, options) {
+            Ok(sent) => {
+                if let Some(manager) = self.me() {
+                    tokio::spawn(async move {
+                        if let Err(error) = sent.finished().await {
+                            manager.fail_remote_row(&key, &chat, error.message());
+                        }
+                    });
+                }
+            }
+            Err(error) => self.fail_remote_row(&key, &chat, error.message()),
+        }
+        Ok(first)
+    }
+
+    /// A remote turn that could not start or ended in an error.
+    fn fail_remote_row(&self, key: &str, chat: &str, message: &str) {
+        let mut remote = self.remote.lock();
+        let Some(row) = remote.rows.get_mut(key).filter(|row| active(row)) else { return };
+        row.status = "failed".into();
+        row.error = self.scrub_text(if message.is_empty() { "Remote agent turn failed." } else { message });
+        row.updated_at = now_ms();
+        if let Some(queue) = remote.queue.get_mut(chat) {
+            queue.retain(|held| held != key);
+            if queue.is_empty() {
+                remote.queue.remove(chat);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turn_ids_are_uuids() {
+        assert!(TURN_ID.is_match("0123ABCD-0123-4567-89ab-0123456789ab"));
+        assert!(!TURN_ID.is_match("not-a-uuid"));
+    }
+}

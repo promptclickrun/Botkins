@@ -350,7 +350,9 @@ function ProtectedRequest({
           )}
           {req.credentialGrant && (
             <small className="scred-pin-note">
-              {req.dispatch
+              {req.covers
+                ? shown(req.covers) + " The secret value never enters the chat."
+                : req.dispatch
                 ? "Destination is pinned. Standing approval never fills on a different origin or cross-origin frame, and the secret value never enters the chat."
                 : "Approval applies only to this request and destination. The secret value never enters the chat."}
             </small>
@@ -598,7 +600,7 @@ function ProtectedRequest({
                   onClick={() => reply({ action: "remember" })}
                 >
                   {req.credentialGrant
-                    ? "Always allow for this site"
+                    ? "Always allow"
                     : req.recipientGrant
                       ? `Always allow for ${req.recipientLabel || req.recipient}`
                       : req.dispatch

@@ -1,0 +1,21 @@
+[package]
+name = "bk-methods"
+description = "Which calls a paired phone or computer may make, how each call's arguments are checked and made whole, and who a device's call is made as."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bk-a2ui = { path = "../bk-a2ui" }
+bk-base = { path = "../bk-base" }
+bk-credentials = { path = "../bk-credentials" }
+bk-team = { path = "../bk-team" }
+regex = "1"
+serde_json.workspace = true
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+tokio = { workspace = true, features = ["rt", "macros"] }

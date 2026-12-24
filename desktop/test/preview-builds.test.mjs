@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { AppUpdates, goBackWarning, isPreview, latestRelease, previewRelease, releasePage, releaseUrl } from "../desktop/updates.mjs";
 import { desktopUpdates } from "../desktop/mac-update.mjs";
 import { linuxUpdates } from "../desktop/linux-update.mjs";
-import { newestPreview, performUpdate, verifyRelease } from "../desktop/linux-service/botkins-update-helper.mjs";
+import { helperVersion, newestPreview, performUpdate, verifyRelease, wayBack } from "../desktop/linux-service/botkins-update-helper.mjs";
 import { discardBeforePreview, previewBackupPath, saveBeforePreview } from "../desktop/preview-backup.mjs";
 import { applyUpdate, assetName, folderName, readLastUpdate, requestedMode, writeLastUpdate } from "../desktop/terminal/update-install.mjs";
 import { defaults, loadConfig, saveConfig, withSetting } from "../desktop/terminal/config.mjs";
@@ -357,7 +357,7 @@ test("the Linux helper installs a preview and goes back, over the copy kept from
   assert.throws(() => performUpdate({ ...stable, execFile: invoke }), /must be newer/, "the plain job never goes back");
   performUpdate({ ...stable, back: true, execFile: invoke });
   assert.equal(active(), "0.18.0");
-  assert.throws(() => performUpdate({ ...stable, back: true, execFile: invoke }), /needs an installed preview/);
+  assert.throws(() => performUpdate({ ...stable, back: true, execFile: invoke }), /older than the installed one/);
   // The preview again, over its kept folder; and when that doesn't stay up, stable and the kept copy are as they were.
   const again = { ...stable, version: "0.18.1-preview.10", archive: join(root, folder("0.18.1-preview.10") + ".tar.gz") };
   assert.throws(() => performUpdate({ ...again, execFile: (file, args, options) => { if (file === "systemctl" && args[0] === "is-active") throw new Error("unit failed"); return invoke(file, args, options); } }), /unit failed/);
@@ -366,6 +366,25 @@ test("the Linux helper installs a preview and goes back, over the copy kept from
   performUpdate({ ...again, execFile: invoke });
   performUpdate({ ...fixture("0.18.1"), execFile: invoke });
   assert.equal(active(), "0.18.1", "the release itself replaces its previews");
+  // Plain names: 0.18.3 as a preview, back to the last release before it, and 0.18.3 again over its kept folder.
+  performUpdate({ ...fixture("0.18.2"), execFile: invoke });
+  const next = fixture("0.18.3");
+  performUpdate({ ...next, execFile: invoke });
+  performUpdate({ ...fixture("0.18.2"), back: true, execFile: invoke });
+  assert.equal(active(), "0.18.2");
+  writeFileSync(join(root, folder("0.18.3"), "botkins-desktop"), "0.18.3 as it was left");
+  performUpdate({ ...next, execFile: invoke });
+  assert.equal(active(), "0.18.3", "what was verified just now, not what was kept");
+  assert.throws(() => performUpdate({ ...next, execFile: invoke }), /must be newer/, "a preview that became the latest release is not installed again");
+});
+
+test("the Linux helper goes back to the latest release, or to the last one with the JavaScript host", () => {
+  assert.equal(helperVersion, 2);
+  assert.equal(wayBack("0.18.3", "0.18.2"), "0.18.2", "before 0.18.3 is promoted");
+  assert.equal(wayBack("0.18.3", "0.18.3"), "0.18.2", "and after");
+  assert.equal(wayBack("0.18.4", "0.18.3"), "0.18.3");
+  assert.equal(wayBack("0.18.2-preview.1", "0.18.1"), "0.18.1");
+  for (const installed of ["0.18.2", "0.18.1", "0.18.2-preview.1"]) assert.throws(() => wayBack(installed, "0.18.2"), /no earlier release/);
 });
 
 test("the Linux helper picks the newest preview whose checksum list names its tarball", async () => {
@@ -378,6 +397,10 @@ test("the Linux helper picks the newest preview whose checksum list names its ta
   assert.equal(await newestPreview({ after: "0.18.0", arch: "x64", fetcher }), "0.18.1-preview.3");
   assert.equal(await newestPreview({ after: "0.18.0", arch: "arm64", fetcher }), "0.18.1-preview.10");
   assert.equal(await newestPreview({ after: "0.18.1", arch: "arm64", fetcher }), undefined);
+  // A plain release that is ahead of the latest one is a preview. The latest one itself is not.
+  const plain = github({ "0.18.3": ["SHA256SUMS", "botkins-desktop-0.18.3.tar.gz"], "0.18.2": ["SHA256SUMS", "botkins-desktop-0.18.2.tar.gz"] }).fetcher;
+  assert.equal(await newestPreview({ after: "0.18.2", arch: "x64", fetcher: plain }), "0.18.3");
+  assert.equal(await newestPreview({ after: "0.18.3", arch: "x64", fetcher: plain }), undefined);
 });
 
 test("the copy holds the database as it stands, the settings and the config, and fails whole", { skip }, (t) => {
