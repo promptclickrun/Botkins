@@ -42,11 +42,28 @@ impl Failure {
     }
 }
 
+/// A request that is under way. It ends with what it said, for whoever waits for it.
+type Loading<T> = watch::Receiver<Option<std::result::Result<T, Failure>>>;
+
 struct Slot<T> {
     time: i64,
     value: Option<T>,
     error: Option<Failure>,
-    loading: Option<watch::Receiver<bool>>,
+    loading: Option<Loading<T>>,
+}
+
+impl<T: Clone> Slot<T> {
+    /// With what the request said that was waited for. It counts for whoever waited also when it was cleared meanwhile:
+    /// the cache has nothing then, and nothing would read as a provider that isn't installed.
+    fn answered(mut self) -> Self {
+        let said = self.loading.as_ref().and_then(|loading| loading.borrow().clone());
+        match said {
+            Some(Ok(value)) => (self.value, self.error, self.loading) = (Some(value), None, None),
+            Some(Err(error)) => (self.error, self.loading) = (Some(error), None),
+            None => {}
+        }
+        self
+    }
 }
 
 impl<T: Clone> Clone for Slot<T> {
@@ -60,7 +77,7 @@ struct Cache<T> {
     slots: Arc<Mutex<HashMap<String, Slot<T>>>>,
 }
 
-impl<T: Clone + Send + 'static> Cache<T> {
+impl<T: Clone + Send + Sync + 'static> Cache<T> {
     fn new() -> Self {
         Self { slots: Arc::new(Mutex::new(HashMap::new())) }
     }
@@ -92,41 +109,42 @@ impl<T: Clone + Send + 'static> Cache<T> {
         {
             return entry.clone();
         }
-        let (done, loading) = watch::channel(false);
+        let (done, loading) = watch::channel(None);
         let next =
             Slot { time: previous.map_or(0, |entry| entry.time), value: previous.and_then(|entry| entry.value.clone()), error: None, loading: Some(loading) };
         slots.insert(id.to_owned(), next.clone());
         drop(slots);
         let work = load();
-        let kept = self.slots.clone();
+        let (kept, own) = (self.slots.clone(), next.loading.clone());
         let id = id.to_owned();
         tokio::spawn(async move {
-            let answer = work.await;
+            let answer = work.await.map_err(|error| Failure::of(&error));
             {
                 let mut slots = kept.lock();
-                // A clear while the request ran means the answer is already out of date.
-                if let Some(slot) = slots.get_mut(&id).filter(|slot| slot.loading.is_some()) {
-                    match answer {
+                // A clear while the request ran means the answer is already out of date, also when it was asked again since.
+                let same = |slot: &&mut Slot<T>| slot.loading.as_ref().zip(own.as_ref()).is_some_and(|(held, own)| held.same_channel(own));
+                if let Some(slot) = slots.get_mut(&id).filter(same) {
+                    match &answer {
                         Ok(value) => {
-                            slot.value = Some(value);
+                            slot.value = Some(value.clone());
                             slot.error = None;
                         }
-                        Err(error) => slot.error = Some(Failure::of(&error)),
+                        Err(error) => slot.error = Some(error.clone()),
                     }
                     slot.time = now_ms();
                     slot.loading = None;
                 }
             }
-            let _ = done.send(true);
+            let _ = done.send(Some(answer));
         });
         next
     }
 }
 
 /// Waits for a request, up to `ms`. False when it took longer.
-async fn arrives(mut loading: watch::Receiver<bool>, ms: u64) -> bool {
+async fn arrives<T>(mut loading: Loading<T>, ms: u64) -> bool {
     let wait = async {
-        while !*loading.borrow_and_update() {
+        while loading.borrow_and_update().is_none() {
             if loading.changed().await.is_err() {
                 break;
             }
@@ -317,7 +335,7 @@ impl Providers {
             base.put("starting", true);
             return Value::Object(base);
         }
-        let entry = self.status.peek(provider.id()).unwrap_or(entry);
+        let entry = entry.answered();
         if let Some(error) = &entry.error {
             dormant(&mut base, None);
             base.put("error", message_of(error));
@@ -350,7 +368,7 @@ impl Providers {
                 if let Some(loading) = entry.loading.clone() {
                     arrives(loading, u64::MAX / 4).await;
                 }
-                let entry = self.status.peek(provider.id()).unwrap_or(entry);
+                let entry = entry.answered();
                 if let Some(error) = &entry.error {
                     base.put("installed", false);
                     base.put("connected", false);
@@ -427,7 +445,7 @@ impl Providers {
                             changed();
                         });
                     }
-                    let entry = self.models.peek(each.id()).unwrap_or(entry);
+                    let entry = entry.answered();
                     let mut failed = None;
                     if let Some(error) = entry.error.clone().filter(|_| entry.loading.is_none()) {
                         if targeted {
@@ -516,7 +534,7 @@ impl Providers {
         if let Some(loading) = entry.loading.clone() {
             arrives(loading, self.waits.models_ms).await;
         }
-        let entry = self.models.peek(id).unwrap_or(entry);
+        let entry = entry.answered();
         Ok(entry
             .value
             .unwrap_or_default()

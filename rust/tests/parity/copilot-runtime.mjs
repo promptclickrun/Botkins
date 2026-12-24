@@ -1,7 +1,8 @@
 // A whole host has one Copilot runtime: its account calls and the requests it lends come from one process, which is
 // there while Copilot is wanted, comes back when it ends, and is not there when Copilot isn't wanted. The runtime is a
-// stand-in (copilot-standin.cjs) named with BOTKINS_COPILOT_BINARY, the model a scripted one on this computer, and the
-// host's home is empty. Unix only: the stand-in is a script, and processes are counted with ps.
+// stand-in (copilot-standin.cjs) named with BOTKINS_COPILOT_BINARY, and so is the one that ships with Botkins: GitHub's own
+// is never started here. The model is a scripted one on this computer, and the host's home is empty. Unix only: the
+// stand-ins are scripts, and processes are counted with ps.
 //
 //   node --test --test-concurrency=1 copilot-runtime.mjs        (--bin-ready: the host is built already)
 import assert from "node:assert/strict";
@@ -34,20 +35,33 @@ async function world(t, settings = {}, answer = () => "Hello from the plan.") {
   const put = (name, value) => writeFileSync(join(dir, name), typeof value === "string" ? value : JSON.stringify(value));
   const configure = (more) => put("settings.json", { modelUrl: model.baseUrl.replace(/\/v1$/, ""), ...more });
   configure(settings);
-  const program = join(dir, "copilot");
-  writeFileSync(program, "#!" + process.execPath + "\nrequire(" + JSON.stringify(STANDIN) + ")(__dirname);\n");
-  chmodSync(program, 0o755);
+  const standIn = (file) => {
+    writeFileSync(file, "#!" + process.execPath + "\nrequire(" + JSON.stringify(STANDIN) + ")(" + JSON.stringify(dir) + ");\n");
+    chmodSync(file, 0o755);
+    return file;
+  };
+  const program = standIn(join(dir, "copilot"));
+  // What ships with Botkins is looked for here first, and found in the checkout when it isn't here.
+  const resources = join(root, "shipped");
+  const modules = join(resources, "node_modules", "@microsoft");
+  const target = process.platform + "-" + process.arch;
+  const prebuilds = join(modules, "copilot-sdk-" + target, "prebuilds", target);
+  for (const folder of [join(modules, "copilot-sdk", "dist"), prebuilds]) mkdirSync(folder, { recursive: true });
+  writeFileSync(join(modules, "copilot-sdk", "package.json"), JSON.stringify({ name: "@microsoft/copilot-sdk", version: "1.0.0" }));
+  writeFileSync(join(modules, "copilot-sdk", "dist", "cliVersion.js"), 'export const COPILOT_CLI_VERSION = "1.0.998";\n');
+  const shipped = standIn(join(prebuilds, "copilot-runtime"));
   const env = {
     BOTKINS_PROVIDERS: "copilot,openai-api,botkins",
     BOTKINS_COPILOT_BINARY: program,
+    BOTKINS_RESOURCES: resources,
     BOTKINS_LOG: "debug",
     COPILOT_CLI_PATH: "",
     COPILOT_GITHUB_TOKEN: "",
   };
-  const runtimes = () =>
+  const runtimes = (of = [program, shipped]) =>
     spawnSync("/bin/ps", ["-axo", "pid=,command="], { encoding: "utf8" })
       .stdout.split("\n")
-      .filter((line) => line.includes(program) && line.includes("--headless"))
+      .filter((line) => of.some((one) => line.includes(one)) && line.includes("--headless"))
       .map((line) => Number(line.trim().split(/\s+/)[0]));
   const lines = (name) => {
     try {
@@ -59,7 +73,7 @@ async function world(t, settings = {}, answer = () => "Hello from the plan.") {
   const hosts = [];
   const clients = [];
   const world = {
-    root, dir, model, put, configure, runtimes,
+    root, dir, model, put, configure, runtimes, program, shipped,
     starts: () => lines("starts"),
     events: () => lines("events"),
     async start() {
@@ -238,10 +252,31 @@ test("a runtime that is killed comes back with no message sent", { timeout: 1800
   for (const end = Date.now() + 10000; Date.now() < end && !w.runtimes().some((pid) => pid !== first); ) await sleep(50);
   const [second] = await w.running(1, "it comes back by itself");
   assert.notEqual(second, first);
+  // The host has it once it answers who is signed in. Killed before that, another program takes its place: the next test.
+  assert.equal((await copilotOf(h)).connected, true);
+  await h.until(() => w.events().includes(second + " auth.getStatus"), "the second runtime's answer");
   // Killed again at once, it still comes back: the pause grows, but from a second.
   process.kill(second, "SIGKILL");
   for (const end = Date.now() + 10000; Date.now() < end && !w.runtimes().some((pid) => pid !== second); ) await sleep(50);
   await w.running(1, "and again");
+  assert.equal(w.runtimes([w.program]).length, 1, "the same program each time");
+});
+
+test("one that is killed while it starts is followed by the one that ships with Botkins", { timeout: 180000 }, async (t) => {
+  const w = await world(t);
+  const h = await w.connect(await w.start());
+  await signIn(h, w, "octo-one");
+  await h.raw("setModel", "global", null, COPILOT);
+  const [first] = await w.running(1, "one runtime once signed in");
+  // Long enough to be killed before it has said hello.
+  w.configure({ startMs: 2000 });
+  process.kill(first, "SIGKILL");
+  const second = await h.until(() => w.runtimes([w.program]).find((pid) => pid !== first), "another start of the same program");
+  process.kill(second, "SIGKILL");
+  await h.until(() => w.runtimes([w.shipped]).length === 1, "the one that ships with Botkins");
+  assert.equal((await send(h, w, await newChat(h))).signed[0], lentFor("octo-one"), "it lends for the same account");
+  await w.running(1, "one runtime, whichever it is");
+  assert.ok(!w.events().some((event) => event.startsWith(second + " status.get")), "the second had not started: " + w.events().join(" | "));
 });
 
 test("it comes with the host, and while it starts the account stays connected and the default stays", { timeout: 240000 }, async (t) => {

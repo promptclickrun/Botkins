@@ -2,7 +2,7 @@
 //! desktop/test/providers.test.mjs, providers-codex.test.mjs and provider-cli-ui.test.mjs.
 mod common;
 
-use bk_base::Json;
+use bk_base::{Json, JsonMut};
 use common::world::{World, codex_script};
 use serde_json::{Value, json};
 
@@ -322,4 +322,92 @@ async fn a_turn_names_the_provider_that_answered_it_and_the_apps_hear_of_the_new
         run(id, model, router);
         tokio::time::timeout(std::time::Duration::from_secs(20), changes.changed()).await.expect("read again").expect("told");
     }
+}
+
+/// A made-up provider with one model. Its status is asked `asked` times, and each answer waits until the test lets it go.
+struct Made {
+    id: &'static str,
+    waits: bool,
+    asked: std::sync::atomic::AtomicUsize,
+    /// The answers that may go: the n-th answer waits until there are n.
+    let_go: tokio::sync::watch::Sender<usize>,
+}
+
+impl Made {
+    fn new(id: &'static str, waits: bool) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self { id, waits, asked: Default::default(), let_go: tokio::sync::watch::channel(0).0 })
+    }
+
+    async fn is_asked(&self, times: usize) {
+        while self.asked.load(std::sync::atomic::Ordering::SeqCst) < times {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+}
+
+impl bk_plans::provider::Provider for Made {
+    fn id(&self) -> &str {
+        self.id
+    }
+    fn name(&self) -> String {
+        self.id.to_owned()
+    }
+    fn description(&self) -> String {
+        "Made up.".to_owned()
+    }
+    fn status(&self) -> bk_core::BoxFuture<bk_base::Result<Value>> {
+        let nth = self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let (mut let_go, waits) = (self.let_go.subscribe(), self.waits);
+        Box::pin(async move {
+            if waits {
+                let _ = let_go.wait_for(|answers| *answers >= nth).await;
+            }
+            Ok(json!({"installed": true, "connected": true, "signIn": null, "signOut": false, "answer": nth}))
+        })
+    }
+    fn models(&self) -> bk_core::BoxFuture<bk_base::Result<Vec<Value>>> {
+        let id = format!("{}-model", self.id);
+        Box::pin(async move { Ok(vec![json!({"id": id, "name": id, "available": true, "recommended": true})]) })
+    }
+}
+
+// Copilot's runtime says that it is there just when whoever looks at the providers waits for its first answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_status_that_is_asked_anew_while_somebody_waits_for_it_never_reads_as_not_connected() {
+    let (slow, other) = (Made::new("slow", true), Made::new("other", false));
+    let world = World::with(&["slow", "other"], |config| config.more = vec![slow.clone(), other.clone()]);
+    let default = json!({"model": "slow-model", "provider": "slow"});
+    world.ws.write().settings_mut().put("model", default.clone());
+    let providers = world.plans.providers().clone();
+    let looks = async { world.call("providers", vec![json!(true)]).await.expect("the providers") };
+    let changes = async {
+        slow.is_asked(1).await;
+        providers.invalidate(Some("slow"));
+        slow.let_go.send_replace(1);
+    };
+    let (list, ()) = tokio::join!(looks, changes);
+    assert_eq!(world.ws.read().settings().get("model"), Some(&default), "the person's default model moved to another provider");
+    assert_eq!((find(&list, "slow")["installed"].clone(), find(&list, "slow")["connected"].clone()), (json!(true), json!(true)), "{list}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_from_before_a_change_is_not_kept_for_the_question_after_it() {
+    let slow = Made::new("slow", true);
+    let world = World::with(&["slow"], |config| config.more = vec![slow.clone()]);
+    let providers = world.plans.providers().clone();
+    let ask = || {
+        let providers = providers.clone();
+        tokio::spawn(async move { providers.status_of("slow").await.expect("asked").expect("slow")["answer"].clone() })
+    };
+    let before = ask();
+    slow.is_asked(1).await;
+    // A sign-in or a sign-out: what was said before is old.
+    providers.invalidate(Some("slow"));
+    let after = ask();
+    slow.is_asked(2).await;
+    slow.let_go.send_replace(1);
+    assert_eq!(before.await.expect("ended"), json!(1), "whoever asked before gets that answer");
+    slow.let_go.send_replace(2);
+    assert_eq!(after.await.expect("ended"), json!(2));
+    assert_eq!(ask().await.expect("ended"), json!(2), "and the new one is what is kept");
 }
