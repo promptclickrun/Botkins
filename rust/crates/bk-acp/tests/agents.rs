@@ -294,6 +294,30 @@ async fn a_program_that_dies_ends_the_turn_and_names_the_call() {
 }
 
 #[tokio::test]
+async fn a_session_that_is_thrown_away_leaves_the_chats_own_as_it_was() {
+    let place = Place::new();
+    let rig = rig(&place).await;
+    let chat = rig.open(spec(&place, json!({}))).await;
+    send(&chat, "one").await.unwrap();
+    rig.agents.close("chat-1", false).await;
+
+    // As the host asks for a summary: a session of its own on the same program, with no tools.
+    let apart =
+        json!({"sessionId": "compact-1", "botId": null, "temporary": true, "sourcesOnly": true, "unattended": true, "tools": [], "instructions": "Summarize."});
+    let apart = rig.open(spec(&place, apart)).await;
+    assert_eq!(send(&apart, "two").await.unwrap().text, "Hello two");
+    rig.agents.close("compact-1", true).await;
+    let closed: Vec<Value> = place.heard("session/close").iter().map(|call| call["params"]["sessionId"].clone()).collect();
+    assert_eq!(closed, [json!("s-2")]);
+    assert_eq!(place.heard("initialize").len(), 1, "the same program served it");
+
+    let chat = rig.open(spec(&place, json!({"established": true, "hasReplies": true}))).await;
+    send(&chat, "three").await.unwrap();
+    assert_eq!(place.heard("session/prompt")[2]["params"]["sessionId"], "s-1");
+    rig.stop().await;
+}
+
+#[tokio::test]
 async fn each_bot_and_member_folder_has_its_own_process() {
     let place = Place::new();
     let rig = rig(&place).await;
