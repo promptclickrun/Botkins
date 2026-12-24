@@ -692,7 +692,7 @@ fn clock_ok(value: &Value) -> bool {
     let b = text.as_bytes();
     b.len() == 5
         && b[2] == b':'
-        && matches!(b[0], b'0' | b'1' | b'2')
+        && matches!(b[0], b'0'..=b'2')
         && b[1].is_ascii_digit()
         && (b[0] != b'2' || b[1] <= b'3')
         && (b'0'..=b'5').contains(&b[3])

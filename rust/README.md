@@ -6,7 +6,7 @@ Bots run on the Botkins harness, the one built on OpenCode V2. There is no other
 
 ## Run it
 
-You need Rust 1.96 or later and Node.js 24.
+You need [rustup](https://rustup.rs) and Node.js 24. `rust-toolchain.toml` names the version of Rust, and rustup fetches it with the first build.
 
 The desktop app, on a data folder of its own beside the installed app's:
 
