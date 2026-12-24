@@ -10,7 +10,7 @@ use bk_core::{Headless, Opening, Workspace};
 use bk_state::{Bot, Chat, Doc, Message};
 use bk_upkeep::{
     links::Links,
-    passes::{Cadence, Ctx, Fut, Pass},
+    passes::{Cadence, Ctx, DueCtx, Fut, Pass},
     runner::{Options, RunOptions, Upkeep},
 };
 use tokio_util::sync::CancellationToken;
@@ -133,6 +133,61 @@ async fn the_cadence_gives_one_soonest_time() {
     assert_eq!(w.upkeep.next_due(), Some(T0 + 24 * 60 * 60 * 1000));
     w.now.store(T0 + 24 * 60 * 60 * 1000 + 1, Ordering::SeqCst);
     assert_eq!(w.upkeep.tick().await.expect("ticked").len(), 1);
+}
+
+/// Looks whether there is something to do, and there never is.
+struct Idle {
+    cadence: Cadence,
+    asked: Arc<AtomicI64>,
+}
+
+impl Pass for Idle {
+    fn id(&self) -> &str {
+        "idle"
+    }
+    fn scopes(&self) -> &[&'static str] {
+        &["bot"]
+    }
+    fn cadence(&self) -> Cadence {
+        self.cadence
+    }
+    fn uses_model(&self) -> bool {
+        false
+    }
+    fn due<'a>(&'a self, _due: &'a DueCtx<'a>) -> Fut<'a, bk_base::Result<bool>> {
+        Box::pin(async move {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            Ok(false)
+        })
+    }
+    fn run<'a>(&'a self, _ctx: &'a Ctx) -> Fut<'a, bk_base::Result<Option<Value>>> {
+        Box::pin(async move { Ok(None) })
+    }
+}
+
+/// To see whether the taste of a person changed, all that was ever said is read. It was asked every minute, for every bot, all day.
+#[tokio::test]
+async fn a_pass_that_has_nothing_to_do_is_asked_once_an_hour() {
+    const MINUTE: i64 = 60_000;
+    for cadence in [Cadence::Hourly, Cadence::Daily, Cadence::Nightly] {
+        let w = world(Cadence::QuietMoment);
+        let asked = Arc::new(AtomicI64::new(0));
+        w.upkeep.register_pass(Arc::new(Idle { cadence, asked: asked.clone() })).expect("registered");
+        // Shortly after the nightly hour, wherever this runs.
+        let from = w.upkeep.next_due().expect("something is due").max(T0);
+        for minute in 0..60 {
+            w.now.store(from + minute * MINUTE, Ordering::SeqCst);
+            w.upkeep.tick().await.expect("ticked");
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 1, "{cadence:?}: asked over and over");
+        assert_eq!(w.upkeep.next_due(), Some(from + 60 * MINUTE), "{cadence:?}: the timer sleeps until then");
+        w.now.store(from + 60 * MINUTE, Ordering::SeqCst);
+        w.upkeep.tick().await.expect("ticked");
+        assert_eq!(asked.load(Ordering::SeqCst), 2, "{cadence:?}: an hour later it is asked again");
+        // The person's own request is not put off.
+        let answer = w.upkeep.run_pass("idle", RunOptions { bot_id: Some(BOT.into()), ..RunOptions::default() }).await.expect("ran");
+        assert_eq!((answer.text("skipped"), asked.load(Ordering::SeqCst)), (Some("not-due"), 3));
+    }
 }
 
 #[tokio::test]
