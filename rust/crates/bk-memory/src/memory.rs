@@ -6,14 +6,13 @@ use std::{fs, path::PathBuf, sync::LazyLock};
 
 use bk_base::{Json, JsonMut, Value, js, json::json};
 use bk_state::State;
-use fancy_regex::Regex;
 
 use crate::{
     erase::{Erased, erase_tiered_entry},
     files::{Failure, migrated_marker_path},
     ground::{Ground, Neighbours},
     guard::{ENTRY_MAX, is_precise_location_text, normalize_continuity_text},
-    jsre::{re, test},
+    jsre::{Regex, re, test},
     recall::{explain_tiered_memory, list_memory_history, rebuild_memory_fts_index, remove_bot_from_owner_bank, search_tiered_memory},
     tier::{
         Migration, SaveOptions, append_daily_log_entry, forget_bank_entries_by_text, forget_bank_entry_by_id, migrate_bot_phase2, save_person_entry,
@@ -41,7 +40,7 @@ pub fn is_bullet(line: &str) -> bool {
 
 /// The text of a bullet without its mark.
 pub fn bullet_text(line: &str) -> String {
-    BULLET.replace(line, "").into_owned()
+    BULLET.replace_all(line, "").into_owned()
 }
 
 /// The fact to remember as one short sentence, or why it is not one.
@@ -54,7 +53,7 @@ pub fn entry_text(value: &Value) -> Result<String, Failure> {
     if js::len(&text) > ENTRY_MAX {
         return Err(format!("Keep each memory under {ENTRY_MAX} characters. Save long material as a file instead."));
     }
-    Ok(LEAD.replace(&text, "").into_owned())
+    Ok(LEAD.replace_all(&text, "").into_owned())
 }
 
 /// Options of a tiered save beyond the store's own.

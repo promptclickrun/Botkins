@@ -70,33 +70,38 @@ optional! {
 /// A document: its own fields, then the rest.
 pub trait Doc: Sized + Default {
     fn from_map(map: Map) -> Self;
-    fn write<M: SerializeMap>(&self, map: &mut M) -> Result<(), M::Error>;
+    /// Writes every field but those named in `without`.
+    fn write<M: SerializeMap>(&self, map: &mut M, without: &[&str]) -> Result<(), M::Error>;
 
     /// The document as JSON, without the rows it owns (a chat's messages, a run's steps).
     fn to_map(&self) -> Map {
-        match serde_json::to_value(Written(self)) {
+        self.to_map_without(&[])
+    }
+    /// [`Doc::to_map`] without these fields, which are not copied first: a chat's saved forks can be whole transcripts.
+    fn to_map_without(&self, without: &[&str]) -> Map {
+        match serde_json::to_value(Written(self, without)) {
             Ok(Value::Object(map)) => map,
             _ => Map::new(),
         }
     }
     /// The same as text.
     fn to_text(&self) -> String {
-        serde_json::to_string(&Written(self)).unwrap_or_else(|_| "{}".into())
+        serde_json::to_string(&Written(self, &[])).unwrap_or_else(|_| "{}".into())
     }
 }
 
-struct Written<'a, D>(&'a D);
+struct Written<'a, D>(&'a D, &'a [&'a str]);
 
 impl<D: Doc> Serialize for Written<'_, D> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(None)?;
-        self.0.write(&mut map)?;
+        self.0.write(&mut map, self.1)?;
         map.end()
     }
 }
 
 pub fn serialize<D: Doc, S: Serializer>(doc: &D, serializer: S) -> Result<S::Ok, S::Error> {
-    Written(doc).serialize(serializer)
+    Written(doc, &[]).serialize(serializer)
 }
 
 pub fn deserialize<'de, T: Doc, D: Deserializer<'de>>(deserializer: D) -> Result<T, D::Error> {
@@ -135,8 +140,8 @@ macro_rules! document {
                 Self { $($field,)* extra: map, $($rows: <$Rows>::default(),)* }
             }
 
-            fn write<M: serde::ser::SerializeMap>(&self, map: &mut M) -> Result<(), M::Error> {
-                $(if $crate::doc::Field::present(&self.$field) {
+            fn write<M: serde::ser::SerializeMap>(&self, map: &mut M, without: &[&str]) -> Result<(), M::Error> {
+                $(if $crate::doc::Field::present(&self.$field) && !without.contains(&$key) {
                     map.serialize_entry($key, &self.$field)?;
                 })*
                 for (key, value) in &self.extra {
@@ -145,7 +150,7 @@ macro_rules! document {
                         $($key => $crate::doc::Field::present(&self.$field),)*
                         _ => false,
                     };
-                    if !own {
+                    if !own && !without.contains(&key.as_str()) {
                         map.serialize_entry(key, value)?;
                     }
                 }
