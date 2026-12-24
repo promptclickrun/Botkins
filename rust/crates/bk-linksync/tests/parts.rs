@@ -8,7 +8,6 @@ use std::{collections::HashSet, sync::Arc, time::Duration};
 use bk_base::{Json, Value, json};
 use bk_core::{Following, Marks};
 use bk_linksync::{
-    inbox::Inbox,
     parts::Parts,
     side::{Principal, Side},
     views::{Look, Views, compact_run},

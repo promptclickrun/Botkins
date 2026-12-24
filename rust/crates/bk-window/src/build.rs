@@ -14,11 +14,13 @@ use std::{
 
 use bk_base::{Json, JsonMut, Map, Value, json};
 use bk_core::{Marks, Workspace};
-use bk_engine::{TurnEngine, is_shown};
+use bk_engine::{TurnEngine, is_shown, ready_to_show};
 use bk_state::{Doc, Docs, State};
 
 use crate::{around::Around, held::Held, seams::Fleet};
 
+/// The steps of so many turns that changed are read while the state is held: most are in memory.
+const FEW: usize = 4;
 /// What the Link keeps for itself: the window has its own fields by these names.
 const OF_LINK: [&str; 7] = ["meta", "team", "phones", "host", "asks", "credentials", "voice"];
 /// The fields that the window makes itself: the Link's own view of the spaces, and no mentions of other people.
@@ -95,6 +97,11 @@ impl Local {
         let admin_changed = self.held_admin != Some(c.admin);
         self.held_admin = Some(c.admin);
         let cuts = c.around.has_admin_mode() && !c.admin;
+        // Whether a quiet turn is shown is in its steps, which are on disk for all but the last ones.
+        let changed = &marks.state.runs;
+        if self.first || changed.len() > FEW {
+            ready_to_show(c.ws, |run| self.first || changed.contains(&run.id));
+        }
         let state = c.ws.read();
         let mut cut_dirty = self.first || admin_changed || link_changed;
         let mut touched: Vec<String> = Vec::new();

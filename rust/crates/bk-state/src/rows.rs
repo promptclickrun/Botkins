@@ -60,11 +60,13 @@ pub struct Rows<T> {
     source: Option<Arc<dyn Source<T>>>,
     touched: Touched,
     version: u64,
+    /// The answer to [`Self::known`].
+    known: OnceLock<bool>,
 }
 
 impl<T> Default for Rows<T> {
     fn default() -> Self {
-        Self { base: 0, pages: OnceLock::new(), held: Vec::new(), source: None, touched: Touched::No, version: 0 }
+        Self { base: 0, pages: OnceLock::new(), held: Vec::new(), source: None, touched: Touched::No, version: 0, known: OnceLock::new() }
     }
 }
 
@@ -77,6 +79,7 @@ impl<T> Clone for Rows<T> {
             source: self.source.clone(),
             touched: self.touched.clone(),
             version: self.version,
+            known: self.known.clone(),
         }
     }
 }
@@ -120,6 +123,26 @@ impl<T> Rows<T> {
     /// Whoever keeps something made of the rows knows by it whether it still holds.
     pub fn version(&self) -> u64 {
         self.version
+    }
+
+    /// The answer to the one question that is asked of rows of this kind again and again, such as whether a turn did nothing
+    /// but react. It is looked for once, and anew after a change. It stays when the rows are let go.
+    pub fn known(&self, find: impl FnOnce(&Self) -> bool) -> bool {
+        *self.known.get_or_init(|| find(self))
+    }
+
+    /// Whether [`Self::known`] answers without looking.
+    pub fn is_known(&self) -> bool {
+        self.known.get().is_some()
+    }
+
+    /// Takes over what was found out about a clone of these rows. Nothing when they changed since.
+    pub(crate) fn learn(&self, clone: &Self) {
+        if self.version == clone.version
+            && let Some(known) = clone.known.get()
+        {
+            let _ = self.known.set(*known);
+        }
     }
 
     /// The page an earlier row is in, read when this is the first look at it.
@@ -285,6 +308,7 @@ impl<T> Rows<T> {
 
     fn touch(&mut self, index: usize) {
         self.version = new_version();
+        self.known = OnceLock::new();
         match &mut self.touched {
             Touched::All => {}
             Touched::Some { from: Some(from), .. } if *from <= index => {}
@@ -297,6 +321,7 @@ impl<T> Rows<T> {
 
     fn touch_from(&mut self, index: usize) {
         self.version = new_version();
+        self.known = OnceLock::new();
         match &mut self.touched {
             Touched::All => {}
             Touched::Some { from, .. } => *from = Some(from.map_or(index, |from| from.min(index))),

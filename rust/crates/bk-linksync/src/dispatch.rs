@@ -36,7 +36,7 @@ use crate::{
     member::{everybodys_flags, own_preferences, view_after},
     session::Session,
     side::{Principal, Side},
-    summaries::{CHAT_PAGE, Looks},
+    summaries::{CHAT_PAGE, Looks, page_ahead},
     sync::{Asking, LinkSync, Push, Via},
 };
 
@@ -433,6 +433,8 @@ impl Dispatch {
         let limit = number(2).filter(|limit| *limit != 0.0).unwrap_or(CHAT_PAGE as f64).clamp(1.0, 200.0) as usize;
         let before = number(1).map(|before| before.max(0.0) as usize);
         let member = principal.member().is_some();
+        // A phone goes back through a chat page by page, and everyone would wait for each of them.
+        page_ahead(&self.ws, &[(&id, before, limit)]);
         let (chat, page) = {
             let state = self.ws.read();
             let chat = state.chat(&id).map(|chat| Value::Object(chat.to_map()));

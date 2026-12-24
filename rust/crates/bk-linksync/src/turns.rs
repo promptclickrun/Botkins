@@ -59,8 +59,8 @@ pub struct Turns {
     facts: HashMap<String, Fact>,
     /// The ones that work.
     working: HashSet<String>,
-    /// By chat, newest first: turns with cards of their own.
-    with_cards: HashMap<String, Vec<String>>,
+    /// The chats where a turn has cards of its own.
+    with_cards: HashSet<String>,
 }
 
 impl Turns {
@@ -117,7 +117,7 @@ impl Turns {
             self.with_cards.clear();
             for run in state.runs() {
                 if self.facts.get(&run.id).is_some_and(|fact| fact.cards && fact.shown) {
-                    self.with_cards.entry(run.chat_id.clone()).or_default().push(run.id.clone());
+                    self.with_cards.insert(run.chat_id.clone());
                 }
             }
         }
@@ -154,9 +154,19 @@ impl Turns {
         self.working.iter().filter_map(|run| self.shown(run)).any(|fact| fact.chat == chat && fact.refreshed.iter().any(|id| id == surface))
     }
 
-    /// The turns of a chat that have cards of their own, newest first.
-    pub fn with_cards<'a>(&'a self, state: &'a State, chat: &str) -> impl Iterator<Item = &'a Run> {
-        self.with_cards.get(chat).into_iter().flatten().filter_map(|id| state.run(id))
+    /// The turns of these chats that have cards of their own, by chat and newest first, with what [`crate::inbox::Inbox::rows`]
+    /// reads of them. All turns are gone through once: finding one by its name is no faster.
+    pub fn with_cards(&self, state: &State, chats: &HashSet<String>) -> HashMap<String, Vec<Run>> {
+        let mut found: HashMap<String, Vec<Run>> = HashMap::new();
+        if !chats.iter().any(|chat| self.with_cards.contains(chat)) {
+            return found;
+        }
+        for run in state.runs() {
+            if chats.contains(&run.chat_id) && self.facts.get(&run.id).is_some_and(|fact| fact.cards && fact.shown) {
+                found.entry(run.chat_id.clone()).or_default().push(run.only(&crate::inbox::READ_OF_A_RUN));
+            }
+        }
+        found
     }
 }
 

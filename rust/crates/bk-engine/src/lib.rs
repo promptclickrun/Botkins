@@ -69,7 +69,7 @@ pub use models::Switches;
 pub use plans::leave_plan;
 pub use prompts::SAID;
 pub use send::Inside;
-pub use shown::{Beside, intent_of, is_shown, step_detail};
+pub use shown::{Beside, intent_of, is_shown, ready_to_show, step_detail};
 pub use voice::Line;
 
 /// The turns of a workspace.

@@ -5,12 +5,12 @@
 //!
 //! Follows desktop/desktop/link/parts.mjs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bk_base::{Json, JsonMut, Map, Value, js, json};
 use bk_core::{Workspace, rules};
-use bk_engine::{TurnEngine, is_shown};
-use bk_state::{Chat, Doc, Message, Run, State};
+use bk_engine::{TurnEngine, is_shown, ready_to_show};
+use bk_state::{Chat, Doc, Message, Rows, Run, State};
 use bk_talk::{
     activity::without_reactions,
     activity_model::format_feed_work,
@@ -280,7 +280,9 @@ fn guest_authored(mut message: Value) -> Value {
 ///
 /// A turn can have thousands of steps with long texts, and to show it all of them are read and
 /// copied. So the state is only held to pick the turns: they share their steps with it, and are
-/// made into what a device is sent when it is free again ([`Page::made`], [`made_run`]).
+/// made into what a device is sent when it is free again ([`Page::made`], [`made_run`]). So are the
+/// messages of a page. Which turns they name is on disk too for an older page: who asks for one has
+/// it read before ([`page_ahead`]).
 pub struct Looks<'a> {
     pub ws: &'a Workspace,
     pub state: &'a State,
@@ -289,6 +291,9 @@ pub struct Looks<'a> {
 /// A page of a chat whose runs are still to be made.
 pub struct Page {
     page: Map,
+    messages: Rows<Message>,
+    from: usize,
+    end: usize,
     runs: Vec<PageRun>,
     for_member: bool,
 }
@@ -302,7 +307,8 @@ enum PageRun {
 impl Page {
     /// The whole page. The state must not be held.
     pub fn made(self, engine: &TurnEngine, ws: &Workspace) -> Value {
-        let Self { mut page, runs, for_member } = self;
+        let Self { mut page, messages, from, end, runs, for_member } = self;
+        page.put("messages", messages.range(from, end).map(|each| message(each, for_member)).collect::<Vec<_>>());
         let runs = runs.into_iter().map(|run| match run {
             PageRun::Same(run) => run,
             PageRun::New(run) => {
@@ -320,10 +326,27 @@ pub fn made_run(engine: &TurnEngine, ws: &Workspace, run: &Run) -> Value {
     run_detail(&engine.run_shown(ws, run))
 }
 
+/// The places of a page's messages: from, to, and how many the chat has.
+fn place_of_page(chat: &Chat, before: Option<usize>, limit: usize) -> (usize, usize, usize) {
+    let total = chat.messages.len();
+    let end = before.unwrap_or(total).min(total);
+    (end.saturating_sub(limit), end, total)
+}
+
+/// Reads what [`Looks::page`] looks at of these pages, each by its chat, its end and its length, as far as it is on disk alone.
+pub fn page_ahead(ws: &Workspace, pages: &[(&str, Option<usize>, usize)]) {
+    let places = |state: &State| {
+        let place = |(id, before, limit): &(&str, Option<usize>, usize)| state.chat(id).map(|chat| place_of_page(chat, *before, *limit));
+        pages.iter().filter_map(|page| place(page).map(|(from, end, _)| (page.0.to_owned(), from..end))).collect()
+    };
+    ws.store().read_ahead(places);
+    ready_to_show(ws, |run| pages.iter().any(|(id, ..)| run.chat_id == *id));
+}
+
 impl Looks<'_> {
-    /// The runs of a chat that are shown, newest first.
-    fn runs(&self, chat: &str) -> impl Iterator<Item = &Run> {
-        self.state.runs().iter().filter(move |run| run.chat_id == chat && is_shown(self.ws, run))
+    /// The runs of a chat that are shown and fit, newest first. Whether a run is shown can hang on its steps, so it is asked last.
+    fn runs(&self, chat: &str, fits: impl Fn(&Run) -> bool) -> impl Iterator<Item = &Run> {
+        self.state.runs().iter().filter(move |run| run.chat_id == chat && fits(run) && is_shown(self.ws, run))
     }
 
     /// A page of a chat's messages, with the finished runs they point to. `before` is the place of
@@ -331,10 +354,7 @@ impl Looks<'_> {
     /// `same` are taken as they are: they were made before, and didn't change since.
     pub fn page(&self, id: &str, before: Option<usize>, limit: usize, for_member: bool, mut same: HashMap<String, Value>) -> Option<Page> {
         let chat = self.state.chat(id)?;
-        let total = chat.messages.len();
-        let end = before.unwrap_or(total).min(total);
-        let from = end.saturating_sub(limit);
-        let messages: Vec<Value> = chat.messages.range(from, end).map(|each| message(each, for_member)).collect();
+        let (from, end, total) = place_of_page(chat, before, limit);
         let mut page = Map::new();
         page.put("id", id);
         if chat.is_main() {
@@ -344,22 +364,21 @@ impl Looks<'_> {
         page.put("total", total);
         // Goes up when a message was taken out: pages that are held by their places are stale then.
         page.set("layout", number(chat.extra.number("layout")));
-        let named: Vec<&str> = messages.iter().filter_map(|message| message.filled("runId")).collect();
+        let named: HashSet<&str> = chat.messages.range(from, end).filter_map(|message| message.run_id.as_deref()).filter(|run| !run.is_empty()).collect();
         let runs = self
-            .runs(id)
-            .filter(|run| !run.is_working() && named.contains(&&*run.id))
+            .runs(id, |run| !run.is_working() && named.contains(&*run.id))
             .map(|run| same.remove(&run.id).map_or_else(|| PageRun::New(Box::new(run.clone())), PageRun::Same))
             .collect();
-        page.put("messages", messages);
-        // Its place: they are put there when they are made.
+        // Their places: they are put there when they are made.
+        page.put("messages", Value::Null);
         page.put("runs", Value::Null);
         // Older group chats kept their list of steps on the run alone.
         let group = chat.bot_ids.as_ref().is_some_and(|bots| bots.len() > 1);
-        let of_run = || self.runs(id).find(|run| run.extra.truthy("todos")).map(|run| run.extra.at("todos").clone()).filter(|_| group);
+        let of_run = || self.runs(id, |run| group && run.extra.truthy("todos")).next().map(|run| run.extra.at("todos").clone());
         let todos = Some(chat.extra.at("todos").clone()).filter(|todos| !todos.is_null()).or_else(of_run);
         page.set("todos", todos.filter(bk_base::json::truthy));
         page.set("pane", Some(chat.extra.at("pane").clone()).filter(|pane| pane.is_object() || pane.is_array()));
-        Some(Page { page, runs, for_member })
+        Some(Page { page, messages: chat.messages.clone(), from, end, runs, for_member })
     }
 
     /// The run a chat works on, or its latest one when that has no reply (a failure). Nothing when
@@ -367,7 +386,7 @@ impl Looks<'_> {
     pub fn run(&self, id: &str) -> Option<Run> {
         let chat = self.state.chat(id)?;
         let fork = chat.extra.text("activeFork");
-        let mut runs = self.runs(id).filter(|run| !chat.is_main() || run.extra.text("forkId") == fork).peekable();
+        let mut runs = self.runs(id, |run| !chat.is_main() || run.extra.text("forkId") == fork).peekable();
         let newest = runs.peek().copied();
         let working = runs.find(|run| run.is_working());
         // Text that a bot wrote on the way is no reply.

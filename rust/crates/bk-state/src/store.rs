@@ -402,15 +402,20 @@ impl Store {
             let state = self.read();
             let mut places: HashMap<String, Vec<std::ops::Range<usize>>> = HashMap::new();
             which(&state).into_iter().for_each(|(chat, place)| places.entry(chat).or_default().push(place));
-            state.chats().iter().filter_map(|chat| Some((chat.id.clone(), chat.messages.clone(), places.remove(&chat.id)?))).collect()
+            let wanted = |chat: &Chat| places.remove(&chat.id).map(|places| (chat.id.clone(), chat.messages.clone(), places));
+            state.chats().iter().filter_map(wanted).collect()
         };
-        let mut read: HashMap<String, Rows<Message>> = HashMap::new();
-        for (id, rows, places) in wanted {
-            let found = places.into_iter().map(|place| rows.fetch(place.start, place.end));
-            if found.collect::<Vec<_>>().contains(&true) {
-                read.insert(id, rows);
-            }
-        }
+        let read = wanted.into_iter().filter_map(|(id, rows, places)| {
+            let found: Vec<bool> = places.into_iter().map(|place| rows.fetch(place.start, place.end)).collect();
+            found.contains(&true).then_some((id, rows))
+        });
+        self.keep_read(read.collect());
+    }
+
+    /// Keeps what was read into clones of the messages of these chats, for whoever looks at them next. They stay until nobody
+    /// needs them ([`Self::rest`]). The state must not be held.
+    #[track_caller]
+    pub fn keep_read(&self, read: HashMap<String, Rows<Message>>) {
         if read.is_empty() {
             return;
         }
@@ -422,6 +427,24 @@ impl Store {
         }
         drop(state);
         self.database.history_retained();
+    }
+
+    /// Finds out about the steps of these turns what [`Rows::known`] answers, while the state is free. They can be thousands,
+    /// each with its steps on disk.
+    #[track_caller]
+    pub fn learn_of_steps(&self, which: impl Fn(&Run) -> bool, find: impl Fn(&Rows<Step>)) {
+        let asked: HashMap<String, Rows<Step>> =
+            self.read().runs().iter().filter(|run| !run.steps.is_known() && which(run)).map(|run| (run.id.clone(), run.steps.clone())).collect();
+        if asked.is_empty() {
+            return;
+        }
+        asked.values().for_each(find);
+        let state = self.read();
+        for run in state.runs() {
+            if let Some(steps) = asked.get(&run.id) {
+                run.steps.learn(steps);
+            }
+        }
     }
 
     /// Works on the tables that aren't part of the state. What takes long goes to [`Self::with_long`], and what only reads to
