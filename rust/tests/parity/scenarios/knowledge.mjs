@@ -1,10 +1,13 @@
 // The wiki, a bot's memory, the people, learning, skills and hooks: the calls, the parts a phone
 // holds afterwards, and the files that are left.
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { crc32, inflateRawSync } from "node:zlib";
 import { resultOf } from "../model.mjs";
 import { memberPhone, scene } from "../team-lib.mjs";
+
+const HOUR_AND_MINUTE = /\b([01]\d|2[0-3]):[0-5]\d\b/g;
 
 /** The files of a zip, by name, from a file answer ({ name, base64 }). The times in it are left out. */
 export function unzipped(answer) {
@@ -46,7 +49,7 @@ export function files(h, folder, { skip = [] } = {}) {
           .replace(/\blrc_[a-z0-9]+_[0-9a-f]{8}\b/g, "<receipt>")
           .replace(/\b20\d\d-\d\d-\d\dT[\d:.]+Z/g, "<iso>")
           .replace(/\b20\d\d-\d\d-\d\d\b/g, "<day>")
-          .replace(/\b([01]\d|2[0-3]):[0-5]\d\b/g, "<hm>")
+          .replace(HOUR_AND_MINUTE, "<hm>")
           .replace(/\b1[67]\d{11}\b/g, "<ms>");
     }
   };
@@ -170,7 +173,9 @@ export default [
       await h.try("wikiPage", "");
       await h.try("wikiPage", 4);
       await h.call("wikiPage", "index.md");
-      await h.call("wikiPage", "log.md");
+      // Its lines have the minute they were written in, and the hosts are asked one after the other. The base is a digest of the text.
+      const log = await h.raw("wikiPage", "log.md");
+      h.keep("the log", { ...log, content: log.content.replace(HOUR_AND_MINUTE, "<hm>"), base: log.base === createHash("sha256").update(log.content).digest("hex").slice(0, 16) });
       await h.call("wikiPage", "WIKI.md");
       await h.call("wikiPage", "goals/_template.md");
       // Searching.
