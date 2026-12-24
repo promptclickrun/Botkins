@@ -135,6 +135,11 @@ pub fn summarize_args(operation: &str, params: &Value, binding: Option<&Binding>
             let place = |key: &str| if nullish(key) { "?".to_owned() } else { js::string(params.at(key)) };
             let target = if truthy(params.at("element_token")) {
                 format!("token={}", js::string(params.at("element_token")))
+            } else if let (Some(role), Some(_)) = (params.text("role"), params.text("label")) {
+                format!("{role} \"{}\"", format_visible_text(params.at("label"), 80).replace('"', "'"))
+            } else if !nullish("x") && !nullish("y") && !nullish("to_x") && !nullish("to_y") {
+                let at = |key: &str| js::string(params.at(key));
+                format!("({},{}) to ({},{})", at("x"), at("y"), at("to_x"), at("to_y"))
             } else if !nullish("x") && !nullish("y") {
                 format!("({},{})", js::string(params.at("x")), js::string(params.at("y")))
             } else {

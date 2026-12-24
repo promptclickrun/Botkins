@@ -1,0 +1,38 @@
+name: Try
+on:
+  push:
+    branches: ["try-*"]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+jobs:
+  build:
+    name: macos-latest
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      # Main without the change, then main with it: the same commands, folder and machine.
+      - run: |
+          mkdir -p out/before out/after
+          swiftc -O -o out/BenchForm rust/tests/computer-bench/apps/bench_mac.swift
+          build() { (cd rust && cargo build --release --locked -p bk-host -p bk-compute -p bk-cli --bin botkins-host --bin bk-exec --bin botkins) && cp rust/target/release/botkins-host rust/target/release/bk-exec rust/target/release/botkins out/$1/; }
+          after=$(git rev-parse HEAD)
+          git checkout -q HEAD~1 && build before
+          git checkout -q $after && build after
+          shasum -a 256 out/BenchForm out/*/* && uname -m && rustc --version
+          tar -czf hosts.tgz out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hosts
+          path: hosts.tgz
+          compression-level: 0
+          retention-days: 2

@@ -34,9 +34,28 @@ const WORDS = [
     "Bots use its skills, slash commands and subagent profiles, and Botkins runs its hooks and MCP servers.",
   ],
   [" Pi, for example, lists browser_click as mcp__botkins__browser_click.", ""],
+  // A computer sequence here can also name its controls and drag.
+  [
+    "Use current element_token handles only, never secrets. Each step needs its own permission and fresh verification. Stops at the first failed check. Returns",
+    'Name each control by a current element_token, or by the exact role and label the window shows, both together; never secrets. A named control is looked up on a fresh read just before its input, so a sequence can go on into a dialog that opens on the way. A step can drag: x, y, to_x and to_y in window screenshot pixels. A click or key that only opens, closes or saves something needs expect "delivered". Each step needs its own permission and fresh verification. Stops at the first failed check, and at a name that matches no control or two, and says which steps ran. Returns',
+  ],
 ];
 // A harness can't be chosen here: one that an older app sends is no error, and changes nothing.
 const HEARD = ["Choose a harness", "Choose botkins or legacy for the Botkins harness engine."];
+/** A sequence step as version 1 of computer.step takes it: what the Rust host's schema adds is taken out. */
+const asThere = (items) => {
+  if (!items?.properties?.to_x) return items;
+  const { role, label, x, y, to_x, to_y, ...properties } = items.properties;
+  properties.action = { ...properties.action, enum: properties.action.enum.filter((name) => name !== "drag") };
+  properties.element_token = { type: "string", minLength: 1, maxLength: 256 };
+  properties.expect = { ...properties.expect, enum: properties.expect.enum.filter((name) => name !== "delivered"), description: "Required outcome on the target. Text always requires value_matches. Otherwise defaults to changed." };
+  return { ...items, required: ["action", "element_token"], properties };
+};
+const older = (value) => {
+  if (Array.isArray(value)) return value.map(older);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, older(key === "items" ? asThere(inner) : inner)]));
+};
 const asHere = (value) => {
   if (HEARD.includes(value?.error)) return { ok: null };
   if (typeof value === "string") return WORDS.reduce((text, [there, here]) => text.replaceAll(there, here), value);
@@ -99,7 +118,7 @@ for (const file of areas) {
     const labels = (transcript) => transcript.map(([label], index) => "#" + index + " " + label);
     const named = Object.fromEntries(Object.entries(said).map(([kind, transcript]) => [kind, Object.fromEntries(transcript.map(([, value], index) => [labels(transcript)[index], value]))]));
     const ignored = Object.keys({ ...MEANT, ...scenario.ignore });
-    const different = differences(asHere(named.js), named.rust).filter(([path]) => !ignored.some((rule) => new RegExp(rule).test(path)));
+    const different = differences(asHere(named.js), older(named.rust)).filter(([path]) => !ignored.some((rule) => new RegExp(rule).test(path)));
     if (args.includes("--show")) console.log(JSON.stringify(named.js, null, 1));
     // A scenario that JavaScript doesn't get through proves nothing.
     const early = said.js.find(([label]) => label === EARLY);
