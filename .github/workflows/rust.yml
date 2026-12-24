@@ -15,8 +15,7 @@ on:
       - "desktop/desktop/shell/**"
       - "mobile/src/link/**"
       - ".github/workflows/rust.yml"
-      - ".github/scripts/rust-coverage*"
-      - ".github/scripts/rust-tests*"
+      - ".github/scripts/rust-*"
   push:
     # A branch "rust-ci-…" is tested beside a run of rust-ci, which a push to rust-ci would end.
     branches: [rust-ci, "rust-ci-*"]
