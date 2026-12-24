@@ -1034,6 +1034,15 @@ impl ServiceManager {
         self.act("restart").await
     }
 
+    /// Restarts the service for a new version that wrote the files `written`. When a Mac job's own
+    /// file is among them, the job was loaded again for launchd to read it, and loading starts it: it
+    /// is only made sure to run. Restarting it as well would end that start, and launchd then waits
+    /// its `ThrottleInterval` before it starts the job once more.
+    pub async fn restart_after(&self, written: Option<&[String]>) -> Result<()> {
+        let loaded = self.installed().is_some_and(|found| found.kind == Kind::Launchd && written.is_some_and(|written| written.contains(&found.file)));
+        if loaded { self.start().await } else { self.restart().await }
+    }
+
     /// How the installed service stands.
     pub async fn status(&self) -> Result<Status> {
         let Some(found) = self.installed() else {
@@ -1089,6 +1098,9 @@ impl Managed for ServiceManager {
     }
     fn restart(&self) -> BoxFuture<'_, Result<()>> {
         Box::pin(ServiceManager::restart(self))
+    }
+    fn restart_after<'a>(&'a self, written: Option<&'a [String]>) -> BoxFuture<'a, Result<()>> {
+        Box::pin(ServiceManager::restart_after(self, written))
     }
     fn status(&self) -> BoxFuture<'_, Result<ServiceStatus>> {
         Box::pin(async move {
