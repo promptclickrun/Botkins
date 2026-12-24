@@ -304,8 +304,8 @@ pub struct Network {
 impl Network {
     pub fn new() -> Result<Self, ImageError> {
         let failed = |error: reqwest::Error| ImageError::with(Kind::Setup, "The network couldn't start.", clean_detail(&error.to_string(), &[]));
-        let refusing = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().map_err(failed)?;
-        let public = reqwest::Client::builder()
+        let refusing = bk_trust::client().redirect(reqwest::redirect::Policy::none()).build().map_err(failed)?;
+        let public = bk_trust::client()
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 let reachable =
                     attempt.previous().len() < 10 && attempt.url().scheme() == "https" && attempt.url().host_str().is_some_and(|host| !is_private_host(host));
@@ -352,6 +352,9 @@ impl Transport for Network {
 
 /// What a system says of a failed request, as Node names it.
 fn failure_of(error: reqwest::Error) -> Failure {
+    if let Some(why) = bk_trust::certificate_failure(&error) {
+        return Failure { code: None, message: why.into() };
+    }
     let mut code = None;
     let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&error);
     while let Some(cause) = source {
@@ -434,6 +437,13 @@ fn is_private_v6(ip: Ipv6Addr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_certificate_that_is_not_trusted_is_said_to_be_that() {
+        let url = format!("https://{}/", bk_trust::testing::untrusted_server().await);
+        let failed = Network::new().expect("a network").send(Request::get(url)).await;
+        assert_eq!(failed.err().map(|failure| failure.message).as_deref(), Some("its certificate isn't trusted on this computer"));
+    }
 
     #[test]
     fn private_places_are_told_from_public_ones() {

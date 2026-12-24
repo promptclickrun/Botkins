@@ -16,6 +16,7 @@ bk-plugins = { path = "../bk-plugins" }
 bk-secure = { path = "../bk-secure" }
 bk-state = { path = "../bk-state" }
 bk-tools = { path = "../bk-tools" }
+bk-trust = { path = "../bk-trust" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 parking_lot = "0.12"
 regex = "1"

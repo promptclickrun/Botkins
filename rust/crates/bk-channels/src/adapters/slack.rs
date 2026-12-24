@@ -15,7 +15,7 @@ use bk_base::{Json, Result, Value, js, json, now_ms};
 use futures_util::SinkExt as _;
 use parking_lot::Mutex;
 use tokio::task::JoinHandle;
-use tokio_tungstenite::{connect_async, tungstenite::Message};
+use tokio_tungstenite::tungstenite::Message;
 use tokio_util::sync::CancellationToken;
 
 use super::{Frame, Socket, cancelled_during, failed, first_of, http_client, next_frame, ok_body, socket_error, text_of};
@@ -254,7 +254,7 @@ impl Shared {
         if url.is_empty() {
             return Err(bk_base::Error::new("Slack apps.connections.open returned no WebSocket URL."));
         }
-        let (mut socket, _) = connect_async(url.as_str()).await.map_err(|_| socket_error("Slack"))?;
+        let (mut socket, _) = bk_trust::websocket(url.as_str()).await.map_err(|_| socket_error("Slack"))?;
         loop {
             let frame = tokio::select! {
                 () = cancel.cancelled() => {

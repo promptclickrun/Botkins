@@ -32,6 +32,7 @@ bk-channels = { path = "../bk-channels", optional = true }
 bk-compute = { path = "../bk-compute", optional = true }
 bk-connects = { path = "../bk-connects", optional = true }
 bk-mac = { path = "../bk-mac", optional = true }
+bk-trust = { path = "../bk-trust" }
 bk-voice = { path = "../bk-voice", optional = true }
 bk-recipes = { path = "../bk-recipes", optional = true }
 bk-images = { path = "../bk-images", optional = true }
@@ -96,6 +97,7 @@ tracing.workspace = true
 
 parking_lot = "0.12"
 [dev-dependencies]
+bk-trust = { path = "../bk-trust", features = ["testing"] }
 anyhow.workspace = true
 async-trait = "0.1"
 axum = { version = "0.8.8", default-features = false, features = ["http1", "json", "tokio"] }

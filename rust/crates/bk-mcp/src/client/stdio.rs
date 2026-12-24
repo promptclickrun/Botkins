@@ -34,7 +34,7 @@ pub struct Program {
 }
 
 /// The variables a server program is given from this one: the SDK's default set.
-fn default_environment() -> Vec<(String, String)> {
+fn default_environment(host: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
     let names: &[&str] = if cfg!(windows) {
         &[
             "APPDATA",
@@ -53,7 +53,23 @@ fn default_environment() -> Vec<(String, String)> {
     } else {
         &["HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER"]
     };
-    names.iter().filter_map(|name| std::env::var(name).ok().filter(|value| !value.starts_with("()")).map(|value| ((*name).to_owned(), value))).collect()
+    names.iter().filter_map(|name| host(name).filter(|value| !value.starts_with("()")).map(|value| ((*name).to_owned(), value))).collect()
+}
+
+/// What a server program is started with: those, the certificate files named for the host, the search path, and
+/// over them what its own settings say.
+fn environment(program: &Program, host: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    let mut env = default_environment(&host);
+    env.extend(bk_trust::named_certificates(&host).map(|(name, value)| (name.to_owned(), value)));
+    if let Some(path) = &program.path {
+        env.retain(|(name, _)| name != "PATH");
+        env.push(("PATH".to_owned(), path.clone()));
+    }
+    for (name, value) in &program.env {
+        env.retain(|(held, _)| held != name);
+        env.push((name.clone(), value.clone()));
+    }
+    env
 }
 
 /// The file a program's name leads to on Windows, which itself adds only `.exe`: `npx` and its like are scripts there,
@@ -106,15 +122,7 @@ pub struct Process {
 impl Process {
     /// Starts the program. A line of its output longer than `max_line` bytes is dropped.
     pub fn start(program: &Program, inbox: Inbox, max_line: usize) -> ClientResult<Self> {
-        let mut env = default_environment();
-        if let Some(path) = &program.path {
-            env.retain(|(name, _)| name != "PATH");
-            env.push(("PATH".to_owned(), path.clone()));
-        }
-        for (name, value) in &program.env {
-            env.retain(|(held, _)| held != name);
-            env.push((name.clone(), value.clone()));
-        }
+        let env = environment(program, |name| std::env::var(name).ok());
         #[cfg(unix)]
         let file = PathBuf::from(&program.command);
         #[cfg(windows)]
@@ -204,6 +212,39 @@ impl Process {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_is_given_the_certificate_files_named_for_the_host_unless_its_settings_say_otherwise() {
+        let host = |name: &str| match name {
+            "NODE_EXTRA_CA_CERTS" => Some("/company/extra.pem".to_owned()),
+            "SSL_CERT_FILE" => Some("/company/store.pem".to_owned()),
+            "SSL_CERT_DIR" => Some("/company/certs".to_owned()),
+            _ => None,
+        };
+        let program = |env: &[(&str, &str)]| Program {
+            command: "server".into(),
+            args: Vec::new(),
+            env: env.iter().map(|&(name, value)| (name.to_owned(), value.to_owned())).collect(),
+            cwd: None,
+            path: None,
+        };
+        let named = |env: Vec<(String, String)>| {
+            let mut env: Vec<String> = env.into_iter().filter(|(name, _)| name.contains("CERT")).map(|(name, value)| format!("{name}={value}")).collect();
+            env.sort();
+            env
+        };
+        assert_eq!(
+            named(environment(&program(&[]), host)),
+            ["NODE_EXTRA_CA_CERTS=/company/extra.pem", "SSL_CERT_DIR=/company/certs", "SSL_CERT_FILE=/company/store.pem"]
+        );
+        assert_eq!(
+            named(environment(&program(&[("SSL_CERT_FILE", "/its/own.pem"), ("NODE_EXTRA_CA_CERTS", "")]), host)),
+            ["NODE_EXTRA_CA_CERTS=", "SSL_CERT_DIR=/company/certs", "SSL_CERT_FILE=/its/own.pem"]
+        );
+        // Not set, or set to nothing: nothing is added.
+        assert!(named(environment(&program(&[]), |_| None)).is_empty());
+        assert!(named(environment(&program(&[]), |name| name.contains("CERT").then(String::new))).is_empty());
+    }
 
     #[test]
     fn a_name_finds_its_script_as_on_windows() {

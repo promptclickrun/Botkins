@@ -80,6 +80,7 @@ bk-tasks = { path = "../bk-tasks" }
 bk-team = { path = "../bk-team" }
 bk-teamwork = { path = "../bk-teamwork" }
 bk-tools = { path = "../bk-tools" }
+bk-trust = { path = "../bk-trust" }
 bk-upkeep = { path = "../bk-upkeep" }
 bk-voice = { path = "../bk-voice" }
 bk-wiki = { path = "../bk-wiki" }
