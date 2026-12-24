@@ -1,6 +1,7 @@
 // GitHub's Copilot packages say MIT in their package.json and bring no copy of the license. It is in
 // Botkins' third-party notices, which every package holds: the app (scripts/after-pack.mjs) and the
 // terminal host's tarball (scripts/package-terminal.mjs), which the Docker image is made of.
+// Microsoft's sign-in library, which GitHub's Mac and Windows packages also carry, is in none of them.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -23,8 +24,14 @@ function noticed(notices, packages) {
   assert.deepEqual(packages.filter((name) => !listed[1].split("\n").includes(name)), []);
 }
 
-/** The notices of their own that GitHub's package for a system brings, beside its programs. */
-const own = (platform) => ["Unicode.LICENSE.txt", ...(platform === "linux" ? [] : ["OneAuthInterop.LICENSE.txt"])];
+/** Microsoft's sign-in library and its terms, as GitHub's package for a system brings them. */
+const SIGN_IN = {
+  darwin: ["OneAuthInterop.LICENSE.txt", "libMicrosoftAuthClientCore.dylib", "libMicrosoftAuthClientCore.dylib.stamp.json"],
+  win32: ["MicrosoftAuthClientCore.dll", "MicrosoftAuthClientCore.dll.stamp.json", "OneAuthInterop.LICENSE.txt"],
+  linux: [],
+};
+/** What Botkins passes on from beside the programs: a program, and the notice the package brings for it. */
+const KEPT = ["Unicode.LICENSE.txt", "copilot-runtime"];
 const beside = (platform, arch) => `@microsoft/copilot-sdk-${platform}-${arch}/prebuilds/${platform}-${arch}`;
 
 const temp = (t) => {
@@ -41,17 +48,18 @@ const write = (root, path, text) => {
 function modules(root, platform, arch) {
   write(root, "@microsoft/copilot-sdk/package.json", JSON.stringify({ name: "@microsoft/copilot-sdk", version: "2.0.11" }));
   write(root, `@microsoft/copilot-sdk-${platform}-${arch}/package.json`, "{}");
-  for (const name of ["copilot-runtime", ...own(platform)]) write(root, `${beside(platform, arch)}/${name}`, `${name} for ${platform}`);
+  for (const name of [...KEPT, ...SIGN_IN[platform]]) write(root, `${beside(platform, arch)}/${name}`, `${name} for ${platform}`);
   return root;
 }
 
-/** What a package ships in `folder` (its resources) is noticed there, and nothing of GitHub's was left out. */
+/** What a package ships in `folder` (its resources) is noticed there, and Microsoft's sign-in library is not in it. */
 function check(folder, platform, arch) {
   const shipped = readdirSync(join(folder, "node_modules/@microsoft")).filter((name) => name.startsWith("copilot-sdk")).map((name) => "@microsoft/" + name);
   assert.deepEqual(shipped.sort(), ["@microsoft/copilot-sdk", `@microsoft/copilot-sdk-${platform}-${arch}`]);
   assert.ok(existsSync(join(folder, NOTICES)), "the third-party notices are in the package");
   noticed(readFileSync(join(folder, NOTICES), "utf8"), shipped);
-  for (const name of own(platform)) assert.equal(readFileSync(join(folder, "node_modules", beside(platform, arch), name), "utf8"), `${name} for ${platform}`);
+  assert.deepEqual(readdirSync(join(folder, "node_modules", beside(platform, arch))).sort(), KEPT);
+  for (const name of KEPT) assert.equal(readFileSync(join(folder, "node_modules", beside(platform, arch), name), "utf8"), `${name} for ${platform}`);
 }
 
 /** No program is downloaded or signed while a test packs. */
@@ -62,9 +70,11 @@ function packingAlone(t) {
   t.after(() => before.forEach(([name, value]) => (value === undefined ? delete process.env[name] : (process.env[name] = value))));
 }
 
-test("the notices give GitHub's license for every Copilot package the lock file has", () => {
+test("the notices give GitHub's license for every Copilot package the lock file has, and none for a library left out", () => {
   assert.ok(LOCKED.length > 1);
-  noticed(readFileSync(new URL("../desktop/" + NOTICES, import.meta.url), "utf8"), LOCKED);
+  const notices = readFileSync(new URL("../desktop/" + NOTICES, import.meta.url), "utf8");
+  noticed(notices, LOCKED);
+  assert.doesNotMatch(notices, /OneAuth|MicrosoftAuth/);
 });
 
 test("the app for a Mac, Windows and Linux holds the notices of the Copilot packages in it", async (t) => {
@@ -93,9 +103,11 @@ test("the terminal host's tarball holds them too", { skip: process.platform === 
   }
 });
 
-// The stand-ins above are laid out as this is. A new SDK version that moves these files fails here.
-test("GitHub's package for this system brings its own notices beside its programs", (t) => {
+// The stand-ins above are laid out as this is. A new SDK version that moves or renames these files
+// fails here, so that what is left out stays left out.
+test("GitHub's package for this system has its notice and the sign-in library where the packaging expects them", (t) => {
   const folder = fileURLToPath(new URL("../node_modules/" + beside(process.platform, process.arch), import.meta.url));
   if (!existsSync(folder)) return t.skip("GitHub's package for this system is not installed here.");
-  for (const name of own(process.platform)) assert.ok(existsSync(join(folder, name)), name);
+  assert.ok(existsSync(join(folder, "Unicode.LICENSE.txt")));
+  assert.deepEqual(readdirSync(folder).filter((name) => /auth/i.test(name)).sort(), SIGN_IN[process.platform]);
 });
