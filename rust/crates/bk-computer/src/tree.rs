@@ -488,21 +488,37 @@ pub struct SecretField {
     pub name: Option<String>,
     /// Whether it is in a web page, which isn't told of a value that is set through accessibility.
     pub web: bool,
+    /// The address of the page it is in, without what follows a `?` or a `#`.
+    pub page: Option<String>,
     /// How many characters it shows. None when that is its hint: an empty field of a web page gives its placeholder as its value.
     pub shown: usize,
-    /// Whether it may hold something. A hint can be made of the dots a password is shown with, so a hint counts.
-    pub filled: bool,
+}
+
+/// The address of the page that a row of a window is in: that of the web area nearest above it.
+fn page_of(rows: &HashMap<i64, &Value>, row: &Value) -> Option<String> {
+    let mut at = row.whole("parent_index");
+    for _ in 0..rows.len() {
+        let above = rows.get(&at?)?;
+        if above.text("role") == Some("AXWebArea") {
+            return above.text("url").map(|url| url.split(['?', '#']).next().unwrap_or_default().to_owned());
+        }
+        at = above.whole("parent_index");
+    }
+    None
 }
 
 /// The password fields of a window that a Mac's driver has read as text and as rows (`tree_format: "both"`). Only the rows say which
 /// fields those are, by their subrole: the text calls each one a text field, like any other. So they are written into the text, by the
-/// name AppKit has for them, and the rows are dropped: they say again what the text says, and what a field holds.
-pub fn take_secret_fields(data: &mut Value) -> Vec<SecretField> {
+/// name AppKit has for them, and the rows are dropped: they say again what the text says, and what a field holds. A page can write what
+/// looks like a line of its own into the text, so only what is returned here says that a field is one for passwords. `None` for an answer
+/// without a text: there the rows are all there is.
+pub fn take_secret_fields(data: &mut Value) -> Option<Vec<SecretField>> {
     static ROW: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\s*-\s*\[([0-9]+)\] )").expect("a fixed pattern"));
-    let Some(markdown) = data.text("tree_markdown").map(str::to_owned) else { return Vec::new() };
+    let markdown = data.text("tree_markdown")?.to_owned();
     let said = |row: &Value, key: &str| row.text(key).map(js::one_line).filter(|text| !text.is_empty());
     let mut fields = Vec::new();
     let mut lines: HashMap<String, String> = HashMap::new();
+    let rows: HashMap<i64, &Value> = data.list("elements").iter().filter_map(|row| Some((row.whole("element_index")?, row))).collect();
     for row in data.list("elements").iter().filter(|row| is_secure_node(row)) {
         let Some(index) = row.whole("element_index") else { continue };
         let name = ["title", "description", "placeholder"].iter().find_map(|key| said(row, key));
@@ -518,7 +534,7 @@ pub fn take_secret_fields(data: &mut Value) -> Vec<SecretField> {
         lines.insert(index.to_string(), line);
         let value = said(row, "value");
         let shown = if value == said(row, "placeholder") { 0 } else { value.as_ref().map_or(0, |value| value.chars().count()) };
-        fields.push(SecretField { index, name, web: row.yes("in_web_content"), shown, filled: value.is_some() });
+        fields.push(SecretField { index, name, web: row.yes("in_web_content"), page: page_of(&rows, row), shown });
     }
     let told = |line: &str| {
         let found = ROW.captures(line)?;
@@ -533,7 +549,7 @@ pub fn take_secret_fields(data: &mut Value) -> Vec<SecretField> {
             out.insert("tree_format".into(), "markdown".into());
         }
     }
-    fields
+    Some(fields)
 }
 
 /// Says in the tree that a bot is shown which password field is which, as the app calls them.
