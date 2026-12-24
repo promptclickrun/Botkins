@@ -8,7 +8,7 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bk_fleet::{Bound, PairInput};
+use bk_fleet::{Bound, PairInput, remote_live::LiveBound};
 use common::*;
 use serde_json::{Value, json};
 
@@ -177,6 +177,34 @@ async fn an_answer_of_one_computer_never_lands_under_another_computers_ids() {
     hosts.stop_all();
     first.finish().await;
     second.finish().await;
+}
+
+/// A voice call goes on while the connection to its computer is away for a moment, and ends with the view.
+#[tokio::test]
+async fn a_voice_call_in_the_unified_view_outlasts_a_short_loss_of_the_connection() {
+    let mut host = Host::start().await;
+    let folder = tempfile::tempdir().expect("a folder");
+    let hosts = hosts_in(folder.path(), Probe::new(), true);
+    let id = pair_with(&hosts, &mut host).await;
+    hosts.set_unified(true);
+    until("online", || state_of(&hosts, &id).as_deref() == Some("online")).await;
+    let made = hosts.call_host(&id, "createChat", vec![json!(host.bot)]).await.expect("a chat").into_json();
+    let chat = made.as_str().map(str::to_owned).or_else(|| made["id"].as_str().map(str::to_owned)).expect("its id");
+    let (call, dialog) = (hosts.bind_call(&id).expect("bound for a call"), hosts.bind_host(&id).expect("bound for a dialog"));
+    until("the chat is here", || LiveBound::chat(&*call, &chat).is_some()).await;
+    assert_eq!(LiveBound::chat(&*call, &chat).expect("the chat")["botId"], json!(host.bot));
+    // The window looks elsewhere, and the call asks for its chat again.
+    LiveBound::follow(&*call, &chat);
+    hosts.watch(&[]);
+    LiveBound::follow(&*call, &chat);
+    host.close().await;
+    until("the connection is lost", || state_of(&hosts, &id).as_deref() != Some("online")).await;
+    assert!(call.still(), "the call goes on");
+    assert!(!dialog.still(), "what a person chose in a dialog is not sent later");
+    hosts.set_unified(false);
+    assert!(!call.still(), "without the view there is no call");
+    hosts.stop_all();
+    host.finish().await;
 }
 
 /// A keychain that answers or doesn't.

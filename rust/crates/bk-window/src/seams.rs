@@ -36,6 +36,10 @@ pub trait Fleet: Send + Sync {
     fn bind(&self) -> Result<Arc<dyn LiveBound>>;
     /// A connected computer of the unified view, held the same way.
     fn bind_host(&self, host: &str) -> Result<Arc<dyn LiveBound>>;
+    /// A connected computer of the unified view, held for a voice call with one of its bots.
+    fn bind_call(&self, host: &str) -> Result<Arc<dyn LiveBound>> {
+        self.bind_host(host)
+    }
     /// The state of the computer in use as the window shows it, with this computer's own settings over it.
     fn snapshot(&self, own: &Value) -> Value;
     /// `(host, snapshot)` of each computer of the unified view.

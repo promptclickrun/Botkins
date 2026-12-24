@@ -50,6 +50,7 @@ export function useComposerVoice({
   bot,
   botName,
   botVoice,
+  hostId,
   draft,
   change,
   input,
@@ -64,6 +65,8 @@ export function useComposerVoice({
   botName?: string;
   /** The bot's voice of its own, if it has one. */
   botVoice?: BotVoice;
+  /** The computer that has the chat, where the window shows several at once. */
+  hostId?: string;
   draft: string;
   change: (value: string) => void;
   input: RefObject<MessageInput | null>;
@@ -201,7 +204,7 @@ export function useComposerVoice({
     // The view this click was made in, taken before the settings are read or a chat is made.
     const selection = shownSelection;
     try {
-      const plan = await planCall(botVoice);
+      const plan = await planCall(botVoice, hostId);
       if ("note" in plan) return setNote(plan.note);
       const id = chatId ?? (await startChat?.());
       if (!id) return;

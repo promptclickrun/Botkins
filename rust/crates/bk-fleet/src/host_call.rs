@@ -74,6 +74,8 @@ impl Answer {
 enum Kind {
     Current,
     Pooled,
+    /// A voice call with a computer of the unified view: a short loss of the connection doesn't end it.
+    Call,
 }
 
 /// The computer in use now, held for work that waits on the person (a file dialog, a confirmation):
@@ -188,6 +190,19 @@ impl RemoteHosts {
         };
         let name = self.inner.state.lock().host(host_id).map(|host| host.name.clone()).unwrap_or_default();
         Ok(Arc::new(BoundHost { hosts: self.clone(), host_id: host_id.to_owned(), name, serial, capabilities: caps, kind: Kind::Pooled }))
+    }
+
+    /// [`bind_host`](Self::bind_host) for a voice call: it lasts as long as this computer stays paired and in the view.
+    pub fn bind_call(&self, host_id: &str) -> Result<Arc<BoundHost>> {
+        let held = self.bind_host(host_id)?;
+        Ok(Arc::new(BoundHost {
+            hosts: self.clone(),
+            host_id: held.host_id.clone(),
+            name: held.name.clone(),
+            serial: held.serial,
+            capabilities: held.capabilities.clone(),
+            kind: Kind::Call,
+        }))
     }
 
     /// Calls a method on a specific connected remote host (either in the unified pool or the one in use).
@@ -788,6 +803,7 @@ impl Bound for BoundHost {
     fn still(&self) -> bool {
         match self.kind {
             Kind::Current => self.hosts.still_active(&self.host_id, false, self.serial),
+            Kind::Call => self.hosts.still_active(&self.host_id, true, self.serial),
             Kind::Pooled => {
                 let state = self.hosts.inner.state.lock();
                 state.pool_slot(&self.host_id).is_some_and(|slot| slot.serial == self.serial && slot.state == "online")
@@ -799,7 +815,7 @@ impl Bound for BoundHost {
         if !Bound::still(self) {
             return Err(Error::new(match self.kind {
                 Kind::Current => format!("You switched computers, so nothing was sent to {}. Try again.", self.name),
-                Kind::Pooled => format!("{} disconnected, so nothing was saved. Try again.", self.name),
+                Kind::Pooled | Kind::Call => format!("{} disconnected, so nothing was saved. Try again.", self.name),
             }));
         }
         Ok(self.hosts.call_host(&self.host_id, method, args).await?.into_json())
@@ -829,6 +845,9 @@ impl LiveBound for BoundHost {
     fn follow(&self, chat_id: &str) {
         if !Bound::still(self) {
             return;
+        }
+        if self.kind != Kind::Current {
+            return self.hosts.follow_chat(&self.host_id, chat_id);
         }
         let watching = self.hosts.inner.state.lock().active.as_ref().map(|slot| slot.watching.clone()).unwrap_or_default();
         if !watching.iter().any(|held| held == chat_id) {
@@ -916,7 +935,7 @@ impl BoundHost {
         let state = self.hosts.inner.state.lock();
         let slot = match self.kind {
             Kind::Current => state.active.as_ref(),
-            Kind::Pooled => state.pool_slot(&self.host_id),
+            Kind::Pooled | Kind::Call => state.pool_slot(&self.host_id),
         };
         slot.map(|slot| slot.parts.clone())
     }

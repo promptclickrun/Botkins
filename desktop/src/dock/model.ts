@@ -170,7 +170,7 @@ export function useDock(store: WindowState, state: State, at: At) {
     };
     try {
       if (state.settings.aiSharing !== "allow") return openChat(who, false);
-      const plan = await planCall(who.voice);
+      const plan = await planCall(who.voice, state.remote?.unified ? (who.hostId ?? "local") : undefined);
       if ("note" in plan) return refuse(plan.note);
       const id = mainOf(state, who)?.id ?? (await chatToWriteIn(state, who));
       setPicked(who.id);
