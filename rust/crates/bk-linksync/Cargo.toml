@@ -1,0 +1,40 @@
+[package]
+name = "bk-linksync"
+description = "What a paired device is sent as the workspace changes, and how its calls are answered."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+bk-a2ui = { path = "../bk-a2ui" }
+bk-base = { path = "../bk-base" }
+bk-core = { path = "../bk-core" }
+bk-credentials = { path = "../bk-credentials" }
+bk-engine = { path = "../bk-engine" }
+bk-linkextras = { path = "../bk-linkextras" }
+bk-methods = { path = "../bk-methods" }
+bk-prefs = { path = "../bk-prefs" }
+bk-state = { path = "../bk-state" }
+bk-talk = { path = "../bk-talk" }
+bk-team = { path = "../bk-team" }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+indexmap = "2"
+parking_lot = "0.12"
+regex = "1"
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["sync", "rt", "time", "macros"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+tracing.workspace = true
+typed-arena = "2"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["time"] }
+
+[dev-dependencies]
+bk-proto = { path = "../bk-proto" }
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

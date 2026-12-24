@@ -1,0 +1,1470 @@
+[
+ {
+  "name": "read",
+  "settingsHost": "local",
+  "steps": [
+   [
+    "spaces.read",
+    "unified~builtin~today"
+   ],
+   [
+    "spaces.read",
+    "unified~builtin~feed"
+   ],
+   [
+    "spaces.read",
+    "unified~builtin~ideas"
+   ],
+   [
+    "spaces.read",
+    "plain"
+   ]
+  ],
+  "spaces": [
+   {
+    "id": "unified~builtin~today",
+    "builtin": "today",
+    "rev": 3,
+    "merged": {
+     "offlineCount": 1,
+     "sources": [
+      {
+       "hostId": "local",
+       "hostName": "This computer",
+       "rawSpaceId": "builtin:today"
+      },
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "builtin:today"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~feed",
+    "builtin": "feed",
+    "rev": 1,
+    "merged": {
+     "offlineCount": 0,
+     "sources": [
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "s-feed"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~ideas",
+    "builtin": "ideas",
+    "rev": 0,
+    "merged": {
+     "offlineCount": 2,
+     "sources": []
+    }
+   },
+   {
+    "id": "plain",
+    "rev": 1
+   }
+  ],
+  "results": [
+   {
+    "value": {
+     "id": "unified~builtin~today",
+     "rev": 3,
+     "seenAt": 0,
+     "panels": [
+      {
+       "id": "p1",
+       "title": "Mine",
+       "hostId": "local",
+       "hostName": "This computer"
+      },
+      {
+       "id": "rh~h1~p2",
+       "title": "Theirs",
+       "hostId": "h1",
+       "hostName": "Studio"
+      }
+     ],
+     "cards": [
+      {
+       "id": "c1",
+       "title": "One",
+       "hostId": "local",
+       "hostName": "This computer"
+      },
+      {
+       "id": "rh~h1~c2",
+       "title": "Two",
+       "hostId": "h1",
+       "hostName": "Studio"
+      }
+     ],
+     "offlineCount": 1,
+     "contributingHosts": 2
+    },
+    "log": [
+     [
+      "local",
+      "spaces.read",
+      [
+       "builtin:today"
+      ]
+     ],
+     [
+      "host",
+      "h1",
+      "spaces.read",
+      [
+       "builtin:today"
+      ]
+     ]
+    ]
+   },
+   {
+    "value": {
+     "id": "unified~builtin~feed",
+     "rev": 1,
+     "seenAt": 0,
+     "panels": [
+      {
+       "id": "rh~h1~p2",
+       "title": "Theirs",
+       "hostId": "h1",
+       "hostName": "Studio"
+      }
+     ],
+     "cards": [
+      {
+       "id": "rh~h1~c2",
+       "title": "Two",
+       "hostId": "h1",
+       "hostName": "Studio"
+      }
+     ],
+     "offlineCount": 0,
+     "contributingHosts": 1
+    },
+    "log": [
+     [
+      "host",
+      "h1",
+      "spaces.read",
+      [
+       "s-feed"
+      ]
+     ]
+    ]
+   },
+   {
+    "value": {
+     "id": "unified~builtin~ideas",
+     "rev": 0,
+     "seenAt": 0,
+     "panels": [],
+     "cards": [],
+     "offlineCount": 2,
+     "contributingHosts": 0
+    },
+    "log": []
+   },
+   {
+    "error": "This space no longer exists.",
+    "log": []
+   }
+  ]
+ },
+ {
+  "name": "read: one computer fails",
+  "settingsHost": "local",
+  "failing": [
+   "h1"
+  ],
+  "steps": [
+   [
+    "spaces.read",
+    "unified~builtin~today"
+   ]
+  ],
+  "spaces": [
+   {
+    "id": "unified~builtin~today",
+    "builtin": "today",
+    "rev": 3,
+    "merged": {
+     "offlineCount": 1,
+     "sources": [
+      {
+       "hostId": "local",
+       "hostName": "This computer",
+       "rawSpaceId": "builtin:today"
+      },
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "builtin:today"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~feed",
+    "builtin": "feed",
+    "rev": 1,
+    "merged": {
+     "offlineCount": 0,
+     "sources": [
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "s-feed"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~ideas",
+    "builtin": "ideas",
+    "rev": 0,
+    "merged": {
+     "offlineCount": 2,
+     "sources": []
+    }
+   },
+   {
+    "id": "plain",
+    "rev": 1
+   }
+  ],
+  "results": [
+   {
+    "value": {
+     "id": "unified~builtin~today",
+     "rev": 3,
+     "seenAt": 0,
+     "panels": [
+      {
+       "id": "p1",
+       "title": "Mine",
+       "hostId": "local",
+       "hostName": "This computer"
+      }
+     ],
+     "cards": [
+      {
+       "id": "c1",
+       "title": "One",
+       "hostId": "local",
+       "hostName": "This computer"
+      }
+     ],
+     "offlineCount": 2,
+     "contributingHosts": 1
+    },
+    "log": [
+     [
+      "local",
+      "spaces.read",
+      [
+       "builtin:today"
+      ]
+     ],
+     [
+      "host",
+      "h1",
+      "spaces.read",
+      [
+       "builtin:today"
+      ]
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "read: all fail",
+  "settingsHost": "local",
+  "failing": [
+   "h1",
+   "local"
+  ],
+  "steps": [
+   [
+    "spaces.read",
+    "unified~builtin~today"
+   ]
+  ],
+  "spaces": [
+   {
+    "id": "unified~builtin~today",
+    "builtin": "today",
+    "rev": 3,
+    "merged": {
+     "offlineCount": 1,
+     "sources": [
+      {
+       "hostId": "local",
+       "hostName": "This computer",
+       "rawSpaceId": "builtin:today"
+      },
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "builtin:today"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~feed",
+    "builtin": "feed",
+    "rev": 1,
+    "merged": {
+     "offlineCount": 0,
+     "sources": [
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "s-feed"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~ideas",
+    "builtin": "ideas",
+    "rev": 0,
+    "merged": {
+     "offlineCount": 2,
+     "sources": []
+    }
+   },
+   {
+    "id": "plain",
+    "rev": 1
+   }
+  ],
+  "results": [
+   {
+    "error": "Couldn't reach any computer for this space.",
+    "log": [
+     [
+      "local",
+      "spaces.read",
+      [
+       "builtin:today"
+      ]
+     ],
+     [
+      "host",
+      "h1",
+      "spaces.read",
+      [
+       "builtin:today"
+      ]
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "seen",
+  "settingsHost": "local",
+  "steps": [
+   [
+    "link.spaces.seen",
+    "unified~builtin~today"
+   ],
+   [
+    "link.spaces.seen",
+    "unified~builtin~today",
+    "~h1~item9"
+   ],
+   [
+    "link.spaces.seen",
+    "unified~builtin~today",
+    "item3"
+   ],
+   [
+    "link.spaces.seen",
+    "unified~builtin~feed",
+    "item3"
+   ],
+   [
+    "link.spaces.seen",
+    "plain"
+   ]
+  ],
+  "spaces": [
+   {
+    "id": "unified~builtin~today",
+    "builtin": "today",
+    "rev": 3,
+    "merged": {
+     "offlineCount": 1,
+     "sources": [
+      {
+       "hostId": "local",
+       "hostName": "This computer",
+       "rawSpaceId": "builtin:today"
+      },
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "builtin:today"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~feed",
+    "builtin": "feed",
+    "rev": 1,
+    "merged": {
+     "offlineCount": 0,
+     "sources": [
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "s-feed"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~ideas",
+    "builtin": "ideas",
+    "rev": 0,
+    "merged": {
+     "offlineCount": 2,
+     "sources": []
+    }
+   },
+   {
+    "id": "plain",
+    "rev": 1
+   }
+  ],
+  "results": [
+   {
+    "value": null,
+    "log": [
+     [
+      "local",
+      "link.spaces.seen",
+      [
+       "builtin:today"
+      ]
+     ],
+     [
+      "host",
+      "h1",
+      "link.spaces.seen",
+      [
+       "builtin:today"
+      ]
+     ]
+    ]
+   },
+   {
+    "value": {
+     "id": "~~link.spaces.seen",
+     "fromHost": "local"
+    },
+    "log": [
+     [
+      "local",
+      "link.spaces.seen",
+      [
+       "builtin:today",
+       "~h1~item9"
+      ]
+     ]
+    ]
+   },
+   {
+    "value": {
+     "id": "~~link.spaces.seen",
+     "fromHost": "local"
+    },
+    "log": [
+     [
+      "local",
+      "link.spaces.seen",
+      [
+       "builtin:today",
+       "item3"
+      ]
+     ]
+    ]
+   },
+   {
+    "value": null,
+    "log": []
+   },
+   {
+    "value": null,
+    "log": []
+   }
+  ]
+ },
+ {
+  "name": "here",
+  "settingsHost": "local",
+  "included": [
+   "h1",
+   "h2"
+  ],
+  "steps": [
+   [
+    "link.spaces.here",
+    null
+   ],
+   [
+    "link.spaces.here",
+    "unified~builtin~today"
+   ],
+   [
+    "link.spaces.here",
+    "unified~builtin~today",
+    "~h1~panel7"
+   ],
+   [
+    "link.spaces.here",
+    "unified~builtin~today",
+    "panel8"
+   ],
+   [
+    "link.spaces.here",
+    "plain"
+   ]
+  ],
+  "spaces": [
+   {
+    "id": "unified~builtin~today",
+    "builtin": "today",
+    "rev": 3,
+    "merged": {
+     "offlineCount": 1,
+     "sources": [
+      {
+       "hostId": "local",
+       "hostName": "This computer",
+       "rawSpaceId": "builtin:today"
+      },
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "builtin:today"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~feed",
+    "builtin": "feed",
+    "rev": 1,
+    "merged": {
+     "offlineCount": 0,
+     "sources": [
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "s-feed"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~ideas",
+    "builtin": "ideas",
+    "rev": 0,
+    "merged": {
+     "offlineCount": 2,
+     "sources": []
+    }
+   },
+   {
+    "id": "plain",
+    "rev": 1
+   }
+  ],
+  "results": [
+   {
+    "value": null,
+    "log": [
+     [
+      "local",
+      "link.spaces.here",
+      [
+       null
+      ]
+     ],
+     [
+      "host",
+      "h1",
+      "link.spaces.here",
+      [
+       null
+      ]
+     ],
+     [
+      "host",
+      "h2",
+      "link.spaces.here",
+      [
+       null
+      ]
+     ]
+    ]
+   },
+   {
+    "value": null,
+    "log": [
+     [
+      "local",
+      "link.spaces.here",
+      [
+       "builtin:today",
+       null
+      ]
+     ],
+     [
+      "host",
+      "h1",
+      "link.spaces.here",
+      [
+       "builtin:today",
+       null
+      ]
+     ]
+    ]
+   },
+   {
+    "value": null,
+    "log": [
+     [
+      "local",
+      "link.spaces.here",
+      [
+       "builtin:today",
+       "~h1~panel7"
+      ]
+     ],
+     [
+      "host",
+      "h1",
+      "link.spaces.here",
+      [
+       "builtin:today",
+       null
+      ]
+     ]
+    ]
+   },
+   {
+    "value": null,
+    "log": [
+     [
+      "local",
+      "link.spaces.here",
+      [
+       "builtin:today",
+       "panel8"
+      ]
+     ],
+     [
+      "host",
+      "h1",
+      "link.spaces.here",
+      [
+       "builtin:today",
+       null
+      ]
+     ]
+    ]
+   },
+   {
+    "value": null,
+    "log": []
+   }
+  ]
+ },
+ {
+  "name": "notify",
+  "settingsHost": "local",
+  "steps": [
+   [
+    "link.spaces.notify",
+    "unified~builtin~today",
+    {
+     "kind": "x"
+    }
+   ],
+   [
+    "link.spaces.notify",
+    "plain",
+    {}
+   ]
+  ],
+  "spaces": [
+   {
+    "id": "unified~builtin~today",
+    "builtin": "today",
+    "rev": 3,
+    "merged": {
+     "offlineCount": 1,
+     "sources": [
+      {
+       "hostId": "local",
+       "hostName": "This computer",
+       "rawSpaceId": "builtin:today"
+      },
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "builtin:today"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~feed",
+    "builtin": "feed",
+    "rev": 1,
+    "merged": {
+     "offlineCount": 0,
+     "sources": [
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "s-feed"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~ideas",
+    "builtin": "ideas",
+    "rev": 0,
+    "merged": {
+     "offlineCount": 2,
+     "sources": []
+    }
+   },
+   {
+    "id": "plain",
+    "rev": 1
+   }
+  ],
+  "results": [
+   {
+    "value": null,
+    "log": [
+     [
+      "local",
+      "link.spaces.notify",
+      [
+       "builtin:today",
+       {
+        "kind": "x"
+       }
+      ]
+     ],
+     [
+      "host",
+      "h1",
+      "link.spaces.notify",
+      [
+       "builtin:today",
+       {
+        "kind": "x"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "value": null,
+    "log": []
+   }
+  ]
+ },
+ {
+  "name": "arrange",
+  "settingsHost": "local",
+  "serverId": "srv-1",
+  "steps": [
+   [
+    "link.spaces.arrange",
+    {
+     "order": [
+      "unified~builtin~today",
+      "~h1~s7",
+      "s8",
+      "unified~builtin~feed"
+     ],
+     "pinned": [
+      "unified~builtin~today",
+      "~h1~s7",
+      "s8",
+      "unified~builtin~today",
+      "",
+      5
+     ]
+    }
+   ],
+   [
+    "link.spaces.arrange",
+    {
+     "order": [],
+     "pinned": []
+    }
+   ],
+   [
+    "link.spaces.arrange",
+    "nothing"
+   ]
+  ],
+  "spaces": [
+   {
+    "id": "unified~builtin~today",
+    "builtin": "today",
+    "rev": 3,
+    "merged": {
+     "offlineCount": 1,
+     "sources": [
+      {
+       "hostId": "local",
+       "hostName": "This computer",
+       "rawSpaceId": "builtin:today"
+      },
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "builtin:today"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~feed",
+    "builtin": "feed",
+    "rev": 1,
+    "merged": {
+     "offlineCount": 0,
+     "sources": [
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "s-feed"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~ideas",
+    "builtin": "ideas",
+    "rev": 0,
+    "merged": {
+     "offlineCount": 2,
+     "sources": []
+    }
+   },
+   {
+    "id": "plain",
+    "rev": 1
+   }
+  ],
+  "results": [
+   {
+    "value": null,
+    "log": [
+     [
+      "local",
+      "link.spaces.arrange",
+      [
+       {
+        "order": [
+         "builtin:today",
+         "~h1~s7",
+         "s8"
+        ],
+        "pinned": [
+         "builtin:today",
+         "~h1~s7",
+         "s8"
+        ],
+        "pinOrder": [
+         "builtin:today",
+         "host:srv-1:~h1~s7",
+         "host:srv-1:s8"
+        ]
+       }
+      ]
+     ],
+     [
+      "host",
+      "h1",
+      "link.spaces.arrange",
+      [
+       {
+        "order": [
+         "builtin:today",
+         "s-feed"
+        ],
+        "pinned": [
+         "builtin:today"
+        ],
+        "pinOrder": [
+         "builtin:today",
+         "host:srv-1:~h1~s7",
+         "host:srv-1:s8"
+        ]
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "value": null,
+    "log": []
+   },
+   {
+    "value": null,
+    "log": []
+   }
+  ]
+ },
+ {
+  "name": "arrange: no server id",
+  "settingsHost": "local",
+  "steps": [
+   [
+    "link.spaces.arrange",
+    {
+     "order": [
+      "s8"
+     ],
+     "pinned": [
+      "s8"
+     ]
+    }
+   ]
+  ],
+  "spaces": [
+   {
+    "id": "unified~builtin~today",
+    "builtin": "today",
+    "rev": 3,
+    "merged": {
+     "offlineCount": 1,
+     "sources": [
+      {
+       "hostId": "local",
+       "hostName": "This computer",
+       "rawSpaceId": "builtin:today"
+      },
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "builtin:today"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~feed",
+    "builtin": "feed",
+    "rev": 1,
+    "merged": {
+     "offlineCount": 0,
+     "sources": [
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "s-feed"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~ideas",
+    "builtin": "ideas",
+    "rev": 0,
+    "merged": {
+     "offlineCount": 2,
+     "sources": []
+    }
+   },
+   {
+    "id": "plain",
+    "rev": 1
+   }
+  ],
+  "results": [
+   {
+    "value": null,
+    "log": [
+     [
+      "local",
+      "link.spaces.arrange",
+      [
+       {
+        "order": [
+         "s8"
+        ],
+        "pinned": [
+         "s8"
+        ],
+        "pinOrder": [
+         "s8"
+        ]
+       }
+      ]
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "new panel",
+  "settingsHost": "h1",
+  "steps": [
+   [
+    "spaces.newPanel",
+    {
+     "spaceId": "unified~builtin~today",
+     "hostId": "local",
+     "botId": "~h1~bot1",
+     "title": "t"
+    }
+   ],
+   [
+    "spaces.newPanel",
+    {
+     "spaceId": "unified~builtin~today",
+     "botId": "~h1~bot1",
+     "projectId": "~h1~p1",
+     "panelId": "~h1~pp"
+    }
+   ],
+   [
+    "spaces.ask",
+    {
+     "spaceId": "unified~builtin~today",
+     "title": "q"
+    }
+   ],
+   [
+    "spaces.newPanel",
+    {
+     "spaceId": "unified~builtin~ideas",
+     "title": "t"
+    }
+   ],
+   [
+    "spaces.newPanel",
+    {
+     "spaceId": "plain",
+     "title": "t"
+    }
+   ],
+   [
+    "spaces.newPanel",
+    {
+     "spaceId": "unified~builtin~feed",
+     "hostId": "local"
+    }
+   ]
+  ],
+  "spaces": [
+   {
+    "id": "unified~builtin~today",
+    "builtin": "today",
+    "rev": 3,
+    "merged": {
+     "offlineCount": 1,
+     "sources": [
+      {
+       "hostId": "local",
+       "hostName": "This computer",
+       "rawSpaceId": "builtin:today"
+      },
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "builtin:today"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~feed",
+    "builtin": "feed",
+    "rev": 1,
+    "merged": {
+     "offlineCount": 0,
+     "sources": [
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "s-feed"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~ideas",
+    "builtin": "ideas",
+    "rev": 0,
+    "merged": {
+     "offlineCount": 2,
+     "sources": []
+    }
+   },
+   {
+    "id": "plain",
+    "rev": 1
+   }
+  ],
+  "results": [
+   {
+    "value": {
+     "id": "~~spaces.newPanel",
+     "fromHost": "local"
+    },
+    "log": [
+     [
+      "local",
+      "spaces.newPanel",
+      [
+       {
+        "spaceId": "builtin:today",
+        "botId": "~h1~bot1",
+        "title": "t"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "value": {
+     "id": "~~spaces.newPanel",
+     "fromHost": "local"
+    },
+    "log": [
+     [
+      "local",
+      "spaces.newPanel",
+      [
+       {
+        "spaceId": "builtin:today",
+        "botId": "~h1~bot1",
+        "projectId": "~h1~p1",
+        "panelId": "~h1~pp"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "value": {
+     "id": "rh~h1~~~spaces.ask",
+     "fromHost": "h1"
+    },
+    "log": [
+     [
+      "host",
+      "h1",
+      "spaces.ask",
+      [
+       {
+        "spaceId": "builtin:today",
+        "title": "q"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "error": "No online computer available for this space.",
+    "log": []
+   },
+   {
+    "value": null,
+    "log": []
+   },
+   {
+    "value": {
+     "id": "~~spaces.newPanel",
+     "fromHost": "h1"
+    },
+    "log": [
+     [
+      "host",
+      "h1",
+      "spaces.newPanel",
+      [
+       {
+        "spaceId": "s-feed"
+       }
+      ]
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "new panel: settings host here",
+  "settingsHost": "local",
+  "steps": [
+   [
+    "spaces.ask",
+    {
+     "spaceId": "unified~builtin~today",
+     "botId": "b1",
+     "projectId": 4
+    }
+   ]
+  ],
+  "spaces": [
+   {
+    "id": "unified~builtin~today",
+    "builtin": "today",
+    "rev": 3,
+    "merged": {
+     "offlineCount": 1,
+     "sources": [
+      {
+       "hostId": "local",
+       "hostName": "This computer",
+       "rawSpaceId": "builtin:today"
+      },
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "builtin:today"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~feed",
+    "builtin": "feed",
+    "rev": 1,
+    "merged": {
+     "offlineCount": 0,
+     "sources": [
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "s-feed"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~ideas",
+    "builtin": "ideas",
+    "rev": 0,
+    "merged": {
+     "offlineCount": 2,
+     "sources": []
+    }
+   },
+   {
+    "id": "plain",
+    "rev": 1
+   }
+  ],
+  "results": [
+   {
+    "value": {
+     "id": "~~spaces.ask",
+     "fromHost": "local"
+    },
+    "log": [
+     [
+      "local",
+      "spaces.ask",
+      [
+       {
+        "spaceId": "builtin:today",
+        "botId": "b1",
+        "projectId": 4
+       }
+      ]
+     ]
+    ]
+   }
+  ]
+ },
+ {
+  "name": "move panel",
+  "settingsHost": "local",
+  "steps": [
+   [
+    "spaces.movePanel",
+    "~h1~panel1",
+    {
+     "spaceId": "unified~builtin~today",
+     "before": "~h1~panel2"
+    }
+   ],
+   [
+    "spaces.movePanel",
+    "~h1~panel1",
+    {
+     "spaceId": "unified~builtin~today",
+     "before": "panel3",
+     "standalone": true
+    }
+   ],
+   [
+    "spaces.movePanel",
+    "panel1",
+    {
+     "spaceId": "unified~builtin~today",
+     "before": "panel3"
+    }
+   ],
+   [
+    "spaces.movePanel",
+    "panel1",
+    {
+     "spaceId": "unified~builtin~feed"
+    }
+   ],
+   [
+    "spaces.movePanel",
+    "panel1",
+    {
+     "spaceId": "plain"
+    }
+   ]
+  ],
+  "spaces": [
+   {
+    "id": "unified~builtin~today",
+    "builtin": "today",
+    "rev": 3,
+    "merged": {
+     "offlineCount": 1,
+     "sources": [
+      {
+       "hostId": "local",
+       "hostName": "This computer",
+       "rawSpaceId": "builtin:today"
+      },
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "builtin:today"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~feed",
+    "builtin": "feed",
+    "rev": 1,
+    "merged": {
+     "offlineCount": 0,
+     "sources": [
+      {
+       "hostId": "h1",
+       "hostName": "Studio",
+       "rawSpaceId": "s-feed"
+      }
+     ]
+    }
+   },
+   {
+    "id": "unified~builtin~ideas",
+    "builtin": "ideas",
+    "rev": 0,
+    "merged": {
+     "offlineCount": 2,
+     "sources": []
+    }
+   },
+   {
+    "id": "plain",
+    "rev": 1
+   }
+  ],
+  "results": [
+   {
+    "value": {
+     "id": "~~spaces.movePanel",
+     "fromHost": "local"
+    },
+    "log": [
+     [
+      "local",
+      "spaces.movePanel",
+      [
+       "~h1~panel1",
+       {
+        "spaceId": "builtin:today",
+        "before": "~h1~panel2"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "value": {
+     "id": "~~spaces.movePanel",
+     "fromHost": "local"
+    },
+    "log": [
+     [
+      "local",
+      "spaces.movePanel",
+      [
+       "~h1~panel1",
+       {
+        "spaceId": "builtin:today",
+        "standalone": true,
+        "before": "panel3"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "value": {
+     "id": "~~spaces.movePanel",
+     "fromHost": "local"
+    },
+    "log": [
+     [
+      "local",
+      "spaces.movePanel",
+      [
+       "panel1",
+       {
+        "spaceId": "builtin:today",
+        "before": "panel3"
+       }
+      ]
+     ]
+    ]
+   },
+   {
+    "error": "A panel can only move to a space on the same computer.",
+    "log": []
+   },
+   {
+    "value": null,
+    "log": []
+   }
+  ]
+ }
+]

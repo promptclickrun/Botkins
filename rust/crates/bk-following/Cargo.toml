@@ -1,0 +1,26 @@
+[package]
+name = "bk-following"
+description = "Following up: the owner's private list of matters a bot promised to come back to, with its checks."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bk-base = { path = "../bk-base" }
+bk-core = { path = "../bk-core" }
+bk-proactive = { path = "../bk-proactive" }
+bk-spaces = { path = "../bk-spaces" }
+bk-state = { path = "../bk-state" }
+parking_lot = "0.12"
+regex = "1"
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["sync", "rt", "time", "macros"] }
+tokio-util = "0.7"
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread"] }

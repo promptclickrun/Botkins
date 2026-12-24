@@ -10,7 +10,7 @@
 // window's snapshot, which holds the list and the section of each chat.
 import { randomUUID } from "node:crypto";
 import { ControlError } from "./socket.mjs";
-import { isRoutineChat } from "../link/routine-chat.mjs";
+import { isUnread } from "../link/routine-chat.mjs";
 import { supportsGoal } from "../chat-goals.mjs";
 import { isSilentMessage } from "../link/silent-reply.mjs";
 import { withoutProactiveAlerts } from "../link/team.mjs";
@@ -674,7 +674,7 @@ export function chatsApi({ workspace, handlers, bot, remote, sentFrom }) {
           onlyBot = found.bot.id;
         }
         const ids = (snapshot.chats ?? [])
-          .filter((entry) => !entry.archived && !entry.panelId && !isRoutineChat(entry) && entry.unread && (!onlyBot || entry.botId === onlyBot))
+          .filter((entry) => !entry.archived && !entry.panelId && isUnread(entry) && (!onlyBot || entry.botId === onlyBot))
           .map((entry) => entry.id);
         if (ids.length) await callRemote(host.id, "markChatsRead", [ids]);
         return { ids, count: ids.length };
@@ -686,7 +686,7 @@ export function chatsApi({ workspace, handlers, bot, remote, sentFrom }) {
           const markRemoteBot = async (found) => {
             const entry = remote.hostEntryFor(found.host.id);
             const rawIds = (entry?.snapshot.chats ?? [])
-              .filter((item) => !item.archived && !item.panelId && !isRoutineChat(item) && item.unread && item.botId === found.bot.id)
+              .filter((item) => !item.archived && !item.panelId && isUnread(item) && item.botId === found.bot.id)
               .map((item) => item.id);
             if (rawIds.length) await callRemote(found.host.id, "markChatsRead", [rawIds]);
             const scopedIds = rawIds.map((raw) => scopeId(found.host.id, raw));
@@ -699,7 +699,7 @@ export function chatsApi({ workspace, handlers, bot, remote, sentFrom }) {
           }
           try {
             const who = bot(botRef);
-            ids = state().chats.filter((entry) => !entry.archived && !entry.panelId && !isRoutineChat(entry) && entry.unread && entry.botId === who.id).map((entry) => entry.id);
+            ids = state().chats.filter((entry) => !entry.archived && !entry.panelId && isUnread(entry) && entry.botId === who.id).map((entry) => entry.id);
           } catch (error) {
             if (error?.code !== "NOT_FOUND") throw error;
             const found = remote.findRemoteBot(botRef);
@@ -709,16 +709,16 @@ export function chatsApi({ workspace, handlers, bot, remote, sentFrom }) {
         } else {
           remote?.refuseInactiveScopedId?.(botRef, "bot");
           const who = bot(botRef);
-          ids = state().chats.filter((entry) => !entry.archived && !entry.panelId && !isRoutineChat(entry) && entry.unread && entry.botId === who.id).map((entry) => entry.id);
+          ids = state().chats.filter((entry) => !entry.archived && !entry.panelId && isUnread(entry) && entry.botId === who.id).map((entry) => entry.id);
         }
       } else {
-        ids = state().chats.filter((entry) => !entry.archived && !isRoutineChat(entry) && entry.unread).map((entry) => entry.id);
+        ids = state().chats.filter((entry) => !entry.archived && isUnread(entry)).map((entry) => entry.id);
         if (isUnified()) {
           if (ids.length) await handlers.markChatsRead(ids);
           const allIds = [...ids];
           for (const { host, snapshot } of remoteEntries()) {
             const rawIds = (snapshot.chats ?? [])
-              .filter((entry) => !entry.archived && !isRoutineChat(entry) && entry.unread)
+              .filter((entry) => !entry.archived && isUnread(entry))
               .map((entry) => entry.id);
             if (rawIds.length) {
               await callRemote(host.id, "markChatsRead", [rawIds]);

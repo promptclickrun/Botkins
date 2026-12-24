@@ -20,6 +20,7 @@ import {
   runMarkSpacesRead,
   unreadBotIds,
 } from "../src/features/chat/unread";
+import { readToggleForChat } from "../src/features/chat/readSwipe";
 import type { ChatSummary } from "../src/link/types";
 
 const chat = (id: string, more: Partial<ChatSummary> = {}): ChatSummary => ({ id, botId: "pip", title: id, time: 1, count: 2, ...more });
@@ -60,6 +61,16 @@ test("shared parity fixture: group chats light Pip's dot; routine, panel, and ar
   assert.equal(isChatsPageUnread(PARITY_CHATS[3]), true, "unread panel chat is included on Chats page");
   assert.equal(isChatsPageUnread(PARITY_CHATS[2]), false, "routine chat never counts as unread on Chats page");
   assert.equal(isChatsPageUnread(PARITY_CHATS[4]), false, "archived chat is excluded on Chats page");
+});
+
+test("a routine's own chat is unread, and listed, only while a run of it was cut off", () => {
+  const cut = chat("c_cut", { unread: true, unreadFor: "interrupted", schedules: [{ id: "s1", routine: true, notify: false } as never] });
+  const seen = { ...cut, unread: false, unreadFor: undefined };
+  assert.deepEqual([isUnreadChat(cut), isChatsPageUnread(cut), isChatsPageChat(cut)], [true, true, true]);
+  assert.deepEqual([isUnreadChat(seen), isChatsPageUnread(seen), isChatsPageChat(seen)], [false, false, false]);
+  assert.equal(isChatsPageChat(seen, { selectedChatId: "c_cut" }), true, "it stays while it is open");
+  assert.equal(readToggleForChat(cut, { canView: true, canChat: true })?.nextUnread, false);
+  assert.equal(readToggleForChat(seen, { canView: true, canChat: true }), null, "nobody marks one unread by hand");
 });
 
 test("changedSpaces returns only spaces with changed > 0", () => {

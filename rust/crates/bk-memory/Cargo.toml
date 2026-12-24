@@ -1,0 +1,32 @@
+[package]
+name = "bk-memory"
+description = "What a bot remembers, the people it knows of, and what of that it is told."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bk-base = { path = "../bk-base" }
+bk-core = { path = "../bk-core" }
+bk-credentials = { path = "../bk-credentials" }
+bk-state = { path = "../bk-state" }
+bk-team = { path = "../bk-team" }
+fancy-regex = "0.14"
+hmac = "0.13"
+libc = "0.2"
+parking_lot = "0.12"
+regex = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["sync", "rt", "time", "macros"] }
+tracing.workspace = true
+unicode-normalization = "0.1"
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread"] }

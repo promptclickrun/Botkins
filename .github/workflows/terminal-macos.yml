@@ -1,0 +1,101 @@
+# The Rust terminal host on GitHub's Macs (Apple silicon), as a release ships it:
+# botkins-terminal-<version>-macos-arm64.tar.gz, installed by the real install.sh as a LaunchAgent.
+# The file is built once, then each check has a Mac of its own, so that one failure doesn't hide the
+# others. The scripts are desktop/test/terminal-e2e/macos*.sh, which run nowhere else.
+name: Terminal host on macOS
+
+on:
+  push:
+    branches: ["rust-ci-mac-terminal*", "rust-ci-0.18.3*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terminal-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  BOTKINS_TELEMETRY: "0"
+  DO_NOT_TRACK: "1"
+
+jobs:
+  build:
+    name: Build the release for macOS
+    runs-on: macos-latest
+    timeout-minutes: 90
+    outputs:
+      key: ${{ steps.built.outputs.cache-primary-key }}
+    steps:
+      - uses: actions/checkout@v7
+      # Built once: a run that changes only the tests takes the file of the run before it.
+      - name: The release of these sources, when it was built before
+        id: built
+        uses: actions/cache/restore@v6
+        with:
+          path: built
+          key: terminal-macos-arm64-2-${{ hashFiles('rust/**', '!rust/tests/**', '!rust/crates/*/tests/**', 'desktop/**', '!desktop/test/**', '!desktop/docs/**') }}
+          lookup-only: true
+      - uses: actions/setup-node@v7
+        if: ${{ steps.built.outputs.cache-hit != 'true' }}
+        with:
+          node-version: 24
+      - name: Build the programs and package them, as for a release
+        if: ${{ steps.built.outputs.cache-hit != 'true' }}
+        working-directory: desktop
+        env:
+          # The bundled driver's release is looked up at GitHub, which answers nobody for long without a token.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          rustup toolchain install stable --profile minimal && rustup default stable
+          npm ci --ignore-scripts --no-audit --no-fund && node scripts/build-widget-icons.mjs
+          node scripts/package-terminal.mjs --only macos-arm64 --out ../built
+          # The programs once more, saying they are the next version: what the update check updates to.
+          next=$(node test/terminal-e2e/rust-versions.mjs --tarball ../built/botkins-terminal-*.tar.gz --next)
+          (cd ../rust && BOTKINS_VERSION=$next cargo build --release --locked -p bk-host --bin botkins-host -p bk-compute --bin bk-exec -p bk-cli --bin botkins --target-dir target)
+          mkdir ../built/later && cp ../rust/target/release/{botkins,botkins-host,bk-exec} ../built/later/
+          ls -l ../built ../built/later
+      - uses: actions/cache/save@v6
+        if: ${{ steps.built.outputs.cache-hit != 'true' }}
+        with:
+          path: built
+          key: ${{ steps.built.outputs.cache-primary-key }}
+
+  check:
+    name: ${{ matrix.name }}
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { script: macos, name: "Install, use, restart and uninstall" }
+          - { script: macos-update, name: "Update from one Rust version to the next" }
+          - { script: macos-move, name: "Move from 0.18.2 and back" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with:
+          path: built
+          key: ${{ needs.build.outputs.key }}
+          fail-on-cache-miss: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: GnuPG, from the runner's image or from Homebrew
+        run: command -v gpg gpgv || brew install gnupg
+      - name: ${{ matrix.name }}
+        env:
+          BOTKINS_E2E_LOGS: ${{ runner.temp }}/botkins-logs
+        run: bash desktop/test/terminal-e2e/${{ matrix.script }}.sh built
+      - name: The logs of the run
+        if: ${{ !success() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-${{ matrix.script }}
+          path: ${{ runner.temp }}/botkins-logs
+          if-no-files-found: ignore

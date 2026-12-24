@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Fake stdio MCP server mimicking cua-driver for unit and integration tests.
 // Speaks newline-delimited JSON-RPC 2.0 on stdin/stdout.
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 // Tiny valid 1x1 JPEG (base64).
@@ -45,8 +45,10 @@ const TOOL_SCHEMAS = {
       session: isStr,
     },
   },
+  // The windows on their own, as the driver has them since 0.83 (FAKE_CUA_APART=1).
+  ...(process.env.FAKE_CUA_APART === "1" && { list_windows: { required: [], props: { app: isStr, on_screen_only: isBool, pid: isNonNegInt, session: isStr } } }),
   get_window_state: {
-    required: ["pid"],
+    required: process.env.FAKE_CUA_APART === "1" ? ["pid", "window_id"] : ["pid"],
     props: {
       capture_mode: (v) => isStr(v) && CAPTURE_MODES.has(v),
       display_only: isBool,
@@ -287,6 +289,16 @@ function handleToolCall(name, args = {}) {
     };
   }
 
+  if (name === "list_windows") {
+    const row = (window_id, pid, title, more = {}) => ({ window_id, pid, title, layer: 0, is_on_screen: true, z_index: 1, ...more });
+    const all = [
+      row(1000, 4242, "", { layer: 103, z_index: 90 }), row(1001, 4242, "Safari - Sign In", { z_index: 3 }), row(1005, 4242, "Downloads", { z_index: 7 }),
+      row(1002, 5151, "Notes - Main", { z_index: 5 }), row(1009, 8888, "Hidden Utility", { is_on_screen: false, z_index: null }), row(1010, 5151, "", { kind: "window_sharing_indicator", z_index: 99 }),
+    ];
+    const payload = { current_space_id: 1, windows: all.filter((window) => args.pid === undefined || window.pid === args.pid) };
+    return { content: [{ type: "text", text: `Found ${payload.windows.length} window(s).` }], structuredContent: payload };
+  }
+
   if (name === "list_apps") {
     const apps = [
       {
@@ -352,6 +364,7 @@ function handleToolCall(name, args = {}) {
         });
       }
     }
+    if (process.env.FAKE_CUA_APART === "1") for (const app of apps) delete app.windows;
     const processes = apps.filter((a) => a.running).map((a) => ({ pid: a.pid, name: a.name }));
     const payload = { apps, processes, driver_pid: process.pid };
     return {
@@ -365,6 +378,15 @@ function handleToolCall(name, args = {}) {
     const app = pid === 5151 ? "Notes" : "Safari";
     const mutated = Boolean(process.env.FAKE_CUA_MUTATE_SECURE_FILE && existsSync(process.env.FAKE_CUA_MUTATE_SECURE_FILE));
     const focusedToken = process.env.FAKE_CUA_NO_FOCUS_REPORT === "1" ? null : (focusedByPid.get(pid) ?? null);
+    // The rows of a tree that a test gives and changes, as the driver writes them (FAKE_CUA_TREE_FILE).
+    if (process.env.FAKE_CUA_TREE_FILE) {
+      snapshotSeq += 1;
+      const snapshotId = `s${String(snapshotSeq).padStart(8, "0")}`;
+      latestSnapshotByPid.set(pid, snapshotId);
+      const rows = readFileSync(process.env.FAKE_CUA_TREE_FILE, "utf8").trim().split("\n");
+      const payload = { pid, app_name: "Calculator", window_id: 2002, title: "Calculator", snapshot_id: snapshotId, tree_markdown: rows.map((row, at) => `- [${at}] ${row}`).join("\n") };
+      return { content: [{ type: "text", text: JSON.stringify(payload) }], structuredContent: payload };
+    }
     if (process.env.FAKE_CUA_TREE_MARKDOWN === "1") {
       snapshotSeq += 1;
       const snapshotId = `s${String(snapshotSeq).padStart(8, "0")}`;

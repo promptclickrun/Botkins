@@ -1,0 +1,39 @@
+[package]
+name = "bk-wiki"
+description = "What the workspace can look up: the wiki and its history, searching chats, chat titles, mentions, Botkins' own help, and the files people paste, upload and open."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+bk-base = { path = "../bk-base" }
+bk-cards = { path = "../bk-cards" }
+bk-core = { path = "../bk-core" }
+bk-models = { path = "../bk-models" }
+bk-plugins = { path = "../bk-plugins" }
+bk-projects = { path = "../bk-projects" }
+bk-state = { path = "../bk-state" }
+bk-talk = { path = "../bk-talk" }
+bk-team = { path = "../bk-team" }
+icu_collator = "2"
+indexmap = "2"
+markdown = "1"
+parking_lot = "0.12"
+percent-encoding = "2"
+regex = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls"] }
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["sync", "rt", "time", "macros", "fs", "io-util", "process"] }
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
+tracing.workspace = true
+unicode-normalization = "0.1"
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "test-util", "net", "io-util"] }

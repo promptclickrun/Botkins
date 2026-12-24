@@ -1,0 +1,53 @@
+{
+  "sections": {
+    "areas": [
+      {
+        "id": "a1",
+        "name": "Home"
+      },
+      {
+        "id": "a2",
+        "name": "Work"
+      }
+    ]
+  },
+  "projects": [
+    {
+      "id": "p1",
+      "fields": {
+        "areaId": "a1"
+      }
+    },
+    {
+      "id": "p2",
+      "fields": {
+        "areaId": "a2"
+      }
+    },
+    {
+      "id": "p3",
+      "fields": {
+        "areaId": "a1"
+      }
+    }
+  ],
+  "grants": [
+    {
+      "id": "bot-1",
+      "fields": {
+        "areas": [
+          "a1",
+          "nope"
+        ]
+      }
+    },
+    {
+      "id": "bot-2",
+      "fields": {
+        "areas": [
+          "nope"
+        ]
+      }
+    }
+  ]
+}

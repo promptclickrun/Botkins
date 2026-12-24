@@ -31,7 +31,7 @@ import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { defineTool } from "./providers/index.mjs";
 import { frameFields } from "./frames.mjs";
-import { isPrivateAddress } from "./linkpreview.mjs";
+import { isPrivateAddress, localNetworkLiteral, loopback } from "./linkpreview.mjs";
 import { turnLive } from "./child-work.mjs";
 import { isOwnerOnlyChat } from './continuity-guard.mjs';
 
@@ -66,13 +66,7 @@ export function tableFields({ columns, rows }) {
   return { columns: head, rows: body };
 }
 
-/** This computer's own addresses. A bot may show a site that runs here, such as one it is building. */
-const loopback = (address) => address === "::1" || /^127\./.test(address) || /^::ffff:127\./i.test(address);
-/** True for an address literal on the local network (not this computer's own): never shown. */
-export const localNetworkLiteral = (host) => {
-  const address = String(host ?? "").replace(/^\[|\]$/g, "");
-  return isIP(address) !== 0 && isPrivateAddress(address) && !loopback(address);
-};
+export { localNetworkLiteral };
 /**
  * A web address a bot wants shown, checked: http or https, no sign-in inside it, and not a place
  * on the local network (a router, a printer, another computer). Returns the address as kept.

@@ -1,0 +1,27 @@
+[package]
+name = "bk-mcpapps"
+description = "MCP Apps in chat: the views a tool declares, shown with its result, and their calls back into the server."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bk-base = { path = "../bk-base" }
+bk-core = { path = "../bk-core" }
+bk-credentials = { path = "../bk-credentials" }
+bk-mcp = { path = "../bk-mcp" }
+bk-secure = { path = "../bk-secure" }
+bk-state = { path = "../bk-state" }
+bk-tools = { path = "../bk-tools" }
+indexmap = "2"
+parking_lot = "0.12"
+regex = "1"
+serde_json.workspace = true
+url = "2"
+
+[dev-dependencies]
+tokio.workspace = true
+tempfile = "3.23"
+tokio-util = { version = "0.7", default-features = false, features = ["rt"] }

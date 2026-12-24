@@ -1,0 +1,23 @@
+[package]
+name = "bk-talk"
+description = "What is said and shown in a chat's turn: questions and approvals, the transcript, work summaries, groups, notes to the model and the turn's clock."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bk-base = { path = "../bk-base" }
+bk-models = { path = "../bk-models" }
+bk-state = { path = "../bk-state" }
+regex = "1"
+serde_json.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+url = "2"
+jiff = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["macros", "rt"] }
