@@ -25,7 +25,7 @@ use std::sync::LazyLock;
 use crate::{
     jsre::re,
     links::FeedVotes,
-    memory::{Env, with_env},
+    memory::{Env, with_copy, with_env},
     passes::{Cadence, Ctx, DueCtx, Fut, Pass},
     runner::Upkeep,
 };
@@ -410,7 +410,7 @@ fn build_feed_taste_summary(env: &Env, bot_id: &str, now: i64, discussed: &HashS
 /// [`build_feed_taste_summary`] for a host that holds no state.
 pub fn feed_taste_summary(upkeep: &std::sync::Arc<Upkeep>, bot_id: &str, now: i64) -> Result<String> {
     let discussed = Talk::look(upkeep, bot_id)?;
-    with_env(upkeep, |env| Ok(build_feed_taste_summary(env, bot_id, now, &discussed)))
+    with_copy(upkeep, |env| Ok(build_feed_taste_summary(env, bot_id, now, &discussed)))
 }
 
 // ── ideas-retire ──────────────────────────────────────────────────────────────────────────────────
@@ -520,7 +520,7 @@ pub struct FeedTaste;
 impl FeedTaste {
     fn change(upkeep: &Arc<Upkeep>, bot_id: &str, now: i64) -> Result<Option<String>> {
         let discussed = Talk::look(upkeep, bot_id)?;
-        with_env(upkeep, |env| {
+        with_copy(upkeep, |env| {
             let summary = build_feed_taste_summary(env, bot_id, now, &discussed);
             let existing = read_feed_taste(&env.dir(), bot_id);
             Ok(if (summary.is_empty() && existing.is_empty()) || same_taste(&summary, &existing) { None } else { Some(summary) })

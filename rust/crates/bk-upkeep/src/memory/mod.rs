@@ -12,7 +12,7 @@ use std::{
 
 use bk_base::{Error, Json, Map, Result, Value, js, json};
 use bk_core::Workspace;
-use bk_learning::text::RULE;
+use bk_learning::text::{READ_OF_A_RUN, RULE};
 use bk_memory::{
     access::{Suppression, build_forgotten_suppression_index, is_daily_entry_suppressed},
     files::{new_bank_id, read_all_bank_entries, read_bot_daily_entries, read_erase_key_if_present},
@@ -68,7 +68,10 @@ pub(crate) struct Env<'a> {
 }
 
 impl Env<'_> {
+    /// The folder of the workspace, for a pass that reads the files of memory. There can be hundreds of them, so nobody may
+    /// wait for that: a pass that needs them works [`with_copy`].
     pub(crate) fn dir(&self) -> PathBuf {
+        debug_assert!(!bk_state::Store::is_held(), "a pass reads files while the state is held: give it a copy");
         self.ground.dir().to_path_buf()
     }
 
@@ -80,7 +83,7 @@ impl Env<'_> {
     /// The hash keys an erased text may have been written under: the host's and the key file's.
     pub(crate) fn erase_keys(&self) -> Vec<String> {
         let mut keys = vec![self.ground.host_id().to_owned()];
-        let file = read_erase_key_if_present(self.ground.dir());
+        let file = read_erase_key_if_present(&self.dir());
         if !file.is_empty() && !keys.contains(&file) {
             keys.push(file);
         }
@@ -95,7 +98,7 @@ impl Env<'_> {
     }
 
     pub(crate) fn erased_hashes(&self) -> HashSet<String> {
-        collect_erased_hashes(self.ground.dir(), self.ground.host_id(), "")
+        collect_erased_hashes(&self.dir(), self.ground.host_id(), "")
     }
 
     pub(crate) fn guard_ok(&self, candidate: &Value, forbid_sensitive: bool) -> bool {
@@ -112,6 +115,34 @@ pub(crate) fn with_env<T>(upkeep: &Arc<Upkeep>, work: impl FnOnce(&Env) -> Resul
     let live = Live::new(&ws, &state);
     let env = Env { ground: &live, state: &state, upkeep, links: &upkeep.links, cursors: &cursors };
     work(&env)
+}
+
+/// The state as it was a moment ago, for a pass that reads the files of memory or a long history.
+pub(crate) struct Past {
+    ws: Arc<Workspace>,
+    state: bk_state::State,
+    cursors: Map,
+}
+
+impl Past {
+    /// How everything is now. The state must not be held.
+    pub(crate) fn of(upkeep: &Arc<Upkeep>) -> Result<Self> {
+        let ws = upkeep.workspace()?;
+        let cursors = upkeep.saved.lock().chat_cursors.clone();
+        let state = ws.store().copy(&READ_OF_A_RUN);
+        Ok(Self { ws, state, cursors })
+    }
+
+    /// Runs `work` as memory sees it. Nobody waits.
+    pub(crate) fn env<T>(&self, upkeep: &Arc<Upkeep>, work: impl FnOnce(&Env) -> T) -> T {
+        let live = Live::new(&self.ws, &self.state);
+        work(&Env { ground: &live, state: &self.state, upkeep, links: &upkeep.links, cursors: &self.cursors })
+    }
+}
+
+/// Runs `work` on a copy of the state, as memory sees it: [`with_env`] for a pass that takes its time.
+pub(crate) fn with_copy<T>(upkeep: &Arc<Upkeep>, work: impl FnOnce(&Env) -> Result<T>) -> Result<T> {
+    Past::of(upkeep)?.env(upkeep, work)
 }
 
 pub(crate) fn valid_bot(bot_id: Option<&str>) -> Option<&str> {

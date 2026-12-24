@@ -12,7 +12,7 @@ use bk_memory::{
 
 use super::{
     Adds, Env, Patches, append_target, bank_entries, bank_index, daily_source_key, ensure_migrated, extract_chat_candidates, promotable_daily_entries,
-    share_patch, valid_bot, with_env,
+    share_patch, valid_bot, with_copy,
 };
 use crate::passes::{Cadence, Ctx, DueCtx, Fut, Pass};
 
@@ -39,14 +39,14 @@ impl Pass for Consolidate {
     fn due<'a>(&'a self, due: &'a DueCtx<'a>) -> Fut<'a, Result<bool>> {
         Box::pin(async move {
             let Some(bot_id) = valid_bot(due.bot_id) else { return Ok(false) };
-            with_env(due.upkeep, |env| Ok(is_due(env, bot_id, due.chat_id, due.now)))
+            with_copy(due.upkeep, |env| Ok(is_due(env, bot_id, due.chat_id, due.now)))
         })
     }
 
     fn run<'a>(&'a self, ctx: &'a Ctx) -> Fut<'a, Result<Option<Value>>> {
         Box::pin(async move {
             let Some(bot_id) = valid_bot(ctx.bot_id.as_deref()) else { return Ok(None) };
-            with_env(&ctx.upkeep, |env| consolidate(env, bot_id, ctx.chat_id.as_deref(), ctx.now))
+            with_copy(&ctx.upkeep, |env| consolidate(env, bot_id, ctx.chat_id.as_deref(), ctx.now))
         })
     }
 }

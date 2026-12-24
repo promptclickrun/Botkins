@@ -11,7 +11,7 @@ use bk_memory::{
 };
 
 use crate::{
-    memory::{Env, valid_bot, with_env},
+    memory::{Env, valid_bot, with_copy},
     passes::{Cadence, Ctx, DueCtx, Fut, Pass},
     staging::promote::Outcome,
 };
@@ -123,14 +123,14 @@ impl Pass for Domains {
     fn due<'a>(&'a self, due: &'a DueCtx<'a>) -> Fut<'a, Result<bool>> {
         Box::pin(async move {
             let Some(bot_id) = valid_bot(due.bot_id) else { return Ok(false) };
-            with_env(due.upkeep, |env| plan(env, bot_id, due.now).map(|planned| !planned.targets.is_empty() || !planned.stale.is_empty()))
+            with_copy(due.upkeep, |env| plan(env, bot_id, due.now).map(|planned| !planned.targets.is_empty() || !planned.stale.is_empty()))
         })
     }
 
     fn run<'a>(&'a self, ctx: &'a Ctx) -> Fut<'a, Result<Option<Value>>> {
         Box::pin(async move {
             let Some(bot_id) = valid_bot(ctx.bot_id.as_deref()) else { return Ok(None) };
-            let Planned { mut targets, stale, digest } = with_env(&ctx.upkeep, |env| plan(env, bot_id, ctx.now))?;
+            let Planned { mut targets, stale, digest } = with_copy(&ctx.upkeep, |env| plan(env, bot_id, ctx.now))?;
             // Nothing live is removed before staging has checked and promoted: a stale public view is staged empty, and when only
             // views that must never exist are left, the digest is staged again so the promote has something to carry the clean-up.
             for old in stale.iter().filter(|old| !old.sensitive) {

@@ -109,9 +109,29 @@ pub fn is_child_person_meta(meta: Option<&Value>) -> bool {
     meta.is_some_and(|meta| is_child_relation(str_at(meta, "relation"), meta.get("isChild") == Some(&Value::Bool(true))))
 }
 
-/// The index made again from every live entry on disk.
+/// The index made again from every live entry on disk. Whoever could forget or erase one meanwhile waits: the state is held.
 pub fn rebuild_memory_fts_index(ws: &dyn Ground) -> bool {
+    ws.index().is_some_and(|index| index.rebuild(&index_docs(ws)))
+}
+
+/// The same while everyone else goes on. Whoever erases a memory takes it out of the index at once, and what was read before would
+/// bring it back: the index is made until the files say the same as before it was. `settled` returns when nobody is in the middle
+/// of changing them.
+pub fn rebuild_memory_fts_index_beside(ws: &dyn Ground, settled: impl Fn()) -> bool {
     let Some(index) = ws.index() else { return false };
+    let mut docs = index_docs(ws);
+    loop {
+        let made = index.rebuild(&docs);
+        settled();
+        let now = index_docs(ws);
+        if now == docs {
+            return made;
+        }
+        docs = now;
+    }
+}
+
+fn index_docs(ws: &dyn Ground) -> Vec<FtsDoc> {
     let all_bank = read_all_bank_entries(ws.dir());
     let mut docs: Vec<FtsDoc> = Vec::new();
     for entry in &all_bank {
@@ -151,7 +171,7 @@ pub fn rebuild_memory_fts_index(ws: &dyn Ground) -> bool {
             docs.push(doc);
         }
     }
-    index.rebuild(&docs)
+    docs
 }
 
 // ── Search ──

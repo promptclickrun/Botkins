@@ -11,7 +11,7 @@ use bk_learning::{
     profile::proactive_rule,
     scoring::{Window, judge, own_target, scope_of, window_stats},
     scrub,
-    text::{bot_written, cheap_model, display, error_class, fold, repair_label},
+    text::{READ_OF_A_RUN, bot_written, cheap_model, display, error_class, fold, repair_label},
 };
 use bk_state::{Chat, Doc, Message, Run};
 use common::{ok, replay, text};
@@ -57,7 +57,11 @@ fn text_scoring_and_lessons_do_what_javascript_did() {
             "botWritten" => {
                 let (chat, run) = (chat(&a[0]), a[1].as_object().map(|map| Run::from_map(map.clone())));
                 let message = a[2].as_object().map(|map| Message::from_map(map.clone()));
-                ok(bot_written(chat.as_ref(), run.as_ref(), message.as_ref(), a[3].as_bool().unwrap_or(false)).map_or(Value::Null, Value::from))
+                let why = |run: Option<&Run>| bot_written(chat.as_ref(), run, message.as_ref(), a[3].as_bool().unwrap_or(false));
+                // Whoever keeps no more of a turn than this list decides the same.
+                let little = run.as_ref().map(|run| run.only(&READ_OF_A_RUN));
+                assert_eq!(why(little.as_ref()), why(run.as_ref()), "{:?}", a[1]);
+                ok(why(run.as_ref()).map_or(Value::Null, Value::from))
             }
             "windowStats" => {
                 let watch = a[4].as_str().map(|source| fancy_regex::Regex::new(source).expect("a plain pattern"));

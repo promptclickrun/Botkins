@@ -389,8 +389,11 @@ impl FeedDiscovery {
         let owner = person == "owner";
         let tell = if owner { self.reading.tell_preferences(env.state, bot_id) } else { String::new() };
         let evidence: Vec<String> = self.reading.evidence(env.state, bot_id, person).iter().map(|text| safe(text)).filter(|text| !text.is_empty()).collect();
-        let taste =
-            if owner && self.upkeep.enabled_in(env.state, Some(bot_id), Some("feed-taste")) { read_feed_taste(&env.dir(), bot_id) } else { String::new() };
+        let taste = if owner && self.upkeep.enabled_in(env.state, Some(bot_id), Some("feed-taste")) {
+            read_feed_taste(env.ground.dir(), bot_id)
+        } else {
+            String::new()
+        };
         let board = env.state.key("board").as_array().map(Vec::as_slice).unwrap_or_default();
         let recent: Vec<(String, Option<String>, String)> = board
             .iter()

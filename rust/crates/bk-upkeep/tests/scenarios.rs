@@ -191,7 +191,8 @@ async fn people_passes_match_the_javascript() {
 }
 
 /// A bot that is used every day has tens of thousands of messages, and everyone waits while the state is held: which posts were
-/// talked about and what was said yesterday is looked for when it is free.
+/// talked about, what was said yesterday and whom the owner spoke of is looked for when it is free. In a debug build a pass that
+/// asks for the files of memory with the state held fails at once.
 #[cfg(debug_assertions)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_past_is_looked_through_while_the_state_is_free() {
@@ -213,7 +214,15 @@ async fn the_past_is_looked_through_while_the_state_is_free() {
         // One message an hour, six weeks long. One of the ideas was talked about at the beginning.
         let messages: Vec<Value> = (0..1000)
             .map(|at| {
-                let text = if at == 3 { "Tell me about idea-77.".to_owned() } else { format!("The seedlings need water, number {at}.") };
+                let text = if at == 3 {
+                    "Tell me about idea-77.".to_owned()
+                } else if at == 5 {
+                    "My sister Rosa lives in Lisbon.".to_owned()
+                } else if at == 7 {
+                    "I always prefer tea in the morning.".to_owned()
+                } else {
+                    format!("The seedlings need water, number {at}.")
+                };
                 json!({"role": if at % 2 == 0 { "assistant" } else { "user" }, "text": text, "time": NOW - (1000 - at) * 3_600_000, "runId": format!("r{at}")})
             })
             .collect();
@@ -225,15 +234,16 @@ async fn the_past_is_looked_through_while_the_state_is_free() {
     }
     let options = Options { now: Some(Arc::new(|| NOW)), battery: Some(Arc::new(|| false)), timer: false, ..Options::default() };
     let upkeep = Upkeep::new(&ws, Links::default(), options);
-    for pass in [Arc::new(Dream) as Arc<dyn Pass>].into_iter().chain(feed::passes()) {
+    for pass in [Arc::new(Dream) as Arc<dyn Pass>].into_iter().chain(feed::passes()).chain(memory::passes()).chain(people::passes()) {
         upkeep.register_pass(pass).expect("registered");
     }
     let store = ws.store();
-    for pass in ["feed-taste", "dream"] {
+    for pass in ["feed-taste", "dream", "people", "consolidate"] {
         store.flush().await.expect("written");
         store.rest(&std::collections::HashSet::new());
         let (held, all) = (store.message_page_reads_held(), store.message_page_reads());
-        let options = RunOptions { bot_id: Some("pip".into()), trigger: Some("nightly".into()), ..RunOptions::default() };
+        let bot_id = (pass != "people").then(|| "pip".to_owned());
+        let options = RunOptions { bot_id, trigger: Some("nightly".into()), ..RunOptions::default() };
         let answer = upkeep.run_pass(pass, options).await.expect("ran");
         assert_eq!(answer.text("skipped"), None, "{pass}: {answer}");
         assert!(store.message_page_reads() - all >= 8, "{pass}: it looks through the whole chat");
@@ -241,6 +251,10 @@ async fn the_past_is_looked_through_while_the_state_is_free() {
     }
     let taste = fs::read_to_string(dir.path().join("data/memory/pip/feed-taste.md")).expect("the summary");
     assert!(taste.contains("1 discussed"), "{taste}");
+    let people = fs::read_to_string(dir.path().join("data/memory/@owner/people/index.json")).expect("the people");
+    assert!(people.contains("Rosa"), "{people}");
+    let notes = bk_memory::files::read_bot_daily_entries(&dir.path().join("data"), "pip", None, None);
+    assert!(notes.iter().any(|note| note.text("text") == Some("I always prefer tea in the morning.")), "{notes:?}");
     let asked = engine.asked.lock().last().expect("a question").1.clone();
     let day = |at: usize| asked.contains(&format!("number {at}."));
     assert_eq!([day(967), day(968), day(991), day(992)], [false, true, true, false], "the dream is of the whole day before: {asked}");

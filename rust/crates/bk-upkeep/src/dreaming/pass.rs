@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     jsre::{re, test},
-    memory::{Env, with_env},
+    memory::{Env, with_copy},
     passes::{Cadence, Ctx, DueCtx, Fut, Pass},
     runner::ModelAsk,
     staging::promote::Outcome,
@@ -93,7 +93,7 @@ impl Pass for Dream {
             let Some(bot_id) = due.bot_id.filter(|id| is_bot_id(id)) else { return Ok(false) };
             let zone = zone_of(due.time_zone);
             let lately = Lately::look(due.upkeep, bot_id, due.now, zone)?;
-            with_env(due.upkeep, |env| Ok(pick_target_date(env, bot_id, due.now, zone, false, env.ground.host_id(), due.trigger, &lately).is_some()))
+            with_copy(due.upkeep, |env| Ok(pick_target_date(env, bot_id, due.now, zone, false, env.ground.host_id(), due.trigger, &lately).is_some()))
         })
     }
 
@@ -101,7 +101,7 @@ impl Pass for Dream {
         Box::pin(async move {
             let Some(bot_id) = ctx.bot_id.as_deref().filter(|id| is_bot_id(id)) else { return Ok(None) };
             let lately = Lately::look(&ctx.upkeep, bot_id, ctx.now, zone_of(&ctx.time_zone))?;
-            let Some(prep) = with_env(&ctx.upkeep, |env| Ok(prepare(env, ctx, bot_id, &lately)))? else { return Ok(None) };
+            let Some(prep) = with_copy(&ctx.upkeep, |env| Ok(prepare(env, ctx, bot_id, &lately)))? else { return Ok(None) };
             let completion = ctx
                 .ask_model(ModelAsk {
                     instructions: "Return strict JSON only. No prose outside JSON.".into(),
@@ -112,14 +112,14 @@ impl Pass for Dream {
                 .await?;
             let Some(parsed) = parse_model_json(&completion.text, None) else { return Ok(None) };
             let cost = completion.api_cost;
-            with_env(&ctx.upkeep, |env| Ok(assemble(env, ctx, bot_id, &prep, &parsed, cost)))
+            with_copy(&ctx.upkeep, |env| Ok(assemble(env, ctx, bot_id, &prep, &parsed, cost)))
         })
     }
 
     fn on_promoted<'a>(&'a self, ctx: &'a Ctx, _promoted: &'a Outcome, _change_set: &'a Value) -> Fut<'a, Result<()>> {
         Box::pin(async move {
             if let Some(bot_id) = ctx.bot_id.as_deref() {
-                with_env(&ctx.upkeep, |env| Ok(prune_old_dreams(env, bot_id, DREAM_MAX_NIGHTS)))?;
+                with_copy(&ctx.upkeep, |env| Ok(prune_old_dreams(env, bot_id, DREAM_MAX_NIGHTS)))?;
             }
             Ok(())
         })

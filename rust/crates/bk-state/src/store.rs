@@ -133,6 +133,9 @@ const LONG: Duration = Duration::from_millis(250);
 /// The same for work on the tables that aren't part of the state.
 const LONG_QUERY: Duration = Duration::from_secs(1);
 
+/// So many turns are copied before others have the state again: a few milliseconds of work on a slow computer.
+const RUNS_AT_ONCE: usize = 1000;
+
 /// What was read back of histories while this thread has the state.
 #[derive(Clone, Copy, Debug, Default)]
 struct ReadBack {
@@ -338,6 +341,41 @@ impl Store {
         let holding = Holding::new();
         let held = Some(self.held.write());
         Writing { held, store: self, begun: Instant::now(), holding }
+    }
+
+    /// The state as it is now, to look through while everyone else goes on: for who reads files, or a whole history, to decide
+    /// something. The saved forks of the chats and the steps of the turns aren't in it, and a turn has the fields named here alone.
+    /// There can be tens of thousands of turns, so they are copied a part at a time, and others have the state in between.
+    #[track_caller]
+    pub fn copy(&self, of_a_run: &[&str]) -> State {
+        let copy = self.read().copy_but_runs();
+        let mut runs: Vec<Run> = Vec::new();
+        let mut last: Option<String> = None;
+        loop {
+            let state = self.read();
+            let all = state.runs();
+            // New ones come in front, so it goes from the end to the front, and a place is counted from the end. When some
+            // went meanwhile, the place of the one that was copied last is looked up.
+            let is_last = |run: &Run| last.as_ref() == Some(&run.id);
+            let place = all.len().checked_sub(runs.len()).filter(|at| all.get(*at).is_some_and(is_last)).or_else(|| all.iter().position(is_last));
+            let before = place.unwrap_or_else(|| {
+                runs.clear();
+                all.len()
+            });
+            let from = before.saturating_sub(RUNS_AT_ONCE);
+            runs.extend(all[from..before].iter().rev().map(|run| run.only(of_a_run)));
+            if from == 0 {
+                break;
+            }
+            last = Some(all[from].id.clone());
+        }
+        runs.reverse();
+        copy.with_runs(runs)
+    }
+
+    /// Whether this thread has the state. Who is about to read many files asks for a [`Self::copy`] instead.
+    pub fn is_held() -> bool {
+        HELD.get()
     }
 
     /// Reads messages that are on disk alone into memory while the state is free, so that whoever is about to look at them

@@ -613,3 +613,92 @@ async fn what_is_read_ahead_is_there_when_the_state_is_held() {
     assert!(!store.rest(&HashSet::new()));
     assert_eq!(store.read().chat("a").unwrap().messages.in_memory(), 6);
 }
+
+/// A pass that reads files or a whole history works on a copy, and nobody waits for it.
+#[cfg(debug_assertions)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_is_looked_through_while_the_state_is_free() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path(), Options::default()).unwrap();
+    {
+        let mut state = store.write();
+        let chat = json!({"id": "a", "botId": "ada", "title": "Tea", "savedForks": {"f": {"messages": ["long"]}}, "folder": "Home"});
+        let messages: Vec<Message> = (0..1000).map(|at| Message::new("user", format!("a{at}"), at)).collect();
+        state.push_chat(Chat { messages: messages.into(), ..Chat::from_map(chat.as_object().cloned().unwrap()) });
+        let run = json!({"id": "r", "chatId": "a", "status": "Completed", "scheduleId": "s", "thoughts": "long", "steps": [{"id": "s1", "name": "shell"}]});
+        state.add_run(Run::from_map(run.as_object().cloned().unwrap()));
+        state.settings_mut()["theme"] = "dark".into();
+        *state.docs_mut(Docs::Spaces) = vec![json!({"id": "home"})];
+    }
+    store.flush().await.unwrap();
+    assert!(!store.rest(&HashSet::new()), "all of it is on disk");
+
+    let copy = store.copy(&["id", "chatId", "scheduleId"]);
+    assert!(!Store::is_held());
+    // Somebody changes it meanwhile, and has to wait for nobody.
+    store.write().chat_mut("a").unwrap().title = Some("Coffee".into());
+    let chat = copy.chat("a").unwrap();
+    assert_eq!(Value::Object(chat.to_map_without(&["messages"])), json!({"id": "a", "botId": "ada", "title": "Tea", "time": 0, "folder": "Home"}));
+    assert_eq!(Value::Object(copy.run("r").unwrap().to_map()), json!({"id": "r", "chatId": "a", "time": 0, "scheduleId": "s"}));
+    assert_eq!((copy.settings().text("theme"), copy.docs(Docs::Spaces).len()), (Some("dark"), 1));
+    assert_eq!(chat.messages.iter().filter_map(|message| message.text.clone()).count(), 1000);
+    assert_eq!((store.message_page_reads() >= 8, store.message_page_reads_held()), (true, 0));
+    assert_eq!(store.read().chat("a").unwrap().messages.in_memory(), 6, "what was read is the copy's alone");
+    let held = store.read();
+    assert!(Store::is_held());
+    drop(held);
+}
+
+/// Turns are added and removed while the others are copied, and nobody waits for all of them: every turn that was there the whole
+/// time is in the copy, once and in its place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_has_every_turn_although_others_come_and_go() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct Done<'a>(&'a AtomicBool);
+    impl Drop for Done<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path(), Options::default()).unwrap();
+    let run = |id: String| Run { id, chat_id: "a".into(), ..Run::default() };
+    {
+        let mut state = store.write();
+        (0..5000).for_each(|at| state.add_run(run(format!("{}-{at}", if at % 7 == 0 { "goes" } else { "stays" }))));
+    }
+    let named =
+        |state: &bk_state::State, name: &str| -> Vec<String> { state.runs().iter().filter(|run| run.id.starts_with(name)).map(|run| run.id.clone()).collect() };
+    let before = store.copy(&["id"]);
+    let (stay, go) = (named(&before, "stays"), named(&before, "goes").len());
+    let done = AtomicBool::new(false);
+    let mut in_between = 0;
+    std::thread::scope(|scope| {
+        // Also when a check fails, or the other thread would go on for ever.
+        let _done = Done(&done);
+        scope.spawn(|| {
+            // With every fifth new turn the oldest of those that go is removed.
+            for at in 1.. {
+                if done.load(Ordering::Relaxed) {
+                    break;
+                }
+                let mut state = store.write();
+                state.add_run(run(format!("new-{at}")));
+                if at % 5 == 0 {
+                    let gone = state.runs().iter().rev().find(|run| run.id.starts_with("goes")).map(|run| run.id.clone());
+                    state.retain_runs(|run| Some(&run.id) != gone.as_ref());
+                }
+            }
+        });
+        for _ in 0..40 {
+            let copy = store.copy(&["id"]);
+            assert_eq!(named(&copy, "stays"), stay);
+            let ids: HashSet<&str> = copy.runs().iter().map(|run| &*run.id).collect();
+            assert_eq!(ids.len(), copy.runs().len(), "a turn is in it twice");
+            let newest = named(&copy, "new").first().map_or(0, |id| id["new-".len()..].parse::<usize>().unwrap());
+            // One that was removed before the newest came: others had the state in between.
+            in_between += usize::from(named(&copy, "goes").len() > go.saturating_sub(newest / 5));
+        }
+    });
+    assert!(in_between > 0, "everyone waited until all turns were copied");
+}

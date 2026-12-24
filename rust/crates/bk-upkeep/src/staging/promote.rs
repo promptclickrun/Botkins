@@ -233,6 +233,11 @@ pub fn promote_staged(cx: &Cx, run_dir: &Path, options: &Promote) -> Result<Outc
     let run_id = peek.text("runId").unwrap_or_default().to_owned();
     let owner_too = peek.list("scopes").iter().any(|scope| scope.as_str() == Some("owner"));
 
+    // Each new entry of memory names the message it comes from, and that message is checked once more below.
+    let mut said = Vec::new();
+    peek.list("targets").iter().for_each(|target| messages_named(target.at("ops"), &mut said));
+    cx.ws.store().read_ahead(|_| said);
+
     let fx = Effects::new(&*cx.links.neighbours);
     let outcome = {
         let mut state = cx.ws.write();
@@ -289,6 +294,23 @@ pub fn promote_staged(cx: &Cx, run_dir: &Path, options: &Promote) -> Result<Outc
     };
     fx.replay();
     Ok(outcome)
+}
+
+/// The messages that the sources in a value name, as the chat and the place in it.
+fn messages_named(value: &Value, found: &mut Vec<(String, std::ops::Range<usize>)>) {
+    match value {
+        Value::Array(items) => items.iter().for_each(|item| messages_named(item, found)),
+        Value::Object(fields) => {
+            if fields.text("type") == Some("chat")
+                && let Some(chat) = fields.filled("chatId")
+                && let Some(at) = fields.at("message").as_u64().and_then(|at| usize::try_from(at).ok())
+            {
+                found.push((chat.to_owned(), at..at.saturating_add(1)));
+            }
+            fields.values().for_each(|item| messages_named(item, found));
+        }
+        _ => {}
+    }
 }
 
 /// Steps 1 to 6 of the promote. `None` when the grant was taken away halfway.
