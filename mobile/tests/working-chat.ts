@@ -33,7 +33,8 @@ const icons = new Proxy({}, { get: (_target, key) => String(key) });
 const BOTS = [];
 const bubble = phoneModule("../src/features/chat/LiveBubble", {
   "react-native": native, "lucide-react-native": icons, "@/features/market/art": { BrandIcon: "BrandIcon" },
-  "@/ui": { ...ui, BotAvatar: "BotAvatar" }, "./Ripple": rippleModule, "./WorkRows": { KIND_ICONS: {} },
+  "@/composio/store": { useComposio: () => undefined },
+  "@/ui": { ...ui, AppLogo: "AppLogo", BotAvatar: "BotAvatar" }, "./Ripple": rippleModule, "./WorkRows": { KIND_ICONS: {} },
 });
 const { LiveWork } = phoneModule("../src/features/chat/LiveSegment", {
   "./LiveBubble": bubble, "@/state/hooks": { useBots: () => BOTS }, "./WorkRows": { StepLine: "StepLine" },

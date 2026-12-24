@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "esbuild";
-import { activeCalls, bubbleSize, groupMarks, liveMark, markLeft } from "../src/shared/liveMark.ts";
+import { activeCalls, bubbleSize, groupMarks, liveMark, liveMarks, markLeft, markWords } from "../src/shared/liveMark.ts";
 
 globalThis.window ??= { botkins: {} };
 const outFile = join(new URL(".", import.meta.url).pathname, `.live-mark-bundle-${process.pid}.mjs`);
@@ -48,6 +48,29 @@ test("an app shows its icon, a search its kind, a bot its face, and anything els
   assert.equal(mark(call("9", "mcp__botkins__ask_teammate", { input: '{"teammate":"@proof"}' })).key, "bot:proof", "before the ask is linked to its call");
   assert.equal(mark(call("9", "ask_teammate", { input: "{" })).key, "tool:helper");
   assert.equal(mark(call("9", "subagent_run")).key, "tool:helper");
+});
+
+test("a Composio call shows the apps it works in, with the logos of the Apps screen", () => {
+  const kits = new Map([["composio", "Composio"], ["gmail", "Gmail"], ["googlecalendar", "Google Calendar"], ["reddit", "Reddit"], ["reddit_ads", "Reddit Ads"], ["microsoft_teams", "Microsoft Teams"]]
+    .map(([slug, name]) => [slug, { slug, name, logo: "https://logos.composio.dev/api/" + slug }]));
+  const of = (tool, input, more = {}) => liveMarks(call("1", "composio__" + tool, { input: typeof input === "string" ? input : JSON.stringify(input) }), { run: undefined, bots, line: { marks: ["composio"] }, iconOf: () => undefined, tool: "tool", kits, ...more });
+  const keys = (...args) => of(...args).map((one) => one.key).join(" ");
+  const slugs = (...names) => ({ tools: names.map((tool_slug) => ({ tool_slug, arguments: {} })) });
+  assert.equal(of("COMPOSIO_MULTI_EXECUTE_TOOL", slugs("GMAIL_FETCH_EMAILS"))[0].logo, "https://logos.composio.dev/api/gmail");
+  assert.equal(keys("COMPOSIO_MULTI_EXECUTE_TOOL", slugs("GMAIL_FETCH_EMAILS", "GOOGLECALENDAR_EVENTS_LIST", "GMAIL_SEND_EMAIL")), "logo:gmail logo:googlecalendar", "one for each app");
+  assert.equal(keys("COMPOSIO_MULTI_EXECUTE_TOOL", slugs("REDDIT_ADS_GET_REPORT", "MICROSOFT_TEAMS_LIST_CHATS")), "logo:reddit_ads logo:microsoft_teams", "the longest name wins");
+  assert.equal(keys("COMPOSIO_MULTI_EXECUTE_TOOL", '{"tools":[{"tool_slug":"GMAIL_SEND_EMAIL","arguments":{"body":"cut sh'), "logo:gmail", "an input that was cut short");
+  assert.equal(keys("COMPOSIO_GET_TOOL_SCHEMAS", { tool_slugs: ["GMAIL_SEND_EMAIL"], session_id: "x" }), "logo:gmail");
+  assert.equal(keys("COMPOSIO_REMOTE_WORKBENCH", { code_to_execute: `r, e = run_composio_tool("GMAIL_FETCH_EMAILS", {})\ns = run_composio_tool('REDDIT_GET', {})` }), "logo:gmail logo:reddit");
+  assert.equal(keys("COMPOSIO_PROXY_EXECUTE", { toolkit_slug: "reddit", endpoint: "/x" }), "logo:reddit");
+  assert.equal(keys("COMPOSIO_MANAGE_CONNECTIONS", { toolkits: [{ name: "gmail", action: "add" }] }), "logo:gmail");
+  assert.equal(keys("GMAIL_SEND_EMAIL", {}), "logo:gmail", "a server with the app's own tools");
+  assert.equal(keys("COMPOSIO_SEARCH_TOOLS", { queries: [{ use_case: "GMAIL_SEND_EMAIL" }] }), "logo:composio", "a search is Composio's own");
+  assert.equal(keys("COMPOSIO_MULTI_EXECUTE_TOOL", slugs("NOT_AN_APP")), "logo:composio", "a name that isn't in the catalog is never drawn");
+  assert.equal(keys("COMPOSIO_MULTI_EXECUTE_TOOL", slugs("GMAIL_FETCH_EMAILS"), { kits: new Map() }), "app:composio", "before the apps are loaded");
+  assert.equal(liveMarks(call("1", "read", { input: '{"tool_slug":"GMAIL_X"}' }), { run: undefined, bots, line: { marks: [] }, iconOf: () => undefined, tool: "read", kits })[0].key, "tool:read", "another tool's input says nothing");
+  assert.equal(markWords(of("COMPOSIO_MULTI_EXECUTE_TOOL", slugs("GMAIL_A", "REDDIT_B"))), "Using Gmail and Reddit");
+  assert.equal(markWords(liveMarks(call("1", "read"), { run: undefined, bots, line: { marks: [] }, iconOf: () => undefined, tool: "read", kits })), undefined);
 });
 
 test("only the turn's own calls count, and each leaves when it ends, however it ends", () => {

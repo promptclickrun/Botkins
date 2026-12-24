@@ -9,7 +9,7 @@ import { useBots } from "@/state/hooks";
 import { useApp } from "@/state/store";
 import { space, T, Tap, useTheme } from "@/ui";
 import { FEED } from "./feedModel";
-import { LiveBubble, liveTools } from "./LiveBubble";
+import { LiveBubble, liveTools, useComposioKits } from "./LiveBubble";
 import { foldStory, WORK_LINE } from "./fold";
 import { flipFold, TrailList, useFoldOpen } from "./FoldRow";
 import { StepLine } from "./WorkRows";
@@ -41,7 +41,7 @@ export function LiveWork({ chatId, ripple, status }: {
   const counts = workCounts(rows);
   const active = useMemo(() => tools ? liveCalls(run) : [], [run, tools]);
   const bots = useBots();
-  const now = liveTools(active, run, bots);
+  const now = liveTools(active, run, bots, useComposioKits(active));
   // The calls are grouped only while the log is open.
   const trail = useMemo(() => {
     if (!open || !run) return null;

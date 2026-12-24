@@ -7,6 +7,7 @@ import { settingsHostId, settingsState } from "./settingsHost";
 import { recordTypesFor, sourceTrust, type SourceTrust } from "./shared/sourceTrust";
 import SourceTrustField from "./SourceTrustField";
 import { InstallBotsPicker, resolveInstallTarget, validInstallBots, type InstallBotsSelection, type InstallTarget } from "./InstallBotsPicker";
+import { AppLogo } from "./AppLogo";
 import type { ComposioAccount, ComposioCatalog, ComposioToolkit, InstallBotsScope, McpServer, State } from "./types";
 import MacTools from "./MacTools";
 import { CatalogBrowser, CatalogEntryPage, reloadMcpCatalog, useMcpCatalog } from "./McpCatalog";
@@ -22,7 +23,6 @@ const api = window.botkins;
 /** Named by the computer's app when it can read and connect Composio apps. */
 export const COMPOSIO_APPS = "composio-apps-v1";
 const MCP_URL = "https://connect.composio.dev/mcp";
-const LOGOS = "https://logos.composio.dev/";
 const RESULTS = 60;
 /** How many apps one status load asks about, and how long an app's accounts stay fresh. */
 const STATUS_CAP = 50;
@@ -317,23 +317,6 @@ function searchApps(toolkits: ComposioToolkit[], query: string, limit = Infinity
 
 // ── Pieces ──────────────────────────────────────────────────────────────────────────────────
 
-/** An app's logo, or its first letter on a tile when there is none or it doesn't load. */
-export function AppLogo({ app, size = 40 }: { app: Pick<ComposioToolkit, "name" | "logo">; size?: number }) {
-  const [broken, setBroken] = useState(false);
-  const style = { width: size, height: size, borderRadius: Math.round(size * 0.24) };
-  // The window's policy lets pictures in from Composio's logo address only (index.html); any other is a letter.
-  if (!app.logo || !app.logo.startsWith(LOGOS) || broken)
-    return (
-      <span className="app-logo app-logo-letter" style={{ ...style, fontSize: Math.round(size * 0.42) }} aria-hidden="true">
-        {(app.name.match(/[\p{L}\p{N}]/u)?.[0] ?? "?").toUpperCase()}
-      </span>
-    );
-  return (
-    <span className="app-logo" style={style} aria-hidden="true">
-      <img src={app.logo} alt="" loading={size >= 48 ? "eager" : "lazy"} referrerPolicy="no-referrer" onError={() => setBroken(true)} />
-    </span>
-  );
-}
 const Tick = () => (
   <span className="app-check" aria-hidden="true">
     <Check size={11} strokeWidth={3.4} />
