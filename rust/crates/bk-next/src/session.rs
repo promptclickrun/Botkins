@@ -83,6 +83,8 @@ pub struct Session {
     pub(crate) work: tokio::sync::Mutex<()>,
     /// Keeps messages added to a running turn in the order they were sent.
     pub(crate) steering: tokio::sync::Mutex<()>,
+    /// Held while it is settled what a compaction keeps: requests of one chat can come at the same time.
+    pub(crate) settling: tokio::sync::Mutex<()>,
     pub(crate) state: Mutex<State>,
 }
 
@@ -95,7 +97,10 @@ pub struct State {
     /// The conversation so far, for an engine session that doesn't have it: told once, with the next message.
     pub lost: String,
     pub connections: Vec<Connection>,
+    /// How much of its model a chat can fill, in tokens.
     pub window: Option<u64>,
+    /// What the chat keeps when it is compacted.
+    pub(crate) compacting: crate::kept::Compacting,
     pub images: bool,
     pub plan_mode: bool,
     pub live: Live,
@@ -153,6 +158,7 @@ impl Session {
             workspace,
             work: tokio::sync::Mutex::new(()),
             steering: tokio::sync::Mutex::new(()),
+            settling: tokio::sync::Mutex::new(()),
             state: Mutex::new(State {
                 spec: None,
                 engine: None,
@@ -161,6 +167,7 @@ impl Session {
                 lost: String::new(),
                 connections: Vec::new(),
                 window: None,
+                compacting: Default::default(),
                 images: true,
                 plan_mode: false,
                 live: Live::default(),
@@ -417,7 +424,7 @@ impl Session {
         state.closed = false;
         state.plan_mode = spec.native_plan;
         if let Ok(host) = &host {
-            self.tell_compaction(host, &spec, state.window);
+            self.tell_compaction(host, &spec);
         }
         let policy = spec.claude_policy.clone();
         state.spec = Some(spec);
@@ -481,8 +488,7 @@ impl Session {
         host.keep(self);
         self.binding(spec);
         if let Some(spec) = self.spec() {
-            let window = self.lock().window;
-            self.tell_compaction(&host, &spec, window);
+            self.tell_compaction(&host, &spec);
         }
         Ok(())
     }
@@ -843,6 +849,16 @@ impl Session {
                 }
             }) as Arc<dyn Fn(Value) + Send + Sync>
         };
+        let weak = Arc::downgrade(self);
+        let history: crate::registry::HistoryHook = Arc::new(move |ask| {
+            let session = weak.upgrade();
+            Box::pin(async move {
+                match session {
+                    Some(session) => session.history(ask).await,
+                    None => Default::default(),
+                }
+            })
+        });
         let ready = host.cache_warming();
         let handle = self.warm_gate();
         let entry = SessionEntry {
@@ -858,6 +874,7 @@ impl Session {
             denied_native_tools: denied,
             can_warm: Arc::new(move || ready && handle()),
             on_warm: Some(on_warm),
+            history: Some(history),
         };
         let window = self.lock().window;
         host.gateway.context(&self.bridge, json!({"contextWindow":window,"compaction":spec.compaction,"temporary":spec.temporary}));
@@ -891,7 +908,7 @@ impl Session {
             return Err(Failure::new("This model's connection isn't available on this computer. Choose another model."));
         }
         let (window, images) = self.model_facts(&found, &connection, &model_id);
-        self.tell_compaction(host, &spec, window);
+        self.tell_compaction(host, &spec);
         host.ensure_model(server, &spec.folder, &found, &connection, &model_id).await?;
         {
             let mut state = self.lock();
@@ -978,22 +995,15 @@ impl Session {
         Ok(id)
     }
 
-    /// The engine has one compaction setting, made of what the open chats want. A temporary chat has no say in it.
-    /// With its model's window known, a chat also says how much of it is kept word for word.
-    fn tell_compaction(&self, host: &Host, spec: &Spec, window: Option<u64>) {
-        let setting = (!spec.temporary).then(|| {
-            let mut setting = spec.compaction.clone();
-            if let (Some(window), Some(fields)) = (window, setting.as_object_mut()) {
-                fields.insert("contextWindow".into(), window.into());
-            }
-            setting
-        });
-        host.set_compaction(&self.id, setting);
+    /// The engine has one setting for when it compacts a chat, the one that was told last. A temporary chat has no
+    /// say in it.
+    fn tell_compaction(&self, host: &Host, spec: &Spec) {
+        host.set_compaction(&self.id, (!spec.temporary).then(|| spec.compaction.clone()));
     }
 
     fn model_facts(&self, found: &[Connection], connection: &str, model: &str) -> (Option<u64>, bool) {
         let facts = found.iter().find(|entry| entry.name == connection).and_then(|entry| entry.models.iter().find(|fact| fact.id == model));
-        let window = facts.and_then(|facts| facts.context_window).filter(|window| *window > 0);
+        let window = facts.and_then(crate::gateway::ModelFacts::room);
         let images = facts.is_none_or(|facts| facts.input.is_empty() || facts.input.iter().any(|kind| kind == "image"));
         (window, images)
     }
@@ -1055,7 +1065,7 @@ impl Session {
         let model_id = spec.model.get("model").and_then(Value::as_str).unwrap_or_default().to_owned();
         self.lock().connections.clone_from(&found);
         let (window, images) = self.model_facts(&found, &connection, &model_id);
-        self.tell_compaction(host, spec, window);
+        self.tell_compaction(host, spec);
         host.ensure_model(server, &spec.folder, &found, &connection, &model_id).await?;
         {
             let mut state = self.lock();

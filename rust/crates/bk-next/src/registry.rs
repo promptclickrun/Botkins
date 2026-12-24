@@ -98,7 +98,43 @@ pub struct SessionEntry {
     pub can_warm: Arc<dyn Fn() -> bool + Send + Sync>,
     /// Told what a finished keep-alive used.
     pub on_warm: Option<Arc<dyn Fn(Value) + Send + Sync>>,
+    /// Says what a compacted conversation starts with.
+    pub history: Option<HistoryHook>,
 }
+
+/// The newest thing a summary has read (`bk_gateway::history::Covers`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Covers {
+    /// The result of this tool call.
+    Call(String),
+    /// A message with this text.
+    Text(String),
+}
+
+/// What the gateway asks a session about the history in one request (`bk_gateway::history::HistoryAsk`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HistoryAsk {
+    /// The message a compacted conversation starts with, as the engine wrote it.
+    pub checkpoint: Option<String>,
+    /// Whether the request asks for a summary, and how far that will reach.
+    pub summary: bool,
+    pub covers: Option<Covers>,
+    /// The bytes of text the model reads in it.
+    pub bytes: usize,
+    /// The most the reply may be, in tokens.
+    pub reply: u64,
+}
+
+/// What the session answers.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HistoryAnswer {
+    /// What the first message is to be instead.
+    pub checkpoint: Option<String>,
+    /// The summary asked for, when there is one already.
+    pub summary: Option<String>,
+}
+
+pub type HistoryHook = Arc<dyn Fn(HistoryAsk) -> BoxFuture<HistoryAnswer> + Send + Sync>;
 
 /// The engine's session ids and what the gateway knows of each.
 #[derive(Default)]
@@ -436,6 +472,7 @@ mod tests {
             denied_native_tools: None,
             can_warm: Arc::new(|| false),
             on_warm: None,
+            history: None,
         };
         sessions.set("ses_1", entry.clone());
         sessions.delete("ses_1", Some(2));

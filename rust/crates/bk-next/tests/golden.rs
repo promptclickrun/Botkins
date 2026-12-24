@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use bk_next::{caps, config, plan, wording};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn cases(name: &str) -> Vec<Value> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden").join(format!("{name}.json"));
@@ -49,7 +49,10 @@ fn the_engines_compaction_follows_the_models_window() {
             let keep = number("keepPercent").unwrap_or_else(default_keep);
             assert_eq!(config::keep_recent_tokens(window, trigger, keep), want, "window {window}, input {input}");
         }
-        assert_eq!(&config::engine_compaction(&case["input"]), &case["engine"], "input {input}");
+        // What is kept is each chat's own to write (`kept.rs`): the engine is told the least.
+        let mut engine = case["engine"].clone();
+        engine["keep"] = json!({"tokens": 0});
+        assert_eq!(config::engine_compaction(&case["input"]), engine, "input {input}");
     }
     assert!(all.len() > 40);
 }

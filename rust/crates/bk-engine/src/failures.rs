@@ -154,7 +154,7 @@ impl TurnEngine {
         };
         if stage.is_none()
             && let Some(session) = session
-            && session.compact().await.is_ok()
+            && session.compact(None).await.is_ok()
         {
             if !turn.is_live() || ws.is_closing() {
                 return None;

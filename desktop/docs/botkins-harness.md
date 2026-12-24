@@ -213,7 +213,14 @@ regular tool list. Restricted sources-only turns, Botkins legacy and other harne
     written in last of each of the four bots used last (`warmsAhead`): their servers are connected
     and their sessions parked before the person writes.
   - *Compaction.* `compaction.triggerPercent` becomes the engine's `compaction.buffer` (the share of
-    the window kept free). `keepPercent` has no equivalent and is not mapped.
+    the window kept free). The JavaScript host doesn't map `keepPercent`. The engine has one `keep` for
+    all its chats and cuts each kept result to 1,250 characters, so the host in Rust sets that to 0 and
+    writes the kept part itself (`rust/crates/bk-next/src/kept.rs`): as a request passes the gateway, the
+    checkpoint gets the chat's newest messages from the engine, results whole, up to `keepPercent` of what
+    its own model takes in one prompt. How much that was is kept with the chat, so every later request
+    starts with the same text. After a rest, the summary goes to the engine's `/compact`, and the same
+    session goes on. A model's prompt limit, where it is less than the window, is the engine's
+    `limit.input`.
   - *Tool search.* Claude models use the bridge's tool_search, not the gateway's in-request deferral,
     because the engine names Botkins' tools with the bridge prefix.
   - *Nothing but compaction takes tool results out.* The host in Rust sends every result until the chat

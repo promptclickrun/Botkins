@@ -27,7 +27,7 @@ use crate::{
     failure::{Failure, Outcome},
     gateway::{Address, Connection, GatewayPort, Inferred, ModelFacts, Wire},
     keys::Keys,
-    registry::{Registries, ResultCall, SessionEntry},
+    registry::{Covers, HistoryAsk, HistoryHook, Registries, ResultCall, SessionEntry},
     workspace::Billing,
 };
 
@@ -351,6 +351,22 @@ fn result_filter(registries: Arc<Registries>, bridge: String) -> bk_gateway::Res
     })
 }
 
+/// The gateway's question about a conversation's start, put to its session.
+fn history_hook(hook: HistoryHook) -> Arc<bk_gateway::history::HistoryHook> {
+    use bk_gateway::history::{Covers as Reach, HistoryAnswer as Answered, HistoryAsk as Asked};
+    Arc::new(move |asked: Asked| {
+        let covers = asked.covers.map(|reach| match reach {
+            Reach::Call(id) => Covers::Call(id),
+            Reach::Text(text) => Covers::Text(text),
+        });
+        let answer = hook(HistoryAsk { checkpoint: asked.checkpoint, summary: asked.summary, covers, bytes: asked.bytes, reply: asked.reply });
+        Box::pin(async move {
+            let said = answer.await;
+            Answered { checkpoint: said.checkpoint, summary: said.summary }
+        })
+    })
+}
+
 /// How long a chat waits for the models of its plan before it opens with the one it was given.
 const LIST_WAIT: Duration = Duration::from_secs(8);
 /// How old a source's models may be before a chat that opens has them read again.
@@ -377,6 +393,7 @@ fn connection(provider: &Value) -> Connection {
         input: model.texts("input").into_iter().map(str::to_owned).collect(),
         max_tokens: model.at("maxTokens").as_u64(),
         context_window: model.at("contextWindow").as_u64(),
+        max_prompt: model.at("maxPrompt").as_u64(),
     });
     Connection {
         name: provider.text("name").unwrap_or_default().to_owned(),
@@ -404,6 +421,7 @@ fn entries_of(connection: &bk_gateway::Connection) -> Vec<Value> {
         for (key, value) in [
             ("defaultEffort", model.default_effort.clone().map(Value::from)),
             ("contextWindow", model.context_window.map(Value::from)),
+            ("maxPrompt", model.max_prompt.map(Value::from)),
             ("maxOutput", model.max_output.map(Value::from)),
         ] {
             if let Some(value) = value {
@@ -490,6 +508,7 @@ impl GatewayPort for Plans {
                 output_schema: entry.output_schema.clone(),
                 owner: Some(entry.owner),
                 can_warm: Some(Callback(Arc::new(move || can_warm()))),
+                history: entry.history.clone().map(|hook| Callback(history_hook(hook))),
                 on_warm: on_warm.map(|tell| Callback(Arc::new(move |report: WarmReport| tell(warm_usage(&report))) as Arc<dyn Fn(WarmReport) + Send + Sync>)),
             },
         );
@@ -539,6 +558,19 @@ impl GatewayPort for Plans {
     fn delete_context(&self, bridge: &str) {
         if let Some(gateway) = self.running() {
             gateway.contexts().delete(bridge);
+        }
+    }
+
+    fn kept(&self, bridge: &str) -> Option<Value> {
+        let state = self.running()?.contexts().state(bridge)?;
+        state.lock().unwrap_or_else(PoisonError::into_inner).kept.clone()
+    }
+
+    fn note_kept(&self, bridge: &str, kept: Value) {
+        let Some(gateway) = self.running() else { return };
+        if let Some(state) = gateway.contexts().state(bridge) {
+            state.lock().unwrap_or_else(PoisonError::into_inner).kept = Some(kept);
+            gateway.contexts().keep(bridge, true);
         }
     }
 

@@ -1,11 +1,13 @@
-//! When the pinned engine itself reduces a chat's context, with a model on this computer that counts what it is sent.
-//! Botkins takes no tool result out by itself, so the engine is all that keeps a long chat inside its model's window:
-//! it does so at the point the person set, and not before.
+//! When a chat is compacted and what it keeps then, on the pinned engine and through the real gateway, with models on
+//! this computer that count what they are sent. Botkins takes no tool result out by itself: a chat is whole up to the
+//! point the person set (`autoCompactPercent`), and from there has a summary and its newest part, as much of it as the
+//! person set (`compactKeepPercent`) of its own model's window.
 //!
 //! It needs the engine (`BOTKINS_TEST_ENGINE`, or a download), so it does not run by itself:
 //!
 //!     cargo test -p bk-next --test real_compaction -- --include-ignored
 
+#![cfg(feature = "gateway")]
 // The harness's own failures are asked for whole.
 #![allow(clippy::result_large_err)]
 
@@ -15,10 +17,12 @@ use std::{
 };
 
 use axum::{Router, body::Body, response::Response};
+use bk_gateway::{GatewayOptions, PlanError, history::said, request_prompt::Api, seams::*};
+use bk_ipc::BoxFuture;
 use bk_next::{
     Host, Options,
-    gateway::{Address, Connection, ModelFacts, Scripted as ScriptedGateway, Wire},
     install::EngineInstall,
+    plans::{ModelSource, Plans, Setup},
     workspace::testing::Scripted as ScriptedWorkspace,
 };
 use bk_proto::session::call;
@@ -30,9 +34,13 @@ static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(())
 
 const SUMMARY: &str = "## Objective\n- Read the files.\n\n## Next Move\n1. Go on.";
 
+/// How the message ends and begins that a compacted conversation starts with, around what is kept of it.
+const KEPT: (&str, &str) = ("\n\n<recent-context>\n", "\n</recent-context>\n</conversation-checkpoint>");
+
 /// One request as the model saw it.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct Seen {
+    model: String,
     tokens: usize,
     /// The engine asked for a summary.
     summary: bool,
@@ -41,6 +49,24 @@ struct Seen {
     files: Vec<usize>,
     /// It starts with a summary of what came before.
     compacted: bool,
+    /// What it has of the conversation beside that summary, as text.
+    kept: String,
+}
+
+impl std::fmt::Debug for Seen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let kind = if self.summary { "summary" } else { "request" };
+        write!(
+            f,
+            "{} {kind} {} tokens, compacted {}, kept {}, refused {}, files {:?}",
+            self.model,
+            self.tokens,
+            self.compacted,
+            self.kept.len() / 4,
+            self.refused,
+            self.files
+        )
+    }
 }
 
 type Log = Arc<Mutex<Vec<Seen>>>;
@@ -52,15 +78,78 @@ fn text_of(message: &Value) -> String {
     }
 }
 
-/// A model with a window of `window` tokens. To "read 3 to 7" it reads those files, all at once, and then says "Done.".
+/// A model of the tests: its window, and the most one prompt may hold when that is less.
+#[derive(Clone, Copy)]
+struct Model {
+    window: usize,
+    prompt: Option<usize>,
+}
+
+impl Model {
+    fn id(self) -> String {
+        format!("m{}", self.window)
+    }
+}
+
+fn plain(window: usize) -> Model {
+    Model { window, prompt: None }
+}
+
+/// A model that only talks, in another format than chat completions.
+fn talks(log: &Log, api: Api, request: &Value) -> Response {
+    let whole = request.to_string();
+    let compacted = whole.contains("<conversation-checkpoint>");
+    let kept = whole.split_once("<recent-context>").filter(|_| compacted).map_or("", |(_, kept)| kept).to_owned();
+    let summary = whole.contains("MUST use this format");
+    let tokens = whole.len() / 4;
+    log.lock().expect("the log").push(Seen { model: format!("{api:?}"), tokens, summary, refused: false, files: Vec::new(), compacted, kept });
+    let reply = said(api, "m", if summary { SUMMARY } else { "Done." });
+    Response::builder().header("content-type", "text/event-stream").body(Body::from(reply)).expect("a response")
+}
+
+struct Claude(Log);
+
+impl ClaudePlan for Claude {
+    fn messages(&self, request: ClaudeRequest) -> BoxFuture<Result<ClaudeAnswer, PlanError>> {
+        let body = talks(&self.0, Api::Messages, &request.body).into_body();
+        Box::pin(async move {
+            let bytes = axum::body::to_bytes(body, usize::MAX).await.expect("a body");
+            let headers = [("content-type".to_owned(), "text/event-stream".to_owned())].into();
+            Ok(ClaudeAnswer { status: 200, headers, body: Box::pin(futures_util::stream::once(async move { Ok(bytes) })) })
+        })
+    }
+
+    fn warm(&self, _model: &str) -> BoxFuture<()> {
+        Box::pin(async {})
+    }
+
+    fn set_session_policy(&self, _session: &str, _policy: Value) {}
+
+    fn clear_session(&self, _session: &str) {}
+
+    fn on_request(&self, _listener: RequestListener) -> Off {
+        Box::new(|| {})
+    }
+
+    fn on_tool_usage(&self, _listener: UsageListener) -> Off {
+        Box::new(|| {})
+    }
+}
+
+/// Models, each of which has a window. To "read 3 to 7" it reads those files, all at once, and then says "Done.".
 /// It refuses what is larger than its window, and tells the size of what it takes.
-async fn model(window: usize, files: usize, log: Log) -> String {
+async fn serve(models: Vec<Model>, files: usize, log: Log) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a free port");
     let base = format!("http://{}", listener.local_addr().expect("an address"));
     let answer = move |body: axum::body::Bytes| {
-        let log = log.clone();
+        let (log, models) = (log.clone(), models.clone());
         async move {
             let request: Value = serde_json::from_slice(&body).unwrap_or_default();
+            let model = request["model"].as_str().unwrap_or_default().to_owned();
+            let window = models.iter().find(|each| each.id() == model).map_or(0, |each| each.prompt.unwrap_or(each.window));
+            if request["input"].is_array() {
+                return talks(&log, Api::Responses, &request);
+            }
             let messages = request["messages"].as_array().cloned().unwrap_or_default();
             let tokens = (request["messages"].to_string().len() + request["tools"].to_string().len()) / 4;
             let last = messages.last().cloned().unwrap_or_default();
@@ -68,18 +157,26 @@ async fn model(window: usize, files: usize, log: Log) -> String {
             let whole = messages.iter().map(text_of).collect::<Vec<_>>().join("\n");
             let summary = said.contains("MUST use this format");
             let refused = tokens > window;
+            let start = messages.iter().map(text_of).find(|text| text.starts_with("<conversation-checkpoint>")).unwrap_or_default();
+            let kept = start.split_once(KEPT.0).and_then(|(_, rest)| rest.rsplit_once(KEPT.1)).map_or("", |(kept, _)| kept);
             log.lock().expect("the log").push(Seen {
+                model,
                 tokens,
                 summary,
                 refused,
                 files: (0..files).filter(|at| whole.contains(&format!("start-{at}.")) && whole.contains(&format!("end-{at}."))).collect(),
-                compacted: whole.contains("<conversation-checkpoint>"),
+                compacted: !start.is_empty(),
+                kept: kept.to_owned(),
             });
             if refused {
                 let error =
                     json!({"error": {"message": format!("This model's maximum context length is {window} tokens."), "code": "context_length_exceeded"}});
                 return Response::builder().status(400).header("content-type", "application/json").body(Body::from(error.to_string())).expect("a response");
             }
+            // Compacted in the middle of a turn, what was asked is answered by what follows it there.
+            let open =
+                if said.starts_with("<conversation-checkpoint>") { kept.rsplit("\n\n").next().is_some_and(|end| end.starts_with("[User]: ")) } else { true };
+            let said = if open { said.trim_end_matches(KEPT.1).to_owned() } else { String::new() };
             let asked = (last["role"] == "user" && !summary)
                 .then(|| said.rsplit("read ").next().and_then(|rest| rest.split_once(" to ")))
                 .flatten()
@@ -89,7 +186,7 @@ async fn model(window: usize, files: usize, log: Log) -> String {
                     let calls: Vec<Value> = (from..=to)
                         .enumerate()
                         .map(|(at, file)| {
-                            let input = json!({"path": format!("file-{file}.txt")}).to_string();
+                            let input = json!({"path": format!("file-{file}.txt"), "limit": 2000}).to_string();
                             json!({"index": at, "id": format!("call_{file}"), "type": "function", "function": {"name": "read", "arguments": input}})
                         })
                         .collect();
@@ -111,32 +208,60 @@ async fn model(window: usize, files: usize, log: Log) -> String {
     base
 }
 
-/// A chat on the real engine whose folder has `files` files of `size` bytes, compacted at `trigger` percent of `window`.
-async fn chat(dir: &Path, window: usize, trigger: u64, files: usize, size: usize) -> (Arc<Host>, Log) {
+/// The harness on the real engine and the real gateway, with a folder of `files` files of `size` bytes.
+struct Rig {
+    host: Arc<Host>,
+    log: Log,
+    folder: String,
+    /// The provider its chats are on.
+    provider: &'static str,
+    trigger: u64,
+    keep: u64,
+}
+
+async fn rig(dir: &Path, models: &[Model], trigger: u64, files: usize, size: usize) -> Rig {
+    rig_of(dir, Api::Chat, models, trigger, files, size).await
+}
+
+async fn rig_of(dir: &Path, api: Api, models: &[Model], trigger: u64, files: usize, size: usize) -> Rig {
+    let provider = if api == Api::Messages { "claude" } else { "openai-api" };
     let folder = dir.join("work");
     std::fs::create_dir_all(&folder).expect("a folder");
     for at in 0..files {
-        let line = format!("{}\n", "word ".repeat(16));
+        let line = format!("{}\n", "word ".repeat(80));
         let text = format!("start-{at}.\n{}end-{at}.\n", line.repeat(size / line.len()));
         std::fs::write(folder.join(format!("file-{at}.txt")), text).expect("a file");
     }
     let log = Log::default();
-    let connection = Connection {
-        name: "chatgpt".into(),
-        display: Some("ChatGPT".into()),
-        wire: Some(Wire::ChatCompletions),
-        path: "/chatgpt/s/chat".into(),
-        models: vec![ModelFacts {
-            id: "m1".into(),
-            name: Some("M1".into()),
-            input: vec!["text".into()],
-            reasoning: false,
-            max_tokens: Some(4000),
-            context_window: Some(window as u64),
-        }],
-    };
-    let address = Address { base_url: model(window, files, log.clone()).await, secret: "s".into() };
-    let gateway = Arc::new(ScriptedGateway::new(address, vec![connection]));
+    let base = serve(models.to_vec(), files, log.clone()).await;
+    let config = json!({"baseUrl": format!("{base}/v1"), "api": if api == Api::Responses { "responses" } else { "completions" }});
+    let listed: Vec<Value> = models
+        .iter()
+        .map(|model| {
+            let mut entry =
+                json!({"id": model.id(), "name": model.id(), "provider": provider, "contextWindow": model.window, "maxOutput": 4000, "vision": false});
+            if let Some(prompt) = model.prompt {
+                entry["maxPrompt"] = json!(prompt);
+            }
+            entry
+        })
+        .collect();
+    let source: ModelSource = Arc::new(move |_| {
+        let listed = listed.clone();
+        Box::pin(async move { listed })
+    });
+    let options = GatewayOptions { contexts_dir: Some(dir.join("contexts")), ..GatewayOptions::default() };
+    let talked = log.clone();
+    let gateway = Plans::with_setup(
+        options,
+        Default::default(),
+        Default::default(),
+        Arc::new(move |setup: Setup<'_>| {
+            setup.gateway.set_claude(Some(Arc::new(Claude(talked.clone()))));
+            setup.gateway.keyed().settings.configure("openai-api", &config).expect("a service");
+        }),
+    )
+    .with_models(provider, source);
     // One copy of the engine for the tests of this run.
     let bin = std::env::temp_dir().join("botkins-test-engine");
     if let Some(engine) = std::env::var_os("BOTKINS_TEST_ENGINE") {
@@ -148,19 +273,63 @@ async fn chat(dir: &Path, window: usize, trigger: u64, files: usize, size: usize
         }
     }
     let install = EngineInstall::new(bin).expect("an install");
-    let mut options = Options::new(dir.join("botkins-harness"), ScriptedWorkspace::new(), gateway, install);
+    let mut options = Options::new(dir.join("botkins-harness"), ScriptedWorkspace::new(), Arc::new(gateway), install);
     options.compute = Some(bk_compute::Compute::open(dir.join("ledger"), bk_compute::Options::default()).expect("a ledger"));
     let host = Host::new(options).await.expect("a host");
-    let spec = json!({"sessionId": "chat", "folder": folder.to_string_lossy(), "model": {"model": "m1", "provider": "chatgpt", "source": "chatgpt"},
-        "approval": "all", "instructions": "Be brief.", "compaction": {"triggerPercent": trigger, "keepPercent": 20}});
-    bk_next::dispatch(&host, call::OPEN, json!({"spec": spec}), CancellationToken::new()).await.expect("opened");
-    (host, log)
+    Rig { host, log, folder: folder.to_string_lossy().into_owned(), provider, trigger, keep: 20 }
 }
 
-async fn say(host: &Arc<Host>, turn: usize, prompt: &str) {
-    let message = json!({"sessionId": "chat", "turn": format!("t{turn}"), "message": {"prompt": prompt}});
-    let answer = bk_next::dispatch(host, call::SEND, message, CancellationToken::new()).await.expect("a reply");
-    assert_eq!(answer["text"], "Done.", "{prompt}");
+impl Rig {
+    async fn call(&self, method: &str, params: Value) -> Value {
+        bk_next::dispatch(&self.host, method, params, CancellationToken::new()).await.unwrap_or_else(|error| panic!("{method}: {}", error.message))
+    }
+
+    /// Opens a chat, named after its model.
+    async fn open(&self, model: Model) {
+        let id = model.id();
+        let spec = json!({"sessionId": id, "folder": self.folder, "model": {"model": id, "provider": self.provider, "source": self.provider},
+            "approval": "all", "instructions": "Be brief.", "compaction": {"triggerPercent": self.trigger, "keepPercent": self.keep}});
+        self.call(call::OPEN, json!({"spec": spec})).await;
+    }
+
+    async fn say(&self, model: Model, turn: usize, prompt: &str) {
+        let message = json!({"sessionId": model.id(), "turn": format!("t{turn}"), "message": {"prompt": prompt}});
+        let answer = self.call(call::SEND, message).await;
+        assert_eq!(answer["text"], "Done.", "{prompt}");
+    }
+
+    /// The requests of one chat's conversation itself.
+    fn turns(&self, model: Model) -> Vec<Seen> {
+        turns(&self.log).into_iter().filter(|seen| seen.model == model.id()).collect()
+    }
+}
+
+/// A chat on a model with this window.
+async fn chat(dir: &Path, window: usize, trigger: u64, files: usize, size: usize) -> (Rig, Log) {
+    let rig = rig(dir, &[plain(window)], trigger, files, size).await;
+    rig.open(plain(window)).await;
+    let log = rig.log.clone();
+    (rig, log)
+}
+
+/// What a chat kept is `percent` of its window, less at most one of its files, and its newest part, in one piece.
+fn assert_kept(seen: &[Seen], window: usize, percent: usize, file: usize, what: &str) {
+    assert!(seen.iter().all(|seen| !seen.refused), "{what}: a request was too large");
+    let first = seen.iter().position(|seen| seen.compacted).unwrap_or_else(|| panic!("{what}: never compacted"));
+    let (tokens, most) = (seen[first].kept.len() / 4, window * percent / 100);
+    println!("{what}: kept {tokens} of {most} tokens");
+    assert!(tokens <= most * 105 / 100 && tokens + file * 5 / 4 >= most * 90 / 100, "{what}: kept {tokens} tokens, and the setting says {most}");
+    let files = &seen[first].files;
+    let newest = seen[first - 1].files.last().expect("a file");
+    assert!(files.len() > 1 && files.windows(2).all(|two| two[0] + 1 == two[1]) && files.last() >= Some(newest), "{what}: {files:?} up to {newest}");
+    // Nothing that was read last is ever missing, also after the next compaction.
+    for two in seen.windows(2).filter(|two| two[1].compacted) {
+        let (files, newest) = (&two[1].files, two[0].files.last());
+        assert!(files.last() >= newest && files.windows(2).all(|two| two[0] + 1 == two[1]), "{what}: {files:?} after {newest:?}");
+    }
+    // From then on every request starts the same, up to the next compaction.
+    let next = seen[first..].iter().take_while(|each| each.kept == seen[first].kept).count();
+    assert!(next == seen.len() - first || next > 1, "{what}: the start of the conversation changed");
 }
 
 /// The requests of the conversation itself.
@@ -180,9 +349,9 @@ async fn a_long_chat_is_whole_until_the_set_point_and_compacted_there() {
     let dir = tempfile::tempdir().expect("a folder");
     // Five files of 5,000 tokens for each turn: 100,000 tokens are reached with the fourth.
     let (window, files) = (200_000, 35);
-    let (host, log) = chat(dir.path(), window, 50, files, 20_000).await;
+    let (rig, log) = chat(dir.path(), window, 50, files, 20_000).await;
     for turn in 0..7 {
-        say(&host, turn, &format!("read {} to {}", turn * 5, turn * 5 + 4)).await;
+        rig.say(plain(window), turn, &format!("read {} to {}", turn * 5, turn * 5 + 4)).await;
     }
     println!("{}", shown(&log));
     let turns = turns(&log);
@@ -202,12 +371,15 @@ async fn a_long_chat_is_whole_until_the_set_point_and_compacted_there() {
 #[ignore = "needs the engine, which it downloads"]
 async fn a_small_window_does_not_overflow() {
     let _turn = ONE_AT_A_TIME.lock().await;
-    for (window, trigger) in [(32_000, 50), (32_000, 95), (64_000, 50), (64_000, 95)] {
+    for (window, trigger, keep) in [(32_000, 50, 20), (32_000, 95, 20), (64_000, 50, 20), (64_000, 95, 20), (64_000, 95, 85)] {
         let dir = tempfile::tempdir().expect("a folder");
-        let (host, log) = chat(dir.path(), window, trigger, 30, 10_000).await;
-        say(&host, 0, "read 0 to 1").await;
-        say(&host, 1, "read 2 to 21").await;
-        say(&host, 2, "read 22 to 24").await;
+        let mut rig = rig(dir.path(), &[plain(window)], trigger, 30, 10_000).await;
+        rig.keep = keep;
+        rig.open(plain(window)).await;
+        let log = rig.log.clone();
+        rig.say(plain(window), 0, "read 0 to 1").await;
+        rig.say(plain(window), 1, "read 2 to 21").await;
+        rig.say(plain(window), 2, "read 22 to 24").await;
         println!("{window} at {trigger}%\n{}", shown(&log));
         let seen = log.lock().expect("the log").clone();
         assert!(seen.iter().all(|seen| !seen.refused), "{window} at {trigger}%: a request was too large");
@@ -221,9 +393,9 @@ async fn a_small_window_does_not_overflow() {
 async fn twenty_results_of_one_turn_are_there_for_the_next() {
     let _turn = ONE_AT_A_TIME.lock().await;
     let dir = tempfile::tempdir().expect("a folder");
-    let (host, log) = chat(dir.path(), 1_000_000, 50, 20, 50_000).await;
-    say(&host, 0, "read 0 to 19").await;
-    say(&host, 1, "what did the third one say?").await;
+    let (rig, log) = chat(dir.path(), 1_000_000, 50, 20, 50_000).await;
+    rig.say(plain(1_000_000), 0, "read 0 to 19").await;
+    rig.say(plain(1_000_000), 1, "what did the third one say?").await;
     println!("{}", shown(&log));
     let turns = turns(&log);
     let last = turns.last().expect("a request");
@@ -231,4 +403,115 @@ async fn twenty_results_of_one_turn_are_there_for_the_next() {
     assert!(last.tokens > 240_000, "{}", last.tokens);
     assert!(turns.iter().all(|seen| !seen.compacted && !seen.refused));
     assert!(log.lock().expect("the log").iter().all(|seen| !seen.summary), "nothing was summarized");
+}
+
+/// Large, middling and small windows: each chat keeps what the setting says of its own, also when the summary was
+/// written ahead of time.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the engine, which it downloads"]
+async fn a_compacted_chat_keeps_its_share_of_the_window() {
+    let _turn = ONE_AT_A_TIME.lock().await;
+    for (window, size) in [(1_000_000, 48_000), (200_000, 16_000), (64_000, 4_800)] {
+        let dir = tempfile::tempdir().expect("a folder");
+        let (rig, log) = chat(dir.path(), window, 50, 60, size).await;
+        for turn in 0..12 {
+            rig.say(plain(window), turn, &format!("read {} to {}", turn * 5, turn * 5 + 4)).await;
+        }
+        println!("{window}\n{}", shown(&log));
+        assert_kept(&rig.turns(plain(window)), window, 20, size / 4, &window.to_string());
+    }
+}
+
+/// Two chats at once whose models have different windows: neither has the other's share.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the engine, which it downloads"]
+async fn chats_with_different_windows_keep_their_own_share() {
+    let _turn = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().expect("a folder");
+    let (large, small) = (plain(400_000), plain(64_000));
+    let rig = rig(dir.path(), &[large, small], 50, 60, 16_000).await;
+    rig.open(large).await;
+    rig.open(small).await;
+    for turn in 0..12 {
+        let (from, both) = (turn * 5, format!("read {} to {}", turn * 5, turn * 5 + 4));
+        // The small one reads one file a turn.
+        let one = format!("read {} to {}", from / 5, from / 5);
+        tokio::join!(rig.say(large, turn, &both), rig.say(small, turn, &one));
+    }
+    println!("{}", shown(&rig.log));
+    assert_kept(&rig.turns(large), large.window, 20, 4_000, "the large one");
+    assert_kept(&rig.turns(small), small.window, 20, 4_000, "the small one");
+}
+
+/// After a rest the host has a summary already. The chat goes on from it with its share, no model is asked for
+/// another one, and a restart of Botkins sends the same start again. At 50 percent the engine has just written one
+/// of its own ahead of time, and uses that.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the engine, which it downloads"]
+async fn a_summary_that_is_there_already_keeps_the_same_share() {
+    let _turn = ONE_AT_A_TIME.lock().await;
+    let window = 200_000;
+    for trigger in [80, 50] {
+        let dir = tempfile::tempdir().expect("a folder");
+        let (one, log) = chat(dir.path(), window, trigger, 30, 16_000).await;
+        for turn in 0..3 {
+            one.say(plain(window), turn, &format!("read {} to {}", turn * 5, turn * 5 + 4)).await;
+        }
+        one.call(call::COMPACT, json!({"sessionId": plain(window).id(), "summary": "They read files."})).await;
+        one.say(plain(window), 3, "what now?").await;
+        one.say(plain(window), 4, "and now?").await;
+        println!("{}", shown(&log));
+        let seen = one.turns(plain(window));
+        assert_kept(&seen, window, 20, 4_000, &format!("after a rest, at {trigger}%"));
+        assert!(trigger == 50 || log.lock().expect("the log").iter().all(|seen| !seen.summary), "the summary was there");
+        let last = seen.last().expect("a request").clone();
+        one.host.shutdown().await;
+        drop(one);
+        let (two, _) = chat(dir.path(), window, trigger, 30, 16_000).await;
+        two.say(plain(window), 5, "still there?").await;
+        let after = two.turns(plain(window));
+        assert!(after.last().expect("a request").kept == last.kept, "the same start after a restart");
+    }
+}
+
+/// A model that takes less in one prompt than its window holds: both settings count from that.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the engine, which it downloads"]
+async fn the_settings_count_from_what_a_prompt_may_hold() {
+    let _turn = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().expect("a folder");
+    let model = Model { window: 400_000, prompt: Some(200_000) };
+    let rig = rig(dir.path(), &[model], 50, 40, 16_000).await;
+    rig.open(model).await;
+    for turn in 0..8 {
+        rig.say(model, turn, &format!("read {} to {}", turn * 5, turn * 5 + 4)).await;
+    }
+    println!("{}", shown(&rig.log));
+    let seen = rig.turns(model);
+    assert!(seen.iter().all(|seen| seen.tokens < 100_000), "compacted at half of what a prompt may hold");
+    assert_kept(&seen, 200_000, 20, 4_000, "by the prompt");
+}
+
+/// The summary that is there already reaches the engine in every format it speaks with a model.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the engine, which it downloads"]
+async fn a_summary_is_taken_in_every_format() {
+    let _turn = ONE_AT_A_TIME.lock().await;
+    for api in [Api::Responses, Api::Messages] {
+        let dir = tempfile::tempdir().expect("a folder");
+        let model = plain(200_000);
+        let rig = rig_of(dir.path(), api, &[model], 80, 0, 0).await;
+        rig.open(model).await;
+        for turn in 0..12 {
+            rig.say(model, turn, &format!("Note {turn}: {}", "word ".repeat(3_200))).await;
+        }
+        rig.call(call::COMPACT, json!({"sessionId": model.id(), "summary": "They took notes."})).await;
+        rig.say(model, 12, "what now?").await;
+        println!("{}", shown(&rig.log));
+        let seen = rig.log.lock().expect("the log").clone();
+        assert!(seen.iter().all(|seen| !seen.summary), "{api:?}: no model is asked for it");
+        let last = seen.last().expect("a request");
+        let tokens = last.kept.len() / 4;
+        assert!(last.compacted && tokens > 34_000 && tokens < 42_000, "{api:?}: kept {tokens} tokens");
+    }
 }

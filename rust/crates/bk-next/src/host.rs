@@ -183,7 +183,8 @@ pub struct Host {
     children: Mutex<HashMap<String, String>>,
     /// Engine sessions whose last turn was given up on before the engine said it had ended.
     unsettled: Mutex<HashSet<String>>,
-    compactions: Mutex<HashMap<String, Value>>,
+    /// What each open chat has set for its compaction, the newest last.
+    compactions: Mutex<Map<String, Value>>,
     activity: Mutex<Activity>,
     generations: AtomicU64,
     owners: AtomicU64,
@@ -255,7 +256,7 @@ impl Host {
             attached: Mutex::new(HashMap::new()),
             children: Mutex::new(HashMap::new()),
             unsettled: Mutex::new(HashSet::new()),
-            compactions: Mutex::new(HashMap::new()),
+            compactions: Mutex::new(Map::new()),
             activity: Mutex::new(Activity { busy: 0, since: Instant::now() }),
             generations: AtomicU64::new(0),
             owners: AtomicU64::new(0),
@@ -454,8 +455,10 @@ impl Host {
             match written.connections.get_mut(&connection.name) {
                 Some(known) => {
                     for model in &connection.models {
-                        if !known.models.iter().any(|have| have.id == model.id) {
-                            known.models.push(model.clone());
+                        match known.models.iter_mut().find(|have| have.id == model.id) {
+                            // A list read later can say more.
+                            Some(have) => have.max_prompt = have.max_prompt.or(model.max_prompt),
+                            None => known.models.push(model.clone()),
                         }
                     }
                     if known.wire.is_none() {
@@ -470,8 +473,7 @@ impl Host {
         let Address { base_url, secret } = self.gateway_address().await?;
         let list: Vec<Connection> = written.connections.values().cloned().collect();
         let (providers, _) = config::engine_providers(&base_url, &secret, &list);
-        let compactions: Vec<Value> = lock(&self.compactions).values().map(config::engine_compaction).collect();
-        let compaction = config::shared_compaction(&compactions);
+        let compaction = lock(&self.compactions).values().next_back().map(config::engine_compaction);
         let text = serde_json::to_string_pretty(&config::engine_config(&providers, compaction.as_ref(), lock(&self.settings).cache_warming))
             .map_err(|error| Failure::new(error.to_string()))?;
         if written.text.as_deref() == Some(&text) {
@@ -484,10 +486,10 @@ impl Host {
 
     pub fn set_compaction(&self, session: &str, compaction: Option<Value>) {
         let mut held = lock(&self.compactions);
-        match compaction.filter(|compaction| compaction.is_object()) {
-            Some(compaction) => held.insert(session.to_owned(), compaction),
-            None => held.remove(session),
-        };
+        held.shift_remove(session);
+        if let Some(compaction) = compaction.filter(Value::is_object) {
+            held.insert(session.to_owned(), compaction);
+        }
     }
 
     /// Makes sure the engine knows these connections and the model before a session names it. A

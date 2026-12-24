@@ -332,6 +332,10 @@ pub fn gateway_model(model: &Value, compat: Option<&Value>, alias: &dyn Fn(&str)
     }
     out.insert("input".into(), if model.no("vision") { json!(["text"]) } else { json!(["text", "image"]) });
     out.insert("contextWindow".into(), if model.at("contextWindow").is_null() { 128_000.into() } else { model.at("contextWindow").clone() });
+    // What one prompt may hold, where the provider allows less than the window: a chat is compacted by it.
+    if let Some(prompt) = model.at("maxPrompt").as_u64().filter(|prompt| *prompt > 0) {
+        out.insert("maxPrompt".into(), prompt.into());
+    }
     out.insert("maxTokens".into(), if model.at("maxOutput").is_null() { 16_384.into() } else { model.at("maxOutput").clone() });
     // The plan pays; Pi counts nothing.
     out.insert("cost".into(), json!({"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}));

@@ -23,7 +23,11 @@ fn friendly_names() {
 fn gateway_models() {
     for case in golden("plans-gateway-model") {
         let compat = (!case["i"]["compat"].is_null()).then(|| case["i"]["compat"].clone());
-        same(&case, &gateway_model(&case["i"]["model"], compat.as_ref(), &none), &case["o"]);
+        let mut got = gateway_model(&case["i"]["model"], compat.as_ref(), &none);
+        // The JavaScript host left the prompt's own limit out.
+        let prompt = got.as_object_mut().and_then(|fields| fields.shift_remove("maxPrompt"));
+        assert_eq!(prompt.as_ref(), case["i"]["model"].get("maxPrompt"));
+        same(&case, &got, &case["o"]);
     }
 }
 
