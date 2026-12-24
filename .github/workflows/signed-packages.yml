@@ -1,0 +1,168 @@
+# The signed files of a published release, on clean machines, before it is promoted: a clean install
+# starts, and the update from 0.18.2 keeps the chats, bots, keys and settings. Nothing is built here,
+# and nothing in either version is changed: the files are the release's own.
+#
+# It lives on a branch of its own, "signed-packages-…", and is started by a push to it. A branch
+# "signed-packages-try…" tries the tests themselves with two releases that are public already.
+name: Signed packages
+
+on:
+  push:
+    branches: ["signed-packages-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: signed-packages-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OLD_VERSION: ${{ contains(github.ref_name, '-try') && '0.18.1' || '0.18.2' }}
+  NEW_VERSION: ${{ contains(github.ref_name, '-try') && '0.18.2' || '0.18.3' }}
+  NEW_HOST: ${{ contains(github.ref_name, '-try') && 'js' || 'rust' }}
+  SIGNED: "1"
+  BOTKINS_TELEMETRY: "0"
+  DO_NOT_TRACK: "1"
+  T: desktop/test/move-from-0.18.2
+
+jobs:
+  mac:
+    name: ${{ matrix.name }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { what: app-update, name: "Mac app: the update from the version before" }
+          - { what: app-clean, name: "Mac app: a clean install" }
+          - { what: terminal, name: "Mac terminal host: the update" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: What the tests use
+        run: |
+          command -v gpg gpgv || brew install gnupg
+          cd desktop && npm ci --ignore-scripts --no-audit --no-fund > /dev/null
+      - name: ${{ matrix.name }}
+        timeout-minutes: 45
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash desktop/test/signed-packages/mac.sh ${{ matrix.what }}
+      - name: What was logged
+        if: ${{ !success() }}
+        run: bash desktop/test/signed-packages/mac.sh logs
+      - name: Gather the logs
+        if: ${{ always() }}
+        run: |
+          mkdir -p logs
+          cp "$RUNNER_TEMP"/move/{github.log,github.out,model.log,screen.png,assess.txt,doctor.txt} logs/ 2> /dev/null || true
+          cp "$HOME/Library/Application Support/Botkins/logs/host.log" logs/ 2> /dev/null || true
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with: { name: "logs-mac-${{ matrix.what }}", path: logs, if-no-files-found: ignore }
+
+  linux:
+    if: ${{ !contains(github.ref_name, '-mac') }}
+    name: Linux ${{ matrix.kind }}, ${{ matrix.what }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.arch == 'x64' && 'ubuntu-latest' || 'ubuntu-24.04-arm' }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+        kind: [terminal, desktop]
+        what: [update, clean]
+    env:
+      HELPER: old
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: Make the machine ready (the two releases, stand-in GitHub, stand-in model)
+        run: |
+          (cd desktop && npm ci --ignore-scripts --no-audit --no-fund > /dev/null)
+          bash $T/setup.sh ${{ matrix.kind }}
+      - name: The version before, with data
+        if: ${{ matrix.what == 'update' }}
+        timeout-minutes: 40
+        run: bash $T/${{ matrix.kind }}.sh install
+      - name: Its own updater takes it to the new version
+        if: ${{ matrix.what == 'update' }}
+        timeout-minutes: 25
+        run: bash $T/${{ matrix.kind }}.sh update
+      - name: The new version on a clean machine
+        if: ${{ matrix.what == 'clean' }}
+        timeout-minutes: 40
+        run: bash $T/${{ matrix.kind }}.sh clean
+      - name: The app on this computer, connected to the Docker host
+        if: ${{ matrix.what == 'clean' && matrix.kind == 'desktop' && matrix.arch == 'x64' }}
+        timeout-minutes: 60
+        run: bash $T/desktop.sh docker
+      - name: What was logged
+        if: ${{ !success() }}
+        run: bash $T/${{ matrix.kind }}.sh logs
+      - name: Keep the logs and the findings
+        if: ${{ always() }}
+        run: bash $T/collect.sh "Linux ${{ matrix.kind }}, ${{ matrix.what }} (${{ matrix.arch }})"
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with: { name: "logs-linux-${{ matrix.kind }}-${{ matrix.what }}-${{ matrix.arch }}", path: logs }
+
+  windows:
+    name: "Windows: a clean install, the update from 0.18.2, and back"
+    if: ${{ !contains(github.ref_name, '-try') }}
+    runs-on: windows-latest
+    timeout-minutes: 100
+    env:
+      BOTKINS_SHOTS: ${{ github.workspace }}\proof\shots
+      BOTKINS_LOGS: ${{ github.workspace }}\proof\logs
+    steps:
+      - name: Keep line endings as they are
+        run: git config --global core.autocrlf false
+      - name: Name the folder of the proof
+        shell: bash
+        run: echo "BOTKINS_PROOF_DIR=$RUNNER_TEMP\Tést Folder ü" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: Install Playwright
+        working-directory: desktop
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: The published zip
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p package proof/logs && cd package
+          curl -fsSL --retry 3 -O "https://github.com/promptclickrun/Botkins/releases/download/v$NEW_VERSION/Botkins-$NEW_VERSION-win.zip"
+          # Not in SHA256SUMS: its programs are signed one by one, which the next step looks at.
+          [ "sha256:$(sha256sum "Botkins-$NEW_VERSION-win.zip" | cut -d' ' -f1)" = "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$NEW_VERSION" --jq ".assets[] | select(.name == \"Botkins-$NEW_VERSION-win.zip\") | .digest")" ]
+      - name: Every program in it is signed
+        shell: pwsh
+        run: |
+          Expand-Archive -Path "package/Botkins-$env:NEW_VERSION-win.zip" -DestinationPath looked
+          $all = Get-ChildItem looked -Recurse -Filter *.exe | ForEach-Object { $s = Get-AuthenticodeSignature $_.FullName; [pscustomobject]@{ Name = $_.Name; Status = $s.Status } }
+          $all | Format-Table -AutoSize
+          $ours = $all | Where-Object { $_.Name -in 'Botkins.exe', 'botkins-host.exe', 'bk-exec.exe' }
+          if (@($ours).Count -lt 3 -or ($ours | Where-Object Status -ne 'Valid')) { throw "Not all of Botkins' own programs are signed." }
+          Remove-Item looked -Recurse -Force
+      - name: Turn on Defender's real-time protection
+        shell: pwsh
+        run: |
+          try { Set-MpPreference -DisableRealtimeMonitoring $false } catch { Write-Host "could not: $($_.Exception.Message)" }
+          Get-MpComputerStatus | Select-Object AntivirusEnabled, RealTimeProtectionEnabled | Format-List
+      - name: Prove the app
+        timeout-minutes: 70
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export BOTKINS_ZIP="$PWD/package/Botkins-$NEW_VERSION-win.zip"
+          node --test --test-reporter=spec rust/tests/windows/app.test.mjs 2>&1 | tee proof/logs/test.log
+          exit ${PIPESTATUS[0]}
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with: { name: windows-proof, path: proof, if-no-files-found: warn }
