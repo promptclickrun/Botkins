@@ -41,9 +41,10 @@ pub trait Mac: Send + Sync {
 
 /// Native computer use, as far as a secure field is filled through it.
 pub trait Computer: Send + Sync {
-    /// The target the person last saw (`{ pid, element_token, window_id?, app?, window_title? }`).
-    fn resolve_cached_secure_target(&self, _target: Option<&Map>) -> Result<Map> {
-        refuse!("Native secure fill is unavailable on this computer.")
+    /// The target the bot last saw, still there now (`{ pid, element_token, window_id?, app?, window_title? }`). Asked right before
+    /// the person is.
+    fn resolve_secure_target(&self, _target: Option<&Map>) -> BoxFuture<Result<Map>> {
+        Box::pin(async { refuse!("Native secure fill is unavailable on this computer.") })
     }
 
     fn enabled(&self) -> bool {
