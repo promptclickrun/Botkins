@@ -128,8 +128,7 @@ impl TurnEngine {
         if supports_goal(chat) {
             shown.put("canGoal", true);
         }
-        // A chat that keeps the model its bot had shows it, and says that nobody set it for the chat.
-        if let (kept, Source::Kept) = chat_model::chosen(state, chat, &Inputs::now(state, chat)) {
+        if let Some(kept) = self.kept_model(state, chat) {
             shown.put("model", kept);
             shown.put("modelKept", true);
         }
@@ -138,6 +137,15 @@ impl TurnEngine {
             shown.object_mut("context").put("cache", preview.at("cache").clone());
         }
         shown
+    }
+
+    /// The model of a chat that keeps the one its bot had: the chat shows it, and says that nobody
+    /// set it for the chat. Of what the apps have of a chat, only this hangs on bots and settings.
+    pub fn kept_model(&self, state: &State, chat: &Chat) -> Option<Value> {
+        match chat_model::chosen(state, chat, &Inputs::now(state, chat)) {
+            (kept, Source::Kept) => Some(kept),
+            _ => None,
+        }
     }
 
     /// A run as the apps have it, with its steps. What it would go on with after a restart is not
