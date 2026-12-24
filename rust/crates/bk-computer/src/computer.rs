@@ -55,6 +55,10 @@ const UNPROVEN: &str = "The value was sent to the field, but nothing shows that 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Observed {
     pub secure: bool,
+    /// Whether a saved value may go into it: it is secure, and on a Mac the driver's rows say so, not only the text.
+    pub proven: bool,
+    /// The address of the web page a password field of a Mac's window is in.
+    pub page: Option<String>,
     pub role: Option<String>,
     /// Its label. A password field's is kept only to know the field again, and is not said.
     pub title: Option<String>,
@@ -124,8 +128,19 @@ pub struct Inspected {
     pub dialogs: Vec<String>,
     /// Where each password field is in the window's picture, when a picture was read.
     pub secure_frames: Vec<Option<[f64; 4]>>,
-    /// The password fields in web pages of a Mac's window, by token.
-    pub web_secrets: HashMap<String, SecretField>,
+    /// The password fields of a Mac's window, by token. `None` elsewhere, and where the driver gave rows and no text.
+    pub secrets: Option<HashMap<String, SecretField>>,
+}
+
+impl Inspected {
+    fn secret(&self, token: &str) -> Option<&SecretField> {
+        self.secrets.as_ref()?.get(token)
+    }
+
+    /// Whether a saved value may go into this control.
+    fn proves(&self, node: &Node) -> bool {
+        node.secure && (self.secrets.is_none() || self.secret(&node.token).is_some())
+    }
 }
 
 /// A window read again with the control an action is for.
@@ -481,7 +496,15 @@ impl ComputerUse {
         inner.focused_secure.iter().find_map(|(key, entry)| key.starts_with(&prefix).then(|| fresh(Some(entry))).flatten())
     }
 
-    fn remember_observed(&self, pid: i64, window_id: Option<&str>, data: &Value, filtered: bool, public_read: bool) -> Result<Inspected> {
+    fn remember_observed(
+        &self,
+        pid: i64,
+        window_id: Option<&str>,
+        data: &Value,
+        fields: Option<&[SecretField]>,
+        filtered: bool,
+        public_read: bool,
+    ) -> Result<Inspected> {
         let app = string_of(data, "app").or_else(|| string_of(data, "app_name"));
         let window_title = string_of(data, "window_title").or_else(|| string_of(data, "title"));
         let resolved = Self::normalize_window_id(None, data);
@@ -492,6 +515,10 @@ impl ComputerUse {
             return Err(Error::new("Window changed. Observe again."));
         }
         let snapshot_id = data.text("snapshot_id").map(js::trim).filter(|id| !id.is_empty()).map(str::to_owned);
+        let secrets: Option<HashMap<String, SecretField>> = fields.map(|fields| {
+            let snapshot = snapshot_id.as_deref().unwrap_or_default();
+            fields.iter().map(|field| (format!("{snapshot}:{}", field.index), field.clone())).collect()
+        });
         let ui_tree_revision = js::integer(data.at("ui_tree_revision"));
         let nodes = collect_nodes(data);
         let (mut saw_secure, mut saw_plain) = (false, false);
@@ -502,12 +529,15 @@ impl ComputerUse {
         for node in &nodes {
             let key = format!("{pid}:{}", node.token);
             if public_read {
+                let field = secrets.as_ref().and_then(|secrets| secrets.get(&node.token));
                 let mut inner = self.inner.lock();
                 inner.observed.shift_remove(&key);
                 inner.observed.insert(
                     key,
                     Observed {
                         secure: node.secure,
+                        proven: node.secure && (secrets.is_none() || field.is_some()),
+                        page: field.and_then(|field| field.page.clone()),
                         role: node.role.clone(),
                         title: node.title.clone(),
                         id: node.id.clone(),
@@ -569,7 +599,7 @@ impl ComputerUse {
             complete,
             dialogs,
             secure_frames,
-            web_secrets: HashMap::new(),
+            secrets,
         })
     }
 
@@ -581,9 +611,9 @@ impl ComputerUse {
     /// revision proves identity. Its label or the app's own name for it does, when no other had the same as it was seen and none has it
     /// now: then it is found where it is now. (The first digit in a calculator takes a line away and moves every key by one.) One that
     /// had others like it, such as the "Delete" of each row of a list, and one without a name, can only be where it was, among as many
-    /// as there were: the one "Delete" that is left may be another row's. A password field is found elsewhere only while the window has
-    /// the title it had, for another page may ask for another password by the same name. (A web page's controls can be missing from the
-    /// first read of a window: it is that read which has them made.)
+    /// as there were: the one "Delete" that is left may be another row's. A password field is the same only in a window with the title it
+    /// had and in the same web page, for another page may ask for another password by the same name. (A web page's controls can be missing
+    /// from the first read of a window: it is that read which has them made.)
     fn resolve_fresh_node(&self, pid: i64, requested: &str, fresh: &Inspected, cached: Option<&Observed>) -> Option<Node> {
         let looked = if cached.is_none() { self.lookup(pid, requested) } else { None };
         let cached = cached.or(looked.as_ref());
@@ -600,15 +630,16 @@ impl ComputerUse {
             normalize_role(cached.role.as_deref()) == normalize_role(node.role.as_deref())
                 && cached.secure == node.secure
                 && cached.id == node.id
-                && (node.secure || cached.title == node.title)
+                && cached.title == node.title
+                && (!node.secure
+                    || (cached.window_title == fresh.window_title && cached.page == fresh.secret(&node.token).and_then(|field| field.page.clone())))
         };
         // A driver whose tokens are the controls' own names one control with each.
         if snapshot_token(requested).is_none() {
             return there.filter(same).cloned();
         }
-        let labelled = cached.title.as_deref().is_some_and(|title| !js::trim(title).is_empty());
-        let named = cached.id.is_some() || (labelled && (!cached.secure || cached.window_title == fresh.window_title));
-        let mut alike = fresh.nodes.iter().filter(same).filter(|node| cached.id.is_some() || cached.title == node.title);
+        let named = cached.id.is_some() || cached.title.as_deref().is_some_and(|title| !js::trim(title).is_empty());
+        let mut alike = fresh.nodes.iter().filter(same);
         match (alike.next(), alike.next()) {
             (Some(only), None) if named && cached.only => Some(only.clone()),
             _ => there.filter(same).filter(|_| cached.among == fresh.nodes.len()).cloned(),
@@ -616,13 +647,13 @@ impl ComputerUse {
     }
 
     /// What the driver reads of a window, with its password fields where the text alone doesn't tell them from others: on a Mac.
-    async fn read_window(&self, mut args: Map, signal: Option<&Signal>) -> Result<(Reply, Vec<SecretField>)> {
+    async fn read_window(&self, mut args: Map, signal: Option<&Signal>) -> Result<(Reply, Option<Vec<SecretField>>)> {
         let mac = self.platform == "darwin";
         if mac {
             args.insert("tree_format".into(), "both".into());
         }
         let mut reply = self.call("get_window_state", Value::Object(args), signal).await?;
-        let fields = if mac { take_secret_fields(&mut reply.data) } else { Vec::new() };
+        let fields = if mac { take_secret_fields(&mut reply.data) } else { None };
         Ok((reply, fields))
     }
 
@@ -640,11 +671,7 @@ impl ComputerUse {
         if js::to_number(data.at("pid")) != pid as f64 || Self::normalize_window_id(None, &data).is_none() {
             return Err(Error::new("Missing or changed PID or window ID."));
         }
-        let mut window = self.remember_observed(pid, window_id, &data, false, false)?;
-        if let Some(snapshot) = &window.snapshot_id {
-            window.web_secrets = fields.into_iter().filter(|field| field.web).map(|field| (format!("{snapshot}:{}", field.index), field)).collect();
-        }
-        Ok(window)
+        self.remember_observed(pid, window_id, &data, fields.as_deref(), false, false)
     }
 
     /// Checks a `native_fill` target right before the person is asked, in the window as it is now: a fill that would be refused after
@@ -656,7 +683,7 @@ impl ComputerUse {
             .inspect(pid, found.text("window_id"), false, None)
             .await
             .map_err(|error| Error::new(format!("Refused native_fill: could not verify the target window state ({}). Observe again.", error.message())))?;
-        if self.resolve_fresh_node(pid, token, &fresh, None).is_none_or(|node| !node.secure) {
+        if self.resolve_fresh_node(pid, token, &fresh, None).is_none_or(|node| !fresh.proves(&node)) {
             return Err(Error::new(
                 "Refused native_fill: the window changed since it was observed. Call computer_observe again and use the field's new element_token. Nobody was asked and nothing was filled.",
             ));
@@ -677,7 +704,7 @@ impl ComputerUse {
         else {
             return Err(invalid());
         };
-        let meta = self.lookup(pid, token).filter(|meta| meta.secure);
+        let meta = self.lookup(pid, token).filter(|meta| meta.proven);
         let Some(meta) = meta else {
             return Err(Error::new(format!(
                 "Refused native_fill: element \"{token}\" on PID {pid} is not a verified secure/password field in the observed window state. Call computer_observe first."
@@ -935,6 +962,8 @@ impl ComputerUse {
             focused: if validated.text("element_token").is_none() && !loose { fresh.resolved_token.clone() } else { None },
             meta: target.map(|target| Observed {
                 secure: target.secure,
+                proven: fresh.fresh.proves(target),
+                page: fresh.fresh.secret(&target.token).and_then(|field| field.page.clone()),
                 role: target.role.clone(),
                 title: target.title.clone(),
                 id: target.id.clone(),
@@ -995,9 +1024,9 @@ impl ComputerUse {
         }
         call.insert("include_screenshot".into(), (include_screenshot || self.viewing()).into());
         let (Reply { data: raw, image }, fields) = self.read_window(call, signal).await?;
-        let meta = self.remember_observed(pid, window.as_deref(), &raw, filtered, true)?;
+        let meta = self.remember_observed(pid, window.as_deref(), &raw, fields.as_deref(), filtered, true)?;
         let mut data = redact_secure_fields(&raw);
-        name_secret_fields(&mut data, &fields);
+        name_secret_fields(&mut data, fields.as_deref().unwrap_or_default());
         let mut marker = Map::new();
         marker.insert("botId".into(), who.bot_id.clone().map_or(Value::Null, Value::String));
         marker.insert("botName".into(), who.bot_name.clone().map_or(Value::Null, Value::String));
@@ -1240,7 +1269,7 @@ impl ComputerUse {
             {
                 return Err(mismatch("Refused native_fill: window changed after approval. Nothing was filled.".into()));
             }
-            let node = self.resolve_fresh_node(pid, token, &fresh, None).filter(|node| node.secure);
+            let node = self.resolve_fresh_node(pid, token, &fresh, None).filter(|node| fresh.proves(node));
             let Some(node) = node else {
                 return Err(mismatch(format!(
                     "Refused native_fill: element \"{token}\" no longer resolves to a secure/password field in the approved window. Nothing was filled."
@@ -1270,51 +1299,59 @@ impl ComputerUse {
         let (mut fresh, mut node) = verify().await?;
         let mut mode = "background";
         // A web page on a Mac isn't told of a value that is set: the text stands in the field, and the page goes on as if it were empty.
-        // It hears of keys. The driver sends none unless this very field has the keyboard focus. A value with a Tab or a Return in it is
-        // never typed: the rest of it would go into another field.
+        // It hears of keys. The value itself is never sent as keys: they go to whatever has the focus when they arrive, and that can change
+        // between two of them. So the value is set on the field itself with a letter more, and the one key that tells the page takes that
+        // letter away again.
         let mut typed = None;
-        if let Some(filled) = fresh.web_secrets.get(&node.token).map(|field| field.filled).filter(|_| !value.chars().any(char::is_control)) {
-            if filled {
-                self.call("set_value", set(&node, window_value(&fresh), "", mode), Some(&signal)).await.map_err(safe)?;
-                (fresh, node) = verify().await?;
-            }
-            // A page that puts its old value back would get the new one behind it.
-            if fresh.web_secrets.get(&node.token).is_some_and(|field| field.shown == 0) {
-                let mut keys = set(&node, window_value(&fresh), value, mode);
-                if let Some(keys) = keys.as_object_mut()
-                    && let Some(text) = keys.shift_remove("value")
-                {
-                    keys.insert("text".into(), text);
-                    keys.insert("literal".into(), true.into());
+        let counts = [value.chars().count(), js::len(value)];
+        let shows = |fresh: &Inspected, node: &Node| fresh.secret(&node.token).map(|field| field.shown);
+        // Whether it shows the value and the letter. A page that puts back an old text of this very length couldn't be told from it.
+        let longer = |shown: Option<usize>| shown.is_some_and(|shown| counts.iter().any(|count| shown == count + 1));
+        if fresh.secret(&node.token).is_some_and(|field| field.web) && !longer(shows(&fresh, &node)) {
+            let sent = self.call("set_value", set(&node, window_value(&fresh), &format!("{value}x"), mode), Some(&signal)).await.map_err(safe)?;
+            let press = |node: &Node, window: Option<Value>, key: &str| {
+                let mut args = set(node, window, "", mode);
+                if let Some(args) = args.as_object_mut() {
+                    args.shift_remove("value");
+                    args.insert("key".into(), key.into());
                 }
-                let sent = self.call("type_text", keys, Some(&signal)).await;
+                args
+            };
+            let mut told = false;
+            let mut gone = false;
+            for key in ["end", "delete"] {
+                match verify().await {
+                    Ok(now) => (fresh, node) = now,
+                    Err(_) => gone = true,
+                }
                 signal.check()?;
-                let after = verify().await;
-                let shows = after.as_ref().ok().and_then(|(fresh, node)| fresh.web_secrets.get(&node.token)).map(|field| field.shown);
-                let whole = shows.is_some_and(|shows| shows == value.chars().count() || shows == js::len(value));
-                // The driver takes a placeholder for text that was there, and then says that fewer keys arrived. The field was empty, so what
-                // it shows now is the count.
-                let sent = match sent {
-                    Err(error) if whole && error.message().starts_with("type_text incomplete: delivered") => {
-                        let keys = error.message().contains("via CGEvent");
-                        Ok(Reply { data: if keys { json!({"route": "synthetic_events"}) } else { json!({}) }, image: None })
+                let before = shows(&fresh, &node);
+                if gone || !longer(before) || self.call("press_key", press(&node, window_value(&fresh), key), Some(&signal)).await.is_err() {
+                    break;
+                }
+                // A key takes a moment to arrive. Nothing is set again while it may still be on its way.
+                for _ in 0..if key == "delete" { 15 } else { 0 } {
+                    match verify().await {
+                        Ok(now) => (fresh, node) = now,
+                        Err(_) => gone = true,
                     }
-                    sent => sent,
-                };
-                typed = match sent {
-                    Ok(reply) if whole => {
-                        let keys = reply.data.text("route") == Some("synthetic_events") || reply.data.text("path") == Some("key_events");
-                        Some((reply.data, if keys { Taken::Yes } else { Taken::Unproven }))
+                    signal.check()?;
+                    let now = shows(&fresh, &node);
+                    told = !gone && now.is_some_and(|now| before == Some(now + 1));
+                    if gone || now != before {
+                        break;
                     }
-                    // The field is gone: the page may have gone on with what was typed.
-                    Ok(reply) if shows.is_none() => Some((reply.data, Taken::Unproven)),
-                    // No keys were sent, or not all of them arrived: the value is set instead, as in any other field.
-                    _ => {
-                        (fresh, node) = after?;
-                        None
-                    }
-                };
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
             }
+            typed = if told {
+                Some((sent.data, Taken::Yes))
+            } else if gone {
+                // The page may have gone on with what it was given.
+                Some((sent.data, Taken::Unproven))
+            } else {
+                None
+            };
         }
         let first = match typed {
             Some((data, took)) => Ok((data, took)),
