@@ -125,6 +125,7 @@ export function fakeClient(reply = async () => ({ data: { content: "ok" } }), ex
 
 export function tempDir(t, prefix = "botkins-test-") {
   const dir = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // A program that the test started may still write its log while the folder goes.
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   return dir;
 }
