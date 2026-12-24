@@ -11,7 +11,7 @@ use std::{
 };
 
 use bk_base::{Error, Json, Map, Result, Value, js, json};
-use bk_core::Workspace;
+use bk_core::{Workspace, aside};
 use bk_learning::text::{READ_OF_A_RUN, RULE};
 use bk_memory::{
     access::{Suppression, build_forgotten_suppression_index, is_daily_entry_suppressed},
@@ -106,7 +106,7 @@ impl Env<'_> {
     }
 }
 
-/// Runs `work` with the state held for a moment, as memory sees it.
+/// Runs `work` on the state as it is now, as memory sees it. It reads the files of memory, so not on a thread that answers.
 #[track_caller]
 pub(crate) fn with_env<T>(upkeep: &Arc<Upkeep>, work: impl FnOnce(&Env) -> Result<T>) -> Result<T> {
     let ws: Arc<Workspace> = upkeep.workspace()?;
@@ -114,7 +114,7 @@ pub(crate) fn with_env<T>(upkeep: &Arc<Upkeep>, work: impl FnOnce(&Env) -> Resul
     let state = ws.snapshot();
     let live = Live::new(&ws, &state);
     let env = Env { ground: &live, state: &state, upkeep, links: &upkeep.links, cursors: &cursors };
-    work(&env)
+    aside(|| work(&env))
 }
 
 /// The state as it was a moment ago, for a pass that reads the files of memory or a long history.
@@ -129,14 +129,14 @@ impl Past {
     pub(crate) fn of(upkeep: &Arc<Upkeep>) -> Result<Self> {
         let ws = upkeep.workspace()?;
         let cursors = upkeep.saved.lock().chat_cursors.clone();
-        let state = ws.store().copy(&READ_OF_A_RUN);
+        let state = aside(|| ws.store().copy(&READ_OF_A_RUN));
         Ok(Self { ws, state, cursors })
     }
 
     /// Runs `work` as memory sees it. Nobody waits.
     pub(crate) fn env<T>(&self, upkeep: &Arc<Upkeep>, work: impl FnOnce(&Env) -> T) -> T {
         let live = Live::new(&self.ws, &self.state);
-        work(&Env { ground: &live, state: &self.state, upkeep, links: &upkeep.links, cursors: &self.cursors })
+        aside(|| work(&Env { ground: &live, state: &self.state, upkeep, links: &upkeep.links, cursors: &self.cursors }))
     }
 }
 

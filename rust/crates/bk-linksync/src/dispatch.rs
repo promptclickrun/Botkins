@@ -9,7 +9,7 @@
 use std::{collections::HashMap, panic::AssertUnwindSafe, sync::Arc};
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, now_ms, refuse};
-use bk_core::{BoxFuture, Call, Caller, Device, OWNER, Workspace, ai_sharing};
+use bk_core::{BoxFuture, Call, Caller, Device, OWNER, Workspace, ai_sharing, aside};
 use bk_engine::TurnEngine;
 use bk_methods::{
     context::{Context, Uploads},
@@ -268,7 +268,7 @@ impl Dispatch {
             };
         }
         match method {
-            "link.messages" => return self.messages(&came.session, &principal, &args),
+            "link.messages" => return aside(|| self.messages(&came.session, &principal, &args)),
             "link.step" => {
                 // The same as the window's own.
                 let answer = self.make(&principal, &device, kind, "stepDetail", args, &came.gone).await?;

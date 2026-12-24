@@ -12,7 +12,7 @@
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use bk_base::{Json, JsonMut, Map, Result, Value, json, refuse, uuid};
-use bk_core::{BoxFuture, Briefing, Loading, PluginSession, PreparedTools, ServersReady, Tool, ToolSource, Turn, Workspace, rules};
+use bk_core::{BoxFuture, Briefing, Loading, PluginSession, PreparedTools, ServersReady, Tool, ToolSource, Turn, Workspace, aside, rules};
 use bk_proto::session::{Opened, Sent, Spec, ToolCard, call};
 use bk_state::{Chat, State};
 use bk_talk::session_prompts::{Slot, ToolsLoading, ToolsTold, digest, stable_tools, tool_changes};
@@ -304,8 +304,9 @@ impl TurnEngine {
         for found in ws.registry().tool_sources().iter().filter_map(|source| source.ready(ws, turn)) {
             found.await;
         }
-        let candidates = self.candidates(ws, turn, &servers);
-        let mut prepared = ws.policy().prepare(ws, turn, bot_id, candidates.clone(), &servers, None);
+        // Every tool is described, held against the bot's settings and copied, and the prompt reads files: not on a thread that answers.
+        let candidates = aside(|| self.candidates(ws, turn, &servers));
+        let mut prepared = aside(|| ws.policy().prepare(ws, turn, bot_id, candidates.clone(), &servers, None));
         if widget {
             // Narrow the already authorised tools, including deferred reads. The generic
             // search/call bridge must never let a refresh reach another tool.
@@ -318,13 +319,13 @@ impl TurnEngine {
             prepared = PreparedTools { mode: "all", always: exposed.clone(), deferred: Vec::new(), exposed, deferred_line: String::new() };
         }
         let light = self.is_light(ws, turn, run_id);
-        let prompt = self.prompt(ws, turn, &opening, &model, &session_id, &bookkeeping, &prepared.deferred_line, light, access.agent)?;
+        let prompt = aside(|| self.prompt(ws, turn, &opening, &model, &session_id, &bookkeeping, &prepared.deferred_line, light, access.agent))?;
         self.keep_routes(&prompt.key, &servers);
 
         // A session that already began sends each tool the way it first did.
         let (loading, again, seen) = self.loading(&prompt.key, &prepared);
         if again && !widget {
-            prepared = ws.policy().prepare(ws, turn, bot_id, candidates, &servers, Some(&loading));
+            prepared = aside(|| ws.policy().prepare(ws, turn, bot_id, candidates, &servers, Some(&loading)));
         }
         let (tools, tells) = self.settle_tools(&prompt, &prepared, &loading, seen, &servers, may(access.mcp));
 

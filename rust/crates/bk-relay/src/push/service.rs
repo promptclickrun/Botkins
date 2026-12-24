@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use bk_base::{Error, Json, Result, Value, js};
+use bk_core::aside;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
@@ -52,11 +53,12 @@ impl<H: PushHost + 'static> PushService<H> {
 
     /// Changes what [`Push`] remembers, and sends what that leaves to be sent.
     pub fn with<R>(&self, change: impl FnOnce(&mut Push<H>) -> R) -> R {
-        let (result, batches) = {
+        // A look at what is new goes through the open chats, and whoever comes meanwhile waits for it.
+        let (result, batches) = aside(|| {
             let mut push = lock(&self.inner.push);
             let result = change(&mut push);
             (result, push.take_batches())
-        };
+        });
         spend(&self.inner, batches);
         self.inner.changed.notify_one();
         result
@@ -131,11 +133,11 @@ async fn drive<H: PushHost + 'static>(inner: Arc<Inner<H>>) {
             }
             Some(_) => {}
         }
-        let batches = {
+        let batches = aside(|| {
             let mut push = lock(&inner.push);
             push.tick();
             push.take_batches()
-        };
+        });
         spend(&inner, batches);
         // A tick that changed nothing that is due would loop hot: yield so a change can come in.
         tokio::task::yield_now().await;

@@ -10,6 +10,7 @@
 
 pub mod ai_sharing;
 pub mod approval_mode;
+mod aside;
 mod asks;
 pub mod assets;
 mod caller;
@@ -29,6 +30,7 @@ mod turns;
 pub mod work;
 mod workspace;
 
+pub use aside::aside;
 pub use asks::{Asking, Asks, DETACHED_NOTE, Item, Responder, Stage};
 pub use caller::{Args, Call, Caller, Device, OWNER};
 pub use channel::GuestLink;
