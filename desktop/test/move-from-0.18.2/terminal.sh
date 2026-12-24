@@ -14,6 +14,7 @@
 . "$(dirname "$0")/lib.sh"
 
 SCOPE=${SCOPE:-system}
+NEW_HOST=${NEW_HOST:-rust}
 TUSER=tester
 SITE=https://github.com/promptclickrun/Botkins
 if [ "$SCOPE" = system ]; then
@@ -104,16 +105,18 @@ install_old() {
   run_installer
   hijack_off
 
-  step "From here on it trusts this run's key. Nothing else in it is changed"
   local folder
-  folder=$(current)
-  manifest "$folder" > "$MOVE/manifest.before"
-  trust_in_helper "$folder/desktop/linux-service/botkins-update-helper.mjs"
-  say "Replaced $folder/desktop/linux-service/botkins-release.asc ($(sudo sha256sum "$folder/desktop/linux-service/botkins-release.asc" | cut -c1-16)…) with the run's public key."
-  sudo cp "$MOVE/key.asc" "$folder/desktop/linux-service/botkins-release.asc"
-  manifest "$folder" > "$MOVE/manifest.after"
-  diff "$MOVE/manifest.before" "$MOVE/manifest.after" || true
-  [ "$(diff "$MOVE/manifest.before" "$MOVE/manifest.after" | grep -c '^>')" = 2 ] || fail "Other files than the two were changed."
+  if [ "$SIGNED" = 0 ]; then
+    step "From here on it trusts this run's key. Nothing else in it is changed"
+    folder=$(current)
+    manifest "$folder" > "$MOVE/manifest.before"
+    trust_in_helper "$folder/desktop/linux-service/botkins-update-helper.mjs"
+    say "Replaced $folder/desktop/linux-service/botkins-release.asc ($(sudo sha256sum "$folder/desktop/linux-service/botkins-release.asc" | cut -c1-16)…) with the run's public key."
+    sudo cp "$MOVE/key.asc" "$folder/desktop/linux-service/botkins-release.asc"
+    manifest "$folder" > "$MOVE/manifest.after"
+    diff "$MOVE/manifest.before" "$MOVE/manifest.after" || true
+    [ "$(diff "$MOVE/manifest.before" "$MOVE/manifest.after" | grep -c '^>')" = 2 ] || fail "Other files than the two were changed."
+  fi
 
   # The installer says "started" before the service answers.
   runs "$OLD" js
@@ -125,6 +128,28 @@ install_old() {
   fill
   doctor
   snapshot 1-old
+}
+
+# The new version on a computer that never had Botkins.
+clean() {
+  step "Botkins $NEW, installed by its own install.sh as the documentation says"
+  hijack_on
+  publish "$OLD" "$NEW"
+  run_installer
+  hijack_off
+  runs "$NEW" "$NEW_HOST"
+  bk relay off
+  bk config set link.addresses 127.0.0.1
+  svc restart botkins.service
+  runs "$NEW" "$NEW_HOST"
+  fill
+  doctor
+  snapshot 1-clean
+  says_in_chats 1-clean "Said before the update"
+  svc restart botkins.service
+  runs "$NEW" "$NEW_HOST"
+  chats Nova "Said after the second start"
+  phone_chats "And from the phone, after the second start"
 }
 
 lanes() {
@@ -183,7 +208,7 @@ update() {
   out=$(bk update) || { logs; fail "botkins update failed."; }
   say "$out"
   [[ $out == *"Botkins $NEW is installed (it was $OLD)"* ]] || fail "botkins update did not say that it installed $NEW."
-  runs "$NEW" rust
+  runs "$NEW" "$NEW_HOST"
   hijack_off
   say "Installed: $(installed_folders | tr '\n' ' ')"
   after_update 1-old
@@ -191,7 +216,7 @@ update() {
   out=$(bk update) || fail "botkins update failed on $NEW."
   say "$out"
   [[ $out == *"$NEW is the latest"* ]] || fail "botkins update did not say that $NEW is current."
-  runs "$NEW" rust
+  runs "$NEW" "$NEW_HOST"
 }
 
 back() {
@@ -238,7 +263,7 @@ back() {
     out=$(bk update) || { logs; fail "botkins update fails with the folder gone too."; }
     say "$out"
   fi
-  runs "$NEW" rust
+  runs "$NEW" "$NEW_HOST"
   hijack_off
   chats Nova "Said after going on again"
 }
@@ -270,7 +295,7 @@ installs_by_itself() {
   within 420 version_is "$NEW" || { logs; fail "0.18.2 did not install $NEW by itself."; }
   within 200 job_done || fail "The update job did not end."
   log_of botkins-update | tail -n 6
-  runs "$NEW" rust
+  runs "$NEW" "$NEW_HOST"
   hijack_off
 }
 
@@ -311,7 +336,7 @@ auto_back() {
   within 420 version_is "$NEW" || { logs; fail "With the folder gone it did not install $NEW."; }
   within 200 job_done || true
   finding "With automatic updates on and nothing in its way, 0.18.2 installs $NEW again by itself within minutes of going back: going back has to switch automatic updates off."
-  runs "$NEW" rust
+  runs "$NEW" "$NEW_HOST"
   hijack_off
   chats Nova "Said after it went on by itself"
 }
@@ -428,6 +453,7 @@ action=$1
 shift
 case $action in
   install) install_old ;;
+  clean) clean ;;
   lanes) lanes ;;
   update) update ;;
   back) back ;;
