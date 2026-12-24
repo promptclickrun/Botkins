@@ -254,6 +254,8 @@ jobs:
           load: true
           tags: botkins:check
           cache-from: type=gha
-          cache-to: type=gha,mode=max,ignore-error=true
+          # Only the nightly run on main keeps the layers, where every pull request can read them. What a pull request
+          # writes no other one can read, and it pushed the caches that all can read out of the 10 GB there is.
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,ignore-error=true' || '' }}
       - name: The image serves, and reports this version
         run: sh .github/scripts/check-image.sh botkins:check "$(jq -r .version desktop/package.json)"
