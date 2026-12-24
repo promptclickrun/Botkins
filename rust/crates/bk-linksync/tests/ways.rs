@@ -13,9 +13,7 @@ use std::{
 
 use bk_base::json;
 use bk_core::BoxFuture;
-use bk_linksync::{
-    sync::{Asking, LinkSync, Push, Via},
-};
+use bk_linksync::sync::{Asking, LinkSync, Push, Via};
 use common::{
     Desk,
     host::{Host, says, start},

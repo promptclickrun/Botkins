@@ -3,10 +3,10 @@
 
 mod common;
 
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc};
 
 use bk_base::{Json, Value, json};
-use bk_core::{Following, Marks};
+use bk_core::Following;
 use bk_linksync::{
     parts::Parts,
     side::{Principal, Side},
@@ -16,7 +16,7 @@ use bk_state::Run;
 use bk_team::filter::owner_parts;
 use common::{
     Desk, build, fresh,
-    host::{Host, says, start},
+    host::{Host, Scripted, furnish, open_with, says, start},
 };
 use tokio::sync::Semaphore;
 
@@ -270,32 +270,59 @@ async fn a_bot_or_a_setting_that_changes_reads_no_messages() {
     build(&mut kept, &host, &desk, host.ws.notices.take_all(&mut following), &[]);
     assert_eq!(row(&kept, "b").at("modelKept"), &Value::Null, "the routines' own model is what the chat answers with now");
     assert_eq!(shown(&kept), shown(&fresh(&host, &desk, &[])));
+
+    // The chat itself changes. Its row is made anew, and what the person said since the card is far back.
+    rest().await;
+    let (reads, held) = (host.ws.store().message_page_reads(), host.ws.store().message_page_reads_held());
+    host.ws.write().chat_mut("a").unwrap().title = Some("Another".into());
+    build(&mut kept, &host, &desk, host.ws.notices.take_all(&mut following), &[]);
+    assert!(host.ws.store().message_page_reads() > reads, "the messages came from disk");
+    assert_eq!(host.ws.store().message_page_reads_held(), held, "everyone waited while the messages were read");
+    assert_eq!(row(&kept, "a").at("inboxActions"), before[0].at("inboxActions"));
+    assert_eq!(shown(&kept), shown(&fresh(&host, &desk, &[])));
 }
 
 /// After a start everything is looked at. In a workspace with thousands of chats and turns that takes longer than anybody
-/// should wait, so the state is let go of again and again.
-#[cfg(debug_assertions)]
+/// should wait, so it is made of the state as it is then, and nobody waits for it. The same goes for a field that changes later,
+/// but for what a bot writes just now: that is taken with the messages.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_state_is_free_in_between_the_first_time_everything_is_made() {
+async fn nobody_waits_for_the_fields_or_for_the_first_time_everything_is_made() {
+    type Asked = Arc<parking_lot::Mutex<Vec<(&'static str, bool)>>>;
+    fn field(registry: &mut bk_core::Registry, asked: &Asked, name: &'static str, from: &'static [&'static str]) {
+        let asked = asked.clone();
+        registry.show(name, from, move |_, state| {
+            asked.lock().push((name, bk_state::Store::is_held()));
+            state.chats().len().into()
+        });
+    }
     let folder = tempfile::tempdir().unwrap();
+    let asked = Asked::default();
+    let fields = asked.clone();
+    let host = open_with(folder.path(), &Scripted::new(|_, _| says("Hello.")), move |_, registry| {
+        field(registry, &fields, "workflows", &["settings"]);
+        field(registry, &fields, "emotes", &["emotes", "live"]);
+    });
     let names: Vec<String> = (0..40).map(|at| format!("c{at}")).collect();
-    let host = start(folder.path(), &names.iter().map(String::as_str).collect::<Vec<_>>(), |_, _| says("Hello."));
+    let host = furnish(host, &names.iter().map(String::as_str).collect::<Vec<_>>());
     let desk = Desk::default();
-    let whole = fresh(&host, &desk, &["c3"]);
-    let holds = |at_once: Duration| {
-        let mut parts = Parts::new("fresh".into(), common::inbox(&host.ws));
-        parts.at_once = at_once;
-        let before = host.ws.store().holds();
-        build(&mut parts, &host, &desk, Marks::default(), &["c3"]);
-        assert_eq!(shown(&parts), shown(&whole));
-        host.ws.store().holds() - before
-    };
-    // The rows of the chats in one go, and each after a hold of its own.
-    let (once, each) = (holds(Duration::from_secs(60)), holds(Duration::ZERO));
-    assert_eq!(each - once, 39, "{once} {each}");
-    // Every field and the turns are apart from them, too.
-    let fields = host.ws.registry().shown().len() as u64;
-    assert!(once > fields + 2, "{once} holds for {fields} fields");
+    let mut following = host.ws.notices.follow();
+
+    #[cfg(debug_assertions)]
+    let before = host.ws.store().holds();
+    let mut kept = fresh(&host, &desk, &["c3"]);
+    assert_eq!(std::mem::take(&mut *asked.lock()), [("workflows", false), ("emotes", false)]);
+    #[cfg(debug_assertions)]
+    {
+        let fields = host.ws.registry().shown().len() as u64;
+        let holds = host.ws.store().holds() - before;
+        assert!(holds < fields + 20, "{holds} looks for {fields} fields: some for each of the 40 chats");
+    }
+
+    host.ws.write().settings_mut()["chatDisplay"] = json!({"step": 1});
+    host.ws.mark("live");
+    build(&mut kept, &host, &desk, host.ws.notices.take_all(&mut following), &["c3"]);
+    assert_eq!(std::mem::take(&mut *asked.lock()), [("emotes", true), ("workflows", false)]);
+    assert_eq!(shown(&kept), shown(&fresh(&host, &desk, &["c3"])));
 }
 
 /// A chat that is looked at shows up to sixty messages with all steps of their turns, and a turn can have a thousand.

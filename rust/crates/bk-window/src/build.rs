@@ -102,15 +102,27 @@ impl Local {
         if self.first || changed.len() > FEW {
             ready_to_show(c.ws, |run| self.first || changed.contains(&run.id));
         }
-        let state = c.ws.read();
         let mut cut_dirty = self.first || admin_changed || link_changed;
         let mut touched: Vec<String> = Vec::new();
 
-        self.fields(c, &state, marks, held, &mut cut_dirty, cuts);
-        let chats_changed = self.chats(c, &state, marks, link_changed || self.first, held, &mut touched, &mut cut_dirty);
-        let tail_changed = self.viewing.as_ref().map_or(!self.detailed.is_empty(), |id| touched.contains(id));
-        let runs_changed = self.runs(c, &state, marks, tail_changed);
-        drop(state);
+        // Nobody waits for the fields, nor for thousands of chats the first time. What changes meanwhile is among the marks of
+        // the next build.
+        let before = c.ws.snapshot();
+        self.fields(c, &before, marks, held, &mut cut_dirty, cuts, false);
+        let first = self.first;
+        let mut chats_and_runs = |state: &State| {
+            self.fields(c, state, marks, held, &mut cut_dirty, cuts, true);
+            let chats_changed = self.chats(c, state, marks, link_changed || self.first, held, &mut touched, &mut cut_dirty);
+            let tail_changed = self.viewing.as_ref().map_or(!self.detailed.is_empty(), |id| touched.contains(id));
+            (chats_changed, self.runs(c, state, marks, tail_changed))
+        };
+        let (chats_changed, runs_changed) = if first {
+            chats_and_runs(&before)
+        } else {
+            // What a bot writes is in the window either as it is written or in the message it became, so both are taken at once.
+            drop(before);
+            chats_and_runs(&c.ws.read())
+        };
 
         self.owner_view(c, held, cuts, cut_dirty, &touched, runs_changed || admin_changed, chats_changed || admin_changed);
         self.about(c, held, marks, link_changed);
@@ -144,11 +156,13 @@ impl Local {
         }
     }
 
-    /// The fields that features show and the state's own keys.
-    fn fields(&mut self, c: &Ctx<'_>, state: &State, marks: &Marks, held: &mut Held, cut_dirty: &mut bool, cuts: bool) {
+    /// The fields that features show and the state's own keys: those that change with every word of a turn, or all others.
+    #[allow(clippy::too_many_arguments)]
+    fn fields(&mut self, c: &Ctx<'_>, state: &State, marks: &Marks, held: &mut Held, cut_dirty: &mut bool, cuts: bool, live: bool) {
         let shown = c.ws.registry().shown();
         let typing = c.around.typing();
-        for field in shown.iter().filter(|field| !(OF_LINK.contains(&field.name) || OWN.contains(&field.name) || field.name == "typing" && typing.is_some())) {
+        let mine = shown.iter().filter(|field| field.from.iter().any(|from| bk_linksync::parts::LIVE.contains(from)) == live);
+        for field in mine.filter(|field| !(OF_LINK.contains(&field.name) || OWN.contains(&field.name) || field.name == "typing" && typing.is_some())) {
             if self.first
                 || field.from.iter().any(|from| marks.has(from))
                 || (!CUT.contains(&field.name) && !LIVE.contains(&field.name) && held.field(field.name).is_none())
@@ -156,6 +170,9 @@ impl Local {
                 let made = (field.make)(c.ws, state);
                 self.put_field(held, cut_dirty, cuts, field.name, made);
             }
+        }
+        if live {
+            return;
         }
         if let Some(typing) = typing {
             self.put_field(held, cut_dirty, cuts, "typing", typing);

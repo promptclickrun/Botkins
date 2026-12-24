@@ -80,21 +80,25 @@ const LONG: Duration = Duration::from_millis(250);
 /// The steps of so many turns that changed are read while the state is held: most are in memory.
 const FEW: usize = 4;
 
-/// How long the state is held at once while everything is made for the first time.
-pub const AT_ONCE: Duration = Duration::from_millis(20);
+/// The rows of so many chats are made at a time when everything is made for the first time: what is read for them stays in
+/// memory until then.
+const AT_ONCE: usize = 200;
+
+/// What changes with every word of a turn. It is taken in the same moment as the open chats, so that what a bot writes is on a phone
+/// either there or in the message it became, and never in both or in neither.
+pub const LIVE: [&str; 2] = ["live", "stream"];
 
 /// What the time went into while the state was held.
 struct Spent {
     begun: Instant,
     last: Instant,
     on: Vec<(&'static str, Duration)>,
-    chats: usize,
 }
 
 impl Spent {
     fn new() -> Self {
         let now = Instant::now();
-        Self { begun: now, last: now, on: Vec::new(), chats: 0 }
+        Self { begun: now, last: now, on: Vec::new() }
     }
 
     fn on(&mut self, what: &'static str) {
@@ -113,7 +117,7 @@ impl Spent {
         let pieces: Vec<String> = self.on.iter().take(4).map(|(what, took)| format!("{what} {} ms", took.as_millis())).collect();
         let why: Vec<&str> =
             if first { vec!["first"] } else { PLAIN.into_iter().chain(["chats", "runs", "live", "proactive"]).filter(|name| marks.has(name)).collect() };
-        let said = format!("the parts took {} ms: {}; {} of {all} chats, for {}", took.as_millis(), pieces.join(", "), self.chats, why.join(", "));
+        let said = format!("the parts took {} ms: {}; {all} chats, for {}", took.as_millis(), pieces.join(", "), why.join(", "));
         if took < LONG { tracing::debug!("{said}") } else { tracing::warn!("[slow] {said}") }
     }
 }
@@ -134,13 +138,17 @@ impl Fields {
         self.held.insert(name, (self.clock, value));
     }
 
-    fn refresh(&mut self, ws: &Arc<Workspace>, state: &State, marks: &Marks, spent: &mut Spent) {
+    /// Makes the fields again that changed: those that are [`LIVE`], or all others.
+    fn refresh(&mut self, ws: &Arc<Workspace>, state: &State, marks: &Marks, spent: &mut Spent, live: bool) {
         let shown = ws.registry().shown();
-        for field in shown.iter().filter(|field| !OF_LINK.contains(&field.name)) {
+        for field in shown.iter().filter(|field| !OF_LINK.contains(&field.name) && field.from.iter().any(|from| LIVE.contains(from)) == live) {
             if !self.held.contains_key(field.name) || field.from.iter().any(|from| marks.has(from)) {
                 self.put(field.name, (field.make)(ws, state));
                 spent.on(field.name);
             }
+        }
+        if live {
+            return;
         }
         for name in PLAIN.into_iter().filter(|name| !shown.iter().any(|field| field.name == *name)) {
             if !self.held.contains_key(name) || marks.has(name) {
@@ -174,6 +182,11 @@ fn plain(state: &State, name: &str) -> Value {
     }
 }
 
+/// The chats that work for a request of an outside agent, with that request.
+fn external_requests(ws: &Workspace, state: &State) -> HashMap<String, String> {
+    ws.tasks().external_requests(state).into_iter().collect()
+}
+
 /// What is shown of a chat that is looked at: as it is, or still to be made when the state is free.
 enum Look {
     Made(Value),
@@ -181,14 +194,18 @@ enum Look {
     Run(Option<Box<Run>>),
 }
 
-/// What the row of a chat is made of. It is taken while the state is held, and the row is made when it is free: what its cards ask
-/// can hang on messages far back, which are on disk.
+/// What the row of a chat is made of. What its cards ask can hang on messages far back, which are on disk.
 struct TakenChat {
     chat: Chat,
     kept: Option<Value>,
     runs: Vec<Run>,
     /// Its messages changed, so what their cards ask is looked at again.
     look: bool,
+}
+
+/// The chats that are being worked in.
+fn busy_chats(ws: &Workspace) -> HashSet<String> {
+    ws.active.all().into_iter().map(|turn| turn.chat_id.clone()).collect()
 }
 
 /// A run of the list, with its row when that is as it was.
@@ -273,8 +290,6 @@ pub struct Parts {
     requests: Value,
     runs: HashMap<String, Value>,
     first: bool,
-    /// [`AT_ONCE`], but for a test.
-    pub at_once: Duration,
 }
 
 impl Parts {
@@ -306,7 +321,6 @@ impl Parts {
             requests: json!([]),
             runs: HashMap::new(),
             first: true,
-            at_once: AT_ONCE,
         }
     }
 
@@ -370,26 +384,28 @@ impl Parts {
         };
 
         self.read_ahead(build);
-        let (chats, runs, mut watched) = {
+        let external = (!self.first && build.marks.has("tasks")).then(|| external_requests(build.ws, &build.ws.snapshot()));
+        let (moved, busy, mut watched, state) = {
             let state = build.ws.read();
             let mut spent = Spent::new();
-            self.fields.refresh(build.ws, &state, &build.marks, &mut spent);
+            self.fields.refresh(build.ws, &state, &build.marks, &mut spent, true);
             if self.first || build.marks.has("asks") {
                 self.mark_requests(build.ws);
             }
             let moved = self.turns.follow(build.ws, &state, &build.marks, false);
             spent.on("turns");
-            let chats = self.pick_chats(build, &state, &moved);
-            spent.chats = chats.len();
-            spent.on("chat rows");
-            let runs = self.pick_runs(build, &state, &moved);
-            spent.on("run rows");
+            let busy = busy_chats(build.ws);
             let watched = self.build_watched(build, &state, &moved);
             spent.on("open chats");
             spent.over(&build.marks, self.first, state.chats().len());
-            (chats, runs, watched)
+            (moved, busy, watched, state.snapshot())
         };
-        // The state is free: what has thousands of steps, or messages far back, is made now.
+        // The state is free. The other fields, the lists of all chats and turns, what has thousands of steps, and messages far back
+        // are made now, of the state as it was then.
+        self.fields.refresh(build.ws, &state, &build.marks, &mut Spent::new(), false);
+        let chats = self.pick_chats(build, &state, &moved, external, busy);
+        let runs = self.pick_runs(build, &state, &moved);
+        drop(state);
         self.build_chats(build, chats);
         // The chat's context apart from its row: it changes with every request to the model.
         for id in build.watching.iter().chain(&build.reasoning) {
@@ -423,43 +439,28 @@ impl Parts {
         self.watched = watched;
     }
 
-    /// The first time everything is looked at: all fields, all turns and the row of every chat. The state is free
-    /// again after each of them and in between the chats, so nobody waits for all of it. What changes meanwhile is
-    /// among the marks of the next build.
+    /// The first time everything is looked at: all fields, all turns and the row of every chat. It is made of the state as it is
+    /// now, and nobody waits for it. What changes meanwhile is among the marks of the next build.
     fn begin<'a>(&mut self, build: &Build<'a>) -> Build<'a> {
         let ws = build.ws;
         for field in ws.registry().shown().iter().filter(|field| !OF_LINK.contains(&field.name)) {
             if let Some(ready) = &field.ready {
                 ready(ws);
             }
-            let value = (field.make)(ws, &ws.read());
+            let value = (field.make)(ws, &ws.snapshot());
             self.fields.put(field.name, value);
         }
-        self.external = ws.tasks().external_requests(&ws.read()).into_iter().collect();
-        self.busy = ws.active.all().into_iter().map(|turn| turn.chat_id.clone()).collect();
+        let state = ws.snapshot();
+        self.external = external_requests(ws, &state);
+        self.busy = busy_chats(ws);
         ready_to_show(ws, |_| true);
-        self.turns.follow(ws, &ws.read(), &Marks::default(), true);
-        let mut next = 0;
-        loop {
-            let (chats, more) = {
-                let state = ws.read();
-                let held = Instant::now();
-                let mut taken = Vec::new();
-                for chat in state.chats().iter().skip(next) {
-                    taken.push(self.take_chat(build, &state, chat));
-                    next += 1;
-                    if held.elapsed() >= self.at_once {
-                        break;
-                    }
-                }
-                self.take_cards(&state, &mut taken);
-                (taken, next < state.chats().len())
-            };
-            self.build_chats(build, chats);
-            // One that came meanwhile, or moved past this place, has its row made with the list.
-            if !more {
-                break;
-            }
+        self.turns.follow(ws, &state, &Marks::default(), true);
+        // One that came meanwhile has its row made with the list.
+        let chats: Vec<&Chat> = state.chats().iter().collect();
+        for some in chats.chunks(AT_ONCE) {
+            let mut taken = some.iter().map(|chat| self.take_chat(build, &state, chat)).collect::<Vec<_>>();
+            self.take_cards(&state, &mut taken);
+            self.build_chats(build, taken);
         }
         Build { marks: Marks::default(), watching: build.watching.clone(), reasoning: build.reasoning.clone(), pages: build.pages.clone(), ..*build }
     }
@@ -481,20 +482,25 @@ impl Parts {
     }
 
     /// The chats whose row is made again.
-    fn pick_chats(&mut self, build: &Build<'_>, state: &State, moved: &Moved) -> Vec<TakenChat> {
+    fn pick_chats(
+        &mut self,
+        build: &Build<'_>,
+        state: &State,
+        moved: &Moved,
+        external: Option<HashMap<String, String>>,
+        busy: HashSet<String>,
+    ) -> Vec<TakenChat> {
         let marks = &build.marks;
         let all = marks.has("bots") || marks.has("settings");
         let lists = marks.state.chat_list || self.first;
         let mut wanted: HashSet<String> = marks.state.chats.iter().chain(&moved.cards).cloned().collect();
-        if marks.has("tasks") {
-            let external: HashMap<String, String> = build.ws.tasks().external_requests(state).into_iter().collect();
+        if let Some(external) = external {
             let differs = |id: &&String| self.external.get(*id) != external.get(*id);
             wanted.extend(self.external.keys().chain(external.keys()).filter(differs).cloned());
             self.external = external;
         }
         if marks.has("live") {
             // A chat whose turn is over by now is looked at once more.
-            let busy: HashSet<String> = build.ws.active.all().into_iter().map(|turn| turn.chat_id.clone()).collect();
             wanted.extend(busy.iter().cloned());
             wanted.extend(std::mem::replace(&mut self.busy, busy));
         }
