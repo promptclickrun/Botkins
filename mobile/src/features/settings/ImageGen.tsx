@@ -12,8 +12,9 @@ import type { ImageProviderStatus, ImageSettings, ImageSettingsPatch, ImageTestR
 import { useCapability, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
-import { brand, Button, EmptyState, Field, Group, IconTile, Label, LoadingGrid, Page, radius, Row, T, useOnShow, useTheme } from "@/ui";
+import { brand, Button, EmptyState, Field, Group, IconTile, LoadingGrid, Page, radius, Row, space, T, useOnShow, useTheme } from "@/ui";
 import { IMAGE_ASPECT_NAMES, imageProviderLine, imageTestLine } from "../chat/imageGen";
+import { ChoiceMenu } from "./Chat";
 import { ChoiceRow } from "./shared";
 
 export default function ImageGenScreen() {
@@ -67,41 +68,38 @@ export default function ImageGenScreen() {
   return (
     <Page title="Image generation">
       <View>
-        <Label>Makes pictures</Label>
         <Group>
-          <ChoiceRow title="None" subtitle="Bots can't make pictures." selected={!status.provider} onPress={() => !busy && status.provider && change({ provider: null })} />
-          {status.providers.map((p) => (
-            <ChoiceRow key={p.id} title={p.name} subtitle={imageProviderLine(p)} warning={!p.ready} selected={status.provider === p.id} onPress={() => !busy && status.provider !== p.id && change({ provider: p.id })} />
-          ))}
+          <ChoiceMenu
+            title="Makes pictures"
+            stacked
+            value={status.provider ?? "none"}
+            options={[{ value: "none", label: "None", subtitle: "Bots can't make pictures" }, ...status.providers.map((p) => ({ value: p.id, label: p.name, subtitle: imageProviderLine(p) }))]}
+            onChange={(id) => !busy && id !== (status.provider ?? "none") && change({ provider: id === "none" ? null : id })}
+          />
         </Group>
-        <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
-          Bots make pictures with this when you ask for one. Each picture shows in the chat where it was made.
+        <T variant="footnote" color={chosen && !chosen.ready ? "warning" : "muted"} style={{ marginTop: space.sm, paddingHorizontal: space.xs }}>
+          {chosen ? imageProviderLine(chosen) : "Bots can't make pictures until you choose one."}
         </T>
       </View>
 
-      {chosen && <ProviderPart key={chosen.id} p={chosen} status={status} busy={busy} change={change} saveKey={saveKey} />}
-
-      <View>
-        <Label>Default shape</Label>
-        <Group>
-          {status.aspects.map((aspect) => (
-            <ChoiceRow key={aspect} title={IMAGE_ASPECT_NAMES[aspect]} subtitle={aspect} selected={status.aspect === aspect} onPress={() => !busy && status.aspect !== aspect && change({ aspect })} />
-          ))}
-        </Group>
-        <T variant="footnote" color="muted" style={{ marginTop: 8, paddingHorizontal: 4 }}>
-          A bot can ask for another.
-        </T>
-      </View>
-
-      <View style={{ gap: 12 }}>
-        <Button title={test.running ? "Making…" : "Make a test image"} variant="secondary" icon={ImagePlus} disabled={busy || test.running || !status.ready} onPress={runTest} />
-        {!status.ready && status.needs ? (
-          <T variant="footnote" color="warning" style={{ paddingHorizontal: 4 }}>
-            {status.needs}
-          </T>
-        ) : null}
-        <TestResult running={test.running} result={test.result} />
-      </View>
+      {chosen && (
+        <>
+          <ProviderPart key={chosen.id} p={chosen} status={status} busy={busy} change={change} saveKey={saveKey} />
+          <Group>
+            <ChoiceMenu
+              title="Default shape"
+              subtitle="A bot can ask for another"
+              value={status.aspect}
+              options={status.aspects.map((aspect) => ({ value: aspect, label: IMAGE_ASPECT_NAMES[aspect], subtitle: aspect }))}
+              onChange={(aspect) => !busy && aspect !== status.aspect && change({ aspect })}
+            />
+          </Group>
+          <View style={{ gap: space.md }}>
+            <Button title={test.running ? "Making…" : "Make a test image"} variant="secondary" icon={ImagePlus} disabled={busy || test.running || !status.ready} onPress={runTest} />
+            <TestResult running={test.running} result={test.result} />
+          </View>
+        </>
+      )}
     </Page>
   );
 }
@@ -125,7 +123,6 @@ function ProviderPart({ p, status, busy, change, saveKey }: { p: ImageProviderSt
   };
   return (
     <View style={{ gap: 12 }}>
-      <Label>{p.name}</Label>
       {p.reuses === "codex" && (
         <Group>
           <Row leading={<IconTile icon={ImagePlus} color={brand.tide} />} title="ChatGPT sign-in" subtitle={p.ready ? "Signed in. Pictures use your plan's limits." : (p.needs ?? "")} chevron={!p.ready} onPress={p.ready ? undefined : () => router.push("/models" as Href)} />
@@ -145,19 +142,19 @@ function ProviderPart({ p, status, busy, change, saveKey }: { p: ImageProviderSt
         ) : (
           <View style={{ gap: 8 }}>
             <Field label={p.id === "compatible" ? "Server key" : p.name + " key"} value={key} onChangeText={setKey} secureTextEntry autoCapitalize="none" autoCorrect={false} placeholder="Paste the key" hint={p.key === "optional" ? "Only if your server asks for one." : p.keyUrl ? "Make one at " + p.keyUrl.replace(/^https:\/\//, "") + "." : undefined} />
-            <Button title="Save key" size="sm" disabled={busy || !key.trim()} onPress={() => void saveKey(p.id, key.trim()).then((ok) => ok && setKey(""))} />
+            {!!key.trim() && <Button title="Save key" size="sm" disabled={busy} onPress={() => void saveKey(p.id, key.trim()).then((ok) => ok && setKey(""))} />}
           </View>
         ))}
       {p.server !== undefined && (
         <View style={{ gap: 8 }}>
           <Field label="Server address" value={server} onChangeText={setServer} autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder={p.serverDefault || "https://"} hint={p.hasKey ? "Changing it removes the saved key." : p.serverDefault ? "Empty uses " + p.serverDefault + "." : "Its API's root, like http://localhost:8080/v1."} />
-          <Button title="Save address" size="sm" variant="secondary" disabled={busy || server.trim() === (p.server ?? "")} onPress={saveServer} />
+          {server.trim() !== (p.server ?? "") && <Button title="Save address" size="sm" variant="secondary" disabled={busy} onPress={saveServer} />}
         </View>
       )}
       {!p.fixedModel && (
         <View style={{ gap: 8 }}>
           <Field label={modelLabel} value={model} onChangeText={setModel} autoCapitalize="none" autoCorrect={false} placeholder={p.models[0] ?? ""} hint={p.id === "foundry" ? "The name you gave the image model in your Azure resource." : p.id === "comfyui" ? "A file in ComfyUI's models/checkpoints folder." : p.models.length ? "For example " + p.models.slice(0, 2).join(" or ") + "." : undefined} />
-          <Button title={"Save " + modelLabel.toLowerCase()} size="sm" variant="secondary" disabled={busy || model.trim() === p.model} onPress={() => change({ models: { [p.id]: model.trim() || null } })} />
+          {model.trim() !== p.model && <Button title={"Save " + modelLabel.toLowerCase()} size="sm" variant="secondary" disabled={busy} onPress={() => change({ models: { [p.id]: model.trim() || null } })} />}
         </View>
       )}
       {p.id === "foundry" && (

@@ -26,15 +26,14 @@ export const LIVE_TITLE = "Real-time computer use";
 export const LIVE_HELP = "Shares the selected display with the computer-use model while it works. The Decision model checks proposed actions.";
 /** Shown wherever the switch is, so the model requirement is never a surprise. */
 export const LIVE_CAVEAT =
-  "Needs a streaming model that reads images: the Default computer-use model, or the current chat's model when none is set. Two-way models receive changes while they respond. Other models get the latest frame with each request. Botkins never switches to another model.";
+  "Needs a streaming model that reads images: the Computer use model, or the current chat's model when none is set. Two-way models receive changes while they respond. Other models get the latest frame with each request. Botkins never switches to another model.";
 export function computerTransport(info?: { computerDuplex?: boolean; computerProbe?: boolean; vision?: boolean }) {
   if (!info) return "";
   if (info.computerProbe) return "Checks two-way screen support on connection";
   if (info.vision === false) return "Standard only. This model can't read images.";
   return info.computerDuplex ? "Two-way live stream" : info.vision ? "Latest frame per request" : "Image support unconfirmed";
 }
-export const MODEL_TITLE = "Default computer-use model";
-export const MODEL_HELP = "Used by standard and real-time computer use. Otherwise follows the current chat's model.";
+export const MODEL_TITLE = "Computer use model";
 export const MODEL_INHERIT = "Current chat's model";
 export const MODEL_UNAVAILABLE = "Unavailable. Computer use stops instead of switching models.";
 

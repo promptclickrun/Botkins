@@ -1,4 +1,4 @@
-// Marketplace › Plugins › Installed: the Pi packages someone installed before the Marketplace stopped
+// Marketplace › Plugins › Added: the Pi packages someone installed before the Marketplace stopped
 // offering them, to switch off or remove. Nothing shows for a computer that has none.
 import { useEffect, useState } from "react";
 import { Alert } from "react-native";

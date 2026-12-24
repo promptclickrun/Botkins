@@ -9,6 +9,8 @@ export type PaletteItem = {
   key: string;
   kind: PaletteKind;
   title: string;
+  /** The heading it goes under, where that isn't its kind's (KIND_TITLES). */
+  group?: string;
   /** One short line under the title: where it is, or the words around a match. */
   detail?: string;
   /** What opening it needs: a bot, chat, project or place id, a Settings tab name. */
@@ -19,9 +21,11 @@ export type PaletteItem = {
 
 export type PaletteSource = {
   bots: { id: string; name: string; role?: string; hidden?: boolean }[];
-  chats: { id: string; title: string; botId?: string; archived?: boolean; time: number; routine?: boolean; messages?: { role: string; text: string }[] }[];
+  chats: { id: string; title: string; botId?: string; archived?: boolean; time: number; routine?: boolean; /** A bot's Main chat, which goes by the bot's name. */ main?: boolean; messages?: { role: string; text: string }[] }[];
   projects?: { id: string; name: string }[];
   places: { id: string; title: string }[];
+  /** What a person can start from here, such as a new chat. Opens like a place. */
+  start?: { id: string; title: string }[];
   settings: { tab: string; title: string; words?: string }[];
 };
 
@@ -30,7 +34,7 @@ export const KIND_TITLES: Record<PaletteKind, string> = {
   thread: "Threads",
   message: "Messages",
   project: "Channels",
-  routine: "Routines",
+  routine: "Flows",
   place: "Go to",
   setting: "Settings",
 };
@@ -85,7 +89,7 @@ export function mentionBots(query: string, bots: PaletteSource["bots"]): Palette
   return bots
     .filter((bot) => !bot.hidden && norm(bot.name).replace(/\s+/g, "").startsWith(name))
     .slice(0, LIMIT.bot)
-    .map((bot) => ({ key: "bot:" + bot.id, kind: "bot", title: "@" + bot.name, detail: "Type a message to start a thread", target: bot.id }));
+    .map((bot) => ({ key: "bot:" + bot.id, kind: "bot", title: "@" + bot.name, detail: bot.role || undefined, group: "Ask a bot", target: bot.id }));
 }
 
 const ranked = <T>(list: T[], score: (item: T) => number, limit: number): T[] =>
@@ -97,24 +101,29 @@ const ranked = <T>(list: T[], score: (item: T) => number, limit: number): T[] =>
     .map((x) => x.item);
 
 /**
- * What a query finds, in the palette's order. An empty query offers the places and the latest
- * threads. A query that starts with "@" offers bots for a quick thread instead, when `canStart`.
+ * What a query finds, in the palette's order. An empty query offers the latest threads, what can be
+ * started, then the places. A query that starts with "@" offers bots for a quick thread instead, when `canStart`.
  */
 export function paletteResults(query: string, source: PaletteSource, canStart = true): PaletteItem[] {
   const q = query.trim();
   const botName = new Map(source.bots.map((bot) => [bot.id, bot.name]));
   const live = source.chats.filter((chat) => !chat.archived).sort((a, b) => b.time - a.time);
-  const thread = (chat: PaletteSource["chats"][number]): PaletteItem => ({
-    key: "thread:" + chat.id,
-    kind: chat.routine ? "routine" : "thread",
-    title: chat.title || "New chat",
-    detail: chat.botId ? botName.get(chat.botId) : undefined,
-    target: chat.id,
-  });
+  const thread = (chat: PaletteSource["chats"][number]): PaletteItem => {
+    const bot = chat.botId ? botName.get(chat.botId) : undefined;
+    return {
+      key: "thread:" + chat.id,
+      kind: chat.routine ? "routine" : "thread",
+      ...(chat.main && bot ? { title: bot, detail: "Main chat" } : { title: chat.title || "New chat", detail: bot }),
+      target: chat.id,
+    };
+  };
+  const place = (kept: { id: string; title: string }, group?: string): PaletteItem => ({ key: "place:" + kept.id, kind: "place", title: kept.title, target: kept.id, ...(group && { group }) });
+  const started = source.start ?? [];
   if (!q) {
     return [
       ...live.filter((chat) => !chat.routine).slice(0, LIMIT.thread).map(thread),
-      ...source.places.map((place): PaletteItem => ({ key: "place:" + place.id, kind: "place", title: place.title, target: place.id })),
+      ...started.map((action) => place(action, "Start")),
+      ...source.places.map((kept) => place(kept)),
     ];
   }
   // "@" starts a thread; a person who may not chat searches the bots by name instead.
@@ -128,11 +137,10 @@ export function paletteResults(query: string, source: PaletteSource, canStart = 
   const projects = ranked(source.projects ?? [], (project) => matchScore(project.name, q), LIMIT.project).map(
     (project): PaletteItem => ({ key: "project:" + project.id, kind: "project", title: project.name, target: project.id }),
   );
-  const places = ranked(source.places, (place) => matchScore(place.title, q), LIMIT.place).map(
-    (place): PaletteItem => ({ key: "place:" + place.id, kind: "place", title: place.title, target: place.id }),
-  );
+  const actions = ranked(started, (action) => matchScore(action.title, q), LIMIT.place).map((action) => place(action, "Start"));
+  const places = ranked(source.places, (kept) => matchScore(kept.title, q), LIMIT.place).map((kept) => place(kept));
   const settings = ranked(source.settings, (s) => Math.max(matchScore(s.title, q), matchScore(s.words ?? "", q) && 1), LIMIT.setting).map(
-    (s): PaletteItem => ({ key: "setting:" + s.tab, kind: "setting", title: s.title, detail: "Settings", target: s.tab }),
+    (s): PaletteItem => ({ key: "setting:" + s.tab, kind: "setting", title: s.title, target: s.tab }),
   );
   // Messages: newest chats first, newest messages first in each; only queries of two or more characters.
   const messages: PaletteItem[] = [];
@@ -149,5 +157,5 @@ export function paletteResults(query: string, source: PaletteSource, canStart = 
       if (messages.length >= LIMIT.message) break;
     }
   }
-  return [...bots, ...threads, ...messages, ...projects, ...routines, ...places, ...settings];
+  return [...bots, ...threads, ...messages, ...projects, ...routines, ...actions, ...places, ...settings];
 }

@@ -123,7 +123,7 @@ try {
   await search(page, "Activity");
   await page.getByRole("heading", { name: "Activity", exact: true, level: 1 }).waitFor();
   await expect(main().getByRole("button", { name: /^All\s*20$/ })).toBeVisible();
-  await expect(main().getByRole("button", { name: /^Needs you\s*0$/ })).toBeVisible();
+  await expect(main().getByRole("button", { name: "Needs you", exact: true })).toBeVisible();
   await openBotPart(page, "Scout", "Activity");
   await expect(main().getByRole("button", { name: /^All\s*21$/ })).toBeVisible();
   await expect(main().getByRole("button", { name: /^Needs you\s*1$/ })).toBeVisible();
@@ -315,15 +315,15 @@ try {
   await openApp(page, "Reading list");
   const reading = page.getByRole("dialog", { name: "Reading list", exact: true });
   await reading.getByRole("button", { name: "Manage Reading list" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Edit routine" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Edit flow" }).click();
   await expect(page.getByRole("dialog").getByRole("radio", { name: "Weekdays" })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByRole("dialog").getByRole("radio", { name: "Once" })).toHaveCount(0);
   await page.getByRole("dialog").getByRole("radio", { name: "Daily" }).click();
   await page.getByRole("dialog").getByLabel("Time", { exact: true }).fill("10:15");
   await shot("panel-routine");
-  await page.getByRole("dialog").getByRole("button", { name: "Save routine" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save flow" }).click();
   await wait(async () => (await snap()).panels[0].routine.cron).toBe("15 10 * * *");
-  await expect(page.getByRole("button", { name: "Save routine" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save flow" })).toHaveCount(0);
   await reading.getByRole("button", { name: "Back to Spaces" }).click();
   await expect(page.getByRole("dialog")).toBeHidden();
 
@@ -331,6 +331,7 @@ try {
   await openFlows();
   await newSchedule();
   await main().getByLabel("Name", { exact: true }).fill("Disk check");
+  await main().getByText("More options", { exact: true }).click();
   await main().getByRole("radiogroup", { name: "What runs" }).getByRole("radio", { name: "Script" }).click();
   await main().getByRole("textbox", { name: /^Script/ }).fill("echo SMOKE-SCRIPT");
   await main().getByRole("switch", { name: /Follow-up action/ }).check();
@@ -349,11 +350,12 @@ try {
   await wait(async () => (await snap()).runs.find((x) => x.chatId === scripted.chatId).status, 60000).not.toBe("Working");
   await shot("routine-script-detail");
 
-  // Notifications settings persist and validate. Models & thinking includes the routines default.
+  // Notifications settings persist and validate. Model defaults, under Models & thinking, holds the routines model.
   await openPlace(page, "Settings");
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("tab", { name: "Models & thinking" }).click();
-  await expect(dialog.getByText("Default routines model", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: /^Model defaults/ }).click();
+  await expect(dialog.getByText("Routines model", { exact: true })).toBeVisible();
   await shot("settings-general");
   await dialog.getByRole("tab", { name: "Notifications", exact: true }).click();
   await dialog.getByLabel(/^Replies/).uncheck();

@@ -31,6 +31,7 @@ try {
 }
 
 const settingsCss = readFileSync(new URL("../src/settings.css", import.meta.url), "utf8");
+const studyCss = readFileSync(new URL("../src/settingsStudy.css", import.meta.url), "utf8");
 const modelsCss = readFileSync(new URL("../src/models.css", import.meta.url), "utf8");
 const wikiCss = readFileSync(new URL("../src/wiki.css", import.meta.url), "utf8");
 const fleetCss = readFileSync(new URL("../src/fleet.css", import.meta.url), "utf8");
@@ -48,21 +49,17 @@ test("tabWidthFor and tabWidthCss size multi-tab controls and clamp to container
 });
 
 test("Settings message preview bubble expands to fit its full label", () => {
-  assert.match(
-    settingsCss,
-    /\.set-preview\s+\.bubble-preview\s*\{[\s\S]*?max-width:\s*100%/,
-  );
-  assert.match(
-    settingsCss,
-    /\.set-preview\s+article\.user\s*\{[\s\S]*?max-width:\s*100%/,
-  );
+  // One preview, at the top of Appearance: a bubble is as wide as its text, up to a share of the card.
+  assert.match(settingsCss, /\.appearance-studio\s+article\.user\s*\{[^}]*?max-width:\s*70%/);
+  assert.match(settingsCss, /\.appearance-studio\s+\.agent-msg-preview\s*\{[^}]*?max-width:\s*78%/);
+  assert.match(studyCss, /\.studio-chat\s+\.agent-msg-preview\s*\{[^}]*?width:\s*fit-content[^}]*?overflow-wrap:\s*anywhere/);
 });
 
 test("Settings pane reserves clearance for floating close button and wraps narrow controls", () => {
   assert.match(settingsCss, /\.set-pane\s*\{[\s\S]*?container-type:\s*inline-size/);
   assert.match(settingsCss, /@container\s*\(max-width:\s*840px\)\s*\{[\s\S]*?\.set-page\s*\{[\s\S]*?padding-right:\s*max\(var\(--page-pad-x\),\s*54px\)/);
   assert.match(settingsCss, /@container\s*\(max-width:\s*680px\)\s*\{[\s\S]*?\.set-row:has\(\.lg-segmented\)/);
-  assert.match(fleetCss, /\.fleet-summary\s*\{[\s\S]*?flex-wrap:\s*wrap/);
+  assert.match(fleetCss, /\.fleet-foot\s*\{[\s\S]*?flex-wrap:\s*wrap/);
   assert.match(teamCss, /\.team-name-row\s*\{[\s\S]*?flex-wrap:\s*wrap/);
 });
 

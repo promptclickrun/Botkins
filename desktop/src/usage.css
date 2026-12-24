@@ -742,16 +742,6 @@
 .usage-periods {
   margin-bottom: 16px;
 }
-.usage-label {
-  margin: 18px 4px 8px;
-  color: var(--ink);
-  font-size: calc(15px * var(--text-scale));
-  font-weight: 680;
-  font-family: var(--face-display);
-}
-.usage-periods + .usage-label {
-  margin-top: 0;
-}
 .usage-meters {
   display: grid;
   gap: 14px;
@@ -786,6 +776,9 @@
 }
 .usage-meter-track.output i {
   background: var(--ink-2);
+}
+.usage-rows {
+  margin-top: 20px;
 }
 .usage-rows .usage-row-link {
   margin-bottom: 8px;

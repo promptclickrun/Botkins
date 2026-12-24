@@ -355,11 +355,9 @@ try {
     "Overview",
     "Models & thinking",
     "Model providers",
-    "Botkins Router",
     "Usage",
     "Appearance",
     "Chat",
-    "Personalities",
     "Voice",
     "Notifications",
     "Team & people",
@@ -389,7 +387,7 @@ try {
   });
   await dialog.locator("button", { hasText: "Check for updates" }).click();
   const refused = dialog.locator(".set-row", { hasText: "Updates" }).locator("small");
-  // The row says "Botkins checks GitHub Releases automatically." until the check has an answer.
+  // The row says "Checked automatically." until the check has an answer.
   await expect(refused).not.toHaveText(/automatically|Checking/, { timeout: 30000 });
   await expect(refused).toContainText("GitHub");
   assert.ok(!/Error invoking|^Error:/.test(await refused.textContent()), "the reason is said plainly: " + (await refused.textContent()));
@@ -447,7 +445,8 @@ try {
   await dialog.getByRole("button", { name: /^Claude/ }).click();
   const claudeCard = dialog.locator("[data-provider-card=claude]");
   await claudeCard.getByRole("button", { name: "Sign in to Claude", exact: true }).waitFor();
-  await claudeCard.getByRole("button", { name: "Remove Claude from Botkins", exact: true }).click();
+  await dialog.locator(".set-more > summary").click();
+  await dialog.getByRole("button", { name: "Remove Claude from Botkins", exact: true }).click();
   await page.getByRole("dialog", { name: "Remove Claude from Botkins?" }).getByRole("button", { name: "Remove", exact: true }).click();
   await expect(claudeCard).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Add Claude", exact: true })).toBeFocused();
@@ -457,7 +456,8 @@ try {
   // The last provider can't be removed; the main process says why.
   await dialog.getByRole("button", { name: "Back to Model providers" }).click();
   await dialog.getByRole("button", { name: /^GitHub Copilot/ }).click();
-  await dialog.locator("[data-provider-card=copilot]").getByRole("button", { name: "Remove GitHub Copilot from Botkins", exact: true }).click();
+  await dialog.locator(".set-more > summary").click();
+  await dialog.getByRole("button", { name: "Remove GitHub Copilot from Botkins", exact: true }).click();
   await page.getByRole("dialog", { name: "Remove GitHub Copilot from Botkins?" }).getByRole("button", { name: "Remove", exact: true }).click();
   await expect(dialog.getByRole("alert").filter({ hasText: "Keep at least one model provider on." })).toBeVisible();
   await dialog.getByRole("button", { name: "Back to Model providers" }).focus();

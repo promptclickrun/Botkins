@@ -1,8 +1,10 @@
-import { PurgeFaces } from "./FaceMarket";
+import { setFaces, useFaces } from "./downloadedFaces";
+import { useAsk } from "./Pages";
 import { useCallback, useEffect, useState } from "react";
 import { Input } from "glisse";
 import { GlassSegmented } from "./GlisseUI";
 import { Group, Row, Sheet, SwitchRow, ValueRow, errorText } from "./SettingsRows";
+import { plural } from "./wikiModel";
 import type { Preferences, WorkspacePruneMode, WorkspacePruneResult, WorkspaceStats } from "./types";
 
 const api = window.botkins;
@@ -17,7 +19,7 @@ const DAY_PRESETS = [
 
 const MODE_OPTIONS: { id: WorkspacePruneMode; label: string }[] = [
   { id: "trim", label: "Trim tool output" },
-  { id: "delete", label: "Delete old runs" },
+  { id: "delete", label: "Delete" },
 ];
 
 export function formatStorageBytes(bytes: number): string {
@@ -46,8 +48,8 @@ type Props = {
 };
 
 /**
- * Settings › Storage: workspace.json size, run pruning with preview & archive confirmation,
- * automatic daily/startup pruning preference, and browser cache controls.
+ * Settings › Storage: how big the workspace is, cleaning up older runs (what it would do is worked out
+ * as a choice changes, and asked before it runs), doing that by itself, and downloads and cache.
  */
 export default function StorageSettings({
   host,
@@ -66,6 +68,7 @@ export default function StorageSettings({
   const [mode, setMode] = useState<WorkspacePruneMode>(pref.mode);
   const [preview, setPreview] = useState<WorkspacePruneResult | null>(null);
   const [previewing, setPreviewing] = useState(false);
+  const [problem, setProblem] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pruning, setPruning] = useState(false);
 
@@ -99,17 +102,18 @@ export default function StorageSettings({
     async (keepDays: number, nextMode: WorkspacePruneMode) => {
       if (typeof api.workspacePrune !== "function") return;
       setPreviewing(true);
+      setProblem("");
       try {
         const res = await api.workspacePrune({ keepDays, mode: nextMode, dryRun: true });
         setPreview(res);
       } catch (err) {
         setPreview(null);
-        onError(err);
+        setProblem(errorText(err));
       } finally {
         setPreviewing(false);
       }
     },
-    [onError],
+    [],
   );
 
   // Automatically refresh the dry-run preview whenever keepDays or mode changes.
@@ -160,7 +164,7 @@ export default function StorageSettings({
       const fresh = await api.workspacePrune({ keepDays: effectiveDays, mode, dryRun: true });
       setPreview(fresh);
       if (fresh.affectedCount === 0) {
-        onStatus("Nothing to prune for this window.");
+        onStatus("Nothing to clean up.");
         return;
       }
       setConfirmOpen(true);
@@ -182,7 +186,7 @@ export default function StorageSettings({
       const verb = result.mode === "delete" ? "Deleted" : "Trimmed";
       onStatus(
         `${verb} ${result.affectedCount.toLocaleString()} run${result.affectedCount === 1 ? "" : "s"}, saved ${formatStorageBytes(result.savedBytes)}.` +
-          (result.archivePath ? ` Archive: ${result.archivePath}` : ""),
+          (result.archivePath ? ` Backup: ${result.archivePath}` : ""),
       );
     } catch (err) {
       setConfirmOpen(false);
@@ -196,50 +200,18 @@ export default function StorageSettings({
 
   return (
     <>
-      <Group
-        title="Workspace history"
-        footer="Active turns and open tasks are never touched. A backup is saved first."
-        actions={
-          <>
-            <button
-              type="button"
-              className="set-button"
-              disabled={effectiveDays === null || previewing || pruning}
-              onClick={() => effectiveDays !== null && void runPreview(effectiveDays, mode)}
-            >
-              {previewing ? "Checking…" : "Preview"}
-            </button>
-            <button
-              type="button"
-              className={"set-button " + (mode === "delete" ? "danger" : "primary")}
-              disabled={!canPrune}
-              onClick={() => void openConfirm()}
-            >
-              {pruning ? "Pruning…" : "Prune now"}
-            </button>
-          </>
-        }
-      >
+      <Group footer="Active and open work is never touched. The newest 200 runs stay.">
         <ValueRow
           label="Workspace size"
           value={stats ? formatStorageBytes(stats.bytes) : "Measuring…"}
-          help={stats ? `${formatStorageBytes(stats.runsBytes)} in run history` : undefined}
-        />
-        <ValueRow
-          label="Saved runs"
-          value={stats ? stats.runCount.toLocaleString() : "…"}
           help={
             stats
-              ? `${stats.chatCount.toLocaleString()} chat${stats.chatCount === 1 ? "" : "s"}` +
+              ? `${stats.runCount.toLocaleString()} saved ${stats.runCount === 1 ? "run" : "runs"} in ${stats.chatCount.toLocaleString()} ${stats.chatCount === 1 ? "chat" : "chats"}, ${formatStorageBytes(stats.runsBytes)}` +
                 (stats.trimmedRuns > 0 ? ` · ${stats.trimmedRuns.toLocaleString()} already trimmed` : "")
               : undefined
           }
         />
-        <Row
-          label="Keep the last"
-          help="Older runs outside the newest 200 are eligible."
-          stacked
-        >
+        <Row label="Keep the last" stacked>
           {() => (
             <div className="storage-days-row">
               <GlassSegmented
@@ -261,24 +233,20 @@ export default function StorageSettings({
                     onValueChange={setCustomDays}
                     onBlur={commitCustomDays}
                   />
-                  <span className="muted">days (1–3650)</span>
+                  <span className="muted">days (1 to 3650)</span>
                 </div>
               )}
             </div>
           )}
         </Row>
         <Row
-          label="Prune mode"
-          help={
-            mode === "trim"
-              ? "Keeps summaries and usage; drops large tool outputs."
-              : "Deletes old runs after archiving."
-          }
+          label="Older runs"
+          help={mode === "trim" ? "Keeps summaries and usage. Drops tool inputs and outputs, reasoning, teammate replies and helper results." : "Deletes them. A backup is saved first."}
           stacked
         >
           {() => (
             <GlassSegmented
-              aria-label="Prune mode"
+              aria-label="Older runs"
               minTabWidth={136}
               items={MODE_OPTIONS.map((opt) => ({ value: opt.id, label: opt.label }))}
               value={mode}
@@ -286,57 +254,59 @@ export default function StorageSettings({
             />
           )}
         </Row>
-        <ValueRow
-          label="Preview"
-          value={
-            previewing
-              ? "Calculating…"
-              : effectiveDays === null
-                ? "Enter 1–3650 days"
-                : !preview
-                  ? "—"
-                  : preview.affectedCount === 0
-                    ? "Nothing to prune"
-                    : `${preview.affectedCount.toLocaleString()} run${preview.affectedCount === 1 ? "" : "s"} · saves ${formatStorageBytes(preview.savedBytes)}`
-          }
-          help={
-            preview && preview.affectedCount > 0
-              ? `${formatStorageBytes(preview.beforeBytes)} → ${formatStorageBytes(preview.afterBytes)}`
-              : undefined
-          }
-        />
         <SwitchRow
-          label="Auto-prune workspace"
-          help="Runs daily and at startup using the window above."
+          label="Clean up automatically"
+          help="Once a day and at startup."
           checked={pref.auto}
           disabled={busy || pruning}
           onChange={(auto) => void savePreference({ auto })}
         />
+        <div className="set-row">
+          <div className="set-label" role="status">
+            {problem ? (
+              <span className="error-text">Couldn't work out what to clean up. {problem}</span>
+            ) : (
+              <span>
+                {pruning
+                  ? "Cleaning up…"
+                  : effectiveDays === null
+                    ? "Enter 1 to 3650 days"
+                    : !preview || previewing
+                      ? "Checking…"
+                      : preview.affectedCount === 0
+                        ? "Nothing to clean up"
+                        : `${plural(preview.affectedCount, "run")} · frees ${formatStorageBytes(preview.savedBytes)}`}
+              </span>
+            )}
+          </div>
+          {problem ? (
+            <button type="button" className="set-button" disabled={effectiveDays === null || previewing} onClick={() => effectiveDays !== null && void runPreview(effectiveDays, mode)}>
+              Try again
+            </button>
+          ) : (
+            (preview?.affectedCount ?? 0) > 0 && (
+              <button type="button" className="set-button" disabled={!canPrune} onClick={() => void openConfirm()}>
+                Clean up…
+              </button>
+            )
+          )}
+        </div>
       </Group>
 
-      <Group
-        title="Workspace cache"
-        footer="Clearing keeps your chats, bots, panels and routines."
-        actions={
-          <button
-            type="button"
-            className="set-button"
-            disabled={busy}
-            onClick={onClearCache}
-          >
-            Clear cache
-          </button>
-        }
-      >
-        <ValueRow label="Browser cache" value={cache ? (cache.bytes / 1024 / 1024).toFixed(1) + " MB" : "Measuring…"} />
+      <Group title="Downloads and cache">
         <ValueRow
-          label="Saved capability menus"
-          value={cache ? String(cache.catalogs) : "…"}
-          help="So “/” opens fast."
+          label="Browser cache"
+          value={
+            <>
+              {cache ? (cache.bytes / 1024 / 1024).toFixed(1) + " MB" : "Measuring…"}
+              <button type="button" className="set-button" disabled={busy} onClick={onClearCache}>
+                Clear cache
+              </button>
+            </>
+          }
         />
+        <DownloadedFaces />
       </Group>
-
-      <PurgeFaces />
       {confirmOpen && preview && (
         <Sheet
           title={preview.mode === "delete" ? "Delete old runs?" : "Trim old tool output?"}
@@ -352,7 +322,7 @@ export default function StorageSettings({
                 className={"set-button " + (preview.mode === "delete" ? "danger" : "primary")}
                 disabled={pruning}
               >
-                {pruning ? "Pruning…" : preview.mode === "delete" ? "Delete runs" : "Trim now"}
+                {pruning ? "Cleaning up…" : preview.mode === "delete" ? "Delete runs" : "Trim tool output"}
               </button>
             </>
           }
@@ -360,7 +330,7 @@ export default function StorageSettings({
           <p className="storage-confirm-copy">
             {preview.mode === "delete"
               ? `This will delete ${preview.affectedCount.toLocaleString()} run${preview.affectedCount === 1 ? "" : "s"} older than ${preview.keepDays} day${preview.keepDays === 1 ? "" : "s"} (keeping the newest ${preview.keepRuns} runs and all active or referenced runs).`
-              : `This will trim tool inputs and outputs from ${preview.affectedCount.toLocaleString()} run${preview.affectedCount === 1 ? "" : "s"} older than ${preview.keepDays} day${preview.keepDays === 1 ? "" : "s"} (keeping step names, summaries, usage and todos).`}
+              : `This will drop tool inputs and outputs, reasoning, teammate replies and helper results from ${preview.affectedCount.toLocaleString()} run${preview.affectedCount === 1 ? "" : "s"} older than ${preview.keepDays} day${preview.keepDays === 1 ? "" : "s"} (keeping step names, summaries, usage and todos).`}
           </p>
           <div className="set-card">
             <ValueRow
@@ -370,8 +340,8 @@ export default function StorageSettings({
             />
             <div className="set-row stacked">
               <div className="set-label">
-                <span className="set-name">Archive location</span>
-                <small>A .json.gz backup is saved here before each cleanup.</small>
+                <span className="set-name">Backup location</span>
+                <small>A .json.gz backup is saved here first.</small>
               </div>
               <div className="set-control">
                 <code className="storage-archive-path">{preview.archivePath ?? stats?.archiveDir ?? "data/archive/"}</code>
@@ -382,4 +352,36 @@ export default function StorageSettings({
       )}
     </>
   );
+}
+
+/** Settings › Storage: how many faces are downloaded, and removing them all. Nothing when there are none. */
+function DownloadedFaces() {
+  const faces = [...useFaces().values()].filter(face => !face.generated);
+  const dialogs = useAsk();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function purge() {
+    if (!await dialogs.ask({
+      title: "Remove all downloaded faces?",
+      body: "Bots using one show a built-in face until it is downloaded again.",
+      confirm: "Remove all",
+      danger: true,
+    })) return;
+    setBusy(true);
+    try {
+      setFaces(await window.botkins.purgeFaces());
+      setError("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not remove downloaded faces.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <>
+    {faces.length > 0 && <ValueRow label="Downloaded faces" help={error ? <span role="alert">{error}</span> : undefined} value={<>
+      {faces.length}
+      <button type="button" className="set-button" aria-label="Remove all downloaded faces" disabled={busy} onClick={() => void purge()}>Remove all</button>
+    </>} />}
+    {dialogs.node}
+  </>;
 }

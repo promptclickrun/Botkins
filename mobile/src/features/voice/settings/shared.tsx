@@ -1,7 +1,7 @@
 // What the pages of Settings › Voice share: a row that opens a short list of choices, a provider's
 // mark, the row that opens a provider's sheet, and saving the computer's choices.
 import { MenuView } from "@react-native-menu/menu";
-import { ChevronsUpDown, Cpu, Server, Smartphone } from "lucide-react-native";
+import { Check, ChevronsUpDown, Cpu, Server, Smartphone } from "lucide-react-native";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import type { VoicePatch, VoiceSettings } from "@/link/types";
@@ -109,6 +109,17 @@ export function Note({ children }: { children: string }) {
   );
 }
 
+/** The choice in force, in words with a check: it is a state, so it doesn't look like a button. */
+export function InUse() {
+  const { colors } = useTheme();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <Check size={15} color={colors.accentText} strokeWidth={2.6} />
+      <T variant="footnote" weight="600" color="accentText">In use</T>
+    </View>
+  );
+}
+
 /** The provider sheet a page opens, and the element that shows it. */
 export function useProviderSheet(voice: VoiceSettings | undefined): [(provider: SheetProvider) => void, ReactNode] {
   const [sheet, setSheet] = useState<SheetProvider | null>(null);
@@ -150,23 +161,16 @@ export const speedLabel = (speed: number) => (Math.round(speed * 100) / 100).toS
 
 export const useWorkingSoundSupported = () => useVoiceCapability(WORKING_SOUND_CAPABILITY);
 
-/** The working sound's level in Settings › Voice, shared by the computer and every phone. Nothing on a computer that doesn't keep one. */
-export function WorkingChoice({ voice }: { voice: VoiceSettings | undefined }) {
-  const supported = useWorkingSoundSupported();
-  if (!supported || !voice) return null;
+/** The working sound's level in Settings › Voice, shared by the computer and every phone, where the computer keeps one (`useWorkingSoundSupported`). */
+export function WorkingChoice({ voice }: { voice: VoiceSettings }) {
   const level: WorkingLevel = voice.working?.level ?? DEFAULT_WORKING_LEVEL;
   return (
-    <View>
-      <Group>
-        <Choice
-          title="Working sound"
-          subtitle={level === "off" ? "Silence while the bot works" : "A soft chime, then a quiet tick"}
-          value={level}
-          options={WORKING_LEVELS.map((id) => ({ value: id, label: WORKING_LEVEL_NAMES[id] }))}
-          onChange={(next) => save({ working: { level: next as WorkingLevel } })}
-        />
-      </Group>
-      <Note>Plays in voice mode while the bot works on a reply. A quick reply skips it.</Note>
-    </View>
+    <Choice
+      title="Working sound"
+      subtitle={level === "off" ? "Silence while the bot works" : "A soft tick while a spoken reply takes time"}
+      value={level}
+      options={WORKING_LEVELS.map((id) => ({ value: id, label: WORKING_LEVEL_NAMES[id] }))}
+      onChange={(next) => save({ working: { level: next as WorkingLevel } })}
+    />
   );
 }

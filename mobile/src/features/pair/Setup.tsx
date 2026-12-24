@@ -41,7 +41,7 @@ function Way({ icon, color, title, children, actions }: { icon: typeof Monitor; 
 
 /**
  * "Set up a new Botkins": the two places Botkins can run (a computer, or a server on Azure) and a
- * link out to each. Opened from Welcome and from Settings › Computers and teams.
+ * link out to each. Opened from Welcome and from Settings › Computers.
  */
 export default function Setup() {
   const { colors } = useTheme();

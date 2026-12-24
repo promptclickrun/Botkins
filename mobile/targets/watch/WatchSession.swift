@@ -29,7 +29,9 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
   private var engine: WatchVoiceEngine?
   private var interruptibleAttempt: UUID?
   private var inputSequence: UInt32 = 0
-  private var outputSequence: UInt32 = 0
+  private var inbox = WatchAudioInbox(strict: false)
+  /// Steps of the call that wait for the iPhone: fixed names and numbers, never content.
+  private var traces: [(event: String, value: Int?, at: Date)] = []
   private var activeSessionId: String?
   private var activeRates: (input: Int, output: Int)?
   private var lastLevelAt = Date.distantPast
@@ -432,7 +434,8 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
     activeSessionId = id
     activeRates = (inputRate, outputRate)
     inputSequence = 0
-    outputSequence = 0
+    inbox = WatchAudioInbox(strict: message["acknowledges"] as? Bool == true)
+    traces.removeAll()
     if mediaServicesLost {
       await waitForMediaServicesReset(timeout: .milliseconds(2500))
       guard activeSessionId == id, !Task.isCancelled else {
@@ -460,9 +463,10 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
           muted: snapshot.voice.muted,
           push: snapshot.voice.push,
           problem: nil,
-          level: 0
+          level: 0,
+          working: snapshot.voice.working
         )
-        return ["sessionId": id, "microphoneReady": true]
+        return ["sessionId": id, "microphoneReady": true, "acknowledges": true]
       } catch {
         guard self.engine === engine else { return ["sessionId": id, "problem": "The Watch call ended."] }
         let cause = error as NSError
@@ -574,6 +578,16 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
           guard let self, self.interruptibleAttempt == attempt else { return }
           self.audioInterrupted(began, shouldResume: shouldResume, sessionId: id)
         }
+      },
+      trace: { [weak self] event, value in
+        Task { @MainActor in self?.trace(event, value, sessionId: id) }
+      },
+      failed: { [weak self] reason in
+        Task { @MainActor in
+          guard let self, self.interruptibleAttempt == attempt, self.activeSessionId == id else { return }
+          self.send(["kind": "audioInterrupted", "sessionId": id, "failed": true, "problem": reason])
+          self.stopAudio(reason)
+        }
       }
     )
   }
@@ -601,8 +615,32 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
     activeSessionId = nil
     activeRates = nil
     inputSequence = 0
-    outputSequence = 0
+    inbox = WatchAudioInbox(strict: false)
+    traces.removeAll()
     lastSentOutputActive = false
+  }
+
+  private func trace(_ event: String, _ value: Int?, sessionId: String) {
+    guard activeSessionId == sessionId else { return }
+    if traces.count >= 40 { traces.removeFirst() }
+    traces.append((event, value, Date()))
+    sendTraces()
+  }
+
+  private func traceReach(_ event: String) {
+    if let activeSessionId { trace(event, nil, sessionId: activeSessionId) }
+  }
+
+  private func sendTraces() {
+    guard reachable, let id = activeSessionId else { return }
+    let waiting = traces
+    traces.removeAll()
+    for item in waiting {
+      var message: [String: Any] = ["kind": "voiceTrace", "sessionId": id, "event": item.event]
+      message["value"] = item.value
+      message["age"] = Int(Date().timeIntervalSince(item.at) * 1000)
+      WCSession.default.sendMessage(message, replyHandler: nil, errorHandler: nil)
+    }
   }
 
   private func sendAudio(_ pcm: Data, rate: UInt32, sessionId: String) {
@@ -644,7 +682,8 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
         muted: voice.muted,
         push: voice.push,
         problem: voice.problem,
-        level: reported
+        level: reported,
+        working: voice.working
       )
     }
     WCSession.default.sendMessage(
@@ -684,16 +723,19 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
     }
   }
 
-  private func receiveAudio(_ data: Data) {
-    guard let packet = WatchAudioPacket.decode(data),
-          packet.sessionId == activeSessionId,
-          packet.sequence > outputSequence else { return }
-    outputSequence = packet.sequence
-    if packet.kind == .flush {
-      engine?.flush()
-    } else if packet.kind == .output {
-      engine?.play(packet.pcm)
+  /// Answers with the last packet taken, so the iPhone knows what to send again.
+  @discardableResult
+  private func receiveAudio(_ data: Data) -> Data {
+    guard let packet = WatchAudioPacket.decode(data), packet.kind != .input,
+          packet.sessionId == activeSessionId else { return Data() }
+    // Between two engines nothing is taken: the iPhone keeps it and tries again.
+    guard let engine else { return inbox.reply }
+    switch inbox.take(sequence: packet.sequence, isFlush: packet.kind == .flush) {
+    case .play: engine.play(packet.pcm)
+    case .flush: engine.flush()
+    case .ignore: break
     }
+    return inbox.reply
   }
 
   // WatchConnectivity delivers delegate callbacks on its own serial queue.
@@ -720,6 +762,7 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
     if reachable {
       disconnect?.cancel()
       disconnect = nil
+      if !wasReachable { traceReach("watch-reach-on") }
       checkMessageStatus()
       fetchArt()
       connectGrace?.cancel()
@@ -737,12 +780,19 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
       return
     }
     guard let id = activeSessionId, disconnect == nil else { return }
-    // Keep the audio session active through wrist-down or a temporary radio handoff.
+    traceReach("watch-reach-off")
+    // Keep the audio session active through wrist-down or a temporary radio handoff, and longer
+    // while the bot still works: its answer is what the person waits for.
+    let waiting = voice.working == true || voice.status == "thinking"
     disconnect = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .seconds(60))
+      try? await Task.sleep(for: WatchAudioInbox.patience(waiting: waiting))
       guard !Task.isCancelled, let self, self.activeSessionId == id else { return }
       if session.isReachable { self.updateReachability(session) }
-      else { self.stopAudio("The Watch and iPhone lost their connection.") }
+      else {
+        self.stopAudio(waiting
+          ? "The Watch and iPhone were out of reach for 10 minutes. The answer will be in the chat."
+          : "The Watch and iPhone lost their connection.")
+      }
     }
   }
 
@@ -771,5 +821,9 @@ final class WatchSession: NSObject, ObservableObject, WCSessionDelegate {
 
   nonisolated func session(_ session: WCSession, didReceiveMessageData messageData: Data) {
     Task { @MainActor in receiveAudio(messageData) }
+  }
+
+  nonisolated func session(_ session: WCSession, didReceiveMessageData messageData: Data, replyHandler: @escaping (Data) -> Void) {
+    Task { @MainActor in replyHandler(receiveAudio(messageData)) }
   }
 }

@@ -21,6 +21,7 @@ import { FastSwitch, ThinkingSlider } from "./ThinkingSlider";
 import { fastFlip, sliderIndex } from "./thinking";
 import { LoadingGrid } from "./LoadingGrid";
 import "./models.css";
+import { useUnfold } from "./SettingsRows";
 import "./modelSheet.css";
 
 /* What this window remembers for the picker: the starred models and the ones set lately. */
@@ -163,7 +164,7 @@ function reveal(list: HTMLElement | null, el: HTMLElement | null) {
 const INHERIT_HELP: Partial<Record<PickerScope, string>> = {
   routines: "Each routine runs on its bot's model", subagents: "Whichever model the chat that starts it runs on", computerUse: "Whichever model the chat that asks for computer use runs on",
   avatar: "A faster model with Low reasoning on your default model's plan, else the default model", compaction: "Whichever model the chat runs on",
-  upkeep: "The cheap model chosen from each bot's model", backup: "A turn whose model can't answer ends and says why",
+  upkeep: "The low-cost model chosen from each bot's model", backup: "A turn whose model can't answer ends and says why",
 };
 
 type PickerProps = {
@@ -262,6 +263,8 @@ function Editor({ target, host, bot, busy, done, onChange, openProviders, hostId
   const selected = effectiveInfo ? keyFor(effectiveInfo) : draft ? SAVED : "";
   const words = pickerWords(target, bot?.name);
   const issue = levelIssue(effective, effectiveInfo, effortLabel);
+  // A bot's backup model is drawn under a More, which opens when that choice no longer works.
+  useUnfold(issue || unavailable && draft);
   const nameOfProvider = (m: ModelInfo) => m.providerName ?? PROVIDER_NAMES[m.provider ?? ""] ?? m.provider ?? "";
   const about = (m: ModelInfo) => [modelFacts(m)[0]?.text, m.description].filter(Boolean).join(" · ");
 
@@ -475,6 +478,8 @@ function Editor({ target, host, bot, busy, done, onChange, openProviders, hostId
   // The card says where the level comes from. A model without levels says where it comes from here.
   const origin = levels.length ? (target.kept ? words.own : "") : draft || scope === "global" ? words.own : inherited ? words.inherited : "";
   // Defaults for everything belong to no bot, so they wear no bot's color.
+  // Edit bot's Intelligence page and its Backup model fold already name these two.
+  const onBotPage = !done && (scope === "bot" || scope === "botBackup");
   const tint = bot && ["chat", "bot", "botBackup", "message", "routine"].includes(scope) ? faceVars(faceColors(lookOf(bot), colorOf(bot))) : undefined;
   const chipIds = [QUICK, ...filters.map((f) => f.provider)];
 
@@ -491,7 +496,7 @@ function Editor({ target, host, bot, busy, done, onChange, openProviders, hostId
     >
       <div className="mp-top">
         <div className="mp-title">
-          <h2 id={uid + "-label"}>{words.title}</h2>
+          <h2 id={uid + "-label"} className={onBotPage ? "visually-hidden" : undefined}>{words.title}</h2>
           <p aria-live="polite">{[draft && patch ? "Not applied yet" : origin, host.name].filter(Boolean).join(" · ")}</p>
         </div>
         <button type="button" className="mp-round" aria-label="Refresh models" title="Refresh models" disabled={!ready} onClick={() => void refresh()}>

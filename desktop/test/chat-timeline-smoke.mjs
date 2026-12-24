@@ -192,9 +192,9 @@ try {
   const story = await activity.locator(".insp-list").innerText();
   assert.ok(inOrder(story, ["Read the workspace before writing", "Inspect result", "Read file", "I checked the first file."]), "newest work first under its thought: " + story);
   await expect(activity.locator(".insp-now")).toHaveCount(0);
-  assert.doesNotMatch(story, /Build in background/, "a background command belongs to Crew, not Activity");
+  assert.doesNotMatch(story, /Build in background/, "a background command belongs to Agents, not Activity");
   // Completed jobs stay in the open history without adding permanent counts to the summary.
-  await expect(page.getByRole("region", { name: "Crew" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Agents" })).toHaveCount(0);
   await expect(doneLine).toHaveText(/^Completed · .*\d+s$/);
   await expect(page.locator('.work-jobs button').filter({ hasText: 'Build in background' })).toContainText(/Done|Finished/i);
   await expect(page.locator('.work-jobs button').filter({ hasText: 'File reader' })).toContainText(/Done|Finished/i);
@@ -215,7 +215,7 @@ try {
   current.streams = { ...current.streams, [chatId]: "" };
   await publish();
   // The toggle reveals foreground groups and the two inspector routes above Ripple.
-  await expect(page.getByRole("region", { name: "Crew" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Agents" })).toHaveCount(0);
   await expect(page.locator(".turn-status-line, .island-chip")).toHaveCount(0);
   const liveSegment = page.locator(".live-bubble > button");
   await expect(liveSegment).toBeVisible();
@@ -223,7 +223,7 @@ try {
   await expect(page.locator('.live-work .ripple')).toBeVisible();
   await liveSegment.click();
   await page.locator('.live-work .work-jobs button').filter({hasText:'Build in background'}).click();
-  await expect(page.getByRole("group", { name: "Crew", exact: true })).toContainText("Build in background");
+  await expect(page.getByRole("group", { name: "Agents in this turn", exact: true })).toContainText("Build in background");
   await page.locator('.live-work .work-jobs button').filter({hasText:'File reader'}).click();
   await expect(page.locator(".work-pane")).toContainText("File reader");
   await page.locator('.live-work .work-story-log').click();

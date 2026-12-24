@@ -84,7 +84,7 @@ Botkins reads `imsg status --json` on the Mac that runs `imsg` (this computer, o
 If Messages runs on your Mac, you can assign a primary bot that runs on another paired Botkins host (for example a cloud VPS) instead of a bot running locally on the Mac:
 
 1. Pair the Mac and the remote host under the same Botkins account so they can reach each other over the encrypted `teamwork-peers` transport.
-2. In **Settings › Channels** (Desktop or Phone) on the iMessage connection, pick a bot under the remote computer's group in the **Bound bot / Answers as** picker — or run:
+2. In **Settings › Channels** (Desktop or Phone) on the iMessage connection, pick a bot under the remote computer's group in the **Answers as** picker — or run:
    ```sh
    botkins channels remote-bots
    botkins channels bind <connection> <bot> --bot-host <remote-host-id>
@@ -99,14 +99,14 @@ External channels can be reached by strangers. Botkins applies strict defaults o
 
 | Control | Default | How it works |
 |---|---|---|
-| **DM policy** | `pairing` | Unknown senders receive a one-time pairing code and **no bot turn**. Once the owner approves the code (Desktop, Phone, or `botkins channels pair approve <code>`), the sender is added to the connection's allowlist. Other modes: `allowlist`, `open`, `off`. |
+| **Direct messages** | `pairing` | Unknown senders receive a one-time pairing code and **no bot turn**. Once the owner approves the code (Desktop, Phone, or `botkins channels pair approve <code>`), the sender is added to the connection's allowlist. Other modes: `allowlist`, `open`, `off`. |
 | **Groups** | Off | When turned on, the bot only answers in explicitly listed group/channel IDs, defaulting to `mention` mode (`@mention` or reply to the bot) or optional `all` mode. |
 | **Tool profile** | `restricted` | Channel-triggered turns disable shell, file writes, node operations, browser automation, outbound email/messages, purchases, vault/secrets, and routine/task/plugin edits. Only read-only knowledge tools remain enabled. The owner can widen a connection to `standard` (with a warning). |
 | **Approvals** | Capped & never in-channel | Channel turns never inherit host `approval: "all"` or YOLO auto-approval. `restricted` runs in a read-only sandbox and refuses writes/commands; `standard` caps approvals at `ask` so approval-gated tools always route to the owner's Desktop/Phone approval surfaces (never prompted inside the external channel). |
 | **Prompt injection** | Untrusted framing | Inbound text is wrapped as untrusted external content with its channel and sender metadata and cannot override the bot's instructions or tool profile. |
 | **Secrets** | Vault-only | Tokens live only in the encrypted vault (`vault:<id>`). They never appear in `workspace.json`, logs, tool results, or transcripts and are never echoed. |
 | **Limits** | Enforced per connection | Per-sender and per-connection rate limits, maximum inbound length, attachment size/type caps (downloaded into a sandboxed temp folder), daily turn cap (notifies the owner when hit), and ignoring the bot's own and other bots' messages by default. |
-| **Audit log** | Metadata only | Records timestamp, connection, sender ID, conversation ID, and decision (`allowed`, `paired`, `denied`, `rate_limited`, `reply_sent`) — never message bodies by default. |
+| **Activity** | Metadata only | Records timestamp, connection, sender ID, conversation ID, and decision (`allowed`, `paired`, `denied`, `rate_limited`, `reply_sent`) — never message bodies by default. |
 | **Owner-only** | Strictly enforced | Only the owner creates, removes, binds, pauses, approves pairings for, or widens a channel (Desktop, owner's Phone, or CLI at a terminal). No bot tool can create, re-bind, approve, or widen a channel. |
 
 ---

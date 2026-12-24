@@ -782,7 +782,7 @@ const RULE_SCOPE = {
 };
 const orchestrationGroup = {
   summary: "List and preview the model and thinking rules for delegated work",
-  details: "Change these rules in Settings › All defaults or ask your bot in a private chat. They never apply to the main chat.",
+  details: "Change these rules in Settings › Model defaults or ask your bot in a private chat. They never apply to the main chat.",
   commands: {
     list: {
       summary: "List the orchestration rules",

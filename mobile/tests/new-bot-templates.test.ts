@@ -83,7 +83,8 @@ test("native dismissal goes back from a detail, then asks before losing a draft"
   const titles = () => tree.findAllByType("Row").map(row => row.props.title);
   const starters = titles().filter(title => !["Start from scratch", "Templates", "Import"].includes(title));
   await press({ title: "Templates" });
-  assert.ok(starters.length && starters.every(starter => titles().includes(starter)));
+  assert.ok(starters.length && !starters.some(starter => titles().includes(starter)), "starters are listed one step up, not twice");
+  await dismiss();
   await press({ title: "Trip Planner" });
   await press({ label: "Suggested names" });
   await press({ title: "Juniper" });

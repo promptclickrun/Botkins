@@ -970,7 +970,7 @@ test("401 twice gives mcp_auth", async (t) => {
   assert.doesNotMatch(error.message, /tok-/, "no token in the message");
   // Composio's and a plugin's say where to sign in.
   const { callErrorMessage } = await import("../desktop/mcp-apps.mjs");
-  assert.match(callErrorMessage("mcp_auth", { name: "composio", id: "composio" }, { reason: "x", composio: true }), /Settings > Connections/);
+  assert.match(callErrorMessage("mcp_auth", { name: "composio", id: "composio" }, { reason: "x", composio: true }), /Settings > Marketplace > Apps/);
   assert.match(callErrorMessage("mcp_auth", { name: "files", id: "plugin-mcp:acme:files" }, { reason: "x" }), /sign in to acme again in Settings > Plugins\.$/);
 });
 

@@ -1,10 +1,12 @@
 // The marks to the left of the typing dots: the apps, bots and kinds of work the turn is on now.
 // Both apps use it (LiveSegment.tsx, LiveBubble.tsx on the phone) and draw them with their own icons.
-// Pure logic only, with no imports.
+// Pure logic only.
+import { composioApps, type ComposioKits } from "./composioMark.ts";
 
 export type LiveMark =
   | { kind: "bot"; key: string; botId: string; name: string }
-  | { kind: "app"; key: string; id: string; name: string }
+  /** `logo` is an app's own picture, as the Apps screen shows it. Without one it is the icon of `id`. */
+  | { kind: "app"; key: string; id: string; name: string; logo?: string | null }
   /** `tool` is a kind of work ("read", "command"), or "web", "images" or "places" for a search. */
   | { kind: "tool"; key: string; tool: string };
 
@@ -18,6 +20,8 @@ type MarkContext = {
   iconOf: (name: string) => string | undefined;
   /** The step's kind of work. */
   tool: string;
+  /** The apps of the Apps screen, once they are loaded. */
+  kits?: ComposioKits;
 };
 
 /** The turn's own calls under way, oldest first. A helper's calls and background commands are not. */
@@ -53,6 +57,20 @@ export function liveMark(step: Call, { run, bots, line, iconOf, tool: kind }: Ma
   const id = name && (iconOf(name) ?? (line.icon || name.toLowerCase() === "botkins" ? undefined : name.toLowerCase()));
   if (name && id) return { kind: "app", key: "app:" + id, id, name };
   return tool(line.icon ?? (line.marks.length > 1 ? "web" : kind));
+}
+
+/** A call's marks: one, or one for each app that a Composio call works in. A logo has a key of its own, so it takes the place of the plain mark once the apps are loaded. */
+export function liveMarks(step: Call, context: MarkContext): LiveMark[] {
+  const apps = context.kits ? composioApps(step, context.kits) : [];
+  return apps.length ? apps.map(({ slug, name, logo }) => ({ kind: "app", key: "logo:" + slug, id: slug, name, logo })) : [liveMark(step, context)];
+}
+
+/** What the bubble says of its newest call, when its marks say it better than the call's own words. */
+export function markWords(marks: readonly LiveMark[]): string | undefined {
+  if (marks[0]?.kind === "bot") return "Asking " + marks[0].name;
+  const apps = marks.filter((mark) => mark.kind === "app" && mark.logo !== undefined).map((mark) => (mark as { name: string }).name);
+  if (!apps.length) return undefined;
+  return "Using " + (apps.length > 1 ? apps.slice(0, -1).join(", ") + " and " + apps.at(-1) : apps[0]);
 }
 
 export const MARKS_SHOWN = 3;

@@ -11,10 +11,9 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-  ShieldAlert,
   Trash2,
 } from "lucide-react";
-import { Group, Row, Sheet, SwitchRow, errorText } from "./SettingsRows";
+import { EmptyRow, Group, More, Row, Sheet, SwitchRow, errorText } from "./SettingsRows";
 import { LoadingGrid } from "./LoadingGrid";
 import Skeleton from "./Skeleton";
 import { needsUpdate, UpdateHost } from "./UpdateHost";
@@ -90,7 +89,7 @@ const AGENT_TABS: { id: AgentTab; label: string }[] = [
   { id: "resources", label: "Resources" },
   { id: "availability", label: "Availability" },
   { id: "setup", label: "Setup" },
-  { id: "history", label: "Access history" },
+  { id: "history", label: "History" },
 ];
 
 function agentMark(profile: { name?: string; emoji?: string }): string {
@@ -297,26 +296,20 @@ function DirectoryView({
       <Group
         title="External agents"
         aside={
-          <button type="button" className="set-button" disabled={busy} onClick={onRefresh} aria-label="Refresh external agents">
-            <RefreshCw size={13} aria-hidden="true" />
-            Refresh
+          <button type="button" className="int-icon" disabled={busy} onClick={onRefresh} aria-label="Refresh external agents" title="Refresh">
+            <RefreshCw size={14} aria-hidden="true" />
           </button>
         }
-        footer="Each agent has a separate Inbox on this computer."
-        actions={
+        footer={active.length ? undefined : "They start with no bot access until you pick bots."}
+        actions={active.length > 0 && (
           <button type="button" className="set-button primary" disabled={busy} onClick={onConnect}>
             <Plus size={14} aria-hidden="true" />
             Connect an agent
           </button>
-        }
+        )}
       >
         {active.length === 0 ? (
-          <div className="set-row">
-            <div className="set-label">
-              <strong>No external agents connected</strong>
-              <small>Connect an external CLI, MCP, SDK or A2A agent with a single-use invitation. New agents start with zero bot access until you pick bots.</small>
-            </div>
-          </div>
+          <EmptyRow action={<button type="button" className="set-button primary" disabled={busy} onClick={onConnect}>Connect an agent</button>}>No external agents</EmptyRow>
         ) : (
           active.map((agent) => {
             const badge = deliveryStatusBadge(agent.delivery);
@@ -351,20 +344,10 @@ function DirectoryView({
             );
           })
         )}
-        <button type="button" className="set-row ext-dir-row" onClick={onOpenRevoked}>
-          <div className="set-label">
-            <span className="set-name">Revoked agents</span>
-            <small>Past messages and access history stay on this computer.</small>
-          </div>
-          <div className="set-control ext-dir-trail">
-            <span className="ext-count-label">{revoked.length}</span>
-            <ChevronRight size={15} className="ext-chev" aria-hidden="true" />
-          </div>
-        </button>
       </Group>
 
       {openInvites.length > 0 && (
-        <Group title="Pending invitations" footer="Single-use invitations expire automatically. Invitation codes are shown once on creation and never stored in plain text.">
+        <Group title="Pending invitations" footer="Each works once and expires. The code is shown only when you create it.">
           {openInvites.map((inv) => (
             <div className="set-row" key={inv.id}>
               <div className="set-label">
@@ -401,69 +384,86 @@ function DirectoryView({
         </Group>
       )}
 
-      <Group
-        title="Templates"
-        footer="Built-in templates select zero bots by default. Save custom templates for repeatable external agent policies."
-        actions={
-          <button type="button" className="set-button" disabled={busy} onClick={() => onEditRole(null)}>
-            <Plus size={14} aria-hidden="true" />
-            New template
-          </button>
-        }
-      >
-        {overview.roles.map((role) => {
-          const usedBy = overview.principals.filter((p) => p.roleId === role.id).length;
-          return (
-            <div className="set-row" key={role.id}>
-              <div className="set-label">
-                <span className="set-name">
-                  {role.name}
-                  {role.template && <span className="ext-pill ext-pill-inline">Built-in</span>}
-                </span>
-                <small>
-                  {EXTERNAL_TEMPLATE_NOTES[role.id] ??
-                    `${countAccessibleBots(role.policy, overview.resources.bots.map((b) => b.id))} bot(s) granted · ${usedBy} agent(s)`}
-                </small>
-              </div>
-              <div className="set-control">
-                {!role.template && (
-                  <>
-                    <button type="button" className="set-button" disabled={busy} onClick={() => onEditRole(role)}>
-                      <Pencil size={13} aria-hidden="true" />
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      className="set-button danger"
-                      disabled={busy || usedBy > 0}
-                      title={usedBy > 0 ? "Reassign agents using this template before deleting it." : undefined}
-                      onClick={() =>
-                        void dialogs
-                          .ask({
-                            title: `Delete template “${role.name}”?`,
-                            body: "This custom external agent template will be permanently removed.",
-                            confirm: "Delete template",
-                            danger: true,
-                          })
-                          .then((yes) => {
-                            if (!yes) return;
-                            void run(async () => {
-                              const res = await api.externalAgentDeleteRole(role.id);
-                              onOverview({ ...overview, roles: res.roles });
-                            });
-                          })
-                      }
-                    >
-                      <Trash2 size={13} aria-hidden="true" />
-                      Delete
-                    </button>
-                  </>
-                )}
-              </div>
+      {revoked.length > 0 && (
+        <Group>
+          <button type="button" className="set-row ext-dir-row" onClick={onOpenRevoked}>
+            <div className="set-label">
+              <span className="set-name">Revoked agents</span>
             </div>
-          );
-        })}
-      </Group>
+            <div className="set-control ext-dir-trail">
+              <span className="ext-count-label">{revoked.length}</span>
+              <ChevronRight size={15} className="ext-chev" aria-hidden="true" />
+            </div>
+          </button>
+        </Group>
+      )}
+
+      <More>
+        <Group
+          title="Templates"
+          footer="Built-in templates start with no bots."
+          actions={
+            <button type="button" className="set-button" disabled={busy} onClick={() => onEditRole(null)}>
+              <Plus size={14} aria-hidden="true" />
+              New template
+            </button>
+          }
+        >
+          {overview.roles.map((role) => {
+            const usedBy = overview.principals.filter((p) => p.roleId === role.id).length;
+            return (
+              <div className="set-row" key={role.id}>
+                <div className="set-label">
+                  <span className="set-name">
+                    {role.name}
+                    {role.template && <span className="ext-pill ext-pill-inline">Built-in</span>}
+                  </span>
+                  <small>
+                    {EXTERNAL_TEMPLATE_NOTES[role.id] ??
+                      `${countAccessibleBots(role.policy, overview.resources.bots.map((b) => b.id))} bot(s) granted · ${usedBy} agent(s)`}
+                  </small>
+                </div>
+                <div className="set-control">
+                  {!role.template && (
+                    <>
+                      <button type="button" className="set-button" disabled={busy} onClick={() => onEditRole(role)}>
+                        <Pencil size={13} aria-hidden="true" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="set-button danger"
+                        disabled={busy || usedBy > 0}
+                        title={usedBy > 0 ? "Reassign agents using this template before deleting it." : undefined}
+                        onClick={() =>
+                          void dialogs
+                            .ask({
+                              title: `Delete template “${role.name}”?`,
+                              body: "This custom external agent template will be permanently removed.",
+                              confirm: "Delete template",
+                              danger: true,
+                            })
+                            .then((yes) => {
+                              if (!yes) return;
+                              void run(async () => {
+                                const res = await api.externalAgentDeleteRole(role.id);
+                                onOverview({ ...overview, roles: res.roles });
+                              });
+                            })
+                        }
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                        Delete
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </Group>
+      </More>
+      {dialogs.node}
     </>
   );
 }
@@ -796,7 +796,7 @@ function ConnectWizard({
               <small>
                 {overview.listener.active
                   ? `Local Inbox listener active on 127.0.0.1:${overview.listener.port} (${overview.listener.discoveryPath}). Expose only over private HTTPS.`
-                  : "External Inbox listener is off on this host. Set BOTKINS_EXTERNAL_PORT and expose over private HTTPS before enrolling."}
+                  : "External Inbox listener is off on this computer. Set BOTKINS_EXTERNAL_PORT and expose over private HTTPS before enrolling."}
               </small>
             </div>
           </div>
@@ -818,7 +818,7 @@ function ConnectWizard({
           <div className="set-row stacked">
             <div className="set-label">
               <strong>Private invitation</strong>
-              <small>Shown once. Botkins stores only a SHA-256 hash — save it privately or revoke and create a new invitation.</small>
+              <small>Shown once. Botkins keeps only a hash. If you lose it, revoke it and create a new invitation.</small>
             </div>
             <div className="ext-secret-box">
               {revealCode ? (
@@ -1117,6 +1117,21 @@ function AgentDetailView({
               )}
             </div>
           )}
+          {!revoked && (
+            <Group>
+              <div className="set-row">
+                <div className="set-label">
+                  <span className="set-name">Revoke access</span>
+                  <small>Stops all connections now. Past messages and the record stay.</small>
+                </div>
+                <div className="set-control">
+                  <button type="button" className="set-button danger" disabled={busy} onClick={() => setRevokeOpen(true)}>
+                    Revoke access
+                  </button>
+                </div>
+              </div>
+            </Group>
+          )}
         </div>
       )}
 
@@ -1386,18 +1401,10 @@ function AgentDetailView({
               </div>
             )}
           </Group>
-        </div>
-      )}
 
-      {tab === "history" && (
-        <div className="ext-stack">
-          <Group title="Credentials" footer="Up to 10 active credentials per agent. Rotating stops the old token immediately; revoking also stops queued work started under it.">
+          <Group title="Credentials" footer="Up to 10 active credentials per agent.">
             {detail.credentials.length === 0 ? (
-              <div className="set-row">
-                <div className="set-label">
-                  <small>No credentials issued.</small>
-                </div>
-              </div>
+              <EmptyRow>None issued yet</EmptyRow>
             ) : (
               detail.credentials.map((cred) => (
                 <div className="set-row" key={cred.id}>
@@ -1419,14 +1426,23 @@ function AgentDetailView({
                           className="set-button"
                           disabled={busy}
                           onClick={() =>
-                            void run(async () => {
-                              const rotated = await api.externalAgentRotateCredential(cred.id);
-                              setIssuedToken(rotated);
-                              setRevealToken(false);
-                              setTab("setup");
-                              await loadDetail();
-                              onChanged();
-                            })
+                            void dialogs
+                              .ask({
+                                title: `Rotate credential ${cred.id}?`,
+                                body: "The old token stops working now. You then copy the new one into the agent.",
+                                confirm: "Rotate credential",
+                                danger: true,
+                              })
+                              .then((yes) => {
+                                if (!yes) return;
+                                void run(async () => {
+                                  const rotated = await api.externalAgentRotateCredential(cred.id);
+                                  setIssuedToken(rotated);
+                                  setRevealToken(false);
+                                  await loadDetail();
+                                  onChanged();
+                                });
+                              })
                           }
                         >
                           Rotate
@@ -1439,7 +1455,7 @@ function AgentDetailView({
                             void dialogs
                               .ask({
                                 title: `Revoke credential ${cred.id}?`,
-                                body: "This token and any earlier tokens it replaced will stop working immediately.",
+                                body: "This token and any earlier ones it replaced stop working now, and so does queued work started with them.",
                                 confirm: "Revoke credential",
                                 danger: true,
                               })
@@ -1462,14 +1478,14 @@ function AgentDetailView({
               ))
             )}
           </Group>
+        </div>
+      )}
 
-          <Group title="Access history">
+      {tab === "history" && (
+        <div className="ext-stack">
+          <Group>
             {detail.audit.length === 0 ? (
-              <div className="set-row">
-                <div className="set-label">
-                  <small>No access history recorded yet.</small>
-                </div>
-              </div>
+              <EmptyRow>Nothing yet</EmptyRow>
             ) : (
               detail.audit.map((entry) => (
                 <div className="set-row" key={entry.seq}>
@@ -1484,23 +1500,6 @@ function AgentDetailView({
               ))
             )}
           </Group>
-
-          {!revoked && (
-            <Group title={`Manage ${principal.profile.name}`}>
-              <div className="set-row">
-                <div className="set-label">
-                  <strong className="ext-danger-text">Revoke access</strong>
-                  <small>Stop all connections immediately. Past messages and the audit record stay.</small>
-                </div>
-                <div className="set-control">
-                  <button type="button" className="set-button danger" disabled={busy} onClick={() => setRevokeOpen(true)}>
-                    <ShieldAlert size={14} aria-hidden="true" />
-                    Revoke access
-                  </button>
-                </div>
-              </div>
-            </Group>
-          )}
         </div>
       )}
 
@@ -1535,6 +1534,7 @@ function AgentDetailView({
           <p className="ext-revoke-foot">{impact.footnote}</p>
         </Sheet>
       )}
+      {dialogs.node}
     </div>
   );
 }
@@ -1563,9 +1563,9 @@ function BotAccessPolicyEditor({
   );
   const footerNote = [
     deniedNames.length
-      ? `${deniedNames.join(", ")} ${deniedNames.length === 1 ? "is" : "are"} explicitly denied.`
+      ? `${deniedNames.join(", ")} ${deniedNames.length === 1 ? "is" : "are"} denied.`
       : null,
-    includeFutureBots ? "New bots inherit this selector automatically." : "New bots start with no access.",
+    includeFutureBots ? "New bots get the same access." : "New bots start with no access.",
   ]
     .filter(Boolean)
     .join(" ");
@@ -1574,10 +1574,10 @@ function BotAccessPolicyEditor({
     <Group title="Bot access" footer={footerNote}>
       <div className="set-row stacked">
         <div className="set-label">
-          <strong>Selector mode</strong>
-          <small>From {agentName}’s perspective. Only checked permissions apply.</small>
+          <strong>Which bots</strong>
+          <small>What {agentName} may do with each. A denied bot stays denied, whatever else is set.</small>
         </div>
-        <div className="ext-seg" role="radiogroup" aria-label="Bot selector mode">
+        <div className="ext-seg" role="radiogroup" aria-label="Which bots">
           {(
             [
               ["selected", "Selected"],
@@ -1602,7 +1602,6 @@ function BotAccessPolicyEditor({
 
       <SwitchRow
         label="Include future bots"
-        help="Explicit denials always win."
         checked={includeFutureBots}
         disabled={disabled}
         onChange={(on) => onChange(toggleIncludeFutureBots(policy, on, allBotIds))}
@@ -1661,11 +1660,11 @@ function BotAccessPolicyEditor({
                           type="button"
                           className={"ext-cell-btn ext-deny-btn" + (fullyDenied ? " on" : "")}
                           aria-pressed={fullyDenied}
-                          aria-label={`Explicitly deny all access to ${bot.name}`}
+                          aria-label={`Deny all access to ${bot.name}`}
                           disabled={disabled}
                           onClick={() => onChange(toggleBotExplicitDeny(policy, bot.id, !fullyDenied))}
                         >
-                          {fullyDenied ? "Denied" : "Allow"}
+                          {fullyDenied ? "Denied" : "Deny all"}
                         </button>
                       </td>
                     </tr>
@@ -1713,7 +1712,7 @@ function BotAccessPolicyEditor({
                       ))}
                       <SwitchRow
                         label={`Deny all access to ${bot.name}`}
-                        help="Explicit denials always win over role and future-bot selectors."
+                        help="Stays denied, whatever else is set."
                         checked={isBotFullyDenied(policy, bot.id)}
                         disabled={disabled}
                         onChange={(on) => onChange(toggleBotExplicitDeny(policy, bot.id, on))}

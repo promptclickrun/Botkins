@@ -1,5 +1,5 @@
-// Smoke for factory polish ("task-factory-v1") in the window: the saved-filter bar (a built-in preset, the Filters
-// popover, Save filter, Delete with its confirmation), Board swimlanes, and the project Board card's throughput and
+// Smoke for factory polish ("task-factory-v1") in the window: the Filter button (a built-in preset, the
+// conditions, Save filter, Delete with its confirmation, Group by on the Board), and the project Board card's throughput and
 // stuck tasks. Set FACTORY_SHOTS to a folder to save screenshots.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -51,24 +51,27 @@ try {
 
   await search(page, "Tasks");
   await page.getByLabel("Project switcher").selectOption("p_factory");
-  const bar = page.getByRole("group", { name: "Saved filters" });
+  const controls = page.getByRole("region", { name: "Task controls" });
+  await controls.getByRole("button", { name: "Filter", exact: true }).click();
+  const pop = page.getByRole("dialog", { name: "Filter tasks" });
+  const bar = pop.getByRole("group", { name: "Saved filters" });
   await bar.waitFor();
-  // A built-in preset: Stuck.
+  // A built-in preset: Stuck. The button then says so, with a way to clear it beside it.
   await bar.getByRole("button", { name: "Stuck", exact: true }).click();
   const board = page.getByRole("list", { name: /Tasks by Software stage/ });
   await expect(board.locator(".task-tile", { hasText: "Rate limit the API" })).toBeVisible();
   await expect(board.locator(".task-tile", { hasText: "Write the docs" })).toBeVisible();
   await expect(board.locator(".task-tile", { hasText: "Add a footer" })).toHaveCount(0);
+  await expect(controls.getByRole("button", { name: "Filter: Stuck" })).toHaveText("Stuck");
+  await expect(controls.getByRole("button", { name: "Clear filter" })).toBeVisible();
   await shoot("tasks-stuck-preset");
-  // The Filters popover: add High priority on top, then Save it under a name.
-  await bar.getByRole("button", { name: /^Filters/ }).click();
-  const pop = page.getByRole("dialog", { name: "Filter tasks" });
+  // Add Urgent on top, then save both under a name.
   await pop.getByRole("button", { name: "Urgent", exact: true }).click();
   await shoot("tasks-filter-popover");
-  await pop.getByRole("button", { name: "Close", exact: true }).click();
-  await bar.getByRole("button", { name: "Save filter" }).click();
-  await bar.getByLabel("Filter name").fill("Urgent and stuck");
-  await bar.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(controls.getByRole("button", { name: "Filter · 2" })).toBeVisible();
+  await pop.getByRole("button", { name: "Save filter" }).click();
+  await pop.getByLabel("Filter name").fill("Urgent and stuck");
+  await pop.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(async () => (await page.evaluate(() => window.botkins.snapshot())).settings.taskFilters?.map((f) => f.name)).toEqual(["Urgent and stuck"]);
   await expect(bar.getByRole("button", { name: "Urgent and stuck", exact: true })).toHaveAttribute("aria-pressed", "true");
   await shoot("tasks-saved-filter");
@@ -77,15 +80,33 @@ try {
   await bar.getByRole("button", { name: /Delete “Urgent and stuck”/ }).click();
   await expect.poll(async () => (await page.evaluate(() => window.botkins.snapshot())).settings.taskFilters).toEqual([]);
 
-  // Swimlanes by epic.
+  // The Board grouped by epic.
   await bar.getByRole("button", { name: "All", exact: true }).click();
-  await page.getByLabel("Swimlanes").selectOption("epic");
+  await pop.getByLabel("Group by").selectOption("epic");
+  await page.keyboard.press("Escape");
+  await expect(pop).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Launch" })).toBeVisible();
   await expect(page.getByRole("region", { name: "No epic" })).toBeVisible();
   await shoot("tasks-swimlanes-epic");
   await page.getByRole("region", { name: "No epic" }).getByRole("button", { name: /No epic/ }).click();
   await expect(page.getByRole("region", { name: "No epic" }).locator(".task-tile", { hasText: "Rate limit the API" })).toHaveCount(0);
-  await page.getByLabel("Swimlanes").selectOption("none");
+  // Nothing matches: the Board says so and offers the way back.
+  await controls.getByRole("searchbox", { name: "Search tasks" }).fill("no such task");
+  await expect(page.getByText("No tasks match.")).toBeVisible();
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(controls.getByRole("searchbox", { name: "Search tasks" })).toHaveValue("");
+  await controls.getByRole("button", { name: "Filter", exact: true }).click();
+  await pop.getByLabel("Group by").selectOption("none");
+  await page.keyboard.press("Escape");
+  // A new task asks for four things; the rest waits under More options.
+  await controls.getByRole("button", { name: "New task" }).click();
+  const drawer = page.getByRole("dialog", { name: "New task" });
+  await expect(drawer.getByRole("combobox", { name: "Start" })).toBeVisible();
+  await expect(drawer.getByRole("combobox", { name: "Priority" })).toBeHidden();
+  await shoot("tasks-new");
+  await drawer.getByText("More options", { exact: true }).click();
+  await expect(drawer.getByRole("combobox", { name: "Priority" })).toBeVisible();
+  await drawer.getByRole("button", { name: "Close drawer" }).click();
 
   // The project Board card: throughput, cycle time and stuck.
   await page.evaluate(() => window.botkins.setPreferences({ appearance: { theme: "light" } }));
@@ -97,7 +118,7 @@ try {
   await expect(card.getByRole("button", { name: /stuck/ })).toBeVisible();
   await shoot("project-board-card");
   assert.deepEqual(errors, []);
-  console.log("Factory polish: presets, Filters, Save and Delete a filter, swimlanes, and the Board card passed.");
+  console.log("Factory polish: presets, conditions, Save and Delete a filter, Group by, a new task, and the Board card passed.");
 } catch (error) {
   if (shots) await (await app.firstWindow()).screenshot({ path: join(shots, "failure.png") }).catch(() => {});
   throw error;

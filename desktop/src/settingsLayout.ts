@@ -34,6 +34,7 @@ export type SectionId =
   | "credentials"
   | "teamwork"
   | "team"
+  | "approvals"
   | "access"
   | "device"
   | "computers"
@@ -62,91 +63,103 @@ export type SectionGroup = { title?: string; ids: SectionId[] };
 
 export const GROUPS: SectionGroup[] = [
   { ids: ["overview"] },
-  { title: "Intelligence", ids: ["general", "account", "router", "usage"] },
-  { title: "You", ids: ["appearance", "chats", "personalities", "voice", "notifications"] },
+  { title: "Intelligence", ids: ["general", "account", "usage"] },
+  { title: "You", ids: ["appearance", "chats", "voice", "notifications"] },
   { title: "Bots and people", ids: ["roster", "tools", "permissions"] },
-  { title: "This setup", ids: ["this", "advanced"] },
+  { title: "System", ids: ["this", "advanced"] },
 ];
 
 /**
- * Side-list entries that hold more than one page, shown as rows. Each child keeps its
- * own id, so older callers that name a child ("Storage", "Node host", "MCP servers") still land on it.
+ * Pages that hold other pages, shown as rows. Each child keeps its own id, so older callers that
+ * name a child ("Storage", "Node host", "MCP servers") still land on it. A child has one parent:
+ * a setting is offered in one place, and search finds it from everywhere.
  */
 export const CHILDREN: Partial<Record<SectionId, SectionId[]>> = {
   overview: ["history"],
-  general: ["defaults", "decision"],
-  account: ["limits"],
-  router: ["pool"],
+  general: ["defaults", "router"],
+  router: ["pool", "decision"],
+  usage: ["limits"],
   appearance: ["sliders", "dock"],
   notifications: ["quiet"],
-  roster: ["profile", "team", "people", "teamwork", "zones"],
+  roster: ["profile", "team", "people", "zones", "personalities", "teamwork"],
   tools: ["channels", "github", "mcp", "skills", "hooks", "marketplace"],
-  permissions: ["access", "device", "credentials"],
+  permissions: ["approvals", "access", "device", "credentials"],
   this: ["computers", "phone", "storage"],
   advanced: ["harness", "running", "images", "node", "experimental", "about", "feedback"],
 };
 
-/** Each page's name, one line about it, and the other words a search finds it by. */
-export const SECTION_TEXT: Record<SectionId, { label: string; about: string; words?: string }> = {
-  overview: { label: "Overview", about: "Team settings and shortcuts.", words: "home quick settings" },
-  history: { label: "Recent changes", about: "Review and undo recent preferences.", words: "history undo clock restore" },
-  general: { label: "Models & thinking", about: "The team default and thinking level.", words: "general default model fast mode effort reasoning" },
-  defaults: { label: "All defaults", about: "Models for bots, background work and failover.", words: "override model backup failover hold orchestration rules delegation delegated reasoning effort allowed routines subagents compaction compact on resume upkeep background decision classifier routing avatar generation bot studio drawing" },
-  sliders: { label: "Thinking style", about: "Choose how thinking levels look.", words: "slider scene coast current orbit animation" },
-  quiet: { label: "Quiet hours", about: "Schedule when notifications are silent.", words: "notifications schedule silence start end overnight" },
-  roster: { label: "Team & people", about: "Your bots and teammates.", words: "roster" },
-  permissions: { label: "Permissions", about: "Access and sharing.", words: "safety" },
-  zones: { label: "Time zones and location", about: "Your home and work clocks.", words: "timezone home work location geofence places" },
-  this: { label: "Devices", about: "Computers, phones and storage.", words: "this computer" },
-  running: { label: "Running", about: "Quick Chat, background, startup, parallel tasks and replies.", words: "background startup run keep running tray tasks parallel limits replies at once concurrent sessions capacity queue quick chat shortcut option space alt space" },
-  tools: { label: "Apps & skills", about: "Connections for your bots.", words: "tools connections integrations connected apps" },
-  profile: { label: "Profile", about: "Your name, photo, and bio.", words: "name picture photo about me account" },
-  people: { label: "People", about: "People and groups your bots know about.", words: "people groups relationships aliases closeness contacts family" },
-  appearance: { label: "Appearance", about: "Light and dark, color, text size and motion.", words: "accessibility a11y accent theme dark light mode contrast color backdrop mesh grid font text size bubble avatar animations reduce motion link previews" },
-  dock: { label: "Dock", about: "Your bots over other apps: style and place.", words: "dock floating bar droplet composer roster widget desktop overlay always on top message talk anywhere" },
-  chats: { label: "Chat", about: "Chat display, titles, questions, and learning.", words: "work in chat updates thinking tool calls summary approvals clarification completion position beginning bubble questions self improvement learning learn as you go show learning updates learning history undo upkeep queue steer interrupt usage tokens cost routine chats default project" },
-  notifications: { label: "Notifications", about: "Alerts and per-bot filters.", words: "replies routines questions reminders test muted goal letters" },
-  channels: { label: "Channels", about: "Slack, Telegram, Discord, and iMessage.", words: "channel hooks slack telegram discord imessage pairing allowlist publish" },
-  github: { label: "GitHub", about: "Botkins Agent installations and repos.", words: "github app botkins-agent mention repo install webhook pull request issue" },
-  skills: { label: "Skills", about: "Installed skills and folders.", words: "skill scripts commands" },
+/**
+ * Each page's name and the other words a search finds it by. `about` is one line under the name on
+ * the page above it, and only where the name alone doesn't say what is inside.
+ */
+export const SECTION_TEXT: Record<SectionId, { label: string; about?: string; words?: string }> = {
+  overview: { label: "Overview", words: "home quick settings" },
+  history: { label: "Recent changes", words: "history undo clock restore" },
+  general: { label: "Models & thinking", words: "general default model fast mode effort reasoning" },
+  defaults: { label: "Model defaults", words: "override model backup failover hold orchestration rules delegation delegated reasoning effort allowed routines subagents compaction retention floor compact on resume upkeep background decision classifier routing avatar generation bot studio drawing default computer-use" },
+  dock: { label: "Dock", about: "Your bots over other apps.", words: "floating bar droplet composer roster widget desktop overlay always on top message talk anywhere" },
+  sliders: { label: "Thinking style", words: "slider scene coast current orbit animation" },
+  quiet: { label: "Quiet hours", words: "notifications schedule silence start end overnight" },
+  roster: { label: "Team & people", words: "roster" },
+  permissions: { label: "Permissions", words: "safety access sharing" },
+  approvals: { label: "Approvals", about: "When bots ask you first.", words: "approve ask first allow yolo tools clarification questions remembered" },
+  zones: { label: "Time zones and location", words: "timezone home work location geofence places clocks" },
+  this: { label: "Devices", words: "this computer computers phones storage" },
+  running: { label: "Running", about: "Quick Chat, startup and limits.", words: "background startup run keep running menu bar tray route existing bot-created review tasks to creator parallel limits replies at once concurrent sessions capacity queue quick chat shortcut option space alt space" },
+  tools: { label: "Apps & skills", words: "tools connections integrations connected apps" },
+  profile: { label: "Profile", words: "name picture photo bio about me account" },
+  people: { label: "People", about: "People and groups your bots know.", words: "people groups relationships aliases closeness contacts family memory memories share memory bank across bots" },
+  appearance: { label: "Appearance", words: "accessibility a11y accent theme dark light mode contrast color backdrop mesh grid font text size bubble canvas plain agent message style bot replies in bubbles use theme color for agent replies avatar animations reduce motion" },
+  chats: { label: "Chat", words: "work in chat updates thinking tool calls summary completion position beginning bubble self improvement learning learn as you go show learning updates learning history undo upkeep queue steer interrupt usage tokens cost routine chats default project link previews position after response completes proactive signals auto-summarize show titles personal continuity context" },
+  notifications: { label: "Notifications", words: "alerts per-bot filters replies routines questions reminders test muted goal letters" },
+  channels: { label: "Channels", about: "Slack, Telegram, Discord and iMessage.", words: "channel hooks slack telegram discord imessage pairing allowlist publish label bound bot dm policy phone notifications for replies allow group channels group trigger mode allowed group channel ids daily turn cap audit log" },
+  github: { label: "GitHub", about: "Call a bot from issues and pull requests.", words: "github app botkins-agent mention repo install webhook pull request issue" },
+  skills: { label: "Skills", words: "skill scripts commands" },
   hooks: { label: "Hooks", about: "Commands that run at chat events.", words: "hook hooks lifecycle pre tool post tool formatter lint prettier event command automation" },
-  marketplace: { label: "Marketplace", about: "Bots, apps, plugins and flows.", words: "market apps plugins agents bots flows recipes composio" },
-  mcp: { label: "MCP servers", about: "Model Context Protocol tool servers.", words: "mcp server tools oauth catalog" },
-  credentials: { label: "Credential Vault", about: "Encrypted API keys and logins.", words: "credentials vault keys secrets passwords proton pass 1password bitwarden" },
-  teamwork: { label: "Teamwork", about: "Bot-to-bot handoffs.", words: "handoff delegate together" },
-  team: { label: "Team", about: "Members, roles, and requests.", words: "requests invite members groups roles admin" },
-  access: { label: "Bot access", about: "Bots, routines, Spaces, standing recipients and verification codes.", words: "access permissions bots routines spaces recipients codes otp verification approvals computer use simulators projects safety" },
-  device: { label: "Device access", about: "AI sharing, and what this computer lets Botkins use.", words: "ai sharing consent privacy accessibility screen recording microphone notifications full disk access permissions system" },
-  computers: { label: "All computers", about: "Every computer, its version, and its updates.", words: "computers and teams remote host pair join link update all version upgrade fleet" },
-  node: { label: "Node host", about: "Run remote tasks on this computer.", words: "node host server headless kill switch pause shared folders grants audit" },
-  phone: { label: "Phone", about: "Paired phones and devices.", words: "pair devices mobile qr" },
-  voice: { label: "Voice", about: "Engine picker, dictation, reading aloud, and live calls.", words: "speech live voice microphone tts transcription engine picker vibe shortlist hold to dictate accessibility read replies aloud speed playback audio system on device local models sample" },
-  personalities: { label: "Personalities", about: "Choose how each bot sounds and writes.", words: "personality tone style voice bot profile library" },
-  usage: { label: "Usage", about: "Token and spend breakdown.", words: "tokens cost spend runs" },
-  decision: { label: "Decision model", about: "How Botkins routes requests.", words: "automatic classifier routing project coordinator sensitivity" },
-  pool: { label: "Model pool", about: "Models available to Botkins Router.", words: "routing roles tier fast frontier reviewer" },
-  limits: { label: "Plans & limits", about: "Provider allowances and reset times.", words: "provider usage plan subscription quota credits resets banked" },
-  storage: { label: "Storage", about: "Workspace history and cache.", words: "downloaded faces purge cache clear storage prune workspace trim runs archive" },
+  marketplace: { label: "Marketplace", words: "market apps plugins agents bots flows recipes composio" },
+  mcp: { label: "MCP servers", about: "More tools for your bots.", words: "mcp server tools oauth catalog" },
+  credentials: { label: "Credential Vault", about: "API keys and logins, encrypted.", words: "credentials vault keys secrets passwords proton pass 1password bitwarden" },
+  teamwork: { label: "Teamwork", words: "handoff delegate together" },
+  team: { label: "Team", words: "requests invite members groups roles admin" },
+  access: { label: "Bot access", words: "access permissions bots routines spaces recipients codes otp verification approvals computer use simulators projects safety" },
+  device: { label: "Device access", about: "AI sharing, and what this computer allows.", words: "ai sharing consent privacy accessibility screen recording microphone notifications full disk access permissions system" },
+  computers: { label: "Computers", words: "all computers and teams remote host pair join link update all version upgrade fleet" },
+  node: { label: "Node host", about: "Run work for your other computers here.", words: "node host server headless kill switch pause shared folders grants audit policy mode allowlist rules disconnect" },
+  phone: { label: "Phone", words: "pair devices mobile qr" },
+  voice: { label: "Voice", words: "per-bot voices speech live voice microphone tts transcription engine picker vibe shortlist hold to dictate accessibility read replies aloud speed playback audio system on device local models sample" },
+  personalities: { label: "Personalities", words: "personality tone style voice bot profile library" },
+  usage: { label: "Usage", words: "tokens cost spend runs" },
+  decision: { label: "Decision model", words: "automatic classifier routing project coordinator sensitivity" },
+  pool: { label: "Model pool", words: "routing roles tier fast frontier reviewer" },
+  limits: { label: "Plans & limits", words: "provider usage plan subscription quota credits resets banked" },
+  storage: { label: "Storage", words: "downloaded faces purge cache clear storage prune prune mode auto-prune workspace trim runs archive old history" },
   // The id stays "account" so /login and older callers still land here.
-  account: { label: "Model providers", about: "Provider sign-ins and API keys.", words: "login sign in api key copilot claude openai providers limits subscription" },
-  advanced: { label: "Advanced", about: "What runs your bots, and this computer's node host.", words: "advanced" },
+  account: { label: "Model providers", words: "login sign in api key copilot claude openai providers limits subscription" },
+  advanced: { label: "Advanced", words: "advanced" },
   harness: {
-    label: "Runtime",
-    about: "Harness, tool loading, prompt cache, built-in browser and Claude artifacts.",
-    words: "harness pi packages botkins legacy engine pi-based opencode latest next standard pi copilot sdk provider cli codex claude code tool loading deferred always on demand prompt cache keep longer tool timeout built-in browser native browser headless claude artifacts grants",
+    label: "Tools and context",
+    words: "harness runtime tool loading deferred always on demand prompt cache keep longer tool timeout built-in browser native browser headless claude artifacts grants",
   },
-  images: { label: "Image generation", about: "Which provider makes pictures when a bot is asked for one.", words: "image images picture pictures generation generate dall-e gpt image nano banana gemini imagen fal flux stable diffusion automatic1111 forge comfyui chatgpt subscription azure foundry mai" },
-  router: { label: "Botkins Router", about: "Choose a model for each request from your pool.", words: "router botkins router pool lite balanced ultra cheapest model tier frontier reviewer decision" },
-  experimental: { label: "Experimental", about: "Early features in preview.", words: "proactive beta" },
-  feedback: { label: "Send feedback", about: "Report a bug or request a feature.", words: "bug feature issue report diagnostics" },
-  about: { label: "About", about: "Version, updates, privacy, and feedback.", words: "version update preview beta prerelease go back electron chromium platform privacy telemetry analytics usage diagnostics object id device id" },
+  images: { label: "Image generation", words: "image images picture pictures generation generate dall-e gpt image nano banana gemini imagen fal flux stable diffusion automatic1111 forge comfyui chatgpt subscription azure foundry mai" },
+  router: { label: "Botkins Router", words: "router botkins router pool lite balanced ultra cheapest model tier frontier reviewer decision" },
+  experimental: { label: "Experimental", words: "proactive beta early features preview" },
+  feedback: { label: "Send feedback", words: "bug feature issue report diagnostics" },
+  about: { label: "About", words: "version update preview beta prerelease go back electron chromium platform privacy telemetry analytics usage diagnostics object id device id" },
 };
 
-/** The side-list entry a page sits under. */
-export function parentOf(id: SectionId): SectionId {
-  for (const [parent, kids] of Object.entries(CHILDREN)) if (kids?.includes(id)) return parent as SectionId;
-  return id;
+/** The page a page is listed on, or nothing for an entry of the side list. */
+export function pageAbove(id: SectionId): SectionId | undefined {
+  return (Object.keys(CHILDREN) as SectionId[]).find((parent) => CHILDREN[parent]?.includes(id));
 }
+
+/** The side-list entry a page sits under, however deep it is. */
+export function parentOf(id: SectionId): SectionId {
+  const above = pageAbove(id);
+  return above ? parentOf(above) : id;
+}
+
+/** A page and every page under it. */
+const withPages = (id: SectionId): SectionId[] => [id, ...(CHILDREN[id] ?? []).flatMap(withPages)];
 
 /** Search public labels only, never profile data, secrets or the contents of a form. */
 export function searchText(id: SectionId): string {
@@ -169,7 +182,7 @@ export function searchPages(query: string, allowed: SectionId[]): SectionId[] {
     if (label.includes(q) || CONTROLS[id]?.some((name) => name.toLowerCase() === q)) return 1;
     return SECTION_TEXT[id].words?.includes(q) ? 2 : 3;
   };
-  return GROUPS.flatMap(({ ids }) => ids.flatMap((id) => [id, ...(CHILDREN[id] ?? [])]))
+  return GROUPS.flatMap(({ ids }) => ids.flatMap(withPages))
     .filter((id) => allowed.includes(id) && pageMatches(id, q))
     .sort((a, b) => rank(a) - rank(b));
 }
@@ -214,6 +227,7 @@ export function sectionFor(tab: string): SectionId {
     general: "general",
     models: "general",
     "default models": "defaults",
+    "all defaults": "defaults",
     "backup model": "defaults",
     connections: "tools",
     devices: "this",
@@ -236,9 +250,8 @@ export function sectionFor(tab: string): SectionId {
     "start screen": "appearance",
     accessibility: "appearance",
     motion: "appearance",
-    behavior: "chats",
-    "chats & approvals": "chats",
-    approvals: "chats",
+    behavior: "approvals",
+    "chats & approvals": "approvals",
     login: "account",
     "github copilot": "account",
     account: "account",
@@ -246,6 +259,7 @@ export function sectionFor(tab: string): SectionId {
     "model providers": "account",
     "phone access": "phone",
     computers: "computers",
+    "all computers": "computers",
     "computers and teams": "computers",
     "other computers": "computers",
     background: "running",

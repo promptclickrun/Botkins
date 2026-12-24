@@ -2,7 +2,7 @@
 // Every choice applies at once.
 import { MenuView } from "@react-native-menu/menu";
 import { type Href, router } from "expo-router";
-import { Check, ChevronsUpDown, Monitor, Moon, Sun, Vibrate } from "lucide-react-native";
+import { Check, ChevronsUpDown, Moon, Sun } from "lucide-react-native";
 import { useContext, useEffect, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { WrapRows } from "@/ui/List";
@@ -16,7 +16,7 @@ import { AppIconPicker } from "./AppIconPicker";
 import { ChoiceRow } from "./shared";
 import { ThinkingSlider } from "@/features/models/ThinkingSlider";
 import { thinkingStyles } from "@/features/models/thinkingScene";
-import { BACKDROPS, type BackdropDef, BackdropLayer, BotAvatar, brand, type Colors, DEFAULT_FONT, Field, type FontId, fontsFor, Glass, Group, IconTile, Label, Page, radius, Row, Segmented, Slider, space, T, Tap, TEXT_SIZES, THEMES, type ThemeDef, themeById, tint, useTheme } from "@/ui";
+import { BACKDROPS, type BackdropDef, BackdropLayer, BotAvatar, type Colors, DEFAULT_FONT, Field, type FontId, fontsFor, Glass, Group, Label, Page, radius, Row, Segmented, Slider, space, T, Tap, TEXT_SIZES, THEMES, type ThemeDef, themeById, tint, useTheme } from "@/ui";
 
 const MODES: { value: Prefs["mode"]; label: string }[] = [
   { value: "system", label: "System" },
@@ -254,14 +254,9 @@ function BackdropCard({ choice, selected }: { choice: BackdropDef; selected: boo
           </View>
         )}
       </View>
-      <View style={{ gap: 1, paddingHorizontal: 2 }}>
-        <T variant="subhead" weight="600" color={selected ? "accentText" : "ink"}>
-          {choice.name}
-        </T>
-        <T variant="caption" color="muted">
-          {choice.subtitle}
-        </T>
-      </View>
+      <T variant="subhead" weight="600" color={selected ? "accentText" : "ink"} style={{ paddingHorizontal: 2 }}>
+        {choice.name}
+      </T>
     </>
   );
 
@@ -320,7 +315,7 @@ function BackdropCard({ choice, selected }: { choice: BackdropDef; selected: boo
 }
 
 const AGENT_MESSAGES: { value: Prefs["agentMessages"]; label: string }[] = [
-  { value: "canvas", label: "Canvas" },
+  { value: "canvas", label: "Plain" },
   { value: "bubbles", label: "Bubbles" },
 ];
 
@@ -411,7 +406,7 @@ export function ThinkingStyle() {
   return <Page title="Thinking style">
     <ThinkingSlider label="Thinking preview" levels={["none", "low", "medium", "high", "xhigh"]} value={effort} note="" onChange={setEffort} />
     <Group>{thinkingStyles.map(({ id, name }) => <ChoiceRow key={id} title={name} selected={thinkingStyle === id} onPress={() => setPrefs({ thinkingStyle: id })} />)}</Group>
-    <T variant="footnote" color="muted">Try the slider here without changing your model.</T>
+    <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>The slider is only a preview. It doesn't change how much your model thinks.</T>
   </Page>;
 }
 
@@ -419,7 +414,7 @@ function AccentPicker() {
   const { dark, colors } = useTheme();
   const accent = usePrefs(prefs => prefs.accentTheme);
   return <View>
-    <Label>Accent on this phone</Label>
+    <Label>Accent</Label>
     <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }} accessibilityRole="radiogroup">
       <Tap accessibilityRole="radio" accessibilityState={{ checked: !accent }} accessibilityLabel="Theme accent" onPress={() => setPrefs({ accentTheme: undefined })}
         style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: accent ? colors.surface : colors.accent }}>
@@ -474,12 +469,9 @@ export default function Appearance() {
 
   return (
     <Page title="Appearance" quietLink>
-      {/* The live preview: every choice below shows here as it is made. */}
-      <View style={{ gap: space.xs }}>
+      {/* The live preview: every choice below shows here as it is made. VoiceOver hears those choices, which the picture shows. */}
+      <View accessible accessibilityLabel={"Preview: " + backdropName + " backdrop, " + (agentMessages === "bubbles" ? "bubbles" : "plain replies") + ", text size " + textSize}>
         <TextPreview />
-        <T variant="caption" color="muted" style={{ fontVariant: ["tabular-nums"], paddingHorizontal: space.xs }} accessibilityLabel={"Preview: " + backdropName + " backdrop, " + (agentMessages === "bubbles" ? "bubbles" : "canvas") + ", text size " + textSize}>
-          {backdropName + " · " + (agentMessages === "bubbles" ? "Bubbles" : "Canvas") + " · " + textSize + " pt"}
-        </T>
       </View>
 
       <View>
@@ -490,10 +482,6 @@ export default function Appearance() {
           ))}
         </View>}
       </View>
-
-      <AppIconPicker />
-      <AccentPicker />
-      <Group><Row title="Thinking style" titleLines={0} value={thinkingStyles.find(style => style.id === thinkingStyle)?.name} chevron onPress={() => router.push("/settings/thinking-style")} /></Group>
 
       <View>
         <Label>Theme</Label>
@@ -508,6 +496,8 @@ export default function Appearance() {
           ))}
         </View>
       </View>
+
+      <AccentPicker />
 
       <View>
         <Label>Backdrop</Label>
@@ -548,7 +538,7 @@ export default function Appearance() {
       </View>
 
       <View style={{ gap: space.md }}>
-        <Label style={{ marginBottom: 0 }}>Agent messages</Label>
+        <Label style={{ marginBottom: 0 }}>Bot replies</Label>
         {narrow ? <Group>{AGENT_MESSAGES.map(choice => <ChoiceRow key={choice.value} title={choice.label} selected={agentMessages === choice.value} onPress={() => setPrefs({ agentMessages: choice.value })} />)}</Group>
           : <Segmented options={AGENT_MESSAGES} value={agentMessages} onChange={(next) => setPrefs({ agentMessages: next })} />}
         {agentMessages === "bubbles" && (
@@ -557,7 +547,7 @@ export default function Appearance() {
               <View style={{ gap: 2 }}>
                 <T variant="body">Default bubble color</T>
                 <T variant="footnote" color="muted">
-                  Used unless an agent sets its own bubble color.
+                  A bot with its own color keeps it.
                 </T>
               </View>
               <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
@@ -629,18 +619,21 @@ export default function Appearance() {
       </View>
 
       <Group>
+        <Row title="Thinking style" titleLines={0} value={thinkingStyles.find(style => style.id === thinkingStyle)?.name} chevron onPress={() => router.push("/settings/thinking-style")} />
         <Row
           title={ANIMATIONS_TITLE}
           subtitle={animationsSubtitle(avatarAnimations)}
           toggled={avatarAnimations}
           onToggle={(next) => setPrefs({ avatarAnimations: next })}
         />
-        <Row leading={<IconTile icon={Vibrate} color={brand.rose} />} title="Haptics" toggled={haptics} onToggle={(next) => setPrefs({ haptics: next })} />
+        <Row title="Haptics" toggled={haptics} onToggle={(next) => setPrefs({ haptics: next })} />
       </Group>
+
+      <AppIconPicker />
 
       {paired && owner && (
         <Group>
-          <Row leading={<IconTile icon={Monitor} color={brand.tide} />} title={(computerName || "Your computer") + "'s app"} subtitle="Its theme and text" chevron onPress={() => router.push("/settings/window" as Href)} />
+          <Row title={(computerName || "Your computer") + "'s app"} chevron onPress={() => router.push("/settings/window" as Href)} />
         </Group>
       )}
     </Page>

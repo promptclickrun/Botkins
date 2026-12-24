@@ -22,6 +22,9 @@ export class ElevenLabsTransport extends LiveBase {
   private socket: SocketLike | null = null;
   private subscriptions: { remove(): void }[] = [];
   private talking = new OutputLevel((on) => this.setStatus(on ? "speaking" : "listening"));
+  protected override soundLost() {
+    this.talking.level(0);
+  }
   private rates: { input: number; output: number };
   private count = 0;
   private lastBot = "";
@@ -142,6 +145,7 @@ export class ElevenLabsTransport extends LiveBase {
         if (id <= this.cutAt || this.cutting) return;
         const sound = str(event.audio_base_64);
         if (!sound) return;
+        this.voiceBegan();
         this.gate.queued(pcmMs(sound, this.rates.output));
         this.audio.play(sound);
         return;
@@ -225,6 +229,7 @@ export class ElevenLabsTransport extends LiveBase {
 
   interrupt() {
     if (this.ended) return;
+    this.dropUnspoken();
     // ElevenLabs has no call to stop the agent; what is left of its answer is dropped here.
     this.cutting = true;
     this.audio.flush();
@@ -238,6 +243,7 @@ export class ElevenLabsTransport extends LiveBase {
     if (this.gate.botSounding()) this.interrupt();
     // "User activity events serve as indicators to prevent interrupts from the agent."
     this.send({ type: "user_activity" });
+    this.dropUnspoken();
     this.gate.press();
     this.setStatus("listening");
   }

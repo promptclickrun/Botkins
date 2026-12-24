@@ -1,24 +1,23 @@
 import { saveChatDisplay } from "./chatDisplay";
 import { projectRef, threadProjects } from "./threadProject";
-import { isKnownHarness, visibleHarnessPrograms } from "./shared/harness";
 import { pairOfWork, type WorkInChat } from "./shared/workStory";
-import { CACHE_WARMING_HELP, CODE_MODE_HELP, HARNESS_ENGINE_CHOICES, HARNESS_ENGINE_HELP, harnessEngineForHost, harnessEngineOf } from "./shared/harnessEngine";
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { CACHE_WARMING_HELP, CODE_MODE_HELP } from "./shared/harnessEngine";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { SettingsLink } from "./SettingsNavigation";
-import { SECTION_TEXT, type SectionId } from "./settingsLayout";
 import { offersDock } from "./DockSettings";
 import { dockWhere } from "./shared/dock";
-import { Button, Slider } from "glisse";
-import type { Preferences as Values, Appearance, Bot, HarnessStatus, QuickChatStatus, ReplyLimits, State, TaskLimits } from "./types";
+import { SECTION_TEXT, type SectionId } from "./settingsLayout";
+import { Slider } from "glisse";
+import type { Preferences as Values, Appearance, Bot, QuickChatStatus, ReplyLimits, State, TaskLimits } from "./types";
 import { BackdropPreview } from "./Backdrop";
 import { ThinkingSlider } from "./ThinkingSlider";
 import { thinkingStyles, thinkingStyleOf } from "./shared/thinkingScene";
 import { GlassSegmented, tabWidthCss } from "./GlisseUI";
-import { ProviderTool } from "./ProviderCommand";
 import { formatShortcutForDisplay, keyEventToAccelerator } from "./quickChatShortcut";
-import { Group, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
+import { useAsk } from "./Pages";
+import { Group, More, Row, SwitchRow, ValueRow, errorText } from "./SettingsRows";
 import { modeOf, previewContrast } from "./appearance";
 import { AGENT_BUBBLE_SWATCHES, BACKDROPS, backdropOf, inkOn, type Mode, TEXT_SIZES, THEMES, fontShown, fontsHere, themeFor, themeOf } from "./themes";
 
@@ -27,21 +26,6 @@ type Props = {
   settings: Values;
   change: (patch: Patch) => Promise<void>;
   fail: (e: unknown) => void;
-};
-
-type HarnessId = NonNullable<Values["harness"]>;
-// Settings shows Botkins on its own, then the rest under "Other harnesses" in this order.
-const BOTKINS_HARNESS: { id: HarnessId; name: string } = { id: "botkins", name: "Botkins" };
-const OTHER_HARNESSES: { id: HarnessId; name: string }[] = [
-  { id: "provider", name: "Provider default" },
-  { id: "copilot", name: "Copilot" },
-  { id: "pi", name: "Pi" },
-];
-const HARNESS_HELP: Record<HarnessId, string> = {
-  copilot: "Runs every model on the Copilot SDK with shared tools and skills.",
-  provider: "Each model uses its provider's own command-line tools.",
-  pi: "Pi runs every model on its own plan (Copilot Auto uses Copilot SDK).",
-  botkins: "Botkins' default harness for every model and plan (Copilot Auto uses Copilot SDK).",
 };
 
 const TOOL_TIMEOUT_CHOICES = [0, 5, 10, 15, 30, 60, 120];
@@ -61,7 +45,7 @@ const autoCompactLabel = (pct: number) => (pct === 50 ? "50% (default)" : pct + 
 const COMPACT_KEEP_CHOICES = [10, 15, 20, 25, 30, 40];
 const compactKeepLabel = (pct: number) => (pct === 20 ? "20% (default)" : pct + "%");
 
-/** Settings › General: Compact on resume + auto-compaction trigger & retention floor, shown under Models alongside Default compaction model. */
+/** Settings › General: Compact on resume + auto-compaction trigger & retention floor, shown under Compaction model in Model defaults. */
 export function CompactOnResumeSettings({ settings, change, fail }: Props) {
   const value = settings.compactOnResumeMinutes ?? 60;
   const choices = COMPACT_RESUME_CHOICES.includes(value)
@@ -81,7 +65,7 @@ export function CompactOnResumeSettings({ settings, change, fail }: Props) {
     <>
       <Row
         label="Auto-compact at"
-        help="Starts auto-compaction once a chat reaches this share of the model's context window."
+        help="When a chat fills this share of the model's context."
       >
         {(id, d) => (
           <select
@@ -99,8 +83,8 @@ export function CompactOnResumeSettings({ settings, change, fail }: Props) {
         )}
       </Row>
       <Row
-        label="Compaction retention floor"
-        help="Minimum share of the context window kept verbatim from the newest turns when compacting."
+        label="Keep newest"
+        help="Share of the context left word for word."
       >
         {(id, d) => (
           <select
@@ -119,7 +103,7 @@ export function CompactOnResumeSettings({ settings, change, fail }: Props) {
       </Row>
       <Row
         label="Compact on resume"
-        help="Compacts a large chat before your next message after sitting idle this long. Small chats are skipped."
+        help="Shortens a large chat left idle this long, before your next message."
       >
         {(id, d) => (
           <select
@@ -146,108 +130,54 @@ const TOOL_LOADING_CHOICES: { id: NonNullable<Values["toolLoading"]>; name: stri
   { id: "deferred", name: "Deferred" },
 ];
 const TOOL_LOADING_HELP: Record<NonNullable<Values["toolLoading"]>, string> = {
-  auto: "The Botkins harness loads extra tools only when a bot searches for them. Other harnesses load every allowed tool up front.",
-  always: "Loads every allowed tool up front. Tools you turned off stay off.",
-  deferred: "Loads extra tools only when a bot searches for them.",
+  auto: "Loads extra tools when a bot searches for them.",
+  always: "Loads every allowed tool up front.",
+  deferred: "Loads extra tools when a bot searches for them.",
 };
-
-export { HARNESS_ENGINE_CHOICES, HARNESS_ENGINE_HELP };
 
 const MODEL_METER_CHOICES: { id: NonNullable<Values["modelMeter"]>; name: string }[] = [
   { id: "auto", name: "Auto" },
   { id: "on", name: "On" },
   { id: "off", name: "Off" },
 ];
-const MODEL_METER_HELP: Record<NonNullable<Values["modelMeter"]>, string> = {
-  auto: "With the Botkins harness, frontier models see their context, tokens and API price after each tool round. You never see it.",
-  on: "With the Botkins harness, every model sees its context, tokens and API price after each tool round. You never see it.",
-  off: "Models don't see their own usage.",
+const MODEL_METER_HELP: Record<NonNullable<Values["modelMeter"]>, string | undefined> = {
+  auto: "Frontier models see their own context, tokens and price.",
+  on: "Every model sees its own context, tokens and price.",
+  off: undefined,
 };
 
-/** Settings › General › Harness: one harness for every plan (the Copilot SDK), or each provider's own. */
-export function HarnessSettings({
-  settings,
-  change,
-  fail,
-  setup = true,
-  windows = false,
-  cliSetup = false,
-  computer = "This computer",
-  hostId = "local",
-  olderHost,
-}: Props & { setup?: boolean; windows?: boolean; cliSetup?: boolean; computer?: string; hostId?: string; olderHost?: { name: string; id: string } }) {
-  const harness: HarnessId = isKnownHarness(settings.harness) ? settings.harness : "botkins";
-  // An older computer reports and accepts "next" and "standard"; show the new names and answer in its own.
-  const engine = harnessEngineOf(settings.harnessEngine);
+/**
+ * Settings › Tools and context: `children` (the browser and Claude artifacts), then how bots load tools
+ * and keep a chat's context. An undefined setting is one an older computer doesn't have.
+ */
+export function ToolsAndContextSettings({ settings, change, fail, children }: Props & { children?: ReactNode }) {
   const toolLoading = settings.toolLoading ?? "auto";
   const toolTimeout = settings.toolCallTimeoutMinutes ?? 15;
   const timeoutChoices = TOOL_TIMEOUT_CHOICES.includes(toolTimeout)
     ? TOOL_TIMEOUT_CHOICES
     : [...TOOL_TIMEOUT_CHOICES, toolTimeout].sort((a, b) => a - b);
-  const [programs, setPrograms] = useState<HarnessStatus[]>([]);
-  const load = () =>
-    (window.botkins.harnesses?.() ?? Promise.resolve([]))
-      .then((list) => setPrograms(visibleHarnessPrograms(list)))
-      .catch(() => setPrograms([]));
-  useEffect(() => void load(), []);
-  // An older computer only offers program harnesses it reports, plus the one already selected.
-  const shownPrograms = visibleHarnessPrograms(programs);
-  const knownPrograms = new Set(shownPrograms.map((item) => item.id));
-  const others = OTHER_HARNESSES.filter((option) => option.id === "copilot" || option.id === "provider" || knownPrograms.has(option.id) || harness === option.id);
-  const otherSelected = others.find((option) => option.id === harness);
-  // Folded unless the harness in use is one of them, so a person never has to hunt for their own choice.
-  const [othersOpen, setOthersOpen] = useState(!!otherSelected);
-  const option = ({ id, name }: { id: HarnessId; name: string }) => (
-    <label key={id} className={"harness-option" + (harness === id ? " on" : "")}>
-      <input type="radio" name="harness" value={id} checked={harness === id} onChange={() => void change({ harness: id }).catch(fail)} />
-      <span>
-        <strong>{name}</strong>
-        <small>{HARNESS_HELP[id]}</small>
-      </span>
-    </label>
-  );
   return (
-    <Group title="Harness">
-      <div className="set-row stacked">
-        <div className="set-label">
-          <span className="set-name" id="harness-label">What runs your bots</span>
-        </div>
-        <div className="harness-list" role="radiogroup" aria-labelledby="harness-label">
-          {option(BOTKINS_HARNESS)}
-          <details className="harness-others" open={othersOpen} onToggle={(e) => setOthersOpen(e.currentTarget.open)}>
-            <summary>
-              Other harnesses
-              {otherSelected && !othersOpen && <span className="harness-in-use">{otherSelected.name} in use</span>}
-            </summary>
-            {others.map(option)}
-          </details>
-        </div>
-      </div>
-      {harness === "botkins" && engine !== undefined && (
-        <div className="set-row">
-          <div className="set-label">
-            <span className="set-name">Harness engine</span>
-            <small>{HARNESS_ENGINE_HELP[engine]}</small>
-          </div>
-          <div className="set-control">
-            <Choices label="Harness engine" value={engine} options={HARNESS_ENGINE_CHOICES} onChange={(next) => void change({ harnessEngine: harnessEngineForHost(next, settings.harnessEngine) }).catch(fail)} />
-          </div>
-        </div>
-      )}
-      {harness === "botkins" && engine === "botkins" && settings.codeMode !== undefined && (
-        <SwitchRow
-          label="Code Mode"
-          help={CODE_MODE_HELP}
-          checked={settings.codeMode === true}
-          onChange={(codeMode) => void change({ codeMode }).catch(fail)}
-        />
-      )}
-      {harness === "botkins" && engine === "botkins" && settings.cacheWarming !== undefined && (
+    <>
+    {children}
+    {/* It can cost money, so it stays in sight. */}
+    {settings.cacheWarming !== undefined && (
+      <Group>
         <SwitchRow
           label="Keep chats warm"
           help={CACHE_WARMING_HELP}
           checked={settings.cacheWarming}
           onChange={(cacheWarming) => void change({ cacheWarming }).catch(fail)}
+        />
+      </Group>
+    )}
+    <More>
+    <Group>
+      {settings.codeMode !== undefined && (
+        <SwitchRow
+          label="Code Mode"
+          help={CODE_MODE_HELP}
+          checked={settings.codeMode === true}
+          onChange={(codeMode) => void change({ codeMode }).catch(fail)}
         />
       )}
       <div className="set-row">
@@ -268,7 +198,7 @@ export function HarnessSettings({
         <div className="set-row">
           <div className="set-label">
             <span className="set-name">Model meter</span>
-            <small>{MODEL_METER_HELP[settings.modelMeter]}</small>
+            {MODEL_METER_HELP[settings.modelMeter] && <small>{MODEL_METER_HELP[settings.modelMeter]}</small>}
           </div>
           <div className="set-control">
             <Choices label="Model meter" value={settings.modelMeter} options={MODEL_METER_CHOICES} onChange={(modelMeter) => void change({ modelMeter }).catch(fail)} />
@@ -277,13 +207,13 @@ export function HarnessSettings({
       )}
       <SwitchRow
         label="Keep prompt cache longer"
-        help="With Botkins or Pi, keeps a chat's cache for an hour instead of five minutes where the provider allows it."
+        help="An hour, where the provider allows it. Free on a plan."
         checked={settings.longPromptCache ?? true}
         onChange={(on) => void change({ longPromptCache: on }).catch(fail)}
       />
       <Row
         label="Stop a tool that runs longer than"
-        help="Stops a tool that sits idle this long. Busy ones keep going."
+        help="Only when it makes no progress. Busy tools keep going."
       >
         {(id, d) => (
           <select
@@ -300,28 +230,13 @@ export function HarnessSettings({
           </select>
         )}
       </Row>
-      {shownPrograms.filter((program) => program.installed).map((program) => (
-        <ValueRow key={program.id} label={program.name} value={program.version ? "Version " + program.version : "Installed"} />
-      ))}
-      {/* Kept mounted after an install, so each result stays. With "provider-cli-setup-v1" it also shows the command's selected copy. */}
-      {shownPrograms.map((program) => (
-        <ProviderTool
-          key={program.id}
-          hostId={hostId}
-          provider={{ ...program, message: program.message || program.name + " isn't on this computer. Install it to use it as the harness." }}
-          supported={cliSetup}
-          available={setup}
-          windows={windows}
-          computer={computer}
-          olderHost={olderHost}
-          onChanged={load}
-        />
-      ))}
     </Group>
+    </More>
+    </>
   );
 }
 
-/** Settings › Advanced › Background: keep running when the window is closed, and start with the computer. */
+/** Settings › Running › Background: keep running when the window is closed, and start with the computer. */
 export function BackgroundSettings({ settings, change, fail }: Props) {
   const background = settings.background ?? { keepRunning: true, runAtStartup: false };
   const mac = /Mac/.test(navigator.platform);
@@ -330,11 +245,11 @@ export function BackgroundSettings({ settings, change, fail }: Props) {
     <Group title="Background">
       <SwitchRow
         label="Keep running when the window is closed"
-        help={"Stays in the " + (mac ? "menu bar" : "taskbar") + " for routines and phone links."}
+        help={"Stays in the " + (mac ? "menu bar" : "system tray") + " for flows and phone links."}
         checked={background.keepRunning}
         onChange={(on) => set({ keepRunning: on })}
       />
-      <SwitchRow label="Run at startup" help="Launch in the background at sign-in." checked={background.runAtStartup} onChange={(on) => set({ runAtStartup: on })} />
+      <SwitchRow label="Run at startup" checked={background.runAtStartup} onChange={(on) => set({ runAtStartup: on })} />
     </Group>
   );
 }
@@ -347,7 +262,7 @@ const QUICK_CHAT_PRESETS = [
   "CommandOrControl+Shift+B",
 ];
 
-/** Settings › This computer › Running: Quick Chat global shortcut (computer-local). */
+/** Settings › Running: Quick Chat global shortcut (computer-local). */
 export function QuickChatSettings({ settings, change }: Props) {
   const mac = /Mac/.test(navigator.platform);
   const win = /Win/.test(navigator.platform);
@@ -405,28 +320,17 @@ export function QuickChatSettings({ settings, change }: Props) {
   const activeError = conflict || (status?.error ?? "");
 
   return (
-    <Group
-      title="Quick Chat"
-      footer={
-        mac
-          ? "Saved on this Mac only. Press the shortcut from any app to open a small composer to your last-used bot."
-          : "Saved on this computer only. Press the shortcut from any app to open a small composer to your last-used bot."
-      }
-    >
+    <Group title="Quick Chat">
       <SwitchRow
         label="Global Quick Chat shortcut"
-        help={"Opens Quick Chat even when Botkins is hidden in the " + (mac ? "menu bar." : "tray.")}
+        help="Message your last bot from any app. This computer only."
         checked={current.enabled}
         onChange={(enabled) => void saveQuickChat({ enabled, shortcut: current.shortcut })}
       />
       {current.enabled && (
         <Row
           label="Shortcut"
-          help={
-            recording
-              ? "Press a modifier plus a key now, or press Esc to cancel."
-              : "Pick a preset or record your own key combination."
-          }
+          help={recording ? "Press a modifier and a key, or Esc to cancel." : undefined}
         >
           {(id, describedBy) => (
             <div className="quick-chat-shortcut-controls">
@@ -516,7 +420,7 @@ const HALVES: { id: Mode; name: string }[] = [
 export function ThinkingStyleSettings({ settings, change, fail }: Props) {
   const [effort, setEffort] = useState("medium");
   const style = thinkingStyleOf(settings.appearance?.thinkingStyle);
-  return <Group title="Scene" footer="Move the slider to preview it. This doesn't change how much your model thinks.">
+  return <Group footer="The slider is only a preview. It doesn't change how much your model thinks.">
     <div className="set-row stacked ts-preview">
       <Choices label="Thinking style" options={thinkingStyles} value={style} onChange={(thinkingStyle) => void change({ appearance: { thinkingStyle } }).catch(fail)} />
       <ThinkingSlider preview={style} note="" label="Thinking preview" levels={["none", "low", "medium", "high", "xhigh"]} value={effort} onChange={setEffort} />
@@ -529,7 +433,7 @@ export function ThinkingStyleSettings({ settings, change, fail }: Props) {
  * and text size, so every choice below shows here as it is made. It draws from the page's own
  * styles, so it changes with them. Nothing in it moves.
  */
-export function AppearanceStudio({ appearance, bot }: { appearance: Appearance; bot?: Bot }) {
+function AppearanceStudio({ appearance, bot }: { appearance: Appearance; bot?: Bot }) {
   const { agentBubble = "theme", agentMessages } = appearance;
   const backdrop = backdropOf(appearance.backdrop);
   const custom = agentMessages === "bubbles" && agentBubble !== "theme";
@@ -549,11 +453,10 @@ export function AppearanceStudio({ appearance, bot }: { appearance: Appearance; 
   );
 }
 
-/** Settings › Appearance: the theme for light and dark, contrast, font, text size, chat bubbles and what a conversation shows. */
-export function AppearanceSettings({ settings, change, fail, bot, open, manageConversations }: Props & { bot?: Bot; open: (id: SectionId) => void; manageConversations: boolean }) {
+/** Settings › Appearance: the theme for light and dark, backdrop, text, how messages look and what moves. */
+export function AppearanceSettings({ settings, change, fail, bot, open }: Props & { bot?: Bot; open: (id: SectionId) => void }) {
   const a = settings.appearance;
   const update = (p: Partial<Appearance>) => change({ appearance: p }).catch(fail);
-  const toggle = (p: Patch) => void change(p).catch(fail);
   const mode = modeOf(a.theme);
   const darkTheme = a.darkColorTheme ?? null;
   const separate = darkTheme !== null;
@@ -617,7 +520,7 @@ export function AppearanceSettings({ settings, change, fail, bot, open, manageCo
         </div>
       </section>
       <section className="set-group">
-        <h3>Accent</h3>
+        <h3>Theme</h3>
         {separate && (
           <div className="set-row">
             <div className="set-label">
@@ -649,6 +552,17 @@ export function AppearanceSettings({ settings, change, fail, bot, open, manageCo
             );
           })}
         </div>
+        <div className="set-card">
+          <SwitchRow
+            label="Use a different theme in dark mode"
+            help={separate ? "Light: " + themeOf(a.colorTheme).name + " · Dark: " + themeOf(darkTheme).name : undefined}
+            checked={separate}
+            onChange={(on) => {
+              setTarget(on ? "dark" : mode);
+              void update({ darkColorTheme: on ? a.colorTheme : null });
+            }}
+          />
+        </div>
       </section>
       <section className="set-group">
         <h3>Backdrop</h3>
@@ -662,38 +576,11 @@ export function AppearanceSettings({ settings, change, fail, bot, open, manageCo
           })}
         </div>
       </section>
-      <Group title="Accessibility and motion" footer="Botkins also follows your computer's settings for less motion, more contrast and less transparency.">
+      <Group title="Text">
         <Row label="Text size">{(id) => <select id={id} value={a.textSize} onChange={(e) => {
           const size = TEXT_SIZES.find((item) => item.id === e.target.value);
           if (size) void update({ textSize: size.id });
         }}>{TEXT_SIZES.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</select>}</Row>
-        <Row label="Contrast" help="Stronger lines and clearer quiet text across the app." stacked>
-          {(id, describedBy) => (
-            <Slider
-              id={id}
-              aria-describedby={describedBy}
-              min={0}
-              max={100}
-              step={5}
-              value={contrast}
-              onValueChange={moveContrast}
-            />
-          )}
-        </Row>
-        <SwitchRow label="Avatar animations" help="Off keeps faces and thinking scenes still." checked={a.avatarAnimations !== false} onChange={(avatarAnimations) => void update({ avatarAnimations })} />
-      </Group>
-      {offersDock(settings) && <Group><SettingsLink page="dock" open={open} value={dockWhere(settings.dock!)} detail={SECTION_TEXT.dock.about} /></Group>}
-      <Group title="Theme details">
-        <SettingsLink page="sliders" open={open} value={thinkingStyles.find((item) => item.id === thinkingStyle)?.name} />
-        <SwitchRow
-          label="Use a different theme in dark mode"
-          help={separate ? "Light: " + themeOf(a.colorTheme).name + " · Dark: " + themeOf(darkTheme).name : undefined}
-          checked={separate}
-          onChange={(on) => {
-            setTarget(on ? "dark" : mode);
-            void update({ darkColorTheme: on ? a.colorTheme : null });
-          }}
-        />
         <Row label="Font">
           {(id) => (
             // A face this computer lacks isn't listed, and a saved one shows as the system's face, which is what is drawn.
@@ -706,61 +593,47 @@ export function AppearanceSettings({ settings, change, fail, bot, open, manageCo
             </select>
           )}
         </Row>
+        <Row label="Contrast" help="Stronger lines and clearer quiet text." stacked>
+          {(id, describedBy) => (
+            <Slider
+              id={id}
+              aria-describedby={describedBy}
+              min={0}
+              max={100}
+              step={5}
+              value={contrast}
+              onValueChange={moveContrast}
+            />
+          )}
+        </Row>
       </Group>
-      <Group title="Your messages">
-        <SwitchRow
-          label="Use theme color for your messages"
-          checked={a.bubble === "theme"}
-          onChange={(on) => void update({ bubble: on ? "theme" : hex })}
-        />
-        {a.bubble !== "theme" && (
-          <Row label="Bubble color">
-            {(id) => (
-              <input
-                id={id}
-                type="color"
-                className="set-color"
-                value={hex}
-                onChange={(e) => {
-                  setHex(e.target.value);
-                  void update({ bubble: e.target.value });
-                }}
-              />
-            )}
-          </Row>
-        )}
-        <div className="set-row set-preview" aria-hidden="true">
-          <span className="set-name">Preview</span>
-          <div className="bubble-preview">
-            <article className="user">Message preview</article>
-          </div>
-        </div>
-      </Group>
-      <Group title="Agent messages">
+      <Group title="Messages">
         <div className="set-row">
           <div className="set-label">
-            <span>Display style</span>
-            <small>Replies on the canvas or in bubbles.</small>
+            <span className="set-name">Bot replies</span>
           </div>
           <div className="set-control">
             <Choices
-              label="Agent message style"
+              label="Bot replies"
               value={agentMessages}
               options={[
-                { id: "canvas", name: "Canvas" },
+                { id: "canvas", name: "Plain" },
                 { id: "bubbles", name: "Bubbles" },
               ]}
               onChange={(next) => void update({ agentMessages: next })}
             />
           </div>
         </div>
-        <SwitchRow
-          label="Use theme color for agent replies"
-          help="Default color for agent bubbles unless an agent sets its own."
-          checked={agentBubble === "theme"}
-          onChange={(on) => void update({ agentBubble: on ? "theme" : agentHex })}
-        />
-        {agentBubble !== "theme" && (
+        {/* A plain reply has no bubble to color. The saved color waits for the next time bubbles are on. */}
+        {agentMessages === "bubbles" && (
+          <SwitchRow
+            label="Use theme color for bot replies"
+            help="A bot with its own color keeps it."
+            checked={agentBubble === "theme"}
+            onChange={(on) => void update({ agentBubble: on ? "theme" : agentHex })}
+          />
+        )}
+        {agentMessages === "bubbles" && agentBubble !== "theme" && (
           <div className="set-row stacked">
             <div className="set-label">
               <span>Default bubble color</span>
@@ -786,7 +659,7 @@ export function AppearanceSettings({ settings, change, fail, bot, open, manageCo
               })}
               <input
                 type="color"
-                aria-label="Custom default agent bubble color"
+                aria-label="Custom default bubble color"
                 className="set-color"
                 value={agentHex}
                 onChange={(e) => {
@@ -797,51 +670,47 @@ export function AppearanceSettings({ settings, change, fail, bot, open, manageCo
             </div>
           </div>
         )}
-        <div className="set-row set-preview" aria-hidden="true">
-          <span className="set-name">Preview</span>
-          <div className="bubble-preview">
-            <div
-              className={"agent-msg-preview" + (agentMessages === "bubbles" ? " is-bubble" : "") + (agentBubble !== "theme" ? " is-custom" : "")}
-              style={
-                agentMessages === "bubbles" && agentBubble !== "theme"
-                  ? { background: agentBubble, color: inkOn(agentBubble) }
-                  : undefined
-              }
-            >
-              Your plan for today is ready.
-            </div>
-          </div>
-        </div>
+        <SwitchRow
+          label="Use theme color for your messages"
+          checked={a.bubble === "theme"}
+          onChange={(on) => void update({ bubble: on ? "theme" : hex })}
+        />
+        {a.bubble !== "theme" && (
+          <Row label="Bubble color">
+            {(id) => (
+              <input
+                id={id}
+                type="color"
+                className="set-color"
+                value={hex}
+                onChange={(e) => {
+                  setHex(e.target.value);
+                  void update({ bubble: e.target.value });
+                }}
+              />
+            )}
+          </Row>
+        )}
       </Group>
-      {/* Steps, Thinking and Updates are in Settings › Chat (ChatDisplaySettings). */}
-      {manageConversations && <Group title="Conversations">
-        <SwitchRow
-          label="Show link previews"
-          help="Your computer loads public links and photos in replies."
-          checked={!!settings.linkPreviews}
-          onChange={(on) => toggle({ linkPreviews: on })}
-        />
-        <SwitchRow
-          label="Read replies aloud"
-          help="Speaks each new reply in the open chat."
-          checked={!!settings.readAloud}
-          onChange={(on) => toggle({ readAloud: on })}
-        />
-      </Group>}
+      <Group title="Motion" footer="Botkins also follows your computer's motion, contrast and transparency settings.">
+        <SwitchRow label="Avatar animations" help="Off keeps faces and thinking scenes still." checked={a.avatarAnimations !== false} onChange={(avatarAnimations) => void update({ avatarAnimations })} />
+        <SettingsLink page="sliders" plain open={open} value={thinkingStyles.find((item) => item.id === thinkingStyle)?.name} />
+      </Group>
+      {offersDock(settings) && <Group><SettingsLink page="dock" plain open={open} value={dockWhere(settings.dock!)} detail={SECTION_TEXT.dock.about} /></Group>}
     </>
   );
 }
 
 const scenarios: Record<string, string> = {
-  missing: "Details are missing or ambiguous",
-  choices: "A tradeoff depends on my preference",
-  changes: "A change is difficult to reverse",
+  missing: "Something is missing",
+  choices: "There are choices to make",
+  changes: "It would be hard to undo",
 };
 const approvalHelp: Record<Values["approval"], string> = {
   ask: "You review each request in the chat.",
-  read: "Approves file reads and read-only MCP tools. Asks for the rest.",
+  read: "File reads and read-only tools run. Everything else asks.",
   assisted: "Your model provider asks you only when it needs a decision.",
-  all: "Approves every request, commands and file changes too. Managed policies still apply.",
+  all: "Bots act without asking: commands, files, email and messages, scripts, flows and plugins. Payments, saved credentials and managed policies keep their own rules.",
 };
 
 /** What each Work in chat choice does (the phone's words too: mobile/src/features/settings/Chat.tsx). */
@@ -855,16 +724,18 @@ export function ChatDisplaySettings({
   windowState,
   settings,
   change,
-  chatMode,
-  mainChats = true,
+  linkPreviews = false,
+  readAloud = false,
   workSync = true,
   switchSync = true,
   owner = true,
   fail,
 }: Pick<Props, "settings" | "change" | "fail"> & {
   windowState: State;
-  chatMode?: "main" | "new";
-  mainChats?: boolean;
+  /** Whether this person may change the computer's own settings, so link previews show here. */
+  linkPreviews?: boolean;
+  /** Read replies aloud belongs to Voice. It shows here only for someone who can change it but can't open Voice. */
+  readAloud?: boolean;
   workSync?: boolean;
   switchSync?: boolean;
   owner?: boolean;
@@ -909,70 +780,13 @@ export function ChatDisplaySettings({
     }
   };
   return (
-    <Group title="Chat">
+    <>
+    <Group>
       <Row label="Work in chat" help={WORK_HELP[work]}>
         {(id, desc) => <select id={id} aria-describedby={desc} value={work} onChange={e => syncWork(e.target.value as WorkInChat)}>
           <option value="off">Off</option><option value="lines">Lines</option><option value="full">Full</option>
         </select>}
       </Row>
-      <SwitchRow
-        label="Updates"
-        help="Interim assistant messages in the chat."
-        checked={updatesOn}
-        onChange={(on) => void change({ ...(owner ? { showUpdates: on } : {}), chatDisplay: { updates: on } }).catch(fail)}
-      />
-      <SwitchRow
-        label="Thinking"
-        help="Chain of thought and reasoning in the chat."
-        checked={thinkingOn}
-        onChange={syncThinking}
-      />
-      <SwitchRow
-        label="Tool calls"
-        help="Tool calls and code steps in the chat."
-        checked={toolsOn}
-        onChange={syncTools}
-      />
-      <SwitchRow
-        label="Real-time emoji reactions"
-        help="When off, your bot sees reactions with your next message."
-        checked={settings.chatDisplay?.realtimeReactions !== false}
-        onChange={(realtimeReactions) => void change({ chatDisplay: { realtimeReactions } }).catch(fail)}
-      />
-      <SwitchRow
-        label="Animate replies"
-        help="Words fade in as a reply is written. Off shows them as they arrive."
-        checked={settings.animateReplies !== false}
-        onChange={(animateReplies) => saveChatDisplay({ animateReplies })}
-      />
-      <SwitchRow
-        label="Show routine chats"
-        help="List chats that routines start."
-        checked={!!settings.showRoutineChats}
-        onChange={(on) => void change({ showRoutineChats: on }).catch(fail)}
-      />
-      <SwitchRow
-        label="Show usage under replies"
-        help="Tokens and cost of each turn, in small text below the reply. Never sent to the model or kept in exports."
-        checked={settings.chatDisplay?.usageLine === true}
-        onChange={(on) => void change({ chatDisplay: { usageLine: on } }).catch(fail)}
-      />
-      {settings.chatDisplay?.usageLine === true && (
-        <div className="set-row">
-          <div className="set-label">
-            <span className="set-name">Show</span>
-            <small>What the line includes</small>
-          </div>
-          <div className="set-control">
-            <Choices
-              label="Show"
-              value={settings.chatDisplay.usageLineShows ?? "cost"}
-              options={[{ id: "tokens", name: "Tokens" }, { id: "cost", name: "Tokens + cost" }]}
-              onChange={(usageLineShows) => void change({ chatDisplay: { usageLineShows } }).catch(fail)}
-            />
-          </div>
-        </div>
-      )}
       <Row
         label="When sending during a reply"
         help={({
@@ -997,13 +811,13 @@ export function ChatDisplaySettings({
           </select>
         )}
       </Row>
-      <Row label="Position after response completes">
+      <Row label="When a reply finishes">
         {(id) => <select className="completion-position" id={id} value={settings.completionPosition ?? "beginning"} onChange={e => {
           const completionPosition = e.target.value === "beginning" ? "beginning" : "latest";
           syncDisplay({ completionPosition, completionPicked: true }, { completionPosition });
         }}>
-          <option value="beginning">Show beginning of completed response</option>
-          <option value="latest">Keep at latest content</option>
+          <option value="beginning">Go to its start</option>
+          <option value="latest">Stay at the end</option>
         </select>}
       </Row>
       <Row label="Default project">
@@ -1013,13 +827,53 @@ export function ChatDisplaySettings({
           {projects.map(p => <option key={p.id} value={projectRef(windowState, p)}>{p.name}{p.hostName && ` · ${p.hostName}`}</option>)}
         </select>}
       </Row>
-      {chatMode && <Row label="Proactive signals" help="Where your bots send alerts delivered to chat.">
-        {id => <select id={id} value={chatMode} onChange={e => void window.botkins.setProactiveChatMode(e.target.value === "new" ? "new" : "main").catch(fail)}>
-          <option value="main">Main chat</option>
-          <option value="new">New chat every time</option>
-        </select>}
-      </Row>}
     </Group>
+    <Group title="What shows">
+      <SwitchRow
+        label="Updates"
+        help="What a bot says while it works."
+        checked={updatesOn}
+        onChange={(on) => void change({ ...(owner ? { showUpdates: on } : {}), chatDisplay: { updates: on } }).catch(fail)}
+      />
+      <SwitchRow label="Thinking" checked={thinkingOn} onChange={syncThinking} />
+      <SwitchRow label="Tool calls" checked={toolsOn} onChange={syncTools} />
+      <SwitchRow
+        label="Show usage under replies"
+        help="Tokens and cost. Never sent to the model or kept in exports."
+        checked={settings.chatDisplay?.usageLine === true}
+        onChange={(on) => void change({ chatDisplay: { usageLine: on } }).catch(fail)}
+      />
+      {settings.chatDisplay?.usageLine === true && (
+        <div className="set-row">
+          <div className="set-label">
+            <span className="set-name">Usage shows</span>
+          </div>
+          <div className="set-control">
+            <Choices
+              label="Usage shows"
+              value={settings.chatDisplay.usageLineShows ?? "cost"}
+              options={[{ id: "tokens", name: "Tokens" }, { id: "cost", name: "Tokens + cost" }]}
+              onChange={(usageLineShows) => void change({ chatDisplay: { usageLineShows } }).catch(fail)}
+            />
+          </div>
+        </div>
+      )}
+      {linkPreviews && (
+        <SwitchRow
+          label="Show link previews"
+          help="Your computer loads public links and photos in replies."
+          checked={!!settings.linkPreviews}
+          onChange={(on) => void change({ linkPreviews: on }).catch(fail)}
+        />
+      )}
+      {readAloud && <ReadAloudRow settings={settings} change={change} fail={fail} />}
+      <SwitchRow
+        label="Show routine chats"
+        checked={!!settings.showRoutineChats}
+        onChange={(on) => void change({ showRoutineChats: on }).catch(fail)}
+      />
+    </Group>
+    </>
   );
 }
 
@@ -1027,162 +881,207 @@ export function ChatDisplaySettings({
 const TASK_CAPS = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 48, 64];
 const limitWord = (n: number) => (n === 0 ? "Unlimited" : String(n));
 
-/**
- * Settings › General › Tasks: how many Task Board tasks run at once, on the computer and for each bot (desktop/task-limits.mjs).
- * Unlimited unless the person picks a cap. "Default" clears the setting, so the computer's environment
- * (BOTKINS_TASKS_MAX, BOTKINS_TASKS_PER_BOT) or unlimited decides. Hidden for an older computer.
- */
-export function TaskSettings({ settings, limits, change, fail }: Props & { limits?: TaskLimits }) {
-  if (!limits) return null;
-  const pick = (key: "tasksMax" | "tasksPerBot", label: string) => {
-    const saved = settings[key];
-    const caps = typeof saved === "number" && saved > 0 && !TASK_CAPS.includes(saved) ? [...TASK_CAPS, saved].sort((a, b) => a - b) : TASK_CAPS;
-    return (
-      <Row label={label}>
-        {(id) => (
-          <select id={id} value={saved ?? ""} onChange={(e) => void change({ [key]: e.target.value === "" ? null : Number(e.target.value) }).catch(fail)}>
-            {limits.defaults[key] === 0 ? <option value="">Unlimited</option> : <option value="">Default ({limitWord(limits.defaults[key])})</option>}
-            {limits.defaults[key] !== 0 && <option value={0}>Unlimited</option>}
-            {caps.map((n) => (
-              <option key={n} value={n}>{n}</option>
-            ))}
-          </select>
-        )}
-      </Row>
-    );
-  };
-  return (
-    <Group title="Tasks">
-      {pick("tasksMax", "Tasks at once")}
-      {pick("tasksPerBot", "Tasks at once per bot")}
-      <SwitchRow
-        label="Route existing bot-created Review tasks to creator"
-        checked={settings.tasksCreatorReviewExisting === true}
-        onChange={(on) => void change({ tasksCreatorReviewExisting: on }).catch(fail)}
-      />
-    </Group>
-  );
-}
-
 /** The numbers a person can pick for Replies at once; any other from 2 works from the command line. */
 const REPLY_CAPS = [2, 3, 4, 6, 8, 10, 12, 16, 20, 24, 32, 48, 64];
 
 /**
- * Settings › Running › Replies: how many replies run at once on this computer, all chats together (desktop/host-capacity.mjs).
- * Unlimited unless the person picks a cap. Default clears the
- * setting, so BOTKINS_REPLIES_MAX or unlimited decides. Hidden for an older computer.
+ * Settings › Running › Limits: how many replies (desktop/host-capacity.mjs) and Task Board tasks (desktop/task-limits.mjs)
+ * run at once on this computer. Unlimited unless the person picks a cap. "Default" clears the setting, so the computer's
+ * environment (BOTKINS_REPLIES_MAX, BOTKINS_TASKS_MAX, BOTKINS_TASKS_PER_BOT) or unlimited decides.
+ * An older computer reports neither limit, or only one, and shows what it has.
  */
-export function ReplySettings({ settings, limits, change, fail }: Props & { limits?: ReplyLimits }) {
-  if (!limits) return null;
-  const saved = settings.repliesMax;
-  const caps = typeof saved === "number" && saved > 0 && !REPLY_CAPS.includes(saved) ? [...REPLY_CAPS, saved].sort((a, b) => a - b) : REPLY_CAPS;
-  const fallback = limits.defaults.repliesMax;
+export function LimitSettings({ settings, replies, tasks, change, fail }: Props & { replies?: ReplyLimits; tasks?: TaskLimits }) {
+  if (!replies && !tasks) return null;
+  const pick = (key: "repliesMax" | "tasksMax" | "tasksPerBot", fallback: number, choices: number[]) => (id: string, d?: string) => {
+    const saved = settings[key];
+    const caps = typeof saved === "number" && saved > 0 && !choices.includes(saved) ? [...choices, saved].sort((a, b) => a - b) : choices;
+    return (
+      <select id={id} aria-describedby={d} value={saved ?? ""} onChange={(e) => void change({ [key]: e.target.value === "" ? null : Number(e.target.value) }).catch(fail)}>
+        {fallback === 0 ? <option value="">Unlimited</option> : <option value="">Default ({limitWord(fallback)})</option>}
+        {fallback !== 0 && <option value={0}>Unlimited</option>}
+        {caps.map((n) => (
+          <option key={n} value={n}>{n}</option>
+        ))}
+      </select>
+    );
+  };
   return (
-    <Group title="Replies">
-      <Row label="Replies at once" help="Applies across all chats. Choose Unlimited to let each chat start right away.">
-        {(id) => (
-          <select id={id} value={saved ?? ""} onChange={(e) => void change({ repliesMax: e.target.value === "" ? null : Number(e.target.value) }).catch(fail)}>
-            {fallback === 0 ? <option value="">Unlimited</option> : <option value="">Default ({limitWord(fallback)})</option>}
-            {fallback !== 0 && <option value={0}>Unlimited</option>}
-            {caps.map((n) => (
-              <option key={n} value={n}>{n}</option>
-            ))}
-          </select>
-        )}
-      </Row>
+    <Group title="Limits">
+      {replies && <Row label="Replies at once" help="Across all chats.">{pick("repliesMax", replies.defaults.repliesMax, REPLY_CAPS)}</Row>}
+      {tasks && <Row label="Tasks at once">{pick("tasksMax", tasks.defaults.tasksMax, TASK_CAPS)}</Row>}
+      {tasks && <Row label="Tasks at once per bot">{pick("tasksPerBot", tasks.defaults.tasksPerBot, TASK_CAPS)}</Row>}
     </Group>
+  );
+}
+
+/** Settings › Running › More: turning it on hands the tasks waiting in Review to the bots that made them (desktop/tasks.mjs). */
+export function ReviewSettings({ settings, limits, change, fail }: Props & { limits?: TaskLimits }) {
+  if (!limits) return null;
+  return (
+    <More>
+      <Group>
+        <SwitchRow
+          label="Bots review older tasks they made"
+          help="Sends tasks already in Review to the bot that made them."
+          checked={settings.tasksCreatorReviewExisting === true}
+          onChange={(on) => void change({ tasksCreatorReviewExisting: on }).catch(fail)}
+        />
+      </Group>
+    </More>
   );
 }
 
 /** Off, or every 5 to 30 turns (desktop/summaries.mjs). */
 const SUMMARY_TURNS = [0, ...Array.from({ length: 26 }, (_, i) => i + 5)];
 
-/** Settings › Chat › Chat titles: whether a chat is named from its first message, and how often it is renamed after. Hidden for an older computer. */
-export function SummarySettings({ settings, change, fail }: Props) {
-  if (settings.autoSummarize === undefined) return null;
+/** Settings › Voice › In chat, the one home of this switch (and Settings › Chat for a member who can't open Voice). */
+export function ReadAloudRow({ settings, change, fail }: Props) {
   return (
-    <Group title="Chat titles" footer="Uses the routines model. Chats you rename keep your title.">
-      <Row label="Auto-summarize">
-        {(id) => (
-          <select id={id} value={settings.autoSummarize} onChange={(e) => void change({ autoSummarize: Number(e.target.value) }).catch(fail)}>
-            {SUMMARY_TURNS.map((turns) => (
-              <option key={turns} value={turns}>
-                {turns ? "Every " + turns + " turns" : "Off"}
-              </option>
-            ))}
-          </select>
-        )}
-      </Row>
+    <SwitchRow
+      label="Read replies aloud"
+      help="Reads each new reply in the open chat when it finishes."
+      checked={!!settings.readAloud}
+      onChange={(on) => void change({ readAloud: on }).catch(fail)}
+    />
+  );
+}
+
+/** What bots share with each other. People holds it; Settings › Chat does for a computer too old to have People. */
+export function SharingRow({ settings, change, fail }: Props) {
+  return (
+    <Row label="Share across your bots" help="Sensitive facts and children's details are never shared, and team members never see any of it.">
+      {(id, d) => (
+        <select
+          id={id}
+          aria-describedby={d}
+          value={settings.continuityShare ?? "off"}
+          onChange={(e) => void change({ continuityShare: e.target.value as "off" | "people" | "all" }).catch(fail)}
+        >
+          <option value="off">Off</option>
+          <option value="people">People and groups</option>
+          <option value="all">People, groups and other memories</option>
+        </select>
+      )}
+    </Row>
+  );
+}
+
+/** The computer's learning switch, for one without the learning policy (its own is Learn as you go, src/LearningSettings.tsx). */
+export function EarlierLearningSettings({ settings, change, fail }: Props) {
+  if (settings.selfImprovement === undefined) return null;
+  return (
+    <Group title="Learning">
+      <SwitchRow
+        label="Bots learn from chats"
+        help="From your corrections and their own failures. Each bot has its own switch too."
+        checked={settings.selfImprovement !== false}
+        onChange={(selfImprovement) => void change({ selfImprovement }).catch(fail)}
+      />
     </Group>
   );
 }
 
 /**
- * Settings › Chat › Self-improvement: the computer's switch (desktop/hill-climber.mjs). Each bot's own is on its page. Hidden for an older computer.
- * With the learning policy (`learning`, src/LearningSettings.tsx) its switch is Learn as you go there, and this group keeps the rest.
+ * The end of Settings › Chat: what few people change. `learning` says whether bots learn on this computer, or null while
+ * that isn't known, which leaves out what depends on it. An older computer leaves out what it doesn't have.
  */
-export function SelfImprovementSettings({ settings, change, fail, learning }: Props & { learning?: { on: boolean } }) {
-  if (settings.selfImprovement === undefined) return null;
-  const off = learning ? !learning.on : settings.selfImprovement === false;
+export function ChatMoreSettings({ settings, change, fail, chatMode, learning, owner, sharing }: Props & {
+  chatMode?: "main" | "new";
+  learning: boolean | null;
+  owner: boolean;
+  /** The computer has no People page to hold sharing. */
+  sharing: boolean;
+}) {
+  const learns = owner && learning !== null && settings.selfImprovement !== undefined;
   return (
-    <Group title={learning ? "Reviews and upkeep" : "Self-improvement"} footer={learning ? "How often agents review their chats, and quiet background upkeep. Each bot's page has its own switches." : "Bots learn from your corrections and their own failures, and run quiet background upkeep passes. Each bot's page has its own switches and change log."}>
-      {!learning && <SwitchRow label="Bots learn from chats" checked={settings.selfImprovement !== false} onChange={(selfImprovement) => void change({ selfImprovement }).catch(fail)} />}
-      {settings.upkeep !== undefined && (
+    <>
+    {/* It uses the person's plan, so it stays in sight. */}
+    {learns && settings.upkeep !== undefined && (
+      <Group>
         <SwitchRow
           label="Background upkeep"
-          help="Quiet-moment and scheduled upkeep passes for bots on this computer."
+          help="Tidies memory and skills in quiet moments. Uses your AI plan."
           checked={settings.upkeep !== false}
-          disabled={off}
+          disabled={!learning}
           onChange={(upkeep) => void change({ upkeep }).catch(fail)}
         />
-      )}
-      <Row label="Changes per review">
-        {(id) => (
-          <select id={id} value={settings.selfImprovementMaxChanges ?? 3} disabled={off} onChange={(e) => void change({ selfImprovementMaxChanges: Number(e.target.value) }).catch(fail)}>
-            {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
-              <option key={n} value={n}>
-                {n === 3 ? "3 (default)" : n}
-              </option>
-            ))}
-          </select>
-        )}
-      </Row>
-      {settings.continuityShare !== undefined && (
-        <Row label="Share memory bank across bots" help="Off keeps each bot separate; People shares people and group pages; All shares non-sensitive bank entries too. Sensitive memories are never shared.">
-          {(id, d) => (
-            <select
-              id={id}
-              aria-describedby={d}
-              value={settings.continuityShare ?? "off"}
-              onChange={(e) => void change({ continuityShare: e.target.value as "off" | "people" | "all" }).catch(fail)}
-            >
-              <option value="off">Off (each bot separate)</option>
-              <option value="people">People and groups</option>
-              <option value="all">All bots (non-sensitive)</option>
-            </select>
-          )}
-        </Row>
-      )}
-      {settings.continuityParts !== undefined && (
+      </Group>
+    )}
+    <More>
+      <Group>
         <SwitchRow
-          label="Personal continuity context"
-          help="Include personal tools, preferences, people, domains, synthesis, and memory in owner-only chats."
-          checked={settings.continuityParts !== "off"}
-          onChange={(on) => void change({ continuityParts: on ? "on" : "off" }).catch(fail)}
+          label="Real-time emoji reactions"
+          help="When off, your bot sees reactions with your next message."
+          checked={settings.chatDisplay?.realtimeReactions !== false}
+          onChange={(realtimeReactions) => void change({ chatDisplay: { realtimeReactions } }).catch(fail)}
         />
-      )}
-    </Group>
+        <SwitchRow
+          label="Animate replies"
+          help="Words fade in as a reply is written."
+          checked={settings.animateReplies !== false}
+          onChange={(animateReplies) => saveChatDisplay({ animateReplies })}
+        />
+        {chatMode && <Row label="Send bot alerts to">
+          {id => <select id={id} value={chatMode} onChange={e => void window.botkins.setProactiveChatMode(e.target.value === "new" ? "new" : "main").catch(fail)}>
+            <option value="main">Main chat</option>
+            <option value="new">A new chat</option>
+          </select>}
+        </Row>}
+        {owner && settings.autoSummarize !== undefined && (
+          <Row label="Name chats automatically" help="Uses the routines model. Chats you rename keep your title.">
+            {(id, d) => (
+              <select id={id} aria-describedby={d} value={settings.autoSummarize} onChange={(e) => void change({ autoSummarize: Number(e.target.value) }).catch(fail)}>
+                {SUMMARY_TURNS.map((turns) => (
+                  <option key={turns} value={turns}>
+                    {turns ? "Every " + turns + " turns" : "Off"}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Row>
+        )}
+        {learns && (
+          <Row label="Changes per review" help="The most a bot changes after it looks back at a chat.">
+            {(id, d) => (
+              <select id={id} aria-describedby={d} value={settings.selfImprovementMaxChanges ?? 3} disabled={!learning} onChange={(e) => void change({ selfImprovementMaxChanges: Number(e.target.value) }).catch(fail)}>
+                {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+                  <option key={n} value={n}>
+                    {n === 3 ? "3 (default)" : n}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Row>
+        )}
+        {owner && settings.continuityParts !== undefined && (
+          <SwitchRow
+            label="Use what bots know about you"
+            help="Your preferences, people and memory, in your own chats only."
+            checked={settings.continuityParts !== "off"}
+            onChange={(on) => void change({ continuityParts: on ? "on" : "off" }).catch(fail)}
+          />
+        )}
+        {owner && sharing && settings.continuityShare !== undefined && <SharingRow settings={settings} change={change} fail={fail} />}
+      </Group>
+    </More>
+    </>
   );
 }
 
-/** Settings › Chats & approvals: the global tool approval level and when bots ask clarifying questions. */
+/** Settings › Approvals: what a bot may do without asking, and when it asks a question first. */
 export function BehaviorSettings({ settings, change, fail }: Props) {
   const [instructions, setInstructions] = useState(settings.clarificationInstructions),
     [message, setMessage] = useState("");
+  const dialogs = useAsk();
   const update = (p: Patch) => change(p).catch(fail);
+  const forget = async () => {
+    if (!(await dialogs.ask({ title: "Forget remembered approvals?", body: "Bots will ask again before using tools.", confirm: "Forget", danger: true }))) return;
+    await window.botkins.clearApprovals().then(() => setMessage("Forgotten."), fail);
+  };
   return (
     <>
-      <Group title="Tool approvals">
+      {dialogs.node}
+      <Group>
         <Row label="Approval level" help={approvalHelp[settings.approval]}>
           {(id, d) => (
             <select
@@ -1191,33 +1090,20 @@ export function BehaviorSettings({ settings, change, fail }: Props) {
               value={settings.approval}
               onChange={(e) => void update({ approval: e.target.value as Values["approval"] })}
             >
-              <option value="ask">Ask for each request</option>
-              <option value="read">Auto-approve read-only tools</option>
-              <option value="assisted">Assisted approvals</option>
-              <option value="all">Approve all tools (YOLO)</option>
+              <option value="ask">Ask every time</option>
+              <option value="read">Allow reading</option>
+              <option value="assisted">Let the model decide</option>
+              <option value="all">Approve all</option>
             </select>
           )}
         </Row>
         <ValueRow
           label="Remembered approvals"
-          help="Saved tool and Teamwork approvals."
-          value={
-            <Button
-              variant="glass"
-              className="lg-compact"
-              onClick={() =>
-                window.botkins
-                  .clearApprovals()
-                  .then(() => setMessage("Remembered approvals cleared."))
-                  .catch(fail)
-              }
-            >
-              Clear remembered approvals
-            </Button>
-          }
+          help="Tools and teammates you chose to always allow."
+          value={<button type="button" className="set-button" onClick={() => void forget()}>Forget…</button>}
         />
       </Group>
-      <Group title="Ask me a question when">
+      <Group title="Ask me first when">
         {Object.entries(scenarios).map(([key, title]) => (
           <SwitchRow
             key={key}
@@ -1260,9 +1146,9 @@ export function BehaviorSettings({ settings, change, fail }: Props) {
               />
             )}
           </Row>
-          <div className="set-actions">
-            <Button type="submit" variant="filled" className="lg-compact">Save instructions</Button>
-          </div>
+          {instructions.trim() !== settings.clarificationInstructions && <div className="set-actions">
+            <button type="submit" className="set-button">Save instructions</button>
+          </div>}
         </div>
       </form>
       {message && (

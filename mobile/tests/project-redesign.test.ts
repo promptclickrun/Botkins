@@ -234,7 +234,7 @@ test("buildProjectIndex computes subtitles, counts, badges, and recent chat", ()
   assert.deepEqual(
     index.settings.map((r) => ({ key: r.key, title: r.title, subtitle: r.subtitle, count: r.count })),
     [
-      { key: "access", title: "Who can use it", subtitle: "Alfie, Glory, Gordie", count: undefined },
+      { key: "access", title: "Access", subtitle: "Alfie, Glory, Gordie", count: undefined },
       { key: "folders", title: "Folders", subtitle: "code/Botkins", count: 2 },
     ],
   );

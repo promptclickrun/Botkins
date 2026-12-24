@@ -1,14 +1,16 @@
 // Using another computer's Botkins from this window (desktop/remotehosts.mjs): the switcher in the
 // side menu, the line across the top that says whose bots these are, the main window's state while
 // that computer can't be reached, the pairing and team join forms (also used by the first-run
-// steps, src/SetupChoice.tsx) and Settings › Computers and teams.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import type { CSSProperties, RefObject } from "react";
-import { Check, Layers, Monitor, MonitorSmartphone, MoreHorizontal, Pencil, Plus, Trash2, UserPlus, Users } from "lucide-react";
+// steps, src/SetupChoice.tsx) and the list on Settings › Computers.
+import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import { Check, ChevronRight, Eye, Layers, Monitor, MonitorSmartphone, MoreHorizontal, Pencil, Plus, QrCode, Trash2, UserPlus, Users } from "lucide-react";
 import type { ProfileHost, RemoteHost, State, TeamJoinState, TeamJoinTarget } from "./types";
 import { Switch } from "glisse";
-import { Group, errorText } from "./SettingsRows";
+import { Group, SwitchRow, errorText } from "./SettingsRows";
+// Types only: chats read this file for a computer's name, and don't need the pages.
+import type { MenuItem, useMenu } from "./Pages";
+import { plural } from "./wikiModel";
 import "./remotehosts.css";
 
 const api = window.botkins;
@@ -25,26 +27,6 @@ export function hostLine(using: NonNullable<State["remote"]>["using"]) {
   if (!using) return "";
   if (using.state === "online") return "Connected";
   return STATES[using.state] ?? "";
-}
-
-/** Closes an open menu on a click outside any of `refs`, Escape, or window resize. */
-function useDismiss(open: boolean, close: () => void, ...refs: RefObject<HTMLElement | null>[]) {
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (refs.every((r) => !r.current?.contains(target))) close();
-    };
-    const key = (e: KeyboardEvent) => e.key === "Escape" && close();
-    document.addEventListener("mousedown", away);
-    document.addEventListener("keydown", key);
-    window.addEventListener("resize", close);
-    return () => {
-      document.removeEventListener("mousedown", away);
-      document.removeEventListener("keydown", key);
-      window.removeEventListener("resize", close);
-    };
-  }, [open]);
 }
 
 function pairedLabel(addedAt?: string | number | null): string {
@@ -197,7 +179,6 @@ export function HostUnreachable({ state, pairAgain }: { state: State; pairAgain:
             {error}
           </small>
         )}
-        <small className="host-down-foot">Switch computers in Settings, under Computers.</small>
       </div>
     </div>
   );
@@ -211,6 +192,8 @@ export function PairForm({ paired }: { paired: (host: { id: string; name: string
   const [link, setLink] = useState("");
   const [address, setAddress] = useState("");
   const [code, setCode] = useState("");
+  // Nearly always one paste: the address and code are one step away.
+  const [byCode, setByCode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -240,20 +223,26 @@ export function PairForm({ paired }: { paired: (host: { id: string; name: string
       }}
     >
       <label className="host-form-label" htmlFor="host-pair-link">
-        Pairing link or code
+        Pairing link
       </label>
       <div className="host-form-line">
-        <input id="host-pair-link" aria-label="Pairing link" placeholder="Paste the link, or type the address and code below" value={link} spellCheck={false} autoComplete="off" onChange={(e) => setLink(e.target.value)} />
+        <input id="host-pair-link" aria-label="Pairing link" placeholder="Paste the link" value={link} spellCheck={false} autoComplete="off" onChange={(e) => setLink(e.target.value)} />
         <button type="submit" className="set-button primary" disabled={!ready || busy}>
           {busy ? "Connecting…" : "Connect"}
         </button>
       </div>
-      <div className="host-form-line">
-        <input aria-label="Address of the other computer" placeholder="Address, like 192.168.1.20" value={address} spellCheck={false} autoComplete="off" disabled={!!link.trim()} onChange={(e) => setAddress(e.target.value)} />
-        <input aria-label="Pairing code" placeholder="Code" value={code} spellCheck={false} autoComplete="off" disabled={!!link.trim()} onChange={(e) => setCode(e.target.value)} />
-      </div>
+      {byCode ? (
+        <div className="host-form-line">
+          <input aria-label="Address of the other computer" placeholder="Address, like 192.168.1.20" value={address} spellCheck={false} autoComplete="off" disabled={!!link.trim()} onChange={(e) => setAddress(e.target.value)} />
+          <input aria-label="Pairing code" placeholder="Code" value={code} spellCheck={false} autoComplete="off" disabled={!!link.trim()} onChange={(e) => setCode(e.target.value)} />
+        </div>
+      ) : (
+        <button type="button" className="set-link host-form-more" onClick={() => setByCode(true)}>
+          Use an address and code
+        </button>
+      )}
       <small className="host-form-help">
-        On the other computer, open Settings › Phone, turn on access and choose Pair, or run <code>botkins pair</code> on a server.
+        On the other computer, open Settings › Phone and choose Pair a phone. On a server, run <code>botkins pair</code>.
       </small>
       {error && (
         <small className="host-error" role="alert">
@@ -450,75 +439,27 @@ export function TeamJoin({ initialJoin, approved }: { initialJoin?: string; appr
   );
 }
 
-/** A row's More menu: Rename and Unpair (or Remove, for a team), portaled so card overflow never clips it. */
-function MoreMenu({ host, busy, rename, forget }: { host: RemoteHost; busy: boolean; rename: () => void; forget: () => void }) {
-  const [open, setOpen] = useState(false);
-  const [place, setPlace] = useState<CSSProperties>();
-  const box = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  useDismiss(open, () => setOpen(false), box, menuRef);
-
-  useLayoutEffect(() => {
-    if (!open || !triggerRef.current) return;
-    const margin = 12;
-    const gap = 4;
-    const at = triggerRef.current.getBoundingClientRect();
-    const menuHeight = menuRef.current?.offsetHeight || 96;
-    const right = Math.max(margin, window.innerWidth - at.right);
-    const roomBelow = window.innerHeight - at.bottom - margin - gap;
-    const roomAbove = at.top - margin - gap;
-    if (roomBelow >= menuHeight || roomBelow >= roomAbove) {
-      setPlace({ right, top: Math.max(margin, at.bottom + gap), maxHeight: Math.max(80, roomBelow) });
-    } else {
-      setPlace({ right, bottom: Math.max(margin, window.innerHeight - at.top + gap), maxHeight: Math.max(80, roomAbove) });
-    }
-  }, [open]);
-
-  const pick = (action: () => void) => () => {
-    setOpen(false);
-    action();
-  };
-  const portalTarget = box.current?.closest("dialog") ?? document.body;
-  return (
-    <div className="host-more" ref={box}>
-      <button
-        ref={triggerRef}
-        type="button"
-        className="set-button host-more-button"
-        aria-label={"More for " + host.name}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        disabled={busy}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <MoreHorizontal size={16} aria-hidden="true" />
-      </button>
-      {open && createPortal(
-        <div ref={menuRef} className="host-menu" role="menu" aria-label={"More for " + host.name} style={place}>
-          {host.state !== "locked" && (
-            <button type="button" role="menuitem" onClick={pick(rename)}>
-              <Pencil size={15} aria-hidden="true" />
-              <span>Rename</span>
-            </button>
-          )}
-          <button type="button" role="menuitem" className="danger" aria-label={(host.member ? "Remove " : "Unpair ") + host.name} onClick={pick(forget)}>
-            <Trash2 size={15} aria-hidden="true" />
-            <span>{host.member ? "Remove from this computer" : "Unpair"}</span>
-          </button>
-        </div>,
-        portalTarget,
-      )}
-    </div>
-  );
-}
+/** What a computer's own Botkins says, for its row (src/FleetSettings.tsx reads it). */
+type FleetRow = { bots?: number; version?: string | null; badge?: ReactNode; error?: string };
 
 /**
- * Settings › Computers and teams: whose bots this window shows. This computer, each paired
- * computer and each team this computer is a member of, each with Use; then pairing with one more
- * computer and joining a team. A team invite link opened from outside lands on the join form.
+ * The list on Settings › Computers: this computer, each paired computer and each team this computer
+ * is a member of, one row each. The row opens the computer's page; Use, one view and More are on it.
+ * Then the one view, and the ways to add a computer, a device or a team. A team invite link opened
+ * from outside lands on the join form.
  */
-export function ComputersAndTeams({ state, initialJoin }: { state: State; initialJoin?: string }) {
+export function ComputersAndTeams({ state, menu, initialJoin, fleet, open, foot, pair }: {
+  state: State;
+  /** The page's shared menu, for each computer's More. */
+  menu: ReturnType<typeof useMenu>;
+  initialJoin?: string;
+  fleet: (id: string) => FleetRow | undefined;
+  /** Opens a computer's own page. */
+  open: (id: string) => void;
+  foot?: ReactNode;
+  /** Pairing a new device, where a computer here can. */
+  pair?: (close: () => void) => ReactNode;
+}) {
   const hosts: RemoteHost[] = state.remote?.hosts ?? [];
   const profileHosts: ProfileHost[] = state.profile?.hosts ?? [];
   const using = state.remote?.using ?? null;
@@ -528,7 +469,7 @@ export function ComputersAndTeams({ state, initialJoin }: { state: State; initia
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
-  const [adding, setAdding] = useState<"" | "computer" | "team">(initialJoin ? "team" : "");
+  const [adding, setAdding] = useState<"" | "computer" | "device" | "team">(initialJoin ? "team" : "");
   // A join request still waiting for its owner keeps the join form open.
   useEffect(() => {
     let live = true;
@@ -553,12 +494,6 @@ export function ComputersAndTeams({ state, initialJoin }: { state: State; initia
       setBusy(false);
     }
   };
-  const inUse = (
-    <span className="host-in-use">
-      <Check size={15} aria-hidden="true" />
-      In use
-    </span>
-  );
   // One rename form for this computer and each paired one; `save` answers the note to show.
   const renameForm = (id: string, label: string, save: (name: string) => Promise<string>) => (
     <form
@@ -592,72 +527,124 @@ export function ComputersAndTeams({ state, initialJoin }: { state: State; initia
     </form>
   );
   const localName = state.remote?.localName || "This computer";
-  const localBots = unified ? state.bots.filter((b) => !b.hostId || b.hostId === "local").length : state.bots.length;
-  const row = (host: RemoteHost) => {
-    const included = host.included !== false;
-    const locked = host.state === "locked";
-    const statusText = locked ? "Locked. Your keychain can't open this pairing right now." : (host.current || (unified && included)) && host.state ? STATES[host.state] : "";
+  const localBots = unified ? state.bots.filter((b) => !b.hostId || b.hostId === "local").length : using ? undefined : state.bots.length;
+  /** One computer or team. The name opens its page, and so does the rest of the row. */
+  const row = ({ id, name, host, line, inUse, included, use, items, save }: {
+    id: string;
+    name: string;
+    host?: RemoteHost;
+    line: string[];
+    inUse: boolean;
+    /** Whether its bots are in the one view, or undefined for this computer, whose bots always are. */
+    included?: boolean;
+    use: () => Promise<unknown>;
+    items: MenuItem[];
+    save: (name: string) => Promise<string>;
+  }) => {
+    const known = fleet(id);
+    // Its pairing can't be opened now, so there is nothing to use, rename or open until it is.
+    const locked = host?.state === "locked";
+    const Icon = host?.member ? Users : host ? MonitorSmartphone : Monitor;
+    const trouble = !locked && host?.state && host.state !== "online" && host.state !== "idle" ? host.state : undefined;
+    const rename: MenuItem = { label: "Rename", icon: Pencil, run: () => setRenaming({ id, name: host?.name ?? state.remote?.localName ?? "" }) };
+    const choices = locked ? items.filter((item) => item !== "separator") : [...(unified ? [{ label: "Show only this", icon: Eye, run: () => void run(use) }] : []), rename, ...items];
     return (
-      <div className="set-row host-row" key={host.id}>
-        <span className={"host-row-glyph " + (host.member ? "team" : "computer")} aria-hidden="true">
-          {host.member ? <Users size={17} /> : <MonitorSmartphone size={17} />}
+      <div className={"set-row host-row" + (locked ? " locked" : "")} key={id}>
+        <span className={"host-row-glyph " + (host?.member ? "team" : "computer")} aria-hidden="true">
+          <Icon size={17} />
         </span>
         <div className="set-label">
-          {renaming?.id === host.id ? (
-            renameForm(host.id, host.name, async (name) => {
-              const result = await api.renameRemoteHost(host.id, name);
-              return result?.synced ? "Renamed on every device." : "Renamed on this computer only.";
-            })
+          {renaming?.id === id ? (
+            renameForm(id, host?.name ?? "this computer", save)
+          ) : locked ? (
+            <span className="set-name">{name}</span>
           ) : (
-            <span className="set-name">{rowName(host)}</span>
+            <button type="button" className="host-open" aria-label={"Open " + name} onClick={() => open(id)}>
+              {name}
+            </button>
           )}
           <small className="int-line">
-            {[
-              host.member ? "Member" + (host.team && host.team !== host.name ? " · on " + host.name : "") : "",
-              statusText,
-              unified && !included && !locked ? "Excluded from unified view" : "",
-              !host.member && !statusText && (!unified || included) ? pairedLabel(host.addedAt) : "",
-            ]
-              .filter(Boolean)
-              .join(" · ")}
+            {trouble && <span className="fleet-dot" data-state={trouble} aria-hidden="true" />}
+            {[...line, trouble ? STATES[trouble]! : "", known?.bots === undefined ? "" : plural(known.bots, "bot"), known?.version ?? ""].filter(Boolean).join(" · ")}
           </small>
+          {known?.error && <small className="host-error" role="alert">{known.error}</small>}
         </div>
         <div className="set-control">
+          {known?.badge}
           {locked ? (
-            <button type="button" className="set-button" disabled={busy} aria-label={"Try " + rowName(host) + " again"} onClick={() => void run(() => api.setUnifiedHostIncluded(host.id, true))}>
+            <button type="button" className="set-button" disabled={busy} aria-label={"Try " + name + " again"} onClick={() => void run(() => api.setUnifiedHostIncluded(id, true))}>
               Try again
             </button>
           ) : unified ? (
-            <>
+            included === undefined ? (
+              <span className="host-in-use">
+                <Check size={15} aria-hidden="true" />
+                Included
+              </span>
+            ) : (
               <Switch
                 checked={included}
                 disabled={busy}
-                aria-label={"Include " + rowName(host) + " in unified view"}
-                onCheckedChange={(next: boolean) => void run(() => api.setUnifiedHostIncluded(host.id, next))}
+                aria-label={"Include " + name + " in the one view"}
+                onCheckedChange={(next: boolean) => void run(() => api.setUnifiedHostIncluded(id, next))}
               />
-              <button type="button" className="set-button" disabled={busy} aria-label={"Focus only " + rowName(host)} onClick={() => void run(() => api.useRemoteHost(host.id))}>
-                Focus
-              </button>
-            </>
-          ) : host.current ? (
-            inUse
+            )
+          ) : hosts.length === 0 ? null : inUse ? (
+            <span className="host-in-use">
+              <Check size={15} aria-hidden="true" />
+              In use
+            </span>
           ) : (
-            <button type="button" className="set-button" disabled={busy} aria-label={"Use " + rowName(host)} onClick={() => void run(() => api.useRemoteHost(host.id))}>
+            <button type="button" className="set-button" disabled={busy} aria-label={"Use " + (host ? name : "this computer")} onClick={() => void run(use)}>
               Use
             </button>
           )}
-          <MoreMenu
-            host={host}
-            busy={busy}
-            rename={() => setRenaming({ id: host.id, name: host.name })}
-            forget={() => {
-              if (!window.confirm(host.member ? "Remove " + rowName(host) + " from this computer?" : "Unpair " + host.name + "? Pair again to use it here.")) return;
-              void run(() => api.forgetRemoteHost(host.id), host.member ? "Removed." : "Unpaired.");
-            }}
-          />
+          {choices.length === 1 && !locked ? (
+            <button type="button" className="set-button host-more-button" disabled={busy} aria-label={"Rename " + name} onClick={rename.run}>
+              <Pencil size={15} aria-hidden="true" />
+            </button>
+          ) : (
+            <button type="button" className="set-button host-more-button menu-button" disabled={busy} aria-label={"More for " + (host?.name ?? name)} aria-haspopup="menu" onClick={(e) => menu.show(e, "More for " + (host?.name ?? name), choices)}>
+              <MoreHorizontal size={16} aria-hidden="true" />
+            </button>
+          )}
         </div>
+        <ChevronRight className="set-chevron" size={16} aria-hidden="true" />
       </div>
     );
+  };
+  const paired = (host: RemoteHost) => {
+    const name = rowName(host);
+    const included = host.included !== false;
+    return row({
+      id: host.id,
+      name,
+      host,
+      line: [
+        host.member ? "Member" + (host.team && host.team !== host.name ? " · on " + host.name : "") : "",
+        host.state === "locked" ? "Locked. Your keychain can't open this pairing right now." : unified && !included ? "Not in the one view" : "",
+        !host.member && (!host.state || host.state === "idle") ? pairedLabel(host.addedAt) : "",
+      ],
+      inUse: host.current,
+      included,
+      use: () => api.useRemoteHost(host.id),
+      items: [
+        "separator",
+        {
+          label: host.member ? "Remove" : "Unpair",
+          icon: Trash2,
+          danger: true,
+          run: () => {
+            if (!window.confirm(host.member ? "Remove " + name + " from this computer?" : "Unpair " + host.name + "? Pair again to use it here.")) return;
+            void run(() => api.forgetRemoteHost(host.id), host.member ? "Removed." : "Unpaired.");
+          },
+        },
+      ],
+      save: async (next) => {
+        const result = await api.renameRemoteHost(host.id, next);
+        return result?.synced ? "Renamed on every device." : "Renamed on this computer only.";
+      },
+    });
   };
   const profileRow = (host: ProfileHost) => (
     <div className="set-row host-row" key={"profile-" + host.serverId}>
@@ -666,113 +653,75 @@ export function ComputersAndTeams({ state, initialJoin }: { state: State; initia
       </span>
       <div className="set-label">
         <span className="set-name">{host.name}</span>
-        <small className="int-line">Profile directory · Offline{host.member ? " · Team member" : ""}</small>
+        <small className="int-line">{host.member ? "Team member · " : ""}Not connected</small>
       </div>
       <div className="set-control">
-        <button type="button" className="set-button" disabled={busy} onClick={() => void run(() => api.profileConnect(host.serverId), "Connected to " + host.name + ".")}>Connect</button>
+        <button type="button" className="set-button" disabled={busy} aria-label={"Connect " + host.name} onClick={() => void run(() => api.profileConnect(host.serverId), "Connected to " + host.name + ".")}>Connect</button>
       </div>
     </div>
   );
-  const listedOnly = profileHosts.filter((host) => !hosts.some((paired) => paired.id === host.serverId));
+  const listedOnly = profileHosts.filter((host) => !hosts.some((item) => item.id === host.serverId));
+  const adds = [
+    { id: "computer", label: "Connect another computer", Icon: Plus },
+    ...(pair ? [{ id: "device", label: "Pair a new device", Icon: QrCode } as const] : []),
+    { id: "team", label: "Join a team", Icon: UserPlus },
+  ] as const;
   return (
     <>
+      <Group>
+        {row({
+          id: LOCAL_ID,
+          name: localName,
+          line: ["This computer", fleet(LOCAL_ID)?.bots === undefined && localBots !== undefined ? plural(localBots, "bot") : ""],
+          inUse: !using,
+          use: () => api.useRemoteHost(null),
+          items: [],
+          save: async (name) => {
+            await api.renameLocalHost(name);
+            return "Renamed on every device.";
+          },
+        })}
+        {hosts.filter((host) => !host.member).map(paired)}
+        {hosts.filter((host) => host.member).map(paired)}
+      </Group>
+      {foot}
+      {(error || note) && (
+        <small className={"host-note" + (error ? " host-error" : "")} role={error ? "alert" : "status"}>
+          {error || note}
+        </small>
+      )}
+      {listedOnly.length > 0 && <Group title="In your profile">{listedOnly.map(profileRow)}</Group>}
       {hosts.length > 0 && (
         <Group>
-          <div className="set-row host-row">
-            <span className="host-row-glyph computer" aria-hidden="true">
-              <Layers size={17} />
-            </span>
-            <div className="set-label">
-              <span className="set-name">Operate all bots in one view</span>
-              <small className="int-line">Combine bots and chats across computers</small>
-            </div>
-            <div className="set-control">
-              <Switch
-                checked={unifiedEnabled}
-                disabled={busy}
-                aria-label="Operate all bots in one view"
-                onCheckedChange={(next: boolean) => void run(() => api.setUnifiedHosts(next), next ? "All connected computers are now in one view." : "Switched back to single-computer view.")}
-              />
-            </div>
-          </div>
+          <SwitchRow
+            label="Operate all bots in one view"
+            help="Combines bots and chats, and keeps every computer connected."
+            checked={unifiedEnabled}
+            disabled={busy}
+            onChange={(next) => void run(() => api.setUnifiedHosts(next), next ? "All connected computers are now in one view." : "Switched back to single-computer view.")}
+          />
         </Group>
       )}
-      <Group>
-        <div className="set-row host-row">
-          <span className="host-row-glyph" aria-hidden="true">
-            <Monitor size={17} />
-          </span>
-          <div className="set-label">
-            {renaming?.id === LOCAL_ID ? (
-              renameForm(LOCAL_ID, "this computer", async (name) => {
-                await api.renameLocalHost(name);
-                return "Renamed on every device.";
-              })
-            ) : (
-              <span className="set-name">{localName}</span>
-            )}
-            <small className="int-line">{["This computer", using ? "Its own bots and chats" : localBots === 1 ? "1 bot" : localBots + " bots"].join(" · ")}</small>
-          </div>
-          <div className="set-control">
-            {unified ? (
-              <>
-                <span className="host-in-use">
-                  <Check size={15} aria-hidden="true" />
-                  Included
-                </span>
-                <button type="button" className="set-button" disabled={busy} aria-label="Focus only this computer" onClick={() => void run(() => api.useRemoteHost(null))}>
-                  Focus
-                </button>
-              </>
-            ) : using ? (
-              <button type="button" className="set-button" disabled={busy} aria-label="Use this computer" onClick={() => void run(() => api.useRemoteHost(null))}>
-                Use
-              </button>
-            ) : (
-              inUse
-            )}
-            <button type="button" className="set-button host-more-button" disabled={busy} aria-label={"Rename " + localName} onClick={() => setRenaming({ id: LOCAL_ID, name: state.remote?.localName ?? "" })}>
-              <Pencil size={15} aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-        {hosts.filter((host) => !host.member).map(row)}
-        {hosts.filter((host) => host.member).map(row)}
-        {listedOnly.length > 0 && <>
-          <div className="set-subhead">Profile directory</div>
-          {listedOnly.map(profileRow)}
-        </>}
-      </Group>
-      {error && (
-        <small className="host-error host-note" role="alert">
-          {error}
-        </small>
-      )}
-      {note && (
-        <small className="host-note" role="status">
-          {note}
-        </small>
-      )}
       <div className="host-add">
-        <button type="button" className="set-button primary host-add-button" aria-expanded={adding === "computer"} onClick={() => setAdding(adding === "computer" ? "" : "computer")}>
-          <Plus size={15} aria-hidden="true" />
-          Connect another computer
-        </button>
-        <button type="button" className="set-button host-add-button" aria-expanded={adding === "team"} onClick={() => setAdding(adding === "team" ? "" : "team")}>
-          <UserPlus size={15} aria-hidden="true" />
-          Join a team
-        </button>
+        {adds.map(({ id, label, Icon }) => (
+          <button key={id} type="button" className="set-button host-add-button" aria-expanded={adding === id} onClick={() => setAdding(adding === id ? "" : id)}>
+            <Icon size={15} aria-hidden="true" />
+            {label}
+          </button>
+        ))}
       </div>
       {adding === "computer" && (
         <div className="host-panel">
           <PairForm paired={(host) => "Paired with " + host.name + ". Press Use beside it to switch."} />
         </div>
       )}
+      {adding === "device" && pair?.(() => setAdding(""))}
       {adding === "team" && (
         <div className="host-panel">
           <TeamJoin initialJoin={initialJoin} />
         </div>
       )}
+      {menu.node}
     </>
   );
 }

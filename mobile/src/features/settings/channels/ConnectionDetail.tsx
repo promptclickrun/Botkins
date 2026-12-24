@@ -1,9 +1,8 @@
 // Settings › Channels › Connection detail (Screen 2).
 // Hero glass card (tile, label, identity/transport, status badge, last test result) with
 // Test now + Pause/Resume, DM policy Segmented control, and grouped settings rows.
-import { MenuView } from "@react-native-menu/menu";
-import { router, Stack, useLocalSearchParams } from "expo-router";
-import { Check, Ellipsis, KeyRound, Trash2 } from "lucide-react-native";
+import { router, useLocalSearchParams } from "expo-router";
+import { Check } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Alert, Platform, View } from "react-native";
 import type {
@@ -15,16 +14,15 @@ import type {
 } from "@/link/types";
 import { useOnline, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { usePrefs } from "@/state/prefs";
 import { showToast } from "@/state/store";
 import {
   Button,
   EmptyState,
   Field,
   Group,
-  IconButton,
   Label,
   Loading,
+  More,
   Page,
   radius,
   Row,
@@ -66,7 +64,6 @@ export default function ChannelDetail() {
   const owner = useIsChannelsOwner();
   const { id } = useLocalSearchParams<{ id: string }>();
   const { colors } = useTheme();
-  const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const online = useOnline();
   const channels = usePart("channels") ?? [];
   const bots = (usePart("bots") ?? []).filter((b) => !b.hidden);
@@ -77,6 +74,7 @@ export default function ChannelDetail() {
   const [sheet, setSheet] = useState<SubSheet>(null);
   const [remoteHosts, setRemoteHosts] = useState<ChannelRemoteBotHost[]>([]);
   const [remoteLoading, setRemoteLoading] = useState(false);
+  const [groupsSeen, setGroupsSeen] = useState(false);
 
   // Groups editor draft
   const [groupsEnabled, setGroupsEnabled] = useState(false);
@@ -136,6 +134,18 @@ export default function ChannelDetail() {
     : `${spec?.name ?? conn.kind} · ${transportDisplay(conn)}`;
   const hasSecrets = (spec?.secrets.length ?? 0) > 0;
   const secretsInVault = (conn.configuredSecrets?.length ?? 0) > 0;
+  // Who can reach the bot stays in sight while groups are on, and doesn't jump back into the fold when turned off.
+  const groupsOut = policy.groups.enabled || groupsSeen;
+  if (groupsOut && !groupsSeen) setGroupsSeen(true);
+  const groupsRow = (
+    <Row
+      title="Groups"
+      value={groupSummary(policy)}
+      chevron
+      disabled={!online || busy !== null}
+      onPress={openGroups}
+    />
+  );
 
   async function runTest() {
     if (!conn) return;
@@ -211,7 +221,7 @@ export default function ChannelDetail() {
         options?.botHostId
           ? api.channelBind(conn.id, botId, options)
           : api.channelBind(conn.id, botId),
-        options?.botHostId ? "Bound remote bot updated" : "Bound bot updated",
+        options?.botHostId ? `${options.botName ?? "That bot"} answers now` : "Changed who answers",
       );
       if (ok) setSheet(null);
     } finally {
@@ -318,10 +328,10 @@ export default function ChannelDetail() {
     }
     Alert.alert(
       `Remove ${conn.label}?`,
-      "This disconnects the channel and deletes its credentials from your vault.",
+      "This disconnects the channel and deletes its tokens from your computer's vault.",
       [
         { text: "Cancel", style: "cancel" },
-        { text: "Remove", style: "destructive", onPress: () => void removeNow() },
+        { text: "Remove channel", style: "destructive", onPress: () => void removeNow() },
       ],
     );
   }
@@ -334,33 +344,7 @@ export default function ChannelDetail() {
 
   return (
     <Page>
-      <Stack.Screen
-        options={{
-          headerRight: () => (
-            <MenuView
-              title={conn.label}
-              actions={[
-                { id: "activity", title: "Activity log" },
-                ...(hasSecrets ? [{ id: "replace", title: "Replace token" }] : []),
-                { id: "remove", title: "Remove channel", attributes: { destructive: true } },
-              ]}
-              onPressAction={({ nativeEvent }) => {
-                if (nativeEvent.event === "activity") openActivity();
-                else if (nativeEvent.event === "replace") openReplaceToken();
-                else if (nativeEvent.event === "remove") confirmRemove();
-              }}
-            >
-              <IconButton
-                icon={Ellipsis}
-                label="More channel actions"
-                variant={hasBackdrop ? "glass" : "soft"}
-              />
-            </MenuView>
-          ),
-        }}
-      />
-
-      {/* Hero glass card */}
+      {/* How it is doing: a failure and its reason stay here, in sight */}
       <SurfaceCard style={{ padding: space.lg, gap: space.md }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
           <ChannelKindTile kind={conn.kind} size={54} />
@@ -377,13 +361,13 @@ export default function ChannelDetail() {
         <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.sm }}>
           <StatusPill status={status} detail />
           {testInfo ? (
-            <T variant="footnote" color={testInfo.ok ? "muted" : "danger"} numberOfLines={1} style={{ flexShrink: 1 }}>
+            <T variant="footnote" color={testInfo.ok ? "muted" : "danger"} numberOfLines={3} style={{ flexShrink: 1 }}>
               {testInfo.ok
                 ? `Tested ${formatClock(testInfo.at)} · ${testInfo.ms} ms`
                 : testInfo.detail || "Test failed"}
             </T>
           ) : conn.status?.detail ? (
-            <T variant="footnote" color={status.tone === "danger" ? "danger" : "muted"} numberOfLines={1} style={{ flexShrink: 1 }}>
+            <T variant="footnote" color={status.tone === "danger" ? "danger" : "muted"} numberOfLines={3} style={{ flexShrink: 1 }}>
               {conn.status.detail}
             </T>
           ) : null}
@@ -391,8 +375,8 @@ export default function ChannelDetail() {
 
         <View style={{ flexDirection: "row", gap: space.sm }}>
           <Button
-            title="Test now"
-            variant="primary"
+            title="Test"
+            variant="secondary"
             size="sm"
             wide
             style={{ flex: 1, borderRadius: radius.pill }}
@@ -402,7 +386,7 @@ export default function ChannelDetail() {
           />
           <Button
             title={conn.paused ? "Resume" : "Pause"}
-            variant="secondary"
+            variant={conn.paused ? "primary" : "secondary"}
             size="sm"
             wide
             style={{ flex: 1, borderRadius: radius.pill }}
@@ -426,7 +410,7 @@ export default function ChannelDetail() {
         </T>
       </View>
 
-      {/* Core policy & routing group */}
+      {/* Who answers, who may write, and what outside senders can reach */}
       <Group>
         <Row
           title="Answers as"
@@ -441,7 +425,7 @@ export default function ChannelDetail() {
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
               {waitingCount > 0 && <PillBadge label={`${waitingCount} waiting`} tone="info" />}
               <T variant="subhead" color="muted" numberOfLines={1}>
-                {String(policy.allowlist.length)}
+                {policy.dm === "off" ? "No one" : policy.dm === "open" ? "Anyone" : String(policy.allowlist.length)}
               </T>
             </View>
           }
@@ -454,68 +438,58 @@ export default function ChannelDetail() {
           }
         />
         <Row
-          title="Groups"
-          value={groupSummary(policy)}
-          chevron
-          disabled={!online || busy !== null}
-          onPress={openGroups}
-        />
-        <Row
           title="Tool profile"
           value={policy.toolProfile === "standard" ? "Standard" : "Restricted"}
           chevron
           disabled={!online || busy !== null}
           onPress={() => setSheet("tools")}
         />
-        <Row
-          title="Limits"
-          value={limitsSummary(policy.limits)}
-          chevron
-          disabled={!online || busy !== null}
-          onPress={openLimits}
-        />
-        <Row
-          title="Phone alerts"
-          subtitle="Notify on replies · off by default"
-          toggled={Boolean(policy.notifyPhone)}
-          disabled={!online || busy === "notify"}
-          onToggle={(next) => void setNotifyPhone(next)}
-        />
-        <Row
-          title="Interim messages"
-          subtitle="Send updates while the bot works · off sends only the final reply"
-          toggled={interimSendsLive(conn)}
-          disabled={!online || busy === "interim"}
-          onToggle={(next) => void setInterim(next)}
-        />
+        {groupsOut && groupsRow}
       </Group>
 
-      {/* Activity, Credentials & Remove */}
       <Group>
-        <Row
-          title="Activity"
-          subtitle="Metadata-only log"
-          chevron
-          onPress={openActivity}
-        />
+        <Row title="Activity" chevron onPress={openActivity} />
         {hasSecrets && (
           <Row
-            title="Credentials"
-            subtitle="Replace token in vault"
+            title="Replace token"
             trailing={secretsInVault ? <PillBadge label="In vault" tone="success" /> : <PillBadge label="Missing" tone="warning" />}
-            leading={<KeyRound size={18} color={colors.muted} strokeWidth={2.1} />}
             chevron
             disabled={!online || busy !== null}
             onPress={openReplaceToken}
           />
         )}
-        <Row
-          title="Remove"
-          leading={<Trash2 size={18} color={colors.danger} strokeWidth={2.1} />}
-          tone="danger"
-          disabled={!online || busy !== null}
-          onPress={confirmRemove}
-        />
+      </Group>
+
+      <More>
+        <Group>
+          {!groupsOut && groupsRow}
+          <Row
+            title="Phone alerts"
+            subtitle="When a reply on this channel finishes."
+            toggled={Boolean(policy.notifyPhone)}
+            disabled={!online || busy === "notify"}
+            onToggle={(next) => void setNotifyPhone(next)}
+          />
+          <Row
+            title="Interim messages"
+            subtitle="Short progress lines while the bot works. Off: only the final reply."
+            subtitleLines={3}
+            toggled={interimSendsLive(conn)}
+            disabled={!online || busy === "interim"}
+            onToggle={(next) => void setInterim(next)}
+          />
+          <Row
+            title="Limits"
+            value={limitsSummary(policy.limits)}
+            chevron
+            disabled={!online || busy !== null}
+            onPress={openLimits}
+          />
+        </Group>
+      </More>
+
+      <Group>
+        <Row title="Remove channel" tone="danger" disabled={!online || busy !== null} onPress={confirmRemove} />
       </Group>
 
       {/* Bot picker modal */}
@@ -632,8 +606,8 @@ export default function ChannelDetail() {
         >
           <Group>
             <Row
-              title="Allow group channels"
-              subtitle="Only listed group IDs are accepted"
+              title="Allow groups"
+              subtitle="Answer in the groups you list."
               toggled={groupsEnabled}
               onToggle={setGroupsEnabled}
             />
@@ -642,7 +616,7 @@ export default function ChannelDetail() {
           {groupsEnabled && (
             <>
               <View>
-                <Label>Trigger mode</Label>
+                <Label>Group replies</Label>
                 <Segmented
                   options={GROUP_MODE_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
                   value={groupsMode}
@@ -656,7 +630,7 @@ export default function ChannelDetail() {
               <Field
                 label="Allowed group IDs"
                 placeholder="C12345, C67890"
-                hint="Comma-separated channel or group chat IDs."
+                hint="Separate them with commas."
                 value={groupsChannelsText}
                 onChangeText={setGroupsChannelsText}
                 autoCapitalize="none"
@@ -712,26 +686,26 @@ export default function ChannelDetail() {
           onClose={() => setSheet(null)}
         >
           <Field
-            label="Daily turn cap"
-            hint="Replies pause for the rest of the day once reached."
+            label="Daily limit"
+            hint="Turns a day. At the limit, replies pause until tomorrow and you get a notice."
             value={dailyCapDraft}
             onChangeText={setDailyCapDraft}
             keyboardType="number-pad"
           />
           <Field
-            label="Messages per sender / minute"
+            label="Messages a minute from one sender"
             value={senderRateDraft}
             onChangeText={setSenderRateDraft}
             keyboardType="number-pad"
           />
           <Field
-            label="Messages per connection / minute"
+            label="Messages a minute on this channel"
             value={connRateDraft}
             onChangeText={setConnRateDraft}
             keyboardType="number-pad"
           />
           <Field
-            label="Max inbound length (characters)"
+            label="Longest message, in characters"
             value={maxLenDraft}
             onChangeText={setMaxLenDraft}
             keyboardType="number-pad"

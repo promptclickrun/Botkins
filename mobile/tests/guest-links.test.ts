@@ -15,11 +15,13 @@ import { mount, phoneModule } from "./render-phone";
 const DAY = 24 * 60 * 60_000;
 const wait = () => act(async () => { await new Promise((r) => setTimeout(r, 5)); });
 
+type Asked = { title: string; message: string; buttons: { text: string; style?: string; onPress?: () => void }[] };
 function screen() {
   let links: GuestLink[] = [];
   const state = { ready: true, refuse: "" };
   const calls: unknown[][] = [];
   const copied: string[] = [];
+  const asked: Asked[] = [];
   const told = <T,>(name: string, change: (...args: never[]) => T) => async (...args: never[]) => {
     calls.push([name, ...args]);
     if (state.refuse) throw new Error(state.refuse);
@@ -41,7 +43,8 @@ function screen() {
       messages: [{ id: "m", by: { kind: "guest", name: "Sam" }, text: "I'll bring coffee", at: 1 }],
     })),
   };
-  const native = { View: "View", AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) }, AccessibilityInfo: { announceForAccessibility() {} }, Share: { share: async () => {} } };
+  const native = { View: "View", AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) }, AccessibilityInfo: { announceForAccessibility() {} }, Share: { share: async () => {} },
+    Alert: { alert: (title: string, message: string, buttons: Asked["buttons"]) => void asked.push({ title, message, buttons }) } };
   const react = phoneModule("../src/features/face/guests/useGuestLinks.ts", {
     "react-native": native, "@/state/link": { api },
     "expo-router": { useFocusEffect: (effect: () => () => void) => (require("react") as typeof import("react")).useEffect(effect, [effect]) },
@@ -56,11 +59,11 @@ function screen() {
     "../FacePage": { FacePage: box("FacePage"), leaveFacePage: () => calls.push(["left"]) },
     "../tokens": { FACE_TOUCH: 44, useFaceType: () => ({ title: {} }) },
   }) as { default: () => ReactNode };
-  return { Page, calls, copied, state };
+  return { Page, calls, copied, state, asked };
 }
 
 test("the phone makes, previews, changes and turns off a guest link", async () => {
-  const { Page, calls, copied, state } = screen();
+  const { Page, calls, copied, state, asked } = screen();
   const { root, unmount } = await mount(el(Page));
   await wait();
   const find = (type: string, key: string, value: string) => root.root.findAll((n) => (n.type as unknown) === type && n.props[key] === value)[0];
@@ -104,7 +107,16 @@ test("the phone makes, previews, changes and turns off a guest link", async () =
   await press("New address");
   assert.deepEqual([calls.at(-1), title()], [["renew", "shop", "one"], "Your guest link"]);
   await act(async () => root.root.findAll((n) => (n.type as unknown) === "FacePage")[0]!.props.back());
+  // Turning it off ends it for everyone who uses it, so it asks first.
   await press("Turn off");
+  assert.equal(calls.at(-1)![0], "renew", "nothing is off before the answer");
+  const question = asked.at(-1)!;
+  assert.equal(question.title, "Turn off this link?");
+  assert.match(question.message, /loses access/);
+  assert.deepEqual(question.buttons.map((b) => [b.text, b.style]), [["Cancel", "cancel"], ["Turn off", "destructive"]]);
+  assert.equal(question.buttons[0]!.onPress, undefined);
+  await act(async () => question.buttons[1]!.onPress!());
+  await wait();
   assert.deepEqual(calls.at(-1), ["off", "shop", "one"]);
   await press("New link");
   assert.deepEqual(calls.at(-1), ["renew", "shop", "one"]);

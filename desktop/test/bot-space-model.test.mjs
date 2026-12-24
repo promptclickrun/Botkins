@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { transformSync } from "esbuild";
 import {
-  botPageGroups, botCards, botSpaces, botTasks, botThreads, EDIT_GROUPS, EDIT_TITLES, keepPrimary, offlineNote, placeBeside, placeForOldLink,
+  botPageGroups, botCards, botSpaces, botTasks, botThreads, EDIT_GROUPS, EDIT_MORE, EDIT_TITLES, keepPrimary, offlineNote, placeBeside, placeForOldLink,
   primaryStatus, replacements, rosterGroups, searchBots, stepInGroup, taskOwner, wholeOrder,
 } from "../src/shared/botSpace.ts";
 
@@ -150,9 +150,9 @@ test("old links open the exact item with its owner, a list opens on the primary,
 });
 
 test("Edit bot has every part the spec names, each once", () => {
-  const rows = EDIT_GROUPS.flatMap((g) => g.rows);
+  const rows = [...EDIT_GROUPS.flatMap((g) => g.rows), ...EDIT_MORE];
   assert.equal(new Set(rows).size, rows.length);
-  for (const row of ["look", "identity", "personality", "voice", "instructions", "intelligence", "memory", "capabilities", "access"]) assert.ok(rows.includes(row) && EDIT_TITLES[row], row);
+  for (const row of ["look", "identity", "personality", "voice", "instructions", "intelligence", "memory", "capabilities", "access", "teamwork", "loading", "files"]) assert.ok(rows.includes(row) && EDIT_TITLES[row], row);
 });
 
 /** The window's own `openAlertItem` and `openOld`, run from src/app.tsx with the real link rules and recorded doors. */
@@ -209,4 +209,14 @@ test("every run previewed on a bot's page is in its full Activity, also from a c
   const rows = activityRows("b1", chats, runs, 10);
   assert.deepEqual(rows.map((r) => r.id), ["d:r1", "d:r0"]);
   assert.ok(rows.every((r) => full.has(r.id.slice(2))) && full.size === 2);
+});
+
+test("Activity says each thing once: no chat name twice, and a flow is called a flow", () => {
+  const flow = { id: "s1", routine: true, enabled: true, name: "Morning brief", nextAt: 50 };
+  const chats = [{ id: "c1", botId: "b1", title: "Island sources", schedules: [flow] }];
+  const run = (id, title, status) => ({ id, chatId: "c1", title, status, detail: "", time: 1 });
+  const runs = [run("r1", "Island sources", "Completed"), run("r2", "Check the ferries", "Completed"), run("r3", "Island sources", "Working")];
+  assert.deepEqual(activityRows("b1", chats, runs, 10).map(({ title, sub }) => [title, sub]), [
+    ["Island sources", ""], ["Morning brief", "Flow"], ["Island sources", "Done"], ["Check the ferries", "Island sources"],
+  ]);
 });

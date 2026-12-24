@@ -364,7 +364,7 @@ function ProfileWizard({
     <div className="profile-root">
       <div className={`profile-wizard${inline ? " is-inline" : ""}`}>
         <div className="profile-wizard-top">
-          <StepIndicator current={step} />
+          {step === "intro" ? <span /> : <StepIndicator current={step} />}
           {inline && onCollapse && step !== "done" && (
             <button
               type="button"
@@ -392,7 +392,7 @@ function ProfileWizard({
               <p className="profile-stage-sub">
                 {migration
                   ? "Keep your computers linked under one profile."
-                  : "Optional. Links your computers and devices."}
+                  : "Optional. Find your computers, approve new devices, and keep one name and picture everywhere."}
               </p>
             </div>
 
@@ -405,53 +405,12 @@ function ProfileWizard({
               </div>
             )}
 
-            <ul className="profile-benefits" aria-label="What a profile gives you">
-              <li className="profile-benefit">
-                <span className="profile-benefit-icon" aria-hidden="true">
-                  <MonitorSmartphone size={17} />
-                </span>
-                <span className="profile-benefit-text">
-                  <strong>Find and reconnect your computers</strong>
-                  <small>Switch between your computers anytime.</small>
-                </span>
-              </li>
-              <li className="profile-benefit">
-                <span className="profile-benefit-icon" aria-hidden="true">
-                  <ShieldCheck size={17} />
-                </span>
-                <span className="profile-benefit-text">
-                  <strong>Approve new devices securely</strong>
-                  <small>Confirm each one with a short code and your passkey.</small>
-                </span>
-              </li>
-              <li className="profile-benefit">
-                <span className="profile-benefit-icon" aria-hidden="true">
-                  <Compass size={17} />
-                </span>
-                <span className="profile-benefit-text">
-                  <strong>One directory across devices</strong>
-                  <small>Same name, picture and computer list everywhere.</small>
-                </span>
-              </li>
-            </ul>
-
             <div className="profile-boundary">
               <HardDrive size={16} aria-hidden="true" />
               <span>
-                <strong>Your bots and chats stay on this computer.</strong> A profile never moves your bots,
-                conversations, or files off this machine.
+                <strong>Your bots, chats and files stay on this computer.</strong>
               </span>
             </div>
-
-            {!migration && !inline && profile?.optedOut && (
-              <div className="profile-notice" role="status">
-                <Laptop size={16} aria-hidden="true" />
-                <span>
-                  This computer is currently local-only. You can set up a profile whenever you want to connect across
-                  devices.
-                </span>
-              </div>
-            )}
 
             <ProfileAlert message={error} onRetry={activeRetry} retryDisabled={retryDisabled} />
 
@@ -486,7 +445,7 @@ function ProfileWizard({
                 Name this device
               </h2>
               <p className="profile-stage-sub">
-                This label helps you recognize this computer when approving devices or managing your profile.
+                So you can recognize it later.
               </p>
             </div>
 
@@ -502,7 +461,6 @@ function ProfileWizard({
                 placeholder="This Mac"
                 onChange={(e) => setLabel(e.target.value)}
               />
-              <span className="profile-field-hint">For example: Work MacBook, Studio Mac, or Home PC.</span>
             </div>
 
             <ProfileAlert message={error} onRetry={activeRetry} retryDisabled={retryDisabled} />
@@ -825,12 +783,13 @@ function SignedInProfile({ state }: { state: State }) {
           </button>
           <button
             type="button"
-            className="set-button"
+            className="profile-icon-btn"
+            aria-label="Refresh"
+            title="Refresh"
             disabled={busy}
             onClick={() => void run(async () => { await window.botkins.profileRefresh(); setNote("Computers refreshed."); })}
           >
-            <RefreshCw size={14} aria-hidden="true" />
-            <span>Refresh</span>
+            <RefreshCw size={16} aria-hidden="true" />
           </button>
         </div>
 
@@ -862,7 +821,8 @@ function SignedInProfile({ state }: { state: State }) {
                     </div>
                   </div>
                   <div className="set-control">
-                    <span className={`set-pill ${status.pillClass}`}>{status.label}</span>
+                    {/* "Add" is the button's word. A state only shows when it says something else. */}
+                    {(status.kind !== "add" || isLocal) && <span className={`set-pill ${status.pillClass}`}>{status.label}</span>}
                     {!isLocal && host.hosts.length > 0 && (
                       <button
                         type="button"
@@ -870,7 +830,7 @@ function SignedInProfile({ state }: { state: State }) {
                         disabled={busy}
                         onClick={() => handleOpenHost(host)}
                       >
-                        {isPaired ? "Open" : "Enroll"}
+                        {isPaired ? "Open" : "Add"}
                       </button>
                     )}
                     {isLocal && !profile.localDisconnected && (
@@ -940,17 +900,18 @@ function SignedInProfile({ state }: { state: State }) {
           </button>
           <button
             type="button"
-            className="set-button"
+            className="profile-icon-btn"
+            aria-label="Refresh"
+            title="Refresh"
             disabled={busy}
             onClick={() => void run(async () => { await window.botkins.profileRefresh(); setNote("Devices refreshed."); })}
           >
-            <RefreshCw size={14} aria-hidden="true" />
-            <span>Refresh</span>
+            <RefreshCw size={16} aria-hidden="true" />
           </button>
         </div>
 
         <div className="profile-sub-title">
-          <h2>Devices</h2>
+          <h2>Trusted devices</h2>
           <p>Can use your profile</p>
         </div>
 
@@ -1012,7 +973,7 @@ function SignedInProfile({ state }: { state: State }) {
         )}
 
         <Group
-          title="Trusted"
+          title={profile.pendingDevices.length ? "Trusted" : undefined}
           footer="Revoking a device doesn't unpair it from your computers."
         >
           {orderedDevices.length ? (
@@ -1024,7 +985,7 @@ function SignedInProfile({ state }: { state: State }) {
                   </span>
                   <div className="set-label">
                     <span className="set-name">{device.label || "Device"}</span>
-                    <small>{device.current ? "This device" : "Trusted device"}</small>
+                    {device.current && <small>This device</small>}
                   </div>
                 </div>
                 <div className="set-control">
@@ -1176,11 +1137,6 @@ function SignedInProfile({ state }: { state: State }) {
                 <RefreshCw size={15} aria-hidden="true" />
                 <span>Refresh</span>
               </button>
-              <div className="profile-popover-info" role="menuitem" aria-disabled="true">
-                <strong>Email</strong>
-                <small>{identity.email || "No email on file"}</small>
-              </div>
-              <div className="profile-popover-divider" />
               <button
                 type="button"
                 role="menuitem"
@@ -1257,7 +1213,7 @@ function SignedInProfile({ state }: { state: State }) {
         </div>
 
         <h2 className="profile-hero-name">{identity.name}</h2>
-        <p className="profile-hero-sub">Signed in with a passkey</p>
+        {identity.email && <p className="profile-hero-sub">{identity.email}</p>}
 
         {editingName ? (
           <form className="profile-inline-name-form" onSubmit={handleSaveName}>
@@ -1317,8 +1273,7 @@ function SignedInProfile({ state }: { state: State }) {
 
       {/* Two-row index */}
       <Group
-        title="Your profile"
-        footer="Your profile lets your devices find your computers and lets your bots know it's you."
+        footer="Lets your devices find your computers, and your bots know it's you."
       >
         <button
           type="button"

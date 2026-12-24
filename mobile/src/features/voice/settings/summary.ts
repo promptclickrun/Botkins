@@ -70,6 +70,9 @@ const voiceWord = (id: string | undefined) => (id && !/^[A-Za-z0-9_-]{20,}$/.tes
  * "OpenAI · Nova · Live: Gemini · Puck". Only what the bot sets is named; the provider of a part
  * it sets only a voice for is the shared one.
  */
+/** Said of a bot that follows the computer's voice. */
+export const SAME_VOICE = "Same as Settings";
+
 /** A system voice's name from its id ("com.apple.voice.compact.en-GB.Daniel", "com.apple.ttsbundle.Moira-compact"). */
 export const phoneVoiceName = (id: string) => id.split(".").pop()?.split("-")[0] || undefined;
 
@@ -93,5 +96,5 @@ export function botVoiceSummary(own: BotVoice | undefined, shared: VoiceSettings
     const words = [provider && providerName(provider), voiceWord(live.voice)].filter((part): part is string => !!part);
     parts.push("Live: " + (words.join(" · ") || "Settings"));
   }
-  return parts.join(" · ") || "Same as Settings";
+  return parts.join(" · ") || SAME_VOICE;
 }

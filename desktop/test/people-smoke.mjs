@@ -171,6 +171,21 @@ try {
   page.once("dialog", (dialog) => dialog.accept());
   await picture.getByRole("button", { name: "Remove" }).click();
   await expect(picture).toContainText("No picture yet");
+
+  // Settings › People: Forget, Delete and Erase each ask first. Cancel keeps everything.
+  await page.evaluate(() => window.botkins.peopleSave({ kind: "person", name: "Dana Ross", relation: "friend", fact: "Lives by the harbor.", aliases: [] }));
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: "people" })));
+  await settings.getByRole("button", { name: /^Dana Ross/ }).click();
+  const answer = (title, name) => page.getByRole("dialog", { name: title }).getByRole("button", { name, exact: true }).click();
+  await settings.locator(".set-more > summary").click();
+  await settings.getByRole("button", { name: "Delete", exact: true }).click();
+  await answer("Delete Dana Ross?", "Cancel");
+  await settings.getByRole("button", { name: "Erase permanently", exact: true }).click();
+  await answer("Erase Dana Ross permanently?", "Cancel");
+  await expect(settings.getByText("Lives by the harbor.", { exact: true })).toBeVisible();
+  await settings.getByRole("button", { name: "Forget", exact: true }).click();
+  await answer("Forget this fact?", "Forget");
+  await expect(settings.getByText("Lives by the harbor.", { exact: true })).toHaveCount(0);
   assert.deepEqual(errors, []);
   console.log("people smoke ok");
 } finally {

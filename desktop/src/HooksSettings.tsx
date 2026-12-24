@@ -2,7 +2,7 @@
 // at one event of a chat. The list, an editor with Test and a short history of runs. The owner's
 // alone (desktop/link/team.mjs); the words for events and runs are src/shared/hooks.ts's.
 import { useEffect, useId, useMemo, useState } from "react";
-import { ArrowLeft, ChevronRight, FlaskConical, Plus, ShieldAlert, Trash2, Webhook } from "lucide-react";
+import { ArrowLeft, ChevronRight, FlaskConical, Plus, ShieldAlert, Trash2 } from "lucide-react";
 import { Glass, Switch } from "glisse";
 import type { State } from "./types";
 import {
@@ -23,6 +23,7 @@ import {
 } from "./shared/hooks";
 import {
   commandChanged,
+  DEFAULT_TIMEOUT_SEC,
   draftDirty,
   draftFromHook,
   draftProblem,
@@ -36,7 +37,7 @@ import {
 } from "./hooksModel";
 import { useAsk } from "./Pages";
 import { ago } from "./shared/askCard";
-import { Group, errorText } from "./SettingsRows";
+import { EmptyRow, Group, More, Row, errorText } from "./SettingsRows";
 import { InstallBotsPicker, resolveInstallTarget, type InstallTarget } from "./InstallBotsPicker";
 import { needsUpdate, UpdateHost } from "./UpdateHost";
 import { Skeleton } from "./Skeleton";
@@ -164,9 +165,7 @@ export default function HooksSettings({ state }: { state: State }) {
   return (
     <div className="int-section hooks-page" {...stopCancel}>
       <div className="hooks-intro">
-        <p>
-          A hook runs a command on {where} when something happens in a chat, such as before or after a tool runs. It runs with your account's access.
-        </p>
+        <p>A hook runs a command on {where} when something happens in a chat. It runs with your account's access.</p>
         {!!hooks?.length && newHook}
       </div>
       {note && <p className="set-status" role="status">{note}</p>}
@@ -176,21 +175,13 @@ export default function HooksSettings({ state }: { state: State }) {
       ) : hooks.length === 0 ? (
         <>
           <Group>
-            <div className="int-empty">
-              <span className="int-empty-icon" aria-hidden="true">
-                <Webhook size={20} />
-              </span>
-              <strong>No hooks yet</strong>
-              <p>Format files after a bot edits them, block risky changes or remind a bot to run the tests.</p>
-              {newHook}
-            </div>
+            <EmptyRow action={newHook}>No hooks yet</EmptyRow>
           </Group>
-          <Group title="Start from an example" footer="Nothing is saved or run until you review the hook and save it.">
+          <Group title="Examples" footer="Nothing runs until you review and save it.">
             {HOOK_STARTERS.map((starter) => (
               <div className="set-row int-item" key={starter.id}>
                 <div className="set-label">
                   <span className="set-name">{starter.name}</span>
-                  <small>{[hookEventLabel(starter.event), hookConditionsLine({ tools: starter.tools, files: starter.files })].filter(Boolean).join(" · ")}</small>
                   <small>{starter.description}</small>
                 </div>
                 <div className="set-control">
@@ -269,7 +260,8 @@ function HookEditor({
   const dialogs = useAsk();
   const id = useId();
   const tool = isToolEvent(draft.event);
-  const problem = draftProblem(draft);
+  // Tool and file conditions are kept while the person looks at other events, and sent only for a tool event.
+  const problem = draftProblem(tool ? draft : { ...draft, tools: "", files: "" });
   const dirty = draftDirty(hook, draft, initial);
   const changedCommand = commandChanged(hook, draft);
   const shown = HOOK_EVENT_INFO.filter((info) => !events || events.includes(info.id));
@@ -349,6 +341,7 @@ function HookEditor({
   }
 
   const commandLines = draft.command.split("\n").length;
+  const [folded] = useState(() => !(hook && (hook.description || hook.conditions?.tools?.length || hook.conditions?.files?.length || hook.timeoutSec !== DEFAULT_TIMEOUT_SEC)) && !(draft.tools || draft.files));
   return (
     <div className="hook-editor">
       <button type="button" className="set-link plugin-back" onClick={() => void leave()}>
@@ -357,7 +350,7 @@ function HookEditor({
       <div className="plugin-detail-head">
         <div>
           <h3>{hook ? hook.name : "New hook"}</h3>
-          <p>{hook ? hookEventLabel(hook.event) + (hook.source ? " · from Market, v" + hook.source.version : "") : "Runs a command on " + where + " at a chat event."}</p>
+          <p>{hook ? hookEventLabel(hook.event) + (hook.source ? " · from the Marketplace, v" + hook.source.version : "") : "Runs a command on " + where + " at a chat event."}</p>
         </div>
       </div>
       <form
@@ -376,70 +369,25 @@ function HookEditor({
               <input id={id + "-name"} maxLength={80} placeholder="Format TypeScript after edits" value={draft.name} onChange={(e) => set("name", e.target.value)} />
             </div>
           </div>
+          <Row label="When it runs" help={HOOK_EVENT_INFO.find((info) => info.id === draft.event)?.about}>
+            {(control, describedBy) => (
+              <select id={control} aria-describedby={describedBy} className="set-select" value={draft.event} onChange={(e) => set("event", e.target.value as HookEvent)}>
+                {!shown.some((info) => info.id === draft.event) && <option value={draft.event}>{hookEventLabel(draft.event)}</option>}
+                {shown.map((info) => (
+                  <option key={info.id} value={info.id}>{info.label}</option>
+                ))}
+              </select>
+            )}
+          </Row>
           <div className="set-row stacked">
             <div className="set-label">
-              <label htmlFor={id + "-about"}>Description</label>
-              <small>Optional. For you; bots don't see it.</small>
-            </div>
-            <div className="set-control">
-              <input id={id + "-about"} maxLength={300} value={draft.description} onChange={(e) => set("description", e.target.value)} />
-            </div>
-          </div>
-          <div className="set-row">
-            <div className="set-label">
-              <span className="set-name" id={id + "-on"}>On</span>
-              <small>{draft.enabled ? "Runs at each matching event." : "Saved, but doesn't run."}</small>
-            </div>
-            <div className="set-control">
-              <Switch aria-labelledby={id + "-on"} checked={draft.enabled} onCheckedChange={(on) => set("enabled", on)} />
-            </div>
-          </div>
-        </Group>
-
-        <section className="set-group">
-          <h3 id={id + "-event"}>When it runs</h3>
-          <div className="set-card hook-events" role="radiogroup" aria-labelledby={id + "-event"}>
-            {shown.map((info) => (
-              <label key={info.id} className={"hook-event" + (draft.event === info.id ? " chosen" : "")}>
-                <input type="radio" name={id + "-event"} value={info.id} checked={draft.event === info.id} onChange={() => set("event", info.id)} />
-                <span>
-                  <span className="hook-event-name">{info.label}</span>
-                  <small>{info.about}</small>
-                </span>
-              </label>
-            ))}
-          </div>
-        </section>
-
-        <Group title="Only when" footer={tool ? "Separate patterns with commas. Leave both empty to run for every tool call. * matches within a folder, ** across folders." : "Tool and file conditions only apply to tool events."}>
-          <div className="set-row stacked">
-            <div className="set-label">
-              <label htmlFor={id + "-tools"}>Tools</label>
-              <small>Tool names, such as edit, write or bash.</small>
-            </div>
-            <div className="set-control">
-              <input id={id + "-tools"} className="int-mono" disabled={!tool} spellCheck={false} placeholder={tool ? "edit, write" : "Any"} value={tool ? draft.tools : ""} onChange={(e) => set("tools", e.target.value)} />
-            </div>
-          </div>
-          <div className="set-row stacked">
-            <div className="set-label">
-              <label htmlFor={id + "-files"}>Files</label>
-              <small>Paths the tool call names, such as *.ts or src/**.</small>
-            </div>
-            <div className="set-control">
-              <input id={id + "-files"} className="int-mono" disabled={!tool} spellCheck={false} placeholder={tool ? "*.ts, *.tsx" : "Any"} value={tool ? draft.files : ""} onChange={(e) => set("files", e.target.value)} />
-            </div>
-          </div>
-        </Group>
-
-        <Group title="Command" footer="Botkins sends the event as JSON on standard input. The last line the command prints, if it is JSON, is read as its answer.">
-          <div className="set-row stacked">
-            <div className="set-label">
-              <label htmlFor={id + "-command"}>Runs in the chat's folder with your PATH and home folder, never Botkins' own keys.</label>
+              <label htmlFor={id + "-command"}>Command</label>
+              <small id={id + "-command-help"}>Runs in the chat's folder with your PATH and home folder, never Botkins' own keys.</small>
             </div>
             <div className="set-control">
               <textarea
                 id={id + "-command"}
+                aria-describedby={id + "-command-help"}
                 className="int-mono-area hook-command-field"
                 spellCheck={false}
                 autoCapitalize="off"
@@ -454,21 +402,11 @@ function HookEditor({
           </div>
           <div className="set-row">
             <div className="set-label">
-              <label htmlFor={id + "-limit"}>Time limit</label>
-              <small>Stopped after this many seconds, from 0.25 to 30.</small>
+              <span className="set-name" id={id + "-on"}>On</span>
+              {!draft.enabled && <small>Saved, but doesn't run.</small>}
             </div>
             <div className="set-control">
-              <input
-                id={id + "-limit"}
-                className="hook-limit"
-                type="number"
-                min={0.25}
-                max={30}
-                step={0.25}
-                value={draft.timeoutSec}
-                onChange={(e) => set("timeoutSec", e.target.valueAsNumber)}
-              />
-              <span className="hook-unit">s</span>
+              <Switch aria-labelledby={id + "-on"} checked={draft.enabled} onCheckedChange={(on) => set("enabled", on)} />
             </div>
           </div>
         </Group>
@@ -487,6 +425,61 @@ function HookEditor({
         )}
 
         <InstallBotsPicker target={target} value={draft.bots} onChange={(bots) => set("bots", bots)} disabled={busy !== ""} what="choose which bots run this hook" grouped />
+
+        <More open={!folded}>
+          {tool && (
+            <Group title="Only when" footer="Separate patterns with commas. Leave both empty to run for every tool call. * matches within a folder, ** across folders.">
+              <div className="set-row stacked">
+                <div className="set-label">
+                  <label htmlFor={id + "-tools"}>Tools</label>
+                  <small>Tool names, such as edit, write or bash.</small>
+                </div>
+                <div className="set-control">
+                  <input id={id + "-tools"} className="int-mono" spellCheck={false} placeholder="edit, write" value={draft.tools} onChange={(e) => set("tools", e.target.value)} />
+                </div>
+              </div>
+              <div className="set-row stacked">
+                <div className="set-label">
+                  <label htmlFor={id + "-files"}>Files</label>
+                  <small>Paths the tool call names, such as *.ts or src/**.</small>
+                </div>
+                <div className="set-control">
+                  <input id={id + "-files"} className="int-mono" spellCheck={false} placeholder="*.ts, *.tsx" value={draft.files} onChange={(e) => set("files", e.target.value)} />
+                </div>
+              </div>
+            </Group>
+          )}
+          <Group footer="Botkins sends the event as JSON on standard input. The last line the command prints, if it is JSON, is read as its answer.">
+            <div className="set-row stacked">
+              <div className="set-label">
+                <label htmlFor={id + "-about"}>Description</label>
+                <small>For you. Bots don't see it.</small>
+              </div>
+              <div className="set-control">
+                <input id={id + "-about"} maxLength={300} value={draft.description} onChange={(e) => set("description", e.target.value)} />
+              </div>
+            </div>
+            <div className="set-row">
+              <div className="set-label">
+                <label htmlFor={id + "-limit"}>Time limit</label>
+                <small>Stopped after this many seconds, from 0.25 to 30.</small>
+              </div>
+              <div className="set-control">
+                <input
+                  id={id + "-limit"}
+                  className="hook-limit"
+                  type="number"
+                  min={0.25}
+                  max={30}
+                  step={0.25}
+                  value={draft.timeoutSec}
+                  onChange={(e) => set("timeoutSec", e.target.valueAsNumber)}
+                />
+                <span className="hook-unit">s</span>
+              </div>
+            </div>
+          </Group>
+        </More>
 
         <Glass className="hook-actions" role="group" aria-label="Hook actions">
           {hook && (

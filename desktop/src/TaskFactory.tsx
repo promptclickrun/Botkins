@@ -1,13 +1,12 @@
-// Factory polish ("task-factory-v1") in the window: the saved-filter bar over Tasks, its conditions popover, the Board's
-// swimlane picker, and the project Board card's throughput, cycle time and stuck tasks. The rules are in
+// Factory polish ("task-factory-v1") in the window: the Filter button over Tasks with the saved filters, the conditions
+// and the Board's grouping in it, and the project Board card's throughput, cycle time and stuck tasks. The rules are in
 // ./shared/taskFactory.ts (the phone shows the same).
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Bookmark, Check, Filter, Pencil, Rows3, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, Filter, Pencil, Trash2, X } from "lucide-react";
 import {
   allFilters,
   describeFilter,
   factoryStats,
-  isEmptyFilter,
   presetActive,
   scopeOf,
   withPreset,
@@ -35,10 +34,11 @@ const LANE_CHOICES = [
 
 
 /**
- * The saved-filter bar: All, the built-in presets, the person's own, then "Filters" (the conditions) and "Save".
+ * The Filter button and what it opens: the saved filters (All, the built-in presets, the person's own), the conditions,
+ * and on the Board how its cards are grouped. The button says what is on, with an x that clears it.
  * `value` is the filter in force (project and epic included); `apply` sets it.
  */
-export function SavedFiltersBar({
+export function TaskFilterMenu({
   saved,
   value,
   apply,
@@ -48,6 +48,7 @@ export function SavedFiltersBar({
   stages,
   projectName,
   epicTitle,
+  group,
 }: {
   saved: SavedTaskFilter[] | undefined;
   value: TaskFilter;
@@ -59,16 +60,35 @@ export function SavedFiltersBar({
   stages: Named[];
   projectName: (id: string) => string;
   epicTitle: (id: string) => string;
+  /** The Board's rows; left out where there is no board. */
+  group?: { value: SwimlaneMode; pick: (m: SwimlaneMode) => void };
 }) {
   const presets = allFilters(saved);
   const own = presets.filter((f) => !f.builtin);
-  const [editing, setEditing] = useState(false);
+  const [open, setOpen] = useState(false);
   const [naming, setNaming] = useState<{ id?: string; name: string } | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
   const active = presets.find((f) => presetActive(value, f.filter));
   const scope = scopeOf(value);
-  const unscoped = isEmptyFilter(Object.fromEntries(Object.entries(value).filter(([k]) => k !== "project" && k !== "epic")));
+  const count = ["assignee", "reviewer", "stages", "priorities", "stuck", "blocked"].filter((k) => value[k as keyof TaskFilter] !== undefined).length;
+  const close = () => {
+    setOpen(false);
+    setNaming(null);
+    setRemoving(null);
+  };
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && close();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && close();
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("mousedown", away);
+      document.removeEventListener("keydown", key);
+    };
+  }, [open]);
   const actorName = (a: FilterActor) => {
     const [kind, ...rest] = a.split(":");
     const id = rest.join(":");
@@ -94,98 +114,6 @@ export function SavedFiltersBar({
     }
     setNaming(null);
   };
-  return (
-    <div className="task-saved-filters" role="group" aria-label="Saved filters">
-      <button type="button" className={"task-filter-pill" + (unscoped ? " active" : "")} aria-pressed={unscoped} onClick={() => apply(scope)}>
-        All
-      </button>
-      {presets.map((f) => {
-        const on = active?.id === f.id;
-        const describe = describeFilter(f.filter, { projectName, epicTitle, actorName });
-        if (naming?.id === f.id)
-          return <NameInput key={f.id} value={naming.name} busy={busy} change={(name) => setNaming({ id: f.id, name })} commit={() => void commitName()} cancel={() => setNaming(null)} />;
-        return (
-          <span key={f.id} className={"task-saved-pill" + (on ? " active" : "") + (f.builtin ? " builtin" : "")}>
-            <button type="button" className={"task-filter-pill" + (on ? " active" : "")} aria-pressed={on} title={describe} onClick={() => apply(on ? scope : withPreset(value, f.filter))}>
-              {!f.builtin && <Bookmark size={12} aria-hidden="true" />}
-              {f.name}
-            </button>
-            {!f.builtin && on && removing !== f.id && (
-              <>
-                <button type="button" className="task-saved-act" aria-label={"Rename " + f.name} title="Rename" onClick={() => setNaming({ id: f.id, name: f.name })}>
-                  <Pencil size={12} aria-hidden="true" />
-                </button>
-                <button type="button" className="task-saved-act" aria-label={"Delete " + f.name} title="Delete" onClick={() => setRemoving(f.id)}>
-                  <Trash2 size={12} aria-hidden="true" />
-                </button>
-              </>
-            )}
-            {removing === f.id && (
-              <span className="task-saved-confirm" role="alertdialog" aria-label={"Delete " + f.name + "?"}>
-                <button type="button" className="btn danger small" disabled={busy} onClick={() => void run(own.filter((x) => x.id !== f.id)).then(() => setRemoving(null))}>
-                  Delete “{f.name}”
-                </button>
-                <button type="button" className="btn quiet small" onClick={() => setRemoving(null)}>
-                  Cancel
-                </button>
-              </span>
-            )}
-          </span>
-        );
-      })}
-      <span className="task-saved-tools">
-        <FilterPopover open={editing} setOpen={setEditing} value={value} apply={apply} bots={bots} people={people} stages={stages} />
-        {naming && !naming.id ? (
-          <NameInput value={naming.name} busy={busy} change={(name) => setNaming({ name })} commit={() => void commitName()} cancel={() => setNaming(null)} />
-        ) : (
-          !unscoped &&
-          !active && (
-            <button type="button" className="task-filter-pill" onClick={() => setNaming({ name: "" })}>
-              <Bookmark size={12} aria-hidden="true" />
-              Save filter
-            </button>
-          )
-        )}
-      </span>
-    </div>
-  );
-}
-
-function NameInput({ value, busy, change, commit, cancel }: { value: string; busy: boolean; change: (v: string) => void; commit: () => void; cancel: () => void }) {
-  return (
-    <form
-      className="task-saved-name"
-      onSubmit={(e) => {
-        e.preventDefault();
-        commit();
-      }}
-    >
-      <input autoFocus maxLength={40} placeholder="Filter name" aria-label="Filter name" value={value} onChange={(e) => change(e.target.value)} onKeyDown={(e) => e.key === "Escape" && cancel()} />
-      <button type="submit" className="btn primary small" disabled={busy || !value.trim()}>
-        <Check size={13} aria-hidden="true" /> Save
-      </button>
-      <button type="button" className="btn quiet small" aria-label="Cancel" onClick={cancel}>
-        <X size={13} aria-hidden="true" />
-      </button>
-    </form>
-  );
-}
-
-/** The conditions of the filter in force: assignee, reviewer, stage, priority, stuck and blocked. */
-function FilterPopover({ open, setOpen, value, apply, bots, people, stages }: { open: boolean; setOpen: (v: boolean) => void; value: TaskFilter; apply: (f: TaskFilter) => void; bots: Named[]; people: Named[]; stages: Named[] }) {
-  const box = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setOpen(false);
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", away);
-    document.addEventListener("keydown", key);
-    return () => {
-      document.removeEventListener("mousedown", away);
-      document.removeEventListener("keydown", key);
-    };
-  }, [open]);
-  const count = ["assignee", "reviewer", "stages", "priorities", "stuck", "blocked"].filter((k) => value[k as keyof TaskFilter] !== undefined).length;
   const set = (patch: Partial<TaskFilter>) => {
     const next = { ...value, ...patch };
     for (const [k, v] of Object.entries(next)) if (v === undefined || v === false || (Array.isArray(v) && !v.length) || v === "") delete next[k as keyof TaskFilter];
@@ -217,14 +145,61 @@ function FilterPopover({ open, setOpen, value, apply, bots, people, stages }: { 
   );
   return (
     <span className="task-filter-popover-wrap" ref={box}>
-      <button type="button" className={"task-filter-pill" + (count ? " active" : "")} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(!open)}>
-        <Filter size={12} aria-hidden="true" />
-        Filters{count ? " · " + count : ""}
+      <button type="button" className={"task-filter-pill" + (count ? " active" : "")} aria-label={active && count ? "Filter: " + active.name : undefined} aria-expanded={open} aria-haspopup="dialog" onClick={() => (open ? close() : setOpen(true))}>
+        <Filter size={13} aria-hidden="true" />
+        {active && count ? active.name : "Filter" + (count ? " · " + count : "")}
       </button>
+      {count > 0 && (
+        <button type="button" className="task-saved-act" aria-label="Clear filter" title="Clear filter" onClick={() => apply(scope)}>
+          <X size={13} aria-hidden="true" />
+        </button>
+      )}
       {open && (
         <div className="task-filter-popover" role="dialog" aria-label="Filter tasks">
-          {actorSelect("Assignee", "assignee")}
-          {actorSelect("Reviewer", "reviewer")}
+          <div className="task-saved-filters" role="group" aria-label="Saved filters">
+            <button type="button" className="task-saved-pick" aria-pressed={!count} onClick={() => apply(scope)}>
+              <span>All</span>
+              {!count && <Check size={14} aria-hidden="true" />}
+            </button>
+            {presets.map((f) => {
+              const on = active?.id === f.id;
+              if (naming?.id === f.id)
+                return <NameInput key={f.id} value={naming.name} busy={busy} change={(name) => setNaming({ id: f.id, name })} commit={() => void commitName()} cancel={() => setNaming(null)} />;
+              if (removing === f.id)
+                return (
+                  <span key={f.id} className="task-saved-confirm" role="alertdialog" aria-label={"Delete " + f.name + "?"}>
+                    <button type="button" className="btn danger small" disabled={busy} onClick={() => void run(own.filter((x) => x.id !== f.id)).then(() => setRemoving(null))}>
+                      Delete “{f.name}”
+                    </button>
+                    <button type="button" className="btn quiet small" onClick={() => setRemoving(null)}>
+                      Cancel
+                    </button>
+                  </span>
+                );
+              return (
+                <span key={f.id} className="task-saved-row">
+                  <button type="button" className="task-saved-pick" aria-pressed={on} title={describeFilter(f.filter, { projectName, epicTitle, actorName })} onClick={() => apply(on ? scope : withPreset(value, f.filter))}>
+                    <span>{f.name}</span>
+                    {on && <Check size={14} aria-hidden="true" />}
+                  </button>
+                  {!f.builtin && (
+                    <>
+                      <button type="button" className="task-saved-act" aria-label={"Rename " + f.name} title="Rename" onClick={() => setNaming({ id: f.id, name: f.name })}>
+                        <Pencil size={12} aria-hidden="true" />
+                      </button>
+                      <button type="button" className="task-saved-act" aria-label={"Delete " + f.name} title="Delete" onClick={() => setRemoving(f.id)}>
+                        <Trash2 size={12} aria-hidden="true" />
+                      </button>
+                    </>
+                  )}
+                </span>
+              );
+            })}
+          </div>
+          <div className="task-filter-pair">
+            {actorSelect("Assignee", "assignee")}
+            {actorSelect("Reviewer", "reviewer")}
+          </div>
           <fieldset className="task-filter-field">
             <legend>Stage</legend>
             <div className="task-filter-chips">
@@ -253,22 +228,75 @@ function FilterPopover({ open, setOpen, value, apply, bots, people, stages }: { 
               <input type="checkbox" checked={!!value.blocked} onChange={(e) => set({ blocked: e.target.checked || undefined })} /> Blocked
             </label>
           </div>
-          <div className="task-filter-foot">
-            <button type="button" className="btn quiet small" disabled={!count} onClick={() => apply({ ...(value.project && { project: value.project }), ...(value.epic && { epic: value.epic }) })}>
-              Clear conditions
-            </button>
-            <button type="button" className="btn soft small" onClick={() => setOpen(false)}>
-              Close
-            </button>
-          </div>
+          {group && (
+            <label className="task-filter-field">
+              <span>Group by</span>
+              <select value={group.value} onChange={(e) => group.pick(e.target.value as SwimlaneMode)}>
+                {SWIMLANE_MODES.map((m) => (
+                  <option key={m.id} value={m.id}>{m.label.replace(/^By (.)/, (_, c: string) => c.toUpperCase())}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          {count > 0 && (
+            <div className="task-filter-foot">
+              {naming && !naming.id ? (
+                <NameInput value={naming.name} busy={busy} change={(name) => setNaming({ name })} commit={() => void commitName()} cancel={() => setNaming(null)} />
+              ) : (
+                <>
+                  <button type="button" className="btn quiet small" onClick={() => apply(scope)}>
+                    Clear
+                  </button>
+                  {!active && (
+                    <button type="button" className="btn soft small" onClick={() => setNaming({ name: "" })}>
+                      Save filter
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
         </div>
       )}
     </span>
   );
 }
 
+function NameInput({ value, busy, change, commit, cancel }: { value: string; busy: boolean; change: (v: string) => void; commit: () => void; cancel: () => void }) {
+  return (
+    <form
+      className="task-saved-name"
+      onSubmit={(e) => {
+        e.preventDefault();
+        commit();
+      }}
+    >
+      <input
+        autoFocus
+        maxLength={40}
+        placeholder="Filter name"
+        aria-label="Filter name"
+        value={value}
+        onChange={(e) => change(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return;
+          // Leaves the name, not the whole menu.
+          e.nativeEvent.stopImmediatePropagation();
+          cancel();
+        }}
+      />
+      <button type="submit" className="btn primary small" disabled={busy || !value.trim()}>
+        Save
+      </button>
+      <button type="button" className="btn quiet small" aria-label="Cancel" onClick={cancel}>
+        <X size={13} aria-hidden="true" />
+      </button>
+    </form>
+  );
+}
+
 const SWIMLANE_KEY = "botkins.tasks.swimlanes";
-/** The Board's swimlanes, kept on this computer's window. */
+/** How the Board's cards are grouped, kept on this computer's window. */
 export function useSwimlanes(): [SwimlaneMode, (m: SwimlaneMode) => void] {
   const [mode, setMode] = useState<SwimlaneMode>(() => {
     try {
@@ -287,20 +315,6 @@ export function useSwimlanes(): [SwimlaneMode, (m: SwimlaneMode) => void] {
     }
   };
   return [mode, pick];
-}
-
-export function SwimlanePicker({ value, pick }: { value: SwimlaneMode; pick: (m: SwimlaneMode) => void }) {
-  return (
-    <label className="task-swimlane-pick" title="Group the Board's cards into rows">
-      <Rows3 size={13} aria-hidden="true" />
-      <span>Swimlanes</span>
-      <select aria-label="Swimlanes" value={value} onChange={(e) => pick(e.target.value as SwimlaneMode)}>
-        {SWIMLANE_MODES.map((m) => (
-          <option key={m.id} value={m.id}>{m.label}</option>
-        ))}
-      </select>
-    </label>
-  );
 }
 
 /**

@@ -1,6 +1,7 @@
 // Edit bot (view=edit on a bot's page): every setting of the bot, in the groups both apps share
-// (EDIT_GROUPS in desktop/src/shared/botSpace.ts), then what can be done with the bot itself. Each
-// row shows by its own permission, and a group with no rows is left out.
+// (EDIT_GROUPS in desktop/src/shared/botSpace.ts), then what can be done with the bot itself, and last
+// what few people change, under More. Each row shows by its own permission, and a group with no rows
+// is left out.
 import { MenuView } from "@react-native-menu/menu";
 import { type Href, router } from "expo-router";
 import {
@@ -16,11 +17,10 @@ import {
   Folder,
   FolderKanban,
   KeyRound,
-  LibraryBig,
+  LifeBuoy,
   MessageCircle,
   Palette,
   Pin,
-  Plus,
   Repeat,
   ScreenShare,
   ScrollText,
@@ -35,19 +35,18 @@ import {
   Wrench,
   FileText,
 } from "lucide-react-native";
-import { Children, Fragment, isValidElement, type ReactNode, useMemo, useState } from "react";
+import { Children, Fragment, isValidElement, type ReactNode, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { bubbleLabelFor, isValidHexColor } from "@/features/chat/agentBubble";
 import { defaultProviderOf, describeChoice } from "@/features/models/shared";
 import type { Bot } from "@/link/types";
 import { shareFrom } from "@/state/files";
-import { useBots, useCan, useCapability, useHostCapability, useHostMember, useMember, useModelsFor, useOnline, useProvidersFor, usePart, useRoutines, useSettings, useSkills, useCanArrange } from "@/state/hooks";
+import { useBots, useCan, useCapability, useHostCapability, useHostMember, useMember, useModelsFor, useOnline, useProvidersFor, usePart, useSettings, useCanArrange } from "@/state/hooks";
 import { api, attempt, hostView } from "@/state/link";
 import { setBotNotificationsMuted, usePush, usePushPrefs } from "@/state/push";
 import { isBotMuted } from "@/state/pushPrefs";
 import { useApp } from "@/state/store";
-import { cadenceLabel } from "@/state/time";
-import { brand, IconTile, ProviderIcon, Row, T, useTextPrompt, useTheme } from "@/ui";
+import { brand, IconTile, More, ProviderIcon, Row, T, useTextPrompt, useTheme } from "@/ui";
 import { FacePage } from "@/features/face/FacePage";
 import { sectionOf } from "@/features/home/arrange";
 import { usePhoneVoice } from "@/features/voice/prefs";
@@ -55,17 +54,19 @@ import { botVoiceSummary } from "@/features/voice/settings/summary";
 import { useBotVoiceSupported, useVoiceSettings } from "@/features/voice/state";
 import { grantSummary } from "./projectAccess";
 import { useSupported as useCredentialVault } from "@/features/credentials/shared";
-import { botSkills } from "@/features/skills/shared";
+import { useFlows } from "@/features/workflows/flowKit";
 import { myself } from "@/features/chat/people";
 import { peopleOf, PROACTIVE_CAPABILITY, proactiveStanding } from "./proactive";
 import { learningHost, SELF_IMPROVEMENT } from "./upkeep";
 import { PROFILE_FILES_CAPABILITY } from "./profileFileTabs";
 import { TOOL_POLICY_CAPABILITY } from "./BotTools";
 import { moveToSection, runSectionChoice, toggleHidden } from "./menus";
-import { EDIT_GROUPS, EDIT_TITLES, type EditRow, VIEW_TITLES } from "./botSpace";
+import { EDIT_GROUPS, EDIT_MORE, EDIT_TITLES, type EditRow, VIEW_TITLES } from "./botSpace";
 import { FaceScroll, FaceSection } from "./FaceScroll";
 import { savePrimary } from "./primary";
 import { removeBot } from "./removeBot";
+
+const counted = (count: number, one: string) => count + " " + one + (count === 1 ? "" : "s");
 
 /** A row's fragment holds its rows and `false`s: only what is drawn counts. */
 const drawn = (node: ReactNode): ReactNode[] => Children.toArray(node).flatMap((child) => (isValidElement<{ children?: ReactNode }>(child) ? (child.type === Fragment ? drawn(child.props.children) : [child]) : []));
@@ -79,10 +80,7 @@ export function BotEdit({ bot, accent }: { bot: Bot; accent: string }) {
   // The bot's own computer's models (the unified view shows several computers).
   const { value: models } = useModelsFor(bot.hostId);
   const defaultProvider = defaultProviderOf(useProvidersFor(bot.hostId).value);
-  const skills = useSkills();
-  const skillsOffForAll = usePart("skills")?.disabled;
-  const servers = usePart("mcp");
-  const routines = useRoutines();
+  const flows = useFlows();
   const sections = usePart("sections");
   const projects = usePart("projects");
   const section = sectionOf(bot, sections);
@@ -94,7 +92,6 @@ export function BotEdit({ bot, accent }: { bot: Bot; accent: string }) {
   const botVoice = useBotVoiceSupported();
   const sharedVoice = useVoiceSettings();
   const phoneVoice = usePhoneVoice((prefs) => prefs.bots?.[bot.id]);
-  const canCreateToday = useCan("today", "create");
   const member = useMember();
   const unified = useApp((state) => state.unified);
   const primaryHostId = useApp((state) => state.pairing?.serverId ?? null);
@@ -128,12 +125,14 @@ export function BotEdit({ bot, accent }: { bot: Bot; accent: string }) {
   // A backup of the bot's own, before the one in Models ("model-failover-v1").
   const failoverSupported = useCapability("model-failover-v1");
   const backup = describeChoice(bot.backupModel ?? settings?.backupModel, models, defaultProvider);
+  const hasBackup = !!(bot.backupModel ?? settings?.backupModel);
   const firstLine = bot.instructions.split("\n").find((line) => line.trim())?.trim();
-  const mine = useMemo(() => routines.filter((routine) => routine.chat.botId === bot.id), [routines, bot.id]);
-  const skillsOn = skills && botSkills(skills, bot, skillsOffForAll).filter((skill) => skill.enabled && !bot.skillsOff?.includes(skill.name)).length;
-  const toolsOn = servers?.filter((server) => server.enabled && !bot.mcpOff?.includes(server.id)).length ?? 0;
-  const capabilities = skillsOn === undefined ? undefined : skillsOn + toolsOn + " on";
+  // The same flows its row opens: everything this bot does on its own.
+  const mine = flows.filter((flow) => flow.botIds.includes(bot.id)).length;
+  const off = (bot.skillsOff?.length ?? 0) + (bot.mcpOff?.length ?? 0);
   const primary = bots[0]?.id === bot.id;
+  // The owner's primary bot can't be hidden. A member's list is their own.
+  const stays = primary && !member && !bot.hidden;
 
   const duplicate = async () => {
     const copy = await attempt(api.duplicateBot(bot.id), "Bot duplicated");
@@ -163,7 +162,7 @@ export function BotEdit({ bot, accent }: { bot: Bot; accent: string }) {
     ),
     identity: (
       <>
-        {canManage && <Row leading={<IconTile icon={SquarePen} color={colors.ink2} />} title={EDIT_TITLES.identity} value={bot.name} chevron onPress={() => router.push({ pathname: "/bot/[id]/edit", params: { id: bot.id } })} />}
+        {canManage && <Row leading={<IconTile icon={SquarePen} color={colors.ink2} />} title={EDIT_TITLES.identity} value={bot.role} chevron onPress={() => router.push({ pathname: "/bot/[id]/edit", params: { id: bot.id } })} />}
       </>
     ),
     personality: (
@@ -188,7 +187,7 @@ export function BotEdit({ bot, accent }: { bot: Bot; accent: string }) {
     ),
     instructions: (
       <>
-        {canManage && <Row leading={<IconTile icon={ScrollText} color={colors.info} />} title={EDIT_TITLES.instructions} subtitle={firstLine ?? "None yet"} chevron onPress={() => router.push({ pathname: "/bot/[id]/instructions", params: { id: bot.id } })} />}
+        {canManage && <Row leading={<IconTile icon={ScrollText} color={colors.info} />} title={EDIT_TITLES.instructions} subtitle={firstLine ?? "None yet"} subtitleLines={1} chevron onPress={() => router.push({ pathname: "/bot/[id]/instructions", params: { id: bot.id } })} />}
       </>
     ),
     intelligence: (
@@ -196,17 +195,17 @@ export function BotEdit({ bot, accent }: { bot: Bot; accent: string }) {
         <Row
           leading={<ProviderIcon provider={model.provider} name={model.providerLabel} size={32} tile />}
           title="Model"
-          subtitle={bot.model ? undefined : "Default"}
+          subtitle={bot.model ? undefined : "Global default"}
           value={models ? model.label : undefined}
           chevron={canManage}
           onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "bot", id: bot.id } }) : undefined}
         />
         {failoverSupported && (
           <Row
-            leading={<ProviderIcon provider={backup.provider} name={backup.providerLabel} size={32} tile />}
+            leading={hasBackup ? <ProviderIcon provider={backup.provider} name={backup.providerLabel} size={32} tile /> : <IconTile icon={LifeBuoy} color={colors.ink2} />}
             title="Backup model"
-            subtitle={bot.backupModel ? undefined : settings?.backupModel ? "From Models" : "Not set"}
-            value={models && (bot.backupModel || settings?.backupModel) ? backup.label : undefined}
+            subtitle={bot.backupModel ? undefined : "Same as Settings"}
+            value={hasBackup ? models && backup.label : "None"}
             chevron={canManage}
             onPress={canManage ? () => router.push({ pathname: "/chat/model", params: { scope: "botBackup", id: bot.id } }) : undefined}
           />
@@ -216,7 +215,6 @@ export function BotEdit({ bot, accent }: { bot: Bot; accent: string }) {
     memory: (
       <>
         {!member && <Row leading={<IconTile icon={Brain} color={colors.warning} />} title="Memory" chevron onPress={() => router.push({ pathname: "/bot/[id]/memory", params: { id: bot.id } })} />}
-        {!member && <Row leading={<IconTile icon={LibraryBig} color={brand.clay} />} title="Wiki" chevron onPress={() => router.push("/wiki")} />}
       </>
     ),
     files: (
@@ -233,31 +231,12 @@ export function BotEdit({ bot, accent }: { bot: Bot; accent: string }) {
     ),
     capabilities: (
       <>
-        {!member && <Row leading={<IconTile icon={Wrench} color={colors.success} />} title={EDIT_TITLES.capabilities} value={capabilities} chevron onPress={() => router.push({ pathname: "/bot/[id]/capabilities", params: { id: bot.id } })} />}
+        {!member && <Row leading={<IconTile icon={Wrench} color={colors.success} />} title={EDIT_TITLES.capabilities} value={off ? off + " off" : "All on"} chevron onPress={() => router.push({ pathname: "/bot/[id]/capabilities", params: { id: bot.id } })} />}
       </>
     ),
     flows: (
       <>
-        {(canSeeToday ? mine : []).map((routine) => (
-              <Row
-                key={routine.id}
-                leading={<IconTile icon={Repeat} color={routine.entry.enabled === false ? colors.muted : colors.accent} />}
-                title={routine.entry.name ?? routine.chat.title}
-                subtitle={routine.entry.enabled === false ? "Paused" : cadenceLabel(routine.entry.cadence)}
-                chevron
-                onPress={() => router.push({ pathname: "/routine/[id]", params: { id: routine.id } })}
-              />
-            ))}
-        {canSeeToday && canCreateToday && <Row leading={<IconTile icon={Plus} />} title="New routine" tone="accent" onPress={() => router.push({ pathname: "/routine/[id]", params: { id: "new", botId: bot.id } })} />}
-        {canSeeToday && (
-          <Row
-            leading={<IconTile icon={Repeat} color={colors.accent} />}
-            title="All routines"
-            subtitle="Every bot's"
-            chevron
-            onPress={() => router.push(("/work/routines") as Href)}
-          />
-        )}
+        {canSeeToday && <Row leading={<IconTile icon={Repeat} color={colors.accent} />} title={EDIT_TITLES.flows} value={mine ? counted(mine, "flow") : "None"} chevron onPress={() => router.push(("/work/routines?bot=" + encodeURIComponent(bot.id)) as Href)} />}
       </>
     ),
     proactive: (
@@ -268,7 +247,7 @@ export function BotEdit({ bot, accent }: { bot: Bot; accent: string }) {
             leading={<IconTile icon={Sparkles} color={colors.accent} />}
             title="Proactive"
             subtitle={standing === "paused" ? "Paused on this computer" : standing === "mine-off" ? "Your alerts are off" : standing === "out" ? "Doesn't look out for you" : undefined}
-            value={standing === "setup" ? "Set up" : standing === "on" ? "On" : standing === "out" ? undefined : "Off"}
+            value={standing === "setup" ? "Not set up" : standing === "on" ? "On" : standing === "out" ? undefined : "Off"}
             chevron
             onPress={() => router.push(("/bot/" + encodeURIComponent(bot.id) + "/proactive") as Href)}
           />
@@ -280,8 +259,8 @@ export function BotEdit({ bot, accent }: { bot: Bot; accent: string }) {
         {!member && (
           <Row
             leading={<IconTile icon={SlidersHorizontal} color={brand.tide} />}
-            title="Tool loading"
-            subtitle={toolPolicySupported ? "Always, on demand or off" : "Update the app on your computer"}
+            title={EDIT_TITLES.loading}
+            subtitle={toolPolicySupported ? undefined : "Update the app on your computer"}
             chevron={toolPolicySupported}
             disabled={!toolPolicySupported}
             onPress={toolPolicySupported ? () => router.push(("/bot/" + encodeURIComponent(bot.id) + "/tools") as Href) : undefined}
@@ -299,13 +278,17 @@ export function BotEdit({ bot, accent }: { bot: Bot; accent: string }) {
     vault: (
       <>
         {/* The vault is the owner's. The route is new: typed routes learn it the next time Metro starts. */}
-        {!member && credentialVault && <Row leading={<IconTile icon={KeyRound} color={brand.clay} />} title={EDIT_TITLES.vault} subtitle="Grants and recent use" chevron onPress={() => router.push(("/bot/" + encodeURIComponent(bot.id) + "/credentials") as Href)} />}
+        {!member && credentialVault && <Row leading={<IconTile icon={KeyRound} color={brand.clay} />} title={EDIT_TITLES.vault} chevron onPress={() => router.push(("/bot/" + encodeURIComponent(bot.id) + "/credentials") as Href)} />}
       </>
     ),
     teamwork: (
       <>
         {canManage && settings?.teamwork !== false && (
-          <Row leading={<IconTile icon={Users} color={colors.ink2} />} title="Teamwork" subtitle="Other bots can ask it for help" toggled={bot.teamwork !== false} onToggle={(teamwork) => void attempt(api.setBotFlags(bot.id, { teamwork }))} />
+          <Row leading={<IconTile icon={Users} color={colors.ink2} />} title={EDIT_TITLES.teamwork} subtitle="Can ask other bots for help, and be asked" toggled={bot.teamwork !== false} onToggle={(teamwork) => void attempt(api.setBotFlags(bot.id, { teamwork }))} />
+        )}
+        {/* Off for every bot is changed in one place, so the row goes there. */}
+        {canManage && !member && settings?.teamwork === false && (
+          <Row leading={<IconTile icon={Users} color={colors.ink2} />} title={EDIT_TITLES.teamwork} subtitle="Off for every bot in Settings › Teamwork" chevron onPress={() => router.push("/settings/teamwork" as Href)} />
         )}
       </>
     ),
@@ -315,7 +298,7 @@ export function BotEdit({ bot, accent }: { bot: Bot; accent: string }) {
           <Row
             leading={<IconTile icon={muted ? BellOff : Bell} color={muted ? colors.muted : colors.ink2} />}
             title="Notifications"
-            subtitle={muted ? "Replies, routines, and spaces muted" : "Approvals and @mentions always come through"}
+            subtitle={muted ? "Replies, flows and spaces are quiet" : "Approvals and @mentions always come through"}
             toggled={!muted}
             disabled={!online}
             onToggle={(enabled) => void toggleNotifications(enabled)}
@@ -325,13 +308,16 @@ export function BotEdit({ bot, accent }: { bot: Bot; accent: string }) {
     ),
   };
 
+  const rowsOf = (row: EditRow) => drawn(rows[row]).map((node, index) => <Fragment key={row + index}>{node}</Fragment>);
+  const folded = EDIT_MORE.flatMap(rowsOf);
+
   return (
     <FacePage title={canManage ? VIEW_TITLES.edit : "Bot settings"} accent={accent} scroll={false}>
       <FaceScroll>
         {prompt.node}
         <T variant="subhead" color="muted">{bot.name}</T>
         {EDIT_GROUPS.map((group) => (
-          <FaceSection key={group.title} title={group.title}>{group.rows.flatMap((row) => drawn(rows[row]).map((node, index) => <Fragment key={row + index}>{node}</Fragment>))}</FaceSection>
+          <FaceSection key={group.title} title={group.title}>{group.rows.flatMap(rowsOf)}</FaceSection>
         ))}
         <FaceSection title="This bot">
           {canArrange && <Row leading={<IconTile icon={Pin} color={colors.ink2} />} title="Pinned" toggled={!!bot.pinned} onToggle={(pinned) => void attempt(api.setBotFlags(bot.id, { pinned }))} />}
@@ -341,6 +327,16 @@ export function BotEdit({ bot, accent }: { bot: Bot; accent: string }) {
                 <Row leading={<IconTile icon={Folder} color={colors.ink2} />} title="Section" value={section?.name ?? "None"} chevron />
               </View>
             </MenuView>
+          )}
+          {canManage && !primary && <Row leading={<IconTile icon={Star} color={colors.ink2} />} title="Make primary" subtitle="First on Home" onPress={() => void attempt(api.makePrimary(bot.id).then(() => savePrimary(bot)), bot.name + " is first now")} />}
+          {canArrange && (
+            <Row
+              leading={<IconTile icon={bot.hidden ? Eye : EyeOff} color={colors.ink2} />}
+              title={bot.hidden ? "Show" : "Hide"}
+              subtitle={stays ? "The primary bot can't be hidden" : undefined}
+              disabled={stays}
+              onPress={() => toggleHidden(bot)}
+            />
           )}
           {canCreate && <Row leading={<IconTile icon={Copy} color={colors.ink2} />} title="Duplicate" onPress={() => void duplicate()} />}
           {!member && <Row leading={<IconTile icon={BookmarkPlus} color={colors.ink2} />} title="Save as template" onPress={() => void attempt(api.saveTemplate(bot.id), "Saved as a template")} />}
@@ -353,18 +349,9 @@ export function BotEdit({ bot, accent }: { bot: Bot; accent: string }) {
               onPress={() => void shareFrom(api.exportTemplateText({ botId: bot.id }), "Template exported. Anyone with Botkins can import it.")}
             />
           )}
-          {canManage && !primary && <Row leading={<IconTile icon={Star} color={colors.ink2} />} title="Make primary" subtitle="Shown first on Home" onPress={() => void attempt(api.makePrimary(bot.id).then(() => savePrimary(bot)), bot.name + " is first now")} />}
-          {canArrange && (
-            <Row
-              leading={<IconTile icon={bot.hidden ? Eye : EyeOff} color={colors.ink2} />}
-              title={bot.hidden ? "Show" : "Hide"}
-              subtitle={primary && !bot.hidden ? "The primary bot can't be hidden" : bot.hidden ? "Hidden from the bot list" : undefined}
-              disabled={primary && !bot.hidden}
-              onPress={() => toggleHidden(bot)}
-            />
-          )}
-          {canDelete && <Row leading={<IconTile icon={Trash2} color={colors.danger} />} title="Delete bot" tone="danger" onPress={() => removeBot(bot, bots, canManage, true)} />}
+          {canDelete && <Row leading={<IconTile icon={Trash2} color={colors.danger} />} title="Delete…" tone="danger" subtitle={bots.length < 2 ? "Keep at least one bot" : undefined} disabled={bots.length < 2} onPress={() => removeBot(bot, bots, canManage, true)} />}
         </FaceSection>
+        {folded.length > 0 && <More><FaceSection>{folded}</FaceSection></More>}
       </FaceScroll>
     </FacePage>
   );

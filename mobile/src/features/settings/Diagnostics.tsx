@@ -13,6 +13,7 @@ import { expectedPushKeys, syncPushKeysNow, usePush } from "@/state/push";
 import { hasPushKeyMaterial, pushKeyFingerprint } from "@/state/pushKeys";
 import { showToast, useApp } from "@/state/store";
 import { activeSettingsHostId } from "@/state/unified";
+import { voiceTrace } from "@/features/voice/live/trace";
 import { Button, Group, Label, Page, Row, space } from "@/ui";
 import {
   diagnosticVerdict,
@@ -22,6 +23,7 @@ import {
   type PushDiagnosticReport,
   resolveDiagnosticsHost,
   serializePushDiagnosticReport,
+  voiceTraceSummary,
 } from "./pushDiagnostics";
 
 export default function Diagnostics() {
@@ -157,7 +159,7 @@ export default function Diagnostics() {
   const accounts = native?.accounts ?? [];
   const misplaced = misplacedPushAccounts(native);
   const widget = native?.widget;
-  const json = () => (report ? serializePushDiagnosticReport(report) : "{}");
+  const json = () => (report ? serializePushDiagnosticReport(report, voiceTrace()) : "{}");
 
   return (
     <Page title="Diagnostics">
@@ -180,6 +182,13 @@ export default function Diagnostics() {
             value={push.status}
           />
           {!!push.problem && <Row title="Push setup note" subtitle={push.problem} subtitleLines={3} />}
+        </Group>
+      </View>
+
+      <View>
+        <Label>Live voice</Label>
+        <Group>
+          <Row title="Recent calls" subtitle={voiceTraceSummary(voiceTrace())} subtitleLines={3} />
         </Group>
       </View>
 

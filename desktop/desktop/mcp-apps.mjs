@@ -372,7 +372,7 @@ export function callErrorMessage(code, server, { reason = "", tool = "", attempt
     return "MCP server " + name + " is unreachable: " + reason + " (" + attempts + (attempts === 1 ? " attempt" : " attempts") + " over " + seconds + "s). Its tools stay listed; try again in a minute or tell the person to check Settings > MCP servers.";
   if (code === "mcp_auth") {
     const fix = composio
-      ? "Tell the person to open Settings > Connections and sign in to Composio again."
+      ? "Tell the person to open Settings > Marketplace > Apps and sign in to Composio again."
       : pluginId
         ? "Tell the person to sign in to " + pluginId + " again in Settings > Plugins."
         : "Tell the person to open Settings > MCP servers > " + server.name + " and sign in.";

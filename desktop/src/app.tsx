@@ -879,7 +879,7 @@ function App() {
     const openJoin = (url: string) => {
       void api.takeTeamJoin().catch(() => {});
       setTeamJoinUrl(url);
-      // On a first launch the link opens the Join a team step; otherwise Settings › Computers and teams.
+      // On a first launch the link opens the Join a team step; otherwise Settings › Computers.
       setSetupPath("team");
       settingsRef.current("Computers");
     };
@@ -1484,7 +1484,7 @@ function App() {
   const paletteSource: PaletteSource | null = palette
     ? {
         bots: canViewAgents ? state.bots : [],
-        chats: state.chats.map((c) => ({ id: c.id, title: c.title, botId: c.botId, archived: c.archived, time: c.time, routine: isRoutineChat(c), messages: c.messages })),
+        chats: state.chats.map((c) => ({ id: c.id, title: c.title, botId: c.botId, archived: c.archived, time: c.time, routine: isRoutineChat(c), main: c.main, messages: c.messages })),
         projects: memberHost ? [] : state.projects?.map((p) => ({ id: p.id, name: p.name })),
         places: [
           ...(canViewAgents ? [{ id: "Bots", title: "Bots" }] : []),
@@ -1493,10 +1493,10 @@ function App() {
           { id: "Settings", title: "Settings" },
           // They belong to no bot, and Home may show none to open them from.
           ...(canViewAgents ? [{ id: "todos", title: "My to-dos" }] : []),
-          ...(canStart ? SEARCH_ACTIONS : []),
         ],
+        start: canStart ? SEARCH_ACTIONS : [],
         // The sections a team member may not open are left to Settings itself, which says so there.
-        settings: memberHost ? [] : Object.entries(SECTION_TEXT).map(([id, section]) => ({ tab: id, title: section.label, words: section.about + " " + (section.words ?? "") })),
+        settings: memberHost ? [] : Object.entries(SECTION_TEXT).map(([id, section]) => ({ tab: id, title: section.label, words: [section.about, section.words].filter(Boolean).join(" ") })),
       }
     : null;
   const pickFromPalette = (item: PaletteItem) => {

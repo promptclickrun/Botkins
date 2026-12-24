@@ -7,7 +7,7 @@ const api = window.botkins;
 type InstallAttempt = { session?: string; cancelling?: boolean };
 
 /**
- * Installs a provider's tool from the app. `onInstalled` replaces the providers' reload (a harness reads its own status).
+ * Installs a provider's tool from the app. `onInstalled` replaces the providers' reload.
  * `onFailed` runs after an install that didn't finish, so the caller can check the command again.
  */
 export function ProviderInstall({ provider, available, windows, hostId, onInstalled, onFailed }: { provider: Pick<ProviderStatus, "id" | "name" | "installed" | "starting" | "message" | "install">; available: boolean; windows: boolean; hostId: string; onInstalled?: () => Promise<unknown>; onFailed?: () => void }) {

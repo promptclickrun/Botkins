@@ -4,6 +4,7 @@
 import { type InputMode, MicGate, SPEECH_LEVEL } from "./input";
 import type { LiveStatus } from "../phase";
 import { Floor, isUpdate } from "../../../../link-host/voice-call.mjs";
+import { traceVoice } from "./trace";
 
 export type { InputMode } from "./input";
 /** The phases a live call goes through (`starting`, `listening`, `thinking`, `speaking`), then `ended`. */
@@ -20,6 +21,12 @@ export type ToolRunner = (name: string, args: Record<string, unknown>) => Promis
 type Events = { status: LiveStatus; inputItem: string; line: Line; error: string; level: number; botSound: boolean };
 /** The least time between two `level` events: the dock's sound strip needs no more. */
 export const LEVEL_EVERY_MS = 100;
+/** Sound that plays reports its level all the time. After this long without a report, the last one (0) was lost on its way. */
+export const LEVEL_LOST_MS = 2000;
+/** A transcript that stopped growing for this long, with no end: the person is done. The microphone still says when they aren't. */
+export const LINE_IDLE_MS = 3000;
+/** The voice was told an answer and has made no sound of it for this long: it is told once more. */
+export const UNSPOKEN_MS = 10_000;
 
 /** The part of a WebSocket a transport uses. React Native's and the tests' fake both fit. */
 export type SocketLike = {
@@ -161,6 +168,10 @@ export abstract class LiveBase implements LiveTransport {
   private held = false;
   /** The turn whose written reply the voice is about to read: its next line is that reading. */
   private readingRun?: string;
+  private levelTimer: ReturnType<typeof setTimeout> | null = null;
+  private lineTimer: ReturnType<typeof setTimeout> | null = null;
+  /** What the voice was told and has not begun to say. */
+  private unspoken: { text: string; runId?: string; again: boolean; timer: ReturnType<typeof setTimeout> } | null = null;
 
   constructor(protected readonly runTool: ToolRunner) {}
 
@@ -214,12 +225,67 @@ export abstract class LiveBase implements LiveTransport {
       // Told at once, not paced: the working sound must stop before the voice's first word.
       this.botSounding = sound.out > 0.02;
       this.emit("botSound", this.botSounding);
+      traceVoice(this.botSounding ? "sound-on" : "sound-off");
+    }
+    if (sound.out !== undefined) {
+      if (sound.out > 0.02) this.voiceBegan();
+      this.expectLevel(sound.out > 0.02);
     }
     Object.assign(this.heard, sound);
     const now = this.clock();
     if (now - this.heard.told < LEVEL_EVERY_MS) return;
     this.heard.told = now;
     this.emit("level", this.heard.out > 0.02 ? this.heard.out : this.heard.mic);
+  }
+
+  /**
+   * The level that says the sound stopped can be lost (a Watch sends it over Bluetooth). Without this the voice
+   * would count as speaking, and an answer that came meanwhile would wait for it.
+   */
+  private expectLevel(on: boolean) {
+    if (this.levelTimer) clearTimeout(this.levelTimer);
+    this.levelTimer = null;
+    if (!on) return;
+    const rest = this.gate.restMs();
+    this.levelTimer = setTimeout(() => {
+      this.levelTimer = null;
+      if (this.ended) return;
+      if (this.gate.restMs() > 0) return this.expectLevel(true);
+      traceVoice("level-lost");
+      this.hears({ out: 0 });
+      this.soundLost();
+    }, Math.max(LEVEL_LOST_MS, Number.isFinite(rest) ? rest : 0));
+  }
+  /** The sound stopped without saying so: a transport that keeps its own "speaking" lets go of it. */
+  protected soundLost() {}
+
+  /** The voice says something: what it was told is not lost. */
+  protected voiceBegan() {
+    if (!this.unspoken) return;
+    this.dropUnspoken();
+    traceVoice("answer-spoken");
+  }
+  /** The person took the turn, or the voice went on to something else: the answer isn't given again. */
+  protected dropUnspoken() {
+    if (this.unspoken) clearTimeout(this.unspoken.timer);
+    this.unspoken = null;
+  }
+  /** A provider may choose to stay silent, or lose the words to a turn of its own. The answer is then given once more. */
+  private expectVoice(text: string, runId?: string, again = false) {
+    this.dropUnspoken();
+    const timer = setTimeout(() => {
+      this.unspoken = null;
+      if (this.ended) return;
+      traceVoice(again ? "answer-unspoken" : "answer-again");
+      if (!again) void this.floor.say(() => this.give(text, runId, true));
+    }, UNSPOKEN_MS);
+    this.unspoken = { text, runId, again, timer };
+  }
+  private give(text: string, runId?: string, again = false): boolean {
+    if (this.ended || !this.put(text)) return false;
+    this.reads(runId);
+    this.expectVoice(text, runId, again);
+    return true;
   }
 
   /** A new push-to-talk turn begins (not a press that goes on with the last turn). */
@@ -249,7 +315,10 @@ export abstract class LiveBase implements LiveTransport {
     if (who === "you") {
       this.floor.person(!options.final);
       this.readingRun = undefined;
-    }
+      // The voice answers the person now, with what it was told already in the conversation.
+      this.dropUnspoken();
+      this.expectLine(!options.final);
+    } else this.voiceBegan();
     const held = this.lines.get(id);
     if (held?.final && (who === "you" || !options.final)) return;
     const words = options.append && held ? held.text + text : text;
@@ -263,6 +332,20 @@ export abstract class LiveBase implements LiveTransport {
     this.emit("line", reads ? { ...next, reads } : next);
   }
 
+  /** A provider may write down a last piece of the person's words late, and never say that they end. */
+  private expectLine(open: boolean) {
+    if (this.lineTimer) clearTimeout(this.lineTimer);
+    this.lineTimer = null;
+    if (!open) return;
+    this.lineTimer = setTimeout(() => {
+      this.lineTimer = null;
+      if (this.ended) return;
+      if (this.gate.mode === "push" && this.gate.holding) return this.expectLine(true);
+      traceVoice("line-idle");
+      this.floor.person(false);
+    }, LINE_IDLE_MS);
+  }
+
   /** Puts the app's words into the conversation in the provider's own way, for the voice to say at once. */
   protected put(_text: string): boolean {
     return false;
@@ -274,9 +357,7 @@ export abstract class LiveBase implements LiveTransport {
   tell(text: string, about: Telling): Promise<boolean> {
     if (this.ended) return Promise.resolve(false);
     return this.floor.say(() => {
-      if (this.ended || !about.wanted() || !this.put(text)) return false;
-      this.reads(about.runId);
-      return true;
+      return about.wanted() && this.give(text, about.runId);
     });
   }
 
@@ -289,6 +370,7 @@ export abstract class LiveBase implements LiveTransport {
   /** Runs a tool and answers with a string, never throwing. */
   protected async tool(name: string, args: Record<string, unknown>): Promise<{ output: string; error: boolean }> {
     this.toolsRunning += 1;
+    this.dropUnspoken();
     this.floor.voice(true);
     this.setStatusNow("thinking");
     try {
@@ -316,6 +398,9 @@ export abstract class LiveBase implements LiveTransport {
     }
     this.ended = true;
     this.floor.end();
+    this.dropUnspoken();
+    for (const timer of [this.levelTimer, this.lineTimer]) if (timer) clearTimeout(timer);
+    this.levelTimer = this.lineTimer = null;
     try {
       this.close();
     } catch {

@@ -4,9 +4,10 @@ import { SearchField } from "glisse";
 import { useAsk } from "./Pages";
 import { Group, SwitchRow, canSetBackgroundSync, errorText } from "./SettingsRows";
 import { settingsHostId, settingsState } from "./settingsHost";
-import { recordTypesFor, sourceTrust, type SourceTrust } from "./shared/sourceTrust";
+import { BACKGROUND_SYNC_HELP, recordTypesFor, sourceTrust, type SourceTrust } from "./shared/sourceTrust";
 import SourceTrustField from "./SourceTrustField";
 import { InstallBotsPicker, resolveInstallTarget, validInstallBots, type InstallBotsSelection, type InstallTarget } from "./InstallBotsPicker";
+import { AppLogo } from "./AppLogo";
 import type { ComposioAccount, ComposioCatalog, ComposioToolkit, InstallBotsScope, McpServer, State } from "./types";
 import MacTools from "./MacTools";
 import { CatalogBrowser, CatalogEntryPage, reloadMcpCatalog, useMcpCatalog } from "./McpCatalog";
@@ -22,7 +23,6 @@ const api = window.botkins;
 /** Named by the computer's app when it can read and connect Composio apps. */
 export const COMPOSIO_APPS = "composio-apps-v1";
 const MCP_URL = "https://connect.composio.dev/mcp";
-const LOGOS = "https://logos.composio.dev/";
 const RESULTS = 60;
 /** How many apps one status load asks about, and how long an app's accounts stay fresh. */
 const STATUS_CAP = 50;
@@ -317,23 +317,6 @@ function searchApps(toolkits: ComposioToolkit[], query: string, limit = Infinity
 
 // ── Pieces ──────────────────────────────────────────────────────────────────────────────────
 
-/** An app's logo, or its first letter on a tile when there is none or it doesn't load. */
-export function AppLogo({ app, size = 40 }: { app: Pick<ComposioToolkit, "name" | "logo">; size?: number }) {
-  const [broken, setBroken] = useState(false);
-  const style = { width: size, height: size, borderRadius: Math.round(size * 0.24) };
-  // The window's policy lets pictures in from Composio's logo address only (index.html); any other is a letter.
-  if (!app.logo || !app.logo.startsWith(LOGOS) || broken)
-    return (
-      <span className="app-logo app-logo-letter" style={{ ...style, fontSize: Math.round(size * 0.42) }} aria-hidden="true">
-        {(app.name.match(/[\p{L}\p{N}]/u)?.[0] ?? "?").toUpperCase()}
-      </span>
-    );
-  return (
-    <span className="app-logo" style={style} aria-hidden="true">
-      <img src={app.logo} alt="" loading={size >= 48 ? "eager" : "lazy"} referrerPolicy="no-referrer" onError={() => setBroken(true)} />
-    </span>
-  );
-}
 const Tick = () => (
   <span className="app-check" aria-hidden="true">
     <Check size={11} strokeWidth={3.4} />
@@ -660,7 +643,6 @@ function Hero({
           ))}
         </div>
         <strong className="app-hero-title">Connect your apps</strong>
-        <p>Sign in with your own Composio account.</p>
         {!hasServer && !waiting && (
           <div className="app-hero-bots">
             <InstallBotsPicker target={target} value={bots} onChange={setBots} disabled={waiting} what="connect Composio from here" />
@@ -998,12 +980,11 @@ function AppPage({
       {body}
       {canBgSync && (signedIn || app.noAuth) && (
         <Group
-          title="Background sync"
-          footer={composioDenied ? "Background sync is denied on the Composio MCP server, so all Composio apps stay interactive only." : undefined}
+          footer={composioDenied ? "Off for all of Composio. Turn it on in Settings › MCP servers." : undefined}
         >
           <SwitchRow
-            label={"Allow " + app.name + " in background"}
-            help="Proactive sweeps, unattended routines, and upkeep passes can read this app when enabled. Turn off to keep it interactive only."
+            label="Background sync"
+            help={BACKGROUND_SYNC_HELP}
             checked={bgAllowed}
             onChange={(on) => {
               setBgError("");

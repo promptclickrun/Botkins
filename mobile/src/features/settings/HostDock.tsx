@@ -2,11 +2,10 @@
 // (desktop/src/DockSettings.tsx), in the same words (desktop/src/shared/dock.ts). Like HostRunning,
 // it reads that computer's own link (`useHostView`) and changes only that computer (`callHost`).
 // Dragging it is done on the computer; the phone says where it stands.
-import { Dock } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { attempt, callHost } from "@/state/link";
-import { Group, IconTile, Label, Row, Segmented, space, T, useTheme } from "@/ui";
+import { Group, Label, Row, Segmented, space, T } from "@/ui";
 import { DOCK_CAPABILITY, DOCK_PLACES, DOCK_STYLES, dockDragHelp, type DockPlace, type DockSetting } from "../../../../desktop/src/shared/dock";
 import { ChoiceRow } from "./shared";
 import { useHostView } from "./useFleet";
@@ -14,7 +13,6 @@ import { useHostView } from "./useFleet";
 const STYLES = DOCK_STYLES.map(({ value, label }) => ({ value, label }));
 
 export function HostDock({ serverId, name }: { serverId: string; name: string }) {
-  const { colors } = useTheme();
   const view = useHostView(serverId);
   const { settings, meta } = view.parts;
   const online = view.link === "online";
@@ -47,7 +45,7 @@ export function HostDock({ serverId, name }: { serverId: string; name: string })
       <View>
         <Label>{"Dock on " + name}</Label>
         <Group>
-          <Row leading={<IconTile icon={Dock} color={colors.ink2} />} title="Show the dock" subtitle="Message or talk with a bot over its other apps, without opening Botkins" subtitleLines={2} toggled={dock.enabled} disabled={!online} onToggle={(enabled) => void set({ enabled })} />
+          <Row title="Show the dock" titleLines={2} subtitle="Message or talk with a bot over its other apps" subtitleLines={2} toggled={dock.enabled} disabled={!online} onToggle={(enabled) => void set({ enabled })} />
         </Group>
       </View>
       {dock.enabled && (

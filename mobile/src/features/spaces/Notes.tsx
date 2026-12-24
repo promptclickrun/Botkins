@@ -2,7 +2,7 @@
 // them under its blocks; an app that fills the screen shows them in the notes sheet instead.
 import { Trash2 } from "lucide-react-native";
 import { useState } from "react";
-import { View } from "react-native";
+import { Alert, View } from "react-native";
 import type { PanelView, SpaceSummary } from "@/link/types";
 import { api, attempt } from "@/state/link";
 import { ago } from "@/state/time";
@@ -16,6 +16,11 @@ export function Notes({ panel, space, me, label = true }: { panel: PanelView; sp
   const acts = space.can === "own" || space.can === "edit";
   const notes = panel.notes ?? [];
   if (!acts && !notes.length) return null;
+  const remove = (id: string, name: string, words: string) =>
+    Alert.alert("Remove the note from " + name + "?", words, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Remove", style: "destructive", onPress: () => void attempt(api["spaces.removeNote"](panel.id, id)) },
+    ]);
   const add = async () => {
     const note = text.trim();
     if (!note || saving) return;
@@ -37,7 +42,7 @@ export function Notes({ panel, space, me, label = true }: { panel: PanelView; sp
                 </T>
                 <T variant="callout">{note.text}</T>
               </View>
-              {(note.by === me || space.can === "own") && <IconButton icon={Trash2} label={"Remove note by " + note.name} color={colors.muted} onPress={() => void attempt(api["spaces.removeNote"](panel.id, note.id))} />}
+              {(note.by === me || space.can === "own") && <IconButton icon={Trash2} label={"Remove note by " + note.name} color={colors.muted} onPress={() => remove(note.id, note.name, note.text)} />}
             </View>
           ))}
         </Group>

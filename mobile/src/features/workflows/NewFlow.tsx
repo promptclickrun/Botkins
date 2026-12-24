@@ -10,7 +10,7 @@ import { useBots, useCan, useChats } from "@/state/hooks";
 import { api, attempt, hostView } from "@/state/link";
 import { useApp } from "@/state/store";
 import { hostOfId } from "@/state/unified";
-import { Loading, space, T, Tap, useTheme } from "@/ui";
+import { Loading, More, space, T, Tap, useTheme } from "@/ui";
 import { checkStarter, scriptSources } from "../../../../desktop/src/shared/checkStarter";
 import { FLOW_IDEAS, newFlowMessage } from "../../../../desktop/src/shared/flows";
 import { AskBot } from "./AskBot";
@@ -64,20 +64,19 @@ export function NewFlow({ botId }: { botId?: string }) {
       <View style={{ gap: space.sm }}>
         <Heading>Or set it up yourself</Heading>
         <View>
-          {canRoutine && bot && <Way icon={CalendarClock} title="On a schedule" text={"Pick the days and the time, and write what " + bot.name + " does."} onPress={() => router.push({ pathname: "/routine/edit", params: { id: "new", botId: bot.id } })} />}
-          {canWorkflow && <Way icon={SlidersHorizontal} title="When something happens" text="Pick what starts it and lay out the steps. It stays paused until you turn it on." onPress={() => void create({ name: "Untitled flow", enabled: false, ...starter() })} />}
+          {canRoutine && bot && <Way icon={CalendarClock} title="On a schedule" text="Pick the days and time." onPress={() => router.push({ pathname: "/routine/edit", params: { id: "new", botId: bot.id } })} />}
+          {canWorkflow && <Way icon={SlidersHorizontal} title="When something happens" text="Pick what starts it. Paused until you turn it on." onPress={() => void create({ name: "Untitled flow", enabled: false, ...starter() })} />}
         </View>
       </View>
       {canWorkflow && localBot && (
-        <View style={{ gap: space.sm }}>
-          <Heading>Start from an example</Heading>
+        <More title="Start from an example">
           <View>
-            <Way title="Scheduled check" text="Checks the date each morning and asks for a brief only on the first of the month. Starts paused so you can edit the rule." onPress={() => void create(checkStarter(localBot.id))} />
+            <Way title="Scheduled check" text="A brief on the first of each month. Starts paused." onPress={() => void create(checkStarter(localBot.id))} />
             {sources.map((s) => (
               <Way key={s.id} title={"After " + s.name} text={"Asks " + (bots.find((b) => b.id === s.botId)?.name ?? "its bot") + " only when the script finds something. Starts paused."} onPress={() => void create(checkStarter(s.botId, s))} />
             ))}
           </View>
-        </View>
+        </More>
       )}
     </FacePage>
   );

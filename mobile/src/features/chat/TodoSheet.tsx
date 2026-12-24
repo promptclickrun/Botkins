@@ -2,7 +2,6 @@
 // The sheet opens at half height and drags up to the full screen, like a held message's
 // drawer, so a long list is never cut off. It reads the chat live, so steps tick while it is open.
 import { router, useLocalSearchParams } from "expo-router";
-import { ListChecks } from "lucide-react-native";
 import { useEffect } from "react";
 import { Button, EmptyState, Sheet } from "@/ui";
 import { useWatchedChat } from "@/state/hooks";
@@ -32,7 +31,7 @@ export function TodoBody({ chatId, send, close }: { chatId: string; send?: (text
   if (!todos?.length)
     return (
       <Sheet title="Todos">
-        <EmptyState icon={ListChecks} title="No todos right now" action="Back" onAction={close} />
+        <EmptyState title="No todos right now" />
       </Sheet>
     );
 

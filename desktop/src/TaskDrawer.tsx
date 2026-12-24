@@ -26,6 +26,7 @@ import { Button } from "glisse";
 import { BotAvatar } from "./Avatar";
 import { RichText } from "./RichText";
 import { useAsk } from "./Pages";
+import { More } from "./SettingsRows";
 import { StopExternalTask } from "./StopExternalTask";
 import { externalActors } from "./shared/externalActors";
 import { useExternalActors } from "./useExternalActors";
@@ -60,6 +61,8 @@ import { PipelinePicker, TaskPipelinePanel } from "./TaskPipeline";
 
 const api = window.botkins;
 const priorities: TaskPriority[] = ["low", "normal", "high", "urgent"];
+/** A stage in words: "working" reads "Working". */
+const statusLabel = (status: string) => (status ? status[0].toUpperCase() + status.slice(1) : "");
 const statusOptions: TaskStatus[] = ["later", "ready", "review", "blocked", "done"];
 
 export type TaskDraft = {
@@ -163,7 +166,6 @@ export function TaskDrawer({
   const [changeNote, setChangeNote] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [notes, setNotes] = useState<TaskWorkingNote[]>([]);
-  const [loadingNotes, setLoadingNotes] = useState(false);
   const [reviewerPicker, setReviewerPicker] = useState("");
   const dialogs = useAsk();
   const [saving, setSaving] = useState(false);
@@ -238,7 +240,6 @@ export function TaskDrawer({
       setNotes([]);
       return;
     }
-    setLoadingNotes(true);
     void api
       .taskNotes(current.id)
       .then((list) => {
@@ -246,9 +247,6 @@ export function TaskDrawer({
       })
       .catch(() => {
         if (alive) setNotes([]);
-      })
-      .finally(() => {
-        if (alive) setLoadingNotes(false);
       });
     return () => {
       alive = false;
@@ -289,10 +287,11 @@ export function TaskDrawer({
   const currentProject = useMemo(() => (current?.projectId ? projects.find((p) => p.id === current.projectId) : undefined), [current?.projectId, projects]);
   const showShipMergeRules = useMemo(() => {
     if (kind === "epic") return false;
+    if (shipBypass !== "inherit") return true;
     if (selectedProject && (selectedProject.folder || selectedProject.folders?.length || selectedProject.defaultPipelineId || selectedProject.shipBypassRules)) return true;
     const effPipe = pipelineId || pipelineIdOf({ id: current?.id ?? "new", status: current?.status ?? "later", parentId: parentId || undefined, projectId: projectId || undefined, pipelineId: current?.pipelineId }, { tasks: state.tasks ?? [], projects });
     return Boolean(effPipe || current?.branch || current?.prUrl || typeof current?.shipBypassRules === "boolean");
-  }, [kind, selectedProject, pipelineId, current, parentId, projectId, state.tasks, projects]);
+  }, [kind, shipBypass, selectedProject, pipelineId, current, parentId, projectId, state.tasks, projects]);
 
   if (!editing) return null;
 
@@ -402,10 +401,8 @@ export function TaskDrawer({
         res?.deliveryNote
           ? res.deliveryNote
           : res?.delivery === "steered"
-            ? "Steered live into the active turn."
-            : res?.delivery === "coalescing"
-              ? "Queued to steer with recent updates."
-              : "Queued for the next turn or stage.",
+            ? "Sent. The bot has it now."
+            : "Sent. The bot reads it at its next turn.",
       );
     } catch (err) {
       fail(err);
@@ -415,6 +412,106 @@ export function TaskDrawer({
   }
 
   const recentMessages = linkedChat?.messages?.filter((m) => m.text?.trim()).slice(-4) ?? [];
+
+  // The fields that change place: in sight when the task was started from them, under More otherwise.
+  const placed = isNew && "status" in editing && !!((editing as TaskDraft).projectId || (editing as TaskDraft).parentId);
+  const startProject = projects.find((p) => p.id === (current?.projectId ?? editing.projectId ?? draftEpic?.projectId));
+  const startsBypassed = isOwner && (current?.shipBypassRules ?? !!startProject?.shipBypassRules);
+  // Access stays in sight: said outside the fold for whatever is chosen now.
+  const allowsBypass = isOwner && kind !== "epic" && (shipBypass === "bypass" || (shipBypass === "inherit" && !!selectedProject?.shipBypassRules));
+  const startedWithFiles = !!current?.attachments?.length;
+  const projectField = (
+    <label>
+      Project
+      <select value={projectId} disabled={currentRunning} onChange={(e) => setProjectId(e.target.value)}>
+        <option value="">No project</option>
+        {projects.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const epicField = (
+    <label>
+      Epic
+      <select
+        value={parentId}
+        disabled={currentRunning}
+        onChange={(e) => {
+          const nextId = e.target.value;
+          setParentId(nextId);
+          const picked = epicMap.get(nextId);
+          if (picked) {
+            if (!projectId && picked.projectId) setProjectId(picked.projectId);
+            if (!orchestrator) {
+              const epOrch = effectiveOrchestrator(picked);
+              if (epOrch) setOrchestrator(epOrch);
+            }
+          }
+        }}
+      >
+        <option value="">Standalone task</option>
+        {epics
+          .filter((ep) => ep.id !== current?.id && (ep.status !== "done" || ep.id === parentId))
+          .map((ep) => (
+            <option key={ep.id} value={ep.id}>
+              {ep.title + (ep.status === "done" ? " (Done)" : "")}
+            </option>
+          ))}
+      </select>
+    </label>
+  );
+  const attachmentsBox = (
+    <div className="task-attachments-box">
+      <div className="task-attachments-head">
+        <small>Attachments{attachments.length ? ` (${attachments.length})` : ""}</small>
+        <button
+          type="button"
+          className="btn soft small"
+          disabled={attachments.length >= 10}
+          onClick={() =>
+            void api
+              .chooseFiles()
+              .then((picked) => {
+                if (!picked?.length) return;
+                setAttachments((prev) => {
+                  const seen = new Set(prev.map((a) => a.path));
+                  const merged = [...prev];
+                  for (const file of picked) {
+                    if (merged.length >= 10 || seen.has(file.path)) continue;
+                    seen.add(file.path);
+                    merged.push(file);
+                  }
+                  return merged;
+                });
+              })
+              .catch(fail)
+          }
+        >
+          <Paperclip size={13} aria-hidden="true" /> Attach files
+        </button>
+      </div>
+      {attachments.length > 0 && (
+        <ul className="task-attachments-list">
+          {attachments.map((file) => (
+            <li key={file.path} className="task-attachment-chip">
+              <FileText size={13} aria-hidden="true" />
+              <span title={file.path}>{file.name}</span>
+              <button
+                type="button"
+                aria-label={"Remove " + file.name}
+                onClick={() => setAttachments((prev) => prev.filter((item) => item.path !== file.path))}
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 
   return (
     <div className="task-drawer-backdrop" onClick={onClose}>
@@ -429,7 +526,7 @@ export function TaskDrawer({
           <div className="task-drawer-head-title">
             {current && <span className="task-key-badge">{taskShortKey(current)}</span>}
             <h2>{current ? (kind === "epic" ? "Epic" : "Task") : kind === "epic" ? "New epic" : "New task"}</h2>
-            {current && <span className={"task-status-pill status-" + current.status}>{current.status}</span>}
+            {current && <span className={"task-status-pill status-" + current.status}>{statusLabel(current.status)}</span>}
           </div>
           <button type="button" className="btn quiet small" aria-label="Close drawer" onClick={onClose}>
             <X size={18} />
@@ -449,7 +546,7 @@ export function TaskDrawer({
                     disabled={retryingBypass}
                     onClick={() => void enableBypassAndRetry(current)}
                   >
-                    <RotateCcw size={13} aria-hidden="true" /> {retryingBypass ? "Retrying…" : "Enable bypass & Retry"}
+                    <RotateCcw size={13} aria-hidden="true" /> {retryingBypass ? "Retrying…" : "Bypass rules and retry"}
                   </button>
                   <button
                     type="button"
@@ -510,7 +607,7 @@ export function TaskDrawer({
                       rows={3}
                       maxLength={4000}
                       autoFocus
-                      placeholder="Explain what to fix. Bot assignees continue in the same thread."
+                      placeholder="Explain what to fix. Bot assignees continue in the same chat."
                       value={changeNote}
                       onChange={(e) => setChangeNote(e.target.value)}
                     />
@@ -542,73 +639,6 @@ export function TaskDrawer({
             </FrostCard>
           )}
 
-          {/* Live updates / Add an update box */}
-          {current && api.interjectTask && (
-            <div className="task-updates-card">
-              <div className="task-drawer-card-head">
-                <span>
-                  <Send size={14} aria-hidden="true" /> Add an update
-                  {current.updates?.length ? ` (${current.updates.length})` : ""}
-                </span>
-                <div className="task-update-kind-group" role="group" aria-label="Update kind">
-                  <button
-                    type="button"
-                    className={"btn small " + (updateKind === "update" ? "primary" : "soft")}
-                    onClick={() => setUpdateKind("update")}
-                  >
-                    Update
-                  </button>
-                  <button
-                    type="button"
-                    className={"btn small " + (updateKind === "correction" ? "primary" : "soft")}
-                    onClick={() => setUpdateKind("correction")}
-                  >
-                    Correction
-                  </button>
-                </div>
-              </div>
-              <div className="task-update-compose">
-                <textarea
-                  rows={2}
-                  maxLength={4000}
-                  aria-label="Add an update"
-                  placeholder={currentRunning ? "Steer the working agent with a live update or correction…" : "Queue an update for the next turn or stage…"}
-                  value={updateText}
-                  onChange={(e) => setUpdateText(e.target.value)}
-                />
-                <div className="task-update-compose-foot">
-                  <small className="task-update-hint">
-                    {updateFeedback ?? (currentRunning ? "Steers live on Botkins, Copilot, and ChatGPT; queues on other harnesses." : "Included at the top of the next turn or stage prompt.")}
-                  </small>
-                  <button
-                    type="button"
-                    className="btn primary small"
-                    disabled={sendingUpdate || !updateText.trim()}
-                    onClick={() => void sendUpdate()}
-                  >
-                    <Send size={13} aria-hidden="true" /> {sendingUpdate ? "Sending…" : "Send update"}
-                  </button>
-                </div>
-              </div>
-              {!!current.updates?.length && (
-                <ul className="task-updates-list">
-                  {current.updates.slice(-8).reverse().map((u) => (
-                    <li key={u.id} className="task-update-item">
-                      <div className="task-update-meta">
-                        <strong>{u.byName}</strong>
-                        <span className="task-update-kind-tag">{u.kind.replace("_", " ")}</span>
-                        <span className={"task-update-delivery delivery-" + (u.delivery ?? "queued")}>
-                          {u.deliveryNote || (u.delivery === "steered" ? "Steered live" : u.delivery === "coalescing" ? "Coalescing" : "Queued")}
-                        </span>
-                      </div>
-                      <p>{u.text}</p>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-
           {/* Core fields */}
           <label>
             Title
@@ -622,38 +652,119 @@ export function TaskDrawer({
             />
           </label>
 
-          <div className="task-drawer-grid">
-            <label>
-              Type
-              <select
-                value={kind}
-                disabled={currentRunning}
-                onChange={(e) => {
-                  const next = e.target.value as TaskKind;
-                  setKind(next);
-                  if (next === "epic") {
-                    setParentId("");
-                    setAssignee(null);
-                  }
-                }}
-              >
-                <option value="task">Task</option>
-                <option value="epic">Epic</option>
-              </select>
-            </label>
-            <label>
-              Priority
-              <select value={priority} onChange={(e) => setPriority(e.target.value as TaskPriority)}>
-                {priorities.map((p) => (
-                  <option key={p} value={p}>
-                    {p[0].toUpperCase() + p.slice(1)}
-                  </option>
+          {/* What the task came to: its result, pull request, chat and notes */}
+          {current?.result && current.status !== "working" && (
+            <div className="task-result panel-prose">
+              <small>Latest result</small>
+              <RichText text={current.result} />
+            </div>
+          )}
+
+          {/* PR summary */}
+          {prUrl && (
+            <div className="task-drawer-card">
+              <div className="task-drawer-card-head">
+                <span>
+                  <GitPullRequest size={14} aria-hidden="true" /> Pull request
+                </span>
+                <button type="button" className="btn quiet small" onClick={() => void api.openLink(prUrl)}>
+                  <ExternalLink size={13} aria-hidden="true" /> Open
+                </button>
+              </div>
+              <small className="task-drawer-pr-url">{prUrl}</small>
+            </div>
+          )}
+
+          {/* The chat: its last messages, and the way in */}
+          {linkedChat && (
+            <div className="task-drawer-card">
+              <div className="task-drawer-card-head">
+                <span>
+                  <MessageCircle size={14} aria-hidden="true" /> Chat · {linkedChat.title}
+                </span>
+                {current?.status === "working" && current.chatId === linkedChat.id && <StopExternalTask chat={linkedChat} state={state} fail={fail} />}
+                <button type="button" className="btn soft small" onClick={() => openChat(linkedChat.id)}>
+                  Open chat
+                </button>
+              </div>
+              {recentMessages.length > 0 ? (
+                <ul className="task-thread-preview">
+                  {recentMessages.map((msg, idx) => (
+                    <li key={idx} className={"role-" + msg.role}>
+                      <strong>{msg.role === "user" ? "Prompt" : "Reply"}</strong>
+                      <p>{msg.text.slice(0, 240)}{msg.text.length > 240 ? "…" : ""}</p>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="epic-children-empty">No messages yet.</p>
+              )}
+            </div>
+          )}
+
+          {/* Working notes, once there are any */}
+          {current && notes.length > 0 && (
+            <div className="task-drawer-card">
+              <div className="task-drawer-card-head">
+                <span>
+                  <StickyNote size={14} aria-hidden="true" /> Working notes ({notes.length})
+                </span>
+              </div>
+              <ul className="task-notes-list">
+                {notes.map((n) => (
+                  <li key={n.id} className={"note-kind-" + n.kind}>
+                    <span className="note-badge">{n.kind}</span>
+                    <span>{n.text}</span>
+                    <small>{n.by}</small>
+                  </li>
                 ))}
-              </select>
-            </label>
+              </ul>
+            </div>
+          )}
+
+          <label>
+            Description
+            <textarea
+              name="body"
+              rows={5}
+              maxLength={100000}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              placeholder="Acceptance criteria, context, links, or specs"
+            />
+          </label>
+
+          <div className="task-drawer-grid">
+            {kind !== "epic" && (
+              <label>
+                Assignee
+                <select value={encodeActor(assignee)} disabled={currentRunning} onChange={(e) => setAssignee(decodeActor(e.target.value))}>
+                  <option value="">Unassigned</option>
+                  {assignee?.kind === "external" && !external.some(a => a.id === assignee.id) && (
+                    <option value={encodeActor(assignee)} disabled>{actorDisplayName(assignee, state.bots, people)} (unavailable)</option>
+                  )}
+                  {directory.error && <option disabled>{directory.error}</option>}
+                  {externalOptions}
+                  <optgroup label="Bots">
+                    {state.bots.map((b) => (
+                      <option key={"bot:" + b.id} value={"bot:" + b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="People">
+                    {people.map((p) => (
+                      <option key={"person:" + p.id} value={"person:" + p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
+              </label>
+            )}
             {isNew && kind !== "epic" ? (
               <label>
-                Start lane
+                Start
                 <select value={status === "ready" ? "ready" : "later"} onChange={(e) => setStatus(e.target.value as TaskStatus)}>
                   <option value="ready">Ready</option>
                   <option value="later">Later</option>
@@ -688,80 +799,176 @@ export function TaskDrawer({
                   ))}
                 </select>
               </label>
-            ) : (
-              <div />
+            ) : null}
+            {!isNew && (
+              <label>
+                Priority
+                <select value={priority} onChange={(e) => setPriority(e.target.value as TaskPriority)}>
+                  {priorities.map((p) => (
+                    <option key={p} value={p}>
+                      {p[0].toUpperCase() + p.slice(1)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {kind === "epic" && isNew && projectField}
+            {kind === "epic" && (
+              <label>
+                Target date
+                <input
+                  type="date"
+                  value={targetDate}
+                  onChange={(e) => setTargetDate(e.target.value)}
+                />
+              </label>
             )}
           </div>
 
-          <label>
-            Description
-            <textarea
-              name="body"
-              rows={5}
-              maxLength={100000}
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              placeholder="Acceptance criteria, context, links, or specs"
-            />
-          </label>
+          {/* Where a new task goes, when it was started from a project or an epic */}
+          {placed && kind !== "epic" && <div className="task-drawer-grid two">{projectField}{epicField}</div>}
+          {startedWithFiles && attachmentsBox}
 
-          {api.setTaskPipeline && (kind === "epic" || isNew || !current?.stageId) && (
-            <PipelinePicker
-              state={state}
-              projectId={projectId || null}
-              value={pipelineId}
-              disabled={currentRunning}
-              label={kind === "epic" ? "Pipeline for its tasks" : "Pipeline"}
-              noneLabel={
-                kind === "epic"
-                  ? "None (plain lanes)"
-                  : (() => {
-                      const inherited = findPipeline(
-                        state.workflows,
-                        pipelineIdOf({ id: "new", status: "later", parentId: parentId || undefined, projectId: projectId || undefined }, { tasks: state.tasks ?? [], projects }),
-                      );
-                      return inherited ? "From its " + (parentId && epicMap.get(parentId)?.pipelineId ? "epic" : "project") + ": " + inherited.name : "None (plain lanes)";
-                    })()
-              }
-              onChange={(id) => {
-                setPipelineId(id);
-                // A task already on the board enters or leaves the pipeline at once.
-                if (current && current.kind !== "epic" && api.setTaskPipeline) void runAction(() => api.setTaskPipeline!(current.id, id || null));
-              }}
-            />
+          {/* Epic child tasks */}
+          {current?.kind === "epic" && (
+            <div className="epic-children-box">
+              <div className="epic-children-head">
+                <small>
+                  <Layers size={12} aria-hidden="true" /> Tasks ({children.length})
+                </small>
+                <button
+                  type="button"
+                  className="btn soft small"
+                  onClick={() => onOpenNew({ status: "ready", kind: "task", parentId: current.id, projectId: current.projectId })}
+                >
+                  <Plus size={13} /> Add task
+                </button>
+              </div>
+              {children.length > 0 ? (
+                <ul className="epic-children-list">
+                  {children.map((child) => (
+                    <li key={child.id}>
+                      <button type="button" className="epic-child-row" onClick={() => onOpenTask(child)}>
+                        <span className={"epic-child-dot status-" + child.status} aria-hidden="true" />
+                        <span className="epic-child-title">{child.title}</span>
+                        <small>
+                          {actorDisplayName(effectiveAssignee(child), state.bots, people)} · {statusLabel(child.status)}
+                        </small>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="epic-children-empty">No tasks in this epic yet.</p>
+              )}
+            </div>
           )}
 
-          {/* Actor roles section */}
-          <fieldset className="task-roles-fieldset">
-            <legend>Roles</legend>
+          {/* Live updates / Add an update box */}
+          {current && api.interjectTask && (
+            <div className="task-updates-card">
+              <div className="task-drawer-card-head">
+                <span>
+                  <Send size={14} aria-hidden="true" /> Add an update
+                  {current.updates?.length ? ` (${current.updates.length})` : ""}
+                </span>
+                <div className="segmented" role="group" aria-label="Update kind">
+                  <button
+                    type="button"
+                    aria-pressed={updateKind === "update"}
+                    onClick={() => setUpdateKind("update")}
+                  >
+                    Update
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={updateKind === "correction"}
+                    onClick={() => setUpdateKind("correction")}
+                  >
+                    Correction
+                  </button>
+                </div>
+              </div>
+              <div className="task-update-compose">
+                <textarea
+                  rows={2}
+                  maxLength={4000}
+                  aria-label="Add an update"
+                  placeholder="Tell the bot what changed"
+                  value={updateText}
+                  onChange={(e) => setUpdateText(e.target.value)}
+                />
+                <div className="task-update-compose-foot">
+                  <small className="task-update-hint">
+                    {updateFeedback ?? (currentRunning ? "Some bots read it now, others at their next turn." : "The bot reads it at its next turn.")}
+                  </small>
+                  <button
+                    type="button"
+                    className="btn soft small"
+                    disabled={sendingUpdate || !updateText.trim()}
+                    onClick={() => void sendUpdate()}
+                  >
+                    <Send size={13} aria-hidden="true" /> {sendingUpdate ? "Sending…" : "Send"}
+                  </button>
+                </div>
+              </div>
+              {!!current.updates?.length && (
+                <ul className="task-updates-list">
+                  {current.updates.slice(-8).reverse().map((u) => (
+                    <li key={u.id} className="task-update-item">
+                      <div className="task-update-meta">
+                        <strong>{u.byName}</strong>
+                        <span className="task-update-kind-tag">{u.kind.replace("_", " ")}</span>
+                        <span className={"task-update-delivery delivery-" + (u.delivery ?? "queued")}>
+                          {u.deliveryNote || (u.delivery === "steered" ? "Read now" : "Next turn")}
+                        </span>
+                      </div>
+                      <p>{u.text}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {allowsBypass && <small className="task-ship-bypass-note" role="status">Ship can merge past branch rules once required checks pass.</small>}
+
+          {/* Everything else a task can have. Open from the start when Ship may merge past branch rules. */}
+          <More key={"more-" + editKey} label={current ? "More" : "More options"} open={startsBypassed}>
+            {!startedWithFiles && attachmentsBox}
             <div className="task-drawer-grid two">
-              {kind !== "epic" && (
+              {!(kind === "epic" ? isNew : placed) && projectField}
+              {!placed && kind !== "epic" && epicField}
+              {isNew && (
                 <label>
-                  Assignee
-                  <select value={encodeActor(assignee)} disabled={currentRunning} onChange={(e) => setAssignee(decodeActor(e.target.value))}>
-                    <option value="">Unassigned</option>
-                    {assignee?.kind === "external" && !external.some(a => a.id === assignee.id) && (
-                      <option value={encodeActor(assignee)} disabled>{actorDisplayName(assignee, state.bots, people)} (unavailable)</option>
-                    )}
-                    {directory.error && <option disabled>{directory.error}</option>}
-                    {externalOptions}
-                    <optgroup label="Bots">
-                      {state.bots.map((b) => (
-                        <option key={"bot:" + b.id} value={"bot:" + b.id}>
-                          {b.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="People">
-                      {people.map((p) => (
-                        <option key={"person:" + p.id} value={"person:" + p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </optgroup>
+                  Priority
+                  <select value={priority} onChange={(e) => setPriority(e.target.value as TaskPriority)}>
+                    {priorities.map((p) => (
+                      <option key={p} value={p}>
+                        {p[0].toUpperCase() + p.slice(1)}
+                      </option>
+                    ))}
                   </select>
                 </label>
               )}
+              <label>
+                Type
+                <select
+                  value={kind}
+                  disabled={currentRunning}
+                  onChange={(e) => {
+                    const next = e.target.value as TaskKind;
+                    setKind(next);
+                    if (next === "epic") {
+                      setParentId("");
+                      setAssignee(null);
+                    }
+                  }}
+                >
+                  <option value="task">Task</option>
+                  <option value="epic">Epic</option>
+                </select>
+              </label>
               <label>
                 Orchestrator
                 <select value={encodeActor(orchestrator)} onChange={(e) => setOrchestrator(decodeActor(e.target.value))}>
@@ -783,10 +990,8 @@ export function TaskDrawer({
                 </select>
               </label>
             </div>
-
             {kind !== "epic" && (
               <div className="task-reviewers-editor">
-                {dialogs.node}
                 <div className="task-reviewers-head">
                   <span>Reviewers</span>
                   <select
@@ -843,273 +1048,76 @@ export function TaskDrawer({
                 </select>
               </div>
             )}
-          </fieldset>
-
-          {/* Project, Epic, Target date */}
-          <div className="task-drawer-grid">
-            <label>
-              Project
-              <select value={projectId} disabled={currentRunning} onChange={(e) => setProjectId(e.target.value)}>
-                <option value="">No project</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {kind !== "epic" ? (
-              <label>
-                Epic
-                <select
-                  value={parentId}
-                  disabled={currentRunning}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    setParentId(nextId);
-                    const picked = epicMap.get(nextId);
-                    if (picked) {
-                      if (!projectId && picked.projectId) setProjectId(picked.projectId);
-                      if (!orchestrator) {
-                        const epOrch = effectiveOrchestrator(picked);
-                        if (epOrch) setOrchestrator(epOrch);
-                      }
-                    }
-                  }}
-                >
-                  <option value="">Standalone task</option>
-                  {epics
-                    .filter((ep) => ep.id !== current?.id && (ep.status !== "done" || ep.id === parentId))
-                    .map((ep) => (
-                      <option key={ep.id} value={ep.id}>
-                        {ep.title + (ep.status === "done" ? " (Done)" : "")}
-                      </option>
-                    ))}
-                </select>
-              </label>
-            ) : (
-              <label>
-                Target date
-                <input
-                  type="date"
-                  value={targetDate}
-                  onChange={(e) => setTargetDate(e.target.value)}
-                />
-              </label>
-            )}
-          </div>
-
-          {showShipMergeRules && isOwner && (
-            <div className="task-ship-bypass">
-              <span className="task-ship-bypass-label">Ship merge rules</span>
-              <div className="task-ship-bypass-group" role="group" aria-label="Ship merge rules">
-                {(
-                  [
-                    ["inherit", `Inherit (${selectedProject?.shipBypassRules ? "On" : "Off"})`],
-                    ["bypass", "Bypass rules"],
-                    ["require", "Require rules"],
-                  ] as const
-                ).map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    className={"btn small " + (shipBypass === value ? "primary" : "soft")}
-                    aria-pressed={shipBypass === value}
-                    disabled={saving}
-                    onClick={() => setShipBypass(value)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <small className="task-ship-bypass-note">
-                {shipBypass === "bypass"
-                  ? "Allows Ship to bypass branch rules once required checks pass."
-                  : shipBypass === "require"
-                    ? "Requires normal branch rules on Ship, even if the project enables bypass."
-                    : selectedProject?.shipBypassRules
-                      ? "Inherits project setting: bypass branch rules when required checks pass."
-                      : "Inherits project setting: normal branch rules apply on Ship."}
-              </small>
-            </div>
-          )}
-
-          {/* Attachments */}
-          <div className="task-attachments-box">
-            <div className="task-attachments-head">
-              <small>Attachments{attachments.length ? ` (${attachments.length})` : ""}</small>
-              <button
-                type="button"
-                className="btn soft small"
-                disabled={attachments.length >= 10}
-                onClick={() =>
-                  void api
-                    .chooseFiles()
-                    .then((picked) => {
-                      if (!picked?.length) return;
-                      setAttachments((prev) => {
-                        const seen = new Set(prev.map((a) => a.path));
-                        const merged = [...prev];
-                        for (const file of picked) {
-                          if (merged.length >= 10 || seen.has(file.path)) continue;
-                          seen.add(file.path);
-                          merged.push(file);
-                        }
-                        return merged;
-                      });
-                    })
-                    .catch(fail)
+            {api.setTaskPipeline && (kind === "epic" || isNew || !current?.stageId) && (
+              <PipelinePicker
+                state={state}
+                projectId={projectId || null}
+                value={pipelineId}
+                disabled={currentRunning}
+                label={kind === "epic" ? "Pipeline for its tasks" : "Pipeline"}
+                noneLabel={
+                  kind === "epic"
+                    ? "None (plain lanes)"
+                    : (() => {
+                        const inherited = findPipeline(
+                          state.workflows,
+                          pipelineIdOf({ id: "new", status: "later", parentId: parentId || undefined, projectId: projectId || undefined }, { tasks: state.tasks ?? [], projects }),
+                        );
+                        return inherited ? "From its " + (parentId && epicMap.get(parentId)?.pipelineId ? "epic" : "project") + ": " + inherited.name : "None (plain lanes)";
+                      })()
                 }
-              >
-                <Paperclip size={13} aria-hidden="true" /> Attach files
-              </button>
-            </div>
-            {attachments.length > 0 && (
-              <ul className="task-attachments-list">
-                {attachments.map((file) => (
-                  <li key={file.path} className="task-attachment-chip">
-                    <FileText size={13} aria-hidden="true" />
-                    <span title={file.path}>{file.name}</span>
-                    <button
-                      type="button"
-                      aria-label={"Remove " + file.name}
-                      onClick={() => setAttachments((prev) => prev.filter((item) => item.path !== file.path))}
-                    >
-                      <X size={12} aria-hidden="true" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
+                onChange={(id) => {
+                  setPipelineId(id);
+                  // A task already on the board enters or leaves the pipeline at once.
+                  if (current && current.kind !== "epic" && api.setTaskPipeline) void runAction(() => api.setTaskPipeline!(current.id, id || null));
+                }}
+              />
             )}
-          </div>
 
-          {/* PR summary */}
-          {prUrl && (
-            <div className="task-drawer-card">
-              <div className="task-drawer-card-head">
-                <span>
-                  <GitPullRequest size={14} aria-hidden="true" /> Linked Pull Request
-                </span>
-                <button type="button" className="btn quiet small" onClick={() => void api.openLink(prUrl)}>
-                  <ExternalLink size={13} aria-hidden="true" /> Open PR
-                </button>
+            {showShipMergeRules && isOwner && (
+              <div className="task-ship-bypass">
+                <span className="task-ship-bypass-label">Ship merge rules</span>
+                <div className="segmented" role="group" aria-label="Ship merge rules">
+                  {(
+                    [
+                      ["inherit", `Inherit (${selectedProject?.shipBypassRules ? "On" : "Off"})`],
+                      ["bypass", "Bypass rules"],
+                      ["require", "Require rules"],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={shipBypass === value}
+                      disabled={saving}
+                      onClick={() => setShipBypass(value)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <small className="task-drawer-pr-url">{prUrl}</small>
-            </div>
-          )}
+            )}
 
-          {/* Result */}
-          {current?.result && current.status !== "working" && (
-            <div className="task-result panel-prose">
-              <small>Latest result</small>
-              <RichText text={current.result} />
-            </div>
-          )}
-
-          {/* Linked thread transcript preview & jump */}
-          {linkedChat && (
-            <div className="task-drawer-card">
-              <div className="task-drawer-card-head">
-                <span>
-                  <MessageCircle size={14} aria-hidden="true" /> Linked thread · {linkedChat.title}
-                </span>
-                {current?.status === "working" && current.chatId === linkedChat.id && <StopExternalTask chat={linkedChat} state={state} fail={fail} />}
-                <button type="button" className="btn soft small" onClick={() => openChat(linkedChat.id)}>
-                  Jump to thread
-                </button>
-              </div>
-              {recentMessages.length > 0 ? (
-                <ul className="task-thread-preview">
-                  {recentMessages.map((msg, idx) => (
-                    <li key={idx} className={"role-" + msg.role}>
-                      <strong>{msg.role === "user" ? "Prompt" : "Reply"}</strong>
-                      <p>{msg.text.slice(0, 240)}{msg.text.length > 240 ? "…" : ""}</p>
+            {/* History */}
+            {!!current?.history?.length && (
+              <div className="task-history">
+                <small>History</small>
+                <ul>
+                  {current.history.slice(-10).reverse().map((h, idx) => (
+                    <li key={h.at + "-" + idx}>
+                      <span>
+                        <strong>{h.byName ?? h.by}</strong> {statusLabel(h.from)} → {statusLabel(h.to)}
+                      </span>
+                      {h.note && <p>{h.note}</p>}
                     </li>
                   ))}
                 </ul>
-              ) : (
-                <p className="epic-children-empty">No messages in thread yet.</p>
-              )}
-            </div>
-          )}
-
-          {/* Working notes */}
-          {current && (
-            <div className="task-drawer-card">
-              <div className="task-drawer-card-head">
-                <span>
-                  <StickyNote size={14} aria-hidden="true" /> Working notes ({notes.length})
-                </span>
               </div>
-              {loadingNotes ? (
-                <p className="epic-children-empty">Loading notes…</p>
-              ) : notes.length > 0 ? (
-                <ul className="task-notes-list">
-                  {notes.map((n) => (
-                    <li key={n.id} className={"note-kind-" + n.kind}>
-                      <span className="note-badge">{n.kind}</span>
-                      <span>{n.text}</span>
-                      <small>{n.by}</small>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="epic-children-empty">No working notes on this task.</p>
-              )}
-            </div>
-          )}
+            )}
 
-          {/* Epic child tasks */}
-          {current?.kind === "epic" && (
-            <div className="epic-children-box">
-              <div className="epic-children-head">
-                <small>
-                  <Layers size={12} aria-hidden="true" /> Child tasks ({children.length})
-                </small>
-                <button
-                  type="button"
-                  className="btn soft small"
-                  onClick={() => onOpenNew({ status: "ready", kind: "task", parentId: current.id, projectId: current.projectId })}
-                >
-                  <Plus size={13} /> Add child task
-                </button>
-              </div>
-              {children.length > 0 ? (
-                <ul className="epic-children-list">
-                  {children.map((child) => (
-                    <li key={child.id}>
-                      <button type="button" className="epic-child-row" onClick={() => onOpenTask(child)}>
-                        <span className={"epic-child-dot status-" + child.status} aria-hidden="true" />
-                        <span className="epic-child-title">{child.title}</span>
-                        <small>
-                          {actorDisplayName(effectiveAssignee(child), state.bots, people)} · {child.status}
-                        </small>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="epic-children-empty">No tasks in this epic yet.</p>
-              )}
-            </div>
-          )}
-
-          {/* History */}
-          {!!current?.history?.length && (
-            <div className="task-history">
-              <small>History</small>
-              <ul>
-                {current.history.slice(-10).reverse().map((h, idx) => (
-                  <li key={h.at + "-" + idx}>
-                    <span>
-                      <strong>{h.byName ?? h.by}</strong> {h.from} → {h.to}
-                    </span>
-                    {h.note && <p>{h.note}</p>}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+          </More>
+          {dialogs.node}
 
           {/* Delete confirmation pop-up inline bar (Colt's rule: every delete confirms before running) */}
           {confirmDelete && current && (
@@ -1124,7 +1132,7 @@ export function TaskDrawer({
                   className="btn danger small"
                   onClick={() => void runAction(() => api.deleteTask(current.id), true)}
                 >
-                  Confirm delete
+                  {current.kind === "epic" ? "Delete epic" : "Delete task"}
                 </button>
               </div>
             </div>
@@ -1140,7 +1148,7 @@ export function TaskDrawer({
               )}
               {current?.orchestrationChatId && current.orchestrationChatId !== linkedChat?.id && (
                 <button type="button" className="btn soft small" onClick={() => openChat(current.orchestrationChatId!)}>
-                  <MessageCircle size={14} aria-hidden="true" /> Orchestration chat
+                  <MessageCircle size={14} aria-hidden="true" /> Open orchestration chat
                 </button>
               )}
               {current && !currentRunning && !confirmDelete && (
@@ -1150,7 +1158,7 @@ export function TaskDrawer({
               )}
             </div>
             <Button type="submit" variant="filled" className="lg-compact" disabled={saving || !title.trim()}>
-              {current ? (currentRunning ? "Save & update" : "Save") : kind === "epic" ? "Add epic" : "Add task"}
+              {current ? "Save" : kind === "epic" ? "Add epic" : "Add task"}
             </Button>
           </footer>
         </form>

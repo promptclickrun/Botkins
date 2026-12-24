@@ -9,7 +9,7 @@ import { useApp } from "@/state/store";
 import { installHost } from "@/state/unified";
 import { BotAvatar, Button, EmptyState, Field, Group, Label, Loading, Page, Row, T, space } from "@/ui";
 import { useHostView } from "../settings/useFleet";
-import { assignmentPrompt, clearPrompt, currentPersonality, personalityCredit, personalityPanel, removePrompt, type PersonalityDraft } from "../../../../desktop/src/shared/personalities";
+import { assignmentPrompt, clearPrompt, personalityCredit, personalityInUse, personalityPanel, removePrompt, type PersonalityDraft } from "../../../../desktop/src/shared/personalities";
 
 type Prompt = { title: string; body: string; confirm: string; danger?: boolean };
 const discard = (done: () => void) => Alert.alert("Discard your changes?", undefined, [
@@ -99,11 +99,11 @@ function PersonalityList({ bot, online, market, chooseBot, toggle, copy, onDone 
     {draft ? <>
       <Field label="Name" value={draft.name} editable={!saving} onChangeText={name => setDraft({ ...draft, name })} />
       <Field area label="Personality" value={draft.text} editable={!saving} style={{ height: 230 }} onChangeText={text => setDraft({ ...draft, text })} />
-      <T variant="footnote" color="muted">This saves a library copy. Assign it when you want a bot to use it.</T>
+      <T variant="footnote" color="muted">Saves to your library. A bot uses it when you choose it.</T>
       <Button title="Save personality" disabled={locked || !draft.name.trim() || !draft.text.trim()} onPress={() => change({ op: "save", ...draft }, "Saved to your library.")} />
       <Button title="Cancel" disabled={saving} variant="ghost" onPress={() => dirty ? discard(() => setDraft(undefined)) : setDraft(undefined)} />
     </> : <>
-      {bot && <Group><Row title={bot.name} titleLines={0} subtitle={!market && library ? "Using " + currentPersonality(library) : "Install for this bot"}
+      {bot && <Group><Row title={bot.name} titleLines={0} subtitle={!market && library ? personalityInUse(library) : "Install for this bot"}
         leading={<BotAvatar bot={bot} size={42} />} chevron={!!chooseBot} onPress={chooseBot} disabled={saving} /></Group>}
       {detail ? <>
         <Button title={market ? "All personalities" : "Your library"} size="sm" variant="ghost" disabled={saving} onPress={() => { setDetail(false); void panel.select(); }} />
@@ -119,20 +119,20 @@ function PersonalityList({ bot, online, market, chooseBot, toggle, copy, onDone 
           {preview && <Button title="Save to library" disabled={locked} variant="secondary" onPress={() => change({ op: "install", token: preview.token }, "Saved to your library.")} />}
           {saved && <Group>
             <Row title="Edit" disabled={locked} chevron onPress={() => edit({ id: saved.id, revision: saved.revision, name: saved.name, text: saved.text })} />
-            <Row title="Remove" tone="danger" disabled={locked} onPress={() => change({ op: "remove", id: saved.id, revision: saved.revision }, "Removed from your library.", removePrompt(saved.name))} />
+            <Row title="Remove…" tone="danger" disabled={locked} onPress={() => change({ op: "remove", id: saved.id, revision: saved.revision }, "Removed from your library.", removePrompt(saved.name))} />
           </Group>}
         </>}
       </> : <>
-        <Label>{market ? "Market" : "Your library"}</Label>
+        <Label>{market ? "Marketplace" : "Your library"}</Label>
         {loading && online && <Loading />}
         {!!items?.length && <Group>{items.map(p => <Row key={p.id} title={p.name} subtitle={"summary" in p ? p.summary : undefined} titleLines={0} subtitleLines={0}
           trailing={!market && library?.activeId === p.id ? <Check size={18} /> : undefined} chevron disabled={locked} onPress={() => { setDetail(true); void panel.select(p.id); }} />)}</Group>}
-        {!loading && !items?.length && !error && <T color="muted">{market ? "No personalities in this catalog." : "Create a personality or install one from Market."}</T>}
+        {!loading && !items?.length && !error && <T color="muted">{market ? "No personalities in this catalog." : "Nothing here yet."}</T>}
         {!market && <Button title="New personality" icon={Plus} disabled={locked} onPress={() => edit({ name: "", text: "" })} />}
-        <Button title={market ? "Your library" : "Browse Market"} icon={market ? undefined : Store} disabled={saving} variant="secondary" onPress={toggle} />
-        {bot && !market && !!library?.current && <Group><Row title="Clear personality" tone="danger" disabled={locked} onPress={() => change({ op: "clear", previous: library.current }, "Personality cleared.", clearPrompt(bot.name))} /></Group>}
+        <Button title={market ? "Your library" : "Browse Marketplace"} icon={market ? undefined : Store} disabled={saving} variant="secondary" onPress={toggle} />
+        {bot && !market && !!library?.current && <Group><Row title="Clear personality…" tone="danger" disabled={locked} onPress={() => change({ op: "clear", previous: library.current }, "Personality cleared.", clearPrompt(bot.name))} /></Group>}
       </>}
-      {onDone && <Button variant="ghost" title="Back to profile files" disabled={saving} onPress={onDone} />}
+      {onDone && <Button variant="ghost" title="Back" disabled={saving} onPress={onDone} />}
     </>}
   </View>;
 }

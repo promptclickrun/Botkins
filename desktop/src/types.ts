@@ -4588,7 +4588,7 @@ export type Preferences = {
   linkPreviews?: boolean;
   /** The Botkins harness's model meter (providers/botkins/capabilities/meter.capability.mjs). Absent from an older computer. */
   modelMeter?: "auto" | "on" | "off";
-  /** The engine that runs the Botkins harness: botkins (the default) or legacy. An older computer says next or standard (read through harnessEngineOf). Absent from an older computer. */
+  /** The engine that runs the Botkins harness: botkins (the default) or legacy. An older computer says next or standard. Absent from an older computer. */
   harnessEngine?: import("./shared/harnessEngine").HarnessEngineValue;
   harnessPicked?: boolean;
   harnessEnginePicked?: boolean;

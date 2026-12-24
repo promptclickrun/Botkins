@@ -4,7 +4,7 @@ import { Alert, View } from "react-native";
 import type { MemoryExplainEntry, PeopleEntityKind, PersonFact, PersonPage as PersonPageData } from "@/link/types";
 import { useCapability } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { Badge, Button, EmptyState, Field, Group, Label, Loading, Page, radius, Row, space, T, useTheme } from "@/ui";
+import { Badge, Button, EmptyState, Field, Group, Label, Loading, More, Page, radius, Row, space, T, useTheme } from "@/ui";
 
 const PEOPLE_CAP = "people-graph-v1";
 
@@ -16,6 +16,8 @@ function formatSource(source: PersonFact["source"] | undefined): string {
   }
   return source.note || source.type;
 }
+
+const sure = (confidence: number | undefined) => Math.round((confidence ?? 0) * 100) + "% sure";
 
 export default function PersonPage() {
   const { slug = "", kind: rawKind = "person" } = useLocalSearchParams<{ slug: string; kind?: string }>();
@@ -133,7 +135,7 @@ export default function PersonPage() {
   }
 
   function confirmForgetFact(fact: PersonFact) {
-    Alert.alert("Forget this fact?", `Remove "${fact.text.slice(0, 140)}" from this page and prompts?`, [
+    Alert.alert("Forget this fact?", `"${fact.text.slice(0, 140)}" goes from this page and from what your bots read.`, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Forget",
@@ -152,7 +154,7 @@ export default function PersonPage() {
     if (!page?.found || !page.slug) return;
     const targetSlug = page.slug;
     const displayName = page.name ?? targetSlug;
-    Alert.alert(`Delete ${displayName}?`, `Remove ${displayName} from your People index and bot prompts immediately.`, [
+    Alert.alert(`Delete ${displayName}?`, `${displayName} goes from People and from what your bots read, right away.`, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete",
@@ -175,7 +177,7 @@ export default function PersonPage() {
     const displayName = page.name ?? targetSlug;
     Alert.alert(
       `Erase ${displayName} permanently?`,
-      `Scrub ${displayName} from all pages, daily logs, prompts, and undo copies. Affected open chats will restart and upkeep will not re-learn these facts.`,
+      `Every copy goes from pages, daily logs, prompts and undo history. Open chats that used it restart, and bots don't learn it again. You can't undo this.`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -220,19 +222,19 @@ export default function PersonPage() {
 
   return (
     <Page title={page.name ?? String(slug)}>
-      <Label>Details</Label>
       <Group>
         <View style={{ padding: space.md, gap: space.sm }}>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
-            <Badge label={kind === "group" ? "Group" : "Person"} tone="neutral" />
-            {page.closenessTier && <Badge label={page.closenessTier} tone={page.closenessTier === "Close" ? "accent" : "neutral"} />}
+            {kind === "group" && <Badge label="Group" tone="neutral" />}
+            {page.closenessTier && <Badge label={page.closenessTier} tone="neutral" />}
             {page.isChild && <Badge label="Child" tone="warning" />}
           </View>
-          {!!page.relation && <T variant="body" color="ink2">Relation: {page.relation}</T>}
-          {!!page.aliases?.length && <T variant="caption" color="ink2">Aliases: {page.aliases.join(", ")}</T>}
+          {!!page.relation && <T variant="body" color="ink2">{page.relation}</T>}
+          {!!page.aliases?.length && <T variant="caption" color="ink2">Also called {page.aliases.join(", ")}</T>}
           {!!page.summary && <T variant="body">{page.summary}</T>}
           <Button
-            title={editingMeta ? "Close edit" : "Edit details"}
+            title={editingMeta ? "Close" : "Edit"}
+            accessibilityLabel={editingMeta ? "Close editing" : "Edit details"}
             variant="secondary"
             size="sm"
             onPress={() => setEditingMeta((v) => !v)}
@@ -242,10 +244,10 @@ export default function PersonPage() {
         {editingMeta && (
           <View style={{ padding: space.md, gap: space.sm, borderTopWidth: 1, borderTopColor: colors.line }}>
             <Field label="Name" value={editName} onChangeText={setEditName} />
-            <Field label="Aliases" value={editAliases} onChangeText={setEditAliases} placeholder="Comma-separated" />
-            <Field label="Relation" value={editRelation} onChangeText={setEditRelation} />
-            <Field label="Summary (up to 80 chars)" value={editSummary} onChangeText={setEditSummary} />
-            <Button title="Save changes" disabled={busy} onPress={() => void saveMetadata()} />
+            <Field label="Other names" value={editAliases} onChangeText={setEditAliases} placeholder="Separate with commas" />
+            <Field label={kind === "group" ? "What kind of group" : "How you know them"} value={editRelation} onChangeText={setEditRelation} />
+            <Field label="In a few words" value={editSummary} onChangeText={setEditSummary} />
+            <Button title="Save" disabled={busy} onPress={() => void saveMetadata()} />
           </View>
         )}
       </Group>
@@ -254,8 +256,8 @@ export default function PersonPage() {
         <Label>{`Facts · ${page.facts?.length ?? 0}`}</Label>
         <Group>
           <View style={{ padding: space.md, gap: space.sm }}>
-            <Field label="Add fact" value={newFact} onChangeText={setNewFact} placeholder={`Add a fact about ${page.name}...`} />
-            <Button title="Add fact" size="sm" disabled={busy || !newFact.trim()} onPress={() => void addFact()} />
+            <Field accessibilityLabel="Add a fact" value={newFact} onChangeText={setNewFact} placeholder={`Add a fact about ${page.name}`} />
+            <Button title="Add" accessibilityLabel="Add fact" variant="secondary" size="sm" disabled={busy || !newFact.trim()} onPress={() => void addFact()} />
           </View>
 
           {!(page.facts?.length) && (
@@ -281,21 +283,20 @@ export default function PersonPage() {
                   <T variant="body">{fact.text}</T>
                 )}
 
-                <T variant="caption" color="ink2">
-                  {Math.round((fact.confidence ?? 0) * 100)}% confidence{fact.sensitivity === "sensitive" ? " · sensitive" : ""}
-                </T>
+                {fact.sensitivity === "sensitive" && <T variant="caption" color="ink2">Sensitive</T>}
 
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>
                   <Button
-                    title={explained ? "Hide explanation" : "Why do you think this?"}
-                    variant="secondary"
+                    title={explained ? "Hide" : "Why?"}
+                    accessibilityLabel={explained ? "Hide the reason" : "Why do you think this?"}
+                    variant="ghost"
                     size="sm"
                     onPress={() => void toggleExplain(fact.id)}
                   />
                   {!isEditing && (
                     <Button
                       title="Edit"
-                      variant="secondary"
+                      variant="ghost"
                       size="sm"
                       disabled={busy}
                       onPress={() => {
@@ -304,26 +305,26 @@ export default function PersonPage() {
                       }}
                     />
                   )}
-                  <Button title="Forget" variant="secondary" size="sm" disabled={busy} onPress={() => confirmForgetFact(fact)} />
+                  <Button title="Forget…" variant="ghost" size="sm" disabled={busy} onPress={() => confirmForgetFact(fact)} />
                 </View>
 
                 {explained && (
                   <View style={{ padding: space.sm, borderRadius: radius.sm, backgroundColor: colors.sunken, gap: space.xs }}>
                     {explained.length === 0 ? (
-                      <T variant="caption" color="ink2">No provenance record found.</T>
+                      <T variant="caption" color="ink2">No source was saved for this. {sure(fact.confidence)}</T>
                     ) : (
                       explained.map((entry) => (
                         <View key={entry.id} style={{ gap: 2 }}>
                           <T variant="caption">
-                            Source: {formatSource(entry.source)}
+                            Learned from: {formatSource(entry.source)}
                             {entry.source?.excerpt ? `: "${entry.source.excerpt}"` : ""}
                           </T>
                           <T variant="caption" color="ink2">
-                            {entry.id} · {Math.round(entry.confidence * 100)}% · {entry.by || "recorded"}
+                            {[sure(entry.confidence), entry.by === "owner" ? "saved by you" : entry.by === "bot" ? "saved by a bot" : entry.by].filter(Boolean).join(" · ")}
                           </T>
                           {entry.chain?.length > 1 && (
                             <T variant="caption" color="ink2">
-                              History: {entry.chain.map((s) => s.text).join(" -> ")}
+                              Earlier: {entry.chain.map((s) => s.text).join(", then ")}
                             </T>
                           )}
                         </View>
@@ -337,13 +338,12 @@ export default function PersonPage() {
         </Group>
       </View>
 
-      <View style={{ marginTop: space.md }}>
-        <Label>Remove</Label>
+      <More>
         <Group>
-          <Row title="Delete from People" subtitle="Removes immediately from your index and bot prompts" chevron onPress={confirmDeletePage} />
-          <Row title="Erase permanently" subtitle="Scrubs all copies and prevents re-learning" chevron onPress={confirmErasePage} />
+          <Row title="Delete from People…" subtitle="Removes them from People and from what your bots read" subtitleLines={2} onPress={confirmDeletePage} />
+          <Row title="Erase permanently…" subtitle="Also clears every copy in pages, daily logs, prompts and undo history, and bots don't learn it again" subtitleLines={3} tone="danger" onPress={confirmErasePage} />
         </Group>
-      </View>
+      </More>
     </Page>
   );
 }

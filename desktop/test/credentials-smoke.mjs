@@ -83,7 +83,7 @@ try {
   await settings.getByRole("heading", { name: "Credential Vault", level: 2 }).waitFor();
 
   // 1. What these are for, and each manager with its state: none is installed here.
-  await expect(settings.getByText("Store secrets locally or link a password manager. Never sent to phones.", { exact: false })).toBeVisible();
+  await expect(settings.getByText("Encrypted on this computer. Values are never shown again, logged or sent to phones.", { exact: false })).toBeVisible();
   const manager = (name) => settings.getByRole("group", { name, exact: true });
   for (const [name, tool] of [["1Password", "op"], ["Bitwarden", "bw"]]) {
     await expect(manager(name)).toContainText("Not installed");
@@ -97,6 +97,7 @@ try {
   await expect(manager("Proton Pass")).toContainText("Not installed");
   await expect(manager("Proton Pass").getByRole("button", { name: "Set up", exact: true })).toBeEnabled();
   // The MCP servers' own list is still there, under a heading of its own.
+  await settings.locator("details.set-more > summary").click();
   await expect(settings.getByRole("heading", { name: "Saved for MCP servers" })).toBeVisible();
   await expect(settings.getByText("No saved credentials")).toBeVisible();
   await expect(settings.getByText("Nothing saved yet")).toBeVisible();

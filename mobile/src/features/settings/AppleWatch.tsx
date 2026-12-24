@@ -20,12 +20,12 @@ export default function AppleWatch() {
     setPrefs({ watchPrimary: { ...usePrefs.getState().watchPrimary, [host]: id } });
   };
   return (
-    <Page title="Apple Watch" caption="Choose the Botkin you see on your Watch and watch face.">
+    <Page title="Apple Watch">
       {!host || !bots.length ? (
-        <EmptyState title="No Botkins yet" text="Pair with a computer that has a Botkin first." />
+        <EmptyState title="No bots yet" text="Pair with a computer that has a bot first." />
       ) : (
         <View style={{ gap: space.sm }}>
-          <Label>Primary agent</Label>
+          <Label>The bot on your Watch</Label>
           <Group>
             {bots.map((bot) => (
               <Row
@@ -38,8 +38,8 @@ export default function AppleWatch() {
               />
             ))}
           </Group>
-          <T variant="caption" color={colors.ink2} style={{ paddingHorizontal: space.sm }}>
-            Swipe up on your Watch for recent chats. Add My Botkin or Botkins Chat to your watch face or Smart Stack.
+          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.sm }}>
+            It shows in the Watch app and on your watch face. Swipe up on your Watch for recent chats with every bot.
           </T>
         </View>
       )}

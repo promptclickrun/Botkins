@@ -65,8 +65,8 @@ export default function ProfileComputers() {
       ) : hosts.length === 0 ? (
         <EmptyState
           icon={Link2}
-          title="No profile hosts yet"
-          text="Connect a computer or enroll one from its profile host list."
+          title="No computers yet"
+          text="Connect one, and it shows here on all your devices."
           action="Connect a computer"
           onAction={() => router.push("/pair/scan")}
         />
@@ -107,7 +107,7 @@ export default function ProfileComputers() {
             })}
           </Group>
           <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, marginTop: space.sm }}>
-            Swipe or long press a computer to remove it from your profile.
+            Swipe or hold a computer to remove it from your profile.
           </T>
         </View>
       )}

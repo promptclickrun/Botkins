@@ -182,7 +182,6 @@
   gap: 8px;
   padding: 4px 8px 8px;
 }
-.cw-agents-title { font-size: calc(13px * var(--text-scale)); font-weight: 600; color: var(--ink); }
 .cw-agents-stats {
   flex: 1;
   min-width: 0;
@@ -195,16 +194,12 @@
 }
 .cw-agents-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
 .cw-agents-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
+  margin: 0;
   padding: 36px 16px;
-  color: var(--muted);
   text-align: center;
+  font-size: calc(13px * var(--text-scale));
+  color: var(--muted);
 }
-.cw-agents-empty p { margin: 4px 0 0; color: var(--ink-2); font-weight: 600; font-size: calc(13px * var(--text-scale)); }
-.cw-agents-empty span { font-size: calc(12px * var(--text-scale)); max-width: 260px; }
 
 .cw-agent {
   --indent: 0;
@@ -648,11 +643,9 @@
 }
 
 /* A worker as a chat of its own (WorkerChat.tsx): the parent chat's page, with its own head. */
-.worker-chat .chathead-title small { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
+.worker-chat .chathead-title small { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.worker-chat .worker-model { margin: 8px 0 0; font-size: calc(12px * var(--text-scale)); color: var(--muted); }
 .worker-chat .chathead-title { flex: 1 1 0; }
-.worker-chat .chathead-title .cw-crumb { display: block; flex: 0 1 auto; font: inherit; font-weight: 600; text-align: left; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.worker-chat .chathead-title .cw-crumb:is(:hover, :focus-visible) { text-decoration: underline; }
-.worker-chat .chathead-title .worker-kind { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .worker-chat .chathead-tools { display: flex; align-items: center; gap: 8px; flex: none; }
 .worker-chat .chathead-tools > * { flex: none; white-space: nowrap; }
 .worker-chat .chathead-tools > button.secondary { display: inline-flex; align-items: center; gap: 5px; }
@@ -671,10 +664,7 @@
   font-size: calc(13px * var(--text-scale));
 }
 .worker-ended.failed { color: var(--danger); }
-/* A narrow pane keeps the status and Stop; the model and its thinking are in the Agents panel. */
-@media (max-width: 1100px) {
-  .worker-chat .cw-effort-tag { display: none; }
-}
+/* A narrow pane keeps the status and Stop. */
 @media (max-width: 960px) {
   .worker-chat .cw-model-chip, .worker-chat .cw-spec-elapsed { display: none; }
 }

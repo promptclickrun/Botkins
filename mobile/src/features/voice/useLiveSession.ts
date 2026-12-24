@@ -47,6 +47,7 @@ const INITIAL: LiveSessionState = {
   botSound: false,
   savesTurns: false,
   savesHistory: false,
+  working: false,
   captions: [] as VoiceCaption[],
 };
 

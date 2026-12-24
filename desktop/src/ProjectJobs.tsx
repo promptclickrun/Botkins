@@ -1,8 +1,8 @@
 // A project's Jobs: write one prompt or a batch, pick the bots that can open the project, and each prompt
 // starts its own chat on its own branch, in a git worktree made from your checkout (desktop/jobs.mjs).
 // Finished jobs come back here to be brought into the checkout, or caught up when your branch moved on.
-// With the coordinator ("project-coordinator-v1") the New jobs composer is retired: work starts from the project
-// chat (the coordinator's thread_start). This page then keeps the worktree threads, their setup, Bring in and Catch up.
+// A channel's Lead starts threads by itself (thread_start), and they are listed here too. Starting some by hand is one
+// step away, behind New jobs.
 import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "glisse";
 import { ChevronDown, ChevronRight, GitBranch, GitMerge, MessageCircle, Play, Plus, RefreshCw, Rocket, ShieldCheck, Trash2, X } from "lucide-react";
@@ -25,17 +25,15 @@ export default function ProjectJobs({
   openChat,
   manageAccess,
   fail,
-  composer = true,
 }: {
   state: State;
   project: Project;
   openChat: (id: string) => void;
-  /** The project's Access section. */
+  /** Opens where the channel's Access is. */
   manageAccess: () => void;
   fail: (e: unknown) => void;
-  /** The New jobs composer. Off with the coordinator: the project chat starts work. */
-  composer?: boolean;
 }) {
+  const [composing, setComposing] = useState(false);
   const bots = state.bots.filter((b) => canUseProject(state, b, project));
   const blocked = state.bots.filter((b) => !b.hidden && !canUseProject(state, b, project));
   const [folder, setFolder] = useState<string>();
@@ -123,25 +121,7 @@ export default function ProjectJobs({
   const fromLine = repo ? (repo.base ?? "a detached HEAD") + " @ " + (repo.short ?? "no commit") : "";
   return (
     <div className="record-detail project-jobs">
-      {!composer && project.folder && (
-        <section className="page-section" aria-labelledby="jobs-setup">
-          <div className="group-label">
-            <h3 id="jobs-setup" className="card-title">
-              Worktrees
-            </h3>
-            <span className="spacer" />
-            <button type="button" className={"job-checkout-chip" + (needsYes ? " warn" : "")} aria-expanded={showSetup || needsYes} onClick={() => setShowSetup((v) => !v)}>
-              <GitBranch size={13} aria-hidden="true" />
-              {repo ? baseName(repo.root) + " · " + fromLine + " · " + (repo.changed ? plural(repo.changed, "change") : "Clean") : setup ? "Not a git repository" : "Reading the checkout…"}
-            </button>
-          </div>
-          <p className="group-foot">
-            Ask in the project chat, and the coordinator starts a thread on its own branch from {fromLine || "your checkout"}. Your checkout isn't touched until you bring one in.
-            {needsYes && " Allow this repository's setup commands below, or the coordinator asks you first."}
-          </p>
-        </section>
-      )}
-      {composer && (
+      {composing && (
       <section className="page-section" aria-labelledby="jobs-new">
         <div className="group-label">
           <h3 id="jobs-new" className="card-title">
@@ -158,7 +138,7 @@ export default function ProjectJobs({
         <div className="group padded job-composer">
           {bots.length === 0 ? (
             <p className="job-empty">
-              No bot can open this project yet.{" "}
+              No bot can use this channel yet.{" "}
               <button type="button" className="link-button" onClick={manageAccess}>
                 Manage access
               </button>
@@ -170,6 +150,7 @@ export default function ProjectJobs({
                   {drafts.length > 1 && <span className="job-draft-n">{index + 1}</span>}
                   <div className="job-draft-body">
                     <textarea
+                      autoFocus={index === 0}
                       aria-label={drafts.length > 1 ? "Prompt " + (index + 1) : "Prompt"}
                       rows={drafts.length > 1 ? 2 : 3}
                       maxLength={32000}
@@ -246,7 +227,7 @@ export default function ProjectJobs({
         </div>
         <p className="group-foot">
           {!project.folder
-            ? "Each prompt starts its own chat in this project."
+            ? "Each prompt starts its own chat in this channel."
             : inCheckout
               ? "Works right in your checkout, one job at a time."
               : repo
@@ -255,7 +236,7 @@ export default function ProjectJobs({
           {blocked.length > 0 && bots.length > 0 && (
             <>
               {" "}
-              {blocked.length === 1 ? blocked[0].name + " can't" : plural(blocked.length, "bot") + " can't"} open this project.{" "}
+              {blocked.length === 1 ? blocked[0].name + " can't" : plural(blocked.length, "bot") + " can't"} use this channel.{" "}
               <button type="button" className="link-button" onClick={manageAccess}>
                 Manage access
               </button>
@@ -270,10 +251,11 @@ export default function ProjectJobs({
       <section className="page-section" aria-labelledby="jobs-feed">
         <div className="group-label">
           <h3 id="jobs-feed" className="card-title">
-            {composer ? "Jobs" : "Threads"}
+            Jobs
           </h3>
-          <span className="spacer" />
           <span className="job-counts">{jobCounts(state, jobs)}</span>
+          <span className="spacer" />
+          {!composing && <button type="button" className="secondary" onClick={() => setComposing(true)}><Plus size={14} /> New jobs</button>}
         </div>
         {jobs.length ? (
           <div className="group rows job-feed">
@@ -282,8 +264,9 @@ export default function ProjectJobs({
             ))}
           </div>
         ) : (
-          <p className="group-foot">{composer ? "No jobs yet. Each one you start shows here, with what it changed." : "No worktree threads yet. Each one the coordinator or you start shows here, with what it changed."}</p>
+          <p className="group-foot">No jobs yet. Each one is a chat of its own, with what it changed.</p>
         )}
+        {error && !composing && <p className="field-error" role="alert">{error}</p>}
       </section>
       {dialogs.node}
     </div>

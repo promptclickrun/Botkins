@@ -1,11 +1,11 @@
 import { useEffect, useState, type HTMLAttributes, type SyntheticEvent } from "react";
-import { ArrowLeft, ChevronRight, FolderOpen, FolderPlus, Loader2, Pencil, Plus, Search, ShieldAlert, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, Ellipsis, FolderOpen, Loader2, Pencil, Plus, Search, ShieldAlert, Trash2, X } from "lucide-react";
 import { Switch } from "glisse";
 import type { CommandOption, InstalledPlugin, SkillFolders, SkillImportResult, SkillInfo, SkillUpload, State } from "./types";
 import { badOptionLines, optionsFromLines, optionsToLines } from "../desktop/link/skill-format.mjs";
 import { decisionText, readTold, skillsOff, toldKey, writeTold } from "./pluginStarts";
-import { useAsk, useMenu } from "./Pages";
-import { Group, Sheet, errorText } from "./SettingsRows";
+import { useAsk, useMenu, type MenuItem } from "./Pages";
+import { EmptyRow, Group, Sheet, errorText } from "./SettingsRows";
 import { InstallBotsPicker, resolveInstallTarget, validInstallBots, type InstallBotsSelection, type InstallTarget } from "./InstallBotsPicker";
 import { teamCan } from "./teamAccess";
 import { UpdateHost } from "./UpdateHost";
@@ -164,31 +164,45 @@ export default function SkillsSettings({
     });
     if (ok) await run(() => api.removeSkill(skill.name), "Removed " + skill.name + ".");
   }
+  async function removeFolder(id: string, name: string, plugin = false) {
+    const ok = await dialogs.ask({
+      title: "Remove the " + (plugin ? "plugin " : "folder ") + name + "?",
+      body: (plugin ? "Its skills, commands and MCP servers" : "Its skills") + " stop working for every bot. The folder itself stays on your computer.",
+      confirm: "Remove",
+      danger: true,
+    });
+    if (ok) await run(() => api.removeSkillFolder(id), plugin ? "Removed the plugin " + name + "." : "Unlinked " + name + ".");
+  }
   const skills = list?.skills ?? [];
   const q = query.trim().toLowerCase();
   const shown = q ? skills.filter((s) => (s.name + " " + s.description + " " + skillOrigin(s, list)).toLowerCase().includes(q)) : skills;
   const off = skills.filter((s) => !s.enabled).length;
-  const addMenuItems = [
+  const addMenuItems: MenuItem[] = [
     ...(canCreate ? [{ label: "Create skill", disabled: installBlocked, run: () => setEditing({}) }] : []),
-    ...(scriptsAllowed ? [{ label: "Create script command", run: () => setEditing({ script: true }) }] : []),
     ...(canCreate ? [{ label: "Upload skill", disabled: installBlocked, run: () => void startUpload() }] : []),
+    ...(canAddFolder ? [{ label: "Add from folder…", disabled: installBlocked, run: addFolder }] : []),
+    ...(scriptsAllowed ? [...(canCreate || canAddFolder ? ["separator" as const] : []), { label: "Create script command", run: () => setEditing({ script: true }) }] : []),
   ];
-  const actions = (canAddFolder || addMenuItems.length > 0) ? (
+  const actions = addMenuItems.length > 0 ? (
     <span className="int-actions">
-      {canAddFolder && (
-        <button type="button" className="set-button" disabled={installBlocked} onClick={addFolder}>
-          <FolderPlus size={14} />
-          Add from folder…
-        </button>
-      )}
-      {addMenuItems.length > 0 && (
-        <button type="button" className="set-button primary" aria-haspopup="menu" onClick={(e) => menu.show(e, "Add skill", addMenuItems)}>
-          <Plus size={14} />
-          Add skill
-        </button>
-      )}
+      <button type="button" className="set-button primary" aria-haspopup="menu" onClick={(e) => menu.show(e, "Add skill", addMenuItems)}>
+        <Plus size={14} />
+        Add skill
+      </button>
     </span>
   ) : null;
+  const skillMenu = (s: SkillInfo): MenuItem[] => [
+    ...(s.editable && (s.command !== "script" || scriptsAllowed)
+      ? [{ label: "Edit", icon: Pencil, run: () => setEditing({ name: s.name, ...(s.command === "script" && { script: true }) }) }]
+      : []),
+    { label: reveal, icon: FolderOpen, run: () => void api.revealSkill(s.name).catch((e) => setError(errorText(e))) },
+    ...(s.editable ? ["separator" as const, { label: "Remove…", icon: Trash2, danger: true, run: () => void remove(s) }] : []),
+  ];
+  // The person's own first; the ones that ship with the app say where they come from in the heading.
+  const groups = [
+    { title: "Yours", rows: shown.filter((s) => s.origin !== "built-in") },
+    { title: "Built in", rows: shown.filter((s) => s.origin === "built-in") },
+  ].filter(({ title, rows }) => rows.length || (title === "Yours" && !q));
   return (
     // Escape in a sheet or question closes only that, not Settings.
     <div className="int-section" {...stopCancel}>
@@ -268,66 +282,45 @@ export default function SkillsSettings({
         <p className="set-status">Loading skills…</p>
       ) : skills.length === 0 ? (
         <Group>
-          <div className="int-empty">
-            <span className="int-empty-icon" aria-hidden="true">
-              <Sparkles size={20} />
-            </span>
-            <strong>No skills yet</strong>
-            <p>A skill teaches bots how to do one kind of task.</p>
-            {actions}
-          </div>
+          <EmptyRow action={actions}>No skills yet</EmptyRow>
+        </Group>
+      ) : shown.length === 0 ? (
+        <Group>
+          <EmptyRow>No skills match “{query.trim()}”.</EmptyRow>
         </Group>
       ) : (
-        <Group footer="Each skill works for the bots assigned to it. Change access on any bot's page.">
-          {shown.map((s) => (
-            <div className="set-row int-item" key={s.name}>
-              <div className="set-label">
-                <span className="int-title">
-                  <span className="set-name">{s.name}</span>
-                  <span className="int-origin">{skillOrigin(s, list)}</span>
-                </span>
-                {s.description && (
-                  <small className="int-clamp" id={"skill-desc-" + s.name} title={s.description}>
-                    {s.description}
-                  </small>
-                )}
-                {s.unavailable && <small className="int-note">{s.unavailable}</small>}
-              </div>
-              <div className="set-control int-trailing">
-                {s.editable && (s.command !== "script" || scriptsAllowed) && (
-                  <button type="button" className="int-icon" aria-label={"Edit " + s.name} title="Edit" onClick={() => setEditing({ name: s.name, ...(s.command === "script" && { script: true }) })}>
-                    <Pencil size={14} />
+        groups.map(({ title, rows }, at) => (
+          <Group key={title} title={title} footer={at === groups.length - 1 ? "Choose which bots use a skill on the bot's page." : undefined}>
+            {rows.length === 0 && <EmptyRow>No skills of your own yet</EmptyRow>}
+            {rows.map((s) => (
+              <div className="set-row int-item" key={s.name}>
+                <div className="set-label">
+                  <span className="int-title">
+                    <span className="set-name">{s.name}</span>
+                    {s.origin !== "built-in" && <span className="int-origin">{skillOrigin(s, list)}</span>}
+                  </span>
+                  {s.description && (
+                    <small className="int-line" id={"skill-desc-" + s.name} title={s.description}>
+                      {s.description}
+                    </small>
+                  )}
+                  {s.unavailable && <small className="int-note">{s.unavailable}</small>}
+                </div>
+                <div className="set-control int-trailing">
+                  <button type="button" className="int-icon" aria-label={"More for " + s.name} title="More" aria-haspopup="menu" onClick={(e) => menu.show(e, s.name, skillMenu(s))}>
+                    <Ellipsis size={16} />
                   </button>
-                )}
-                <button
-                  type="button"
-                  className="int-icon"
-                  aria-label={reveal + ": " + s.name}
-                  title={reveal}
-                  onClick={() => void api.revealSkill(s.name).catch((e) => setError(errorText(e)))}
-                >
-                  <FolderOpen size={14} />
-                </button>
-                {s.editable && (
-                  <button type="button" className="int-icon danger" aria-label={"Remove " + s.name} title="Remove…" onClick={() => void remove(s)}>
-                    <Trash2 size={14} />
-                  </button>
-                )}
-                <Switch
-                  aria-label={s.name}
-                  aria-describedby={s.description ? "skill-desc-" + s.name : undefined}
-                  checked={s.enabled}
-                  onCheckedChange={(on) => void run(() => api.setSkillEnabled(s.name, on))}
-                />
+                  <Switch
+                    aria-label={s.name}
+                    aria-describedby={s.description ? "skill-desc-" + s.name : undefined}
+                    checked={s.enabled}
+                    onCheckedChange={(on) => void run(() => api.setSkillEnabled(s.name, on))}
+                  />
+                </div>
               </div>
-            </div>
-          ))}
-          {shown.length === 0 && (
-            <div className="set-row">
-              <small>No skills match “{query.trim()}”.</small>
-            </div>
-          )}
-        </Group>
+            ))}
+          </Group>
+        ))
       )}
       {list && list.folders.length > 0 && (
         <Group title="Linked folders" footer="Edit them in their folder. Botkins reads them when a chat starts.">
@@ -343,7 +336,7 @@ export default function SkillsSettings({
                 </small>
               </div>
               <div className="set-control">
-                <button type="button" className="set-button" aria-label={"Remove the folder " + folderName(f.path)} onClick={() => void run(() => api.removeSkillFolder(f.id), "Unlinked " + folderName(f.path) + ".")}>
+                <button type="button" className="set-button" aria-label={"Remove the folder " + folderName(f.path)} onClick={() => void removeFolder(f.id, folderName(f.path))}>
                   Remove
                 </button>
               </div>
@@ -365,7 +358,7 @@ export default function SkillsSettings({
                 </small>
               </div>
               <div className="set-control">
-                <button type="button" className="set-button" aria-label={"Remove the plugin " + folderName(f.path)} onClick={() => void run(() => api.removeSkillFolder(f.id), "Removed the plugin " + folderName(f.path) + ".")}>
+                <button type="button" className="set-button" aria-label={"Remove the plugin " + folderName(f.path)} onClick={() => void removeFolder(f.id, folderName(f.path), true)}>
                   Remove
                 </button>
               </div>

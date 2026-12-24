@@ -259,7 +259,7 @@ export function modelOf(run) {
 /** The provider a run's model belongs to, for runs made since a run records it. */
 export const providerOf = (run) => (typeof run.model?.provider === "string" ? run.model.provider : "");
 
-// The runners a turn can go through, by the names Settings › Harness gives them (Botkins, Copilot,
+// The runners a turn can go through, by the names Settings › Runtime gives them (Botkins, Copilot,
 // Pi) and the names its "Provider default" line gives each provider's own program (Codex,
 // Claude Code, OpenCode). An ACP agent goes by its own name (providers/acp/agents.mjs).
 const HARNESS_LABELS = {
@@ -464,7 +464,7 @@ export function savingTips({ byBotModel, byModel, totals, toolSchemas = [] }) {
       perHost: true,
       text:
         "Tool definitions took about " + kTokens(median(heavy.map((schema) => schema.tokens))) + " tokens of each request in " + heavy.length + " turns (" + (tools ? tools + " tools, " : "") + "all loaded up front). " +
-        "With Tool loading on Deferred (Settings › General › Harness), extra tools load only when a bot searches for them.",
+        "With Tool loading on Deferred (Settings › Runtime), extra tools load only when a bot searches for them.",
     });
   }
   const unpriced = byModel.filter((row) => row.unpriced > 0);

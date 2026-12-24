@@ -268,8 +268,7 @@ export default function QuickChat() {
 
         {!activeBot ? (
           <div className="quick-chat-empty">
-            <p className="quick-chat-empty-title">No bots set up yet</p>
-            <p className="quick-chat-empty-copy">Open Botkins to create your first bot, then come right back with Quick Chat.</p>
+            <p className="quick-chat-empty-title">No bots yet</p>
             <button
               type="button"
               className="quick-chat-primary-btn"
@@ -318,21 +317,13 @@ export default function QuickChat() {
                 value={draft}
                 placeholder={`Ask ${activeBot.name} anything…`}
                 aria-label={`Message ${activeBot.name}`}
+                aria-description="Enter to send, Shift+Enter for a new line, Esc to close"
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={onInputKeyDown}
               />
               <div className="quick-chat-foot">
-                <span className="quick-chat-hint">Enter to send · Shift+Enter for a new line · Esc to close</span>
+                <span className="quick-chat-hint">{!draft && "Esc to close"}</span>
                 <div className="quick-chat-foot-actions">
-                  {activeChatId && (
-                    <button
-                      type="button"
-                      className="quick-chat-inline-link"
-                      onClick={() => void api.quickChatOpenInBotkins(activeChatId)}
-                    >
-                      Open in Botkins
-                    </button>
-                  )}
                   {streaming && activeChatId ? (
                     <button
                       type="button"

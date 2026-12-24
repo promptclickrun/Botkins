@@ -177,11 +177,11 @@ export function workersNotch(
   activeRunId?: string,
 ): { state: WorkersNotchState; count: number; label: string } {
   const waiting = rows.filter((r) => r.status === "waiting").length;
-  if (waiting) return { state: "waiting", count: waiting, label: `Workers, ${waiting} needs you` };
+  if (waiting) return { state: "waiting", count: waiting, label: `Agents, ${waiting} needs you` };
   const running = rows.filter((r) => r.status === "running").length;
-  if (running) return { state: "running", count: running, label: `Workers, ${running} running` };
-  if (activeRunId && rows.some((r) => r.runId === activeRunId)) return { state: "idle", count: 0, label: "Workers" };
-  return { state: "hidden", count: 0, label: "Workers" };
+  if (running) return { state: "running", count: running, label: `Agents, ${running} running` };
+  if (activeRunId && rows.some((r) => r.runId === activeRunId)) return { state: "idle", count: 0, label: "Agents" };
+  return { state: "hidden", count: 0, label: "Agents" };
 }
 
 /** Duration for a single step ("88ms", "2s", "1m 4s"), or empty when unfinished/unknown. */
@@ -266,13 +266,13 @@ export function workersByChat(
   return out;
 }
 
-/** The line under a chat in Threads that has workers: "2 workers running" or "3 workers finished". */
+/** The line under a chat in Threads that has workers: "2 helpers running" or "3 helpers finished". */
 export function chatWorkersLine(rows: readonly ChildWorkRow[]): string {
   const working = rows.filter(isWorking).length;
   const waiting = rows.filter((row) => row.status === "waiting").length;
-  if (waiting) return waiting === 1 ? "1 worker needs you" : waiting + " workers need you";
-  if (working) return working === 1 ? "1 worker running" : working + " workers running";
-  return rows.length === 1 ? "1 worker finished" : rows.length + " workers finished";
+  if (waiting) return waiting === 1 ? "1 helper needs you" : waiting + " helpers need you";
+  if (working) return working === 1 ? "1 helper running" : working + " helpers running";
+  return rows.length === 1 ? "1 helper finished" : rows.length + " helpers finished";
 }
 
 export type ChildWorkGroup = { botId: string; rows: ChildWorkRow[]; working: number };

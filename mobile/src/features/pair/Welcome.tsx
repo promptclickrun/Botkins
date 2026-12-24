@@ -85,7 +85,7 @@ export default function Welcome() {
           <Choice icon={QrCode} roles={roles} title="Connect to my computer" subtitle="Scan the code, or type it in" href="/pair/scan" primary />
           <Choice icon={Users} roles={roles} title="Join a team" subtitle="With the invite code from its owner" href="/join" />
           <Choice icon={Plus} roles={roles} title="Set up a new Botkins" subtitle={SETUP_WELCOME_SUBTITLE} href="/setup" />
-          <Choice icon={UserRound} roles={roles} title={profile ? "Use my Botkins profile" : "Set up a Botkins profile"} subtitle={profile ? "Choose a trusted computer or team" : "Optional · use your identity on other devices"} href="/profile" />
+          <Choice icon={UserRound} roles={roles} title={profile ? "Use my Botkins profile" : "Set up a Botkins profile"} subtitle={profile ? "Choose a computer or team" : "Optional. Find your computers on every device."} href="/profile" />
           <Tap accessibilityRole="link" onPress={() => router.push("/demo")} style={{ minHeight: 44, justifyContent: "center" }}>
             <T style={[type.label, { color: roles.accentText, fontSize: 17, lineHeight: 22 }]} center>Try a demo with a code</T>
           </Tap>

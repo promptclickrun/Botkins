@@ -15,7 +15,8 @@ const PAGE = faceColors({ head: "clover", palette: "original" }, "");
 export const useConsentRoles = () => useFaceRoles(PAGE);
 const ICONS: Record<(typeof AI_CONSENT_ITEMS)[number]["id"], LucideIcon> = { messages: Files, tools: Wrench, live: Mic };
 
-export function ConsentText({ roles }: { roles: FaceRoles }) {
+/** `chosen`: the person is on the page where it is changed, so the line saying where is left out. */
+export function ConsentText({ roles, chosen }: { roles: FaceRoles; chosen?: boolean }) {
   const type = useFaceType();
   const label = [type.label, { fontSize: 17, lineHeight: 24, color: roles.ink }];
   return (
@@ -32,7 +33,7 @@ export function ConsentText({ roles }: { roles: FaceRoles }) {
           );
         })}
       </View>
-      <T variant="callout" color={roles.muted}>{AI_CONSENT_SCOPE + " " + AI_CONSENT_CHANGE}</T>
+      <T variant="callout" color={roles.muted}>{chosen ? AI_CONSENT_SCOPE : AI_CONSENT_SCOPE + " " + AI_CONSENT_CHANGE}</T>
       <Tap accessibilityRole="link" accessibilityLabel="Privacy policy" onPress={() => void Linking.openURL(PRIVACY_POLICY_URL).catch(() => {})}
         style={{ minHeight: FACE_TOUCH, alignSelf: "flex-start", justifyContent: "center" }}>
         <T style={[type.label, { fontSize: 17, lineHeight: 22, color: roles.accentText, textDecorationLine: "underline" }]}>Privacy policy</T>
@@ -42,7 +43,7 @@ export function ConsentText({ roles }: { roles: FaceRoles }) {
 }
 
 /** Both answers, the same size. They stack when large text needs the room. A failed save stays here. */
-export function ConsentButtons({ roles, onDone }: { roles: FaceRoles; onDone?: (choice: AIChoice) => void }) {
+export function ConsentButtons({ roles, current = "allow", onDone }: { roles: FaceRoles; /** The answer in use, drawn filled. Allow until there is one. */ current?: AIChoice; onDone?: (choice: AIChoice) => void }) {
   const type = useFaceType();
   const [busy, setBusy] = useState<AIChoice | null>(null);
   const [failed, setFailed] = useState(false);
@@ -65,8 +66,8 @@ export function ConsentButtons({ roles, onDone }: { roles: FaceRoles; onDone?: (
       {failed && <T variant="callout" color="danger" center accessibilityRole="alert">{AI_CONSENT_UNSAVED}</T>}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.md }}>
         {(["deny", "allow"] as const).map((choice) => {
-          const filled = choice === "allow";
-          const title = filled ? AI_CONSENT_ALLOW : AI_CONSENT_DENY;
+          const filled = choice === current;
+          const title = choice === "allow" ? AI_CONSENT_ALLOW : AI_CONSENT_DENY;
           return (
             <Tap key={choice} accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ disabled: !!busy, busy: busy === choice }} disabled={!!busy} onPress={() => void answer(choice)}
               style={{ flexGrow: 1, flexBasis: 140, minHeight: 56, paddingHorizontal: space.lg, paddingVertical: space.md, borderRadius: FACE_RADIUS.pill, borderWidth: 1.5, alignItems: "center", justifyContent: "center",

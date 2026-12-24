@@ -69,7 +69,7 @@ type Props = {
 
 const FILE_ICONS: Partial<Record<Artifact["kind"], LucideIcon>> = { folder: Folder, image: FileImage, video: FileVideo, audio: FileAudio };
 const ACTIVITY_ICONS: Record<ActivityRow["kind"], LucideIcon> = { working: Zap, upcoming: CalendarClock, done: CircleCheck, failed: CircleAlert };
-const ACTIVITY_WORDS: Record<ActivityRow["kind"], string> = { working: "Working · ", upcoming: "Next run · ", done: "", failed: "" };
+const ACTIVITY_WORDS: Record<ActivityRow["kind"], string> = { working: "Working", upcoming: "Next run", done: "", failed: "" };
 const PEEK = 3;
 const PAGE = 40;
 
@@ -109,7 +109,7 @@ export default function BotProfile(props: Props) {
       <FacePage key={spot} title={detail ? detailTitle(detail) : VIEW_TITLES.edit} accent={colors} back={detail ? { label: "Edit bot", go: () => setAt({ view: "edit" }) } : home}>
         <OfflineLine state={state} bot={bot} />
         {detail
-          ? <BotEditDetail state={state} bot={bot} actions={actions} detail={detail} open={(next) => setAt({ view: "edit", detail: next })} proactiveSetup={proactiveSetup} routines={props.routines} />
+          ? <BotEditDetail state={state} bot={bot} actions={actions} detail={detail} proactiveSetup={proactiveSetup} routines={props.routines} />
           : <BotEdit state={state} bot={bot} actions={actions} open={(next) => setAt({ view: "edit", detail: next })} removed={props.removed} />}
       </FacePage>
     );
@@ -193,7 +193,10 @@ function BotHome(props: Props & { colors: ReturnType<typeof faceColors>; go: Go 
   const member = !!memberTeam(state);
   const tasks = member ? memberTasks(state, bot) : botTasks(state.tasks, bot.id, state.bots);
   const openTasks = tasks.filter((t) => t.status !== "done");
-  const rows = activityRows(bot.id, state.chats, state.runs, now, PEEK);
+  const rows = activityRows(bot.id, state.chats, state.runs, now, PEEK * 3);
+  // A finished turn of a chat listed just above is not news. Working, upcoming and failed ones always are.
+  const listed = new Set(sees.threads ? threads.slice(0, PEEK).map((c) => c.id) : []);
+  const news = rows.filter((row) => row.kind !== "done" || !listed.has(row.chatId!));
   const spaces = hasSpaces(state) ? botSpaces(state.spaces, state.panels, bot.id, state.bots) : [];
   const panels = state.panels.filter((p) => p.botId === bot.id);
   // Finished, archived or hidden things keep their group, without a number, so they can still be found.
@@ -220,9 +223,9 @@ function BotHome(props: Props & { colors: ReturnType<typeof faceColors>; go: Go 
     goal: () => cardRows("goal"),
     threads: () => threads.slice(0, PEEK).map((c) => <FaceRow key={c.id} icon={c.botIds && c.botIds.length > 1 ? <Users size={20} /> : <MessageSquare size={20} />} title={c.title} time={shortTime(c.time)} unread={c.unread} onClick={() => actions.open(c.id)} />),
     work: () => openTasks.slice(0, PEEK).map((t) => <FaceRow key={t.id} icon={<ListChecks size={20} />} title={t.title} sub={TASK_WORDS[t.status]} onClick={() => go("work", { item: t.id })} />),
-    activity: () => rows.slice(0, PEEK).map((row) => {
+    activity: () => news.slice(0, PEEK).map((row) => {
       const Icon = ACTIVITY_ICONS[row.kind];
-      return <FaceRow key={row.id} icon={<Icon size={20} />} title={row.title} sub={ACTIVITY_WORDS[row.kind] + row.sub} time={activityWhen(row.time, now)} onClick={() => (row.routineId ? routines?.({ id: row.routineId }) : go("activity", { item: row.id.slice(2) }))} />;
+      return <FaceRow key={row.id} icon={<Icon size={20} />} title={row.title} sub={[ACTIVITY_WORDS[row.kind], row.sub].filter(Boolean).join(" · ")} time={activityWhen(row.time, now)} onClick={() => (row.routineId ? routines?.({ id: row.routineId }) : go("activity", { item: row.id.slice(2) }))} />;
     }),
     files: () => files.items?.slice(0, PEEK).map((item) => <FileRow key={item.id} state={state} item={item} fail={actions.fail} />),
     spaces: () => hasSpaces(state)
@@ -311,7 +314,7 @@ function BotPart(props: Props & { at: Partial<BotPlace>; go: Go }) {
         : memberTeam(state) ? <TeamWork state={state} tab="Tasks" bot={bot} openChat={actions.open} />
         : <TasksPage state={state} bot={bot} target={{ taskId: at.item, create: at.create, n: at.item || at.create ? 1 : 0 }} openChat={actions.open} fail={actions.fail} />;
     case "activity":
-      return sees.activity ? <ActivityPage state={own} actions={actions} filter={filter} setFilter={setFilter} routines={(target) => props.routines?.(target ?? {})} selected={run} select={setRun} openWorker={props.openWorker} /> : <NotShared />;
+      return sees.activity ? <ActivityPage state={own} bot={bot} actions={actions} filter={filter} setFilter={setFilter} routines={(target) => props.routines?.(target ?? {})} selected={run} select={setRun} openWorker={props.openWorker} /> : <NotShared />;
     case "files":
       return sees.files ? <BotFiles state={state} bot={bot} fail={actions.fail} /> : <NotShared />;
     case "spaces":

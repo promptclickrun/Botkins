@@ -66,47 +66,6 @@ const parse = (v: string): DecisionModel | null => {
   return model ? ({ provider, model } as DecisionModel) : null;
 };
 
-/** Settings › Models › Decision model: off by default. */
-export function DecisionModelSetting({ state, fail }: { state: State; fail: (message: string) => void }) {
-  const settings = state.settings;
-  const { list, error } = useDecisionModels();
-  const [busy, setBusy] = useState(false);
-  async function run(task: () => Promise<unknown>) {
-    setBusy(true);
-    try {
-      await task();
-    } catch (e) {
-      fail(clean(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-  const current = settings.decisionModel ? key(settings.decisionModel) : "";
-  return (
-    <>
-      <div className="set-row stacked set-picker">
-        <DecisionSelect label="Decision model" value={current} list={list} busy={busy} extra={[{ value: "", label: "Off" }]} onChange={(v) => void run(() => api.setModel("decision", null, parse(v)))} />
-        {list && !list.length && <small className="pw-muted">{error || "No decision models yet. Switch on OpenRouter, Azure Foundry or an OpenAI endpoint in Model providers."}</small>}
-      </div>
-      {settings.decisionModel && (
-        <div className="set-row">
-          <span className="set-label">
-            <span className="set-name">Sensitivity</span>
-            <small>{SENSITIVITY_OPTIONS.find((o) => o.id === (settings.decisionSensitivity ?? "conservative"))?.detail}</small>
-          </span>
-          <select className="record-select" aria-label="Sensitivity" value={settings.decisionSensitivity ?? "conservative"} disabled={busy} onChange={(e) => void run(() => api.setPreferences({ decisionSensitivity: e.target.value as DecisionSensitivity }))}>
-            {SENSITIVITY_OPTIONS.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-    </>
-  );
-}
-
 /** Project › Coordinator › Routing: inherit, a model of its own, or off; sensitivity; wake gating; Test routing. */
 export function CoordinatorRoutingSettings({ state, project, current, save, busy }: { state: State; project: Project; current: CoordinatorSetting; save: (next: CoordinatorSetting) => Promise<void>; busy: boolean }) {
   const { list } = useDecisionModels();
@@ -136,7 +95,7 @@ export function CoordinatorRoutingSettings({ state, project, current, save, busy
             busy={busy}
             extra={[
               { value: "", label: global ? "From Settings (" + decisionModelName(global.model) + ")" : "From Settings (off)" },
-              { value: "off", label: "Off for this project" },
+              { value: "off", label: "Off for this channel" },
             ]}
             onChange={(v) => void update({ model: v === "off" ? "off" : parse(v) ?? undefined })}
           />
@@ -158,7 +117,7 @@ export function CoordinatorRoutingSettings({ state, project, current, save, busy
         <label className="check-row">
           <input type="checkbox" checked={!!routing.gateWakes} disabled={busy} onChange={(e) => void update({ gateWakes: e.target.checked })} />
           <span>
-            Skip waking the coordinator for result cards that need nothing
+            Skip waking the Lead for result cards that need nothing
             <small className="pw-muted"> Failures, blockers and gates waiting on you always wake it.</small>
           </span>
         </label>
@@ -205,7 +164,7 @@ function TestRouting({ project }: { project: Project }) {
               <li key={o.botId} className={o.botId === result.botId ? "chosen" : undefined}>
                 <span className="routing-name">
                   {o.name}
-                  {o.coordinator ? " (coordinator)" : ""}
+                  {o.coordinator ? " (Lead)" : ""}
                 </span>
                 <span className="routing-bar" aria-hidden="true">
                   <span style={{ width: o.percent + "%" }} />

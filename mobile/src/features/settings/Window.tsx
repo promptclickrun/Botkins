@@ -2,12 +2,12 @@
 // sends fewer. The theme and font lists are the desktop's, by the same ids as the phone's.
 import { MenuView } from "@react-native-menu/menu";
 import { type Href, router } from "expo-router";
-import { Check, ChevronsUpDown, Link, Volume2 } from "lucide-react-native";
+import { Check, ChevronsUpDown } from "lucide-react-native";
 import { StyleSheet, View } from "react-native";
-import type { Appearance, Preferences } from "@/link/types";
+import type { Appearance } from "@/link/types";
 import { useOnline, usePart, useSettings } from "@/state/hooks";
 import { api } from "@/state/link";
-import { BACKDROPS, backdropById, brand, Group, IconTile, Label, Loading, Page, radius, Row, Segmented, space, T, THEMES, type ThemeDef, themeById, useTheme } from "@/ui";
+import { BACKDROPS, backdropById, Group, Label, Loading, Page, radius, Row, Segmented, space, T, THEMES, type ThemeDef, themeById, useTheme } from "@/ui";
 import { DESKTOP_TEXT_SIZES, desktopFonts, desktopFontShown } from "./computer";
 import { useHeld } from "./shared";
 
@@ -17,7 +17,7 @@ const MODES: { value: Appearance["theme"]; label: string }[] = [
   { value: "dark", label: "Dark" },
 ];
 const AGENT_MESSAGES: { value: NonNullable<Appearance["agentMessages"]>; label: string }[] = [
-  { value: "canvas", label: "Canvas" },
+  { value: "canvas", label: "Plain" },
   { value: "bubbles", label: "Bubbles" },
 ];
 
@@ -41,7 +41,7 @@ export default function Window() {
   const platform = meta?.platform;
   const appTitle = (meta?.name?.trim() || "Your computer") + "'s app";
   const [look, holdLook] = useHeld(settings?.appearance);
-  const [prefs, holdPrefs] = useHeld(settings && { linkPreviews: settings.linkPreviews, readAloud: settings.readAloud });
+  const [prefs, holdPrefs] = useHeld(settings && { readAloud: settings.readAloud });
   if (!settings || !look || !prefs)
     return (
       <Page title={appTitle}>
@@ -50,7 +50,7 @@ export default function Window() {
     );
 
   const setLook = (patch: Partial<Appearance>) => void holdLook(patch, () => api.setPreferences({ appearance: patch }));
-  const setPref = (patch: Pick<Preferences, "linkPreviews" | "readAloud">) => void holdPrefs(patch, () => api.setPreferences(patch));
+  const setReadAloud = (readAloud: boolean) => void holdPrefs({ readAloud }, () => api.setPreferences({ readAloud }));
 
   // Which half of a theme the computer shows: "System" follows the computer, shown here as this phone's.
   const showDark = look.theme === "dark" || (look.theme === "system" && dark);
@@ -58,6 +58,11 @@ export default function Window() {
   const font = look.font !== undefined ? fonts.find((item) => item.id === desktopFontShown(look.font, platform)) : undefined;
   return (
     <Page title={appTitle} caption="How Botkins looks on that computer">
+      <View style={{ gap: space.md }}>
+        <Label style={{ marginBottom: 0 }}>Mode</Label>
+        <Segmented options={MODES} value={look.theme} onChange={(theme) => setLook({ theme })} />
+      </View>
+
       {look.colorTheme !== undefined && (
         <View>
           <Label>Theme</Label>
@@ -78,11 +83,6 @@ export default function Window() {
           </Group>
         </View>
       )}
-
-      <View style={{ gap: space.md }}>
-        <Label style={{ marginBottom: 0 }}>Light or dark</Label>
-        <Segmented options={MODES} value={look.theme} onChange={(theme) => setLook({ theme })} />
-      </View>
 
       {look.backdrop !== undefined && (
         <View style={{ gap: space.md }}>
@@ -115,46 +115,16 @@ export default function Window() {
         </View>
       )}
 
-      {look.avatarAnimations !== undefined && (
-        <View>
-          <Label>Avatars</Label>
-          <Group>
-            <Row
-              title="Avatar animations"
-              toggled={look.avatarAnimations}
-              disabled={!online}
-              onToggle={(avatarAnimations) => setLook({ avatarAnimations })}
-            />
-          </Group>
-        </View>
-      )}
-
-      <View>
-        <Label>Your messages</Label>
-        <Group>
-          <Row title="Use the theme's color" toggled={look.bubble === "theme"} disabled={!online} onToggle={(on) => setLook({ bubble: on ? "theme" : themeById(look.colorTheme)[showDark ? "dark" : "light"].bubble })} />
-          {look.bubble !== "theme" && (
-            <Row
-              title="Bubble color"
-              leading={<View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: look.bubble, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong }} />}
-              value={look.bubble.toUpperCase()}
-              chevron
-              disabled={!online}
-              onPress={() => router.push("/settings/bubble" as Href)}
-            />
-          )}
-        </Group>
-      </View>
-
       {look.agentMessages !== undefined && (
         <View style={{ gap: space.md }}>
-          <Label style={{ marginBottom: 0 }}>Agent messages</Label>
+          <Label style={{ marginBottom: 0 }}>Bot replies</Label>
           <Segmented
             options={AGENT_MESSAGES}
             value={look.agentMessages === "bubbles" ? "bubbles" : "canvas"}
             onChange={(agentMessages) => setLook({ agentMessages })}
           />
-          {look.agentBubble !== undefined && (
+          {/* A plain reply has no bubble to color. */}
+          {look.agentMessages === "bubbles" && look.agentBubble !== undefined && (
             <Group>
               <Row
                 title="Use the theme's color"
@@ -177,16 +147,29 @@ export default function Window() {
         </View>
       )}
 
-      {(prefs.linkPreviews !== undefined || prefs.readAloud !== undefined) && (
-        <View>
-          <Label>Conversations</Label>
-          <Group>
-            {prefs.linkPreviews !== undefined && <Row leading={<IconTile icon={Link} color={brand.rose} />} title="Show link previews" subtitle="Your computer loads public links and photos in replies." toggled={prefs.linkPreviews} disabled={!online} onToggle={(linkPreviews) => setPref({ linkPreviews })} />}
-            {prefs.readAloud !== undefined && <Row leading={<IconTile icon={Volume2} color={brand.rose} />} title="Read replies aloud" subtitle="Each new reply in the open chat" toggled={prefs.readAloud} disabled={!online} onToggle={(readAloud) => setPref({ readAloud })} />}
-          </Group>
-        </View>
-      )}
+      <View>
+        <Label>Your messages</Label>
+        <Group>
+          <Row title="Use the theme's color" toggled={look.bubble === "theme"} disabled={!online} onToggle={(on) => setLook({ bubble: on ? "theme" : themeById(look.colorTheme)[showDark ? "dark" : "light"].bubble })} />
+          {look.bubble !== "theme" && (
+            <Row
+              title="Bubble color"
+              leading={<View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: look.bubble, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong }} />}
+              value={look.bubble.toUpperCase()}
+              chevron
+              disabled={!online}
+              onPress={() => router.push("/settings/bubble" as Href)}
+            />
+          )}
+        </Group>
+      </View>
 
+      {(look.avatarAnimations !== undefined || prefs.readAloud !== undefined) && (
+        <Group>
+          {look.avatarAnimations !== undefined && <Row title="Avatar animations" toggled={look.avatarAnimations} disabled={!online} onToggle={(avatarAnimations) => setLook({ avatarAnimations })} />}
+          {prefs.readAloud !== undefined && <Row title="Read replies aloud" subtitle="Each new reply in the open chat" toggled={prefs.readAloud} disabled={!online} onToggle={(readAloud) => setReadAloud(readAloud)} />}
+        </Group>
+      )}
     </Page>
   );
 }

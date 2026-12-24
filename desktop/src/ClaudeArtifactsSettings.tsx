@@ -1,9 +1,10 @@
-// Settings › General › Claude artifacts: availability (Claude Code + claude.ai subscription),
-// model used for headless artifact sub-runs, and per-bot standing grants.
+// Settings › Tools and context › Claude artifacts: availability (Claude Code + claude.ai subscription),
+// the model that builds them, and the bots that publish without asking.
 import { useEffect, useState } from "react";
-import { Button } from "glisse";
+import { ChevronRight } from "lucide-react";
+import { useAsk } from "./Pages";
 import { Choices } from "./Preferences";
-import { Group, ValueRow, errorText } from "./SettingsRows";
+import { Group, Sheet, SwitchRow, ValueRow, errorText } from "./SettingsRows";
 import type { Bot, ClaudeArtifactsStatus } from "./types";
 
 const MODEL_OPTIONS: { id: "haiku" | "sonnet" | "opus"; name: string }[] = [
@@ -23,6 +24,8 @@ export function ClaudeArtifactsSettings({
 }) {
   const [status, setStatus] = useState<ClaudeArtifactsStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const dialogs = useAsk();
 
   const load = (refresh = false) => {
     const fn = window.botkins["claudeArtifacts.status"];
@@ -68,73 +71,61 @@ export function ClaudeArtifactsSettings({
           : "Not signed in"
         : "Claude Code not found";
 
-  const availabilityHelp = !status
-    ? "Checking Claude Code sign-in."
-    : status.available
-      ? `Claude Code${status.version ? " " + status.version : ""} signed in.`
-      : status.reason || "Install and sign in to Claude Code to enable.";
-
-  const grantedIds = new Set((status?.grants ?? []).map((g) => g.botId));
-  const visibleBots = bots.filter((b) => !b.hidden);
+  const granted = new Set((status?.grants ?? []).map((g) => g.botId));
+  // A hidden bot is listed only while it can publish by itself, so it can be stopped.
+  const listed = bots.filter((b) => !b.hidden || granted.has(b.id));
+  const free = listed.filter((b) => granted.has(b.id)).length;
+  const available = !!status?.available;
+  const stop = async (bot: Bot) => {
+    const yes = await dialogs.ask({ title: "Stop " + bot.name + " publishing without asking?", body: "It asks the first time it publishes in a chat.", confirm: "Stop", danger: true });
+    if (yes) setGrant(bot.id, false);
+  };
 
   return (
-    <Group
-      title="Claude artifacts"
-      footer="Publishes private HTML pages to your claude.ai account."
-      actions={
-        <Button variant="glass" className="lg-compact" disabled={busy} onClick={() => load(true)}>
-          {busy ? "Checking…" : "Refresh status"}
-        </Button>
-      }
-    >
-      <ValueRow label="Availability" value={availabilityText} help={availabilityHelp} />
-      <div className="set-row">
-        <div className="set-label">
-          <span className="set-name">Artifact model</span>
-          <small>Haiku is fastest and uses the least quota.</small>
-        </div>
-        <div className="set-control">
-          <Choices
-            label="Claude artifact model"
-            value={status?.model ?? "haiku"}
-            options={MODEL_OPTIONS}
-            onChange={(id) => setModel(id)}
-          />
-        </div>
-      </div>
-      <div className="set-row stacked">
-        <div className="set-label">
-          <span className="set-name">Standing bot grants</span>
-          <small>
-            {status?.grants?.length
-              ? `${status.grants.length} ${status.grants.length === 1 ? "bot" : "bots"} can publish without asking first (including from routines).`
-              : "None yet. Bots ask the first time they publish in a chat."}
-          </small>
-        </div>
-        {visibleBots.length > 0 && (
-          <div className="set-grant-list">
-            {visibleBots.map((bot) => {
-              const granted = grantedIds.has(bot.id);
-              return (
-                <div className="set-grant-item" key={bot.id}>
-                  <span className="set-grant-name">
-                    <strong>{bot.name}</strong>
-                    <small>{granted ? "Always allowed" : "Ask on first publish per chat"}</small>
-                  </span>
-                  <Button
-                    variant="glass"
-                    className="lg-compact"
-                    disabled={busy}
-                    onClick={() => setGrant(bot.id, !granted)}
-                  >
-                    {granted ? "Revoke" : "Always allow"}
-                  </Button>
-                </div>
-              );
-            })}
+    <>
+      <Group title="Claude artifacts" footer="Publishes private HTML pages to your claude.ai account.">
+        <ValueRow
+          label="Availability"
+          value={availabilityText}
+          help={status && !available && <>
+            {status.reason || "Install and sign in to Claude Code to enable."}{" "}
+            <button type="button" className="set-link" disabled={busy} onClick={() => load(true)}>{busy ? "Checking…" : "Check again"}</button>
+          </>}
+        />
+        {available && (
+          <div className="set-row">
+            <div className="set-label">
+              <span className="set-name">Artifact model</span>
+              <small>Haiku uses the least of your plan.</small>
+            </div>
+            <div className="set-control">
+              <Choices
+                label="Claude artifact model"
+                value={status?.model ?? "haiku"}
+                options={MODEL_OPTIONS}
+                onChange={(id) => setModel(id)}
+              />
+            </div>
           </div>
         )}
-      </div>
-    </Group>
+        {(available || free > 0) && (
+          <button type="button" className="set-row set-row-link" onClick={() => setPicking(true)}>
+            <span className="set-label"><span>Publish without asking</span></span>
+            <span className="set-value">{free ? free + (free === 1 ? " bot" : " bots") : "None"}</span>
+            <ChevronRight size={16} className="set-chevron" aria-hidden="true" />
+          </button>
+        )}
+      </Group>
+      {picking && (
+        <Sheet title="Publish without asking" close={() => setPicking(false)} submit={() => setPicking(false)} footer={<button type="submit" className="set-button primary">Done</button>}>
+          <Group footer="Off asks the first time a bot publishes in a chat. On includes flows.">
+            {listed.map((bot) => (
+              <SwitchRow key={bot.id} label={bot.name} checked={granted.has(bot.id)} disabled={busy} onChange={(on) => (on ? setGrant(bot.id, true) : void stop(bot))} />
+            ))}
+          </Group>
+        </Sheet>
+      )}
+      {dialogs.node}
+    </>
   );
 }

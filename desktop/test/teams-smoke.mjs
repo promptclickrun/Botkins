@@ -93,9 +93,12 @@ try {
   await settings.getByRole("tab", { name: "Roles", exact: true }).click();
   await settings.getByRole("button", { name: "Edit", exact: true }).first().click();
   await expect(settings.getByText("Access preview", { exact: true })).toBeVisible();
+  // Each area is one row that opens in place.
+  const area = (name) => settings.locator(".team-scope > summary").filter({ has: page.getByText(name, { exact: true }) });
+  for (const name of ["Chats", "Tasks", "Wiki"]) await area(name).click();
   await expect(settings.getByRole("switch", { name: "Chats · Invite people" })).toBeVisible();
   await expect(settings.getByRole("switch", { name: "Tasks · Review results" })).toBeVisible();
-  await expect(settings.getByText("Visible agents", { exact: true })).toBeVisible();
+  await expect(settings.getByText("Visible bots", { exact: true })).toBeVisible();
   await settings.getByRole("switch", { name: "Isolated chats" }).check();
   await expect(settings.getByRole("switch", { name: "Chats · Invite people" })).toBeDisabled();
   await settings.getByRole("switch", { name: "Wiki · View" }).check();
