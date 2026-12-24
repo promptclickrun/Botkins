@@ -4,11 +4,15 @@
 //! A web request: every request with that credential to the site, by any of the request operations.
 //! A command: that program with any arguments. A program that runs scripts is only as good as the
 //! script, so there it is the script file as it is now, with any arguments; without one (`-c`), and
-//! for a program whose purpose is to start others, it is the exact command. A page fill stays with
-//! the page's origin.
+//! for a program whose purpose is to start others, it is the exact command, with what the scripts it
+//! names hold. A page fill stays with the page's origin.
+//!
+//! A newer choice for the same script or program and variable replaces the older one, and a deny
+//! holds whatever the file holds later.
 //!
 //! The choices of older versions (one origin and one operation, or one exact command) keep working:
-//! their keys are looked up first.
+//! their keys are looked up first. An older allow for a command that runs a script never said what
+//! the script held, so at its first use it is kept with what the script holds then.
 
 use std::path::{Path, PathBuf};
 
@@ -34,6 +38,13 @@ pub struct Script {
     pub before: usize,
 }
 
+/// A file that a choice for a command is held to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    pub path: String,
+    pub sha256: String,
+}
+
 /// What a lasting choice covers, and where it is kept.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Coverage {
@@ -44,6 +55,13 @@ pub struct Coverage {
     pub words: String,
     /// The other choices that decide about the same use.
     pub also: Vec<Also>,
+    /// The script or the program that the choice is for. None for a web request, a fill and an exact command.
+    pub file: Option<Held>,
+    /// The files this command runs: a saved deny for one of them stops it.
+    pub runs: Vec<String>,
+    /// Set where the command runs a script. An allow saved for the exact command says nothing of what
+    /// the script held: at its first use it moves to this key, the command with what it holds now.
+    pub held_at: Option<String>,
 }
 
 impl Coverage {
@@ -238,6 +256,61 @@ pub fn is_unchanged(script: &Script) -> bool {
     bk_base::os::realpath(path).is_ok_and(|real| real == path) && digest_of(path).as_deref() == Some(script.sha256.as_str())
 }
 
+/// Endings of files that hold code.
+const CODE: &[&str] = &[
+    "cjs", "cts", "ex", "exs", "groovy", "jar", "jl", "js", "jsx", "lua", "mjs", "mts", "php", "pl", "pm", "ps1", "py", "pyw", "r", "rb", "scala", "sh",
+    "swift", "tcl", "ts", "tsx",
+];
+
+/// What an interpreter adds to a name it is given: `node one` runs `one.js`.
+const COMPLETIONS: &[&str] = &[".js", ".mjs", ".cjs", ".ts", "/index.js", "/__main__.py"];
+
+fn is_code(path: &Path) -> bool {
+    use std::io::Read;
+    let ending = path.extension().and_then(|ending| ending.to_str()).map(str::to_lowercase);
+    let mut first = [0; 2];
+    ending.is_some_and(|ending| CODE.contains(&ending.as_str()))
+        || std::fs::File::open(path).is_ok_and(|mut file| file.read_exact(&mut first).is_ok() && &first == b"#!")
+}
+
+/// The files of code that an exact command names, with what each holds. An argument names one, or an
+/// option's value does (`--require=./load.js`, `-r./load.js`), and `-m two` runs `two.py`. A file
+/// with no ending of code and no `#!` line is taken for data: a command that writes such a file would
+/// otherwise never be the same command twice.
+fn code_named(args: &[String], cwd: Option<&str>) -> Vec<Held> {
+    let base: Option<PathBuf> = cwd.map(PathBuf::from).or_else(|| std::env::current_dir().ok());
+    let mut names: Vec<String> = Vec::new();
+    for (at, arg) in args.iter().enumerate() {
+        names.push(arg.clone());
+        if let Some((_, value)) = arg.strip_prefix("--").and_then(|option| option.split_once('=')) {
+            names.push(value.to_owned());
+        } else if let Some(value) = arg.strip_prefix('-').filter(|rest| !rest.starts_with('-')).and_then(|rest| rest.get(1..)) {
+            names.push(value.to_owned());
+        }
+        if at > 0 && args[at - 1] == "-m" {
+            let module = arg.replace('.', "/");
+            names.extend([format!("{module}.py"), format!("{module}/__main__.py")]);
+        }
+    }
+    let mut found: Vec<Held> = Vec::new();
+    for name in names.iter().filter(|name| !name.is_empty()) {
+        let Some(path) = base.as_ref().map(|base| base.join(name)) else { continue };
+        let tried: Vec<PathBuf> = if path.is_file() {
+            vec![path].into_iter().filter(|path| is_code(path)).collect()
+        } else {
+            COMPLETIONS.iter().map(|end| PathBuf::from(format!("{}{end}", path.display()))).collect()
+        };
+        for path in tried {
+            let Ok(real) = bk_base::os::realpath(&path) else { continue };
+            let (Some(sha256), Some(path)) = (digest_of(&real), real.to_str()) else { continue };
+            if !found.iter().any(|held| held.path == path) {
+                found.push(Held { path: path.to_owned(), sha256 });
+            }
+        }
+    }
+    found
+}
+
 /// A web request to `origin` by one of the request operations.
 pub fn web(bot: &str, origin: &str, operation: &str) -> Coverage {
     let (name, label) = match request_site(origin) {
@@ -253,17 +326,39 @@ pub fn web(bot: &str, origin: &str, operation: &str) -> Coverage {
         operation: (*other).to_owned(),
         deny_only: true,
     }));
-    Coverage { words: format!("any web request {bot} makes with this credential to {label}."), destination, operation: SITE_OPERATION.to_owned(), label, also }
+    let words = format!("any web request {bot} makes with this credential to {label}.");
+    Coverage { words, destination, operation: SITE_OPERATION.to_owned(), label, also, file: None, runs: Vec::new(), held_at: None }
 }
 
 /// A command, asked for as `command`. `exact` is the key and the label of the exact one.
 pub fn command(bot: &str, command: &str, spec: &ExecSpec, exact: &Destination) -> Coverage {
     let names = [command, spec.resolved_path.as_str()].map(name_of);
-    let kept = |identity: Map, label: String, words: String| {
+    let keyed = |identity: Map| {
         let digest = hex(js::stringify(&json::Value::Object(identity)).as_bytes());
-        let destination = format!("exec:{}@sha256:{}:{}", spec.resolved_path, js::head(&spec.exe_sha256, 16), &digest[..16]);
-        let also = vec![Also { destination: destination.clone(), operation: "env_exec".to_owned(), deny_only: false }];
-        Coverage { destination, operation: "env_exec".to_owned(), label: safe_text(&label, 160), words, also }
+        format!("exec:{}@sha256:{}:{}", spec.resolved_path, js::head(&spec.exe_sha256, 16), &digest[..16])
+    };
+    let allow = |destination: &str| Also { destination: destination.to_owned(), operation: "env_exec".to_owned(), deny_only: false };
+    let older_deny = Also { destination: exact.key.clone(), operation: "env_exec".to_owned(), deny_only: true };
+    // The key of the exact command with what its files hold.
+    let exact_with = |files: &[Held]| {
+        let mut identity = Map::new();
+        identity.insert("exact".into(), exact.key.as_str().into());
+        let files: Vec<json::Value> = files.iter().map(|held| vec![held.path.as_str(), held.sha256.as_str()].into()).collect();
+        identity.insert("files".into(), files.into());
+        keyed(identity)
+    };
+    let kept = |identity: Map, label: String, words: String, file: Held| {
+        let destination = keyed(identity);
+        Coverage {
+            also: vec![allow(&destination)],
+            destination,
+            operation: "env_exec".to_owned(),
+            label: safe_text(&label, 160),
+            words,
+            runs: vec![file.path.clone()],
+            file: Some(file),
+            held_at: None,
+        }
     };
     let mut identity = Map::new();
     identity.insert("covers".into(), "any arguments".into());
@@ -272,25 +367,42 @@ pub fn command(bot: &str, command: &str, spec: &ExecSpec, exact: &Destination) -
         identity.insert("before".into(), spec.args[..script.before.min(spec.args.len())].to_vec().into());
         identity.insert("script".into(), script.path.as_str().into());
         identity.insert("scriptSha256".into(), script.sha256.as_str().into());
-        return kept(
+        let mut covered = kept(
             identity,
             format!("{} with {}, any arguments [{}]", script.path, names[1], spec.env_var),
-            format!("{bot} running {} with this credential, with any arguments. If the file changes, it asks again.", script.path),
+            format!("{bot} running {} with this credential, with any arguments. If the file changes, it asks again. A deny keeps holding.", script.path),
+            Held { path: script.path.clone(), sha256: script.sha256.clone() },
         );
+        let held_at = exact_with(&[Held { path: script.path.clone(), sha256: script.sha256.clone() }]);
+        covered.also.extend([allow(&held_at), older_deny]);
+        covered.held_at = Some(held_at);
+        return covered;
     }
     if names.iter().any(|name| is_launcher(name) || interpreter(name).is_some()) {
-        return Coverage {
+        let named = code_named(&spec.args, spec.cwd.as_deref());
+        let mut covered = Coverage {
             destination: exact.key.clone(),
             operation: "env_exec".to_owned(),
             label: exact.label.clone(),
             words: "only this exact command, with these arguments.".to_owned(),
             also: Vec::new(),
+            file: None,
+            runs: named.iter().map(|held| held.path.clone()).collect(),
+            held_at: None,
         };
+        if !named.is_empty() {
+            covered.destination = exact_with(&named);
+            covered.words = "only this exact command, with these arguments. If a script it names changes, it asks again.".to_owned();
+            covered.also = vec![allow(&covered.destination), older_deny];
+            covered.held_at = Some(covered.destination.clone());
+        }
+        return covered;
     }
     kept(
         identity,
         format!("{}, any arguments [{}]", spec.resolved_path, spec.env_var),
         format!("{bot} running {} with this credential, with any arguments.", spec.resolved_path),
+        Held { path: spec.resolved_path.clone(), sha256: spec.exe_sha256.clone() },
     )
 }
 
@@ -303,6 +415,9 @@ pub fn fill(bot: &str, destination: &str, label: &str, operation: &str) -> Cover
         label: label.to_owned(),
         words: format!("{bot} filling in this credential{submits} on {label} only."),
         also: Vec::new(),
+        file: None,
+        runs: Vec::new(),
+        held_at: None,
     }
 }
 
