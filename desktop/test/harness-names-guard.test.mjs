@@ -15,7 +15,8 @@ function rejectMatches(pattern, paths) {
 
 test("use the current harness names in source, tests and documentation", () => {
   // Keep compatibility literals for saved preferences and the Link wire format.
-  rejectMatches("\\b(next|standard|latest)(\\*\\*|`)?[[:space:]]+(harness|engine)\\b|\\bBotkins (Next|Latest|Standard)\\b|\\bBotkins harness \\(Latest\\)",
+  // The harness has one name, Botkins. The engine it runs on is called the Next engine.
+  rejectMatches("\\b(next|standard|latest)(\\*\\*|`)?[[:space:]]+harness\\b|\\b(standard|latest)(\\*\\*|`)?[[:space:]]+engine\\b|\\bBotkins (Next|Latest|Standard)\\b|\\bBotkins harness \\(Latest\\)",
     ["*.mjs", "*.cjs", "*.js", "*.ts", "*.tsx", "*.jsx", "*.json", "*.md", "*.txt", "*.yml", "*.yaml"]);
 });
 
