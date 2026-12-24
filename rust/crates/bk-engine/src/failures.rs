@@ -159,7 +159,7 @@ impl TurnEngine {
             if !turn.is_live() || ws.is_closing() {
                 return None;
             }
-            self.prompts.lock().stale(&session.key);
+            self.records().stale(&session.key);
             set("compact");
             return Some(Again { keeps_session: true });
         }

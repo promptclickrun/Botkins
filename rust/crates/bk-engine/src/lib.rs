@@ -158,6 +158,14 @@ impl TurnEngine {
         })
     }
 
+    /// What each session was told. Work on it reads and writes files, sometimes all of them, so nobody asks for it with the state
+    /// held: everyone would wait for that.
+    #[track_caller]
+    pub(crate) fn records(&self) -> parking_lot::MutexGuard<'_, SessionPrompts> {
+        debug_assert!(!bk_state::Store::is_held(), "what a session was told is a file: let the state go first");
+        self.prompts.lock()
+    }
+
     pub(crate) fn me(&self) -> Arc<Self> {
         self.me.upgrade().expect("it is called through its own Arc")
     }

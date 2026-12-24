@@ -7,6 +7,18 @@ use crate::jsre::{Regex, re};
 
 pub const REDACT: &str = "[redacted]";
 
+/// Has every pattern ready. The first text that is checked waits for them, a quarter of a second on a small computer, and most
+/// texts are checked while the state is held.
+pub fn ready() {
+    LazyLock::force(&SECRET_PATTERNS);
+    LazyLock::force(&FEED_SENSITIVE);
+    LazyLock::force(&SECRET_AND_ID);
+    LazyLock::force(&CARD_CANDIDATE);
+    LazyLock::force(&SENSITIVE);
+    LazyLock::force(&INJECTION);
+    crate::guard::ready();
+}
+
 /// Credentials a text may hold, with what replaces each. `$1` is written `${1}`.
 pub static SECRET_PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     vec![

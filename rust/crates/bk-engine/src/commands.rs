@@ -198,7 +198,7 @@ impl TurnEngine {
             }
             "compact" => {
                 session.compact().await?;
-                self.prompts.lock().stale(&session.key);
+                self.records().stale(&session.key);
                 said("The conversation so far was summarized.")
             }
             "version" => {
@@ -369,7 +369,7 @@ impl TurnEngine {
             sessions_of(chat, None)
         };
         self.clear_menus();
-        self.prompts.lock().stale_where(&|record| record.text("chatId") == Some(id));
+        self.records().stale_where(&|record| record.text("chatId") == Some(id));
         for session in sessions {
             let _ = self.harness.call(call::RELEASE, json!({"sessionId": session}), CancellationToken::new()).await;
         }
@@ -385,15 +385,15 @@ impl TurnEngine {
     pub fn reload_bot_tools(self: &Arc<Self>, ws: &Arc<Workspace>, bot: &str) -> Result<()> {
         rules::bot(&ws.read(), bot)?;
         self.clear_menus();
-        self.prompts.lock().stale_where(&|record| record.text("botId") == Some(bot));
+        self.records().stale_where(&|record| record.text("botId") == Some(bot));
         self.release_bot(ws, bot, true);
         Ok(())
     }
 
     /// What this bot's sessions were told (every bot's, with none named) isn't true any more: the
-    /// next turn of each tells it anew. Asks for no state, so it can be called with or without it.
+    /// next turn of each tells it anew. The state must not be held.
     pub fn forget_told(&self, bot: Option<&str>) {
-        self.prompts.lock().stale_where(&|record| bot.is_none_or(|bot| record.text("botId") == Some(bot)));
+        self.records().stale_where(&|record| bot.is_none_or(|bot| record.text("botId") == Some(bot)));
     }
 
     /// An account or tool list changed. The harness knows which sessions are warm,
