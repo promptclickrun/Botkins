@@ -228,6 +228,24 @@ async fn a_saved_deny_wins_over_everything() {
     assert!(world.ran().is_empty(), "nothing ran");
 }
 
+/// A fill that was sent, and that nothing confirms.
+struct Unproven;
+impl Perform for Unproven {
+    fn perform<'a>(&'a self, _: &'a UsePlan, _: &'a Values, _: &'a Adapters) -> BoxFuture<std::result::Result<Option<Value>, SecureFailure>> {
+        Box::pin(async { Ok(Some(json!({"applied": "unproven", "message": "Look at the window first.", "deliveryMode": "background"}))) })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fill_that_nothing_confirms_isnt_called_applied() {
+    let mut world = world("all");
+    Arc::get_mut(&mut world.hub).unwrap().perform = Arc::new(Unproven);
+    let (operation, args) = world.four()[3].clone();
+    assert_eq!(operation, "native_fill");
+    let said: Value = serde_json::from_str(&world.used(operation, args, "deny").await.0.unwrap()).unwrap();
+    assert_eq!((said.text("applied"), said.text("message")), (Some("unproven"), Some("Look at the window first.")), "{said}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_deny_of_an_older_version_holds_for_every_web_request_to_that_origin() {
     let world = world("all");
