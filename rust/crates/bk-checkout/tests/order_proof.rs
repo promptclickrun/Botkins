@@ -90,7 +90,7 @@ async fn site(scenario: &'static str) -> Site {
           }};
           document.querySelector('button').onclick = () => {{
             if ({navigate}) {{ location.assign('/click'); return; }}
-            if ({lost}) {{ fetch('/click'); location.assign('http://localhost:{port}/away'); return; }}
+            if ({lost}) {{ fetch('/click', {{ keepalive: true }}); location.assign('http://localhost:{port}/away'); return; }}
             fetch('/click');
             if ({wrong}) document.querySelector('form').dataset.checkoutId = 'other-cart';
             document.querySelector('form').innerHTML = '<h1 data-order-id="order-17">{text}</h1><div id="order-total">Total $35.00</div>';
@@ -117,6 +117,18 @@ async fn site(scenario: &'static str) -> Site {
 
 async fn waits(notify: &Notify) {
     tokio::time::timeout(Duration::from_secs(5), notify.notified()).await.expect("the page did what the scenario says");
+}
+
+/// Waits until the listener has been asked for `path`. The page does not wait for what it sends: it shows what it shows, and a
+/// receipt can be read, before the request is here.
+async fn came(site: &Site, path: &str) {
+    let asked = async {
+        while !site.events.lock().expect("events").iter().any(|seen| seen == path) {
+            pause(10).await;
+        }
+    };
+    let waited = tokio::time::timeout(Duration::from_secs(5), asked).await;
+    assert!(waited.is_ok(), "the page never asked for {path}: {:?}", site.events.lock().expect("events"));
 }
 
 async fn scenario(name: &'static str) {
@@ -205,6 +217,11 @@ async fn scenario(name: &'static str) {
             assert_eq!(receipt.at("receipt"), &want, "{receipt}");
         }
     }
+    came(&site, "/input").await;
+    if submit {
+        came(&site, "/click").await;
+    }
+    // And time for a second one, which must not come.
     pause(50).await;
     let events = site.events.lock().expect("events").clone();
     assert_eq!(events.iter().filter(|path| *path == "/input").count(), 1, "{events:?}");
@@ -261,6 +278,8 @@ async fn a_lost_reply_to_the_click_is_never_sent_again() {
         Ok(answer) => assert!(answer.at("submitted") != &json!(true) && answer.at("filled") != &json!(true), "{answer}"),
         Err(error) => assert!(refused(error) && !error.message().contains("4242"), "{error}"),
     }
+    came(&site, "/input").await;
+    came(&site, "/click").await;
     let events = site.events.lock().expect("events").clone();
     assert_eq!(events.iter().filter(|path| *path == "/click").count(), 1, "{events:?}");
     assert_eq!(events.iter().filter(|path| *path == "/input").count(), 1, "{events:?}");
