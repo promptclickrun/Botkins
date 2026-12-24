@@ -154,6 +154,8 @@ export function stageApp({ stage, modules, build, platform, arch, updates = true
     copyFileSync(join(root, file), join(stage, file));
   }
   stageForHost(stage, root);
+  // The app tells an administrator to install its updater from these files, by their path in the package.
+  if (platform === "linux" && existsSync(join(root, "desktop/linux-service"))) cpSync(join(root, "desktop/linux-service"), join(stage, "desktop/linux-service"), { recursive: true });
   stageCopilot({ folder: join(stage, "resources"), modules, platform, arch });
   for (const folder of packageFolders(packages, modules)) cpSync(join(modules, folder), join(stage, "node_modules", folder), { recursive: true, dereference: true, filter: (path) => !relative(join(modules, folder), path).split(sep).includes("node_modules") });
   for (const item of ["assets", "build/entitlements.mac.plist"]) cpSync(join(root, item), join(stage, item), { recursive: true });
