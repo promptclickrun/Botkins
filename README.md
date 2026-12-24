@@ -75,7 +75,7 @@ Pair the phone app, and your team goes with you.
 
 ### Tools and connections
 
-- **Per-bot tool policy & on-demand loading.** Choose **Always**, **On demand**, or **Off** per tool family or individual tool in each bot's **Tools** settings (desktop and phone), or from a terminal with `botkins bots tools list <bot>` and `botkins bots tools set <bot> <family|tool> <always|deferred|off>`. Only **Always** tools are sent directly on every turn; **On demand** tools stay out of the prompt until needed and are loaded through native deferral (Copilot SDK, Claude Code MCP search) or Botkins' `tool_search` / `tool_get` / `tool_call` bridge, keeping the prompt prefix cache-stable while showing the real tool names in activity.
+- **Per-bot tool policy & on-demand loading.** Choose **Always**, **On demand**, or **Off** per tool family or individual tool in each bot's **Tools** settings (desktop and phone), or from a terminal with `botkins bots tools list <bot>` and `botkins bots tools set <bot> <family|tool> <always|deferred|off>`. Only **Always** tools are sent directly on every turn; **On demand** tools stay out of the prompt until needed and are found with `tool_search`, keeping the prompt prefix cache-stable while showing the real tool names in activity.
 - **Skills.** Teach every bot a task once with a `SKILL.md` folder.
 - **MCP servers.** Add local or remote servers. Sign in with a key, a header or OAuth.
 - **MCP Tasks.** When a connected tool returns a background job, follow it in Activity on desktop or phone. The host checks progress without calling the model and brings the result back to the original chat. [Supported calls and recovery](desktop/docs/terminal.md#mcp-tasks).
@@ -175,7 +175,7 @@ See the [full list of events](docs/telemetry.md), the [exact schema](contracts/t
 
 For your phone, get [Botkins for iPhone](https://apps.apple.com/us/app/botkins-your-bots/id6836683371) from the App Store, or join the [Android beta](https://botkins.app/downloads). Then open **Settings → Phone** on your computer and scan the code.
 
-You can update the GitHub Copilot SDK without updating Botkins. On your computer or paired phone, open **Settings → Model providers** and refresh the list. If an update is available, open **GitHub Copilot** and choose **Install when idle**. From a terminal, run [`botkins providers update copilot`](desktop/docs/terminal.md#update-a-model-provider). The update affects only the selected computer's copy of the SDK.
+The GitHub Copilot runtime ships with Botkins and updates with it, so there is nothing to update apart. See [Update a model provider](desktop/docs/terminal.md#update-a-model-provider) for the tools that you do update yourself, such as the Codex CLI.
 
 ## Build from source
 

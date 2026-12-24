@@ -1,27 +1,12 @@
-# Botkins harnesses
+# Botkins harness
 
-The **Botkins harness** runs the agent loop and tools by default. It uses a customized
-OpenCode V2 SDK and the pinned OpenCode server (`providers/botkins/default/`).
-The **Botkins legacy harness** runs on the bundled Pi libraries (`providers/botkins/legacy/`).
-The separate Pi program (`providers/pi/`) is a third choice. Shared helpers such as MCP tool
-aliases and image limits live in `providers/shared/`.
+Every bot runs on the **Botkins harness**, on the Next engine. Since 0.18.3 the
+host is written in Rust (`rust/crates/bk-next`, see the [host guide](../../rust/README.md)), and there
+is no other harness or engine to choose.
 
-## Choose a built-in harness
-
-Settings offers no choice of harness. In the terminal, use `botkins preferences set harnessEngine botkins`
-or `botkins preferences set harnessEngine legacy`. `botkins preferences harnesses` shows both
-the provider and engine selections.
-
-Both engines keep `settings.harness = "botkins"` and the same provider key for native sessions.
-`settings.harnessEngine` and the ownership records in `engines.json` read `next` as `botkins`
-and `standard` as `legacy`. The rename does not rerun the defaults migration or clear a session.
-The original Link wire values remain readable by older phones and remote desktops. Existing
-installs reuse the original `botkins-harness/next/` data folder in place, including session
-references and context caches. New installs use `botkins-harness/default/`.
-
-A deliberate change applies on the next turn. Botkins rebuilds the conversation from its
-transcript rather than resuming the other engine's stale copy. Enabled, previously installed Pi packages
-temporarily select Botkins legacy without changing the preference.
+The rest of this page describes the harnesses of the JavaScript host, which is frozen and is in no
+package after 0.18.2. It stays as the reference that the Rust host is compared with. **Botkins
+legacy** and **Pi** below are part of that host only.
 
 ## Identify a turn
 
@@ -197,7 +182,7 @@ regular tool list. Restricted sources-only turns, Botkins legacy and other harne
     user turn starts with a slash command, `harness/claude.mjs` marks the SDK frame `client_composed`.
     This keeps Claude Code from reporting a missing command on both new and replayed turns.
   - *Keep chats warm.* Settings › Advanced › Tools and context offers this, independently of Code Mode.
-    Both default to off. When enabled, OpenCode's native warmer sends a temporary request every
+    Both default to off. When enabled, the engine's native warmer sends a temporary request every
     five minutes for up to an hour after the last ordinary model request. A new request resets the
     hour. A keep-alive doesn't. That's up to 11 extra provider requests per idle chat. They use
     tokens, count toward rate limits and can cost money. A five-minute cache can expire before a
