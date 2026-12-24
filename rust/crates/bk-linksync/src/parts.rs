@@ -7,22 +7,23 @@
 //! Follows `baseParts` in desktop/desktop/link/parts.mjs and `rebuild` in server.mjs.
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use bk_base::{Json, JsonMut, Map, Value, js, json};
 use bk_core::{Marks, OWNER, Workspace};
 use bk_engine::{Beside, TurnEngine};
 use bk_linkextras::{ChatRow, ChatRows, Part};
-use bk_state::{Doc, Docs, State};
+use bk_state::{Doc, Docs, Run, State};
 use bk_team::views;
 use indexmap::IndexMap;
 
 use crate::{
     inbox::Inbox,
     side::Side,
-    summaries::{CHAT_PAGE, Looks, RUN_LIST, chat_summary, quiet_live, run_summary},
+    summaries::{CHAT_PAGE, Looks, Page, RUN_LIST, chat_summary, made_run, quiet_live, run_summary},
     turns::{Moved, Turns},
 };
 
@@ -73,6 +74,44 @@ pub struct Reasoning {
     pub snapshot: Arc<Value>,
 }
 
+/// How long the state may be held before the log says what for, as `bk_state` says at which place.
+const LONG: Duration = Duration::from_millis(250);
+
+/// What the time went into while the state was held.
+struct Spent {
+    begun: Instant,
+    last: Instant,
+    on: Vec<(&'static str, Duration)>,
+    chats: usize,
+}
+
+impl Spent {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self { begun: now, last: now, on: Vec::new(), chats: 0 }
+    }
+
+    fn on(&mut self, what: &'static str) {
+        let now = Instant::now();
+        self.on.push((what, now - self.last));
+        self.last = now;
+    }
+
+    /// The largest pieces, and the marks that asked for them. Names of fields and counts only.
+    fn over(mut self, marks: &Marks, first: bool, all: usize) {
+        let took = self.begun.elapsed();
+        if took < LONG && !tracing::enabled!(tracing::Level::DEBUG) {
+            return;
+        }
+        self.on.sort_by_key(|(_, took)| std::cmp::Reverse(*took));
+        let pieces: Vec<String> = self.on.iter().take(4).map(|(what, took)| format!("{what} {} ms", took.as_millis())).collect();
+        let why: Vec<&str> =
+            if first { vec!["first"] } else { PLAIN.into_iter().chain(["chats", "runs", "live", "proactive"]).filter(|name| marks.has(name)).collect() };
+        let said = format!("the parts took {} ms: {}; {} of {all} chats, for {}", took.as_millis(), pieces.join(", "), self.chats, why.join(", "));
+        if took < LONG { tracing::debug!("{said}") } else { tracing::warn!("[slow] {said}") }
+    }
+}
+
 /// The fields of the workspace the parts are made of, and when each changed last.
 #[derive(Default)]
 struct Fields {
@@ -89,16 +128,18 @@ impl Fields {
         self.held.insert(name, (self.clock, value));
     }
 
-    fn refresh(&mut self, ws: &Arc<Workspace>, state: &State, marks: &Marks) {
+    fn refresh(&mut self, ws: &Arc<Workspace>, state: &State, marks: &Marks, spent: &mut Spent) {
         let shown = ws.registry().shown();
         for field in shown.iter().filter(|field| !OF_LINK.contains(&field.name)) {
             if !self.held.contains_key(field.name) || field.from.iter().any(|from| marks.has(from)) {
                 self.put(field.name, (field.make)(ws, state));
+                spent.on(field.name);
             }
         }
         for name in PLAIN.into_iter().filter(|name| !shown.iter().any(|field| field.name == *name)) {
             if !self.held.contains_key(name) || marks.has(name) {
                 self.put(name, plain(state, name));
+                spent.on(name);
             }
         }
     }
@@ -125,6 +166,36 @@ fn plain(state: &State, name: &str) -> Value {
         ("settings", _) => state.settings().clone(),
         _ => state.key(name).clone(),
     }
+}
+
+/// What is shown of a chat that is looked at: as it is, or still to be made when the state is free.
+enum Look {
+    Made(Value),
+    Page(Option<Page>),
+    Run(Option<Box<Run>>),
+}
+
+/// A run of the list, with its row when that is as it was.
+enum ListedRun {
+    Same(String, Value),
+    New(Box<Run>),
+}
+
+impl Look {
+    fn made(self, build: &Build<'_>) -> Value {
+        match self {
+            Self::Made(value) => value,
+            Self::Page(page) => page.map_or(Value::Null, |page| page.made(build.engine, build.ws)),
+            Self::Run(run) => run.map_or(Value::Null, |run| made_run(build.engine, build.ws, &run)),
+        }
+    }
+}
+
+/// The runs of a page by id, without the ones that changed since it was made.
+fn unchanged(page: Option<Value>, changed: &BTreeSet<String>) -> HashMap<String, Value> {
+    let runs = page.and_then(|mut page| page.as_object_mut()?.shift_remove("runs"));
+    let Some(Value::Array(runs)) = runs else { return HashMap::new() };
+    runs.into_iter().filter_map(|run| Some((run.text("id")?.to_owned(), run))).filter(|(id, _)| !changed.contains(id)).collect()
 }
 
 /// What of a chat's row is not the chat's own: who was invited, and the owner's sections and pins.
@@ -276,17 +347,29 @@ impl Parts {
             Map::new()
         };
 
-        let watched = {
+        let (runs, watched) = {
             let state = build.ws.read();
-            self.fields.refresh(build.ws, &state, &build.marks);
+            let mut spent = Spent::new();
+            self.fields.refresh(build.ws, &state, &build.marks, &mut spent);
             if self.first || build.marks.has("asks") {
                 self.mark_requests(build.ws);
             }
             let moved = self.turns.follow(build.ws, &state, &build.marks, self.first);
-            self.build_chats(build, &state, &moved);
-            self.build_runs(build, &state, &moved);
-            self.build_watched(build, &state, &moved)
+            spent.on("turns");
+            spent.chats = self.build_chats(build, &state, &moved);
+            spent.on("chat rows");
+            let runs = self.pick_runs(build, &state, &moved);
+            spent.on("run rows");
+            let watched = self.build_watched(build, &state, &moved);
+            spent.on("open chats");
+            spent.over(&build.marks, self.first, state.chats().len());
+            (runs, watched)
         };
+        // The state is free: what has thousands of steps is made now.
+        if let Some(runs) = runs {
+            self.build_runs(runs);
+        }
+        let watched: BTreeMap<String, Value> = watched.into_iter().map(|(name, look)| (name, look.made(build))).collect();
         self.first = false;
 
         for (name, value) in of_side {
@@ -312,7 +395,8 @@ impl Parts {
 
     // ── chats and runs ──────────────────────────────────────────────────────────────────────────
 
-    fn build_chats(&mut self, build: &Build<'_>, state: &State, moved: &Moved) {
+    /// Answers how many rows it made.
+    fn build_chats(&mut self, build: &Build<'_>, state: &State, moved: &Moved) -> usize {
         let marks = &build.marks;
         let all = self.first || marks.has("bots") || marks.has("settings");
         let lists = marks.state.chat_list || self.first;
@@ -330,13 +414,21 @@ impl Parts {
             wanted.extend(std::mem::replace(&mut self.busy, busy));
         }
         if !(all || lists || !wanted.is_empty()) {
-            return;
+            return 0;
         }
+        let mut made = 0;
         for chat in state.chats() {
             let id = &chat.id;
-            if !(all || wanted.contains(id) || (lists && !self.chats.contains_key(id))) {
+            let held = self.chats.get(id);
+            let asked = wanted.contains(id) || (held.is_none() && (all || lists));
+            // A bot or a setting that changed can only say another model of a chat. Making the row
+            // anew reads messages, of which most are on disk.
+            let other_model = |row: &Value| row.truthy("modelKept").then(|| row.at("model")) != build.engine.kept_model(state, chat).as_ref();
+            let anew = asked || (all && held.is_some_and(other_model));
+            if !anew {
                 continue;
             }
+            made += 1;
             if self.first || marks.state.chats.contains(id) {
                 self.inbox.look(chat);
             }
@@ -361,31 +453,38 @@ impl Parts {
             self.fields.put("chatOrder", order.into());
             self.chats_changed = true;
         }
+        made
     }
 
-    fn build_runs(&mut self, build: &Build<'_>, state: &State, moved: &Moved) {
+    /// The runs of the list, newest first, when it changed: each with its row, or still without
+    /// one. A row counts the steps, which are on disk.
+    fn pick_runs(&mut self, build: &Build<'_>, state: &State, moved: &Moved) -> Option<Vec<ListedRun>> {
         let changed = &build.marks.state.runs;
         if !(self.first || moved.list || changed.iter().any(|id| self.runs.contains_key(id))) {
-            return;
+            return None;
         }
-        let mut kept = HashMap::new();
-        let mut rows = Vec::new();
-        for run in state.runs().iter().filter(|run| self.turns.is_shown(&run.id)).take(RUN_LIST) {
-            let row = match self.runs.remove(&run.id) {
-                Some(row) if !changed.contains(&run.id) => row,
-                _ => run_summary(run),
-            };
-            rows.push(row.clone());
-            kept.insert(run.id.clone(), row);
-        }
-        self.runs = kept;
-        self.fields.put("runRows", rows.into());
+        let listed = state.runs().iter().filter(|run| self.turns.is_shown(&run.id)).take(RUN_LIST);
+        let picked = listed.map(|run| match self.runs.remove(&run.id) {
+            Some(row) if !changed.contains(&run.id) => ListedRun::Same(run.id.clone(), row),
+            _ => ListedRun::New(Box::new(run.clone())),
+        });
+        Some(picked.collect())
+    }
+
+    fn build_runs(&mut self, runs: Vec<ListedRun>) {
+        let made = |run| match run {
+            ListedRun::Same(id, row) => (id, row),
+            ListedRun::New(run) => (run.id.clone(), run_summary(&run)),
+        };
+        let runs: Vec<(String, Value)> = runs.into_iter().map(made).collect();
+        self.fields.put("runRows", runs.iter().map(|(_, row)| row.clone()).collect::<Vec<_>>().into());
+        self.runs = runs.into_iter().collect();
     }
 
     /// The page, the run and the context of each chat that is looked at.
-    fn build_watched(&mut self, build: &Build<'_>, state: &State, moved: &Moved) -> BTreeMap<String, Value> {
+    fn build_watched(&mut self, build: &Build<'_>, state: &State, moved: &Moved) -> BTreeMap<String, Look> {
         let marks = &build.marks;
-        let looks = Looks { engine: build.engine, ws: build.ws, state };
+        let looks = Looks { ws: build.ws, state };
         let mut watched = BTreeMap::new();
         let mut beside = HashMap::new();
         let ids: HashSet<&String> = build.watching.iter().chain(&build.reasoning).collect();
@@ -399,7 +498,12 @@ impl Parts {
             let is_group = || page.as_ref().is_some_and(|_| state.chat(id).is_some_and(bk_core::rules::is_group));
             let moved_run = moved.finished.contains(id) || (moved.chats.contains(id) && is_group());
             let same = !touched && !moved_run;
-            watched.insert(name, page.filter(|_| same).unwrap_or_else(|| looks.page(id, None, CHAT_PAGE, false)));
+            let page = match page {
+                Some(page) if same => Look::Made(page),
+                // A run that is over is on the page as it is made again after a change of its own, and stays so until the next one.
+                page => Look::Page(looks.page(id, None, CHAT_PAGE, false, unchanged(page, &marks.state.runs))),
+            };
+            watched.insert(name, page);
             if !ids.contains(id) {
                 continue;
             }
@@ -407,10 +511,10 @@ impl Parts {
             let now = build.engine.beside(build.ws, id);
             let same = !touched && !moved.chats.contains(id) && self.beside.get(id) == Some(&now);
             beside.insert(id.clone(), now);
-            watched.insert(name.clone(), self.watched.remove(&name).filter(|_| same).unwrap_or_else(|| looks.run(id)));
+            watched.insert(name.clone(), self.watched.remove(&name).filter(|_| same).map_or_else(|| Look::Run(looks.run(id).map(Box::new)), Look::Made));
             // The chat's context apart from its row: it changes with every request to the model.
             let context = self.chats.get(id).map(|row| row.at("context").clone()).unwrap_or_default();
-            watched.insert(format!("context:{id}"), context);
+            watched.insert(format!("context:{id}"), Look::Made(context));
         }
         self.beside = beside;
         // What wasn't taken over is compared when it is let go.

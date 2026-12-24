@@ -6,6 +6,7 @@
 //! `calls`. A finished child stays for a day and at most 40 of them are listed.
 
 use std::{
+    cell::OnceCell,
     collections::{HashMap, HashSet},
     sync::Arc,
 };
@@ -14,6 +15,7 @@ use bk_base::{Json, JsonMut, Map, Value, js, json, now_ms};
 use bk_core::Workspace;
 use bk_models::model_ids::{Known, canonical_model_id};
 use bk_state::{Chat, Docs, Run, State, Step};
+use parking_lot::Mutex;
 
 use crate::{Hub, text::clip};
 
@@ -136,10 +138,15 @@ fn step_view(step: &Step, scrub: &dyn Fn(&str) -> String) -> Map {
     if let Some(finished) = step.finished.filter(|finished| *finished != 0) {
         view.insert("finished".into(), finished.into());
     }
-    if step.extra.truthy("more") || step.input.as_deref().is_some_and(|text| !text.is_empty()) || step.output.as_deref().is_some_and(|text| !text.is_empty()) {
+    if has_more(step) {
         view.insert("more".into(), true.into());
     }
     view
+}
+
+/// Whether opening the step shows what its tool was given or gave.
+fn has_more(step: &Step) -> bool {
+    step.extra.truthy("more") || [&step.input, &step.output].into_iter().flatten().any(|text| !text.is_empty())
 }
 
 fn insert_some(row: &mut Map, key: &str, value: Option<impl Into<Value>>) {
@@ -166,12 +173,99 @@ fn on_open_fork(chat: Option<&Chat>, run: &Run) -> bool {
     }
 }
 
+/// What a row says of a run's steps, by run: all of them, without what the tools were given and gave.
+///
+/// The steps of a turn that is over stay on disk, and the list is made again with every change of
+/// any run while everyone else waits for the state. So a run's steps are read once, and again only
+/// when one of them changed.
+#[derive(Default)]
+pub struct Glances(Mutex<HashMap<String, Glance>>);
+
+struct Glance {
+    /// Of the run's steps when they were read.
+    version: u64,
+    steps: Arc<Vec<Step>>,
+}
+
+impl Glances {
+    fn of(&self, run: &Run) -> Arc<Vec<Step>> {
+        let version = run.steps.version();
+        if let Some(held) = self.0.lock().get(&run.id).filter(|held| held.version == version) {
+            return held.steps.clone();
+        }
+        // The pages that are read for it are not kept.
+        let steps: Arc<Vec<Step>> = Arc::new(run.steps.scan_from(0).map(|(_, step)| glance(&step)).collect());
+        // One that couldn't be read is an empty one: it is looked for again the next time.
+        if steps.iter().all(|step| !step.id.is_empty()) {
+            self.0.lock().insert(run.id.clone(), Glance { version, steps: steps.clone() });
+        }
+        steps
+    }
+
+    /// Forgets the runs that are not listed any more.
+    fn keep(&self, listed: &HashSet<String>) {
+        self.0.lock().retain(|run, _| listed.contains(run));
+    }
+}
+
+/// A step as [`step_view`] shows it, with the names it is found by.
+fn glance(step: &Step) -> Step {
+    let mut extra = Map::new();
+    for key in ["agentId", "botId", "source"] {
+        if let Some(value) = step.extra.get(key) {
+            extra.insert(key.into(), value.clone());
+        }
+    }
+    if has_more(step) {
+        extra.insert("more".into(), true.into());
+    }
+    Step {
+        id: step.id.clone(),
+        name: step.name.clone(),
+        label: step.label.clone(),
+        status: step.status.clone(),
+        started: step.started,
+        finished: step.finished,
+        extra,
+        ..Step::default()
+    }
+}
+
+/// A row of the list, as far as it takes to know whether and where it is listed. Most turns of a
+/// large workspace aren't: the texts of a row, and the steps on disk, are for the ones that are.
+struct Line<'a> {
+    status: &'static str,
+    started: Option<i64>,
+    finished: Option<i64>,
+    fill: Box<dyn FnOnce() -> Value + 'a>,
+}
+
+impl Line<'_> {
+    fn is_open(&self) -> bool {
+        matches!(self.status, "running" | "waiting")
+    }
+
+    fn fill(self) -> Value {
+        (self.fill)()
+    }
+}
+
 struct Context<'a> {
     hub: &'a Hub,
     ws: &'a Workspace,
     state: &'a State,
     scrub: &'a dyn Fn(&str) -> String,
     chats: HashMap<&'a str, &'a Chat>,
+    runs: OnceCell<Runs<'a>>,
+    /// The runs whose steps a row was made of.
+    glanced: Mutex<HashSet<String>>,
+}
+
+/// The runs by id, and the newest of each chat: a workspace has thousands, and hundreds of tasks ask for theirs.
+#[derive(Default)]
+struct Runs<'a> {
+    by_id: HashMap<&'a str, &'a Run>,
+    newest: HashMap<&'a str, &'a Run>,
 }
 
 impl<'a> Context<'a> {
@@ -180,7 +274,23 @@ impl<'a> Context<'a> {
         for chat in state.chats() {
             chats.entry(chat.id.as_str()).or_insert(chat);
         }
-        Self { hub, ws, state, scrub, chats }
+        Self { hub, ws, state, scrub, chats, runs: OnceCell::new(), glanced: Mutex::default() }
+    }
+
+    fn runs(&self) -> &Runs<'a> {
+        self.runs.get_or_init(|| {
+            let mut runs = Runs::default();
+            for run in self.state.runs() {
+                runs.by_id.entry(&run.id).or_insert(run);
+                runs.newest.entry(&run.chat_id).or_insert(run);
+            }
+            runs
+        })
+    }
+
+    fn steps(&self, run: &Run) -> Arc<Vec<Step>> {
+        self.glanced.lock().insert(run.id.clone());
+        self.hub.glances.of(run)
     }
 
     fn chat(&self, id: &str) -> Option<&'a Chat> {
@@ -203,12 +313,12 @@ impl<'a> Context<'a> {
 }
 
 /// A task handed to another bot, and the last turn that worked on it.
-fn last_task_run<'a>(state: &'a State, task: &Value) -> Option<&'a Run> {
+fn last_task_run<'a>(cx: &Context<'a>, task: &Value) -> Option<&'a Run> {
     if task.text("status") == Some("later") {
         return None;
     }
-    let by_id = task.filled("runId").and_then(|id| state.runs().iter().find(|run| run.id == id));
-    let in_chat = |key: &str| task.filled(key).and_then(|chat| state.runs().iter().find(|run| run.chat_id == chat));
+    let by_id = task.filled("runId").and_then(|id| cx.runs().by_id.get(id).copied());
+    let in_chat = |key: &str| task.filled(key).and_then(|chat| cx.runs().newest.get(chat).copied());
     by_id.or_else(|| in_chat("chatId")).or_else(|| in_chat("threadChatId"))
 }
 
@@ -231,23 +341,19 @@ fn active_handoff_run<'a>(cx: &Context<'a>, task: &Value) -> Option<&'a Run> {
 }
 
 /// A bot's steps in a group's turn while this call ran: a mention can call the same bot again.
-fn call_steps<'a>(run: &'a Run, call: &Value) -> Vec<&'a Step> {
+fn call_steps<'a>(steps: impl Iterator<Item = &'a Step>, call: &Value) -> Vec<&'a Step> {
     let (bot, started, finished) = (call.text("botId"), call.number("started"), call.number("finished"));
     let outside = |step: &Step| {
         let at = step.started.map(|at| at as f64);
         matches!((at, started), (Some(at), Some(started)) if at < started) || matches!((at, finished), (Some(at), Some(finished)) if at > finished)
     };
-    run.steps.iter().filter(|step| step.extra.text("botId") == bot && !step.extra.truthy("agentId") && !outside(step)).collect()
+    steps.filter(|step| step.extra.text("botId") == bot && !step.extra.truthy("agentId") && !outside(step)).collect()
 }
 
-fn call_row(cx: &Context, run: &Run, call: &Value) -> Value {
-    let chat = cx.chat(&run.chat_id);
-    let bot_name = cx.state.bot(call.text("botId").unwrap_or_default()).map(|bot| bot.name.as_str());
+fn call_row<'a>(cx: &'a Context<'_>, run: &'a Run, call: &'a Value) -> Line<'a> {
     let active = cx.active_run(&run.chat_id);
     let live = call.text("status") == Some("running") && active.as_ref().is_some_and(|(_, held)| held.id == run.id);
     let call_bot = call.text("botId");
-    let own = call_steps(run, call);
-    let failure = run.extra.list("failures").iter().find(|failure| failure.text("botId") == call_bot).and_then(|failure| failure.text("detail"));
     let speaker_is_call = live && active.as_ref().is_some_and(|(turn, _)| turn.state().live.speaker.as_deref() == call_bot);
     let requests = if speaker_is_call { active.as_ref().map(|(turn, _)| cx.opened(turn)).unwrap_or_default() } else { Vec::new() };
     let waiting = speaker_is_call && !requests.is_empty();
@@ -265,47 +371,55 @@ fn call_row(cx: &Context, run: &Run, call: &Value) -> Value {
     let ended = status != "running" && status != "waiting";
     let finished = truthy_i64(call.whole("finished"))
         .or_else(|| if ended { Some(run.finished.unwrap_or(call.whole("started").unwrap_or(0))).filter(|v| *v != 0) } else { None });
-    let intent = if speaker_is_call { active.as_ref().and_then(|(turn, _)| clip(Some(&cx.scrubbed(&turn.state().intent)), 200)) } else { None };
-    let mut row = Map::new();
-    row.insert("id".into(), call.at("id").clone());
-    row.insert("kind".into(), "agent".into());
-    row.insert("label".into(), clip(bot_name, 80).unwrap_or_else(|| "Agent".into()).into());
-    row.insert("chatId".into(), run.chat_id.as_str().into());
-    row.insert("runId".into(), run.id.as_str().into());
-    if let Some(fork) = Some(run.extra.at("forkId")).filter(|fork| bk_base::json::truthy(fork)) {
-        row.insert("forkId".into(), fork.clone());
-    }
-    insert_some(&mut row, "botId", chat.map(|chat| chat.bot_id.as_str()));
-    row.insert("workerBotId".into(), call.at("botId").clone());
-    for key in ["model", "reasoningEffort"] {
-        if call.truthy(key) {
-            row.insert(key.into(), call.at(key).clone());
+    let fill = Box::new(move || {
+        let chat = cx.chat(&run.chat_id);
+        let bot_name = cx.state.bot(call.text("botId").unwrap_or_default()).map(|bot| bot.name.as_str());
+        let steps = cx.steps(run);
+        let own = call_steps(steps.iter(), call);
+        let failure = run.extra.list("failures").iter().find(|failure| failure.text("botId") == call_bot).and_then(|failure| failure.text("detail"));
+        let intent = if speaker_is_call { active.as_ref().and_then(|(turn, _)| clip(Some(&cx.scrubbed(&turn.state().intent)), 200)) } else { None };
+        let mut row = Map::new();
+        row.insert("id".into(), call.at("id").clone());
+        row.insert("kind".into(), "agent".into());
+        row.insert("label".into(), clip(bot_name, 80).unwrap_or_else(|| "Agent".into()).into());
+        row.insert("chatId".into(), run.chat_id.as_str().into());
+        row.insert("runId".into(), run.id.as_str().into());
+        if let Some(fork) = Some(run.extra.at("forkId")).filter(|fork| bk_base::json::truthy(fork)) {
+            row.insert("forkId".into(), fork.clone());
         }
-    }
-    row.insert("status".into(), status.into());
-    if !call.at("started").is_null() {
-        row.insert("started".into(), call.at("started").clone());
-    }
-    insert_some(&mut row, "finished", finished);
-    insert_some(&mut row, "intent", intent);
-    if let Some(last) = own.last() {
-        row.insert("latest".into(), Value::Object(step_view(last, cx.scrub)));
-    }
-    row.insert("steps".into(), own.len().into());
-    if status == "failed" && failure.is_some_and(|text| !text.is_empty()) {
-        insert_some(&mut row, "detail", clip(failure.map(|text| cx.scrubbed(text)).as_deref(), 300));
-    }
-    // Stop ends the turn the call is part of: it is the person's turn, answered by this bot.
-    if live {
-        row.insert("stoppable".into(), true.into());
-    }
-    if waiting {
-        row.insert("requests".into(), Value::Array(requests.iter().filter_map(|view| view.get("id").cloned()).collect()));
-    }
-    Value::Object(row)
+        insert_some(&mut row, "botId", chat.map(|chat| chat.bot_id.as_str()));
+        row.insert("workerBotId".into(), call.at("botId").clone());
+        for key in ["model", "reasoningEffort"] {
+            if call.truthy(key) {
+                row.insert(key.into(), call.at(key).clone());
+            }
+        }
+        row.insert("status".into(), status.into());
+        if !call.at("started").is_null() {
+            row.insert("started".into(), call.at("started").clone());
+        }
+        insert_some(&mut row, "finished", finished);
+        insert_some(&mut row, "intent", intent);
+        if let Some(last) = own.last() {
+            row.insert("latest".into(), Value::Object(step_view(last, cx.scrub)));
+        }
+        row.insert("steps".into(), own.len().into());
+        if status == "failed" && failure.is_some_and(|text| !text.is_empty()) {
+            insert_some(&mut row, "detail", clip(failure.map(|text| cx.scrubbed(text)).as_deref(), 300));
+        }
+        // Stop ends the turn the call is part of: it is the person's turn, answered by this bot.
+        if live {
+            row.insert("stoppable".into(), true.into());
+        }
+        if waiting {
+            row.insert("requests".into(), Value::Array(requests.iter().filter_map(|view| view.get("id").cloned()).collect()));
+        }
+        Value::Object(row)
+    });
+    Line { status, started: call.whole("started"), finished, fill }
 }
 
-fn handoff_row(cx: &Context, run: &Run, handoff: &Value) -> Option<Value> {
+fn handoff_row<'a>(cx: &'a Context<'_>, run: &'a Run, handoff: &'a Value) -> Option<Line<'a>> {
     let task = cx.state.doc(Docs::Tasks, handoff.text("taskId")?)?;
     let active = active_handoff_run(cx, task);
     let in_flight = active.is_some() || task.text("id").is_some_and(|id| cx.hub.ports.board.is_starting(id));
@@ -313,9 +427,7 @@ fn handoff_row(cx: &Context, run: &Run, handoff: &Value) -> Option<Value> {
     if task.text("status") == Some("later") && !in_flight {
         return None;
     }
-    let work = active.or_else(|| last_task_run(cx.state, task));
-    let steps: Vec<&Step> = work.map(|work| work.steps.iter().collect()).unwrap_or_default();
-    let chat = cx.chat(&run.chat_id);
+    let work = active.or_else(|| last_task_run(cx, task));
     let thread = task.filled("threadChatId").and_then(|id| cx.chat(id));
     let merged = task.text("status") == Some("done")
         || task.at("prMerged") == &Value::Bool(true)
@@ -352,56 +464,62 @@ fn handoff_row(cx: &Context, run: &Run, handoff: &Value) -> Option<Value> {
     } else {
         None
     };
-    let detail = match (&gate, status) {
-        (Some((_, text)), "waiting") => Some(text.clone()),
-        (_, "failed") if task.truthy("problem") => clip(Some(&cx.scrubbed(task.text("problem").unwrap_or_default())), 300),
-        _ => None,
-    };
-    let preview = if status == "done" && task.truthy("result") { clip(Some(js::trim(&cx.scrubbed(&js::string(task.at("result"))))), 200) } else { None };
-    let mut row = Map::new();
-    row.insert("id".into(), handoff.at("id").clone());
-    row.insert("kind".into(), "task".into());
-    row.insert("label".into(), clip(Some(&cx.scrubbed(task.text("title").unwrap_or_default())), 80).unwrap_or_else(|| "Task".into()).into());
-    row.insert("chatId".into(), run.chat_id.as_str().into());
-    row.insert("runId".into(), run.id.as_str().into());
-    if bk_base::json::truthy(run.extra.at("forkId")) {
-        row.insert("forkId".into(), run.extra.at("forkId").clone());
-    }
-    row.insert("taskId".into(), task.at("id").clone());
-    insert_some(&mut row, "botId", chat.map(|chat| chat.bot_id.as_str()));
-    row.insert("workerBotId".into(), handoff.at("botId").clone());
-    if let Some(model) = work.and_then(|work| work.model.as_ref()) {
-        insert_some(&mut row, "model", worker_model(model));
-        if let Some(effort) = model.filled("reasoningEffort") {
-            row.insert("reasoningEffort".into(), effort.into());
+    let stoppable = active.is_some();
+    let fill = Box::new(move || {
+        let chat = cx.chat(&run.chat_id);
+        let steps = work.map(|work| cx.steps(work)).unwrap_or_default();
+        let detail = match (&gate, status) {
+            (Some((_, text)), "waiting") => Some(text.clone()),
+            (_, "failed") if task.truthy("problem") => clip(Some(&cx.scrubbed(task.text("problem").unwrap_or_default())), 300),
+            _ => None,
+        };
+        let preview = if status == "done" && task.truthy("result") { clip(Some(js::trim(&cx.scrubbed(&js::string(task.at("result"))))), 200) } else { None };
+        let mut row = Map::new();
+        row.insert("id".into(), handoff.at("id").clone());
+        row.insert("kind".into(), "task".into());
+        row.insert("label".into(), clip(Some(&cx.scrubbed(task.text("title").unwrap_or_default())), 80).unwrap_or_else(|| "Task".into()).into());
+        row.insert("chatId".into(), run.chat_id.as_str().into());
+        row.insert("runId".into(), run.id.as_str().into());
+        if bk_base::json::truthy(run.extra.at("forkId")) {
+            row.insert("forkId".into(), run.extra.at("forkId").clone());
         }
-    }
-    row.insert("status".into(), status.into());
-    row.insert("started".into(), handoff.at("started").clone());
-    if let Some(finished) = finished {
-        row.insert("finished".into(), finished.into());
-    }
-    if let Some(last) = steps.last() {
-        row.insert("latest".into(), Value::Object(step_view(last, cx.scrub)));
-    }
-    row.insert("steps".into(), steps.len().into());
-    insert_some(&mut row, "detail", detail.filter(|detail| !detail.is_empty()));
-    if status == "waiting"
-        && let Some((reason, _)) = &gate
-    {
-        row.insert("gateReason".into(), reason.as_str().into());
-    }
-    if active.is_some() {
-        row.insert("stoppable".into(), true.into());
-    }
-    insert_some(&mut row, "resultPreview", preview);
-    Some(Value::Object(row))
+        row.insert("taskId".into(), task.at("id").clone());
+        insert_some(&mut row, "botId", chat.map(|chat| chat.bot_id.as_str()));
+        row.insert("workerBotId".into(), handoff.at("botId").clone());
+        if let Some(model) = work.and_then(|work| work.model.as_ref()) {
+            insert_some(&mut row, "model", worker_model(model));
+            if let Some(effort) = model.filled("reasoningEffort") {
+                row.insert("reasoningEffort".into(), effort.into());
+            }
+        }
+        row.insert("status".into(), status.into());
+        row.insert("started".into(), handoff.at("started").clone());
+        if let Some(finished) = finished {
+            row.insert("finished".into(), finished.into());
+        }
+        if let Some(last) = steps.last() {
+            row.insert("latest".into(), Value::Object(step_view(last, cx.scrub)));
+        }
+        row.insert("steps".into(), steps.len().into());
+        insert_some(&mut row, "detail", detail.filter(|detail| !detail.is_empty()));
+        if status == "waiting"
+            && let Some((reason, _)) = &gate
+        {
+            row.insert("gateReason".into(), reason.as_str().into());
+        }
+        if stoppable {
+            row.insert("stoppable".into(), true.into());
+        }
+        insert_some(&mut row, "resultPreview", preview);
+        Value::Object(row)
+    });
+    Some(Line { status, started: handoff.whole("started"), finished, fill })
 }
 
 /// The steps of one agent of a run, in order, by agent id.
-fn steps_by_agent(run: &Run) -> HashMap<&str, Vec<&Step>> {
+fn steps_by_agent<'a>(steps: impl Iterator<Item = &'a Step>) -> HashMap<&'a str, Vec<&'a Step>> {
     let mut by: HashMap<&str, Vec<&Step>> = HashMap::new();
-    for step in run.steps.iter() {
+    for step in steps {
         if let Some(agent) = step.extra.filled("agentId") {
             by.entry(agent).or_default().push(step);
         }
@@ -409,7 +527,7 @@ fn steps_by_agent(run: &Run) -> HashMap<&str, Vec<&Step>> {
     by
 }
 
-fn child_row(cx: &Context, run: &Run, agent: &Value, steps_of: &HashMap<&str, Vec<&Step>>) -> Value {
+fn child_row<'a>(cx: &'a Context<'_>, run: &'a Run, agent: &'a Value) -> Line<'a> {
     let id = agent.text("id").unwrap_or_default();
     let ask = run.extra.list("teamwork").iter().find(|entry| entry.text("id") == Some(id));
     let nested: Vec<&Value> = run.extra.list("agents").iter().filter(|entry| entry.text("parentAgentId") == Some(id)).collect();
@@ -417,26 +535,6 @@ fn child_row(cx: &Context, run: &Run, agent: &Value, steps_of: &HashMap<&str, Ve
     let nested_live = nested.iter().any(|entry| entry.text("id").is_some_and(|id| cx.hub.children.has(id)));
     let active_here = cx.active_run(&run.chat_id).is_some_and(|(_, held)| held.id == run.id);
     let run_ended = run.status != "Working" && !active_here;
-    let chat = cx.chat(&run.chat_id);
-    let ask_steps: Vec<Step> = ask
-        .map(|ask| ask.list("steps").iter().map(|step| <Step as bk_state::Doc>::from_map(step.as_object().cloned().unwrap_or_default())).collect())
-        .unwrap_or_default();
-    let own_steps: Vec<&Step> = if ask.is_some() { ask_steps.iter().collect() } else { steps_of.get(id).cloned().unwrap_or_default() };
-    let mut steps = own_steps.clone();
-    if !nested.is_empty() {
-        let mut nested_steps: Vec<&Step> = Vec::new();
-        for entry in &nested {
-            if let Some(list) = entry.text("id").and_then(|id| steps_of.get(id)) {
-                nested_steps.extend(list.iter().copied());
-            }
-        }
-        if !nested_steps.is_empty() {
-            let mut all: Vec<&Step> = nested_steps;
-            all.extend(own_steps.iter().copied());
-            all.sort_by_key(|step| step.started.unwrap_or(0));
-            steps = all;
-        }
-    }
     let mut open: Vec<Value> = Vec::new();
     if let Some(live) = &live {
         open.extend(cx.opened(&live.turn));
@@ -461,99 +559,124 @@ fn child_row(cx: &Context, run: &Run, agent: &Value, steps_of: &HashMap<&str, Ve
     };
     let ended = status != "running" && status != "waiting";
     let finished = truthy_i64(agent.whole("finished")).or_else(|| if ended { truthy_i64(run.finished.or(agent.whole("started"))) } else { None });
-    let active_nested = nested.iter().rev().find(|entry| row_status(entry.text("status")) == "running");
-    let detail = if status == "failed" || status == "stopped" {
-        let said = agent.get("detail").filter(|v| !v.is_null()).or_else(|| ask.and_then(|ask| ask.get("error")).filter(|v| !v.is_null()));
-        clip(said.and_then(Value::as_str), 300)
-    } else {
-        None
-    };
-    let said_intent = agent
-        .get("intent")
-        .filter(|v| !v.is_null())
-        .or_else(|| ask.and_then(|ask| ask.get("intent")).filter(|v| !v.is_null()))
-        .and_then(Value::as_str)
-        .map(|text| cx.scrubbed(text));
-    let intent = clip(said_intent.as_deref(), 200).or_else(|| {
-        active_nested.and_then(|entry| {
-            let own = entry.get("intent").and_then(Value::as_str).map(|text| cx.scrubbed(text));
-            match own {
-                Some(text) => clip(Some(&text), 200),
-                None => clip(entry.text("name"), 200),
+    let fill = Box::new(move || {
+        let held = cx.steps(run);
+        let steps_of = steps_by_agent(held.iter());
+        let chat = cx.chat(&run.chat_id);
+        let ask_steps: Vec<Step> = ask
+            .map(|ask| ask.list("steps").iter().map(|step| <Step as bk_state::Doc>::from_map(step.as_object().cloned().unwrap_or_default())).collect())
+            .unwrap_or_default();
+        let own_steps: Vec<&Step> = if ask.is_some() { ask_steps.iter().collect() } else { steps_of.get(id).cloned().unwrap_or_default() };
+        let mut steps = own_steps.clone();
+        if !nested.is_empty() {
+            let mut nested_steps: Vec<&Step> = Vec::new();
+            for entry in &nested {
+                if let Some(list) = entry.text("id").and_then(|id| steps_of.get(id)) {
+                    nested_steps.extend(list.iter().copied());
+                }
             }
-        })
-    });
-    let preview = if status == "done" {
-        let said = ask.and_then(|ask| ask.get("reply")).filter(|v| !v.is_null()).or_else(|| agent.get("result").filter(|v| !v.is_null()));
-        said.and_then(Value::as_str).and_then(|text| clip(Some(js::trim(&cx.scrubbed(text))), 200))
-    } else {
-        None
-    };
-    let mut row = Map::new();
-    row.insert("id".into(), agent.at("id").clone());
-    row.insert(
-        "kind".into(),
-        if ask.is_some() {
-            "teammate"
-        } else if agent.truthy("childWork") {
-            "subagent"
+            if !nested_steps.is_empty() {
+                let mut all: Vec<&Step> = nested_steps;
+                all.extend(own_steps.iter().copied());
+                all.sort_by_key(|step| step.started.unwrap_or(0));
+                steps = all;
+            }
+        }
+        let active_nested = nested.iter().rev().find(|entry| row_status(entry.text("status")) == "running");
+        let detail = if status == "failed" || status == "stopped" {
+            let said = agent.get("detail").filter(|v| !v.is_null()).or_else(|| ask.and_then(|ask| ask.get("error")).filter(|v| !v.is_null()));
+            clip(said.and_then(Value::as_str), 300)
         } else {
-            "helper"
+            None
+        };
+        let said_intent = agent
+            .get("intent")
+            .filter(|v| !v.is_null())
+            .or_else(|| ask.and_then(|ask| ask.get("intent")).filter(|v| !v.is_null()))
+            .and_then(Value::as_str)
+            .map(|text| cx.scrubbed(text));
+        let intent = clip(said_intent.as_deref(), 200).or_else(|| {
+            active_nested.and_then(|entry| {
+                let own = entry.get("intent").and_then(Value::as_str).map(|text| cx.scrubbed(text));
+                match own {
+                    Some(text) => clip(Some(&text), 200),
+                    None => clip(entry.text("name"), 200),
+                }
+            })
+        });
+        let preview = if status == "done" {
+            let said = ask.and_then(|ask| ask.get("reply")).filter(|v| !v.is_null()).or_else(|| agent.get("result").filter(|v| !v.is_null()));
+            said.and_then(Value::as_str).and_then(|text| clip(Some(js::trim(&cx.scrubbed(text))), 200))
+        } else {
+            None
+        };
+        let mut row = Map::new();
+        row.insert("id".into(), agent.at("id").clone());
+        row.insert(
+            "kind".into(),
+            if ask.is_some() {
+                "teammate"
+            } else if agent.truthy("childWork") {
+                "subagent"
+            } else {
+                "helper"
+            }
+            .into(),
+        );
+        row.insert("label".into(), clip(agent.text("name"), 80).unwrap_or_else(|| "Helper".into()).into());
+        row.insert("chatId".into(), run.chat_id.as_str().into());
+        row.insert("runId".into(), run.id.as_str().into());
+        if bk_base::json::truthy(run.extra.at("forkId")) {
+            row.insert("forkId".into(), run.extra.at("forkId").clone());
         }
-        .into(),
-    );
-    row.insert("label".into(), clip(agent.text("name"), 80).unwrap_or_else(|| "Helper".into()).into());
-    row.insert("chatId".into(), run.chat_id.as_str().into());
-    row.insert("runId".into(), run.id.as_str().into());
-    if bk_base::json::truthy(run.extra.at("forkId")) {
-        row.insert("forkId".into(), run.extra.at("forkId").clone());
-    }
-    insert_some(&mut row, "taskId", run.task_id.as_deref().filter(|id| !id.is_empty()));
-    insert_some(&mut row, "botId", chat.map(|chat| chat.bot_id.as_str()));
-    if let Some(ask) = ask {
-        if !ask.at("botId").is_null() {
-            row.insert("workerBotId".into(), ask.at("botId").clone());
+        insert_some(&mut row, "taskId", run.task_id.as_deref().filter(|id| !id.is_empty()));
+        insert_some(&mut row, "botId", chat.map(|chat| chat.bot_id.as_str()));
+        if let Some(ask) = ask {
+            if !ask.at("botId").is_null() {
+                row.insert("workerBotId".into(), ask.at("botId").clone());
+            }
+            if let Some(host) = ask.at("remote").get("hostName").filter(|host| bk_base::json::truthy(host)) {
+                row.insert("host".into(), host.clone());
+            }
         }
-        if let Some(host) = ask.at("remote").get("hostName").filter(|host| bk_base::json::truthy(host)) {
-            row.insert("host".into(), host.clone());
+        for key in ["model", "reasoningEffort"] {
+            if agent.truthy(key) {
+                row.insert(key.into(), agent.at(key).clone());
+            }
         }
-    }
-    for key in ["model", "reasoningEffort"] {
-        if agent.truthy(key) {
-            row.insert(key.into(), agent.at(key).clone());
+        row.insert("status".into(), status.into());
+        if !agent.at("started").is_null() {
+            row.insert("started".into(), agent.at("started").clone());
         }
-    }
-    row.insert("status".into(), status.into());
-    if !agent.at("started").is_null() {
-        row.insert("started".into(), agent.at("started").clone());
-    }
-    insert_some(&mut row, "finished", finished);
-    insert_some(&mut row, "intent", intent);
-    if let Some(last) = steps.last() {
-        row.insert("latest".into(), Value::Object(step_view(last, cx.scrub)));
-    }
-    row.insert("steps".into(), steps.len().into());
-    if let Some(detail) = detail {
-        row.insert("detail".into(), cx.scrubbed(&detail).into());
-    }
-    if agent.truthy("stoppable") && !ended {
-        row.insert("stoppable".into(), true.into());
-    }
-    // The requests it waits on, by id: the worker's view shows them where it answers them.
-    if !open.is_empty() {
-        row.insert("requests".into(), Value::Array(open.iter().filter_map(|view| view.get("id").cloned()).collect()));
-    }
-    // The worker that started it. Router workers under a listed parent roll up into it (the list),
-    // so today only a row whose parent isn't in its run carries this.
-    if agent.truthy("parentAgentId") {
-        row.insert("parentAgentId".into(), agent.at("parentAgentId").clone());
-    }
-    insert_some(&mut row, "resultPreview", preview);
-    // A person can write to it: `messageWorker` steers it while it works and continues it after ("worker-message-v1").
-    if agent.truthy("spec") {
-        row.insert("messageable".into(), true.into());
-    }
-    Value::Object(row)
+        insert_some(&mut row, "finished", finished);
+        insert_some(&mut row, "intent", intent);
+        if let Some(last) = steps.last() {
+            row.insert("latest".into(), Value::Object(step_view(last, cx.scrub)));
+        }
+        row.insert("steps".into(), steps.len().into());
+        if let Some(detail) = detail {
+            row.insert("detail".into(), cx.scrubbed(&detail).into());
+        }
+        if agent.truthy("stoppable") && !ended {
+            row.insert("stoppable".into(), true.into());
+        }
+        // The requests it waits on, by id: the worker's view shows them where it answers them.
+        if !open.is_empty() {
+            row.insert("requests".into(), Value::Array(open.iter().filter_map(|view| view.get("id").cloned()).collect()));
+        }
+        // The worker that started it. Router workers under a listed parent roll up into it (the list),
+        // so today only a row whose parent isn't in its run carries this.
+        if agent.truthy("parentAgentId") {
+            row.insert("parentAgentId".into(), agent.at("parentAgentId").clone());
+        }
+        insert_some(&mut row, "resultPreview", preview);
+        // A person can write to it: `messageWorker` steers it while it works and continues it after ("worker-message-v1").
+        if agent.truthy("spec") {
+            row.insert("messageable".into(), true.into());
+        }
+        Value::Object(row)
+    });
+    Line { status, started: agent.whole("started"), finished, fill }
 }
 
 impl Hub {
@@ -565,18 +688,14 @@ impl Hub {
         let cx = Context::new(self, ws, state, &*scrub);
         let live_runs: HashSet<String> = self.children.runs().into_iter().collect();
         let cutoff = now - CHILD_WORK_KEEP_MS;
-        let mut running: Vec<Value> = Vec::new();
-        let mut finished: Vec<Value> = Vec::new();
-        let mut place = |row: Value| {
-            let status = row.text("status");
-            if status == Some("running") || status == Some("waiting") {
-                running.push(row);
-            } else if row.whole("finished").or(row.whole("started")).unwrap_or(0) >= cutoff {
-                finished.push(row);
-            }
-        };
+        let mut lines: Vec<Line> = Vec::new();
         for row in self.ports.board.mcp_rows(ws, state) {
-            place(row);
+            let status = match row.text("status") {
+                Some("running") => "running",
+                Some("waiting") => "waiting",
+                _ => "ended",
+            };
+            lines.push(Line { status, started: row.whole("started"), finished: row.whole("finished"), fill: Box::new(move || row) });
         }
         for run in state.runs() {
             let agents = run.extra.list("agents");
@@ -592,22 +711,16 @@ impl Hub {
             let old = run.finished.unwrap_or(run.time) < cutoff && run.status != "Working" && !live_runs.contains(&run.id);
             // A task handed to another bot outlives the turn that made it: its row stays while the task works or waits on you.
             for handoff in handoffs {
-                if let Some(row) = handoff_row(&cx, run, handoff) {
-                    let open = matches!(row.text("status"), Some("running") | Some("waiting"));
-                    if !old || open {
-                        place(row);
-                    }
-                }
+                lines.extend(handoff_row(&cx, run, handoff).filter(|line| !old || line.is_open()));
             }
             if old {
                 continue;
             }
             for call in calls {
-                place(call_row(&cx, run, call));
+                lines.push(call_row(&cx, run, call));
             }
             if !agents.is_empty() {
                 let ids: HashSet<&str> = agents.iter().filter_map(|agent| agent.text("id")).collect();
-                let steps_of = steps_by_agent(run);
                 for agent in agents {
                     // Nested Router pre-work workers (Draft/Review/Revise/Escalate) launched on behalf of a parent
                     // subagent or teammate ask roll up into that parent task's single row.
@@ -621,15 +734,19 @@ impl Hub {
                             continue;
                         }
                     }
-                    place(child_row(&cx, run, agent, &steps_of));
+                    lines.push(child_row(&cx, run, agent));
                 }
             }
         }
-        running.sort_by_key(|row| std::cmp::Reverse(row.whole("started").unwrap_or(0)));
-        finished.sort_by_key(|row| std::cmp::Reverse(row.whole("finished").or(row.whole("started")).unwrap_or(0)));
+        let ended = |line: &Line| line.finished.or(line.started).unwrap_or(0);
+        let (mut running, mut finished): (Vec<Line>, Vec<Line>) = lines.into_iter().partition(Line::is_open);
+        finished.retain(|line| ended(line) >= cutoff);
+        running.sort_by_key(|line| std::cmp::Reverse(line.started.unwrap_or(0)));
+        finished.sort_by_key(|line| std::cmp::Reverse(ended(line)));
         finished.truncate(CHILD_WORK_KEEP);
-        running.extend(finished);
-        running
+        let rows = running.into_iter().chain(finished).map(Line::fill).collect();
+        self.glances.keep(&cx.glanced.lock());
+        rows
     }
 
     /// One child in full, for its Open view: the task it was given, every step (without tool text:
@@ -784,8 +901,7 @@ impl Hub {
         };
         let prompt = scrub_value(&cx, ask.map(|ask| ask.at("message")).filter(|v| !v.is_null()).unwrap_or_else(|| agent.at("prompt")));
         let result = scrub_value(&cx, ask.map(|ask| ask.at("reply")).filter(|v| !v.is_null()).unwrap_or_else(|| agent.at("result")));
-        let steps_of = steps_by_agent(run);
-        let mut detail = child_row(&cx, run, &agent, &steps_of).as_object().cloned().unwrap_or_default();
+        let mut detail = child_row(&cx, run, &agent).fill().as_object().cloned().unwrap_or_default();
         if bk_base::json::truthy(&prompt) {
             detail.insert("prompt".into(), prompt);
         }
@@ -845,7 +961,7 @@ fn call_detail(cx: &Context, run: &Run, call: &Value) -> Value {
         .collect();
     let prompt = asked.map(|m| cx.scrubbed(m.words())).unwrap_or_default();
     let result = cx.scrubbed(&said.iter().map(|m| m.words()).collect::<Vec<_>>().join("\n\n"));
-    let mut detail = call_row(cx, run, call).as_object().cloned().unwrap_or_default();
+    let mut detail = call_row(cx, run, call).fill().as_object().cloned().unwrap_or_default();
     if !prompt.is_empty() {
         detail.insert("prompt".into(), clip(Some(&prompt), 4000).unwrap_or_default().into());
     }
@@ -855,16 +971,16 @@ fn call_detail(cx: &Context, run: &Run, call: &Value) -> Value {
     if !reasoning.is_empty() {
         detail.insert("reasoning".into(), Value::Array(reasoning));
     }
-    let log: Vec<Value> = call_steps(run, call).into_iter().map(|step| Value::Object(step_view(step, cx.scrub))).collect();
+    let log: Vec<Value> = call_steps(run.steps.iter(), call).into_iter().map(|step| Value::Object(step_view(step, cx.scrub))).collect();
     detail.insert("log".into(), Value::Array(log));
     Value::Object(detail)
 }
 
 /// A handed-off task in full: the task as given, its own chat's steps, and its result.
 fn handoff_detail(cx: &Context, run: &Run, handoff: &Value) -> Value {
-    let Some(row) = handoff_row(cx, run, handoff) else { return Value::Null };
+    let Some(row) = handoff_row(cx, run, handoff).map(Line::fill) else { return Value::Null };
     let task = handoff.text("taskId").and_then(|id| cx.state.doc(Docs::Tasks, id)).cloned().unwrap_or(Value::Null);
-    let work = active_handoff_run(cx, &task).or_else(|| last_task_run(cx.state, &task));
+    let work = active_handoff_run(cx, &task).or_else(|| last_task_run(cx, &task));
     let prompt =
         cx.scrubbed(&[task.text("title"), task.text("body")].iter().flatten().filter(|text| !text.is_empty()).copied().collect::<Vec<_>>().join("\n\n"));
     let result = scrub_value(cx, task.at("result"));

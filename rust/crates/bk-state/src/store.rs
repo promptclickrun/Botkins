@@ -130,7 +130,32 @@ struct Holding {
 /// How long the state may be held before the log names the place.
 const LONG: Duration = Duration::from_millis(250);
 
+/// The same for work on the tables that aren't part of the state.
+const LONG_QUERY: Duration = Duration::from_secs(1);
+
+/// What was read back of histories while this thread has the state.
+#[derive(Clone, Copy, Debug, Default)]
+struct ReadBack {
+    /// For the connection, while somebody else read.
+    waited: Duration,
+    /// For the rows themselves: reading and parsing them.
+    took: Duration,
+    messages: usize,
+    steps: usize,
+}
+
+impl ReadBack {
+    fn note(with: impl FnOnce(&mut Self)) {
+        if HELD.get() {
+            let mut read = READ_BACK.get();
+            with(&mut read);
+            READ_BACK.set(read);
+        }
+    }
+}
+
 thread_local! {
+    static READ_BACK: std::cell::Cell<ReadBack> = std::cell::Cell::new(ReadBack::default());
     static HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static INNER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -140,6 +165,7 @@ impl Holding {
     fn new() -> Self {
         assert!(!INNER.get(), "the state is asked for by who has a lock that comes after it: ask for the state first");
         assert!(!HELD.replace(true), "the state is asked for again by who has it: pass it on");
+        READ_BACK.take();
         Self { place: Location::caller(), since: Instant::now(), _here: std::marker::PhantomData }
     }
 
@@ -148,11 +174,16 @@ impl Holding {
         let took = begun.elapsed();
         if took >= LONG {
             let waited = begun.saturating_duration_since(self.since).as_millis();
+            let read = READ_BACK.get();
             tracing::warn!(
-                "[slow] the state was held for {} ms at {}:{} (after a wait of {waited} ms)",
+                "[slow] the state was held for {} ms at {}:{} (after a wait of {waited} ms); in that time {} messages and {} steps were read back in {} ms, after {} ms of waiting for the database",
                 took.as_millis(),
                 self.place.file(),
-                self.place.line()
+                self.place.line(),
+                read.messages,
+                read.steps,
+                read.took.as_millis(),
+                read.waited.as_millis()
             );
         }
     }
@@ -226,7 +257,11 @@ impl Drop for Writing<'_> {
 
 /// A connection for reading rows back, and for the tables that features keep for themselves.
 pub(crate) struct Database {
+    /// For the tables that aren't part of the state.
     connection: Mutex<Connection>,
+    /// For what is read back of a history. The state is held meanwhile and everyone waits for it, so
+    /// it never waits for the other connection: a search, or the sum of what is stored, takes seconds.
+    histories: Mutex<Connection>,
     /// More of a history is in memory than always is.
     kept: AtomicBool,
     /// Somebody should look whether it can go.
@@ -234,6 +269,10 @@ pub(crate) struct Database {
     retained: tokio::sync::Notify,
     #[cfg(debug_assertions)]
     page_reads: AtomicU64,
+    #[cfg(debug_assertions)]
+    step_reads: AtomicU64,
+    #[cfg(debug_assertions)]
+    held_step_reads: AtomicU64,
     #[cfg(debug_assertions)]
     rests: AtomicU64,
 }
@@ -249,11 +288,16 @@ impl Store {
         let connection = schema::open(&path).map_err(broken)?;
         let database = Arc::new(Database {
             connection: Mutex::new(schema::open(&path).map_err(broken)?),
+            histories: Mutex::new(schema::open(&path).map_err(broken)?),
             kept: AtomicBool::new(false),
             pending: AtomicBool::new(false),
             retained: tokio::sync::Notify::new(),
             #[cfg(debug_assertions)]
             page_reads: AtomicU64::new(0),
+            #[cfg(debug_assertions)]
+            step_reads: AtomicU64::new(0),
+            #[cfg(debug_assertions)]
+            held_step_reads: AtomicU64::new(0),
             #[cfg(debug_assertions)]
             rests: AtomicU64::new(0),
         });
@@ -280,14 +324,35 @@ impl Store {
     }
 
     /// Works on the tables that aren't part of the state. The state must not be held.
+    #[track_caller]
     pub fn with<T>(&self, work: impl FnOnce(&mut Connection) -> rusqlite::Result<T>) -> Result<T> {
-        work(&mut self.database.connection.lock()).map_err(broken)
+        let place = Location::caller();
+        let mut connection = self.database.connection.lock();
+        let begun = Instant::now();
+        let done = work(&mut connection).map_err(broken);
+        let took = begun.elapsed();
+        if took >= LONG_QUERY {
+            tracing::warn!("[slow] a query on the shared connection took {} ms at {}:{}", took.as_millis(), place.file(), place.line());
+        }
+        done
     }
 
     /// Includes transient reads, which cannot be detected by counting resident pages.
     #[cfg(debug_assertions)]
     pub fn message_page_reads(&self) -> u64 {
         self.database.page_reads.load(Ordering::Relaxed)
+    }
+
+    /// The same for the steps of turns.
+    #[cfg(debug_assertions)]
+    pub fn step_page_reads(&self) -> u64 {
+        self.database.step_reads.load(Ordering::Relaxed)
+    }
+
+    /// Those of them that kept everyone waiting: the state was held meanwhile.
+    #[cfg(debug_assertions)]
+    pub fn step_page_reads_held(&self) -> u64 {
+        self.database.held_step_reads.load(Ordering::Relaxed)
     }
 
     /// How often all histories were looked through for what can go.
@@ -364,6 +429,7 @@ impl Store {
     }
 
     /// Reads rows of the tables that aren't part of the state, each as the values of its columns.
+    #[track_caller]
     pub fn query(&self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>> {
         self.with(|connection| {
             let mut statement = connection.prepare_cached(sql)?;
@@ -375,6 +441,7 @@ impl Store {
     }
 
     /// Changes those tables. Gives how many rows it changed.
+    #[track_caller]
     pub fn execute(&self, sql: &str, params: &[Value]) -> Result<usize> {
         self.with(|connection| connection.prepare_cached(sql)?.execute(params_from_iter(params.iter().map(to_sql))))
     }
@@ -552,6 +619,7 @@ impl Store {
 
     /// Messages with all of these words in them, as (chat, index). Words of under three letters
     /// can't be looked up, and nothing comes back when there are only such.
+    #[track_caller]
     pub fn search_messages(&self, words: &[&str], chat: Option<&str>) -> Option<Vec<(String, usize)>> {
         let words: Vec<String> = words.iter().map(|word| word.to_lowercase()).filter(|word| word.chars().count() >= 3 && !word.contains('\0')).collect();
         if words.is_empty() {
@@ -1187,6 +1255,7 @@ impl Source<Message> for Messages {
     fn read(&self, from: usize, to: usize) -> Vec<Message> {
         #[cfg(debug_assertions)]
         self.database.page_reads.fetch_add(1, Ordering::Relaxed);
+        ReadBack::note(|read| read.messages += to.saturating_sub(from));
         self.database.rows(from, to, "SELECT seq, data FROM messages WHERE chat_id = ?1 AND seq >= ?2 AND seq < ?3 ORDER BY seq", &self.chat, |row| {
             parse(&row.get::<_, String>(1)?).map(Message::from_map)
         })
@@ -1204,6 +1273,11 @@ impl Source<Step> for Steps {
     }
 
     fn read(&self, from: usize, to: usize) -> Vec<Step> {
+        #[cfg(debug_assertions)]
+        self.database.step_reads.fetch_add(1, Ordering::Relaxed);
+        #[cfg(debug_assertions)]
+        self.database.held_step_reads.fetch_add(u64::from(HELD.get()), Ordering::Relaxed);
+        ReadBack::note(|read| read.steps += to.saturating_sub(from));
         self.database.rows(
             from,
             to,
@@ -1235,7 +1309,9 @@ impl Database {
     /// others keep their place.
     fn rows<T: Default>(&self, from: usize, to: usize, sql: &'static str, of: &str, read: impl Fn(&rusqlite::Row) -> rusqlite::Result<T>) -> Vec<T> {
         let mut rows: Vec<T> = std::iter::repeat_with(T::default).take(to.saturating_sub(from)).collect();
-        let connection = self.connection.lock();
+        let begun = Instant::now();
+        let connection = self.histories.lock();
+        let waited = begun.elapsed();
         let number = |at: usize| i64::try_from(at).unwrap_or(i64::MAX);
         let filled = connection.prepare_cached(sql).and_then(|mut statement| {
             let mut found = statement.query((of, number(from), number(to)))?;
@@ -1252,6 +1328,11 @@ impl Database {
         if let Err(error) = filled {
             tracing::error!(%error, of, "could not read rows back");
         }
+        drop(connection);
+        ReadBack::note(|read| {
+            read.waited += waited;
+            read.took += begun.elapsed() - waited;
+        });
         rows
     }
 }

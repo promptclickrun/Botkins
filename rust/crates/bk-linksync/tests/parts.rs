@@ -3,9 +3,9 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
-use bk_base::{Value, json};
+use bk_base::{Json, Value, json};
 use bk_core::Following;
 use bk_linksync::{
     inbox::Inbox,
@@ -13,6 +13,7 @@ use bk_linksync::{
     side::{Principal, Side},
     views::{Look, Views, compact_run},
 };
+use bk_state::Run;
 use bk_team::filter::owner_parts;
 use common::{
     Desk, build, fresh,
@@ -97,16 +98,18 @@ fn delta(message: &str, text: &str) -> (&'static str, Value) {
 }
 
 fn card(id: &str) -> Value {
-    json!({"surfaceId": id, "createdAt": 5, "surface": {"components": [
+    json!({"surfaceId": id, "createdAt": 5, "components": [
         {"id": "root", "component": "Column", "children": ["ok"]},
         {"id": "ok", "component": "Button", "child": "label", "action": {"event": {"name": "approve"}}},
         {"id": "label", "component": "Text", "text": "Approve"},
-    ]}})
+    ]})
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn parts_that_are_kept_are_what_a_fresh_build_gives() {
     const CHATS: [&str; 6] = ["a", "b", "c", "d", "e", "f"];
+    // How many rows had something that waits for the person, and a model that was kept.
+    let (mut asking, mut keeping) = (0, 0);
     for seed in 1..=8 {
         let folder = tempfile::tempdir().unwrap();
         let gate = Arc::new(Semaphore::new(0));
@@ -153,6 +156,11 @@ async fn parts_that_are_kept_are_what_a_fresh_build_gives() {
                     };
                     chat.title = Some(format!("Title {step}"));
                     chat.pinned = Some(random.below(2) == 0);
+                    // A routine's chat, which keeps the model its bot had while routines have none of their own.
+                    if random.below(2) == 0 {
+                        chat.schedules = Some(vec![json!({"id": "r1", "routine": true, "enabled": false})]);
+                        chat.extra.insert("botModel".into(), json!({"provider": "codex", "model": format!("kept {}", random.below(2))}));
+                    }
                 }
                 8 if there => {
                     // A card in a message, or one that is answered.
@@ -180,6 +188,7 @@ async fn parts_that_are_kept_are_what_a_fresh_build_gives() {
                 10 => {
                     let mut state = host.ws.write();
                     state.settings_mut()["chatDisplay"] = json!({"step": step});
+                    state.settings_mut()["routineModel"] = [Value::Null, json!({"provider": "codex", "model": "routines"})][random.below(2)].clone();
                 }
                 11 => {
                     let mut state = host.ws.write();
@@ -193,11 +202,16 @@ async fn parts_that_are_kept_are_what_a_fresh_build_gives() {
             let after = format!("step {step} ({what} on {id}) of seed {seed}");
             compare(&mut kept, &mut following, &host, &desk, &watching, &after).await;
             compare_cuts(&mut views, &mut kept, &desk, &watching, &after);
+            for row in kept.values["chats"].as_array().unwrap() {
+                asking += usize::from(!row.list("inboxActions").is_empty());
+                keeping += usize::from(row.truthy("modelKept"));
+            }
         }
         gate.add_permits(1000);
         host.quiet().await;
         compare(&mut kept, &mut following, &host, &desk, &CHATS, "the end").await;
     }
+    assert!(asking > 0 && keeping > 0, "nothing was compared of what waits for the person ({asking}) or of a kept model ({keeping})");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -208,4 +222,105 @@ async fn the_link_is_told_of_the_spaces_the_parts_are_made_of() {
     let desk = Desk::default();
     fresh(&host, &desk, &[]);
     assert_eq!(desk.spaces.lock().first().map(|space| space["rev"].clone()), Some(json!(3)), "a space shared by link would keep its old copy");
+}
+
+/// While the parts are made everyone else waits for the state, and most messages are on disk.
+#[cfg(debug_assertions)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bot_or_a_setting_that_changes_reads_no_messages() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = start(folder.path(), &["a", "b"], |_, _| says("Hello."));
+    {
+        let mut state = host.ws.write();
+        // An old card still asks for something, and all that came since is looked through for the person's next prompt.
+        let chat = state.chat_mut("a").unwrap();
+        for at in 0..400 {
+            let mut line = json!({"role": "assistant", "text": format!("Line {at}"), "time": at + 1});
+            if at == 0 {
+                line["a2uiSurfaces"] = json!([card("s1")]);
+            }
+            chat.messages.push(serde_json::from_value(line).unwrap());
+        }
+        // A routine's chat that keeps the model its bot had, until routines have one of their own.
+        let chat = state.chat_mut("b").unwrap();
+        chat.schedules = Some(vec![json!({"id": "r1", "routine": true, "enabled": false})]);
+        chat.extra.insert("botModel".into(), json!({"provider": "p", "model": "one"}));
+    }
+    let rest = async || {
+        host.ws.store().flush().await.unwrap();
+        assert!(!host.ws.store().rest(&HashSet::new()), "only the last messages of a chat stay in memory");
+    };
+    let row = |parts: &Parts, id: &str| parts.values["chats"].as_array().unwrap().iter().find(|row| row.text("id") == Some(id)).cloned().unwrap();
+    let desk = Desk::default();
+    // The cards of what was said before the start are read from disk.
+    rest().await;
+    let mut kept = fresh(&host, &desk, &[]);
+    let mut following = host.ws.notices.follow();
+    let before = [row(&kept, "a"), row(&kept, "b")];
+    assert_eq!((before[0].list("inboxActions").len(), before[1].at("modelKept")), (1, &json!(true)), "{before:?}");
+
+    rest().await;
+    let reads = host.ws.store().message_page_reads();
+    host.ws.write().bot_mut("ada").unwrap().name = "Ada the second".into();
+    host.ws.write().settings_mut()["chatDisplay"] = json!({"step": 1});
+    build(&mut kept, &host, &desk, host.ws.notices.take_all(&mut following), &[]);
+    assert_eq!([row(&kept, "a"), row(&kept, "b")], before);
+    assert_eq!(host.ws.store().message_page_reads(), reads, "messages were read from disk again");
+
+    host.ws.write().settings_mut()["routineModel"] = json!({"provider": "p", "model": "two"});
+    build(&mut kept, &host, &desk, host.ws.notices.take_all(&mut following), &[]);
+    assert_eq!(row(&kept, "b").at("modelKept"), &Value::Null, "the routines' own model is what the chat answers with now");
+    assert_eq!(shown(&kept), shown(&fresh(&host, &desk, &[])));
+}
+
+/// A chat that is looked at shows up to sixty messages with all steps of their turns, and a turn can have a thousand.
+#[cfg(debug_assertions)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_state_is_free_while_the_turns_of_an_open_chat_are_made() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = start(folder.path(), &["a"], |_, _| says("Hello."));
+    {
+        let mut state = host.ws.write();
+        for turn in 0..10 {
+            let steps: Vec<Value> = (0..200).map(|at| json!({"id": format!("s{at}"), "name": "shell", "status": "Done", "output": "x".repeat(6000)})).collect();
+            let mut run: Run =
+                serde_json::from_value(json!({"id": format!("r{turn}"), "chatId": "a", "status": "Completed", "time": turn, "finished": turn})).unwrap();
+            run.steps = steps.into_iter().map(|step| serde_json::from_value(step).unwrap()).collect::<Vec<_>>().into();
+            state.add_run(run);
+            let said = json!({"role": "assistant", "text": format!("Turn {turn}"), "time": turn, "runId": format!("r{turn}")});
+            state.chat_mut("a").unwrap().messages.push(serde_json::from_value(said).unwrap());
+        }
+    }
+    let rest = async || {
+        host.ws.store().flush().await.unwrap();
+        assert!(!host.ws.store().rest(&HashSet::new()), "the steps are on disk");
+    };
+    let desk = Desk::default();
+    let mut kept = fresh(&host, &desk, &[]);
+    let mut following = host.ws.notices.follow();
+    let store = host.ws.store();
+    rest().await;
+
+    let (held, all) = (store.step_page_reads_held(), store.step_page_reads());
+    build(&mut kept, &host, &desk, host.ws.notices.take_all(&mut following), &["a"]);
+    let page = kept.watched["chat:a"].clone();
+    assert_eq!((page.list("runs").len(), page.list("runs")[0].list("steps").len()), (10, 200));
+    assert!(store.step_page_reads() > all, "they came from disk");
+    assert_eq!(store.step_page_reads_held(), held, "everyone waited while the steps were read");
+
+    // Another message, and one of the turns changes. The others are on the page as they were.
+    rest().await;
+    let all = store.step_page_reads();
+    {
+        let mut state = host.ws.write();
+        state.chat_mut("a").unwrap().title = Some("Another".into());
+        state.run_mut("r3").unwrap().extra.insert("rating".into(), "up".into());
+    }
+    build(&mut kept, &host, &desk, host.ws.notices.take_all(&mut following), &["a"]);
+    // Its 200 steps are two pages, read for the chat and for its row in the list of turns.
+    assert_eq!(store.step_page_reads() - all, 4, "more was read again than the turn that changed");
+    assert_eq!(store.step_page_reads_held(), held);
+    let run = |page: &Value| page.list("runs").iter().find(|run| run.text("id") == Some("r3")).unwrap().at("rating").clone();
+    assert_eq!((run(&page), run(&kept.watched["chat:a"])), (Value::Null, json!("up")));
+    assert_eq!(shown(&kept), shown(&fresh(&host, &desk, &["a"])));
 }
