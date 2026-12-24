@@ -197,6 +197,11 @@ test("only the live owner pairing can answer an alarm ask, even when the title l
   useApp.setState({ unified: true, parts: { meta, asks: [secondary] } });
   assert.equal(await device.answerPendingAsks(), 1);
   assert.deepEqual(sent[1], ["two", "link.device.answer", "second", { ok: true, result: secondary.args }]);
+  // The other computer becomes the main one: the asks already run have new ids, and don't run again.
+  useApp.setState({ pairing: { serverId: "two", deviceId: "other", member: false }, parts: { meta, asks: [{ ...secondary, id: "second" }] } });
+  assert.equal(await device.answerPendingAsks(), 0);
+  assert.equal(actions.length, 2);
+  useApp.setState({ pairing, parts: { meta, asks: [secondary] } });
   device.startDeviceAnswers();
   await new Promise(setImmediate);
   assert.deepEqual(sent[2], ["two", "link.device.sources", { alarms: "read" }]);

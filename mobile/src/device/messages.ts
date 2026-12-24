@@ -1,5 +1,5 @@
 import { Alert, AppState } from "react-native";
-import { messageSheet, MESSAGE_TYPES, type MessageRecipient, type StagedAttachment } from "../../modules/botkins-messages";
+import { describeOutcome, messageSheet, MESSAGE_TYPES, type MessageRecipient, type StagedAttachment } from "../../modules/botkins-messages";
 import { callHost } from "@/state/link";
 import {unscopeId} from '@/state/unified';
 import { contactCandidates } from "./contacts";
@@ -42,6 +42,7 @@ export async function composeMessage(raw:unknown, context:RunContext) {
     }
     if (!current()) throw new DeviceError("The draft expired.");
     const outcome=await messageSheet.compose(messageSheet.personRequest(),{recipients,body,attachments});
-    return {status:outcome.status};
+    // The whole answer: a bot, and a report of its words, can tell what was in the way.
+    return {...outcome,message:describeOutcome(outcome)};
   } finally { await messageSheet.discard(attachments); }
 }

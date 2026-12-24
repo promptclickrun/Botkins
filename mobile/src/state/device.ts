@@ -26,6 +26,11 @@ const personOf = (host: Host) => (host.parts.meta?.you?.kind === "member" ? host
 const memberBlocked = (host: Host) => (!!host.pairing?.member || host.parts.meta?.you?.kind === "member") && !host.parts.meta?.capabilities?.includes(MEMBER_DEVICE);
 
 const started = new Set<string>();
+/** One name for an ask on its computer. Its id is scoped or not by which computer is the main one, and that can change while it waits. */
+function startedKey(ask: DeviceAsk) {
+  const scoped = parseScopedId(ask.id);
+  return JSON.stringify([scoped?.hostId ?? useApp.getState().pairing?.serverId, scoped?.rawId ?? ask.id]);
+}
 let queue: Promise<unknown> = Promise.resolve();
 
 const deviceIds = () => {
@@ -73,7 +78,7 @@ function waiting(now = Date.now()): DeviceAsk[] {
   if (!mine.size) return [];
   const asks = useApp.getState().parts.asks ?? [];
   return asks
-    .filter((ask) => ask && mine.has(ask.deviceId) && typeof ask.id === "string" && !started.has(ask.id) && now - ask.at < MAX_AGE)
+    .filter((ask) => ask && mine.has(ask.deviceId) && typeof ask.id === "string" && !started.has(startedKey(ask)) && now - ask.at < MAX_AGE)
     .filter((ask) => {
       const source = toolOf(ask.tool)?.source;
       return (source !== "alarms" && !isAppleSource(source)) || selectedTarget(ask);
@@ -190,7 +195,7 @@ function confirmDelete(summary: string, signal: AbortSignal) {
 function pump(): Promise<number> {
   const asks = waiting();
   if (!asks.length) return queue.then(() => 0);
-  for (const ask of asks) started.add(ask.id);
+  for (const ask of asks) started.add(startedKey(ask));
   // Keep the set of handled ids small: anything past two minutes is ignored anyway.
   if (started.size > 500) for (const id of [...started].slice(0, started.size - 300)) started.delete(id);
   const run = queue.then(async () => {
