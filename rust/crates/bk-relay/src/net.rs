@@ -51,7 +51,7 @@ pub struct Http {
 impl Http {
     /// A client with no redirects followed: the relay answers where it means to.
     pub fn new() -> Self {
-        Self { client: reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default() }
+        Self { client: bk_trust::client().redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default() }
     }
 }
 

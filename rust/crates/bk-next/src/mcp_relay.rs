@@ -139,7 +139,7 @@ impl Relay {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|error| Failure::new(format!("The MCP relay couldn't start: {error}")))?;
         let port = listener.local_addr().map_err(|error| Failure::new(format!("The MCP relay couldn't start: {error}")))?.port();
         // A 3xx from the server is an error, as the call must not be sent again somewhere else.
-        let client = reqwest::Client::builder()
+        let client = bk_trust::client()
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|error| Failure::new(format!("The MCP relay couldn't start: {error}")))?;

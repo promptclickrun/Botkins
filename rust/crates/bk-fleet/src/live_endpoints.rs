@@ -138,7 +138,7 @@ pub struct HttpOffers {
 impl HttpOffers {
     /// A client that follows no redirect.
     pub fn new() -> Result<Self> {
-        let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().map_err(|error| Error::system(error.to_string()))?;
+        let client = bk_trust::client().redirect(reqwest::redirect::Policy::none()).build().map_err(|error| Error::system(error.to_string()))?;
         Ok(Self { client })
     }
 }

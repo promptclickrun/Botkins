@@ -168,7 +168,8 @@ impl Download for Network {
     fn get(&self, url: &str) -> BoxFuture<Result<(u16, Vec<u8>)>> {
         let url = url.to_owned();
         Box::pin(async move {
-            let response = reqwest::get(&url).await.map_err(|error| Error::new(error.to_string()))?;
+            let client = bk_trust::client().build().map_err(|error| Error::new(error.to_string()))?;
+            let response = client.get(&url).send().await.map_err(|error| Error::new(error.to_string()))?;
             let status = response.status().as_u16();
             let bytes = response.bytes().await.map_err(|error| Error::new(error.to_string()))?;
             Ok((status, bytes.to_vec()))

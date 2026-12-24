@@ -11,7 +11,7 @@ use std::{
 };
 
 use bk_claude::{
-    command::Env,
+    command::{Env, run_environment},
     finder::{Context, Finder, FinderOptions, Platform, State, older},
 };
 use sha2::{Digest, Sha256};
@@ -657,4 +657,17 @@ async fn saving_a_different_copy_drops_the_look_under_way() {
     assert_eq!(noted(&before, "answered"), 0, "the next turn joined the old look");
     assert_eq!(turn.await.unwrap().unwrap(), Some(before), "the turn that asked has its answer");
     assert_eq!(finder.selected().unwrap().path, after, "the old answer is not kept");
+}
+
+#[tokio::test]
+async fn the_certificate_files_a_person_names_reach_claude_code() {
+    let (_root, home) = in_home();
+    let named = [("NODE_EXTRA_CA_CERTS", "/company/extra.pem"), ("SSL_CERT_FILE", "/company/store.pem"), ("SSL_CERT_DIR", "/company/certs")];
+    let mut context = context(&home, "");
+    context.env.extend(named.map(|(name, value)| (name.to_owned(), value.to_owned())));
+    // As a run is started: the provider's environment, then the run's own changes to it.
+    let given = run_environment(&finder(context).claude_environment().await, None, false);
+    for (name, value) in named {
+        assert_eq!(given.get(name).map(String::as_str), Some(value), "{name}");
+    }
 }

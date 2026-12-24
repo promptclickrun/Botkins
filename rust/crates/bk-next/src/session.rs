@@ -629,7 +629,8 @@ impl Session {
             })
         });
         let attempts = resolved.iter().map(|(name, config)| {
-            let (host, server, folder, name, config) = (host.clone(), server.clone(), spec.folder.clone(), name.clone(), engine_server(config));
+            let (host, server, folder, name, config) =
+                (host.clone(), server.clone(), spec.folder.clone(), name.clone(), engine_server(config, |name| std::env::var(name).ok()));
             async move { (name.clone(), host.put_tools(&server, &folder, &name, config, MCP_WAIT).await) }
         });
         let all = futures_util::future::join_all(attempts);
@@ -2474,13 +2475,18 @@ fn name_connection(model: &mut Map<String, Value>) {
 
 /// A Botkins tool server as the engine's: `codemode` is off, or the engine would wrap the server's
 /// tools in one "run this code" tool.
-pub fn engine_server(server: &Value) -> Value {
+pub fn engine_server(server: &Value, host: impl Fn(&str) -> Option<String>) -> Value {
     if server.get("type").and_then(Value::as_str) == Some("stdio") {
         let mut command = vec![server.get("command").cloned().unwrap_or(Value::Null)];
         command.extend(server.get("args").and_then(Value::as_array).cloned().unwrap_or_default());
         let mut local = json!({"type": "local", "command": command});
-        if let Some(env) = server.get("env").and_then(Value::as_object).filter(|env| !env.is_empty()) {
-            local["environment"] = Value::Object(env.clone());
+        // The certificate files named for the host, and over them what the server's own settings say.
+        let mut environment: Map<String, Value> = bk_trust::named_certificates(host).map(|(name, value)| (name.to_owned(), Value::String(value))).collect();
+        if let Some(env) = server.get("env").and_then(Value::as_object) {
+            environment.extend(env.iter().map(|(name, value)| (name.clone(), value.clone())));
+        }
+        if !environment.is_empty() {
+            local["environment"] = Value::Object(environment);
         }
         if let Some(cwd) = server.get("workingDirectory").filter(|cwd| !cwd.is_null()) {
             local["cwd"] = cwd.clone();
@@ -2564,6 +2570,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_server_the_engine_starts_is_given_the_certificate_files_named_for_the_host() {
+        let host = |name: &str| match name {
+            "NODE_EXTRA_CA_CERTS" => Some("/company/extra.pem".to_owned()),
+            "SSL_CERT_FILE" => Some("/company/store.pem".to_owned()),
+            "SSL_CERT_DIR" => Some("/company/certs".to_owned()),
+            _ => None,
+        };
+        let own = engine_server(&json!({"type": "stdio", "command": "s", "env": {"SSL_CERT_FILE": "/its/own.pem"}}), host);
+        assert_eq!(own["environment"], json!({"NODE_EXTRA_CA_CERTS": "/company/extra.pem", "SSL_CERT_DIR": "/company/certs", "SSL_CERT_FILE": "/its/own.pem"}));
+        // Not set, or set to nothing: nothing is added.
+        for unset in [None, Some(String::new())] {
+            assert_eq!(engine_server(&json!({"type": "stdio", "command": "s"}), |_| unset.clone()).get("environment"), None);
+        }
+    }
+
+    #[test]
     fn provider_choices_without_an_engine_source_open_on_their_own_connection() {
         for provider in ["codex", "claude", "copilot", "opencode", "openai-api", "foundry", "openrouter"] {
             let mut model = json!({"provider": provider, "model": "same-name"}).as_object().unwrap().clone();
@@ -2592,9 +2614,9 @@ mod tests {
 
     #[test]
     fn a_servers_config_is_the_engines_with_codemode_off() {
-        let local = engine_server(&json!({"type": "stdio", "command": "git-mcp", "args": ["--x"], "env": {"A": "b"}}));
+        let local = engine_server(&json!({"type": "stdio", "command": "git-mcp", "args": ["--x"], "env": {"A": "b"}}), |_| None);
         assert_eq!(local, json!({"type": "local", "command": ["git-mcp", "--x"], "environment": {"A": "b"}, "codemode": false}));
-        let remote = engine_server(&json!({"type": "http", "url": "https://x/mcp", "headers": {"A": "b"}}));
+        let remote = engine_server(&json!({"type": "http", "url": "https://x/mcp", "headers": {"A": "b"}}), |_| None);
         assert_eq!(remote, json!({"type": "remote", "url": "https://x/mcp", "headers": {"A": "b"}, "oauth": false, "codemode": false}));
     }
 }

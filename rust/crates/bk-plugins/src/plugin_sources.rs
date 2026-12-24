@@ -68,7 +68,7 @@ pub struct HttpFetch {
 
 impl HttpFetch {
     pub fn new() -> Result<Self> {
-        let mut builder = reqwest::Client::builder();
+        let mut builder = bk_trust::client();
         // Node reads no proxy unless it is told to (`NODE_USE_ENV_PROXY=1`); a trial uses that to keep a read from leaving this computer.
         if std::env::var("NODE_USE_ENV_PROXY").map_or(true, |value| value != "1") {
             builder = builder.no_proxy();

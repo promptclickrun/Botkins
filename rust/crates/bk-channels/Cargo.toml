@@ -12,6 +12,7 @@ bk-base = { path = "../bk-base" }
 bk-core = { path = "../bk-core" }
 async-trait = "0.1"
 bk-state = { path = "../bk-state" }
+bk-trust = { path = "../bk-trust" }
 fancy-regex = "0.14"
 indexmap = "2"
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }

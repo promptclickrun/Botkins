@@ -135,7 +135,7 @@ async fn run(
 ) {
     let end = |code: u16| drop(events.send((socket, Event::Close(code))));
     let config = WebSocketConfig::default().max_message_size(Some(16 * 1024 * 1024)).max_frame_size(Some(16 * 1024 * 1024));
-    let Ok((stream, _)) = tokio_tungstenite::connect_async_with_config(request, Some(config), false).await else { return end(1006) };
+    let Ok((stream, _)) = bk_trust::websocket_with(request, Some(config)).await else { return end(1006) };
     let (sink, mut heard) = stream.split();
     let mut writer = Writer::start(sink);
     let _ = events.send((socket, Event::Open));

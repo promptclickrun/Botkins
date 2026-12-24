@@ -26,7 +26,7 @@ pub struct PeerHttp {
 impl PeerHttp {
     pub fn new() -> Result<Self, Failure> {
         let refuse = reqwest::redirect::Policy::custom(|attempt| attempt.error("A teamwork request is not redirected."));
-        let client = reqwest::Client::builder().redirect(refuse).build().map_err(|error| Failure::transport(error.to_string()))?;
+        let client = bk_trust::client().redirect(refuse).build().map_err(|error| Failure::transport(error.to_string()))?;
         Ok(Self { client })
     }
 }

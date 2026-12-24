@@ -24,6 +24,7 @@ bk-models = { path = "../bk-models" }
 bk-prompt = { path = "../bk-prompt" }
 bk-proto = { path = "../bk-proto" }
 bk-rt = { path = "../bk-rt" }
+bk-trust = { path = "../bk-trust" }
 bytes.workspace = true
 flate2 = "1.1"
 futures-util = { version = "0.3.31", default-features = false, features = ["std"] }

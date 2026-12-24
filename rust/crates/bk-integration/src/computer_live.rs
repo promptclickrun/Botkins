@@ -29,14 +29,11 @@ use bk_voice::{
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
 use tokio::sync::{Semaphore, mpsc};
-use tokio_tungstenite::{
-    connect_async_with_config,
-    tungstenite::{
-        Message,
-        client::IntoClientRequest,
-        http::{HeaderName, HeaderValue},
-        protocol::WebSocketConfig,
-    },
+use tokio_tungstenite::tungstenite::{
+    Message,
+    client::IntoClientRequest,
+    http::{HeaderName, HeaderValue},
+    protocol::WebSocketConfig,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -119,7 +116,7 @@ fn socket(url: &str, headers: Vec<(String, String)>, options: SocketOptions) -> 
     let wire = Arc::new(Socket { write, open: open.clone(), queued: queued.clone(), stop: stop.clone() });
     tokio::spawn(async move {
         let config = WebSocketConfig::default().max_message_size(Some(options.max_payload)).max_frame_size(Some(options.max_payload));
-        let opening = tokio::time::timeout(Duration::from_millis(options.handshake_ms), connect_async_with_config(request, Some(config), false));
+        let opening = tokio::time::timeout(Duration::from_millis(options.handshake_ms), bk_trust::websocket_with(request, Some(config)));
         let made = tokio::select! {
             () = stop.cancelled() => return,
             made = opening => made,
