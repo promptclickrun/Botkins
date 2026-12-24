@@ -8,7 +8,7 @@ use std::path::Path;
 
 use bk_base::Value;
 use bk_core::people::ChatPeople;
-use bk_state::{Bot, Chat, Run};
+use bk_state::{Bot, Chat, List, Run};
 
 /// A document of the derived full-text index of memory (`memory_fts`).
 #[derive(Clone, Debug, PartialEq)]
@@ -56,7 +56,7 @@ pub trait Ground {
         ""
     }
     fn chat(&self, id: &str) -> Option<&Chat>;
-    fn chats(&self) -> &[Chat];
+    fn chats(&self) -> &List<Chat>;
     fn run(&self, id: &str) -> Option<&Run>;
     fn bot(&self, id: &str) -> Option<&Bot>;
     fn bots(&self) -> &[Bot];

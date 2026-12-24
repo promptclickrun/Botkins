@@ -670,7 +670,7 @@ impl Pruner {
 
         let (runs, protected) = {
             let state = self.ws.read();
-            (state.runs().to_vec(), protected_run_ids(&self.ws, &state, &*self.keeps).ids)
+            (state.runs().iter().cloned().collect::<Vec<Run>>(), protected_run_ids(&self.ws, &state, &*self.keeps).ids)
         };
         let before = store_bytes(&dir).unwrap_or(0);
 

@@ -237,7 +237,7 @@ fn bundles(name: &str, args: &Given, _now: i64) -> Answer {
         "templateForReader" => shown(template_bundle::template_for_reader(args.val(0), args.val(1)), |()| Value::Null).map(|_| Some(args.val(0).clone())),
         "currentBotBundle" => {
             let world = Fresh::new();
-            let chats: Vec<bk_state::Chat> = args
+            let chats: bk_state::List<bk_state::Chat> = args
                 .val(1)
                 .as_array()
                 .cloned()

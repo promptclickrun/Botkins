@@ -9,7 +9,7 @@ use std::path::Path;
 
 use bk_base::Value;
 use bk_core::{Workspace, people::ChatPeople};
-use bk_state::{Bot, Chat, Run, State};
+use bk_state::{Bot, Chat, List, Run, State};
 use parking_lot::Mutex;
 
 use crate::{
@@ -40,7 +40,7 @@ impl Ground for Live<'_> {
         self.state.chat(id)
     }
 
-    fn chats(&self) -> &[Chat] {
+    fn chats(&self) -> &List<Chat> {
         self.state.chats()
     }
 
@@ -75,12 +75,13 @@ pub struct Kept {
     dir: std::path::PathBuf,
     bots: Vec<Bot>,
     settings: Value,
+    none: List<Chat>,
 }
 
 impl Kept {
     pub fn new(ws: &Workspace) -> Self {
         let state = ws.read();
-        Self { dir: ws.dir().to_owned(), bots: state.bots().to_vec(), settings: state.settings().clone() }
+        Self { dir: ws.dir().to_owned(), bots: state.bots().to_vec(), settings: state.settings().clone(), none: List::default() }
     }
 }
 
@@ -93,8 +94,8 @@ impl Ground for Kept {
         None
     }
 
-    fn chats(&self) -> &[Chat] {
-        &[]
+    fn chats(&self) -> &List<Chat> {
+        &self.none
     }
 
     fn run(&self, _id: &str) -> Option<&Run> {

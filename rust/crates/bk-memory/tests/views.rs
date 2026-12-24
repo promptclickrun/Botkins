@@ -22,7 +22,7 @@ use bk_memory::{
     people::{rebuild_all_domains, rebuild_derived},
     recall::rebuild_memory_fts_index_beside,
 };
-use bk_state::{Bot, Chat, Run};
+use bk_state::{Bot, Chat, List, Run};
 
 const NOW: i64 = 1_700_000_000_000;
 
@@ -146,7 +146,7 @@ impl Ground for Moving {
     fn chat(&self, id: &str) -> Option<&Chat> {
         self.world.chat(id)
     }
-    fn chats(&self) -> &[Chat] {
+    fn chats(&self) -> &List<Chat> {
         self.world.chats()
     }
     fn run(&self, id: &str) -> Option<&Run> {
@@ -225,7 +225,7 @@ impl Ground for Slow {
     fn chat(&self, id: &str) -> Option<&Chat> {
         self.world.chat(id)
     }
-    fn chats(&self) -> &[Chat] {
+    fn chats(&self) -> &List<Chat> {
         self.world.chats()
     }
     fn run(&self, id: &str) -> Option<&Run> {

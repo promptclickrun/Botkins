@@ -15,7 +15,7 @@ use std::{
 use bk_base::{Json, JsonMut, Map, Value, json};
 use bk_core::{Marks, Workspace};
 use bk_engine::{TurnEngine, is_shown, ready_to_show};
-use bk_state::{Doc, Docs, State};
+use bk_state::{Doc, Docs, List, State};
 
 use crate::{around::Around, held::Held, seams::Fleet};
 
@@ -162,7 +162,7 @@ impl Local {
         }
         let mut names: Vec<&str> = vec!["bots", "settings"];
         names.extend(Docs::ALL.iter().map(|docs| docs.key()).filter(|name| !OWN.contains(name)));
-        names.extend(state.keys().keys().map(String::as_str).filter(|name| !HIDDEN_KEYS.contains(name) && !OF_LINK.contains(name) && !OWN.contains(name)));
+        names.extend(state.keys().iter().map(|(name, _)| name).filter(|name| !HIDDEN_KEYS.contains(name) && !OF_LINK.contains(name) && !OWN.contains(name)));
         for name in names.into_iter().filter(|name| !shown.iter().any(|field| field.name == *name)) {
             if self.first || marks.has(name) || (held.field(name).is_none() && !self.raw.contains_key(name)) {
                 self.put_field(held, cut_dirty, cuts, name, plain(state, name));
@@ -491,7 +491,7 @@ impl Local {
 /// Whether a list is not the one its places (`at`) were noted from, as far as these items go. The changes are taken before the
 /// state is looked at, so something can have come or gone in between that they don't tell of: then every place after it is
 /// another item's.
-fn is_ahead<T>(list: &[T], at: &HashMap<String, usize>, wanted: &HashSet<String>, id: impl Fn(&T) -> &String) -> bool {
+fn is_ahead<T>(list: &List<T>, at: &HashMap<String, usize>, wanted: &HashSet<String>, id: impl Fn(&T) -> &String) -> bool {
     list.len() != at.len() || wanted.iter().any(|name| at.get(name).is_some_and(|at| list.get(*at).is_none_or(|item| id(item) != name)))
 }
 

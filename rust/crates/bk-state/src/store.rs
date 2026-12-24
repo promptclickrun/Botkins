@@ -6,6 +6,7 @@
 //! the history is.
 
 use std::{
+    cell::Cell,
     collections::{BTreeMap, HashMap, HashSet},
     fmt::Write as _,
     hash::Hasher,
@@ -65,7 +66,8 @@ pub struct Options {
 }
 
 struct Held {
-    state: State,
+    /// Whoever looks at a copy ([`Store::snapshot`]) has the same one. It is copied when it is changed meanwhile: a pointer to each document.
+    state: Arc<State>,
     saved: Saved,
 }
 
@@ -92,6 +94,13 @@ pub struct Reading<'a> {
     held: Option<RwLockReadGuard<'a, Held>>,
     begun: Instant,
     holding: Holding,
+}
+
+impl Reading<'_> {
+    /// The state as it is here, to go on with when it is let go ([`Store::snapshot`]).
+    pub fn snapshot(&self) -> Arc<State> {
+        self.held.as_ref().expect("held until it is dropped").state.clone()
+    }
 }
 
 impl Deref for Reading<'_> {
@@ -135,9 +144,6 @@ const LONG_QUERY: Duration = Duration::from_secs(1);
 
 /// How many who hold the state read from the database at a time. Only who changes it is alone with it.
 const HOLDERS: usize = 3;
-
-/// So many turns are copied before others have the state again: a few milliseconds of work on a slow computer.
-const RUNS_AT_ONCE: usize = 1000;
 
 /// What was read back of histories while this thread has the state.
 #[derive(Clone, Copy, Debug, Default)]
@@ -233,7 +239,7 @@ impl Deref for Writing<'_> {
 
 impl DerefMut for Writing<'_> {
     fn deref_mut(&mut self) -> &mut State {
-        &mut self.held.as_mut().expect("held until it is dropped").state
+        Arc::make_mut(&mut self.held.as_mut().expect("held until it is dropped").state)
     }
 }
 
@@ -337,7 +343,14 @@ impl Store {
         let (state, saved) = load(&connection, &database).map_err(broken)?;
         let outbox = Arc::new(Outbox::default());
         let thread = writer::start(&outbox, connection)?;
-        Ok(Arc::new(Self { held: RwLock::new(Held { state, saved }), options, database, outbox, batch: AtomicU64::new(0), writer: Mutex::new(Some(thread)) }))
+        Ok(Arc::new(Self {
+            held: RwLock::new(Held { state: Arc::new(state), saved }),
+            options,
+            database,
+            outbox,
+            batch: AtomicU64::new(0),
+            writer: Mutex::new(Some(thread)),
+        }))
     }
 
     /// The state, to read. Never keep it across an `await`, and never ask for it twice in one thread.
@@ -358,37 +371,23 @@ impl Store {
         Writing { held, store: self, begun: Instant::now(), holding }
     }
 
-    /// The state as it is now, to look through while everyone else goes on: for who reads files, or a whole history, to decide
-    /// something. The saved forks of the chats and the steps of the turns aren't in it, and a turn has the fields named here alone.
-    /// There can be tens of thousands of turns, so they are copied a part at a time, and others have the state in between.
+    /// The state as it is now, to look through while everyone else goes on: for who reads files or a history, or goes through
+    /// everything, to decide something. Nothing is copied for it, and nothing that happens later is in it. Who needs that
+    /// nothing changes meanwhile asks for [`Self::read`].
     #[track_caller]
-    pub fn copy(&self, of_a_run: &[&str]) -> State {
-        let copy = self.read().copy_but_runs();
-        let mut runs: Vec<Run> = Vec::new();
-        let mut last: Option<String> = None;
-        loop {
-            let state = self.read();
-            let all = state.runs();
-            // New ones come in front, so it goes from the end to the front, and a place is counted from the end. When some
-            // went meanwhile, the place of the one that was copied last is looked up.
-            let is_last = |run: &Run| last.as_ref() == Some(&run.id);
-            let place = all.len().checked_sub(runs.len()).filter(|at| all.get(*at).is_some_and(is_last)).or_else(|| all.iter().position(is_last));
-            let before = place.unwrap_or_else(|| {
-                runs.clear();
-                all.len()
-            });
-            let from = before.saturating_sub(RUNS_AT_ONCE);
-            runs.extend(all[from..before].iter().rev().map(|run| run.only(of_a_run)));
-            if from == 0 {
-                break;
-            }
-            last = Some(all[from].id.clone());
-        }
-        runs.reverse();
-        copy.with_runs(runs)
+    pub fn snapshot(&self) -> Arc<State> {
+        self.read().snapshot()
     }
 
-    /// Whether this thread has the state. Who is about to read many files asks for a [`Self::copy`] instead.
+    /// A [`Self::snapshot`] for who goes through whole histories: what is read of them goes with it, where otherwise it stays in
+    /// memory until [`Self::rest`]. The saved forks of the chats and the steps of the turns aren't in it, and a turn has the
+    /// fields named here alone.
+    #[track_caller]
+    pub fn copy(&self, of_a_run: &[&str]) -> State {
+        self.snapshot().reduced(of_a_run)
+    }
+
+    /// Whether this thread has the state. Who is about to read many files asks for a [`Self::snapshot`] instead.
     pub fn is_held() -> bool {
         HELD.get()
     }
@@ -715,26 +714,25 @@ impl Store {
         let written = self.outbox.written();
         let mut held = self.held.write();
         let Held { state, saved } = &mut *held;
-        let (chats, runs) = state.all_rows();
-        let (mut kept, mut unwritten) = (false, false);
-        for chat in chats.iter_mut().filter(|c| c.messages.can_rest(TAIL)) {
-            if busy(&chat.id) {
-                kept = true;
-            } else if saved.chats.get(&chat.id).is_some_and(|saved| saved.batch <= written) {
-                chat.messages.rest(TAIL);
-            } else {
-                unwritten = true;
+        let (kept, unwritten) = (Cell::new(false), Cell::new(false));
+        let goes = |chat: &str, saved_in: Option<u64>| {
+            if busy(chat) {
+                kept.set(true);
+                return false;
             }
+            let is_written = saved_in.is_some_and(|batch| batch <= written);
+            unwritten.set(unwritten.get() || !is_written);
+            is_written
+        };
+        let chat_goes = |chat: &Chat| chat.messages.can_rest(TAIL) && goes(&chat.id, saved.chats.get(&chat.id).map(|saved| saved.batch));
+        let run_goes = |run: &Run| run.steps.can_rest(0) && goes(&run.chat_id, saved.runs.get(&run.id).map(|saved| saved.batch));
+        // Nothing is changed, and so nothing copied for whoever looks at a copy, when there is nothing to let go of.
+        if state.chats().iter().any(|chat| chat.messages.can_rest(TAIL)) || state.runs().iter().any(|run| run.steps.can_rest(0)) {
+            let state = Arc::make_mut(state);
+            state.chats_rows(chat_goes).for_each(|chat| chat.messages.rest(TAIL));
+            state.runs_rows(run_goes).for_each(|run| run.steps.rest(0));
         }
-        for run in runs.iter_mut().filter(|r| r.steps.can_rest(0)) {
-            if busy(&run.chat_id) {
-                kept = true;
-            } else if saved.runs.get(&run.id).is_some_and(|saved| saved.batch <= written) {
-                run.steps.rest(0);
-            } else {
-                unwritten = true;
-            }
-        }
+        let (kept, unwritten) = (kept.get(), unwritten.get());
         self.database.kept.store(kept || unwritten, Ordering::Release);
         if unwritten {
             self.database.look();
@@ -746,17 +744,18 @@ impl Store {
 
     /// Sends what changed to the writer. What really differs comes back.
     fn commit(&self, held: &mut Held) -> Option<Changes> {
-        let mut changes = held.state.take_changes();
         let refused = self.outbox.take_refused();
-        if changes.is_empty() && refused.is_empty() {
+        if held.state.changes().is_empty() && refused.is_empty() {
             return None;
         }
+        let state = Arc::make_mut(&mut held.state);
+        let mut changes = state.take_changes();
         let batch = self.batch.fetch_add(1, Ordering::AcqRel) + 1;
         let mut work = Work { statements: Vec::new(), scrub: self.options.scrub.as_ref(), database: &self.database, batch };
         for chat in refused {
-            held.saved.forget(&held.state, &chat, &mut changes, &mut work);
+            held.saved.forget(state, &chat, &mut changes, &mut work);
         }
-        held.saved.settle(&mut held.state, &mut changes, &mut work);
+        held.saved.settle(state, &mut changes, &mut work);
         if !work.statements.is_empty() {
             self.outbox.push(batch, work.statements);
         }

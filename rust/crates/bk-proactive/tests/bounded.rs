@@ -12,7 +12,7 @@ use bk_proactive::learning::signal_pointer;
 use bk_proactive::outside::{Alone, Around};
 use bk_proactive::signals::{Scope, signals};
 use bk_proactive::{Links, Proactively, install_with};
-use bk_state::{Bot, Chat, Doc, Message, Run, State};
+use bk_state::{Bot, Chat, Doc, List, Message, Run, State};
 use tokio_util::sync::CancellationToken;
 
 const MESSAGES: usize = 100_000;
@@ -109,7 +109,7 @@ fn in_memory(ws: &Workspace, id: &str) -> (usize, usize, usize) {
     (loaded.iter().copied().min().unwrap_or(usize::MAX), loaded.iter().copied().max().unwrap_or(0), loaded.len())
 }
 
-fn everything(runs: &[Run]) -> Vec<Value> {
+fn everything(runs: &List<Run>) -> Vec<Value> {
     runs.iter().map(|run| Value::Object(Doc::to_map(run))).collect()
 }
 

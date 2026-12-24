@@ -6,7 +6,7 @@ use std::{
 };
 
 use bk_base::{Error, Result, Value};
-use bk_state::{Reading, Scrub, Store, Writing};
+use bk_state::{Reading, Scrub, State, Store, Writing};
 use parking_lot::RwLock;
 use tokio_util::sync::CancellationToken;
 
@@ -105,6 +105,13 @@ impl Workspace {
     #[track_caller]
     pub fn read(&self) -> Reading<'_> {
         self.store.read()
+    }
+
+    /// The state as it is now, to look through while everyone else goes on ([`Store::snapshot`]): for who reads files or a
+    /// history, or goes through everything. What it finds can be out of date when it acts on it, as after any [`Self::read`].
+    #[track_caller]
+    pub fn snapshot(&self) -> Arc<State> {
+        self.store.snapshot()
     }
 
     /// The state, to change. It is saved, and shown, when this is dropped.

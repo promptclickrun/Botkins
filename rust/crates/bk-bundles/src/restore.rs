@@ -28,8 +28,8 @@ const LEFT_OUT: [&str; 6] = ["hostDispatch", "pendingMessages", "detachedQuestio
 /// The state as one JSON value of the shape `workspace.json` had.
 pub fn state_value(state: &State) -> Value {
     let mut map = Map::new();
-    for (key, value) in state.keys() {
-        map.insert(key.clone(), value.clone());
+    for (key, value) in state.keys().iter() {
+        map.insert(key.to_owned(), value.clone());
     }
     map.insert("bots".into(), Value::Array(state.bots().iter().map(|bot| Value::Object(bot.to_map())).collect()));
     map.insert("chats".into(), Value::Array(state.chats().iter().map(|chat| chat.whole()).collect()));
@@ -144,7 +144,8 @@ pub fn put_state(state: &mut State, mut saved: Map, unreachable: &[String]) -> (
     for (docs, items) in docs {
         *state.docs_mut(docs) = items;
     }
-    let old_keys: Vec<String> = state.keys().keys().filter(|key| *key != "nodeHost" && !saved.contains_key(*key)).cloned().collect();
+    let old_keys: Vec<String> =
+        state.keys().iter().map(|(key, _)| key).filter(|key| *key != "nodeHost" && !saved.contains_key(*key)).map(str::to_owned).collect();
     for key in old_keys {
         state.remove_key(&key);
     }
