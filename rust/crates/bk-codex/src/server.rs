@@ -36,6 +36,13 @@ pub struct Link {
     routes: Routes,
 }
 
+/// A program that nobody can talk to any more is ended: its reader would keep it.
+impl Drop for Link {
+    fn drop(&mut self) {
+        self.rpc.kill_now();
+    }
+}
+
 /// A thread's own stream of what Codex says of it. Dropped, the thread is heard by nobody.
 pub struct Route {
     thread: String,
@@ -116,12 +123,14 @@ impl Link {
         // "Run everything" is Codex's granular policy, which it takes only from a client that says it
         // uses the experimental API.
         let hello = json!({"clientInfo": {"name": "botkins", "title": "Botkins", "version": version}, "capabilities": {"experimentalApi": true, "requestAttestation": false}});
-        if let Err(error) = rpc.request("initialize", Some(hello), Duration::from_secs(60)).await {
-            rpc.close().await;
+        // Whole before the greeting: a start that is given up half way ends the program, as the drop does.
+        let link = Link { rpc, routes };
+        if let Err(error) = link.rpc.request("initialize", Some(hello), Duration::from_secs(60)).await {
+            link.rpc.close().await;
             return Err(failed(error));
         }
-        let _ = rpc.notify("initialized", None).await;
-        Ok(Arc::new(Link { rpc, routes }))
+        let _ = link.rpc.notify("initialized", None).await;
+        Ok(Arc::new(link))
     }
 
     /// Hears a thread from here on.
