@@ -149,6 +149,8 @@ test("the window is a clear, quiet one that takes the keyboard only when asked",
   const pc = lab({ platform: "win32" });
   pc.dock.sync();
   assert.equal("type" in pc.win.options, false);
+  // Not "floating": that is behind the taskbar, which leaves the top while an app is in full screen.
+  assert.deepEqual(pc.win.top, [true, "pop-up-menu"]);
 });
 
 test("opening makes room and moves nothing", () => {

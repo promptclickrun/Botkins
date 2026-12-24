@@ -280,7 +280,9 @@ export function createDock({ electron, name, html, preload, platform = process.p
       if (crashes.length < 3) later(sync, 1000);
     });
     try {
-      made.setAlwaysOnTop(true, "floating");
+      // On Windows "floating" puts a window right behind the taskbar. The taskbar is not on top while an
+      // app is in full screen, so a dock made then would never be on top again.
+      made.setAlwaysOnTop(true, platform === "win32" ? "pop-up-menu" : "floating");
       // Beside every space, but not over an app in full screen, as the system's own Dock.
       // `skipTransformProcessType`: without it the app would lose its Dock icon.
       made.setVisibleOnAllWorkspaces(true, { skipTransformProcessType: true });

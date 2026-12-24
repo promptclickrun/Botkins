@@ -415,10 +415,11 @@ try {
     return was;
   }, click);
   await until("the tray says it is on", async () => (await checked(false)) === true);
+  const running = app.process();
   await checked(true);
   await until("the tray turned it off", async () => (await seen().catch(() => null)) === null);
   await wait(1500);
-  assert.equal(app.process().exitCode, null, "turning the dock off quit the app");
+  assert.equal(running.exitCode, null, "turning the dock off quit the app");
   await until("the tray says it is off", async () => (await checked(false)) === false);
   await checked(true);
   await until("the tray turned it on", async () => (await seen())?.visible);
