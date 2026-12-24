@@ -7,6 +7,9 @@
 //! Each of those is a [`CallHost`]: how to read the chat, send to it, stop it and tell the voice something. Nothing
 //! here talks to a provider, and ending a call never stops the bot's work. The contract is VOICE.md, "Calls and the
 //! bot's work"; contracts/voice-call-v1.json holds the golden cases.
+//!
+//! A call from a car ("voice-place-v1", VOICE.md, "A call from the car"; contracts/voice-place-v1.json) is the same
+//! call, and nothing said in it sends the person to a screen: they are driving.
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -33,6 +36,16 @@ use crate::{
 pub const VOICE_CALL: &str = "voice-call-v1";
 /// What the app tells the voice by itself starts with this, so it is never taken for the person's words.
 pub const UPDATE: &str = "[Botkins update]";
+
+/// The capability of a host that takes `place: "car"` for a call ("voice-place-v1").
+pub const VOICE_PLACE: &str = "voice-place-v1";
+/// What a voice is told first in a call from a car. It names no tool, so a ChatGPT voice is told it too.
+pub const DRIVING: &str = "The person is driving. Keep every answer to a sentence or two unless they ask for more. Never ask them to read, tap or open anything on a phone or a computer. An approval, a question or a form that waits for them can wait until the drive is over: say so, and never approve or answer it for them.";
+/// Why something failed isn't said in a car: an error's own words can tell the person to open a setting. A turn that
+/// failed keeps its reason in the chat.
+const WHY_LATER: &str = "The reason is in the chat, for after the drive.";
+/// What a car is told after something that didn't work and left no reason in the chat.
+const TRY_LATER: &str = "Try again in a moment, or leave it until the drive is over.";
 
 /// The tools a voice has beside `ask_bot`: `bot_status`, which only reads how the work is going, and `stop_bot`,
 /// which does what the Stop button does.
@@ -356,19 +369,34 @@ fn doing(view: &View) -> Doing {
     }
 }
 
-/// What the bot needs, and where the person answers it. The voice can't answer for them.
-fn needs(ask: &Ask, name: &str) -> String {
+/// What the bot needs, and where the person answers it, or in a car that it waits. The voice can't answer for them.
+fn needs(ask: &Ask, name: &str, drives: bool) -> String {
     if ask.owner {
         return format!("{name} is waiting for the owner's approval before it can go on. Only the owner can give it.");
     }
     let what = cut_for_speech(&speakable(&ask.title), 200);
     let lead = if ask.kind == "permission" { format!("{name} needs your approval before it can go on") } else { format!("{name} has a question for you") };
     let what = if what.is_empty() { ".".to_owned() } else { format!(": {}", closed(&what)) };
-    format!("{lead}{what} It is on screen in the chat, where you can answer it. I can't answer it for you.")
+    // In a car, the sentence is the one a phone puts in its place for an older computer (`carWords`).
+    let whereto = if drives {
+        "It can wait in the chat until the drive is over. Nothing is approved by voice."
+    } else {
+        "It is on screen in the chat, where you can answer it. I can't answer it for you."
+    };
+    format!("{lead}{what} {whereto}")
+}
+
+/// When the voice says what the bot says next, after something it needs.
+fn once(drives: bool) -> &'static str {
+    if drives { "it is answered" } else { "you have" }
 }
 
 /// The state in a few plain sentences, for the voice to answer from.
 pub fn describe_call(view: &View, name: &str) -> String {
+    described(view, name, false)
+}
+
+fn described(view: &View, name: &str, drives: bool) -> String {
     let state = doing(view);
     let mut parts = Vec::new();
     if state.working {
@@ -397,7 +425,7 @@ pub fn describe_call(view: &View, name: &str) -> String {
     } else {
         parts.push(format!("{name} isn't working on anything right now."));
     }
-    parts.extend(state.asks.iter().map(|ask| needs(ask, name)));
+    parts.extend(state.asks.iter().map(|ask| needs(ask, name, drives)));
     match state.waiting {
         0 => {}
         1 => parts.push("One message waits for its turn.".to_owned()),
@@ -407,8 +435,8 @@ pub fn describe_call(view: &View, name: &str) -> String {
 }
 
 /// What a live voice is told about calls and work, as paragraphs for its instructions. `tools`: it has `bot_status`
-/// and `stop_bot` (an older client doesn't). `view`: the chat as the call starts.
-pub fn call_instructions(name: &str, view: &View, tools: bool) -> Vec<String> {
+/// and `stop_bot` (an older client doesn't). `view`: the chat as the call starts. `drives`: the call is from a car.
+pub fn call_instructions(name: &str, view: &View, tools: bool, drives: bool) -> Vec<String> {
     let mut out = Vec::new();
     if tools {
         out.push(format!(
@@ -417,12 +445,13 @@ pub fn call_instructions(name: &str, view: &View, tools: bool) -> Vec<String> {
              Call stop_bot only when they clearly ask to stop the work. Hanging up doesn't stop it."
         ));
     }
+    let answered = if drives { "that can wait until the drive is over" } else { "the person gives it on their screen" };
     out.push(format!(
-        "A message that starts with {UPDATE} comes from the app, not from the person. Tell the person what it says, once, in your own words, and call no tool for it. When it says {name} needs an approval or an answer, the person gives it on their screen: you can't approve or answer for them."
+        "A message that starts with {UPDATE} comes from the app, not from the person. Tell the person what it says, once, in your own words, and call no tool for it. When it says {name} needs an approval or an answer, {answered}: you can't approve or answer for them."
     ));
     if view.busy || !view.asks.is_empty() {
         let then = if tools { " That was then: things have moved on since." } else { "" };
-        out.push(format!("When this call began: {}{then}", describe_call(view, name)));
+        out.push(format!("When this call began: {}{then}", described(view, name, drives)));
     }
     out
 }
@@ -482,11 +511,13 @@ pub struct CallOptions {
     pub wait: Duration,
     /// How long the end of a turn waits for its reply.
     pub settle: Duration,
+    /// The person is driving ("voice-place-v1").
+    pub drives: bool,
 }
 
 impl CallOptions {
     pub fn new(name: impl Into<String>, wait: Duration) -> Self {
-        Self { name: name.into(), wait, settle: Duration::from_millis(1500) }
+        Self { name: name.into(), wait, settle: Duration::from_millis(1500), drives: false }
     }
 }
 
@@ -633,9 +664,9 @@ impl Inner {
         }
     }
 
-    fn describe(&self, view: &View, name: &str) -> String {
+    fn describe(&self, view: &View, name: &str, drives: bool) -> String {
         let finished = if self.last.is_empty() || view.busy { String::new() } else { format!(" It finished, and said: {}", self.last) };
-        format!("{}{finished}", describe_call(view, name))
+        format!("{}{finished}", described(view, name, drives))
     }
 }
 
@@ -661,14 +692,15 @@ pub struct VoiceCall {
     name: String,
     wait: Duration,
     settle: Duration,
+    drives: bool,
     inner: Mutex<Inner>,
     me: Weak<VoiceCall>,
 }
 
 impl VoiceCall {
     pub fn new(host: Arc<dyn CallHost>, options: CallOptions) -> Arc<Self> {
-        let CallOptions { name, wait, settle } = options;
-        Arc::new_cyclic(|me| Self { host, name, wait, settle, inner: Mutex::new(Inner::default()), me: me.clone() })
+        let CallOptions { name, wait, settle, drives } = options;
+        Arc::new_cyclic(|me| Self { host, name, wait, settle, drives, inner: Mutex::new(Inner::default()), me: me.clone() })
     }
 
     /// The call began: what runs now is followed, what ended before is not said.
@@ -743,7 +775,7 @@ impl VoiceCall {
             let inner = self.inner.lock();
             let has_something = view.busy || !view.asks.is_empty();
             let answer = (asks_how && (has_something || !late.is_empty() || !inner.last.is_empty())).then(|| {
-                let described = (late.is_empty() || has_something).then(|| inner.describe(view, &self.name));
+                let described = (late.is_empty() || has_something).then(|| inner.describe(view, &self.name, self.drives));
                 [Some(late.clone()).filter(|late| !late.is_empty()), described].into_iter().flatten().collect::<Vec<_>>().join("\n\n")
             });
             Before { answer, busy: view.busy, run: view.run.map(|run| run.id.clone()), end: view.from + view.messages.len() }
@@ -796,6 +828,9 @@ impl VoiceCall {
             }
             Err(error) => {
                 self.inner.lock().sent.retain(|known| known.id != entry);
+                if self.drives {
+                    return with_late(format!("The message didn't reach the bot. {TRY_LATER}"));
+                }
                 let why = Some(error.message()).filter(|why| !why.is_empty()).unwrap_or("the computer didn't answer.");
                 return with_late(format!("The message didn't reach the bot: {why}"));
             }
@@ -833,8 +868,11 @@ impl VoiceCall {
         }
         self.changed();
         let late = self.inner.lock().take_unsaid();
-        self.look(|view| if late.is_empty() { self.inner.lock().describe(view, &self.name) } else { format!("{late}\n\n{}", describe_call(view, &self.name)) })
-            .unwrap_or(late)
+        let drives = self.drives;
+        self.look(|view| {
+            if late.is_empty() { self.inner.lock().describe(view, &self.name, drives) } else { format!("{late}\n\n{}", described(view, &self.name, drives)) }
+        })
+        .unwrap_or(late)
     }
 
     /// `stop_bot`, the Stop button, and what came of it.
@@ -842,6 +880,9 @@ impl VoiceCall {
         let running = self.look(|view| view.busy.then(|| view.run.map(|run| run.id.clone()))).flatten();
         let Some(id) = running else { return "Nothing is running, so there was nothing to stop.".to_owned() };
         if let Err(error) = self.host.stop().await {
+            if self.drives {
+                return format!("{} wasn't stopped. {TRY_LATER}", self.name);
+            }
             let why = Some(error.message()).filter(|why| !why.is_empty()).unwrap_or("the computer didn't answer.");
             return format!("{} wasn't stopped: {why}", self.name);
         }
@@ -959,7 +1000,13 @@ impl VoiceCall {
             Some(run) if run.status != "Completed" => {
                 let why = run.detail.as_deref().filter(|detail| !detail.is_empty()).map_or_else(
                     || " was interrupted before it finished.".to_owned(),
-                    |detail| format!(" couldn't finish that: {}", cut_for_speech(&speakable(detail), 300)),
+                    |detail| {
+                        if self.drives {
+                            format!(" couldn't finish that. {WHY_LATER}")
+                        } else {
+                            format!(" couldn't finish that: {}", cut_for_speech(&speakable(detail), 300))
+                        }
+                    },
                 );
                 return Some(Outcome { text: Some(format!("{}{why}", self.name)), quiet: false });
             }
@@ -1022,6 +1069,7 @@ impl VoiceCall {
                     message.role == "assistant" && !message.extra.truthy("voiceId") && message.run_id.is_none() && !js::trim(message.words()).is_empty()
                 });
                 let text = match (&entry.failed, reply) {
+                    (Some(why), _) if !why.is_empty() && self.drives => format!("{} couldn't do that. {TRY_LATER}", self.name),
                     (Some(why), _) if !why.is_empty() => format!("{} couldn't do that: {}", self.name, cut_for_speech(&speakable(why), 300)),
                     (_, Some(reply)) => cut_for_speech(&speakable(reply.words()), SPOKEN_REPLY),
                     _ => NOT_ANSWERED.to_owned(),
@@ -1042,7 +1090,7 @@ impl VoiceCall {
                 continue;
             }
             let name = &self.name;
-            let text = format!("{} I will tell you what {name} says once you have.", needs(ask, name));
+            let text = format!("{} I will tell you what {name} says once {}.", needs(ask, name, self.drives), once(self.drives));
             let waiting: Vec<u64> =
                 inner.waiters.iter().filter(|waiter| inner.entry(waiter.entry).is_some_and(|entry| entry.run_id.is_some())).map(|waiter| waiter.id).collect();
             if waiting.is_empty() {
@@ -1058,7 +1106,7 @@ impl VoiceCall {
     /// What became of the words the voice waits on.
     fn find_outcomes(&self, inner: &mut Inner, view: &View) {
         let name = &self.name;
-        let also = view.asks.first().map_or_else(String::new, |ask| format!(" {}", needs(ask, name)));
+        let also = view.asks.first().map_or_else(String::new, |ask| format!(" {}", needs(ask, name, self.drives)));
         let outcomes: Vec<(u64, String)> = inner
             .waiters
             .iter()
@@ -1074,7 +1122,7 @@ impl VoiceCall {
                     if also.is_empty() {
                         return None;
                     }
-                    format!("{} I will tell you what {name} says once you have.", js::trim(&also))
+                    format!("{} I will tell you what {name} says once {}.", js::trim(&also), once(self.drives))
                 } else if waiter.busy {
                     let held = view.queued.iter().find(|item| item.voice_id.as_ref() == Some(&entry.voice_id) || js::trim(&item.text) == entry.text);
                     // An interrupted turn takes a moment to end, and these words start the next one.

@@ -81,6 +81,7 @@ const LINK: &[(&str, &[&str])] = &[
     ("stt-destination-v1", &["link.voice.sttDestination"]),
     ("member-device-v1", &[]),
     ("voice-call-v1", &["link.voice.live"]),
+    ("voice-place-v1", &["link.voice.live"]),
     ("device-policy-v1", &["link.device.sources"]),
     ("device-messages-v1", &["link.device.sources"]),
     ("device-reminders-v1", &["link.device.sources"]),
@@ -201,6 +202,9 @@ mod tests {
         let ours = capabilities(about, &|_| true, Switches::default());
         // It has the harness that Pi's packages are for.
         let theirs: Vec<&str> = theirs.iter().map(String::as_str).filter(|name| !name.starts_with("pi-packages")).collect();
+        // Nor does the JavaScript host know a call from a car.
+        assert!(ours.windows(2).any(|pair| pair == ["voice-call-v1", "voice-place-v1"]));
+        let ours: Vec<&str> = ours.into_iter().filter(|name| *name != "voice-place-v1").collect();
         assert_eq!(ours, theirs);
     }
 

@@ -473,7 +473,12 @@ impl Router {
                     self.local.peer_to_peer(true);
                     return Ok(Answer::Value(Value::Null));
                 }
-                let start = StartOptions { prepare: false, handle: options.text("handle").map(str::to_owned), sdp: options.text("sdp").map(str::to_owned) };
+                let start = StartOptions {
+                    prepare: false,
+                    handle: options.text("handle").map(str::to_owned),
+                    sdp: options.text("sdp").map(str::to_owned),
+                    drives: options.text("place") == Some("car"),
+                };
                 match self.live.start(session, &start).await {
                     Ok(started) => started.unwrap_or(Value::Null),
                     Err(error) => {

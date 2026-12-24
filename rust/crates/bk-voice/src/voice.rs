@@ -49,6 +49,8 @@ pub struct CodexLive {
     pub author: Option<Value>,
     /// The busy setting of the device that is spoken to, for words sent while a turn runs ("voice-call-v1").
     pub delivery: Option<String>,
+    /// The person is driving ("voice-place-v1").
+    pub drives: bool,
 }
 
 /// The answer to an offer: the session and its answer.
