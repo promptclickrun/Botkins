@@ -3,13 +3,15 @@
 //! Follows `proactive-context.mjs`. Evidence is rebuilt from the bot's current, permitted sources at each wake. Only the
 //! bounded packet for a running check and fingerprints for deduplication are saved.
 
+use std::{cell::OnceCell, collections::HashMap};
+
 use bk_base::{Json, JsonMut, Map, Value, js, json};
 use bk_core::Workspace;
 use bk_memory::context::read_owner_proactive_context;
 use bk_memory::guard::is_precise_location_text;
 use bk_memory::live::Live;
 use bk_memory::profile_files::{prompt_profile_context, read_profile};
-use bk_state::{Chat, Doc, Docs, State};
+use bk_state::{Chat, Docs, Message, Run, State};
 
 use crate::learning::{digest, skill_catalog};
 use crate::outside::Around;
@@ -77,30 +79,51 @@ fn talks<'a>(from: &Sources<'a>, bot_id: &str, person: &str) -> Vec<&'a Chat> {
     chats
 }
 
-/// Reads the ends of the conversations [`personal_evidence`] goes through, which are on disk, while the state is free.
-pub fn read_ahead(ws: &Workspace, around: &dyn Around, bot_id: &str, person: &str, include_active: bool) {
+/// Six conversations are enough for a check, and some of the newest are passed over.
+pub const FOR_A_CHECK: usize = 12;
+
+/// Reads the ends of the newest conversations, `most` at most, while the state is free: [`personal_evidence`] goes through them, and
+/// they are on disk.
+pub fn read_ahead(ws: &Workspace, around: &dyn Around, bot_id: &str, person: &str, most: usize) {
     ws.store().read_ahead(|state| {
         let watches = crate::agent::config(state, bot_id).is_some_and(|config| config.texts("watch").contains(&"context"));
         if !watches {
             return Vec::new();
         }
-        // Six are enough for a check, and some of the newest are passed over.
-        let most = if include_active { usize::MAX } else { 12 };
         let end = |chat: &Chat| (chat.id.clone(), chat.messages.len().saturating_sub(TAIL)..chat.messages.len());
         talks(&Sources { ws, state, around }, bot_id, person).into_iter().take(most).map(end).collect()
     });
 }
 
+#[derive(Default)]
+struct Facts {
+    list: Vec<Value>,
+    at: HashMap<String, usize>,
+}
+
+impl Facts {
+    /// Keeps a fact unless it says exactly where somebody is. The last of equal ones wins, in the place of the first.
+    fn put(&mut self, item: Value) {
+        let text = item.text("text").unwrap_or_default();
+        if text.is_empty() || is_precise_location_text(text) {
+            return;
+        }
+        let id = item.text("id").unwrap_or_default();
+        match self.at.get(id) {
+            Some(at) => self.list[*at] = item,
+            None => {
+                self.at.insert(id.to_owned(), self.list.len());
+                self.list.push(item);
+            }
+        }
+    }
+}
+
 /// The facts of a person from the sources the bot may read now. `include_active` keeps conversations still going
 /// (a decision needs them; the wake leaves them to the chat's own turn).
 pub fn personal_evidence(from: &Sources, bot_id: &str, person: &str, include_active: bool, now: i64) -> Vec<Value> {
-    let mut facts: Vec<Value> = Vec::new();
-    let mut push = |item: Value| {
-        let text = item.text("text").unwrap_or_default();
-        if !text.is_empty() && !is_precise_location_text(text) {
-            facts.push(item);
-        }
-    };
+    let mut facts = Facts::default();
+    let mut push = |item: Value| facts.put(item);
     let ground = Live::new(from.ws, from.state);
     if person == "owner" {
         // Both files are per bot on this computer and have no per-member provenance.
@@ -146,11 +169,41 @@ pub fn personal_evidence(from: &Sources, bot_id: &str, person: &str, include_act
             }
         }
     }
+    said(from, bot_id, person, include_active, now, usize::MAX, &mut facts);
+    facts.list
+}
+
+/// What the person said last in each of the newest conversations, with the bot's reply: `most` facts at least, when there are so many.
+/// The state is held meanwhile, and a person can have thousands of conversations: no more is copied than is told of them.
+fn said(from: &Sources, bot_id: &str, person: &str, include_active: bool, now: i64, most: usize, facts: &mut Facts) {
+    // To look one up goes through all turns, so they are all looked at once.
+    let runs = OnceCell::new();
+    let run_of = |id: &str| -> Option<&Run> {
+        runs.get_or_init(|| from.state.runs().iter().rev().map(|run| (run.id.as_str(), run)).collect::<HashMap<_, _>>()).get(id).copied()
+    };
+    let turn_of =
+        |m: &Message| -> Option<String> { m.run_id.clone().filter(|id| !id.is_empty()).or_else(|| m.extra.filled("steeredRunId").map(str::to_owned)) };
     // A reply only travels with the person's own interactive turn. Assistant messages posted by routines, including this
     // agent's own delivered suggestions, have no such pair.
-    let chats = talks(from, bot_id, person);
+    let mine = |m: &Message| {
+        // A marked message is a bot's or an outside agent's, never this person's own interactive turn.
+        if m.role != "user" || m.extra.truthy("from") || m.extra.truthy("answer") || js::trim(m.words()).is_empty() {
+            return false;
+        }
+        if m.extra.at("author").text("memberId").unwrap_or("owner") != person {
+            return false;
+        }
+        let Some(id) = turn_of(m) else { return true };
+        let Some(run) = run_of(&id) else { return false };
+        (run.status == "Completed" || (include_active && run.status == "Working"))
+            && !run.extra.truthy("proactive")
+            && run.extra.at("scheduleId").is_null()
+            && run.task_id.is_none()
+            && run.panel_id.is_none()
+    };
+    let before = facts.list.len();
     let mut used = 0;
-    for chat in chats {
+    for chat in talks(from, bot_id, person) {
         if from.around.invited(from.state, &chat.id) {
             continue;
         }
@@ -159,68 +212,38 @@ pub fn personal_evidence(from: &Sources, bot_id: &str, person: &str, include_act
         if !include_active && now - last < LIVE_CHAT {
             continue;
         }
-        // From the back, so no earlier page of a long history is read.
-        let mut tail: Vec<Value> = chat.messages.iter().rev().take(TAIL).map(|m| Value::Object(Doc::to_map(m))).collect();
-        tail.reverse();
-        let base = chat.messages.len() - tail.len();
-        let recent: Vec<(usize, &Value)> = tail
-            .iter()
-            .enumerate()
-            .map(|(at, m)| (base + at, m))
-            .filter(|(_, m)| {
-                // A marked message is a bot's or an outside agent's, never this person's own interactive turn.
-                if m.text("role") != Some("user") || m.truthy("from") || m.truthy("answer") || js::trim(m.text("text").unwrap_or_default()).is_empty() {
-                    return false;
-                }
-                if m.at("author").text("memberId").unwrap_or("owner") != person {
-                    return false;
-                }
-                let id = m.filled("runId").or_else(|| m.filled("steeredRunId"));
-                let Some(id) = id else { return true };
-                let Some(run) = from.state.run(id) else { return false };
-                (run.status == "Completed" || (include_active && run.status == "Working"))
-                    && !run.extra.truthy("proactive")
-                    && run.extra.at("scheduleId").is_null()
-                    && run.task_id.is_none()
-                    && run.panel_id.is_none()
-            })
-            .collect();
+        // The newest first, from the back, so no earlier page of a long history is read.
+        let tail: Vec<&Message> = chat.messages.iter().rev().take(TAIL).collect();
+        let recent: Vec<(usize, &Message)> =
+            tail.iter().enumerate().filter(|(_, m)| mine(m)).take(2).map(|(back, m)| (chat.messages.len() - 1 - back, *m)).collect();
         if recent.is_empty() {
             continue;
         }
-        for (index, message) in recent.iter().skip(recent.len().saturating_sub(2)) {
-            let id = message.filled("runId").or_else(|| message.filled("steeredRunId"));
-            let reply =
-                id.and_then(|id| tail.iter().rev().find(|m| m.text("runId") == Some(id) && m.text("role") == Some("assistant") && !m.truthy("interim")));
-            let said = message.text("text").unwrap_or_default();
-            let text = match reply.and_then(|reply| reply.filled("text")) {
-                Some(reply) => format!("Person: {} / Earlier bot reply: {}", js::head(said, 280), js::head(reply, 220)),
-                None => said.to_owned(),
+        for (index, message) in recent.into_iter().rev() {
+            let id = turn_of(message);
+            let reply = id
+                .as_deref()
+                .and_then(|id| tail.iter().find(|m| m.run_id.as_deref() == Some(id) && m.role == "assistant" && !bk_base::json::truthy(&m.field("interim"))));
+            let words = message.words();
+            let text = match reply.map(|reply| reply.words()).filter(|reply| !reply.is_empty()) {
+                Some(reply) => format!("Person: {} / Earlier bot reply: {}", js::head(words, 280), js::head(reply, 220)),
+                None => words.to_owned(),
             };
-            let time = message.number("time").filter(|time| *time > 0.0);
-            let source = time.map(|time| {
+            let time = message.field("time").as_f64();
+            let source = time.filter(|time| *time > 0.0).map(|time| {
                 let mut source = json!({"type": "chat", "chatId": chat.id, "message": index, "messageTime": crate::util::num(time), "botId": bot_id});
                 if let Some(id) = id {
                     source.put("runId", id);
                 }
                 source
             });
-            push(fact("chat", &chat.id, &text, message.number("time"), source));
+            facts.put(fact("chat", &chat.id, &text, time, source));
         }
         used += 1;
-        if !include_active && used == 6 {
+        if (!include_active && used == 6) || facts.list.len() - before >= most {
             break;
         }
     }
-    // The last of equal ids wins, in the order they first appeared.
-    let mut out: Vec<Value> = Vec::new();
-    for item in facts {
-        match out.iter().position(|held| held.at("id") == item.at("id")) {
-            Some(at) => out[at] = item,
-            None => out.push(item),
-        }
-    }
-    out
 }
 
 /// Whether a board item shows on Today: open, and not put away for today.
@@ -231,6 +254,16 @@ fn is_showing(item: &Value, now: i64) -> bool {
 /// A conversation can settle an issue even before it goes quiet enough to trigger a wake.
 pub fn current_context(from: &Sources, bot_id: &str, person: &str, now: i64) -> Vec<Value> {
     personal_evidence(from, bot_id, person, true, now)
+}
+
+/// What [`current_context`] looks at of a turn, for who has a copy with no more than that.
+pub const READ_OF_A_RUN: [&str; 6] = ["id", "status", "proactive", "scheduleId", "taskId", "panelId"];
+
+/// The texts of [`current_context`] that are of conversations, `most` at most.
+pub fn said_lately(from: &Sources, bot_id: &str, person: &str, now: i64, most: usize) -> Vec<String> {
+    let mut facts = Facts::default();
+    said(from, bot_id, person, true, now, most, &mut facts);
+    facts.list.iter().take(most).filter_map(|fact| fact.text("text").map(str::to_owned)).collect()
 }
 
 /// The bot's own instructions and profile files, as a decision is made against them.
@@ -255,6 +288,8 @@ pub struct Decision<'a> {
     pub training: bool,
     /// Whether the bot watches the person's context.
     pub watches_context: bool,
+    /// The [`current_context`], when it was looked through before.
+    pub personal: Option<Vec<Value>>,
     /// The chat of the person's routine, for the tool policy.
     pub routine_chat: Option<&'a str>,
     /// Text a memory or wiki search of this check returned.
@@ -336,7 +371,7 @@ pub fn decision_context(from: &Sources, d: &Decision) -> Value {
         .collect();
     let person = d.check.text("person").unwrap_or("owner");
     let personal: Vec<Value> = if d.deciding && d.watches_context {
-        current_context(from, d.bot_id, person, d.now)
+        d.personal.clone().unwrap_or_else(|| current_context(from, d.bot_id, person, d.now))
     } else {
         d.check.list("evidence").iter().filter(|e| e.text("kind") != Some("signal")).cloned().collect()
     };

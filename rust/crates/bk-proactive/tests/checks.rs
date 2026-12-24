@@ -205,6 +205,39 @@ async fn a_useful_proposal_is_posted_once_and_leaves_a_trace() {
     assert_eq!(gate.list("log").len(), 1, "{gate}");
 }
 
+/// Before an alert goes out, everything the person said lately is looked through once more. That can be thousands of conversations,
+/// and everyone waits while the state is held.
+#[cfg(debug_assertions)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_decision_reads_old_conversations_while_the_state_is_free() {
+    let f = fixture();
+    {
+        let mut guard = f.ws.write();
+        let state: &mut State = &mut guard;
+        f.me.agent.sync(&f.ws, state, bk_base::time::now_ms());
+        for at in 0..50i64 {
+            let said = |n: i64| bk_state::Message::new("user", format!("Talk {at}, {n}"), 1_700_000_000_000 - at);
+            let messages: Vec<bk_state::Message> = (0..40).map(said).collect();
+            state.push_chat(Chat { id: format!("talk-{at}"), bot_id: "b1".into(), messages: messages.into(), ..Chat::default() });
+        }
+    }
+    let mut check = f.me.agent.wake(&f.ws, "b1", "manual", bk_base::time::now_ms(), "owner", &json!({})).expect("a check");
+    let fact = bk_proactive::context::fact("task", "t1", "Renew the passport before 3 January.", None, None);
+    let id = fact.text("id").unwrap_or_default().to_owned();
+    check.put("evidence", json!([fact]));
+    let (turn, _) = start(&f, &check);
+    let packet = json!({"candidates": [{"notify": true, "method": "passport", "factKey": id, "refs": [id], "title": "Passport runs out soon",
+        "why": "Renew the passport before 3 January.", "rationale": "A deadline is close.", "next": "Book an appointment."}]});
+    let (ask, _) = scripted(vec![&packet.to_string()]);
+    f.ws.store().flush().await.expect("written");
+    f.ws.store().rest(&std::collections::HashSet::new());
+    let (all, held) = (f.ws.store().message_page_reads(), f.ws.store().message_page_reads_held());
+    let posted = Proactive::check(&*f.me, &f.ws, &turn, ask).await.expect("a check ends");
+    assert!(posted.is_some_and(|text| text.contains("Passport runs out soon")));
+    assert!(f.ws.store().message_page_reads() - all >= 50, "every conversation is looked through");
+    assert_eq!(f.ws.store().message_page_reads_held(), held, "everyone waited meanwhile");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_check_the_restart_cut_off_after_its_reply_never_posts_twice() {
     let f = fixture();

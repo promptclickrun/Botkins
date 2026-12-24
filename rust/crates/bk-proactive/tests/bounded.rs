@@ -7,7 +7,7 @@ use std::sync::Arc;
 use bk_base::{Json, JsonMut, Value, json};
 use bk_core::{Headless, Opening, Workspace};
 use bk_proactive::check::{Check, signal_runs};
-use bk_proactive::context::{Sources, personal_evidence};
+use bk_proactive::context::{READ_OF_A_RUN, Sources, current_context, personal_evidence, said_lately};
 use bk_proactive::learning::signal_pointer;
 use bk_proactive::outside::{Alone, Around};
 use bk_proactive::signals::{Scope, signals};
@@ -145,7 +145,43 @@ async fn a_hundred_thousand_messages_are_read_from_their_end_alone() {
         personal_evidence(&from, "b1", "owner", true, now)
     };
     assert!(facts.iter().any(|fact| fact.text("text") == Some("Person: message 99998 / Earlier bot reply: message 99999")));
+    // A copy with the little that is read of a turn gives the same.
+    let copy = ws.store().copy(&READ_OF_A_RUN);
+    assert_eq!(current_context(&Sources { ws: &ws, state: &copy, around: &Alone }, "b1", "owner", now), facts);
     assert!(in_memory(&ws, "main").0 >= MESSAGES - 24 - 128);
+}
+
+/// The newest things a person said are the beginning of all of them, also when some are left out or said twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_said_lately_is_the_beginning_of_everything() {
+    let now = bk_base::time::now_ms();
+    let dir = tempfile::tempdir().expect("a folder");
+    let ws = open(dir.path());
+    {
+        let mut state = ws.write();
+        for chat in 0..30i64 {
+            // Every third repeats itself, every fifth says exactly where somebody is, and every seventh is a bot's alone.
+            let text = |at: i64| match chat {
+                _ if chat % 3 == 0 => "The same again".to_owned(),
+                _ if chat % 5 == 0 => format!("I am at 52.52{at}01, 13.40495 now"),
+                _ => format!("Chat {chat}, message {at}"),
+            };
+            let role = |at: i64| if chat % 7 != 0 && at % 2 == 0 { "user" } else { "assistant" };
+            let messages: Vec<Message> = (0..8).map(|at| Message::new(role(at), text(at), now - (chat + 1) * 3_600_000 + at)).collect();
+            state.push_chat(Chat { id: format!("c{chat}"), bot_id: "b1".into(), time: now - chat, messages: messages.into(), ..Chat::default() });
+        }
+    }
+    let state = ws.read();
+    let from = Sources { ws: &ws, state: &state, around: &Alone };
+    let all: Vec<String> = current_context(&from, "b1", "owner", now)
+        .iter()
+        .filter(|fact| fact.text("kind") == Some("chat"))
+        .filter_map(|fact| fact.text("text").map(str::to_owned))
+        .collect();
+    assert!((20..50).contains(&all.len()) && all[0] == "Chat 1, message 4", "{all:?}");
+    for most in [1, 2, 3, 10, 24, 500] {
+        assert_eq!(said_lately(&from, "b1", "owner", now, most), all[..most.min(all.len())], "{most}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

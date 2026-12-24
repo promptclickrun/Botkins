@@ -13,7 +13,7 @@ use bk_memory::guard::FEED_BRIEF_MAX;
 use bk_state::State;
 
 use crate::agent::{Agent, OWNER, SEEN_DAYS, config, exited_quiet_hours, gate_at, gate_mut, gates, held};
-use crate::context::{Decision, Sources, decision_context, fact, personal_evidence, read_ahead};
+use crate::context::{Decision, FOR_A_CHECK, Sources, decision_context, fact, personal_evidence, read_ahead};
 use crate::hours::{active_day, pause_reason};
 use crate::learning::{digest, private_learning, proposal_refs, signal_pointer};
 use crate::signals::{RUN_WINDOW, signals};
@@ -284,7 +284,7 @@ impl Agent {
     /// Decides, with no model, whether this tick wakes the bot for its person: the check, or nothing. The state is held for a
     /// moment, so nothing else may hold it.
     pub fn wake(&self, ws: &Arc<Workspace>, bot: &str, trigger: &str, now: i64, person: &str, extra: &Value) -> Option<Value> {
-        read_ahead(ws, &*self.around, bot, person, false);
+        read_ahead(ws, &*self.around, bot, person, FOR_A_CHECK);
         let mut guard = ws.write();
         let state: &mut State = &mut guard;
         let skip = |state: &State, reason: &str| {
@@ -670,6 +670,7 @@ impl Agent {
                 policy,
                 training: !policy || self.training_allowed(state, bot_id, &check.v),
                 watches_context: config.texts("watch").contains(&"context"),
+                personal: None,
                 routine_chat: routine_chat.as_deref(),
                 recall: &check.recall,
                 now: check.at(),

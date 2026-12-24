@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agent::{Agent, OWNER, SILENCE_TIMEOUT, config, gate_at, gates, held};
 use crate::check::{Check, SILENT};
-use crate::context::{Decision, Sources, decision_context, decision_profile, read_ahead};
+use crate::context::{Decision, FOR_A_CHECK, READ_OF_A_RUN, Sources, current_context, decision_context, decision_profile, read_ahead};
 use crate::hours::pause_reason;
 use crate::learning::{Evaluate, digest, evaluate_suggestions, review_from, same_suggestion};
 use crate::traces::trace_preview;
@@ -43,7 +43,7 @@ impl Agent {
 
     /// [`Agent::refresh_evidence`] with the state held for a moment.
     pub(crate) fn refresh(&self, ws: &Workspace, bot: &str, check: &mut Check) -> bool {
-        read_ahead(ws, &*self.around, bot, check.person(), false);
+        read_ahead(ws, &*self.around, bot, check.person(), FOR_A_CHECK);
         let mut state = ws.write();
         self.refresh_evidence(ws, &mut state, bot, check)
     }
@@ -174,9 +174,12 @@ impl Agent {
         }
         let candidates = proposals.at("candidates").clone();
         let deciding = candidates.as_array().is_some_and(|list| !list.is_empty());
-        if deciding {
-            read_ahead(ws, &*self.around, &bot, &person, true);
-        }
+        // It goes through every conversation the person has with the bot, so nobody waits for it.
+        let personal = deciding.then(|| {
+            let state = ws.store().copy(&READ_OF_A_RUN);
+            let watches = config(&state, &bot).is_some_and(|config| config.texts("watch").contains(&"context"));
+            watches.then(|| current_context(&Sources { ws, state: &state, around: &*self.around }, &bot, &person, now))
+        });
         let (recent, learning, gate, mut context, zone, policy, training, routine_chat, watches_context, instructions, brief) = {
             let state = ws.read();
             let gate = gate_at(&state, &bot, &person).clone();
@@ -198,6 +201,7 @@ impl Agent {
                     policy,
                     training,
                     watches_context: config.texts("watch").contains(&"context"),
+                    personal: personal.flatten(),
                     routine_chat: routine_chat.as_deref(),
                     recall: &check.recall,
                     now,
