@@ -1066,6 +1066,8 @@ export default [
       await h.try("setBotLearning", bot.id, { on: false, maxChanges: 4 });
       await h.try("setBotLearning", bot.id, { report: true });
       await h.until(() => h.parts.settings?.learningRevision === 5, "the policy's last revision to reach the phone");
+      // The host gathers changes before it sends them, so the answer to the call can come first.
+      await h.until(() => h.parts.bots?.find((one) => one.id === bot.id)?.learning?.maxChanges === 4, "the bot's own limit to reach the phone");
       h.keep("bot", h.parts.bots.find((one) => one.id === bot.id)?.learning ?? null);
       h.keep("settings", [h.parts.settings?.selfImprovement, h.parts.settings?.learningRevision]);
       h.keep("files", files(h, "learning"));
