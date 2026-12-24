@@ -151,7 +151,7 @@ impl PushHost for Phones {
             let records = data.push.values().flat_map(|record| record.at("activities").as_object().into_iter().flat_map(Map::keys));
             records.cloned().collect()
         });
-        let taken = taken(&ws, &ws.read(), &open);
+        let taken = taken(&ws, &ws.snapshot(), &open);
         taken.made(&self.1)
     }
 
@@ -184,13 +184,22 @@ pub struct OwnDesk(pub Arc<Around>);
 impl Desk for OwnDesk {
     fn state(&self) -> Value {
         let Some(ws) = self.0.ws() else { return json!({}) };
-        let state = ws.read();
+        // Every task and card is copied, and nobody waits for it.
+        let state = ws.snapshot();
         let mut out = Map::new();
         out.put("settings", state.settings().clone());
         out.put("bots", state.bots().iter().map(|bot| Value::Object(bot.to_map())).collect::<Vec<_>>());
         out.put("tasks", state.docs(Docs::Tasks).to_vec());
         out.put("board", state.key("board").clone());
         Value::Object(out)
+    }
+
+    fn bot(&self, id: &Value) -> Option<Value> {
+        self.0.ws()?.read().bot(id.as_str()?).map(|bot| Value::Object(bot.to_map()))
+    }
+
+    fn board_item(&self, id: &Value) -> Option<Value> {
+        self.0.ws()?.read().key("board").as_array()?.iter().find(|item| item.at("id") == id).cloned()
     }
 
     fn focused(&self) -> bool {
