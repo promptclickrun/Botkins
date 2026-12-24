@@ -126,6 +126,9 @@ impl TurnEngine {
         if more.at("skills").is_object() {
             spec.skills = more.at("skills").clone();
         }
+        if more.at("shellHome").is_object() {
+            spec.shell_home = more.at("shellHome").clone();
+        }
         spec.output_schema = options::present(more.at("outputSchema"));
         // Work with tools of its own has the harness's too.
         spec.sources_only = !more.no("sourcesOnly");
