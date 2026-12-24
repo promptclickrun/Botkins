@@ -4,6 +4,10 @@ import { problemLine, problemWords, type VoiceProblem } from "../../../../deskto
 
 export * from "../../../../desktop/src/shared/voicePhase";
 
+/** How a talk by turns fails when it isn't the sound. */
+export const NOT_CONNECTED = "That computer is not connected.";
+export const NOT_SENT = "That didn't reach your computer.";
+
 const WHERE = { micSettings: "the phone's Settings" };
 
 /** A failure on this phone, in plain words. Talk, Live and dictation all use it. */

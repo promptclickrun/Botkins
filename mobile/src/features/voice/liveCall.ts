@@ -13,7 +13,7 @@ type LiveCall = {
 
 export const useLiveCall = create<{ call: LiveCall | null }>(() => ({ call: null }));
 
-/** Whether the car has a call. One started on the phone ends it, and one from the Watch waits for it (features/car). */
+/** Whether the car has a call, live or by turns. One started on the phone ends it, and one from the Watch waits for it (features/car). */
 export const useCarCall = create<{ on: boolean }>(() => ({ on: false }));
 
 let sequence = 0;

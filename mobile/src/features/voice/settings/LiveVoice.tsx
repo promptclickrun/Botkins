@@ -131,7 +131,7 @@ export default function LiveVoice() {
           <Note>{liveInputLine(input) + " Saved on this phone."}</Note>
         </View>
       )}
-      {!!provider && <CarListens />}
+      <CarListens />
       {sheet}
     </Page>
   );

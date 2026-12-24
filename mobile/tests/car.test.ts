@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { AI_OFF_ERROR, AI_OFF_HERE } from "../link-host/ai-sharing.mjs";
-import { phoneCallProblem } from "../src/features/voice/phase";
+import { NOT_CONNECTED, NOT_SENT, phoneCallProblem, phoneProblem } from "../src/features/voice/phase";
 import { CAR_REASONS, CAR_ROSTER_MAX, CAR_STATES, type CarBot, CarProblem, carProblemLine, carState, carStateTitles, carTeam, carWords, EMPTY_WORDS, INTERRUPTION_MS, shorten } from "../src/features/car/model";
 import { type CarCallState, type CarScreen, CarSession, type CarTeam } from "../src/features/car/session";
 
@@ -58,7 +58,10 @@ test("five states, as the SDK allows, and working is one of its own", () => {
 });
 
 test("the car's words never ask a driver to pick up the iPhone, and never repeat an error's own text", () => {
-  const all = [...Object.values(CAR_REASONS), ...Object.values(EMPTY_WORDS).flatMap((words) => [words.title, words.subtitle])];
+  // The one thing only the iPhone can do says first that the car has to be parked.
+  const { permission, ...reasons } = CAR_REASONS;
+  assert.match(permission, /^When you're parked, /);
+  const all = [...Object.values(reasons), ...Object.values(EMPTY_WORDS).flatMap((words) => [words.title, words.subtitle])];
   for (const line of all) assert.doesNotMatch(line, /pick up|open (botkins|settings|the app)|on (your |the )?(i?phone) (to|and)|unlock (it|your|the|iphone)|\btap\b/i, line);
   assert.equal(carProblemLine(new CarProblem("gone")), CAR_REASONS.gone);
   assert.equal(carProblemLine("Turn the microphone on for Botkins in Settings."), CAR_REASONS.microphone);
@@ -72,11 +75,15 @@ test("what a call on this phone really fails with gets the right line", () => {
   assert.equal(carProblemLine(phoneCallProblem(mic, mic)), CAR_REASONS.microphone);
   for (const off of [AI_OFF_ERROR, AI_OFF_HERE]) assert.equal(carProblemLine(off), "AI sharing is off.", "true whether the phone or the computer turned it off");
   assert.equal(carProblemLine("The computer is no longer connected."), CAR_REASONS.offline);
+  for (const line of [NOT_CONNECTED, NOT_SENT]) assert.equal(carProblemLine(line), CAR_REASONS.offline);
+  assert.equal(carProblemLine(phoneProblem("mic-blocked")), CAR_REASONS.microphone);
+  assert.equal(carProblemLine(phoneProblem("transcribe-failed")), CAR_REASONS.unheard);
 });
 
 test("a request waits until the drive is over (contracts/voice-place-v1.json)", () => {
   const golden = JSON.parse(readFileSync(join(__dirname, "../../contracts/voice-place-v1.json"), "utf8"));
   for (const { name, from, to } of golden.words) assert.equal(carWords(from), to, name);
+  assert.equal(carWords("I need your approval before I can go on: Pay 12 dollars. It is on screen in the chat."), "I need your approval before I can go on: Pay 12 dollars. It can wait in the chat until the drive is over. Nothing is approved by voice.", "a talk by turns says it in the bot's own voice");
   // The words it looks for are the ones the call really uses.
   assert.ok(readFileSync(join(__dirname, "../link-host/voice-call.mjs"), "utf8").includes("It is on screen in the chat, where you can answer it. I can't answer it for you."));
 });

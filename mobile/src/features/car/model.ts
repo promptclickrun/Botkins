@@ -2,8 +2,10 @@
 // imports, so tests/car.test.ts runs them.
 //
 // The car never shows a message, a project, an approval or an answer. It shows bots, one face, and one
-// of five short states. A request waits on the phone. No line here tells anyone to pick the iPhone up.
+// of five short states. A request waits on the phone. No line here tells anyone to pick the iPhone up;
+// the one that needs it (`permission`) waits for the car to be parked.
 import type { LiveStatus } from "@/features/voice/live/types";
+import type { TalkPhase } from "@/features/voice/phase";
 
 /** CPGridTemplateMaximumItems in the iOS 27.1 SDK. CarPlay itself would cut a longer team. */
 export const CAR_ROSTER_MAX = 8;
@@ -58,6 +60,9 @@ export function carState({ status, muted, working }: { status: LiveStatus; muted
   return status === "thinking" || working ? "working" : "listening";
 }
 
+/** A talk by turns in a live call's words, which the car's states are made of. */
+export const turnStatus = (phase: TalkPhase): LiveStatus => (phase === "off" ? "ended" : phase === "sending" ? "thinking" : phase);
+
 /** A state's title, longest first. */
 export function carStateTitles(state: CarState, name: string): string[] {
   if (state === "muted") return ["Muted"];
@@ -73,7 +78,7 @@ export const EMPTY_WORDS: Record<CarEmpty, { title: string; subtitle: string }> 
   pair: { title: "No computer yet", subtitle: "Botkins isn't paired with a computer." },
   revoked: { title: "This iPhone was removed", subtitle: "Your computer no longer accepts it." },
   offline: { title: "Your computer can't be reached", subtitle: "Your team shows up when it's back." },
-  voice: { title: "Live voice is off", subtitle: "No live voice is chosen for your bots." },
+  voice: { title: "Voice isn't available", subtitle: "You can't talk with your bots from this iPhone." },
   none: { title: "No bots yet", subtitle: "Your computer has no bots to talk to." },
 };
 
@@ -83,15 +88,17 @@ export class CarProblem extends Error {
     super(CAR_REASONS[reason]);
   }
 }
-export type CarReason = "locked" | "pair" | "revoked" | "offline" | "voice" | "gone" | "microphone" | "ai" | "failed";
+export type CarReason = "locked" | "pair" | "revoked" | "offline" | "voice" | "gone" | "microphone" | "permission" | "unheard" | "ai" | "failed";
 export const CAR_REASONS: Record<CarReason, string> = {
   locked: "This iPhone hasn't been unlocked yet.",
   pair: "Botkins isn't paired with a computer.",
   revoked: "Your computer no longer accepts this iPhone.",
   offline: "Your computer can't be reached.",
-  voice: "Live voice is off for this bot.",
+  voice: "You can't talk with this bot from here.",
   gone: "That bot isn't available now.",
   microphone: "Botkins can't use the microphone.",
+  permission: "When you're parked, open Botkins on your iPhone to allow the microphone.",
+  unheard: "Botkins couldn't make out any words.",
   ai: "AI sharing is off.",
   failed: "The call couldn't go on.",
 };
@@ -105,8 +112,9 @@ export function carProblemLine(problem: unknown): string {
   const text = (problem instanceof Error ? problem.message : typeof problem === "string" ? problem : "").toLowerCase();
   if (/ai sharing|permission withdrawn|sharing with ai/.test(text)) return CAR_REASONS.ai;
   if (/microphone/.test(text)) return CAR_REASONS.microphone;
+  if (/couldn't hear that/.test(text)) return CAR_REASONS.unheard;
   if (/revoked|removed this|pair (again|with this)/.test(text)) return CAR_REASONS.revoked;
-  if (/not connected|no longer connected|can't be reached|offline|network|connection|timed out/.test(text)) return CAR_REASONS.offline;
+  if (/not connected|no longer connected|can't be reached|didn't reach|offline|network|connection|timed out/.test(text)) return CAR_REASONS.offline;
   return CAR_REASONS.failed;
 }
 
@@ -115,7 +123,9 @@ export function carProblemLine(problem: unknown): string {
  * answers it, which is a screen. In the car it only waits.
  */
 export function carWords(text: string): string {
-  return text.replaceAll("It is on screen in the chat, where you can answer it. I can't answer it for you.", "It can wait in the chat until the drive is over. Nothing is approved by voice.");
+  const waits = "It can wait in the chat until the drive is over. Nothing is approved by voice.";
+  // The second is what a talk by turns says, in the bot's own voice.
+  return text.replaceAll("It is on screen in the chat, where you can answer it. I can't answer it for you.", waits).replaceAll("It is on screen in the chat.", waits);
 }
 
 /** How long a phone call or Siri may hold the sound before the talk ends instead of coming back by itself. */

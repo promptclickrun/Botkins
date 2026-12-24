@@ -75,7 +75,7 @@ export async function startWatchVoice(target: WatchVoiceTarget = {}) {
 
 async function connect(attempt: number, target: WatchVoiceTarget) {
   if (useLiveCall.getState().call) throw new Error("A live voice call is already open on iPhone. End it there before starting from Watch.");
-  if (useCarCall.getState().on) throw new Error("A live voice call is already open in your car.");
+  if (useCarCall.getState().on) throw new Error("A call is already open in your car.");
   // A suspended phone can still show "online" for a dead path. Let a fresh sync reconnect before
   // starting a chat or a voice session, since either write can take effect even if its reply is lost.
   const synced = await syncForPush(12_000);

@@ -31,8 +31,21 @@ export function canPreviewLiveProvider(provider: LiveProvider | null | undefined
 export const useSpeakingNow = create<{ id: string | null }>(() => ({ id: null }));
 
 /** `bot` is the bot reading, for where its local model runs; `botId` is the raw id sent to `hostId` only when it keeps a bot's own voice. */
-type Job = { id: string; text: string; provider?: TtsProvider; voice?: string; speed?: number; quiet?: boolean; botId?: string; bot?: string; hostId?: string };
+type Job = { id: string; text: string; provider?: TtsProvider; voice?: string; speed?: number; quiet?: boolean; botId?: string; bot?: string; hostId?: string; through?: CallPlayer };
 type Clip = { uri: string; remove(): void };
+
+/** The sound of a talk that stays open the whole time (callSound.ts). A reply plays in it, so nothing here may change the audio session. */
+export type CallPlayer = {
+  /** Plays a file to its end. False: it was cut off. */
+  play(uri: string, rate: number): Promise<boolean>;
+  hush(): void;
+  /** Resolves when the sound is there: true at once, or once a phone call or Siri gave it back. False when the talk is over. */
+  back(): Promise<boolean>;
+  /** Tells when a phone call or Siri takes the sound. Answers with how to stop listening for it. */
+  onTaken(listener: () => void): () => void;
+};
+/** How often one part of a reply is started again after something cut it off. */
+const REPLAYS = 3;
 
 class Reading {
   stopped = false;
@@ -50,10 +63,14 @@ class Reading {
   playing(stop: (() => void) | null) {
     this.stopPlayer = stop;
   }
-  stop() {
-    this.stopped = true;
+  /** What plays now ends here; the reading goes on. */
+  cut() {
     this.stopPlayer?.();
     this.stopPlayer = null;
+  }
+  stop() {
+    this.stopped = true;
+    this.cut();
     for (const clip of this.clips) clip.remove();
     this.clips.clear();
   }
@@ -71,8 +88,26 @@ async function playbackSession() {
   }
 }
 
-/** The phone's own voice. Resolves when it finished or was stopped. */
-function speakOnPhone(reading: Reading, text: string): Promise<void> {
+/** The phone's own voice. Resolves when it finished or was stopped. In a call it goes piece by piece: one that a phone call cut off is said again after it. */
+async function speakOnPhone(reading: Reading, text: string): Promise<void> {
+  const { through } = reading.job;
+  if (!through) return utter(reading, text);
+  for (const piece of splitForSpeech(text)) {
+    for (let tries = 0; tries <= REPLAYS; tries++) {
+      if (!(await through.back()) || reading.stopped) return;
+      let taken = false;
+      const off = through.onTaken(() => {
+        taken = true;
+        reading.cut();
+      });
+      await utter(reading, piece).finally(off);
+      if (reading.stopped) return;
+      if (!taken) break;
+    }
+  }
+}
+
+function utter(reading: Reading, text: string): Promise<void> {
   const Speech = speechModule();
   if (!Speech || !text) return Promise.resolve();
   const { voice, speed } = usePhoneVoice.getState();
@@ -139,8 +174,23 @@ function newClip(index: number): Clip {
   };
 }
 
+/** The same in a call's own sound. */
+async function playInCall(reading: Reading, through: CallPlayer, clip: Clip, rate: number) {
+  reading.playing(() => through.hush());
+  try {
+    for (let tries = 0; tries <= REPLAYS; tries++) {
+      if (!(await through.back()) || reading.stopped) return;
+      if ((await through.play(clip.uri, rate)) || reading.stopped) return;
+    }
+    throw new Error("This phone couldn't play that sound.");
+  } finally {
+    reading.playing(null);
+  }
+}
+
 /** Plays one file to its end, at `rate` (pitch kept). Rejects when it can't be played. */
 function playClip(reading: Reading, clip: Clip, rate = 1): Promise<void> {
+  if (reading.job.through) return playInCall(reading, reading.job.through, clip, rate);
   const audio = audioModule();
   if (!audio) return Promise.reject(new Error(NEEDS_APP_UPDATE));
   return new Promise((resolve, reject) => {
@@ -277,7 +327,7 @@ async function run(job: Job) {
   try {
     const words = speakable(job.text);
     if (words) {
-      await playbackSession();
+      if (!job.through) await playbackSession();
       const provider = job.provider ?? ttsProvider(voiceSettings(job.hostId ? { hostId: job.hostId } : undefined));
       if (provider === "device" || !audioModule() || !fileSystemModule()) await speakOnPhone(reading, words);
       else if (provider === "local") await speakLocal(reading, splitForSpeech(words));
@@ -307,6 +357,8 @@ export type SpeakOptions = {
   botId?: string;
   /** Target computer id when already resolved (pinned to avoid cross-host fallback). */
   hostId?: string;
+  /** Plays in this call's sound. */
+  through?: CallPlayer;
 };
 
 /** Reads `text` (Markdown is cleaned first). Stops what was being read, unless `queue`. */
@@ -331,6 +383,7 @@ export function speakText(id: string, text: string, options: SpeakOptions = {}) 
     voice: options.voice ?? (options.provider || own?.provider === "device" ? undefined : (mine ?? settings)?.voice),
     speed: options.speed ?? (options.provider || own?.provider === "device" ? undefined : (mine ?? settings)?.speed),
     quiet: options.quiet,
+    ...(options.through && { through: options.through }),
     ...(options.botId && hasBotVoice && { botId: unscopeId(options.botId) }),
     ...(options.botId && { bot: options.botId }),
     ...(targetHost && { hostId: targetHost }),
