@@ -99,6 +99,23 @@ while read_request; do result '{"protocolVersion":3}'; done
     assert!(error.message.ends_with("Please update GitHub Copilot."));
 }
 
+/// The packages carry GitHub's runtime without Microsoft's sign-in library, so the runtime is told not to look for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_runtime_is_told_to_do_without_microsofts_sign_in_library() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let script = r#"
+while read_request; do
+  case "$body" in
+    *'"method":"connect"'*) result '{"protocolVersion":4}';;
+    *'"method":"status.get"'*) result "{\"signInOff\":\"$COPILOT_ENTRA_DISABLE_ONEAUTH\"}";;
+  esac
+done
+"#;
+    let runtime = Runtime::start(&launch(dir.path(), script)).await.expect("started");
+    assert_eq!(runtime.status().await.expect("status")["signInOff"], "1");
+    runtime.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_runtime_that_closes_its_output_but_stays_alive_is_reaped_and_its_calls_fail() {
     let dir = tempfile::tempdir().expect("a folder");

@@ -108,6 +108,9 @@ export function withModules({ platform, arch, root = ROOT, npm = process.env.npm
   }
 }
 
+/** Microsoft's sign-in library and its terms, in GitHub's Mac and Windows packages. Botkins passes them on to nobody. */
+const MICROSOFT_SIGN_IN = /[\\/](lib)?(MicrosoftAuthClientCore|OneAuthInterop)\.[^\\/]*$/;
+
 /**
  * Puts GitHub's Copilot runtime into `folder`/node_modules, as the host looks for it there
  * (rust/crates/bk-plans/src/copilot_cli.rs): the program, and the two files that say its versions.
@@ -115,7 +118,7 @@ export function withModules({ platform, arch, root = ROOT, npm = process.env.npm
 export function stageCopilot({ folder, modules, platform, arch }) {
   const program = copilotFor(platform, arch);
   if (!existsSync(join(modules, program, "package.json"))) throw new Error(`GitHub's Copilot runtime for ${platform} on ${arch} is not installed.`);
-  cpSync(join(modules, program), join(folder, "node_modules", program), { recursive: true, dereference: true });
+  cpSync(join(modules, program), join(folder, "node_modules", program), { recursive: true, dereference: true, filter: (path) => !MICROSOFT_SIGN_IN.test(path) });
   for (const file of ["package.json", "dist/cliVersion.js", "LICENSE", "LICENSE.md"]) {
     if (!existsSync(join(modules, COPILOT, file))) continue;
     mkdirSync(dirname(join(folder, "node_modules", COPILOT, file)), { recursive: true });
