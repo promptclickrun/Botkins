@@ -21,7 +21,7 @@ use std::{
 };
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json::whole};
-use parking_lot::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use parking_lot::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use rusqlite::{
     Connection, params_from_iter,
     types::{Value as Sql, ValueRef},
@@ -132,6 +132,9 @@ const LONG: Duration = Duration::from_millis(250);
 
 /// The same for work on the tables that aren't part of the state.
 const LONG_QUERY: Duration = Duration::from_secs(1);
+
+/// How many who hold the state read from the database at a time. Only who changes it is alone with it.
+const HOLDERS: usize = 3;
 
 /// So many turns are copied before others have the state again: a few milliseconds of work on a slow computer.
 const RUNS_AT_ONCE: usize = 1000;
@@ -263,10 +266,12 @@ impl Drop for Writing<'_> {
 
 /// A connection for reading rows back, and for the tables that features keep for themselves.
 pub(crate) struct Database {
-    /// For the tables that aren't part of the state. Whoever has the state asks for a row or two of
-    /// them, and everyone waits for it: nothing here takes long.
+    /// For the tables that aren't part of the state. Nothing here takes long.
     connection: Mutex<Connection>,
-    /// For what is read back of a history, also while the state is held.
+    /// For reading while the state is held: everyone waits for it, so it waits for nobody else. There are a few, for several can
+    /// read the state at a time. They can't write.
+    holders: [Mutex<Connection>; HOLDERS],
+    /// For what is read back of a history while the state is free.
     histories: Mutex<Connection>,
     /// For what takes seconds in a large workspace, such as the sum of what is stored.
     long: Mutex<Connection>,
@@ -302,8 +307,14 @@ impl Store {
         older::bring_in(folder)?;
         let connection = schema::open(&path).map_err(broken)?;
         let join = || schema::join(&path).map(Mutex::new).map_err(broken);
+        let holder = || -> Result<Mutex<Connection>> {
+            let connection = join()?;
+            connection.lock().execute_batch("PRAGMA query_only = ON;").map_err(broken)?;
+            Ok(connection)
+        };
         let database = Arc::new(Database {
             connection: join()?,
+            holders: [holder()?, holder()?, holder()?],
             histories: join()?,
             long: join()?,
             searches: join()?,
@@ -413,13 +424,25 @@ impl Store {
         self.database.history_retained();
     }
 
-    /// Works on the tables that aren't part of the state. What takes long goes to [`Self::with_long`]:
-    /// others ask while they hold the state, and everyone waits for them.
+    /// Works on the tables that aren't part of the state. What takes long goes to [`Self::with_long`], and what only reads to
+    /// [`Self::look`].
     #[track_caller]
     pub fn with<T>(&self, work: impl FnOnce(&mut Connection) -> rusqlite::Result<T>) -> Result<T> {
+        self.on(|| self.database.connection.lock(), work)
+    }
+
+    /// Reads those tables. Who has the state does it on a connection of its own, where nobody waits for a change of somebody
+    /// else's to be written.
+    #[track_caller]
+    pub fn look<T>(&self, work: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T> {
+        self.on(|| if HELD.get() { self.database.of_a_holder() } else { self.database.connection.lock() }, |connection| work(connection))
+    }
+
+    #[track_caller]
+    fn on<'a, T>(&self, take: impl FnOnce() -> MutexGuard<'a, Connection>, work: impl FnOnce(&mut Connection) -> rusqlite::Result<T>) -> Result<T> {
         let place = Location::caller();
         let asked = Instant::now();
-        let mut connection = self.database.connection.lock();
+        let mut connection = take();
         let waited = asked.elapsed();
         let done = work(&mut connection).map_err(broken);
         drop(connection);
@@ -563,7 +586,7 @@ impl Store {
     /// Reads rows of the tables that aren't part of the state, each as the values of its columns.
     #[track_caller]
     pub fn query(&self, sql: &str, params: &[Value]) -> Result<Vec<Vec<Value>>> {
-        self.with(|connection| values(connection, sql, params))
+        self.look(|connection| values(connection, sql, params))
     }
 
     /// The same on the connection of [`Self::with_long`].
@@ -735,7 +758,7 @@ impl Store {
     /// history stays on disk. A change that isn't written yet is not seen: [`Self::settle`] first.
     pub fn last_written(&self, chat: &str, field: &str) -> Result<Option<Value>> {
         let marked = format!("\"{field}\":");
-        self.with(|db| {
+        self.look(|db| {
             let mut find = db.prepare_cached("SELECT data FROM messages WHERE chat_id = ?1 AND role = 'user' AND instr(data, ?2) > 0 ORDER BY seq DESC")?;
             let mut rows = find.query((chat, marked))?;
             while let Some(row) = rows.next()? {
@@ -1437,6 +1460,11 @@ impl Source<Step> for Steps {
 }
 
 impl Database {
+    /// A connection for who has the state: a free one, as long as there is one.
+    fn of_a_holder(&self) -> MutexGuard<'_, Connection> {
+        self.holders.iter().find_map(Mutex::try_lock).unwrap_or_else(|| self.holders[0].lock())
+    }
+
     fn history_retained(&self) {
         self.kept.store(true, Ordering::Release);
         self.look();
@@ -1453,7 +1481,7 @@ impl Database {
     fn rows<T: Default>(&self, from: usize, to: usize, sql: &'static str, of: &str, read: impl Fn(&rusqlite::Row) -> rusqlite::Result<T>) -> Vec<T> {
         let mut rows: Vec<T> = std::iter::repeat_with(T::default).take(to.saturating_sub(from)).collect();
         let begun = Instant::now();
-        let connection = self.histories.lock();
+        let connection = if HELD.get() { self.of_a_holder() } else { self.histories.lock() };
         let waited = begun.elapsed();
         let number = |at: usize| i64::try_from(at).unwrap_or(i64::MAX);
         let filled = connection.prepare_cached(sql).and_then(|mut statement| {
@@ -1635,5 +1663,47 @@ fn from_sql(value: ValueRef) -> Value {
         ValueRef::Real(number) => bk_base::json::number(number),
         ValueRef::Text(text) => String::from_utf8_lossy(text).into_owned().into(),
         ValueRef::Blob(bytes) => Value::Array(bytes.iter().map(|byte| (*byte).into()).collect()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use super::*;
+
+    /// Everyone waits for who has the state, so that one waits for nobody: not for who reads a long history while the state is
+    /// free, nor for a change of a table that is being written.
+    #[tokio::test]
+    async fn who_has_the_state_reads_while_every_other_connection_is_taken() {
+        let folder = tempfile::tempdir().unwrap();
+        let open = || Store::open(folder.path(), Options::default()).unwrap();
+        {
+            let store = open();
+            let mut chat = Chat { id: "a".into(), ..Chat::default() };
+            chat.messages = (0..200).map(|at| Message::new("user", format!("message {at}"), at)).collect::<Vec<_>>().into();
+            store.write().add_chat(chat);
+            store.stop().await.unwrap();
+        }
+        let store = open();
+        let (said, says) = mpsc::channel();
+        let taken = [&store.database.connection, &store.database.histories, &store.database.long, &store.database.searches].map(Mutex::lock);
+        let reader = std::thread::spawn({
+            let store = store.clone();
+            move || {
+                let state = store.read();
+                let words = state.chat("a").unwrap().messages.get(3).unwrap().words().to_owned();
+                let _ = said.send((words, store.query("SELECT COUNT(*) FROM messages", &[]).unwrap()));
+            }
+        });
+        let first = says.recv_timeout(Duration::from_secs(5));
+        drop(taken);
+        reader.join().unwrap();
+        assert_eq!(first, Ok(("message 3".to_owned(), vec![vec![Value::from(200)]])), "it waited for somebody, and everyone for it");
+        // Several can read the state at a time: each has a connection as long as there is one.
+        let first = store.database.of_a_holder();
+        assert!(store.database.holders.iter().filter_map(Mutex::try_lock).count() == HOLDERS - 1);
+        // They are for reading.
+        assert!(first.execute("DELETE FROM messages", []).is_err());
     }
 }
