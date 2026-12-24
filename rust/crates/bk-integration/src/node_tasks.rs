@@ -9,7 +9,7 @@ use bk_base::{Error, Json, Result, Value, js};
 use bk_computer::{
     feature::ComputerFeature,
     node_display::open_node_display,
-    sequence::{SEQUENCE_DESCRIPTION, require_sequence_access, run_sequence, sequence_parameters},
+    sequence::{SEQUENCE_DESCRIPTION, require_sequence_access, run_sequence, sequence_parameters, step_version},
     standard::StandardTool,
     tasks::{FindRemote, NodeOpen, RemoteTask, own, token_of, uses_computer_model},
 };
@@ -64,6 +64,10 @@ impl Computer for NodeTasks {
     fn sequence(&self) -> Option<(String, Value)> {
         let description = format!("On a node host with computer.step, use tokens from node_computer_observe. {SEQUENCE_DESCRIPTION}");
         Some((description, sequence_parameters(true)))
+    }
+
+    fn step_version(&self, args: &Value) -> i64 {
+        step_version(args)
     }
 
     fn uses_model(&self, state: &State) -> bool {
@@ -149,6 +153,8 @@ mod tests {
     #[derive(Default)]
     struct Kitchen {
         jobs: Mutex<Vec<(Value, Option<String>)>>,
+        /// The version of `computer.step` it says it has. Older ones say only that they take it.
+        steps: Option<u64>,
     }
 
     impl Peers for Kitchen {
@@ -162,7 +168,10 @@ mod tests {
 
         fn call(&self, _server: &str, operation: &str, payload: Value, pin: Option<&str>) -> BoxFuture<Result<Value>> {
             let said = match operation {
-                "capabilities" => Ok(json!({"name": "Kitchen", "online": true, "operations": ["computer.step", "computer.act"]})),
+                "capabilities" => {
+                    let step = self.steps.map_or_else(|| json!("computer.step"), |version| json!({"id": "computer.step", "version": version}));
+                    Ok(json!({"name": "Kitchen", "online": true, "operations": [step, "computer.act"]}))
+                }
                 "job.submit" => {
                     self.jobs.lock().push((payload, pin.map(str::to_owned)));
                     Ok(json!({"status": "completed", "result": {"verified": true, "outcome": "changed"}}))
@@ -223,5 +232,65 @@ mod tests {
         *ws.write().settings_mut() = json!({"computerUseModel": {"provider": "openai-api", "id": "operator"}});
         let tools = teamwork.teamwork_tools(&ws, &turn, false);
         assert_eq!(names(&tools), ["node_computer_task"]);
+    }
+
+    /// What a sequence of `steps` sent to the kitchen says, and the jobs that reached it.
+    async fn sent_to(kitchen: Kitchen, steps: Value) -> (Result<Value>, Vec<Value>) {
+        let dir = tempfile::tempdir().expect("a folder");
+        let ws = Workspace::open(Opening {
+            dir: dir.path().to_path_buf(),
+            version: "1".into(),
+            host: Arc::new(Headless::default()),
+            scrub: None,
+            closing: CancellationToken::new(),
+        })
+        .expect("a workspace");
+        {
+            let mut state = ws.write();
+            state.bots_mut().push(Bot { id: "pip".into(), name: "Pip".into(), ..Bot::default() });
+            state.push_chat(Chat { id: "own".into(), bot_id: "pip".into(), ..Chat::default() });
+            state.add_run(Run { id: "r".into(), chat_id: "own".into(), status: "Working".into(), ..Run::default() });
+        }
+        let mut registry = Registry::default();
+        let computer = install_with(&ws, &mut registry, Setup::bundled(Places::default()));
+        ws.set_registry(registry);
+        let kitchen = Arc::new(kitchen);
+        let node_tasks: Arc<NodeTasks> = Arc::default();
+        let teamwork = Hub::new(Ports { peers: kitchen.clone(), computer: node_tasks.clone(), ..Ports::default() });
+        node_tasks.connect(&computer, &teamwork);
+        let turn = Turn::new(&ws, Begin { chat_id: "own".into(), run_id: "r".into(), bot_id: "pip".into(), ..Begin::default() });
+        assert!(ws.active.begin(&mut ws.write(), &turn));
+        let sequence = teamwork.teamwork_tools(&ws, &turn, false).into_iter().find(|tool| tool.name == "node_computer_sequence").expect("the sequence");
+        let args = json!({"host": "kitchen", "pid": 7, "window_id": "w1", "steps": steps});
+        let used = Use { ws: ws.clone(), turn: turn.clone(), call_id: "call-1".into(), args, cancel: turn.cancel.clone() };
+        let said = sequence.run(used).await.map(|answer| match answer {
+            Answer::Text(said) => serde_json::from_str(&said).expect("json"),
+            Answer::Json(said) | Answer::Whole(said) => said,
+        });
+        let jobs = kitchen.jobs.lock().iter().map(|(job, _)| job.clone()).collect();
+        (said, jobs)
+    }
+
+    /// An older Botkins on the other computer would take a named step for a broken one, or a drag for nothing: it is
+    /// never sent either, not even the steps before them.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_older_computer_is_never_sent_a_step_it_does_not_know() {
+        let by_token = json!({"action": "click", "element_token": "e1"});
+        for new in [
+            json!({"action": "click", "role": "button", "label": "Save"}),
+            json!({"action": "drag", "x": 1, "y": 2, "to_x": 3, "to_y": 4}),
+            json!({"action": "click", "element_token": "e2", "expect": "delivered"}),
+        ] {
+            for older in [None, Some(1)] {
+                let kitchen = Kitchen { steps: older, ..Kitchen::default() };
+                let (said, jobs) = sent_to(kitchen, json!([by_token, new])).await;
+                let error = said.err().unwrap_or_else(|| panic!("refused: {new}"));
+                assert!(error.message().contains("Update Botkins on Kitchen"), "{}", error.message());
+                assert!(jobs.is_empty(), "{jobs:?}");
+            }
+            let (said, jobs) = sent_to(Kitchen { steps: Some(2), ..Kitchen::default() }, json!([by_token, new])).await;
+            assert!(said.is_ok(), "{new}: {:?}", said.err().map(|error| error.message().to_owned()));
+            assert_eq!(jobs.len(), 2);
+        }
     }
 }

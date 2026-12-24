@@ -394,6 +394,8 @@ pub struct Peer {
     pub pin: Option<String>,
     /// Whether it offers live screen control, version 1 (`screen.live`).
     pub live: bool,
+    /// The version of `computer.step` it takes; 0 when it offers none.
+    pub step: i64,
 }
 
 /// What a task on a paired computer needs of Teamwork.
