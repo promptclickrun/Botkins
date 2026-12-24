@@ -16,7 +16,8 @@ use std::{collections::HashMap, sync::Arc};
 
 use bk_base::{Error, Json, Map, Result, Value, js, json, json::whole, now_ms, refuse, time};
 use bk_core::{Answer, Tool, ToolSource, Turn, Use, Workspace, rules};
-use bk_state::{Bot, Chat, Docs, Message, Rows, State};
+use bk_state::{Bot, Chat, Docs, Message, Rows, State, Store};
+use tokio::task::spawn_blocking;
 
 use crate::{
     rx::pattern,
@@ -405,7 +406,10 @@ fn said_of(message: &Value) -> Said<'_> {
 /// The state is held only while the chats are picked. The words of a chat that can be looked up
 /// are found by the index. Whatever is written in the last moments isn't in the index yet: call
 /// [`Workspace::store`]'s `flush` first when that matters.
+///
+/// It takes seconds in a large workspace, so it is for a thread that may wait: `spawn_blocking` in async code.
 pub fn search(ws: &Workspace, query: &Value, scope: &Scope, options: &Value, skip: Option<&str>, now: i64) -> Result<Value> {
+    Store::takes_long();
     let asked = Asked::of(query, options, skip)?;
     let planned = {
         let state = ws.read();
@@ -473,8 +477,9 @@ pub fn search(ws: &Workspace, query: &Value, scope: &Scope, options: &Value, ski
 }
 
 /// Some messages of one chat around a message index (from `session_search`), or its newest ones.
-/// `options` is `{ around, count }`.
+/// `options` is `{ around, count }`. For a thread that may wait, as [`search`] is.
 pub fn read(ws: &Workspace, chat_id: &Value, scope: &Scope, options: &Value) -> Result<Value> {
+    Store::takes_long();
     let chat = {
         let state = ws.read();
         let id = chat_id.as_str().filter(|id| !id.is_empty());
@@ -551,7 +556,9 @@ impl ToolSource for SearchTools {
                         // What was saved a moment ago is in the index.
                         let _ = used.ws.store().flush().await;
                         let args = if used.args.is_null() { json!({}) } else { used.args.clone() };
-                        Ok(Answer::Text(js::stringify(&work(&used, scope, &scene, args)?)))
+                        // Few threads answer everything, and a search takes seconds.
+                        let found = spawn_blocking(move || work(&used, scope, &scene, args)).await;
+                        Ok(Answer::Text(js::stringify(&found.map_err(|_| Error::system("a search ended without an answer"))??)))
                     },
                 )
                 .family("sessions")

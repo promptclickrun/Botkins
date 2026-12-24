@@ -10,7 +10,6 @@ use bk_core::{BoxFuture, Headless, Opening, Registry, Workspace};
 use bk_engine::install;
 use bk_linksync::{
     dispatch::{Came, Desk as LinkDesk, Dispatch, Filled, Folders},
-    inbox::Inbox,
     side::{Principal, Side},
     sync::{LinkSync, Via},
 };
@@ -98,7 +97,7 @@ fn phone() -> Phone {
     registry.answer("link.upload", |_| panic!("a transfer broke"));
     ws.set_registry(registry);
     let desk = Arc::new(Table(Desk::default()));
-    let inbox = Inbox::load(ws.store()).unwrap();
+    let inbox = common::inbox(&ws);
     let sync = LinkSync::new(ws.clone(), engine.clone(), desk.clone(), "e".into(), inbox);
     tokio::spawn(sync.clone().run());
     let dispatch = Dispatch::new(ws, engine, sync.clone(), desk);

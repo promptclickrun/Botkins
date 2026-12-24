@@ -268,8 +268,10 @@ pub(crate) struct Database {
     connection: Mutex<Connection>,
     /// For what is read back of a history, also while the state is held.
     histories: Mutex<Connection>,
-    /// For what takes seconds in a large workspace, such as a search or the sum of what is stored.
+    /// For what takes seconds in a large workspace, such as the sum of what is stored.
     long: Mutex<Connection>,
+    /// For searches: a bot waits for one, and the sum of what is stored can take a minute.
+    searches: Mutex<Connection>,
     /// More of a history is in memory than always is.
     kept: AtomicBool,
     /// Somebody should look whether it can go.
@@ -299,10 +301,12 @@ impl Store {
         // beside it would hide everything, so a file that can't be brought over stops the start.
         older::bring_in(folder)?;
         let connection = schema::open(&path).map_err(broken)?;
+        let join = || schema::join(&path).map(Mutex::new).map_err(broken);
         let database = Arc::new(Database {
-            connection: Mutex::new(schema::open(&path).map_err(broken)?),
-            histories: Mutex::new(schema::open(&path).map_err(broken)?),
-            long: Mutex::new(schema::open(&path).map_err(broken)?),
+            connection: join()?,
+            histories: join()?,
+            long: join()?,
+            searches: join()?,
             kept: AtomicBool::new(false),
             pending: AtomicBool::new(false),
             retained: tokio::sync::Notify::new(),
@@ -431,9 +435,26 @@ impl Store {
     }
 
     /// The same for what goes through much of the database or tidies it up: nobody who holds the
-    /// state waits for it. The state must not be held.
+    /// state waits for it. The state must not be held, and it is for a thread that may wait ([`Self::takes_long`]).
+    #[track_caller]
     pub fn with_long<T>(&self, work: impl FnOnce(&mut Connection) -> rusqlite::Result<T>) -> Result<T> {
+        Self::takes_long();
         work(&mut self.database.long.lock()).map_err(broken)
+    }
+
+    /// Said by what can take seconds. Only a few threads answer all calls, so work like that goes to a thread of its own
+    /// (`spawn_blocking`): a few at once would stop everything else. In a debug build it is a panic to do it on one of them, and to
+    /// do it while the state is held.
+    #[track_caller]
+    pub fn takes_long() {
+        #[cfg(debug_assertions)]
+        {
+            assert!(!HELD.get(), "what takes long is done by who has the state: let it go first");
+            // Tokio refuses to wait on a thread that answers, and on no other.
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.block_on(std::future::ready(()));
+            }
+        }
     }
 
     /// Includes transient reads, which cannot be detected by counting resident pages.
@@ -728,7 +749,9 @@ impl Store {
     }
 
     /// Messages with all of these words in them, as (chat, index). Words of under three letters
-    /// can't be looked up, and nothing comes back when there are only such.
+    /// can't be looked up, and nothing comes back when there are only such. It takes long in a large workspace
+    /// ([`Self::takes_long`]).
+    #[track_caller]
     pub fn search_messages(&self, words: &[&str], chat: Option<&str>) -> Option<Vec<(String, usize)>> {
         let words: Vec<String> = words.iter().map(|word| word.to_lowercase()).filter(|word| word.chars().count() >= 3 && !word.contains('\0')).collect();
         if words.is_empty() {
@@ -736,14 +759,16 @@ impl Store {
         }
         let query = words.iter().map(|word| format!("\"{}\"", word.replace('"', "\"\""))).collect::<Vec<_>>().join(" ");
         let read = |row: &rusqlite::Row| Ok((row.get::<_, String>(0)?, usize::try_from(row.get::<_, i64>(1)?).unwrap_or(0)));
-        self.with_long(|connection| match chat {
+        Self::takes_long();
+        let connection = self.database.searches.lock();
+        let found: rusqlite::Result<Vec<(String, usize)>> = (|| match chat {
             Some(chat) => connection
                 .prepare_cached("SELECT chat_id, seq FROM messages_fts WHERE messages_fts MATCH ?1 AND chat_id = ?2")?
                 .query_map((&query, chat), read)?
                 .collect(),
             None => connection.prepare_cached("SELECT chat_id, seq FROM messages_fts WHERE messages_fts MATCH ?1")?.query_map([&query], read)?.collect(),
-        })
-        .ok()
+        })();
+        found.ok()
     }
 }
 

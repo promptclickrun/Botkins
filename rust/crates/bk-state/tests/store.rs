@@ -292,6 +292,59 @@ async fn a_history_is_read_back_while_somebody_works_on_the_tables() {
     assert_eq!(first.as_deref(), Ok("message 3"), "it waited for the other work, and everyone for it");
 }
 
+/// The sum of what is stored takes a minute on a large workspace, and a bot that searches meanwhile isn't kept waiting for it.
+#[tokio::test]
+async fn messages_are_searched_while_somebody_goes_through_the_whole_database() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = open(folder.path());
+    let mut chat = Chat { id: "a".into(), ..Chat::default() };
+    chat.messages.push(Message::new("user", "the launch codes are tea", 1));
+    store.write().add_chat(chat);
+    store.flush().await.unwrap();
+    let (begun, begins) = std::sync::mpsc::channel();
+    let (end, ends) = std::sync::mpsc::channel::<()>();
+    let long = {
+        let store = store.clone();
+        std::thread::spawn(move || {
+            store.with_long(|_| {
+                begun.send(()).unwrap();
+                let _ = ends.recv();
+                Ok(())
+            })
+        })
+    };
+    begins.recv().unwrap();
+    let (said, says) = std::sync::mpsc::channel();
+    let searches = std::thread::spawn(move || said.send(store.search_messages(&["launch"], None)).unwrap());
+    let first = says.recv_timeout(std::time::Duration::from_secs(5));
+    end.send(()).unwrap();
+    long.join().unwrap().unwrap();
+    searches.join().unwrap();
+    assert_eq!(first, Ok(Some(vec![("a".to_owned(), 0)])), "it waited for the other work");
+}
+
+/// A few threads answer everything: one that waits for a search is missing for everybody.
+#[cfg(debug_assertions)]
+#[tokio::test(flavor = "multi_thread")]
+async fn what_takes_long_is_refused_on_a_thread_that_answers_and_by_who_has_the_state() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = open(folder.path());
+    let count = |store: &Store| store.query_long("SELECT 1", &[]).map(|rows| rows.len());
+    let here = store.clone();
+    assert!(tokio::spawn(async move { count(&here) }).await.is_err(), "a thread that answers waited");
+    let here = store.clone();
+    assert!(tokio::spawn(async move { here.search_messages(&["words"], None) }).await.is_err(), "a thread that answers searched");
+    let here = store.clone();
+    let held = tokio::task::spawn_blocking(move || {
+        let _state = here.read();
+        count(&here)
+    });
+    assert!(held.await.is_err(), "everyone waited for it");
+    let here = store.clone();
+    assert_eq!(tokio::task::spawn_blocking(move || count(&here)).await.unwrap().unwrap(), 1);
+    assert_eq!(std::thread::spawn(move || count(&store)).join().unwrap().unwrap(), 1);
+}
+
 #[tokio::test]
 async fn a_history_of_a_hundred_thousand_messages_is_left_on_disk_by_work_at_its_end() {
     let folder = tempfile::tempdir().unwrap();
@@ -454,7 +507,8 @@ async fn a_refused_message_keeps_its_run_and_its_queue_back_and_is_saved_once_la
     assert_eq!((words("a"), words("b"), state.runs().len()), (vec!["bad words".to_owned()], vec!["fine".to_owned()], 1));
     assert_eq!(state.key("pendingMessages"), &json!({}));
     drop(state);
-    assert_eq!(store.search_messages(&["bad words"], None).unwrap(), [("a".to_owned(), 0)]);
+    let found = std::thread::spawn(move || store.search_messages(&["bad words"], None));
+    assert_eq!(found.join().unwrap().unwrap(), [("a".to_owned(), 0)]);
 }
 
 #[tokio::test]

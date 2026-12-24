@@ -733,10 +733,12 @@ impl Pruner {
                 let store = self.ws.store().clone();
                 let removed = spawn_blocking(move || {
                     tracked("prune.cacheWindows", || {
-                        store.execute(
-                            "DELETE FROM cache_windows WHERE rowid IN (SELECT rowid FROM cache_windows WHERE at < ?1 ORDER BY at LIMIT ?2)",
-                            &[Value::from(cutoff), Value::from(CACHE_BATCH)],
-                        )
+                        store.with_long(|connection| {
+                            connection.execute(
+                                "DELETE FROM cache_windows WHERE rowid IN (SELECT rowid FROM cache_windows WHERE at < ?1 ORDER BY at LIMIT ?2)",
+                                (cutoff, CACHE_BATCH),
+                            )
+                        })
                     })
                 })
                 .await

@@ -11,7 +11,7 @@ use bk_state::{Bot, Chat, Docs, Message, Run};
 use bk_wiki::{
     howto::HowTo,
     mentions::{Alone, Mentions},
-    search::{Scope, read, search},
+    search::{self, Scope},
     titles::Summaries,
     uploads::upload_references,
     wiki::Wiki,
@@ -49,6 +49,19 @@ fn say(ws: &Workspace, bot: &str, id: &str, title: Option<&str>, lines: &[(&str,
 
 fn scope(ws: &Workspace, bot: &str) -> Scope {
     Scope { bot: ws.read().bot(bot).cloned(), people: vec!["owner".into()], channel: None }
+}
+
+/// What a thread that may wait does, from one that answers.
+fn apart<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|threads| threads.spawn(work).join()).expect("no panic")
+}
+
+fn search(ws: &Workspace, query: &Value, scope: &Scope, options: &Value, skip: Option<&str>, now: i64) -> bk_base::Result<Value> {
+    apart(|| search::search(ws, query, scope, options, skip, now))
+}
+
+fn read(ws: &Workspace, chat: &Value, scope: &Scope, options: &Value) -> bk_base::Result<Value> {
+    apart(|| search::read(ws, chat, scope, options))
 }
 
 fn hits(found: &Value) -> Vec<(String, i64)> {
@@ -548,6 +561,62 @@ async fn a_bot_asks_about_botkins_and_past_chats_with_its_tools() {
     // Once the turn has ended, the tools refuse.
     assert!(ws.active.end(&mut ws.write(), &turn));
     assert_eq!(used(&ws, &turn, &tools, "session_search", json!({"query": "launch"})).await.expect_err("ended"), "This turn is no longer active");
+}
+
+/// A few threads answer everything. The Storage page goes through the whole database for a minute, and a bot that searches
+/// meanwhile holds none of them: with as many searches as there are threads, everything else would stand still.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bots_search_while_the_whole_database_is_gone_through_and_everything_else_is_answered() {
+    let (_dir, ws) = workspace();
+    let mut registry = Registry::default();
+    bk_wiki::install(&ws, &mut registry);
+    say(&ws, "pip", "past", Some("Launch"), &[("user", "the launch codes are tea", 1000)]);
+    ws.store().flush().await.expect("saved");
+    let (turn, tools) = a_turn(&ws, &registry);
+    let (begun, begins) = std::sync::mpsc::channel();
+    let (end, ends) = std::sync::mpsc::channel::<()>();
+    let page = std::thread::spawn({
+        let store = ws.store().clone();
+        move || {
+            store.with_long(|_| {
+                begun.send(()).unwrap();
+                // Nobody is kept waiting for good, whatever fails here.
+                let _ = ends.recv_timeout(Duration::from_secs(20));
+                Ok(())
+            })
+        }
+    });
+    begins.recv().expect("the page counts");
+    let tools = Arc::new(tools);
+    let asked: Vec<_> = (0..8)
+        .map(|at| {
+            let (ws, turn, tools) = (ws.clone(), turn.clone(), tools.clone());
+            tokio::spawn(async move {
+                match at % 2 {
+                    0 => used(&ws, &turn, &tools, "session_search", json!({"query": "launch codes"})).await.expect("found")["results"][0]["chatId"].clone(),
+                    _ => used(&ws, &turn, &tools, "session_read", json!({"chatId": "past"})).await.expect("read")["chatId"].clone(),
+                }
+            })
+        })
+        .collect();
+    // Another call, asked for from outside of the threads that answer.
+    let (said, says) = std::sync::mpsc::channel();
+    tokio::spawn({
+        let ws = ws.clone();
+        async move {
+            tokio::task::yield_now().await;
+            let _ = said.send(ws.read().chats().len());
+        }
+    });
+    let answered = apart(move || says.recv_timeout(Duration::from_secs(5)));
+    let mut found = Vec::new();
+    for asked in asked {
+        found.push(tokio::time::timeout(Duration::from_secs(5), asked).await.map(|found| found.expect("no panic")));
+    }
+    let _ = end.send(());
+    page.join().expect("no panic").expect("counted");
+    assert_eq!(answered, Ok(2), "nothing was answered while bots searched");
+    assert!(found.iter().all(|found| found.as_ref().is_ok_and(|chat| chat == "past")), "a search waited for the page: {found:?}");
 }
 
 /// The ways a chat took before are searched too. A fork is a whole conversation, of which a search takes only what it reads.

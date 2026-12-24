@@ -132,7 +132,7 @@ async fn parts_that_are_kept_are_what_a_fresh_build_gives() {
         });
         let desk = Desk::default();
         let mut following = host.ws.notices.follow();
-        let mut kept = Parts::new("e".into(), Inbox::load(host.ws.store()).unwrap());
+        let mut kept = Parts::new("e".into(), common::inbox(&host.ws));
         let mut views = Views::default();
         let mut random = Random(seed);
         compare(&mut kept, &mut following, &host, &desk, &["a"], "the start").await;
@@ -284,7 +284,7 @@ async fn the_state_is_free_in_between_the_first_time_everything_is_made() {
     let desk = Desk::default();
     let whole = fresh(&host, &desk, &["c3"]);
     let holds = |at_once: Duration| {
-        let mut parts = Parts::new("fresh".into(), Inbox::load(host.ws.store()).unwrap());
+        let mut parts = Parts::new("fresh".into(), common::inbox(&host.ws));
         parts.at_once = at_once;
         let before = host.ws.store().holds();
         build(&mut parts, &host, &desk, Marks::default(), &["c3"]);

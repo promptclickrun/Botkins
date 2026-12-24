@@ -13,7 +13,6 @@ use std::{
 use bk_base::{Value, json};
 use bk_core::BoxFuture;
 use bk_linksync::{
-    inbox::Inbox,
     session::Session,
     side::{Principal, Side},
     sync::{Asking, LinkSync, Via},
@@ -107,7 +106,7 @@ fn rig() -> Rig {
     let folder = tempfile::tempdir().unwrap();
     let host = start(folder.path(), &["a", "b"], |_, _| says("Fine."));
     let side = Arc::new(Barred { desk: Arc::new(Desk::default()), barriers: Mutex::default() });
-    let inbox = Inbox::load(host.ws.store()).unwrap();
+    let inbox = common::inbox(&host.ws);
     let sync = LinkSync::new(host.ws.clone(), host.engine.clone(), side.clone(), "e".into(), inbox);
     tokio::spawn(sync.clone().run());
     let session = sync.session("session-phone", "phone");
