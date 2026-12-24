@@ -155,6 +155,8 @@ struct State {
     folders: Vec<Value>,
     loading_markets: HashMap<String, Loading>,
     loading_agents: HashMap<String, LoadingAgents>,
+    /// The reads of agent templates that a refresh began by itself, each under a name of its own.
+    following: HashMap<String, Loading>,
     warming: Option<Loading>,
 }
 
@@ -182,6 +184,8 @@ struct Inner {
     paths: Mutex<Paths>,
     state: Mutex<State>,
     active: Mutex<HashSet<PathBuf>>,
+    /// Held for a whole save, so an older copy of the state never lands on a newer one.
+    saving: Mutex<()>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -391,6 +395,7 @@ impl PluginCatalog {
                 paths: Mutex::new(Paths::under(dir)),
                 state: Mutex::new(state),
                 active: Mutex::new(HashSet::new()),
+                saving: Mutex::new(()),
             }),
         })
     }
@@ -472,6 +477,7 @@ impl PluginCatalog {
 
     /// Writes `catalog.json`: the marketplaces and the folder plugins.
     fn save(&self) -> Result<()> {
+        let _saving = locked(&self.inner.saving);
         let state = self.state();
         let document = json!({
             "version": 1,
@@ -803,11 +809,17 @@ impl PluginCatalog {
                 self.save()?;
                 // After a background refresh picks up catalog changes, the changed templates are read silently too.
                 if warm_agents {
-                    let catalog = self.clone();
-                    let id = id.to_owned();
-                    tokio::spawn(async move {
+                    let (catalog, id, name) = (self.clone(), id.to_owned(), bk_base::uuid());
+                    let own = name.clone();
+                    let following: Loading = async move {
                         let _ = catalog.ensure_agents(&id, true).await;
-                    });
+                        catalog.state().following.remove(&own);
+                        Ok(())
+                    }
+                    .boxed()
+                    .shared();
+                    self.state().following.insert(name, following.clone());
+                    tokio::spawn(following);
                 }
                 Ok(())
             }
@@ -853,7 +865,8 @@ impl PluginCatalog {
         loop {
             let (markets, agents, warming): (Vec<Loading>, Vec<LoadingAgents>, Option<Loading>) = {
                 let state = self.state();
-                (state.loading_markets.values().cloned().collect(), state.loading_agents.values().cloned().collect(), state.warming.clone())
+                let markets = state.loading_markets.values().chain(state.following.values()).cloned().collect();
+                (markets, state.loading_agents.values().cloned().collect(), state.warming.clone())
             };
             if markets.is_empty() && agents.is_empty() && warming.is_none() {
                 return;
