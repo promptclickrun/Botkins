@@ -15,7 +15,6 @@ use std::{
 };
 
 use bk_base::{Json, JsonMut, Map, Value, js, json::json, json::truthy};
-use fancy_regex::Regex;
 
 use crate::{
     access::{bots_able_to_see_entry, can_bot_see_entry},
@@ -26,7 +25,7 @@ use crate::{
     },
     ground::Ground,
     guard::{BANK_KINDS, GuardOptions, continuity_guard, continuity_text_hash, is_bot_id, normalize_continuity_text},
-    jsre::{re, test},
+    jsre::{Regex, re, test},
     tier::BANK_CONFIDENCE_MIN,
     val::{finite_at, is_live_entry, str_at, strings_at, text_of},
 };
@@ -101,7 +100,7 @@ pub fn build_erase_targets(target_norm: &str, extra: &[String]) -> Vec<EraseTarg
 }
 
 fn heading_level(line: &str) -> usize {
-    HEADING.captures(line).ok().flatten().map_or(0, |m| m.get(1).map_or(0, |h| h.as_str().len()))
+    HEADING.captures(line).and_then(|found| found.get(1)).map_or(0, str::len)
 }
 
 fn line_matches_erase(line: &str, targets: &[EraseTarget], target_id: &str, match_contained: bool) -> bool {
@@ -115,13 +114,13 @@ fn line_matches_erase(line: &str, targets: &[EraseTarget], target_id: &str, matc
     if trimmed.is_empty() {
         return false;
     }
-    let stripped = js::trim(&LIST_MARK.replace(trimmed, "")).to_owned();
+    let stripped = js::trim(&LIST_MARK.replace_all(trimmed, "")).to_owned();
     if stripped.is_empty() {
         return false;
     }
     let mut candidates = vec![stripped.clone()];
-    if let Ok(Some(found)) = LABELED.captures(&stripped)
-        && let Some(label) = found.get(1).map(|m| js::trim(m.as_str()))
+    if let Some(found) = LABELED.captures(&stripped)
+        && let Some(label) = found.get(1).map(js::trim)
         && !label.is_empty()
     {
         candidates.push(label.to_owned());

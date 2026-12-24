@@ -104,6 +104,7 @@ impl Env<'_> {
 }
 
 /// Runs `work` with the state held for a moment, as memory sees it.
+#[track_caller]
 pub(crate) fn with_env<T>(upkeep: &Arc<Upkeep>, work: impl FnOnce(&Env) -> Result<T>) -> Result<T> {
     let ws: Arc<Workspace> = upkeep.workspace()?;
     let cursors = upkeep.saved.lock().chat_cursors.clone();
