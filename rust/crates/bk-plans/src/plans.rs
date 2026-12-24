@@ -583,10 +583,10 @@ impl Plans {
         self.read_again(id).await;
     }
 
-    /// What was heard of a provider is old. Whoever shows it asks again; nothing is decided here, so a runtime that
+    /// What was heard of a provider is old, and the account is the same. Whoever shows it asks again; nothing is decided here, so a runtime that
     /// comes up without a network moves nobody's default model.
     fn ask_later(&self, id: &str) {
-        self.providers.invalidate(Some(id));
+        self.providers.outdate(id);
         *self.changed.lock().entry(id.to_owned()).or_default() += 1;
         self.bump();
     }
@@ -617,8 +617,9 @@ impl Plans {
     }
 
     /// Moves the global default model to a provider that can answer, when the one it names is
-    /// switched off or signed out. A provider that is still starting, or failing, is left alone:
-    /// that says nothing about the person's choice. Gives whether the default changed.
+    /// switched off or signed out, and says so. A provider that is still starting, or failing, or that
+    /// says nothing of it, is left alone: that says nothing about the person's choice. Gives whether
+    /// the default changed.
     pub async fn adopt_default_model(&self, statuses: &[Value]) -> bool {
         let Ok(ws) = self.ws() else { return false };
         let (unset, model, router) = {
@@ -636,7 +637,8 @@ impl Plans {
         }
         let current = self.providers.for_selection(&model).id().to_owned();
         let Some(status) = statuses.iter().find(|status| status.text("id") == Some(current.as_str())) else { return false };
-        if status.truthy("starting") || status.truthy("error") || (status.truthy("enabled") && status.truthy("connected")) {
+        let away = status.no("enabled") || status.no("connected");
+        if status.truthy("starting") || status.truthy("error") || !away {
             return false;
         }
         if !statuses.iter().any(|status| status.truthy("enabled") && status.truthy("connected")) {

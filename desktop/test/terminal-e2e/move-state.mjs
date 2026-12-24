@@ -37,6 +37,8 @@ function kept(file, value) {
   // One harness there, so the command line shows no choice of one. The saved choice stays on disk:
   // those tests compare the first snapshot with the one taken back on the JavaScript host, without this.
   if (hosts && file === "preferences.json") out = without(out, new Set(["harness", "harnessEngine"]));
+  // The dock is new after 0.18.3: an older host has no such setting, so it shows none.
+  if (hosts && file === "preferences.json") out = without(out, new Set(["dock.enabled", "dock.style", "dock.place"]));
   // A count of the wiki's changes since the host started.
   if (file === "wiki.json") out = without(out, new Set(["revision"]));
   return out;
