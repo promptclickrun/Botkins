@@ -6,6 +6,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ALONE } from "./rust-tests.mjs";
 
 /** How long the tests of a crate run, in seconds: the mean of Linux, macOS and Windows on December 24, 2026. Only the longer ones. */
 const SECONDS = {
@@ -17,12 +18,14 @@ const SECONDS = {
   "bk-fleet": 11, "bk-proactive": 11, "bk-routines": 11,
 };
 const SMALL = 5;
+/** Three programs run at a time (rust-tests.mjs), and take about twice as long together as one by one would give. The rest, ALONE, wait their turn. */
+const weight = (name) => (SECONDS[name] ?? SMALL) / (ALONE.includes(name) ? 1 : 2);
 /** These are built of nearly every other crate, so one computer builds all that for the three of them. */
 const TOGETHER = ["bk-host", "bk-control", "bk-integration"];
 
 /** The crates in `of` parts, as even as their times allow: the longest first, each to the part that has the least. */
 export function parts(crates, of) {
-  const seconds = (names) => names.reduce((sum, name) => sum + (SECONDS[name] ?? SMALL), 0);
+  const seconds = (names) => names.reduce((sum, name) => sum + weight(name), 0);
   const together = TOGETHER.filter((name) => crates.includes(name));
   const units = [...(together.length ? [together] : []), ...crates.filter((name) => !together.includes(name)).map((name) => [name])];
   units.sort((a, b) => seconds(b) - seconds(a) || a[0].localeCompare(b[0]));

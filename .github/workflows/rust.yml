@@ -16,6 +16,7 @@ on:
       - "mobile/src/link/**"
       - ".github/workflows/rust.yml"
       - ".github/scripts/rust-coverage*"
+      - ".github/scripts/rust-tests*"
   push:
     # A branch "rust-ci-…" is tested beside a run of rust-ci, which a push to rust-ci would end.
     branches: [rust-ci, "rust-ci-*"]
@@ -54,7 +55,7 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: .
         run: |
-          node --test .github/scripts/rust-coverage.test.mjs
+          node --test .github/scripts/rust-coverage.test.mjs .github/scripts/rust-tests.test.mjs
           node .github/scripts/rust-coverage.mjs
 
   # Several computers share the tests of a system: one took 30 to 50 minutes for them, most of it waiting.
@@ -127,7 +128,7 @@ jobs:
       - name: Build
         run: cargo test --locked --no-run ${CRATES//bk-/-p bk-}
       - name: Tests
-        run: cargo test --locked --no-fail-fast ${CRATES//bk-/-p bk-}
+        run: node ../.github/scripts/rust-tests.mjs --at-once 3 -- --locked ${CRATES//bk-/-p bk-}
 
   # One result for each system, under the name that a release asks for (desktop/scripts/promote.mjs). It is green only when
   # every part of every system is.

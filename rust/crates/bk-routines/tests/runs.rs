@@ -497,16 +497,17 @@ async fn a_script_with_a_follow_up_keeps_the_chat_until_the_bots_turn_of_the_sam
             taken
         })
     };
-    for _ in 0..400 {
+    // As long as a busy computer needs. The hammer is stopped before anything is asserted: it would go on forever after a failure.
+    for _ in 0..3000 {
         if world.host.held.lock().len() == 1 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert_eq!(world.host.held.lock().clone(), vec![true], "the follow-up was asked while the chat was the script's turn's");
     tokio::time::sleep(Duration::from_millis(300)).await;
     stop.store(true, Ordering::SeqCst);
     let taken = hammer.await.expect("the hammer ends");
+    assert_eq!(world.host.held.lock().clone(), vec![true], "the follow-up was asked while the chat was the script's turn's");
     assert!(taken.is_empty(), "no message got the chat while the script and its follow-up held it: {taken:?}");
     assert!(world.ws.active.has(&chat), "the bot's turn of the same run has the chat");
     assert_eq!(world.ws.read().runs().len(), 1);

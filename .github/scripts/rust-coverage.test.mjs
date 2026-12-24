@@ -38,6 +38,7 @@ const all = ["bk-a", "bk-a-more", "bk-b", "bk-c"];
 test("the crates of all parts count, when every system has all of its parts", () => {
   assert.deepEqual(shares(workflow(RUN)), { "ubuntu-latest": ["1/2", "2/2"], "macos-latest": ["1/1"] });
   assert.deepEqual(tested(workflow(RUN), all), all);
+  assert.deepEqual(tested(workflow("node ../.github/scripts/rust-tests.mjs -- --locked ${CRATES//bk-/-p bk-}"), all), all);
   assert.deepEqual(tested(workflow(RUN, ["1/2"]), all), parts(all, 2)[0]);
   assert.deepEqual(tested(workflow(RUN, ["1/2", "2/3"]), all).length < all.length, true);
   assert.deepEqual(tested(workflow("echo nothing"), all), []);
