@@ -150,6 +150,10 @@ impl Session {
         if typed {
             detail.push(format!("Text: {text}"));
         }
+        if action == "drag" {
+            let at = |key: &str| js::number(js::round(js::to_number(validated.at(key))));
+            detail.push(format!("Drag: ({}, {}) to ({}, {})", at("x"), at("y"), at("to_x"), at("to_y")));
+        }
         if is_step {
             detail.push(format!("Check: {}", js::string(validated.at("expect"))));
         }
@@ -190,7 +194,9 @@ impl Session {
         }
         self.check_step(is_step)?;
         let me = self.clone();
-        let context = Context { who: self.who(), active: Some(Arc::new(move || me.check_step(is_step))) };
+        // `interactive` is said only when a card was shown and answered.
+        let unasked = !json::truthy(decision.at("interactive"));
+        let context = Context { who: self.who(), active: Some(Arc::new(move || me.check_step(is_step))), unasked };
         self.computer.act(&validated, Some(&binding), &context, Some(signal)).await
     }
 

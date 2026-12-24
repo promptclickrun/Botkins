@@ -399,6 +399,10 @@ pub trait Computer: Send + Sync {
     fn realtime(&self, _state: &State) -> bool {
         false
     }
+    /// The oldest version of `computer.step` that takes every step of a `node_computer_sequence`.
+    fn step_version(&self, _args: &Value) -> i64 {
+        1
+    }
     /// Checks the steps of a `node_computer_sequence` and takes them in order with `step`.
     fn run_sequence(&self, _ws: &Arc<Workspace>, _turn: &Arc<Turn>, _args: Value, _step: NodeStep) -> BoxFuture<Result<Value>> {
         Box::pin(async { Err(Error::new("That tool isn't available.")) })
