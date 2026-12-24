@@ -16,6 +16,7 @@ bk-methods = { path = "../bk-methods" }
 bk-tasks = { path = "../bk-tasks" }
 bk-team = { path = "../bk-team" }
 bk-teamwork = { path = "../bk-teamwork" }
+bk-trust = { path = "../bk-trust" }
 bytes.workspace = true
 hmac = "0.13"
 http = "1.3"

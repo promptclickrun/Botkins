@@ -287,8 +287,7 @@ impl HowTo {
     }
 
     async fn download(&self) -> Result<Held> {
-        let client =
-            reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(TIMEOUT).build().map_err(|error| Error::new(error.to_string()))?;
+        let client = bk_trust::client().redirect(reqwest::redirect::Policy::none()).timeout(TIMEOUT).build().map_err(|error| Error::new(error.to_string()))?;
         let response = client.get(&self.url).header("accept", "application/json").send().await.map_err(|error| Error::new(error.to_string()))?;
         if !response.status().is_success() {
             return Err(Error::new(format!("HTTP {}", response.status().as_u16())));

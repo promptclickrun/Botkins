@@ -291,8 +291,7 @@ struct NetworkHttp {
 impl NetworkHttp {
     fn new() -> Result<Self, reqwest::Error> {
         // Only reaching the service has a time limit: a model that is still thinking is not an error.
-        let client =
-            |redirects: reqwest::redirect::Policy| reqwest::Client::builder().connect_timeout(std::time::Duration::from_secs(10)).redirect(redirects).build();
+        let client = |redirects: reqwest::redirect::Policy| bk_trust::client().connect_timeout(std::time::Duration::from_secs(10)).redirect(redirects).build();
         Ok(Self { follow: client(reqwest::redirect::Policy::default())?, refuse: client(reqwest::redirect::Policy::none())? })
     }
 }

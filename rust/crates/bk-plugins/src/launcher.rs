@@ -265,6 +265,21 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_is_given_the_certificate_files_named_for_the_host() {
+        let spec = Spec { command: "x".into(), args: vec![], env_keys: vec![] };
+        let pairs = |all: &[(&str, &str)]| all.iter().map(|&(name, value)| (name.to_owned(), value.to_owned())).collect::<Vec<_>>();
+        let host = pairs(&[("NODE_EXTRA_CA_CERTS", "/company/extra.pem"), ("SSL_CERT_FILE", "/company/store.pem"), ("SSL_CERT_DIR", ""), ("SECRET", "s")]);
+        assert_eq!(
+            tool_environment(&spec, &host),
+            pairs(&[("NODE_EXTRA_CA_CERTS", "/company/extra.pem"), ("SSL_CERT_FILE", "/company/store.pem"), ("PYTHONDONTWRITEBYTECODE", "1")])
+        );
+        assert_eq!(tool_environment(&spec, &[]), pairs(&[("PYTHONDONTWRITEBYTECODE", "1")]));
+        // Its own settings reach the launcher over the host's, and are kept as they are, empty too.
+        let named = Spec { env_keys: vec!["SSL_CERT_DIR".into()], ..spec };
+        assert_eq!(tool_environment(&named, &pairs(&[("SSL_CERT_DIR", "")])), pairs(&[("SSL_CERT_DIR", ""), ("PYTHONDONTWRITEBYTECODE", "1")]));
+    }
+
+    #[test]
     fn a_tool_gets_only_what_the_plan_names() {
         let spec = Spec { command: "x".into(), args: vec![], env_keys: vec!["TOKEN".into(), "path".into(), "MISSING".into()] };
         let host = vec![

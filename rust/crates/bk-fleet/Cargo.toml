@@ -17,6 +17,7 @@ bk-linkclient = { path = "../bk-linkclient" }
 bk-methods = { path = "../bk-methods" }
 bk-state = { path = "../bk-state" }
 bk-team = { path = "../bk-team" }
+bk-trust = { path = "../bk-trust" }
 bk-voice = { path = "../bk-voice" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hostname = "0.4"

@@ -120,7 +120,7 @@ impl PeerTransport {
         {
             return Err(PeerError::Protocol("Use HTTPS or loopback for the A2A endpoint."));
         }
-        let client = Client::builder()
+        let client = bk_trust::client()
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .connect_timeout(Duration::from_secs(10))

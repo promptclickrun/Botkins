@@ -23,7 +23,7 @@ use std::{
 };
 
 use bk_base::{Error, Result, js};
-use bk_care::web::{certificate_failure, trusting};
+use bk_trust::certificate_failure;
 use regex::Regex;
 
 use crate::{
@@ -301,7 +301,7 @@ pub struct HttpPage {
 
 impl Default for HttpPage {
     fn default() -> Self {
-        let client = trusting(reqwest::Client::builder())
+        let client = bk_trust::client()
             .user_agent("Botkins-systemd-updater")
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))

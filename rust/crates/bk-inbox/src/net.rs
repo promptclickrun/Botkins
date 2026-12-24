@@ -110,7 +110,7 @@ impl Resolve for PublicOnly {
 /// A client for a destination only the host operator chose: no redirect, no proxy, public addresses only.
 /// `allow_private` lets a local listener answer, for tests.
 pub fn public_client(lookup: Lookup, allow_private: bool, timeout: Duration) -> reqwest::Client {
-    reqwest::Client::builder()
+    bk_trust::client()
         .dns_resolver(Arc::new(PublicOnly { lookup, allow_private }))
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(timeout)

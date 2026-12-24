@@ -243,7 +243,7 @@ impl Runtime {
         let mut child = command.spawn().map_err(|error| failed(&format!("{:?}", error.kind()), error.to_string()))?;
         let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
         let (done, exited) = watch::channel(false);
-        let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().map_err(|error| failed("EINVAL", error.to_string()))?;
+        let http = bk_trust::client().redirect(reqwest::redirect::Policy::none()).build().map_err(|error| failed("EINVAL", error.to_string()))?;
         let inner = Arc::new(Inner {
             program: launch.file.clone(),
             stdin: tokio::sync::Mutex::new(stdin),

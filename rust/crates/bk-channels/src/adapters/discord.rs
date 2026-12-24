@@ -15,10 +15,7 @@ use tokio::{
     task::JoinHandle,
     time::{Instant, MissedTickBehavior, interval_at},
 };
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{Message, protocol::CloseFrame, protocol::frame::coding::CloseCode},
-};
+use tokio_tungstenite::tungstenite::{Message, protocol::CloseFrame, protocol::frame::coding::CloseCode};
 use tokio_util::sync::CancellationToken;
 
 use super::{Frame, Socket, cancelled_during, failed, first_of, http_client, next_frame, ok_body, slack::download, socket_error, text_of};
@@ -240,7 +237,7 @@ impl Shared {
             let base = if !session.session_id.is_empty() && !session.resume_url.is_empty() { &session.resume_url } else { &session.gateway_url };
             format!("{}/?v=10&encoding=json", base.trim_end_matches('/'))
         };
-        let mut socket: Socket = match connect_async(url.as_str()).await {
+        let mut socket: Socket = match bk_trust::websocket(url.as_str()).await {
             Ok((socket, _)) => socket,
             Err(_) => return Ended::Failed(socket_error("Discord")),
         };

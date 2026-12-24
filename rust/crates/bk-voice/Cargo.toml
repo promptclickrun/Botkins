@@ -17,6 +17,7 @@ bk-learning = { path = "../bk-learning" }
 bk-memory = { path = "../bk-memory" }
 bk-state = { path = "../bk-state" }
 bk-talk = { path = "../bk-talk" }
+bk-trust = { path = "../bk-trust" }
 fancy-regex = "0.14"
 libc = "0.2"
 parking_lot = "0.12"

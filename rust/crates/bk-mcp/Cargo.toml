@@ -19,6 +19,7 @@ bk-state = { path = "../bk-state" }
 bk-talk = { path = "../bk-talk" }
 bk-team = { path = "../bk-team" }
 bk-tools = { path = "../bk-tools" }
+bk-trust = { path = "../bk-trust" }
 bytes.workspace = true
 futures-util = { version = "0.3.31", default-features = false, features = ["std"] }
 indexmap = "2"

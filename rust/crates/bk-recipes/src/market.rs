@@ -975,7 +975,7 @@ pub struct HttpMarketFetch {
 
 impl HttpMarketFetch {
     pub fn new() -> Result<Self> {
-        let client = reqwest::Client::builder()
+        let client = bk_trust::client()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(std::time::Duration::from_secs(15))
             .timeout(std::time::Duration::from_secs(60))

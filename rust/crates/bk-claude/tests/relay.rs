@@ -296,6 +296,17 @@ async fn an_upstream_that_cannot_be_reached_is_a_502_with_the_reason() {
 }
 
 #[tokio::test]
+async fn an_upstream_whose_certificate_is_not_trusted_is_said_to_be_that() {
+    let relay = relay().await;
+    let upstream = format!("https://{}", bk_trust::testing::untrusted_server().await);
+    let run = relay.open_run(Some(&upstream), None).unwrap();
+    let answer = client().post(format!("{}/v1/messages", run.url)).body("{}").send().await.unwrap();
+    assert_eq!(answer.status(), 502);
+    assert_eq!(json_of(answer).await["error"]["message"], "Couldn't reach upstream (its certificate isn't trusted on this computer).");
+    relay.stop().await;
+}
+
+#[tokio::test]
 async fn the_observer_hears_once_from_the_request_that_holds_the_queried_turn() {
     let (upstream, _) = stand_in().await;
     let relay = relay().await;

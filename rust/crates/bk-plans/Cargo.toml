@@ -13,6 +13,7 @@ bk-core = { path = "../bk-core" }
 bk-gateway = { path = "../bk-gateway" }
 bk-models = { path = "../bk-models" }
 bk-state = { path = "../bk-state" }
+bk-trust = { path = "../bk-trust" }
 futures-util = { version = "0.3.31", default-features = false, features = ["std"] }
 parking_lot = "0.12"
 regex = "1"
@@ -28,6 +29,7 @@ url = "2"
 base64.workspace = true
 
 [dev-dependencies]
+bk-trust = { path = "../bk-trust", features = ["testing"] }
 bytes = "1"
 tempfile = "3"
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
