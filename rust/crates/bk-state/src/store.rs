@@ -235,6 +235,8 @@ pub(crate) struct Database {
     #[cfg(debug_assertions)]
     page_reads: AtomicU64,
     #[cfg(debug_assertions)]
+    step_reads: AtomicU64,
+    #[cfg(debug_assertions)]
     rests: AtomicU64,
 }
 
@@ -254,6 +256,8 @@ impl Store {
             retained: tokio::sync::Notify::new(),
             #[cfg(debug_assertions)]
             page_reads: AtomicU64::new(0),
+            #[cfg(debug_assertions)]
+            step_reads: AtomicU64::new(0),
             #[cfg(debug_assertions)]
             rests: AtomicU64::new(0),
         });
@@ -288,6 +292,12 @@ impl Store {
     #[cfg(debug_assertions)]
     pub fn message_page_reads(&self) -> u64 {
         self.database.page_reads.load(Ordering::Relaxed)
+    }
+
+    /// The same for the steps of turns.
+    #[cfg(debug_assertions)]
+    pub fn step_page_reads(&self) -> u64 {
+        self.database.step_reads.load(Ordering::Relaxed)
     }
 
     /// How often all histories were looked through for what can go.
@@ -1204,6 +1214,8 @@ impl Source<Step> for Steps {
     }
 
     fn read(&self, from: usize, to: usize) -> Vec<Step> {
+        #[cfg(debug_assertions)]
+        self.database.step_reads.fetch_add(1, Ordering::Relaxed);
         self.database.rows(
             from,
             to,
