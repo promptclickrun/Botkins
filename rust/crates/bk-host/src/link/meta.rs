@@ -21,8 +21,13 @@ const PROTOCOL: u32 = 1;
 const EXTRAS: [&str; 4] = ["screenAssist", "adoptMcpSignIn", "startMcpSignIn", "finishMcpSignIn"];
 
 /// What else the app says it can do, and the calls that need to be there for it.
-const APP: &[(&str, &[&str])] =
-    &[("telemetry-v1", &[]), ("host-resources-v1", &[]), ("screen-tab-v1", &["link.screen.tab"]), ("screen-tab-recovery-v1", &["link.screen.tab"])];
+const APP: &[(&str, &[&str])] = &[
+    ("telemetry-v1", &[]),
+    ("host-resources-v1", &[]),
+    ("screen-tab-v1", &["link.screen.tab"]),
+    ("screen-tab-recovery-v1", &["link.screen.tab"]),
+    ("card-dismiss-v1", &["chat.a2uiAction"]),
+];
 
 /// What the Link itself can do, in the order it says it.
 const LINK: &[(&str, &[&str])] = &[

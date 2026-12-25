@@ -193,7 +193,6 @@ const LAST: &[&str] = &[
     "widget-layouts-v1",
     "install-bots-v1",
     "computer-use-model-v1",
-    "card-dismiss-v1",
 ];
 
 /// Every capability the app tells a device, in order.
@@ -297,7 +296,6 @@ fn needs(name: &str) -> Vec<&'static [&'static str]> {
         "inbox-todos-v1" => vec![&["inboxTodos"]],
         IMPROVEMENT_CAPABILITY => vec![FOLLOWING_METHODS],
         LEARNING_POLICY_CAPABILITY => vec![&["learningPolicy", "setLearningPolicy"]],
-        "card-dismiss-v1" => vec![&["chat.a2uiAction"]],
         "connect-dismiss-v1" => vec![&["composio.cardDismiss"]],
         "project-notebook-v1" => vec![NOTEBOOK_METHODS],
         "channel-work-v1" => vec![CHANNEL_WORK_METHODS],
