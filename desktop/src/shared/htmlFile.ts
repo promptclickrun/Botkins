@@ -5,8 +5,9 @@
 const HTML_EXT = /\.(html?|xhtml)$/i;
 const HTML_MIME = /^(text\/html|application\/xhtml\+xml)\s*(;|$)/i;
 
-/** The largest HTML file drawn as a page (the computer serves no bigger, desktop/frames.mjs MAX_FILE_PAGE). */
-export const PAGE_LIMIT = 2 * 1024 * 1024;
+/** The largest HTML file drawn as a page (the computer serves no bigger, MAX_FILE_PAGE). Pages with their
+ * pictures inside are often a few megabytes. */
+export const PAGE_LIMIT = 16 * 1024 * 1024;
 
 type Piece = { data: Uint8Array; nextOffset: number | null };
 

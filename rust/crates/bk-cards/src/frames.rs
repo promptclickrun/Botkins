@@ -32,7 +32,7 @@ pub const MAX_FRAME_DATA: usize = 200_000;
 /// The most versions a panel keeps.
 pub const MAX_FRAME_VERSIONS: usize = 50;
 /// The largest HTML file the window renders as a page (a bigger one shows its source).
-pub const MAX_FILE_PAGE: usize = 2 * 1024 * 1024;
+pub const MAX_FILE_PAGE: usize = 16 * 1024 * 1024;
 /// The most opened panels reported at once.
 pub const MAX_PANEL_OPEN_FRAMES: usize = 4;
 
