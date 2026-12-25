@@ -1,6 +1,6 @@
 // A page a bot sent, in the real window with a stubbed computer: its card in the chat, then the work
 // pane's sizes, code, versions and an update in place. OUT=<folder> keeps pictures of each.
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { build } from "vite";
 import { chromium, expect } from "@playwright/test";
 import { framePage } from "../desktop/frames.mjs";
@@ -167,6 +167,12 @@ try {
   await page.keyboard.press("Enter");
   await expect(inside.locator("p").first()).toContainText("Draft 1");
   await shot("older");
+  // Share saves the version on screen, not the newest file.
+  await button("Share").click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Save a copy of version 1…"]);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("menuitem").click()]);
+  expect(download.suggestedFilename()).toBe("Launch covers version 1.html");
+  expect(readFileSync(await download.path(), "utf8")).toContain("Draft 1.");
   await pane.getByRole("button", { name: "Version 1 · Back to newest" }).click();
   await expect(inside.locator("p").first()).toContainText("Draft 3");
   await expect(pane.locator(".page-note")).toHaveText("");

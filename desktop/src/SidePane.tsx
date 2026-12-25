@@ -27,7 +27,7 @@ import { isPanelFullscreenShortcut } from "./panelOpen";
 import { MOD } from "./places";
 import HtmlFrame, { type FrameAuthors } from "./HtmlFrame";
 import LoadingGrid from "./LoadingGrid";
-import { PageView } from "./PageView";
+import { PageView, type OlderPage } from "./PageView";
 import { PAGE_PREVIEW, pageTitle } from "./shared/pagePreview";
 import { artifactSlot } from "./shared/artifactVersion";
 import { type ArtifactPick, isHtmlFile, isMarkdownFile, isPdfFile, openRoute, pickArtifact } from "./shared/htmlFile";
@@ -786,7 +786,7 @@ function FileView({ file, versioned, slot, ...rest }: FileActionsProps & { versi
     return () => { live = false; };
   }, [revision, file]);
   return <ArtifactPreview item={now} host={state.remote?.using?.id ?? ""} local={file.local} versioned={versioned} slot={slot}
-    actions={(fail) => <PageActions {...rest} file={{ ...file, item: now }} fail={fail} />} />;
+    actions={(fail, older) => <PageActions {...rest} file={{ ...file, item: now }} fail={fail} older={older} />} />;
 }
 
 /** A file on another computer is copied here to open or save; its path means nothing on this one. */
@@ -832,14 +832,17 @@ function FileActions(props: FileActionsProps) {
 }
 
 /** The same for a page, in the pane's header: Share takes it out of Botkins, Options has the rest. */
-function PageActions({ fail, ...props }: FileActionsProps & { fail: (problem: string) => void }) {
+function PageActions({ fail, older, ...props }: FileActionsProps & { fail: (problem: string) => void; older?: OlderPage }) {
   const { item } = props.file;
   const share = useMenu();
   const options = useMenu();
   const { open, keep, more, copyPath, dialog } = useFileActions(props, fail);
   return <>
     <button type="button" className="work-round" aria-haspopup="menu" aria-label="Share" title="Share"
-      onClick={(e) => share.show(e, "Share", [{ label: item.url ? "Open on claude.ai" : "Open in browser", icon: ExternalLink, run: open }, ...keep])}><Share size={18} aria-hidden="true" /></button>
+      onClick={(e) => share.show(e, "Share", older
+        // Opening or copying the file would hand out the newest page, not the one on screen.
+        ? [{ label: "Save a copy of version " + older.version + "…", icon: FileText, run: older.save }]
+        : [{ label: item.url ? "Open on claude.ai" : "Open in browser", icon: ExternalLink, run: open }, ...keep])}><Share size={18} aria-hidden="true" /></button>
     <button type="button" className="work-round" aria-haspopup="menu" aria-label={"Options for " + item.name} title="Options"
       onClick={(e) => options.show(e, item.name, [...more, copyPath])}><Ellipsis size={18} aria-hidden="true" /></button>
     {share.node}

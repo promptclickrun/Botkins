@@ -25,6 +25,8 @@ const SIZES: { id: PageSize; label: string; icon: LucideIcon }[] = [
 const CODE_LIMIT = 2 * 1024 * 1024;
 const NOTE_TIME = 3000;
 
+export type OlderPage = { version: number; save: () => void };
+
 const said = (e: unknown) => (e instanceof Error ? e.message : "Couldn't read this file.");
 
 export function PageView({ item, local, versioned, slot, actions }: {
@@ -35,14 +37,14 @@ export function PageView({ item, local, versioned, slot, actions }: {
   versioned: boolean;
   /** Where the controls go: the pane's header, null while something else is in front, or undefined for a bar of its own. */
   slot?: HTMLElement | null;
-  /** What can be done with the file, after the page's own controls. */
-  actions?: (fail: (problem: string) => void) => ReactNode;
+  /** What can be done with the file, after the page's own controls. `older` is the saved version on screen. */
+  actions?: (fail: (problem: string) => void, older?: OlderPage) => ReactNode;
 }) {
   const [size, setSize] = useState<PageSize>("full");
   const [code, setCode] = useState(false);
   /** The saved version asked for, or null for the file as it is now. */
   const [at, setAt] = useState<number | null>(null);
-  const [page, setPage] = useState<PageShown & { text: string; length: number; whole: boolean; frame?: string }>();
+  const [page, setPage] = useState<PageShown & { text: string; length: number; whole: boolean; frame?: string; /** An older version's, to save. */ bytes?: Uint8Array }>();
   const [failed, setFailed] = useState("");
   const [problem, setProblem] = useState("");
   const [note, setNote] = useState("");
@@ -89,7 +91,7 @@ export function PageView({ item, local, versioned, slot, actions }: {
       drop(frame.current);
       frame.current = next;
       setNote(updateNote(latest.current.page, { at, version }, latest.current.item.pageVersions));
-      setPage({ at, version, text: text.slice(0, CODE_LIMIT), length: bytes.length, whole, frame: next });
+      setPage({ at, version, text: text.slice(0, CODE_LIMIT), length: bytes.length, whole, frame: next, bytes: at === null ? undefined : bytes });
     }).catch((e: unknown) => { if (current) setFailed(said(e)); });
     return () => { current = false; };
   }, [wanted, local, tries]);
@@ -115,6 +117,15 @@ export function PageView({ item, local, versioned, slot, actions }: {
   const sizeMenu = useMenu();
   const versionMenu = useMenu();
   const pick = (next: PageSize) => { setSize(next); setCode(false); };
+  // An older version is no file on the computer: what was read is what gets saved.
+  const older: OlderPage | undefined = page?.bytes && page.at === at && at !== null ? { version: at, save: () => {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([page.bytes as BlobPart], { type: "text/html" }));
+    link.download = item.name.replace(/(\.\w+)?$/, " version " + at + "$1");
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  } } : undefined;
+
   const drawn = !!page?.frame;
   const now = SIZES.find((one) => one.id === size)!;
   const tools = <>
@@ -138,7 +149,7 @@ export function PageView({ item, local, versioned, slot, actions }: {
       </button>
     )}
     {versionMenu.node}
-    {actions?.(setProblem)}
+    {actions?.(setProblem, older)}
   </>;
 
   const box = pageBox(size, room.width, room.height);
