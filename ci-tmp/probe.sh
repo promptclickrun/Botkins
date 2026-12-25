@@ -34,10 +34,10 @@ for KIND in old new; do
     MODE=${LINE%:*}; MS=${LINE#*:}
     curl -s "http://127.0.0.1:47799/line?mode=$MODE&ms=$MS"
     echo "CASE" >> /tmp/hosts.log
-    N=$(wc -l < /tmp/hosts.log)
+    N=$(($(wc -l < /tmp/hosts.log)))
     run "$KIND-$MODE-$MS" 34 "NEVER" SIMCTL_CHILD_PROBE=open
     echo "== $KIND, main computer: $MODE $MS"
-    { grep -aoE "PROBE [0-9]+ [^\r]*" "/tmp/$KIND-$MODE-$MS.log"; tail -n +$N /tmp/hosts.log | grep HOST; } | python3 -c '
+    { grep -aoE "PROBE [0-9]+ [^[:cntrl:]]*" "/tmp/$KIND-$MODE-$MS.log"; tail -n +$N /tmp/hosts.log | grep HOST; } | python3 -c '
 import sys
 rows=sorted((int(a),b) for _,a,b in (l.rstrip().split(" ",2) for l in sys.stdin))
 t=next((a for a,b in rows if b=="OPENED"),rows[0][0] if rows else 0)

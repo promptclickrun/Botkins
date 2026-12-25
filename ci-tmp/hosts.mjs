@@ -38,6 +38,6 @@ http.createServer((req, res) => {
   if (url.pathname === "/codes") return res.end(JSON.stringify(all.map((one) => ({ hosts: ["127.0.0.1:" + one.door], code: one.host.startPairing().code }))));
   all.since = undefined;
   for (const one of all) one.mode = "pass";
-  Object.assign(all[1], { mode: url.searchParams.get("mode"), ms: Number(url.searchParams.get("ms")) });
+  Object.assign(all[0], { mode: url.searchParams.get("mode"), ms: Number(url.searchParams.get("ms")) });
   res.end("ok");
 }).listen(47799, "127.0.0.1", () => say("ready"));

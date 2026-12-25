@@ -9,9 +9,9 @@ concurrency:
   group: carplay-first-call
   cancel-in-progress: true
 jobs:
-  probe:
+  build:
     runs-on: xcode-27
-    timeout-minutes: 110
+    timeout-minutes: 90
     env:
       BOTKINS_CARPLAY: "1"
       EXPO_NO_TELEMETRY: "1"
@@ -32,4 +32,15 @@ jobs:
           build new
           git checkout -q origin/main -- mobile/src && python3 ci-tmp/arm.py src
           build old
-      - run: bash ci-tmp/probe.sh
+      - run: tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/apps.tgz" new old
+      - uses: actions/upload-artifact@v4
+        with: { name: apps, path: "${{ runner.temp }}/apps.tgz", retention-days: 1 }
+  probe:
+    needs: build
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: apps, path: "${{ runner.temp }}" }
+      - run: npm ci --prefix mobile --ignore-scripts --no-audit --no-fund && tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/apps.tgz" && bash ci-tmp/probe.sh
