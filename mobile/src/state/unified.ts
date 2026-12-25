@@ -200,9 +200,10 @@ function scopeRun<T extends RunSummary | Run>(run: T, hostId: string, primaryId:
   }
   // Every list that names a bot, or the chat can't find the bot and calls it "A bot".
   for (const key of ["teamwork", "calls", "taskHandoffs"] as const) {
-    const list: readonly { botId: string; fromBotId?: string }[] | undefined = full[key];
+    const list: readonly { botId: string; fromBotId?: string; remote?: unknown }[] | undefined = full[key];
     if (!Array.isArray(list)) continue;
-    next[key] = list.map((one) => ({ ...one, botId: s(one.botId), ...(one.fromBotId && { fromBotId: s(one.fromBotId) }) }));
+    // A tool that ran on a computer ("node:…") is no bot, and one asked on a third computer isn't this one's.
+    next[key] = list.map((one) => ({ ...one, botId: one.botId.startsWith("node:") || one.remote ? one.botId : s(one.botId), ...(one.fromBotId && { fromBotId: s(one.fromBotId) }) }));
   }
   return next as T;
 }

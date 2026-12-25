@@ -82,6 +82,21 @@ test("timeline ordering is deterministic for equal timestamps and excludes helpe
   assert.equal(events.find((event) => event.kind === "person")?.key, "person-2");
 });
 
+test("an event keeps its key while the loaded part of a long chat slides on", () => {
+  const chat = [
+    { role: "user", text: "Before", time: 50 },
+    { role: "user", text: "Start", runId: "run-1", time: 100 },
+    { role: "assistant", text: "First update", interim: true, runId: "run-1", time: 110 },
+    { role: "command", text: "status", runId: "run-1", time: 120 },
+    { role: "user", text: "Keep going", steeredRunId: "run-1", time: 130 },
+    { role: "assistant", text: "Done", runId: "run-1", time: 140 },
+  ];
+  const keys = (from) => orderedRunEvents(run, chat.slice(from), { includeReplies: true, thinking: false, tools: false, from }).map((event) => event.key);
+  assert.deepEqual(keys(0), ["interim-2", "command-3", "person-4", "reply-5"]);
+  assert.deepEqual(keys(1), keys(0));
+  assert.deepEqual(keys(2), keys(0));
+});
+
 test("group turns interleave each speaker's reply with activity without duplicating replies", () => {
   const groupRun = { ...run, id: "group-run", chatId: "group-chat", speakers: ["pip", "scout"] };
   const messages = [
