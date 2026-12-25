@@ -13,8 +13,9 @@ import { TouchTargets } from "@/ui/touchTargets";
 import { stopActiveMobileMedia } from "./activeMedia";
 import { download, openArtifact, openMediaGallery, reviewRecipeAttachment, stopDownload, useDownload, useInlinePicture, useThumbnail } from "./data";
 import { artifactKey } from "../../../../desktop/src/shared/artifactVersion";
-import { clampVideoRatio, isVisualMedia, type PreviewKind, previewKind, rowLine, sizeWords } from "./logic";
+import { clampVideoRatio, isVisualMedia, type PreviewKind, previewKind, rowLine, sizeWords, textView } from "./logic";
 import { NativeVideo } from "./NativeVideo";
+import { PageCard } from "./PageCard";
 import { GifControl, useGifMotion } from "../chat/GifMedia";
 import { isGif } from "../../../../desktop/src/shared/chatGif";
 
@@ -519,11 +520,13 @@ export function MediaCarousel({
 /** A message's MEDIA: attachments: a swipeable carousel for 2+ visual items, inline preview for 1, chips for other files. */
 export function ArtifactChips({ items, align }: { items: Artifact[]; align: "flex-start" | "flex-end" }) {
   const visual = items.filter(isVisualMedia);
-  const other = items.filter((item) => !isVisualMedia(item));
+  const pages = items.filter((item) => textView(item) === "page");
+  const other = items.filter((item) => !isVisualMedia(item) && !pages.includes(item));
   return (
     <View style={{ width: "100%", alignItems: align, gap: space.sm }}>
       {visual.length >= 2 && <MediaCarousel items={visual} maxWidth={300} align={align} />}
       {visual.length === 1 && <InlineMedia artifact={visual[0]} gallery={visual} maxWidth={280} align={align} />}
+      {pages.map((artifact) => <PageCard key={artifact.id} artifact={artifact} align={align} />)}
       {other.length > 0 && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: align, gap: space.sm }}>
           {other.map((artifact) => (
@@ -537,7 +540,8 @@ export function ArtifactChips({ items, align }: { items: Artifact[]; align: "fle
 
 /**
  * A MEDIA: attachment drawn in a message, where its line was. A picture or video is shown itself,
- * as wide as the message up to a limit; a tap opens the fullscreen swipeable gallery. Anything else
+ * as wide as the message up to a limit; a tap opens the fullscreen swipeable gallery. An HTML page is
+ * a card with its picture. Anything else
  * (a sound, a file), and a picture that can't be drawn, is a chip that opens it.
  */
 export function InlineMedia({
@@ -574,6 +578,8 @@ export function InlineMedia({
       </View>
     );
   }
+
+  if (textView(artifact) === "page") return <PageCard artifact={artifact} maxWidth={maxWidth} align={align} />;
 
   if (kind !== "image" || brokenId === key || (picture.settled && !picture.uri)) {
     return (

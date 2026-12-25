@@ -38,8 +38,6 @@ pub trait Neighbours: Send + Sync {
     fn changed(&self) {}
     /// Closes the sessions of a bot, now or when each is idle (`ws.releaseBotSessions`).
     fn release_bot_sessions(&self, _bot: &str, _busy: bool) {}
-    /// Marks what the sessions of this bot began with as out of date (`ws.sessionPrompts.staleWhere`).
-    fn stale_prompts_of(&self, _bot: &str) {}
     /// Whether a bot's shell of this process can run `botkins` (`reachable()` of `terminal/reach.mjs`).
     fn reachable(&self) -> bool {
         let env: BTreeMap<String, String> = std::env::vars().collect();

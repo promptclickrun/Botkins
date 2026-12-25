@@ -1,63 +1,38 @@
 // One artifact, shown by its type: a picture to pinch and zoom, video and sound in a player, text
 // and code (the first 512 KB), Markdown in the Plan reader (whole, editable, saved back to the
-// file), a PDF, or its name and size with Share. Share, Save to
+// file), an HTML page at full size (PageView.tsx), a PDF, or its name and size with Share. Share, Save to
 // Photos (pictures and video) and Open chat sit beside the name.
 import { Directory, File, Paths } from "expo-file-system";
 import { Image } from "expo-image";
 import { router, useLocalSearchParams } from "expo-router";
 import { MenuView } from "@react-native-menu/menu";
-import { AppWindow, CircleAlert, Code, Download, ExternalLink, FolderPlus, ImageDown, MessageCircle, Package, Share } from "lucide-react-native";
+import { CircleAlert, Download, ExternalLink, FolderPlus, ImageDown, MessageCircle, Package, Share } from "lucide-react-native";
 import { useEffect, useMemo, useState } from "react";
 import { MarkdownReader, type ReaderSource } from "@/features/chat/PlanReview";
-import { Alert, ScrollView, Text, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { openLink } from "@/ui/LinkHold";
-import { openChat as openChatRoute } from "@/features/chat/navigate";
 import { useGifMotion } from "@/features/chat/GifMedia";
 import type { Artifact } from "@/link/types";
-import { downloadMarkdown, shareLocalFile } from "@/state/files";
-import { useCapability, useHostCapability, useHostMember, useOnline, usePart } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
+import { useHostCapability, useHostMember, useOnline } from "@/state/hooks";
 import { markdownTarget, readMarkdownArtifact, saveMarkdownArtifact } from "@/state/markdownFiles";
 import { showToast, useApp } from "@/state/store";
 import { hostOfId } from "@/state/unified";
-import { Button, EmptyState, HtmlFrame, IconButton, Loading, Page, radius, space, T, Tap, useTheme } from "@/ui";
+import { Button, EmptyState, IconButton, Loading, Page, radius, space, T, useTheme } from "@/ui";
 import { useFaceInsets } from "@/features/bots/FaceScroll";
 import { FacePage } from "@/features/face/FacePage";
 import { ArtifactThumb } from "./ArtifactBits";
 // Code with line numbers and colors (a chat's files open here too, "workspace-files-v1").
 import { CodeView } from "@/features/files/CodeView";
 import { cutNote } from "@/features/files/tree";
-import { cachedUri, download, folderHref, readArtifact, readPage, readText, remembered, saveToPhotos, stopDownload, useDownload, useThumbnail } from "./data";
+import { cachedUri, download, folderHref, readText, remembered, saveToPhotos, stopDownload, useArtifactFile, useDownload, useThumbnail } from "./data";
+import { errorText, fetchFile, openChat, shareArtifact, useProjectChoices } from "./fileActions";
 import { artifactKey } from "../../../../desktop/src/shared/artifactVersion";
 import { MARKDOWN_LIMIT } from "../../../../desktop/src/shared/markdownFile";
 import { canSaveToPhotos, isBig, isTextPreview, type PreviewKind, previewKind, rowLine, sizeWords, TEXT_LIMIT, textView } from "./logic";
 import { NativeVideo } from "./NativeVideo";
+import { PageRoute } from "./PageView";
 import { PdfEditor } from "./PdfEditor";
-
-const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
-
-/** Downloads the whole file, asking first when it is big. Resolves undefined when the person said no. */
-function fetchFile(artifact: Artifact): Promise<string | undefined> {
-  if (!isBig(artifact) || cachedUri(artifact)) return download(artifact);
-  return new Promise((resolve, reject) =>
-    Alert.alert("Download " + sizeWords(artifact.size) + "?", undefined, [
-      { text: "Cancel", style: "cancel", onPress: () => resolve(undefined) },
-      { text: "Download", onPress: () => download(artifact).then(resolve, reject) },
-    ]),
-  );
-}
-
-async function shareArtifact(artifact: Artifact) {
-  try {
-    const uri = await fetchFile(artifact);
-    if (!uri) return;
-    if (previewKind(artifact) === "markdown") await downloadMarkdown({ name: artifact.name, uri });
-    else await shareLocalFile(uri);
-  } catch (error) {
-    showToast(errorText(error, "Couldn't share that file."), "error");
-  }
-}
 
 async function saveArtifact(artifact: Artifact) {
   try {
@@ -70,29 +45,16 @@ async function saveArtifact(artifact: Artifact) {
   }
 }
 
-function openChat(artifact: Artifact) {
-  if (!artifact.chatId) return;
-  // `at` lands on the message that made it, when the computer knows which.
-  openChatRoute(artifact.chatId, artifact.messageIndex !== undefined ? { at: String(artifact.messageIndex) } : undefined);
-}
-
 /** "Add to a project…" in the bar ("project-artifacts-v1"): a menu of the projects; one that has it is checked. */
 function AddToProject({ artifact }: { artifact: Artifact }) {
-  const capable = useCapability("project-artifacts-v1");
-  const projects = usePart("projects");
   const { colors } = useTheme();
-  if (!capable || !projects?.length) return null;
-  const sorted = [...projects].sort((a, b) => b.lastUsed - a.lastUsed).slice(0, 30);
+  const choices = useProjectChoices(artifact);
+  if (!choices) return null;
   return (
     <MenuView
       title="Add to a project…"
-      actions={sorted.map((project) => ({ id: project.id, title: project.name, state: project.artifacts?.includes(artifact.id) ? ("on" as const) : ("off" as const) }))}
-      onPressAction={({ nativeEvent }) => {
-        const project = sorted.find((item) => item.id === nativeEvent.event);
-        if (!project) return;
-        if (project.artifacts?.includes(artifact.id)) void attempt(api.removeProjectArtifact(project.id, artifact.id), "Removed from " + project.name);
-        else void attempt(api.addProjectArtifact(project.id, artifact.id), "Added to " + project.name);
-      }}
+      actions={choices.items}
+      onPressAction={({ nativeEvent }) => choices.pick(nativeEvent.event)}
     >
       <View accessible accessibilityRole="button" accessibilityLabel="Add to a project…" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
         <FolderPlus size={22} color={colors.ink} strokeWidth={2.1} />
@@ -108,6 +70,8 @@ function useFaceRoom() {
 
 export default function ArtifactView() {
   const { id = "" } = useLocalSearchParams<{ id: string }>();
+  const [known] = useState(() => remembered(id));
+  if (known && textView(known) === "page") return <PageRoute key={id} id={id} />;
   return <FileDetail id={id} embedded={false} />;
 }
 
@@ -119,34 +83,11 @@ export function FileDetail({ id, embedded = true }: { id: string; embedded?: boo
 
 function ArtifactRoute({ id, embedded }: { id: string; embedded: boolean }) {
   const room = useFaceRoom();
-  const can = useCapability("artifacts-v1");
-  const online = useOnline();
-  const revision = usePart("revs")?.artifacts;
-  // When online, wait for the existing metadata read before showing or sharing a cached file.
-  const [checked, setChecked] = useState<Artifact>();
-  const current = checked ?? (!online ? remembered(id) : undefined);
+  const { can, online, current, failed, retry } = useArtifactFile(id);
   // A refresh of a re-sent file must not remount a dirty editor under the person's hands.
   const [pinned, setDraft] = useState<Artifact>();
   const artifact = pinned ?? current;
   const key = artifact && artifactKey(artifact);
-  const [failed, setFailed] = useState<string>();
-  const [tries, setTries] = useState(0);
-
-  useEffect(() => {
-    if (!can || !online || !id) return;
-    let live = true;
-    readArtifact(id).then(
-      (found) => {
-        if (!live) return;
-        setChecked(found);
-        setFailed(undefined);
-      },
-      (error: unknown) => live && setFailed(errorText(error, "Couldn't open that file.")),
-    );
-    return () => {
-      live = false;
-    };
-  }, [can, online, id, tries, revision]);
 
   const kind = artifact ? previewKind(artifact) : undefined;
   // A folder is a list.
@@ -156,6 +97,7 @@ function ArtifactRoute({ id, embedded }: { id: string; embedded: boolean }) {
   // Leaving stops a download that only this screen wanted.
   useEffect(() => () => { if (artifact) stopDownload(artifact); }, [key]);
 
+  if (!embedded && artifact && textView(artifact) === "page") return <PageRoute id={id} />;
   if (!embedded && artifact && kind === "pdf" && (pinned || (can && !failed))) {
     const changed = !!pinned && (!!failed || (!!current && artifactKey(current) !== key));
     return <FileViewer key={key} artifact={artifact} kind={kind} pdf={{ changed, onDirty: dirty => setDraft(dirty ? artifact : undefined) }} />;
@@ -173,7 +115,7 @@ function ArtifactRoute({ id, embedded }: { id: string; embedded: boolean }) {
   if (failed && !(pinned && markdown))
     return (
       <Frame title={title}>
-        <EmptyState icon={CircleAlert} title="Couldn't open this file" text={failed} action="Try again" onAction={() => setTries((n) => n + 1)} />
+        <EmptyState icon={CircleAlert} title="Couldn't open this file" text={failed} action="Try again" onAction={retry} />
       </Frame>
     );
   if (!artifact || !kind || (!embedded && kind === "folder"))
@@ -209,14 +151,6 @@ function ArtifactRoute({ id, embedded }: { id: string; embedded: boolean }) {
   );
   const head = <T variant="footnote" color="muted" numberOfLines={1}>{rowLine(artifact)}</T>;
 
-  // A web page: drawn rendered in a view's sandbox, its source a toggle away.
-  if (textView(artifact) === "page")
-    return (
-      <FacePage title={title} actions={actions} scroll={false}><View style={room}>
-        {head}
-        <PagePreview key={key} artifact={artifact} />
-      </View></FacePage>
-    );
   if (markdown)
     return (
       <FacePage title={title} actions={actions}>
@@ -298,82 +232,22 @@ function MarkdownFile({ artifact, pin }: { artifact: Artifact; pin: (file?: Arti
 
 // ---- Text and code: the first 512 KB, read as one piece
 
-function useFileText(artifact: Artifact, whole = false) {
+function useFileText(artifact: Artifact) {
   const online = useOnline();
   const [read, setRead] = useState<{ id: string; text?: string; cut?: boolean; error?: string }>();
   const [tries, setTries] = useState(0);
   useEffect(() => {
     if (!online) return;
     let live = true;
-    (whole ? readPage(artifact).then(({ text, whole: all }) => ({ text, cut: !all })) : readText(artifact.id)).then(
+    readText(artifact.id).then(
       ({ text, cut }) => live && setRead({ id: artifact.id, text, cut }),
       (error: unknown) => live && setRead({ id: artifact.id, error: errorText(error, "Couldn't read that file.") }),
     );
     return () => {
       live = false;
     };
-  }, [online, artifact.id, tries, whole]);
+  }, [online, artifact.id, tries]);
   return { now: read?.id === artifact.id ? read : undefined, retry: () => setTries((n) => n + 1) };
-}
-
-/** One choice of two, as a pair of buttons that each answer at the touch. */
-function Toggle({ value, onChange }: { value: "page" | "source"; onChange: (next: "page" | "source") => void }) {
-  const { colors } = useTheme();
-  const item = (id: "page" | "source", label: string, Icon: typeof Code) => {
-    const on = value === id;
-    return (
-      <Tap
-        key={id}
-        onPress={() => onChange(id)}
-        feel="select"
-        accessibilityRole="tab"
-        accessibilityState={{ selected: on }}
-        accessibilityLabel={label}
-        style={{ flex: 1, minHeight: 34, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", borderRadius: 17, backgroundColor: on ? colors.surface : "transparent" }}
-      >
-        <Icon size={14} color={on ? colors.ink : colors.muted} strokeWidth={2.2} />
-        <T variant="footnote" weight="600" color={on ? "ink" : "muted"}>
-          {label}
-        </T>
-      </Tap>
-    );
-  };
-  return (
-    <View accessibilityRole="tablist" style={{ flexDirection: "row", padding: 3, borderRadius: 20, backgroundColor: colors.sunken }}>
-      {item("page", "Page", AppWindow)}
-      {item("source", "View source", Code)}
-    </View>
-  );
-}
-
-/** An HTML file: the page rendered in the same sandbox as a bot's view, or its source as code. */
-function PagePreview({ artifact }: { artifact: Artifact }) {
-  // The whole file, up to a page's limit: a page is never drawn from part of its file.
-  const { now, retry } = useFileText(artifact, true);
-  const [shown, setShown] = useState<"page" | "source">("page");
-  const page = useMemo(() => (now?.text !== undefined && !now.cut ? { html: now.text, data: null } : undefined), [now?.text, now?.cut]);
-  if (!now) return <Loading />;
-  if (now.error || now.text === undefined) return <EmptyState icon={CircleAlert} title="Couldn't read this file" text={now.error} action="Try again" onAction={retry} />;
-  return (
-    <View style={{ flex: 1, gap: space.md }}>
-      {page ? (
-        <Toggle value={shown} onChange={setShown} />
-      ) : (
-        <T variant="footnote" color="muted">
-          This page is larger than 2 MB, so it isn't drawn here. Its start is below; download or share it to open the whole page.
-        </T>
-      )}
-      {shown === "page" && page ? (
-        <View style={{ flex: 1, marginHorizontal: -space.xl }}>
-          <HtmlFrame frame={"file:" + artifact.id} page={page} height={480} title={artifact.name} fill />
-        </View>
-      ) : (
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: space.xxl }}>
-          <TextBody text={now.text} cut={now.cut} kind="code" name={artifact.name} />
-        </ScrollView>
-      )}
-    </View>
-  );
 }
 
 function TextPreview({ artifact, kind }: { artifact: Artifact; kind: PreviewKind }) {

@@ -10,7 +10,7 @@ use std::{
     sync::Arc,
 };
 
-use bk_proto::session::Told;
+use bk_proto::session::{PROMPT_RENEWED, Told};
 use serde_json::{Map, Value, json};
 use tokio::{sync::oneshot, time::Instant};
 use tokio_util::sync::CancellationToken;
@@ -504,6 +504,8 @@ impl Live {
         }
         if !child && matches!(kind, "session.compacted" | "session.compaction.ended" | "session.compaction.completed" | "session.compaction.complete") {
             self.emit(ctx, "session.compaction_complete", json!({}), None, None);
+            // The next request has what is current in its prompt (`Session::renew`). It may have been before this was heard.
+            self.emit(ctx, PROMPT_RENEWED, json!({}), None, None);
         }
         if !child && kind == "session.compaction.started" {
             self.emit(ctx, "session.compaction_start", json!({}), None, None);

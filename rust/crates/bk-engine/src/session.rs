@@ -13,9 +13,9 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use bk_base::{Json, JsonMut, Map, Result, Value, json, refuse, uuid};
 use bk_core::{BoxFuture, Briefing, Loading, PluginSession, PreparedTools, ServersReady, Tool, ToolSource, Turn, Workspace, aside, rules};
-use bk_proto::session::{Opened, Sent, Spec, ToolCard, call};
+use bk_proto::session::{Added, Opened, Sent, Spec, ToolCard, Words, call};
 use bk_state::{Chat, State};
-use bk_talk::session_prompts::{Slot, ToolsLoading, ToolsTold, digest, stable_tools, tool_changes};
+use bk_talk::session_prompts::{Slot, ToolsLoading, ToolsTold, context_note, digest, holds, note_told, stable_tools, told_parts, tool_changes};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -78,7 +78,8 @@ struct Tells {
     /// What changed in what it was told, and in its tools.
     context: String,
     tools: String,
-    live: Map,
+    /// The parts of its prompt as they are now.
+    now: Map,
     untold: Vec<String>,
     missing: Option<Vec<String>>,
 }
@@ -87,12 +88,22 @@ struct Tells {
 struct Prompt {
     key: String,
     tool_loading: &'static str,
-    instructions: String,
-    /// The personal parts the session began with.
-    parts: Map,
-    live: Map,
-    note: String,
+    /// The parts the session began with, as they are now, and as it was last told.
+    began: Map,
+    now: Map,
+    told: Map,
     routes: Map,
+}
+
+/// What the harness adds to a prompt, as the parts of a record name it.
+const ADDED: [&str; 3] = ["skills", "guidance", "mode"];
+
+impl Prompt {
+    /// What the harness added when the session began. Nothing for one that begins now.
+    fn added(&self) -> Option<Added> {
+        let [skills, guidance, mode] = ADDED.map(|name| self.began.text(name).map(str::to_owned));
+        Some(Added { skills: skills?, guidance: guidance?, mode: mode? })
+    }
 }
 
 struct Choice {
@@ -364,6 +375,7 @@ impl TurnEngine {
             spec.instructions =
                 [brief.instructions.as_str(), prepared.deferred_line.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
             spec.context.clone_from(&brief.context);
+            (spec.added, spec.renewed) = (None, None);
             spec.mcp_servers = Map::new();
             spec.unattended = true;
             spec.native_dialogs = false;
@@ -398,6 +410,7 @@ impl TurnEngine {
             tools: parking_lot::RwLock::new(tools.iter().map(|tool| (tool.name.clone(), tool.clone())).collect::<HashMap<_, _>>()),
             hears: opening.hears,
             begun: Begun::default(),
+            renews: Default::default(),
         });
         self.open.lock().insert(session_id.clone(), open.clone());
         self.opened.notify_waiters();
@@ -420,6 +433,8 @@ impl TurnEngine {
             };
             holder.keep(&mut ws.write(), &turn.chat_id, |kept| keep_record(kept, &record, bookkeeping.read));
         }
+        let (context, now) = self.what_changed(prompt.told, prompt.now, &prompt.key, opened.added);
+        let _ = open.renews.set((prompt.key.clone(), now.clone()));
         let (missed, earlier) = {
             let kept = holder.kept(&ws.read(), &turn.chat_id);
             let said = |key: &str| kept.text(key).unwrap_or_default().to_owned();
@@ -432,7 +447,7 @@ impl TurnEngine {
             model: opened.model,
             key: prompt.key,
             engine: self.clone(),
-            tells: opening.speaks.then_some(Tells { earlier, missed, context: prompt.note, live: prompt.live, ..tells }),
+            tells: opening.speaks.then_some(Tells { earlier, missed, context, now, ..tells }),
             _folder: apart,
         })
     }
@@ -513,48 +528,61 @@ impl TurnEngine {
             outdated = held.outdated();
         };
         let key = format!("{HARNESS}:{session}");
-        // The line that names what is found on demand follows the turn's tools. It isn't part of
-        // what makes a prompt another one: the session keeps the line it began with.
-        let basis = |line: &str| {
-            let mut fixed = parts.fixed.clone();
-            fixed.insert("deferredTools".into(), line.into());
-            digest(&Value::Array([Value::Object(fixed)].into_iter().chain(rest.iter().cloned()).collect()))
-        };
-        let now = basis("");
-        let line = parts.fixed.text("deferredTools").unwrap_or_default().to_owned();
+        let basis = digest(&Value::Array(rest.clone()));
         let mut record = held.get(&key).cloned();
-        let begins = if temporary { record.is_none() } else { !kept.established };
-        if let Some(old) = record.as_mut().filter(|old| !old.has("deferredTools")) {
-            let was = if old.text("basis") == Some(&now) { Some(String::new()) } else { (old.text("basis") == Some(&basis(&line))).then(|| line.clone()) };
-            if let Some(was) = was {
-                old.put("basis", now.clone());
-                old.put("deferredTools", was);
+        if let Some(old) = record.as_mut().filter(|old| holds(old) && !old.at("parts").has("head")) {
+            // A record from before 0.18.6 has a digest of the parts that seldom change, not their words. When they are the
+            // same, it gets them.
+            let word = |name: &str| if name == "deferredTools" { json!(old.text(name).unwrap_or_default()) } else { parts.at(name).clone() };
+            let fixed: Map = prompts::FIXED.iter().map(|name| ((*name).to_owned(), word(name))).collect();
+            let digested: Map = fixed.iter().map(|(name, text)| (name.clone(), if name == "deferredTools" { json!("") } else { text.clone() })).collect();
+            if old.text("basis") == Some(&digest(&Value::Array([Value::Object(digested)].into_iter().chain(rest).collect()))) {
+                old.object_mut("parts").extend(fixed);
+                old.put("basis", basis.clone());
+                old.shift_remove("deferredTools");
                 held.set(&key, old.clone(), temporary);
             }
         }
-        let goes_on = record.as_ref().is_some_and(|old| !begins && !old.truthy("stale") && old.text("basis") == Some(&now));
+        let begins = if temporary { record.is_none() } else { !kept.established };
+        let goes_on = record.as_ref().is_some_and(|old| !begins && !old.truthy("stale") && old.text("basis") == Some(&basis));
         if goes_on {
             held.used(&key);
+            let changed = record.as_ref().is_some_and(|old| parts.iter().any(|(name, text)| old.at("parts").at(name) != text));
+            if changed && self.cache_is_gone(&turn.chat_id, session) {
+                // Nothing of the prompt is cached any more: it may as well say what is current.
+                let mut now = record.as_ref().map(|old| old.at("parts").clone()).unwrap_or_default().as_object().cloned().unwrap_or_default();
+                now.retain(|name, _| !ADDED.contains(&name.as_str()));
+                now.extend(parts.clone());
+                held.renew(&key, &now);
+                record = held.get(&key).cloned();
+            }
         } else {
-            let fresh = json!({
-                "chatId": turn.chat_id, "botId": opening.bot, "basis": now, "deferredTools": line, "parts": parts.live, "told": parts.live, "tools": [], "routes": {},
-            });
+            let fresh = json!({"chatId": turn.chat_id, "botId": opening.bot, "basis": basis, "parts": parts, "told": {}, "tools": [], "routes": {}});
             record = Some(held.set(&key, fresh.as_object().cloned().unwrap_or_default(), temporary).clone());
         }
         drop(held);
         let record = record.unwrap_or_default();
-        let mut fixed = parts.fixed.clone();
-        fixed.insert("deferredTools".into(), record.text("deferredTools").unwrap_or(&line).into());
-        let began = record.object("parts").cloned().unwrap_or_default();
-        Ok(Prompt {
-            tool_loading,
-            instructions: prompts::compose(&fixed, &began),
-            note: bk_talk::session_prompts::context_note(record.at("told"), &Value::Object(parts.live.clone())),
-            routes: record.object("routes").cloned().unwrap_or_default(),
-            parts: began,
-            live: parts.live,
-            key,
-        })
+        let part = |name: &str| record.object(name).cloned().unwrap_or_default();
+        Ok(Prompt { tool_loading, began: part("parts"), told: told_parts(&record), routes: part("routes"), now: parts, key })
+    }
+
+    /// What a session is to be told of its instructions, and all that it knows then. What the harness adds to them it said
+    /// when the session opened: one that begins has it in its prompt.
+    fn what_changed(&self, mut told: Map, mut now: Map, key: &str, added: Option<Added>) -> (String, Map) {
+        match added {
+            Some(Added { skills, guidance, mode }) => now.extend(ADDED.map(str::to_owned).into_iter().zip([skills, guidance, mode].map(Value::from))),
+            None => now.extend(told.iter().filter(|(name, _)| ADDED.contains(&name.as_str())).map(|(name, text)| (name.clone(), text.clone()))),
+        }
+        let new: Map = ADDED.iter().filter(|name| now.has(name) && !told.has(name)).map(|name| ((*name).to_owned(), now.at(name).clone())).collect();
+        if !new.is_empty() {
+            told.extend(new.clone());
+            let mut held = self.records();
+            if let Some(record) = held.get(key).filter(|record| holds(record)) {
+                record.object_mut("parts").extend(new);
+                held.save(key);
+            }
+        }
+        (context_note(&Value::Object(told), &Value::Object(now.clone())), now)
     }
 
     /// A server that Botkins runs for a session stays Botkins', so its tools keep their names.
@@ -713,6 +741,9 @@ impl TurnEngine {
         let extra = |key: &str| run.is_some_and(|run| run.extra.truthy(key));
         let scheduled = run.is_some_and(|run| !run.extra.at("scheduleId").is_null());
         let shell_home = ws.homes().shell_home(ws, &state, turn);
+        let words = |parts: &Map| Words { instructions: prompts::compose(parts), context: ws.personal().compose(parts) };
+        let (began, now) = (words(&prompt.began), words(&prompt.now));
+        let renewed = (now != began).then_some(now);
         turn.see(&state, |chat| {
             let has = |key: &str| chat.extra.truthy(key);
             let approval = if agent { "ask".to_owned() } else { rules::approval(&state, chat, |chat| ws.channels().tool_profile(chat)) };
@@ -744,8 +775,8 @@ impl TurnEngine {
                 compaction: json!({
                     "triggerPercent": settings.number("autoCompactPercent").unwrap_or(50.0), "keepPercent": settings.number("compactKeepPercent").unwrap_or(20.0),
                 }),
-                instructions: prompt.instructions.clone(),
-                context: ws.personal().compose(&prompt.parts),
+                instructions: began.instructions,
+                context: began.context,
                 tools: if planning { Vec::new() } else { tools.iter().map(spec_tool).collect() },
                 profile_tools: None,
                 skills: match bot.filter(|_| !channel && !agent) {
@@ -763,6 +794,8 @@ impl TurnEngine {
                 execution: ws.compute().execution(&state, chat, &opening.bot, run.map(|run| run.id.as_str()), !unattended),
                 output_schema: None,
                 claude_policy: None,
+                added: prompt.added(),
+                renewed,
                 more: Map::new(),
             };
             (spec, needs)
@@ -1134,8 +1167,9 @@ impl Session {
         if !tells.context.is_empty() || !tells.tools.is_empty() {
             let mut held = self.engine.records();
             if let Some(record) = held.get(&self.key) {
-                if !tells.context.is_empty() {
-                    record.put("told", Value::Object(tells.live.clone()));
+                // What was removed for good meanwhile must not get back in.
+                if !tells.context.is_empty() && holds(record) {
+                    note_told(record, &tells.now);
                 }
                 if !tells.tools.is_empty() {
                     record.set("untold", (!tells.untold.is_empty()).then(|| tells.untold.clone()));

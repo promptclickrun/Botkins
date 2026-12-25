@@ -12,6 +12,7 @@ base64.workspace = true
 bk-a2ui = { path = "../bk-a2ui" }
 bk-base = { path = "../bk-base" }
 bk-core = { path = "../bk-core" }
+bk-pages = { path = "../bk-pages" }
 bk-state = { path = "../bk-state" }
 bk-talk = { path = "../bk-talk" }
 bk-team = { path = "../bk-team" }

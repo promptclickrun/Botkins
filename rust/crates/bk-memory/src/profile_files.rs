@@ -164,11 +164,7 @@ pub fn write_profile(ws: &dyn Ground, neighbours: &dyn Neighbours, bot_id: &str,
     })();
     let _ = fs::remove_file(&tmp);
     written.map_err(|e| e.to_string())?;
-    if PROMPT_PROFILE_FILES.contains(&file) {
-        neighbours.release_bot_sessions(bot_id, true);
-    } else {
-        neighbours.stale_for_bot(bot_id);
-    }
+    // Open sessions keep the text they began with; their next turn tells them what changed.
     if matches!(file, "IDENTITY.md" | "USER.md" | "PROACTIVE_PREFERENCES.md") {
         neighbours.schedule_voice_context(bot_id);
     }

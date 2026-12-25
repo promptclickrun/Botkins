@@ -32,7 +32,7 @@ pub const MAX_FRAME_DATA: usize = 200_000;
 /// The most versions a panel keeps.
 pub const MAX_FRAME_VERSIONS: usize = 50;
 /// The largest HTML file the window renders as a page (a bigger one shows its source).
-pub const MAX_FILE_PAGE: usize = 2 * 1024 * 1024;
+pub const MAX_FILE_PAGE: usize = 16 * 1024 * 1024;
 /// The most opened panels reported at once.
 pub const MAX_PANEL_OPEN_FRAMES: usize = 4;
 
@@ -133,6 +133,18 @@ pub fn frame_fields(html: &Value, data: Option<&Value>) -> Result<FrameFields> {
 /// `guardedFramePage`: a raw panel page with the guard, the bridge and the base styles on it.
 pub fn guarded_frame_page(html: &str, data: &Value) -> String {
     guarded_page(&frame_page(&unshadow(html), data))
+}
+
+/// A page file as `page_check` and a card's picture draw it: what the apps' preview puts around it, with
+/// their policy, and a viewport as wide as the box.
+pub fn page_document(file: &std::path::Path) -> Result<String> {
+    let read = std::fs::metadata(file).ok().filter(|meta| meta.len() <= MAX_FILE_PAGE as u64).and_then(|_| std::fs::read(file).ok());
+    let Some(bytes) = read else { refuse!("This page is too large to show, or can't be read.") };
+    let policy = FRAME_CSP.trim_end_matches("; sandbox allow-scripts");
+    Ok(format!(
+        "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">{}",
+        guarded_frame_page(&String::from_utf8_lossy(&bytes), &Value::Null)
+    ))
 }
 
 /// HTML files the window shows rendered (an artifact's preview). Each is kept in memory under a frame id

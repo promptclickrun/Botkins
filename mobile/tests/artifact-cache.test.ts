@@ -30,7 +30,7 @@ function phone() {
     async write(text: string) { files.set(this.uri, files.get(this.uri) + Buffer.from(text, "base64").toString()); }
   }
   const host = {
-    item: pdf, reads: 0, thumbs: 0,
+    item: pdf, reads: 0, thumbs: 0, usePart: (): unknown => undefined,
     read: async (_id: string, options: { length: number; offset?: number }) => {
       if (options.length !== 1) host.reads++;
       return piece(host.item, host.item.version!.slice(0, options.length));
@@ -39,13 +39,13 @@ function phone() {
   const imports = {
     "expo-file-system": { Directory, File, Paths: { cache: "file:///cache" } },
     "expo-router": { Stack: { Screen: "Screen" }, useLocalSearchParams: () => ({ id: pdf.id }) },
-    "@/state/hooks": { useCapability: () => true, useOnline: () => true, usePart: () => undefined },
+    "@/state/hooks": { useCapability: () => true, useOnline: () => true, usePart: () => host.usePart() },
     "@/state/store": { onComputerChange: (reset: () => void) => resets.push(reset), useApp: create(() => ({ route: "direct", parts: {} })) },
     "@/state/link": { api: {
       "artifacts.read": (id: string, options: { length: number }) => host.read(id, options),
       "artifacts.thumbnail": async () => { host.thumbs++; return { data: base64(host.item.version!), mime: "image/jpeg" }; },
     } },
-    "@/device/native": {}, "@/features/market/recipeIntent": {},
+    "@/device/native": {}, "@/features/market/recipeIntent": {}, "@/state/unified": { hostOfId: (_id: string, primary: string | null) => primary },
     "@/link/crypto": { unb64u: (value: string) => Buffer.from(value, "base64url"), fromUtf8: (value: Buffer) => value.toString() },
     "@/link/relay": { nextTransferChunkBytes: () => 512, transferYieldMs: () => 0 },
   };
@@ -56,6 +56,7 @@ function phone() {
 function previewFixture(id = pdf.id) {
   const { data, host, files, imports } = phone();
   const useRevisions = create(() => ({ artifacts: 1, pairing: { serverId: "first" }, link: "online", synced: true, writable: true }));
+  host.usePart = () => useRevisions();
   const { default: Preview, FileDetail } = phoneModule("../src/features/artifacts/ArtifactView.tsx", {
     ...imports, "./data": data, "./ArtifactBits": {}, "./NativeVideo": {}, "@/features/files/CodeView": {},
     "./PdfEditor": { PdfEditor: "PdfEditor" },
@@ -63,9 +64,9 @@ function previewFixture(id = pdf.id) {
     "@/state/store": { ...imports["@/state/store"], useApp: useRevisions },
     "@/features/chat/PlanReview": { MarkdownReader: "MarkdownReader" },
     "@/state/markdownFiles": { markdownTarget: (rawId: string) => ({ rawId, serverId: useRevisions.getState().pairing.serverId }) },
-    "@/state/hooks": { ...imports["@/state/hooks"], usePart: () => useRevisions(), useHostMember: () => false, useHostCapability: () => useRevisions(s => s.writable) },
+    "@/state/hooks": { ...imports["@/state/hooks"], useHostMember: () => false, useHostCapability: () => useRevisions(s => s.writable) },
     "@/features/bots/FaceScroll": { useFaceInsets: () => ({}) }, "@/features/face/FacePage": { FacePage: "Page" },
-    "@/ui/LinkHold": {}, "@/features/chat/navigate": {}, "@/features/chat/GifMedia": {}, "@/state/files": {},
+    "@/ui/LinkHold": {}, "@/features/chat/navigate": {}, "@/features/chat/GifMedia": {}, "@/state/files": {}, "./fileActions": { useProjectChoices: () => null },
     "expo-image": { Image: "Image" }, "@react-native-menu/menu": {}, "lucide-react-native": {},
     "react-native": { View: "View", Text: "NativeText" }, "react-native-webview": { WebView: "WebView" },
     "@/ui": { Page: "Page", Button: "Button", Loading: "Loading", EmptyState: "EmptyState", T: "Text", radius: {}, space: {}, useTheme: () => ({ colors: {}, type: {} }) },

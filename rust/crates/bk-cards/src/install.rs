@@ -117,6 +117,7 @@ impl Feature for Cards {
         // The pages a chat's cards showed go with it.
         for chat in chats {
             self.frames.remove_owner(state, &format!("chat:{chat}"), &[]);
+            self.artifacts.pages().versions.forget_chat(chat);
         }
     }
 
@@ -140,6 +141,7 @@ impl ToolSource for CardTools {
         if !panel {
             tools.extend(self.cards.apps.tools());
             tools.extend(self.cards.side_pane.tools(&state, turn));
+            tools.push(crate::page_check::tool(&self.cards));
         }
         tools
     }

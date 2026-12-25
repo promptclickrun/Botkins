@@ -39,9 +39,11 @@ const modal = (imports: Record<string, unknown>) => phoneModule("../src/ui/Modal
 /** Small modules many screens use: links go through the test's own router, and nothing is kept on a disk. */
 const SHARED: Record<string, (imports: Record<string, unknown>) => unknown> = {
   "@/features/face/layout/beside": (imports) => Object.hasOwn(imports, "expo-router") ? phoneModule("../src/features/face/layout/beside", { "expo-router": imports["expo-router"] })
-    : { openActivity() {}, openChatModel() {}, openFaceProfile() {} },
+    : { openActivity() {}, openChatModel() {}, openFaceProfile() {}, openPageBeside: () => false },
   // The main screens' Menu button has its own test (tests/main-screen-menu.test.ts).
   "@/features/face/FaceMenuButton": () => ({ FaceMenuButton: "FaceMenuButton" }), "./FaceMenuButton": () => ({ FaceMenuButton: "FaceMenuButton" }),
+  // An HTML file's card and its full-size page draw a web view.
+  "./PageCard": () => ({ PageCard: "PageCard" }), "@/features/artifacts/PageView": () => ({ PageView: "PageView" }), "./PageView": () => ({ PageRoute: "PageRoute" }),
   // So does pulling a panel open (tests/pull-panel.test.ts).
   "@/ui/PullPanel": () => ({ Pull: ({ panel, onPress, children }: { panel?: () => unknown; onPress?: () => void; children: (press: () => void) => unknown }) => children(() => (panel ? panel() : onPress?.())), usePullOpen: () => undefined, railButton: () => ({ x: 0, y: 0 }) }),
   // The native fade shows its text as it is.

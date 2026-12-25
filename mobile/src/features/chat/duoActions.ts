@@ -2,9 +2,11 @@ export type WorkKey = "todos" | "panes" | "agents" | "pr" | "activity" | "queue"
 export type WorkAction = { key: WorkKey; label: string; symbol: string; value: string };
 /** The chat's own buttons in the native bar. */
 export type ChatKey = "call" | "model" | "menu";
+/** The buttons of an HTML file at full size (artifacts/PageView.tsx). */
+export type PageKey = "page-close" | "page-code" | "page-versions" | "page-share" | "page-split";
 /** A button of the native bar, which takes strings only. */
-export type BarButton = {
-  key: WorkKey | ChatKey; label: string; symbol: string; value: string;
+export type BarButton<K extends string = WorkKey | ChatKey> = {
+  key: K; label: string; symbol: string; value: string;
   /** At the end of the bar, where UIKit never overflows it. */
   pinned?: "yes";
   /** A call is on: the button is red. */
@@ -25,6 +27,17 @@ export function chatButtons({ call, model }: { call?: { active: boolean }; model
   if (call) add("call", callLabel(call.active), call.active ? "phone.down.fill" : "phone", call.active ? { live: "yes" } : undefined);
   if (model) add("model", modelLabel(model), "sparkles", { hint: "Changes the model and thinking" });
   add("menu", "Menu", "line.3.horizontal");
+  return items;
+}
+
+/** What an HTML file shows in the bar. Where they don't all fit, Versions moves into Share's menu. */
+export function pageButtons({ code, versions, split, slots }: { code: boolean; versions: boolean; split?: boolean; slots: number }) {
+  const items: (BarButton<PageKey> & { on?: "yes" })[] = [{ key: "page-close", label: "Close", symbol: "xmark", value: "" }];
+  items.push({ key: "page-code", label: "Code", symbol: "chevron.left.forwardslash.chevron.right", value: "", ...(code && { on: "yes" as const }) });
+  const wanted = 3 + (split !== undefined ? 1 : 0);
+  if (versions && slots > wanted) items.push({ key: "page-versions", label: "Versions", symbol: "clock.arrow.circlepath", value: "" });
+  items.push({ key: "page-share", label: "Share", symbol: "square.and.arrow.up", value: "" });
+  if (split !== undefined) items.push({ key: "page-split", label: "Chat beside the page", symbol: "rectangle.split.2x1", value: "", ...(split && { on: "yes" as const }) });
   return items;
 }
 

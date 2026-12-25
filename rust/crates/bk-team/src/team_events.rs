@@ -97,7 +97,8 @@ fn object_id(value: D) -> String {
 pub fn operation(method: &str, args: &[Value], answer: Option<&Value>) -> Option<(String, String)> {
     let label = label_of(method)?;
     let arg = |index: usize| D(args.get(index));
-    if method == "artifacts.read" && greater(arg(1).g("offset"), D::of(&Value::from(0))) {
+    // One entry per file opened: not one per part, nor one for asking what versions a page has.
+    if method == "artifacts.read" && (greater(arg(1).g("offset"), D::of(&Value::from(0))) || arg(1).g("versions").truthy()) {
         return None;
     }
     let choice = if method == "workflowRespondApproval" { arg(2) } else { arg(1) };

@@ -10,6 +10,7 @@ import type { Hook, HookEvent, HookInput, HookRun, HookTestResult, MarketHookLis
 export type { MarketPersonality, Personality, PersonalityAction, PersonalityLibrary } from "./shared/personalities";
 import type { ProactiveAction, ProactiveAlert } from "./shared/proactiveCard";
 export type { ProactiveAlert } from "./shared/proactiveCard";
+import type { PageScreen, PageVersion } from "./shared/pagePreview";
 import type { ChatGoal, ChatGoalChange } from "./shared/chatGoal";
 import type { WidgetDraft, WidgetReceipt, WidgetSave } from "./shared/homeWidgets";
 import type { ShopWalletAction, ShopWalletStatus } from "./shared/shopWallet";
@@ -365,6 +366,8 @@ export type Artifact = {
   version?: string;
   time: number;
   source: ArtifactSource;
+  /** How many versions of a page the computer keeps ("page-preview-v1", shared/pagePreview.ts). Absent when it keeps none. */
+  pageVersions?: number;
   /** External URL for published Claude artifacts (private on claude.ai). */
   url?: string;
 };
@@ -2351,7 +2354,10 @@ declare global {
       "link.pullRequestDiff"(input: { url: string; path: string }): Promise<ReturnType<Calls["link.pullRequestDiff"]>>;
       openLink(url: string): Promise<void>;
       "artifacts.list": (input: { botId: string; chatId?: string; kind?: "files" | "media"; folder?: string; cursor?: string }) => Promise<{ items: Artifact[]; nextCursor: string | null }>;
-      "artifacts.read": (idOrPath: string, options?: { offset?: number; length?: number }, guard?: DocumentGuard) => Promise<{ artifact: Artifact; data: string; encoding: "base64"; offset: number; nextOffset: number | null; markdownReadOnly?: boolean }>;
+      "artifacts.read": {
+        (idOrPath: string, options?: { offset?: number; length?: number; /** A saved version, and the box this device draws the page in: only for a computer with "page-preview-v1". */ at?: number; screen?: PageScreen }, guard?: DocumentGuard): Promise<{ artifact: Artifact; data: string; encoding: "base64"; offset: number; nextOffset: number | null; markdownReadOnly?: boolean }>;
+        (idOrPath: string, options: { versions: true }): Promise<{ versions: PageVersion[] }>;
+      };
       "artifacts.saveMarkdown"(id: string, options: { version: string; markdown: string }, guard: DocumentGuard): Promise<{ version: string }>;
       // A chat's workspace files, read-only ("workspace-files-v1", desktop/workspace-files.mjs; src/FilesPanel.tsx). Optional: an older preload has none.
       "files.places"?: (chatId: string) => Promise<{ start: string; places: FilePlace[] }>;

@@ -496,6 +496,7 @@ dependencies = [
  "bk-a2ui",
  "bk-base",
  "bk-core",
+ "bk-pages",
  "bk-state",
  "bk-talk",
  "bk-team",
@@ -1697,6 +1698,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "bk-pages"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "bk-base",
+ "bk-trust",
+ "command-fds",
+ "parking_lot",
+ "reqwest",
+ "rustix",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "windows-sys 0.61.2",
+ "zip",
+]
+
+[[package]]
 name = "bk-payments"
 version = "0.1.0"
 dependencies = [
@@ -2206,6 +2227,7 @@ version = "0.1.0"
 dependencies = [
  "bk-base",
  "bk-models",
+ "bk-proto",
  "bk-state",
  "jiff",
  "regex",

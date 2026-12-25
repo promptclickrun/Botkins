@@ -11,10 +11,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use bk_base::os::{self, MetadataExt as _};
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, now_ms, refuse, uuid};
 use bk_core::Workspace;
+use bk_pages::Pages;
 use bk_state::{Chat, Docs, State};
 use bk_team::roles::{has_action, project_allowed, role_of_member};
 use parking_lot::Mutex;
@@ -32,6 +33,15 @@ pub const MAX_MARKDOWN_BYTES: usize = 2 * 1024 * 1024;
 const PROFILE_FILES: &[&str] = &["AGENTS.md", "USER.md", "IDENTITY.md", "PERSONALITY.md", "TOOLS.md", "PROACTIVE_PREFERENCES.md"];
 
 pattern!(MARKDOWN_NAME, r"(?i)\.(?:md|markdown|mdown|mdx|mkd|mkdn|mkdown|mdwn)$");
+pattern!(PAGE_NAME, r"(?i)\.(?:html?|xhtml)$");
+
+/// A page sent longer ago than this is history being read again, not a new version.
+const NEW_VERSION_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// Whether the file is shown as a page (desktop/src/shared/htmlFile.ts `isHtmlFile`).
+pub fn is_page(info: &Details) -> bool {
+    !info.is_folder() && (info.mime == "text/html" || info.mime == "application/xhtml+xml" || PAGE_NAME.is_match(&info.name))
+}
 
 fn unavailable() -> Error {
     Error::new("This artifact is unavailable.")
@@ -204,6 +214,9 @@ struct Inner {
     replace: bool,
     revision: u64,
     known: Option<Arc<Known>>,
+    /// Pages just sent, as (chat, path, when), whose content `flush` keeps as a version.
+    sent: Vec<(String, String, i64)>,
+    pages: Option<Arc<Pages>>,
 }
 
 /// Which ids are in the index, without a look at the disk.
@@ -229,6 +242,8 @@ impl Known {
 pub struct Artifacts {
     inner: Mutex<Inner>,
     indexed: bool,
+    /// The versions, screens and pictures of the pages among these files.
+    pages: Arc<Pages>,
 }
 
 impl Inner {
@@ -280,6 +295,15 @@ impl Inner {
         }
         if let Some(url) = row.filled("url") {
             out.insert("url".into(), json!(url));
+        }
+        if let Some(pages) = &self.pages
+            && let Some(chat) = row.filled("chatId")
+            && is_page(info)
+        {
+            let versions = pages.versions.latest(chat, &info.path);
+            if versions > 0 {
+                out.insert("pageVersions".into(), json!(versions));
+            }
         }
         Value::Object(out)
     }
@@ -449,9 +473,15 @@ impl Artifacts {
                 _ => (Vec::new(), false, true),
             })
         })?;
-        let mut inner = Inner { rows, replace, ..Inner::default() };
+        let pages = Arc::new(Pages::new(ws.dir()));
+        let mut inner = Inner { rows, replace, pages: Some(pages.clone()), ..Inner::default() };
         inner.reindex();
-        Ok(Self { inner: Mutex::new(inner), indexed })
+        Ok(Self { inner: Mutex::new(inner), indexed, pages })
+    }
+
+    /// What the pages among these files have besides their row.
+    pub fn pages(&self) -> &Arc<Pages> {
+        &self.pages
     }
 
     /// Whether the workspace had an index before this start.
@@ -466,6 +496,15 @@ impl Artifacts {
 
     /// Writes the rows that changed. Call it when the state isn't held.
     pub fn flush(&self, ws: &Workspace) {
+        let sent = std::mem::take(&mut self.inner.lock().sent);
+        let mut kept = false;
+        for (chat, path, time) in sent {
+            kept |= self.pages.versions.keep(&chat, &path, time);
+        }
+        if kept {
+            self.inner.lock().revision += 1;
+            ws.mark("artifacts");
+        }
         let (dirty, deleted, replace) = {
             let mut inner = self.inner.lock();
             if !inner.replace && inner.dirty.is_empty() && inner.deleted.is_empty() {
@@ -574,6 +613,13 @@ impl Artifacts {
             inner.index_row(at);
         }
         inner.save(&id);
+        if let Some(chat) = chat_id
+            && record.source == "media"
+            && is_page(&info)
+            && now_ms() - time < NEW_VERSION_MS
+        {
+            inner.sent.push((chat.to_owned(), info.path.clone(), time));
+        }
         let row = inner.rows[at].clone();
         Some(inner.describe(cx, &row, &info))
     }
@@ -651,6 +697,13 @@ impl Artifacts {
     /// One part of an artifact. A Markdown file the person can't edit here says so in `markdownReadOnly`.
     pub fn read(&self, cx: &Ctx, id: &str, options: Option<&Value>, member: Option<&str>) -> Result<Value> {
         let Some(entry) = self.open(cx, id, member) else { return Err(unavailable()) };
+        // A bot checks its pages at the owner's screens, not at a guest's.
+        if let Some(screen) = options.and_then(|options| options.get("screen")).filter(|_| member.is_none_or(str::is_empty)) {
+            self.pages.screens.note(screen);
+        }
+        if let Some(options) = options.filter(|options| options.truthy("versions") || options.has("at")) {
+            return self.version(cx, &entry, options, member);
+        }
         let mut result = chunk(&entry.0, &entry.1, options)?;
         if result.whole("offset") == Some(0)
             && MARKDOWN_NAME.is_match(&entry.0.name)
@@ -659,6 +712,28 @@ impl Artifacts {
             result.put("markdownReadOnly", true);
         }
         Ok(result)
+    }
+
+    /// A page's saved versions, or a part of one. They are its chat's: a member who sees the file only
+    /// because a project shares it sees the file as it is, and no older ones.
+    fn version(&self, cx: &Ctx, (info, artifact): &Found, options: &Value, member: Option<&str>) -> Result<Value> {
+        let chat = artifact
+            .text("chatId")
+            .filter(|chat| is_page(info) && member.filter(|member| !member.is_empty()).is_none_or(|member| self.member_access(*cx, member).in_chat(chat)));
+        if options.truthy("versions") {
+            let versions: Vec<Value> = chat
+                .map(|chat| self.pages.versions.list(chat, &info.path))
+                .unwrap_or_default()
+                .iter()
+                .map(|kept| json!({"version": kept.version, "time": kept.time, "size": kept.size}))
+                .collect();
+            return Ok(json!({"artifact": artifact, "versions": versions, "data": "", "encoding": "base64", "offset": 0, "nextOffset": null}));
+        }
+        let gone = || Error::new("That version isn't kept anymore.");
+        let version = options.whole("at").and_then(|at| u32::try_from(at).ok()).ok_or_else(gone)?;
+        let file = chat.and_then(|chat| self.pages.versions.file(chat, &info.path, version)).ok_or_else(gone)?;
+        let saved = file_details(&file.to_string_lossy()).ok_or_else(gone)?;
+        chunk(&saved, artifact, Some(options))
     }
 
     /// Whether a Markdown file may be saved in place here.
@@ -729,8 +804,31 @@ impl Artifacts {
             self.open(&Ctx { ws, state: &state }, id, member)
         };
         let Some((info, _)) = entry else { return Ok(Value::Null) };
+        if is_page(&info) {
+            return Ok(self.picture(&info, options.map(|options| options.at("screen")), member.is_none_or(str::is_empty)).await);
+        }
         let size = options.map(|options| options.at("size")).filter(|size| !size.is_null()).cloned().unwrap_or(json!(160));
         thumbnail(&info, &size, &*ws.host).await
+    }
+
+    /// The picture on a page's card, at the asking screen's width: `{ data, mime }`, or null where there
+    /// is no WebKit yet or the page can't be drawn.
+    async fn picture(&self, info: &Details, screen: Option<&Value>, owner: bool) -> Value {
+        if let Some(screen) = screen.filter(|_| owner) {
+            self.pages.screens.note(screen);
+        }
+        let width = screen.and_then(|screen| screen.whole("width")).and_then(|width| u32::try_from(width).ok()).unwrap_or(393);
+        let path = info.path.clone();
+        let version = info.version.clone().unwrap_or_default();
+        let drawn = self.pages.picture(&info.path, &version, width, || crate::frames::page_document(Path::new(&path))).await;
+        match drawn {
+            Ok(Some(picture)) => json!({"data": STANDARD.encode(picture), "mime": "image/jpeg"}),
+            Ok(None) => Value::Null,
+            Err(error) => {
+                tracing::warn!("Couldn't draw a page's picture: {error}");
+                Value::Null
+            }
+        }
     }
 
     /// The artifacts for paths a chat shows.

@@ -1,5 +1,6 @@
 // The desktop's data, as the phone sees it. These mirror the desktop app's own types
 // (desktop/src/types.ts); a chat arrives as a summary and its messages come separately.
+import type { PageScreen } from "../../../desktop/src/shared/pagePreview";
 import type { DockSetting } from "../../../desktop/src/shared/dock";
 import type { HistoryEntry as LearningHistoryEntry, KeptProposal } from "../../../desktop/src/shared/learningConsent";
 import type {
@@ -2591,6 +2592,8 @@ export type Artifact = {
   source: "tool" | "media" | "upload" | "export" | "claude";
   url?: string;
   messageIndex?: number;
+  /** How many versions of an HTML page the computer keeps ("page-preview-v1"). */
+  pageVersions?: number;
 };
 /** A page of artifacts, newest first. `nextCursor` asks for the page after it; null at the end. */
 export type ArtifactPage = { items: Artifact[]; nextCursor: string | null };
@@ -2696,6 +2699,7 @@ export type UsageExportRequest = { days: number; harness?: string; botId?: strin
  * "project-clone-v1" (clone from GitHub on the computer),
  * "project-jobs-v1" (a project's jobs: a prompt per bot, each in its own chat and git worktree; `ChatSummary.job` and eight calls),
  * "project-artifacts-v1" (artifacts attached to a project: `Project.artifacts` and three calls).
+ * "page-preview-v1" (an HTML page at full size: its saved versions, its card's picture and the screens it is shown on; ../desktop/src/shared/pagePreview.ts).
  * "workspace-files-v1" (a read-only file browser beside a chat, the owner's: it starts at the chat's working folder and reaches the top of the disk; `files.places`, `files.list`, `files.find`; contents through `artifacts.read`).
  * "topic-channel-v1" (persistent topic chats with a Lead: `createTopicChannel`, `updateTopicChannel`, `ChatSummary.topicChannel`).
  * "project-chat-v1" (a project's own chat: `projectChat`, `ChatSummary.projectChat` and `lastAgent`, and `send`'s `agent`: the agent, and its model, per message).
@@ -4440,12 +4444,16 @@ export type Calls = import("../../../desktop/src/shared/guests").GuestCalls & {
   workspacePrune(options?: WorkspacePruneOptions): WorkspacePruneResult;
   /** A bot's artifacts, newest first, 50 a page. `folder` (a folder artifact's id) lists what is directly in it. Needs "artifacts-v1". */
   "artifacts.list"(query: { botId: string; chatId?: string; kind?: "files" | "media"; folder?: string; cursor?: string }): ArtifactPage;
-  /** A piece of an artifact (512 KiB at most), by its id. */
-  "artifacts.read"(id: string, options?: { offset?: number; length?: number }): ArtifactChunk;
+  /**
+   * A piece of an artifact (512 KiB at most), by its id. With "page-preview-v1", for an HTML page: `at` reads
+   * a saved version, `screen` notes the box the page is drawn in, and `versions` answers `{ versions }`
+   * instead (readVersions in ../desktop/src/shared/pagePreview.ts).
+   */
+  "artifacts.read"(id: string, options?: { offset?: number; length?: number; at?: number; versions?: true; screen?: PageScreen }): ArtifactChunk;
   /** Replace the original Markdown on its computer, only at the version opened. Owner only, markdown-files-v1. */
   "artifacts.saveMarkdown"(id: string, options: { version: string; markdown: string }): { version: string };
-  /** A small picture of an image or a video (its long edge `size`, 160 unless said, 512 at most), or null when the computer can't make one. */
-  "artifacts.thumbnail"(id: string, options?: { size?: number }): { data: string; mime: string } | null;
+  /** A small picture of an image or a video (its long edge `size`, 160 unless said, 512 at most), or null when the computer can't make one. With "page-preview-v1", also the top of an HTML page at `screen`'s width. */
+  "artifacts.thumbnail"(id: string, options?: { size?: number; screen?: PageScreen }): { data: string; mime: string } | null;
   /** The artifacts behind paths written in a chat's messages, in the order asked (20 at most). Null: not available. */
   "artifacts.resolve"(query: { chatId: string; paths: string[] }): { items: (Artifact | null)[] };
   /** Where a chat's file browser starts, and its quick places ("workspace-files-v1", the owner's). */

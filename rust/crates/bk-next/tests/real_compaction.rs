@@ -25,7 +25,7 @@ use bk_next::{
     plans::{ModelSource, Plans, Setup},
     workspace::testing::Scripted as ScriptedWorkspace,
 };
-use bk_proto::session::call;
+use bk_proto::session::{CONTEXT_NOTE, PROMPT_RENEWED, call};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -52,6 +52,8 @@ struct Seen {
     /// What it has of the conversation beside that summary, as text, and in tokens.
     kept: String,
     kept_tokens: usize,
+    /// All of it in the order a model's cache holds it: the tools, the system prompt, the conversation.
+    sent: String,
 }
 
 impl std::fmt::Debug for Seen {
@@ -100,7 +102,7 @@ fn talks(log: &Log, api: Api, request: &Value) -> Response {
     let summary = whole.contains("MUST use this format");
     let tokens = whole.len() / 4;
     let (model, kept_tokens) = (format!("{api:?}"), kept.len() / 4);
-    log.lock().expect("the log").push(Seen { model, tokens, summary, refused: false, files: Vec::new(), compacted, kept, kept_tokens });
+    log.lock().expect("the log").push(Seen { model, tokens, summary, refused: false, files: Vec::new(), compacted, kept, kept_tokens, sent: whole });
     let reply = said(api, "m", if summary { SUMMARY } else { "Done." });
     Response::builder().header("content-type", "text/event-stream").body(Body::from(reply)).expect("a response")
 }
@@ -166,6 +168,7 @@ async fn serve(models: Vec<Model>, files: usize, log: Log) -> String {
                 compacted: !start.is_empty(),
                 kept: kept.to_owned(),
                 kept_tokens: kept.len() / bytes,
+                sent: format!("{}{}", request["tools"], request["messages"]),
             });
             if refused {
                 let error =
@@ -212,6 +215,7 @@ struct Rig {
     host: Arc<Host>,
     log: Log,
     folder: String,
+    workspace: Arc<ScriptedWorkspace>,
     /// The provider its chats are on.
     provider: &'static str,
     trigger: u64,
@@ -272,10 +276,11 @@ async fn rig_of(dir: &Path, api: Api, models: &[Model], trigger: u64, files: usi
         }
     }
     let install = EngineInstall::new(bin).expect("an install");
-    let mut options = Options::new(dir.join("botkins-harness"), ScriptedWorkspace::new(), Arc::new(gateway), install);
+    let workspace = ScriptedWorkspace::new();
+    let mut options = Options::new(dir.join("botkins-harness"), workspace.clone(), Arc::new(gateway), install);
     options.compute = Some(bk_compute::Compute::open(dir.join("ledger"), bk_compute::Options::default()).expect("a ledger"));
     let host = Host::new(options).await.expect("a host");
-    Rig { host, log, folder: folder.to_string_lossy().into_owned(), provider, trigger, keep: 20 }
+    Rig { host, log, folder: folder.to_string_lossy().into_owned(), workspace, provider, trigger, keep: 20 }
 }
 
 impl Rig {
@@ -285,10 +290,16 @@ impl Rig {
 
     /// Opens a chat, named after its model.
     async fn open(&self, model: Model) {
+        self.open_with(model, json!({})).await;
+    }
+
+    /// [`Self::open`], with more in its spec. Gives what the harness adds to the instructions.
+    async fn open_with(&self, model: Model, more: Value) -> Value {
         let id = model.id();
-        let spec = json!({"sessionId": id, "folder": self.folder, "model": {"model": id, "provider": self.provider, "source": self.provider},
+        let mut spec = json!({"sessionId": id, "folder": self.folder, "model": {"model": id, "provider": self.provider, "source": self.provider},
             "approval": "all", "instructions": "Be brief.", "compaction": {"triggerPercent": self.trigger, "keepPercent": self.keep}});
-        self.call(call::OPEN, json!({"spec": spec})).await;
+        spec.as_object_mut().expect("a spec").extend(more.as_object().cloned().unwrap_or_default());
+        self.call(call::OPEN, json!({"spec": spec})).await["added"].clone()
     }
 
     async fn say(&self, model: Model, turn: usize, prompt: &str) {
@@ -584,5 +595,96 @@ async fn dense_text_is_counted_as_the_model_counts_it() {
         println!("{}", shown(&two.log));
         seen.extend(two.turns(model));
         assert_kept(&seen, model.window, keep as usize, 4_000, &format!("dense, {keep}%"));
+    }
+}
+
+/// What a model's cache has of a request after another one, in tokens: what is read, and what is written.
+fn cached(before: &Seen, now: &Seen) -> (usize, usize) {
+    let same = before.sent.bytes().zip(now.sent.bytes()).take_while(|(a, b)| a == b).count();
+    (same / 4, (now.sent.len() - same) / 4)
+}
+
+/// A bot's instructions, about 9,000 tokens, with this rule among them.
+fn rules(rule: &str) -> String {
+    let others = (0..400).map(|at| format!("- Rule {at}: do what is asked, in the order it is asked, and say what was done.\n")).collect::<String>();
+    format!("# Rules\n{rule}\n{others}")
+}
+
+const OLD: &str = "- Answer in one paragraph.";
+const NEW: &str = "- Answer in two paragraphs.";
+
+/// The instructions change in a long chat. In the prompt, that costs the whole of it again; told at the end, a few lines.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the engine, which it downloads"]
+async fn changed_instructions_leave_the_cache_of_a_long_chat_whole() {
+    let _turn = ONE_AT_A_TIME.lock().await;
+    let model = plain(1_000_000);
+    let note = format!("{CONTEXT_NOTE} The newest counts.\nYour AGENTS.md, now also:\n+ {NEW}\nYour AGENTS.md, no longer:\n- {OLD}");
+    let mut found = Vec::new();
+    for at_the_end in [false, true] {
+        let dir = tempfile::tempdir().expect("a folder");
+        let rig = rig(dir.path(), &[model], 80, 40, 20_000).await;
+        let added = rig.open_with(model, json!({"instructions": rules(OLD)})).await;
+        for turn in 0..8 {
+            rig.say(model, turn, &format!("read {} to {}", turn * 5, turn * 5 + 4)).await;
+        }
+        let before = rig.turns(model).last().expect("a request").clone();
+        if at_the_end {
+            let now = json!({"instructions": rules(NEW), "context": ""});
+            // The harness's own words are others now as well.
+            let more = json!({"instructions": rules(OLD), "added": added, "renewed": now, "unattended": true, "skills": {"directories": [], "disabled": []}});
+            let current = rig.open_with(model, more).await;
+            assert_eq!((added["mode"].as_str(), current["mode"].as_str()), (Some("attended"), Some("unattended")));
+            rig.say(model, 8, &format!("what now?\n\n{note}")).await;
+        } else {
+            rig.open_with(model, json!({"instructions": rules(NEW)})).await;
+            rig.say(model, 8, "what now?").await;
+        }
+        let now = rig.turns(model).last().expect("a request").clone();
+        let (read, written) = cached(&before, &now);
+        println!("{}: {read} tokens read, {written} written", if at_the_end { "told at the end" } else { "in the prompt" });
+        assert!(now.sent.contains(NEW) && read + written > 200_000);
+        found.push((read, written));
+    }
+    assert!(found[0].1 > 200_000 && found[1].1 < 500, "{found:?}");
+}
+
+/// A compaction in the middle of a turn: the request after it has the current instructions in its prompt and no note of
+/// them, and the next turn goes on from there.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the engine, which it downloads"]
+async fn a_compaction_puts_what_is_current_in_the_prompt() {
+    let _turn = ONE_AT_A_TIME.lock().await;
+    let model = plain(200_000);
+    let note = format!("{CONTEXT_NOTE} The newest counts.\nYour AGENTS.md, now also:\n+ {NEW}\nYour AGENTS.md, no longer:\n- {OLD}");
+    for renews in [false, true] {
+        let dir = tempfile::tempdir().expect("a folder");
+        let rig = rig(dir.path(), &[model], 50, 40, 20_000).await;
+        let added = rig.open_with(model, json!({"instructions": rules(OLD)})).await;
+        for turn in 0..2 {
+            rig.say(model, turn, &format!("read {} to {}", turn * 5, turn * 5 + 4)).await;
+        }
+        let now = json!({"instructions": rules(NEW), "context": ""});
+        let more = if renews { json!({"instructions": rules(OLD), "added": added, "renewed": now}) } else { json!({"instructions": rules(OLD)}) };
+        let mut turn = 2;
+        while !rig.turns(model).last().expect("a request").compacted {
+            rig.open_with(model, more.clone()).await;
+            rig.say(model, turn, &format!("read {} to {}\n\n{note}", turn * 5, turn * 5 + 4)).await;
+            turn += 1;
+        }
+        let seen = rig.turns(model);
+        let first = seen.iter().position(|seen| seen.compacted).expect("compacted");
+        assert!(seen[..first].iter().all(|seen| seen.sent.contains(&rules(OLD).replace('\n', "\\n"))), "until then the prompt stays as it began");
+        assert!(seen[first].kept.contains("[User]: read ") && !seen[first].kept.contains(CONTEXT_NOTE), "the note is gone");
+        let last = seen.last().expect("a request").clone();
+        // The next turn, as the workspace opens it: with what is current.
+        rig.open_with(model, json!({"instructions": rules(NEW), "added": added})).await;
+        rig.say(model, turn, "what now?").await;
+        let next = rig.turns(model).last().expect("a request").clone();
+        let (read, written) = cached(&last, &next);
+        println!("the turn after a compaction, {}: {read} tokens read, {written} written", if renews { "renewed with it" } else { "renewed by the turn" });
+        assert_eq!(seen[first..].iter().all(|seen| seen.sent.contains(NEW)), renews);
+        assert_eq!(written < 500, renews);
+        assert!(!rig.workspace.events(PROMPT_RENEWED).is_empty(), "the workspace hears of it");
     }
 }

@@ -120,7 +120,7 @@ pub fn capabilities(about: About, answers: &dyn Fn(&str) -> bool, switches: Swit
         list.iter().filter(|(_, needs)| needs.iter().all(|call| answers(call))).map(|(name, _)| *name)
     };
     let extra = |name: &&'static str| answers(&format!("link.{name}"));
-    let own: [(bool, &'static str); 10] = [
+    let own: [(bool, &'static str); 11] = [
         (about.feedback_clips, "feedback-clips-v1"),
         (about.peer, "peer-v1"),
         (about.proton, "proton-pass-setup-v1"),
@@ -131,6 +131,9 @@ pub fn capabilities(about: About, answers: &dyn Fn(&str) -> bool, switches: Swit
         (about.spaces, "space-alerts-v1"),
         (about.local_voice, "local-voice-models-v1"),
         (about.dock, "dock-v1"),
+        // A page a bot sent, full size: its versions, its picture, and the screens `page_check` draws at.
+        // Here and not with the JavaScript host's lists, which its recorded answers are made from.
+        (answers("artifacts.read") && answers("artifacts.thumbnail"), "page-preview-v1"),
     ];
     let mut all: Vec<&'static str> = Vec::new();
     let said = EXTRAS
@@ -207,11 +210,12 @@ mod tests {
         let ours = capabilities(about, &|_| true, Switches::default());
         // It has the harness that Pi's packages are for.
         let theirs: Vec<&str> = theirs.iter().map(String::as_str).filter(|name| !name.starts_with("pi-packages")).collect();
-        // Nor does the JavaScript host know a call from a car.
+        // Nor does the JavaScript host know a call from a car, or keep a page's versions.
         assert!(ours.windows(2).any(|pair| pair == ["voice-call-v1", "voice-place-v1"]));
         // Nor a way out of every card that waits.
-        assert!(ours.contains(&"card-dismiss-v1"));
-        let ours: Vec<&str> = ours.into_iter().filter(|name| !["voice-place-v1", "card-dismiss-v1"].contains(name)).collect();
+        let only = ["voice-place-v1", "page-preview-v1", "card-dismiss-v1"];
+        assert!(only.iter().all(|name| ours.contains(name)));
+        let ours: Vec<&str> = ours.into_iter().filter(|name| !only.contains(name)).collect();
         assert_eq!(ours, theirs);
     }
 

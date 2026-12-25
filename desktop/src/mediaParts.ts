@@ -4,11 +4,13 @@
 // - A `MEDIA:` attachment the computer knows is drawn in the reply where its line was, and the raw
 //   `MEDIA:` text is not shown. Words beside it stay.
 // - A picture or video is shown itself; two or more consecutive pictures/videos become a carousel.
+// - An HTML page is a card with its picture. So is one whose path has a line to itself, once.
 // - A sound or another file is a chip in the same place.
 // - An attachment the computer does not know stays as the text it is.
 // - The same file written twice in one message is drawn once, at its first place.
 import type { Artifact } from "./types";
 import { isGif } from "./shared/chatGif.ts";
+import { isHtmlFile } from "./shared/htmlFile.ts";
 import { PASTE_MAX_BYTES } from "./pasteAttach.ts";
 
 /** The largest picture read whole to draw it in a reply. A larger one shows the small picture the computer makes, or a chip. */
@@ -45,7 +47,7 @@ export const readsWhole = (item: Pick<Artifact, "size"> & Partial<Pick<Artifact,
     (item.size <= PASTE_MAX_BYTES && isGif({ name: item.name ?? "", mime: item.mime })));
 
 type MdNode = { type: string; value?: string; children?: MdNode[]; position?: { start: { offset?: number }; end: { offset?: number } }; data?: unknown };
-export type FoundSpan = { start: number; end: number; media?: Artifact; again?: boolean };
+export type FoundSpan = { start: number; end: number; item?: Artifact; media?: Artifact; again?: boolean };
 
 /** Collects all unique visual media artifacts in a message's found spans, in order, with span-to-gallery index lookup. */
 export function visualMediaFromFound(found: readonly FoundSpan[]): { items: Artifact[]; indexBySpan: Map<number, number> } {
@@ -62,7 +64,13 @@ export function visualMediaFromFound(found: readonly FoundSpan[]): { items: Arti
 }
 
 const KEPT = ["link", "image", "linkReference", "imageReference", "definition", "code"];
-const fileNode = (index: number, label: string): MdNode => ({ type: "chatFile", data: { hName: "span", hProperties: { "data-chat-file": index } }, children: [{ type: "text", value: label }] });
+/** Whether a path is all its line says. One in a sentence stays a link in it. */
+export function aloneOnLine(text: string, { start, end }: { start: number; end: number }) {
+  const from = text.lastIndexOf("\n", start - 1) + 1;
+  const to = text.indexOf("\n", end);
+  return /^[\s`*_"']*$/.test(text.slice(from, start) + text.slice(end, to < 0 ? undefined : to));
+}
+const fileNode = (index: number, label: string, page: boolean): MdNode => ({ type: "chatFile", data: { hName: "span", hProperties: { "data-chat-file": index, ...(page && { "data-chat-page": true }) } }, children: [{ type: "text", value: label }] });
 const mediaNode = (index: number): MdNode => ({ type: "chatMedia", data: { hName: "span", hProperties: { "data-chat-media": index } }, children: [] });
 const galleryNode = (nodes: MdNode[], indices: number[]): MdNode => ({
   type: "chatGallery",
@@ -209,6 +217,13 @@ export function pathMarkup(text: string, found: readonly FoundSpan[]) {
   }
 
   return () => (tree: MdNode) => {
+    // Each page has one card in a reply: its attachment, or else the first line that is only its path.
+    const pages = new Set(found.flatMap((span) => (span.media ? [span.media.path] : [])));
+    const pageCard = ({ item, start, end }: FoundSpan) => {
+      if (!item || !isHtmlFile(item) || pages.has(item.path) || !aloneOnLine(text, { start, end })) return false;
+      pages.add(item.path);
+      return true;
+    };
     // MEDIA:`a path` is two nodes: the word, then the code. Both go, and the attachment stands there.
     function acrossCode(children: MdNode[]): MdNode[] {
       const out: MdNode[] = [];
@@ -250,7 +265,7 @@ export function pathMarkup(text: string, found: readonly FoundSpan[]) {
         const begin = node.value!.indexOf(label, consumed);
         if (begin < 0) return;
         if (begin > consumed) out.push({ type: "text", value: node.value!.slice(consumed, begin) });
-        if (!span.media) out.push(fileNode(index, label));
+        if (!span.media) out.push(fileNode(index, label, pageCard(span)));
         else if (!span.again) out.push(mediaNode(index));
         consumed = begin + label.length;
         changed = true;

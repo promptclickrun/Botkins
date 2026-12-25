@@ -467,10 +467,11 @@ try {
   await expect(title()).toHaveText("Artifacts");
   await expect(row).toBeVisible();
   // A file pressed in the chat is the item itself; an HTML file shows its page.
-  await page.locator(".chat-main .chat-media-chip").filter({ hasText: "plan.html" }).click();
-  await expect(title()).toHaveText("plan.html");
+  await page.locator(".chat-main .page-card-open").filter({ hasText: "plan" }).click();
+  await expect(title()).toHaveText("plan");
   await expect(page.frameLocator(".work-item iframe").locator("h1")).toHaveText("Bed plan", long);
-  await expect(pane().locator(".work-by")).toContainText("Pip");
+  await expect(pane().locator(".work-by")).toHaveCount(0);
+  await expect(pane().getByRole("group", { name: "Page size" })).toBeVisible();
   await shot("11-file-light");
   await sameChat("beside every kind of work");
 
