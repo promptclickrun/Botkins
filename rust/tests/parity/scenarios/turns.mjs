@@ -836,8 +836,11 @@ export default [
       const chat = await create("Compaction");
       await h.turn(chat, "Hi");
       const compaction = await h.until(() => engineSettings(h.host.root)?.compaction, "the engine's compaction setting");
-      h.keep("compaction", compaction);
+      // The host in Rust writes what a chat keeps itself (`bk-next/src/kept.rs`): the engine is told of none.
+      const { keep, ...rest } = compaction;
+      h.keep("compaction", rest);
       assert.equal(compaction.buffer, "30%");
+      assert.deepEqual(keep, { tokens: h.host.kind === "js" ? 20000 : 0 });
     },
   },
   {

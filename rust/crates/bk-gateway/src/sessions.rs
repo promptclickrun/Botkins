@@ -108,6 +108,8 @@ pub struct SessionRoute {
     pub can_warm: Option<Callback<dyn Fn() -> bool + Send + Sync>>,
     /// Told what a keep-alive request used.
     pub on_warm: Option<Callback<dyn Fn(WarmReport) + Send + Sync>>,
+    /// Says what a compacted conversation starts with. Without it, that is what the engine wrote.
+    pub history: Option<Callback<crate::history::HistoryHook>>,
 }
 
 /// What a keep-alive request used, with when and for which model.

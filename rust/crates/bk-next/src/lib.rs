@@ -21,6 +21,7 @@ pub mod install;
 pub mod inventory;
 pub(crate) mod jsre;
 pub mod keep_moving;
+pub mod kept;
 pub mod keys;
 pub mod liveness;
 pub mod mcp_relay;

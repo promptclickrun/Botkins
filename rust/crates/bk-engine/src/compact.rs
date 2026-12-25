@@ -277,7 +277,7 @@ impl TurnEngine {
     async fn compact_session(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>, holder: Holder) -> std::result::Result<bool, Failure> {
         let opening = Opening { bot: turn.bot_id.clone(), holder: holder.clone(), speaks: true, compacts: true, hears: Hears::Context, apart: false };
         let session = within(TIMEOUT, self.open_session(ws, turn, opening)).await?;
-        let summed = if ws.is_closing() { Err(Error::new("Botkins is closing").into()) } else { within(TIMEOUT, session.compact()).await };
+        let summed = if ws.is_closing() { Err(Error::new("Botkins is closing").into()) } else { within(TIMEOUT, session.compact(None)).await };
         if summed.is_ok() {
             self.records().stale(&session.key);
             self.stale_prompts(ws, &turn.chat_id);
@@ -438,12 +438,19 @@ impl TurnEngine {
         };
         let summary = self.ask_model(ws, ask).await.map(|reply| js::head(js::trim(&reply.text), SUMMARY_CHARS).to_owned()).unwrap_or_default();
         if !summary.is_empty() && turn.is_live() && !ws.is_closing() {
-            if let Some(chat) = ws.write().chat_mut(&turn.chat_id) {
+            let taken = self.hand_over(ws, turn, &summary).await;
+            // Stopped meanwhile: the chat stays as it was, with its session.
+            let goes_on = turn.is_live() && !ws.is_closing();
+            if let Some(chat) = ws.write().chat_mut(&turn.chat_id).filter(|_| goes_on) {
                 chat.extra.put("compacted", json!({"text": summary, "through": through}));
-                chat.extra.put("restartSession", true);
+                if !taken {
+                    chat.extra.put("restartSession", true);
+                }
                 chat.extra.shift_remove("context");
             }
-            self.stale_prompts(ws, &turn.chat_id);
+            if goes_on {
+                self.stale_prompts(ws, &turn.chat_id);
+            }
         }
         let mut held = turn.state();
         if held.intent == INTENT {
@@ -451,6 +458,30 @@ impl TurnEngine {
             drop(held);
             ws.mark("live");
         }
+    }
+
+    /// Has the chat's own session go on from a summary, with as much of the conversation beside it as the
+    /// settings say. False when it can't: then a new session begins from the summary.
+    async fn hand_over(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>, summary: &str) -> bool {
+        {
+            let state = ws.read();
+            let Some(chat) = state.chat(&turn.chat_id) else { return false };
+            let model = turn.see(&state, |chat| self.effective_model(ws, &state, chat));
+            if chat.extra.truthy("restartSession") || chat.established != Some(true) || self.runner(ws, model.text("provider")) != HARNESS {
+                return false;
+            }
+        }
+        let opening = Opening { bot: turn.bot_id.clone(), holder: Holder::Chat, speaks: true, compacts: false, hears: Hears::Context, apart: false };
+        let Ok(session) = within(TIMEOUT, self.open_session(ws, turn, opening)).await else { return false };
+        // The engine and the tool servers may still have to start, as they would for the turn itself.
+        let _ = tokio::time::timeout(TIMEOUT, session.get_ready(turn.cancel.clone())).await;
+        let taken =
+            if turn.is_live() && !ws.is_closing() { within(RESUME_TIMEOUT, session.compact(Some(summary))).await } else { Err(Error::new("Stopped.").into()) };
+        if taken.is_err() {
+            session.abort().await;
+        }
+        session.close(false).await;
+        taken.is_ok()
     }
 
     /// The transcript to summarize before a turn, how far it goes, and the model for it. Nothing
@@ -487,6 +518,12 @@ impl TurnEngine {
             if large == Some(false) {
                 return None;
             }
+            // All of a chat this small would stay beside its summary.
+            let keeps = context.number("limit").map(|limit| limit * keep_share(state.settings()) / 100.0);
+            let model = self.effective_model(ws, &state, chat);
+            if self.runner(ws, model.text("provider")) == HARNESS && used.zip(keeps).is_some_and(|(used, keeps)| used <= keeps) {
+                return None;
+            }
             // From the end, and only as many as it takes to know.
             let wanted = if large.is_some() { (RESUME_MESSAGES, 0) } else { (RESUME_MESSAGES_UNKNOWN, RESUME_CHARS) };
             let (mut count, mut chars) = (0, 0);
@@ -507,13 +544,19 @@ impl TurnEngine {
             }
             let told = bk_talk::canvas::runs_told(chat, at, bk_talk::canvas::COMPACTION_CAP);
             let runs: Vec<Run> = told.iter().filter(|id| **id != run.id).filter_map(|id| state.run(id)).cloned().collect();
-            let choice = options::present(state.settings().at("compactionModel")).unwrap_or_else(|| self.effective_model(ws, &state, chat));
+            let choice = options::present(state.settings().at("compactionModel")).unwrap_or(model);
             (chat.clone(), state.bot(&chat.bot_id).map(|bot| bot.name.clone()).unwrap_or_default(), at, runs, choice)
         };
         let runs: Vec<&Run> = runs.iter().collect();
         let transcript = bk_talk::canvas::compaction_transcript(&chat, &bot_name, Some(at), &runs, bk_talk::canvas::COMPACTION_CAP);
         (!transcript.is_empty()).then_some((at, transcript, choice))
     }
+}
+
+/// How much of its model's window a chat keeps when it is compacted, in percent (`keep_recent_tokens` of `bk-next`).
+fn keep_share(settings: &Value) -> f64 {
+    let (trigger, keep) = (settings.number("autoCompactPercent").unwrap_or(50.0), settings.number("compactKeepPercent").unwrap_or(20.0));
+    keep.min(trigger.clamp(25.0, 95.0) - 10.0).max(5.0)
 }
 
 /// The bot of a project's chat whose conversation is summarized: the one that was picked, or the

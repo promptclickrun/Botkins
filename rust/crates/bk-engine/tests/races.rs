@@ -539,7 +539,7 @@ async fn a_turn_at_the_end_of_a_long_chat_leaves_its_beginning_on_disk() {
     host.engine.resume(&host.ws);
     let held = |id: &str| host.ws.read().chat(id).unwrap().messages.in_memory();
     // One that goes on with its session, one whose session is new and is told what was said, and one
-    // that rested for long, whose conversation is summarized first.
+    // that rested for long, whose conversation is summarized first and goes on in its session.
     let mut asked = Vec::new();
     for (id, most) in [("goes-on", 150), ("anew", 600), ("rested", 800)] {
         assert!(held(id) < 20, "{id}: {} at the start", held(id));
@@ -556,7 +556,8 @@ async fn a_turn_at_the_end_of_a_long_chat_leaves_its_beginning_on_disk() {
         asked[1].len() == 2 && asked[1][0].contains(last) && !asked[1][0].contains(first) && !asked[1][1].contains(last),
         "a new session is told the end of it, once"
     );
-    assert!(asked[2].len() == 3 && asked[2][0].contains(last) && asked[2][1].contains("There you are."), "the summary is what the next session is told");
+    assert!(asked[2].len() == 3 && asked[2][0].contains(last) && !asked[2][1].contains(last), "its session takes the summary");
+    assert_eq!(host.ws.read().chat("rested").unwrap().extra["compacted"]["text"], "There you are.");
 
     // A stop, a copy, a reaction and a waiting message don't read it either.
     let busy = Arc::new(Semaphore::new(0));

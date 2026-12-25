@@ -1159,8 +1159,10 @@ impl Session {
         let _ = self.call(call::ABORT, json!({}), CancellationToken::new()).await;
     }
 
-    pub(crate) async fn compact(&self) -> std::result::Result<(), Failure> {
-        self.call(call::COMPACT, json!({}), self.open.turn.cancel.clone()).await.map(drop)
+    /// Has the conversation summarized, or takes `summary` for it when there is one already.
+    pub(crate) async fn compact(&self, summary: Option<&str>) -> std::result::Result<(), Failure> {
+        let params = summary.map_or_else(|| json!({}), |summary| json!({"summary": summary}));
+        self.call(call::COMPACT, params, self.open.turn.cancel.clone()).await.map(drop)
     }
 
     pub(crate) async fn set_mode(&self, mode: &str, plan_model: &Value) -> bool {

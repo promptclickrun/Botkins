@@ -65,13 +65,21 @@ pub struct Scripted {
     pub calls: Mutex<Vec<(String, Value)>>,
     /// How many turns each session has at the model now, and had at most.
     pub at_work: Mutex<HashMap<String, (usize, usize)>>,
+    /// Calls other than messages that wait for a permit.
+    pub waits: Mutex<HashMap<&'static str, Arc<Semaphore>>>,
     /// `(session, prompt)` gives what happens.
     script: Mutex<Script>,
 }
 
 impl Scripted {
     pub fn new(script: impl Fn(&str, &str) -> Play + Send + Sync + 'static) -> Arc<Self> {
-        Arc::new(Self { host: OnceLock::new(), calls: Mutex::default(), at_work: Mutex::default(), script: Mutex::new(Box::new(script)) })
+        Arc::new(Self {
+            host: OnceLock::new(),
+            calls: Mutex::default(),
+            at_work: Mutex::default(),
+            waits: Mutex::default(),
+            script: Mutex::new(Box::new(script)),
+        })
     }
 
     pub fn plays(&self, script: impl Fn(&str, &str) -> Play + Send + Sync + 'static) {
@@ -137,7 +145,11 @@ impl Harness for Port {
     fn call(&self, method: &'static str, params: Value, cancel: CancellationToken) -> BoxFuture<Result<Value, RpcError>> {
         self.0.calls.lock().push((method.to_owned(), params.clone()));
         let script = self.0.clone();
+        let gate = self.0.waits.lock().get(method).cloned();
         Box::pin(async move {
+            if let Some(gate) = gate {
+                gate.acquire().await.expect("open").forget();
+            }
             match method {
                 call::OPEN => Ok(json!({"resumed": params.at("spec").yes("established"), "harness": "botkins", "model": params.at("spec").at("model")})),
                 call::SEND => script.play(params, cancel).await,

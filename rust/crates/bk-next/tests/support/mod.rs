@@ -385,6 +385,7 @@ impl Rig {
                 reasoning: true,
                 max_tokens: Some(8000),
                 context_window: Some(200_000),
+                max_prompt: None,
             }],
         };
         let gateway = Arc::new(ScriptedGateway::new(Address { base_url: "http://127.0.0.1:1".into(), secret: "gateway-secret".into() }, vec![connection]));
