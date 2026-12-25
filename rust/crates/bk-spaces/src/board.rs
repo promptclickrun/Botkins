@@ -607,7 +607,7 @@ impl Spaces {
             "done" => item.put("status", "done"),
             "reopen" => {
                 if item.text("status") == Some("retired") {
-                    self.hooks.undo_retired_idea(state, id, now, person)?;
+                    self.hooks.returning(state, id, now, person)?.make(state)?;
                     return Ok(None);
                 }
                 item.put("status", "open");

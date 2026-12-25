@@ -410,7 +410,8 @@ mod tests {
         let done = w.learning.stage_and_promote(&w.ws, change("- Keep this line\n", None), options).await.expect("answered");
         assert_eq!(done.status, "promoted", "{done:?}");
         assert_eq!(live(&w), "- Keep this line\n");
-        assert_eq!(*asked.lock(), vec![format!("{BOT}|None|")]);
+        // Once while the state is free, to have the files ready, and once with it: what counts is what it says then.
+        assert_eq!(*asked.lock(), vec![format!("{BOT}|None|"); 2]);
     }
 
     #[tokio::test]

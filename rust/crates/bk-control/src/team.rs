@@ -296,9 +296,12 @@ fn role_of_member<'a>(team: &'a Value, member: &Value) -> Option<&'a Value> {
     role_of_group(team, &group)
 }
 
-/// A chat by its id, or by its title (exactly, then the start of it).
+/// The id and the title of a chat, by its id or by its title (exactly, then the start of it).
 fn chat(req: &Req, reference: &Value) -> Result<Value> {
-    let chats: Vec<Value> = req.ws.read().chats().iter().map(|chat| chat.whole()).filter(|chat| !truth(chat.at("temporary"))).collect();
+    let state = req.ws.read();
+    let chats: Vec<Value> =
+        state.chats().iter().filter(|chat| !truth(chat.extra.at("temporary"))).map(|chat| Value::Object(chat.pick(&["id", "title"]))).collect();
+    drop(state);
     let title = |entry: &Value| if entry.at("title").is_null() { String::new() } else { js::string(entry.at("title")) };
     Ok(pick(&chats, reference, "chat", "botkins chats list", &title, false, 300)?.clone())
 }

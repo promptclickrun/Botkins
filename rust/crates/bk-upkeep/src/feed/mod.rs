@@ -16,7 +16,7 @@ pub use taste::{
     FEED_TASTE_FILE, FEED_TASTE_MAX_BYTES, FeedTaste, IdeasRetire, feed_taste_summary, normalize_feed_taste_text, private_board_item, read_feed_taste,
     record_board_rating, vote_key,
 };
-pub use undo::{FeedHooks, undo_retired_idea};
+pub use undo::FeedHooks;
 
 /// The passes this part gives the runner.
 pub fn passes() -> Vec<Arc<dyn crate::passes::Pass>> {

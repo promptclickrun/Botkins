@@ -896,6 +896,36 @@ async fn the_persons_answers_change_status_rating_and_snooze() {
     assert!(bk_spaces::board::item(&world.ws.read(), &yes_id).expect_err("gone").to_string().contains("no longer exists"));
 }
 
+/// The call of the app does in two steps what `act` does in one.
+#[tokio::test]
+async fn a_retired_idea_is_opened_again_by_the_call_and_stays_open() {
+    let world = World::new();
+    let idea = post(&world, "pip", json!({"kind": "idea", "title": "Learn piano"})).expect("an idea");
+    let id = idea.text("id").expect("an id").to_owned();
+    let reopen = json!({"op": "call", "name": "boardAct", "args": [id, "reopen"]});
+    let retire = || {
+        let mut state = world.ws.write();
+        let card =
+            state.key_mut("board").as_array_mut().and_then(|cards| cards.iter_mut().find(|card| card.text("id") == Some(id.as_str()))).expect("the card");
+        card.put("status", "retired");
+        card.put("retiredReason", "event_passed");
+        card.put("expiresAt", 1);
+    };
+    retire();
+    assert_eq!(world.call(&reopen).await.expect("opened"), Value::Null);
+    let open = item_of(&world, &id);
+    assert_eq!((open.text("status"), open.has("retiredReason"), open.truthy("autoRetirePaused")), (Some("open"), false, true));
+    assert!(open.number("expiresAt").is_some_and(|at| at as i64 > bk_base::now_ms()), "it isn't retired again on the next day");
+    // One that isn't retired is opened as ever.
+    world.spaces.act(&world.ws, &mut world.ws.write(), &id, "done", &Value::Null, None).expect("done");
+    world.call(&reopen).await.expect("opened");
+    assert_eq!(item_of(&world, &id).text("status"), Some("open"));
+    // And one that is retired in between still comes back.
+    retire();
+    world.spaces.act(&world.ws, &mut world.ws.write(), &id, "reopen", &Value::Null, None).expect("opened");
+    assert_eq!(item_of(&world, &id).text("status"), Some("open"));
+}
+
 #[tokio::test]
 async fn bots_list_and_update_only_their_own_items_and_old_open_items_roll_off() {
     let world = World::new();
