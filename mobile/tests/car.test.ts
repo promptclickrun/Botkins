@@ -75,7 +75,7 @@ test("what a call on this phone really fails with gets the right line", () => {
   assert.equal(carProblemLine(phoneCallProblem(mic, mic)), CAR_REASONS.microphone);
   for (const off of [AI_OFF_ERROR, AI_OFF_HERE]) assert.equal(carProblemLine(off), "AI sharing is off.", "true whether the phone or the computer turned it off");
   assert.equal(carProblemLine("The computer is no longer connected."), CAR_REASONS.offline);
-  for (const line of [NOT_CONNECTED, NOT_SENT]) assert.equal(carProblemLine(line), CAR_REASONS.offline);
+  for (const line of [NOT_CONNECTED, NOT_SENT, "The connection wasn't ready. Your action wasn't sent.", "The computer's reply was lost. Your action may have gone through."]) assert.equal(carProblemLine(line), CAR_REASONS.offline);
   assert.equal(carProblemLine(phoneProblem("mic-blocked")), CAR_REASONS.microphone);
   assert.equal(carProblemLine(phoneProblem("transcribe-failed")), CAR_REASONS.unheard);
 });

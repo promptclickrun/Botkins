@@ -167,8 +167,9 @@ test("startWatchVoice acquires the hold and refreshes the link even with a cache
       events.push(`hold:${reason}`);
       return () => { events.push(`release:${reason}`); };
     },
-    syncForPush: async () => {
+    syncForPush: async (_ms: number, { host }: { host(): string | undefined }) => {
       events.push("syncForPush");
+      assert.equal(host(), "host-1", "another computer's answer doesn't count");
       if (!canSync) return false;
       useApp.setState({ link: "online", parts: synced });
       return true;

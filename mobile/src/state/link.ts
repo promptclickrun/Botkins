@@ -282,7 +282,7 @@ useChatPrefs.subscribe((prefs, before) => {
   }
 });
 /** Who waits for the next sync to come back (`freshSync`). */
-const syncWaiters = new Set<() => void>();
+const syncWaiters = new Set<(serverId: string) => void>();
 
 function awaitBaseline(id: string) {
   const pending = useApp.getState().pendingBaselines ?? [];
@@ -295,7 +295,7 @@ function finishSync(id: string) {
   // Expose buffered requests before the returning chat starts listening for new arrivals.
   if (baseline || syncWaiters.size) partsBatcher.flush();
   if (baseline) useApp.setState({ pendingBaselines: pending.filter(key => key !== id) });
-  for (const done of [...syncWaiters]) done();
+  for (const done of [...syncWaiters]) done(id);
 }
 
 // Background relay socket lifecycle: wait a short grace window after entering background before
@@ -2454,22 +2454,35 @@ export function wake() {
   for (const entry of pool.values()) if (entry.link === "offline") entry.client.wake("retry");
 }
 
+/** With several computers, whose answer counts. Without it the first one that answers does, whichever that is. */
+export type SyncFrom = { host?: () => string | undefined; /** False once nobody waits any more. */ wanted?: () => boolean };
+/** How often a wait for one computer ends the pause between two tries to reach it. */
+const HURRY_MS = 2_000;
+
 /**
  * For a wake in the background (a push): follows the computer until one sync has come back, so what
  * the app then reads is current, not what it held when it was suspended. Resolves false when there is
  * no link yet or no answer within `ms`.
  */
-export function freshSync(ms: number): Promise<boolean> {
+export function freshSync(ms: number, { host, wanted }: SyncFrom = {}): Promise<boolean> {
   return new Promise((resolve) => {
+    const target = host?.();
+    // Asked again each time: a pool that is built anew has new clients.
+    const one = () => (!target ? null : pool.size ? pool.get(target)?.client : useApp.getState().pairing?.serverId === target ? client : null);
     const clients = allClients();
-    if (!clients.length) return resolve(false);
+    if (!clients.length || (host && !one())) return resolve(false);
     const done = (ok: boolean) => {
       clearTimeout(timer);
+      clearInterval(hurry);
       syncWaiters.delete(hit);
       resolve(ok);
     };
-    const hit = () => done(true);
+    const hit = (from: string) => { if (!target || from === target) done(true); };
     const timer = setTimeout(() => done(false), ms);
+    const hurry = target ? setInterval(() => {
+      if (one()?.state === "revoked" || wanted?.() === false) done(false);
+      else one()?.hurry();
+    }, HURRY_MS) : undefined;
     syncWaiters.add(hit);
     // Nobody is looking: the chat that was kept a little longer is let go, so this sync brings no chat's page.
     if (AppState.currentState !== "active") watched.release();
@@ -2483,7 +2496,7 @@ const BG_PREFETCH_MIN_BUDGET_MS = 3_000;
 let lastBgPrefetchAt = 0;
 
 /** A silent push gets one protected-storage attempt, summary sync, optional bounded chat-delta prefetch, and cache flush within its execution budget. */
-export async function syncForPush(ms: number, { prefetchChats = true } = {}) {
+export async function syncForPush(ms: number, { prefetchChats = true, ...from }: SyncFrom & { prefetchChats?: boolean } = {}) {
   const deadline = Date.now() + ms;
   const preparation = useApp.getState().booted ? retrySavedStorage() : boot();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -2493,7 +2506,7 @@ export async function syncForPush(ms: number, { prefetchChats = true } = {}) {
     clearTimeout(timer);
   }
   const remaining = deadline - Date.now();
-  const ok = remaining > 0 && (await freshSync(remaining));
+  const ok = remaining > 0 && (await freshSync(remaining, from));
   if (!ok) return false;
   if (!prefetchChats) return true;
   // Pull compact page deltas for up to 3 stale recent/unread chats while woken in background,

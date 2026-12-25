@@ -28,11 +28,11 @@ import { hostOfId } from "@/state/unified";
 import { callRoutes } from "../../../modules/botkins-audio";
 import { carLook } from "./look";
 import { needMicrophone, phoneCameToFront } from "./microphone";
-import { CAR_STATES, type CarBot, type CarEmpty, CarProblem, carStateTitles, carTeam, carWords, EMPTY_WORDS, turnStatus } from "./model";
+import { CAR_REASONS, CAR_STATES, type CarBot, type CarEmpty, CarProblem, carProblemLine, carStateTitles, carTeam, carWords, EMPTY_WORDS, turnStatus } from "./model";
 import { type CarCall, type CarCallState, type CarScreen, CarSession, type CarTeam } from "./session";
 
-/** How long a tap waits for the computer. */
-const REACH_MS = 15_000;
+/** How long "Connecting" shows before the car says that the computer can't be reached. */
+const REACH_MS = 20_000;
 
 const hostOf = (bot: Pick<Bot, "id" | "hostId">, state: AppState) => bot.hostId ?? hostOfId(bot.id, state.pairing?.serverId ?? null) ?? "";
 
@@ -65,14 +65,16 @@ export function team(): CarTeam {
   return { bots, main: main && (bots.find((bot) => bot.id === main.id) ?? carTeam([main])[0]), empty: "none" };
 }
 
-/** The computer answers, now. A phone that slept can still show "online" for a dead path, so it asks for fresh state first. */
-async function reach(host: string, wanted: () => boolean) {
-  const until = Date.now() + REACH_MS;
-  await syncForPush(REACH_MS, { prefetchChats: false });
-  while (wanted() && !isVoiceHostActive(host) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 200));
+/**
+ * This bot's own computer answers, now. A phone that slept can still show "online" for a dead path, so it asks for
+ * fresh state first. An answer from another computer says nothing about this one, and `isVoiceHostActive` alone is
+ * also true while it still connects.
+ */
+async function reach(host: string, until: number, wanted: () => boolean) {
+  const answered = await syncForPush(until - Date.now(), { prefetchChats: false, host: () => host, wanted });
   if (!wanted()) return;
   if (useApp.getState().link === "revoked") throw new CarProblem("revoked");
-  if (!isVoiceHostActive(host)) throw new CarProblem("offline");
+  if (!answered || !isVoiceHostActive(host)) throw new CarProblem("offline");
 }
 
 /** The bot's own thread: its Main chat, or its latest one on a computer without Main chats. */
@@ -96,9 +98,16 @@ export function call(bot: CarBot, tell: (state: CarCallState) => void): CarCall 
   const release = holdBackgroundLink("voice");
   const handle = trackResource("mic", "car", "live-voice", bot.host);
   const offs: (() => void)[] = [release, () => handle.release(), () => useCarCall.setState({ on: false })];
+  const until = Date.now() + REACH_MS;
+  /** The voice was heard from, or the one quiet try more is used up: what goes wrong now is said. */
+  let settled = false;
+  /** What this try listens to. */
+  const tried: (() => void)[] = [];
+  const drop = () => { for (const off of tried.splice(0)) off(); };
   const finish = () => {
     if (over) return;
     over = true;
+    drop();
     for (const off of offs) off();
     void liveWorkingSound.stop();
     live?.end();
@@ -106,15 +115,26 @@ export function call(bot: CarBot, tell: (state: CarCallState) => void): CarCall 
   };
   const fail = (problem: unknown) => {
     if (over) return;
+    // The line dropped between the computer's answer and the call's first request. "Connecting" still shows.
+    if (!settled && !(problem instanceof CarProblem) && carProblemLine(problem) === CAR_REASONS.offline && Date.now() < until) {
+      settled = true;
+      drop();
+      live?.end();
+      live = null;
+      return void connect().catch(fail);
+    }
     finish();
     tell({ status: "ended", muted, working: false, problem });
   };
-  const begin = async () => {
+  const begin = () => {
     endTalk();
     endLiveCall();
     endWatchVoice("Live voice moved to your car.");
     useCarCall.setState({ on: true });
-    await reach(bot.host, () => !over);
+    return connect();
+  };
+  const connect = async () => {
+    await reach(bot.host, until, () => !over);
     if (over) return;
     if (!team().bots.concat(team().main ?? []).some((one) => one.id === bot.id)) throw new CarProblem("gone");
     const provider = voiceSupported({ botId: bot.id }) ? selectedLiveProvider(bot.id) : null;
@@ -130,6 +150,7 @@ export function call(bot: CarBot, tell: (state: CarCallState) => void): CarCall 
     await voiceQuiet();
     if (over) return;
     if (!provider) {
+      settled = true;
       offs.push(onWithdrawal(() => fail(new CarProblem("ai"))));
       turns = byTurns(bot, chatId, { muted, tell, ended: fail });
       return;
@@ -147,11 +168,12 @@ export function call(bot: CarBot, tell: (state: CarCallState) => void): CarCall 
       words: carWords,
     });
     const level = phoneWorkingLevel(bot.id, undefined, undefined, bot.host);
-    offs.push(liveWorkingSound.onSound((ms) => next.holdMic(ms)));
+    tried.push(liveWorkingSound.onSound((ms) => next.holdMic(ms)));
     if (muted) next.toggleMute();
-    offs.push(next.subscribe((state) => {
-      if (over) return;
+    tried.push(next.subscribe((state) => {
+      if (over || live !== next) return;
       if (state.status === "ended") return fail(state.problem ?? undefined);
+      if (state.status !== "starting") settled = true;
       if (state.status === "thinking" && !state.botSound) liveWorkingSound.start(level);
       else void liveWorkingSound.stop();
       tell(state);
