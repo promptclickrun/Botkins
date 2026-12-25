@@ -351,6 +351,41 @@ async fn a_question_is_in_the_next_parts_and_gone_after_its_answer() {
     assert_eq!(waiting(), [second.as_str()], "an answered question is still shown");
 }
 
+/// A Connect card whose sign-in page expired is counted for the chat. Closed, by the person or by its bot, it no longer is, and every
+/// device is sent a state that an older app draws without a button.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_closed_connect_card_waits_for_nobody() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = start(folder.path(), &["a"], |_, _| says("Hello."));
+    let desk = Desk::default();
+    host.ws.write().add_run(Run { id: "r".into(), chat_id: "a".into(), time: 5, status: "Completed".into(), ..Run::default() });
+    host.ws.write().chat_mut("a").unwrap().messages.push(bk_state::Message {
+        role: "assistant".into(),
+        text: Some("Press Connect.".into()),
+        time: Some(6),
+        run_id: Some("r".into()),
+        ..Default::default()
+    });
+    let mut following = host.ws.notices.follow();
+    let mut kept = fresh(&host, &desk, &["a"]);
+    let mut stands = |status: &str| {
+        let card = json!({"id": "c", "botId": "ada", "toolkit": "gmail", "name": "Gmail", "status": status, "note": "Why", "updatedAt": 7, "told": true});
+        host.ws.write().run_mut("r").unwrap().extra.insert("connects".into(), json!([card]));
+        build(&mut kept, &host, &desk, host.ws.notices.take_all(&mut following), &["a"]);
+        let chats: Value = serde_json::from_str(&kept.held["chats"].json).unwrap();
+        let chat = chats.as_array().unwrap().iter().find(|chat| chat.text("id") == Some("a")).unwrap();
+        let waits: Vec<String> = chat.list("inboxActions").iter().map(|row| row.text("kind").unwrap().to_owned()).collect();
+        let page: Value = serde_json::from_str(&kept.held["chat:a"].json).unwrap();
+        let sent = page.list("runs")[0].list("connects")[0].clone();
+        assert!(sent.at("told").is_null(), "what the bot was told is the host's own");
+        (waits, sent.at("status").clone(), sent.at("closed").clone())
+    };
+    for closed in ["dismissed", "withdrawn"] {
+        assert_eq!(stands("expired"), (vec!["connection".to_owned()], json!("expired"), Value::Null));
+        assert_eq!(stands(closed), (vec![], json!("unavailable"), json!(closed)));
+    }
+}
+
 /// A chat that is looked at shows up to sixty messages with all steps of their turns, and a turn can have a thousand.
 #[cfg(debug_assertions)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

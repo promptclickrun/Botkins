@@ -30,7 +30,15 @@ export type ConnectView = {
 
 export const NOT_NOW = "Not now";
 
-export function connectView(card: Card): ConnectView {
+/** `member` is a person of the team who isn't the computer's owner. The account is the owner's, so only the owner connects or dismisses. */
+export function connectView(card: Card, member = false): ConnectView {
+  const view = ownerView(card);
+  if (!member) return view;
+  const { button, ...shown } = view;
+  return { ...shown, dismiss: false, ...(button && view.dismiss && { line: "Waiting for the computer's owner to connect " + card.name + "." }) };
+}
+
+function ownerView(card: Card): ConnectView {
   const { name } = card;
   const state = card.closed ?? card.status;
   if (state === "dismissed") return { state, title: name, line: "Dismissed", button: "Connect after all", dismiss: false };

@@ -1145,9 +1145,12 @@ export function RunCards({
   openMcpApp,
   inlineAppId,
   showTools = true,
+  member,
   onContextMenu,
 }: {
   run: Run;
+  /** The person is on the team of the chat's computer, and not its owner. */
+  member?: boolean;
   /** Apps the timeline already drew above something the person said. */
   placedApps?: ReadonlySet<string>;
   openMcpApp?: (runId: string, cardId: string) => void;
@@ -1196,7 +1199,7 @@ export function RunCards({
         </section>
       ))}
       {run.connects?.map((card) => (
-        <ConnectCard key={card.id} chatId={run.chatId} card={card} />
+        <ConnectCard key={card.id} chatId={run.chatId} card={card} member={member} />
       ))}
       {run.mcpApps?.map((card) => placedApps?.has(card.id) ? null : (
         <RunApp key={card.id} run={run} card={card} openMcpApp={openMcpApp} inlineAppId={inlineAppId} showTools={showTools} />
