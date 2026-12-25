@@ -6,7 +6,7 @@ mod common;
 use std::{collections::HashSet, sync::Arc};
 
 use bk_base::{Json, Value, json};
-use bk_core::Following;
+use bk_core::{Following, Responder};
 use bk_linksync::{
     parts::Parts,
     side::{Principal, Side},
@@ -323,6 +323,32 @@ async fn nobody_waits_for_the_fields_or_for_the_first_time_everything_is_made() 
     build(&mut kept, &host, &desk, host.ws.notices.take_all(&mut following), &["c3"]);
     assert_eq!(std::mem::take(&mut *asked.lock()), [("emotes", true), ("workflows", false)]);
     assert_eq!(shown(&kept), shown(&fresh(&host, &desk, &["c3"])));
+}
+
+/// A bot that asks stands still until it is answered, so its question is in the very next parts, and it is gone from the ones
+/// after the answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_question_is_in_the_next_parts_and_gone_after_its_answer() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = start(folder.path(), &["a"], |_, _| says("Hello."));
+    let desk = Desk::default();
+    let mut following = host.ws.notices.follow();
+    let mut kept = fresh(&host, &desk, &["a"]);
+    let mut waiting = || {
+        build(&mut kept, &host, &desk, host.ws.notices.take_all(&mut following), &["a"]);
+        let live: Value = serde_json::from_str(&kept.held["live"].json).unwrap();
+        live["requests"].as_array().unwrap().iter().map(|request| request["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    assert!(waiting().is_empty());
+
+    let question = json!({"kind": "question", "chatId": "a", "botId": "ada", "title": "Which one?", "choices": ["This", "That"]});
+    let first = host.ws.asks.guest_ask(&host.ws, question.as_object().unwrap().clone());
+    assert_eq!(waiting(), [first.as_str()], "nobody would see the question");
+    let second = host.ws.asks.guest_ask(&host.ws, question.as_object().unwrap().clone());
+    assert_eq!(waiting(), [first.as_str(), second.as_str()]);
+
+    host.ws.asks.respond(&host.ws, &first, json!({"action": "answer", "value": "This"}), &Responder { local: true, human: true, ..Responder::host() }).unwrap();
+    assert_eq!(waiting(), [second.as_str()], "an answered question is still shown");
 }
 
 /// A chat that is looked at shows up to sixty messages with all steps of their turns, and a turn can have a thousand.

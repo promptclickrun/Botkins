@@ -138,10 +138,12 @@ impl Fields {
         self.held.insert(name, (self.clock, value));
     }
 
-    /// Makes the fields again that changed: those that are [`LIVE`], or all others.
+    /// Makes the fields again that changed: those that are [`LIVE`] and what waits for the person, or all others.
     fn refresh(&mut self, ws: &Arc<Workspace>, state: &State, marks: &Marks, spent: &mut Spent, live: bool) {
         let shown = ws.registry().shown();
-        for field in shown.iter().filter(|field| !OF_LINK.contains(&field.name) && field.from.iter().any(|from| LIVE.contains(from)) == live) {
+        // What waits is marked with who asked while the state is held, so it has to be there by then.
+        let now = |field: &bk_core::Shown| field.name == "requests" || field.from.iter().any(|from| LIVE.contains(from));
+        for field in shown.iter().filter(|field| !OF_LINK.contains(&field.name) && now(field) == live) {
             if !self.held.contains_key(field.name) || field.from.iter().any(|from| marks.has(from)) {
                 self.put(field.name, (field.make)(ws, state));
                 spent.on(field.name);
