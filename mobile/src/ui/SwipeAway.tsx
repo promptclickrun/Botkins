@@ -13,8 +13,10 @@ const LEAVE_MS = 160;
 /** Longer than a stack's own dismissal: a close that was refused (unsaved changes) gets its sheet back. */
 const RETURN_MS = 600;
 
-export function SwipeAway({ close, leaves = false, style, children }: {
+export function SwipeAway({ close, leaves = false, held = false, style, children }: {
   close: () => void;
+  /** A sheet with `gestureEnabled: false`: the swipe down is off. The sideways one is Back, and stays. */
+  held?: boolean;
   /** Closing removes the surface at once, with no transition of its own: it slides off first. */
   leaves?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -61,6 +63,7 @@ export function SwipeAway({ close, leaves = false, style, children }: {
     },
   });
   const down = usePanGesture({
+    enabled: !held,
     hitSlop: { top: 0, height: EDGE_SWIPE.SHEET_GRAB_HEIGHT },
     maxPointers: 1,
     activeOffsetY: 10,

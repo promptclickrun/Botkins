@@ -361,7 +361,7 @@ test("Unified New bot uses the eligible computer even with no bots and a read-on
     return rescopeMobileResult("addBot", "fresh", route.hostId, ctx.primaryId);
   } };
   const NewBot = phoneModule("../src/features/bots/NewBot", { ...imports,
-    "expo-router": { router: { replace: target => opened.push(target) }, useLocalSearchParams: () => ({}), usePreventRemove: () => () => {} },
+    "expo-router": { router: { replace: target => opened.push(target) }, useLocalSearchParams: () => ({}), usePreventRemove: () => () => {}, useNavigation: () => ({ setOptions() {} }) },
     "react-native-keyboard-controller": { KeyboardAwareScrollView: "Scroll", KeyboardAvoidingView: "Footer" },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 24 }) },
     "react-native": { ...imports["react-native"], Alert: { alert: (_, __, actions) => actions.find(a => a.text === "Replace").onPress() } },

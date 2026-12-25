@@ -9,15 +9,22 @@ export function confirmDiscard(discard: () => void) {
   ]);
 }
 
-/** Guard native dismissal and defer any follow-up navigation until the person agrees. */
-export function useDraftExit(dirty: boolean) {
+/** A sheet with `gestureEnabled: false` still reports a swipe on it, as a try to pop it. */
+export const triedToSwipeAway = (action: { type: string }) => action.type === "POP";
+
+/** Guard native dismissal and defer any follow-up navigation until the person agrees.
+ * `held` is for a sheet that can't be swiped away: a swipe on it asks nothing. */
+export function useDraftExit(dirty: boolean, held = false) {
   const navigation = useNavigation();
   const [leaving, setLeaving] = useState(false);
-  const disable = usePreventRemove(dirty && !leaving, ({ repeat }) => confirmDiscard(() => {
-    if (!navigation.isFocused()) return;
-    setLeaving(true);
-    repeat();
-  }));
+  const disable = usePreventRemove(dirty && !leaving, ({ data, repeat }) => {
+    if (held && triedToSwipeAway(data.action)) return;
+    confirmDiscard(() => {
+      if (!navigation.isFocused()) return;
+      setLeaving(true);
+      repeat();
+    });
+  });
   const finish = (after?: () => void) => {
     if (!navigation.isFocused()) return;
     setLeaving(true);

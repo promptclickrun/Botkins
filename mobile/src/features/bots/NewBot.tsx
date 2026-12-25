@@ -1,4 +1,4 @@
-import { type Href, router, useLocalSearchParams, usePreventRemove } from "expo-router";
+import { type Href, router, useLocalSearchParams, useNavigation, usePreventRemove } from "expo-router";
 import { Bot as BotIcon, Check, Expand, FileUp, Info, Laptop, Layers, LayoutTemplate, Package, Pencil, Plus, Sparkles } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, View, useWindowDimensions } from "react-native";
@@ -18,8 +18,8 @@ import { api, attempt, callHost, hostView } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { idForHost } from "@/state/unified";
 import { BotAvatar, Button, EmptyState, Field, Group, HoldMenu, IconButton, Label, Loading, Row, Sheet, space, T, Tap, type TextPromptOptions, useTextPrompt, useTheme } from "@/ui";
-import { Studio } from "./BotStudio";
-import { confirmDiscard } from "@/ui/useDraftExit";
+import { Studio, type StudioExit } from "./BotStudio";
+import { confirmDiscard, triedToSwipeAway } from "@/ui/useDraftExit";
 import { addable } from "./agents";
 import { counter, LIMITS } from "./limits";
 import { type Starter, starterById, STARTERS } from "../../../link-host/starters.mjs";
@@ -106,8 +106,10 @@ export default function NewBot() {
     if (!creating.current) showPicker(next);
   };
   const close = () => setPicker(undefined);
+  const studio = useRef<StudioExit>(null);
   const back = () => {
-    if (picker === "importComputer") setPicker("import");
+    if (picker === "look") studio.current?.leave();
+    else if (picker === "importComputer") setPicker("import");
     else if (picker === "templates" || picker === "import") setPicker("start");
     else close();
   };
@@ -126,11 +128,17 @@ export default function NewBot() {
   const editedLook = !sameLook(look, initialLook);
   const dirty = editedText || editedName || editedLook;
   const inDetail = !!picker && hosts.length > 0;
-  const allowRemove = usePreventRemove(inDetail || dirty || busy, ({ repeat }) => {
+  const allowRemove = usePreventRemove(inDetail || dirty || busy, ({ data, repeat }) => {
     if (creating.current) return;
+    if (picker === "look" && triedToSwipeAway(data.action)) return;
     if (inDetail) return back();
     confirmDiscard(repeat);
   });
+  // The Studio holds the sheet shut, as it does on its own screen.
+  const navigation = useNavigation();
+  useEffect(() => {
+    navigation.setOptions({ gestureEnabled: picker !== "look" });
+  }, [navigation, picker]);
   // A failed provider lookup still leaves file import available.
   const [agents, setAgents] = useState<ImportableAgent[]>();
   const [reading, setReading] = useState(false);
@@ -381,7 +389,7 @@ export default function NewBot() {
   );
 
   const agent = start?.agent;
-  if (picker === "look") return <Studio key={hostId} hostId={hostId ?? null} saved={look} options={options} close={close} save={value => {
+  if (picker === "look") return <Studio key={hostId} ref={studio} hostId={hostId ?? null} saved={look} options={options} close={close} save={value => {
     selection.current++;
     setLook(value);
     close();

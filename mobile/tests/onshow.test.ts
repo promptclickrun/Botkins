@@ -50,7 +50,7 @@ test("SHEETS matches the root stack's sheet routes", () => {
   const layout = readFileSync(new URL("../src/app/_layout.tsx", import.meta.url), "utf8");
   const screens = [...layout.matchAll(/<Stack\.Screen name="([^"]+)"([^\n]*)/g)];
   assert.ok(screens.length >= 20, "expected to find at least 20 root stack screens");
-  const sheets = new Set(screens.filter(([, , options]) => /options=\{(?:tall|half)\}|\.\.\.sheet\b/.test(options)).map(([, name]) => name));
+  const sheets = new Set(screens.filter(([, , options]) => /options=\{(?:tall|half)\}|\.\.\.(?:sheet|tall|half)\b/.test(options)).map(([, name]) => name));
   const add = [...sheets].filter((name) => !SHEETS.has(name));
   const remove = [...SHEETS].filter((name) => !sheets.has(name));
   assert.deepEqual(SHEETS, sheets, `Update SHEETS in src/ui/onShow.ts. Add: ${add.join(", ") || "none"}. Remove: ${remove.join(", ") || "none"}.`);

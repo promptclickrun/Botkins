@@ -55,6 +55,7 @@ function studio(t: TestContext, available = true) {
   const { Studio } = phoneModule("../src/features/bots/BotStudio", {
     ...native,
     "expo-router": { router: {}, useLocalSearchParams: () => ({}) },
+    "@/ui/useDraftExit": { confirmDiscard: () => {}, useDraftExit: () => ({ finish: () => {} }) },
     "@/data/botLook": {
       cleanLook: (look: unknown) => look, lookOf: () => ({}), randomLook: () => ({ head: "drip", palette: "mint" }),
       sameLook: (a: { head: string; palette: string }, b: { head: string; palette: string }) => a.head === b.head && a.palette === b.palette,

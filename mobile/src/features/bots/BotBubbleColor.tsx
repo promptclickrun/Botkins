@@ -45,7 +45,7 @@ export default function BotBubbleColor() {
   };
 
   return (
-    <Sheet title="Message bubble" action="Done" onAction={() => router.back()} scroll={!dragging}>
+    <Sheet title="Message bubble" action="Done" onAction={() => router.back()} scrollEnabled={!dragging}>
       <View style={{ gap: space.lg }}>
         {/* Live bubble preview */}
         <View style={{ padding: space.lg, borderRadius: radius.lg, backgroundColor: colors.canvas, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, gap: space.sm }}>
