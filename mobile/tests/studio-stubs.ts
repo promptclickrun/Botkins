@@ -19,7 +19,7 @@ export const native = (toasts: unknown[][] = []) => ({
     AccessibilityInfo: { announceForAccessibility: () => {}, sendAccessibilityEvent: () => {} },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
   },
-  "react-native-keyboard-controller": { KeyboardAvoidingView: "KeyboardAvoidingView", useKeyboardState: () => false },
+  "react-native-keyboard-controller": { useKeyboardState: () => false, useReanimatedKeyboardAnimation: () => ({ height: { value: 0 } }) },
   "react-native-gesture-handler": { GestureHandlerRootView: "GestureRoot", GestureDetector: ({ children }: { children: ReactNode }) => children, usePanGesture: () => ({}) },
   "react-native-reanimated": {
     __esModule: true, default: { View: "AnimatedView" }, FadeIn: chain, ReduceMotion: { System: "system" },

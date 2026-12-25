@@ -7,7 +7,7 @@ import { Shuffle, Sparkles, Undo2 } from "lucide-react-native";
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type GestureResponderEvent, type LayoutChangeEvent, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
+import { useKeyboardState, useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import Animated, { ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withTiming } from "react-native-reanimated";
 import { type BotkinLook, cleanLook, colorsOf, CUSTOM, headName, hostLook, layersOf, type LookOptions, lookOf, randomLook, resolveLook, sameLook } from "@/data/botLook";
@@ -229,7 +229,13 @@ function Page({ saved, restored, options, busy, save, close, discard, hostId, ba
   const side = !!book || (!table && safe.width >= 540 && window.width / window.height > 0.82);
   const short = !side && window.height < 760;
   const low = side && window.height < 560;
+  // On its side with the keyboard up, only the bot and what is being typed fit.
+  const typing = low && keyboard;
   const bottom = Math.max(0, window.height - safe.y - safe.height);
+  // The page fills the window, so it keeps clear of the keyboard by that height. (The library's
+  // avoiding view adds nothing on a phone turned on its side.)
+  const { height: keyboardHeight } = useReanimatedKeyboardAnimation();
+  const lift = useAnimatedStyle(() => ({ paddingBottom: Math.abs(keyboardHeight.value) }));
   const panelWidth = book ? book.second.width : side ? Math.max(300, Math.round(safe.width * 0.48)) : safe.width;
   const [stage, setStage] = useState<Box>();
   const [info, setInfo] = useState<Box>();
@@ -238,7 +244,7 @@ function Page({ saved, restored, options, busy, save, close, discard, hostId, ba
   const room = stage ?? { width: side ? safe.width - panelWidth : safe.width, height: 330 };
   const size = Math.floor(row
     ? Math.max(116, Math.min(360, room.height - 8, room.width - 36 - (info?.width ?? 150)))
-    : Math.max(110, Math.min(360, room.width - 24, room.height - 8 - (info?.height ?? 120))));
+    : Math.max(110, Math.min(360, room.width - 24, room.height - 8 - (typing ? 0 : info?.height ?? 120))));
   const bodyHeight = side ? (tall?.height ?? 300) : short ? 232 : 268;
 
   const tap = (event: GestureResponderEvent) => {
@@ -288,6 +294,7 @@ function Page({ saved, restored, options, busy, save, close, discard, hostId, ba
       height={bodyHeight}
       side={side}
       short={short}
+      typing={typing}
       yours={avatars.available ? avatars.yours : []}
       onPick={pick}
       onColor={(hex) => {
@@ -307,9 +314,9 @@ function Page({ saved, restored, options, busy, save, close, discard, hostId, ba
       onAccessibilityEscape={back}
       style={{ flex: 1, backgroundColor: colors.canvas, paddingTop: safe.y, paddingLeft: safe.x, paddingRight: Math.max(0, window.width - safe.x - safe.width) }}
     >
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+      <Animated.View style={[{ flex: 1 }, lift]}>
         {/* Over an open fold each control stays on one page. */}
-        <View style={{ flexDirection: "row", paddingTop: space.sm, paddingBottom: 6 }}>
+        <View style={{ flexDirection: "row", paddingTop: space.sm, paddingBottom: 6, display: typing ? "none" : "flex" }}>
           <View style={[{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.lg }, book ? { width: book.first.width } : { flex: 1 }]}>
             {cancel}
             {undo}
@@ -318,14 +325,14 @@ function Page({ saved, restored, options, busy, save, close, discard, hostId, ba
           {book && <View style={{ width: book.second.width, marginLeft: book.second.x - book.first.x - book.first.width, alignItems: "flex-end", justifyContent: "center", paddingRight: space.lg }}>{keep}</View>}
         </View>
         <View style={{ flex: 1, flexDirection: side ? "row" : "column" }}>
-          <View style={[book ? { width: book.first.width, marginRight: book.second.x - book.first.x - book.first.width } : table ? { height: Math.max(136, table.first.y + table.first.height - safe.y - 60), marginBottom: table.second.y - table.first.y - table.first.height } : { flex: 1, minHeight: 136 }, side && { paddingBottom: bottom }]}>
+          <View style={[book ? { width: book.first.width, marginRight: book.second.x - book.first.x - book.first.width } : table ? { height: Math.max(136, table.first.y + table.first.height - safe.y - 60), marginBottom: table.second.y - table.first.y - table.first.height } : { flex: 1, minHeight: typing ? 0 : 136 }, side && !keyboard && { paddingBottom: bottom }]}>
             <View onLayout={sizeOf(setStage)} style={{ flex: 1, flexDirection: row ? "row" : "column", alignItems: "center", justifyContent: "center", gap: row ? space.md : 0, overflow: "hidden" }}>
               <Pressable onPress={tap} accessible accessibilityLabel={name + ", preview"} style={{ width: size, height: size }}>
                 <Animated.View pointerEvents="none" style={pop}>
                   {art ?? <BotAvatar look={look} size={size} animated />}
                 </Animated.View>
               </Pressable>
-              <View onLayout={sizeOf(setInfo)} style={{ alignItems: "center", gap: 2, maxWidth: row ? "55%" : "100%", paddingHorizontal: space.sm }}>
+              <View onLayout={sizeOf(setInfo)} style={{ alignItems: "center", gap: 2, maxWidth: row ? "55%" : "100%", paddingHorizontal: space.sm, display: typing ? "none" : "flex" }}>
                 <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
                   <T variant={row || low ? "title3" : "title1"} numberOfLines={1} style={{ flexShrink: 1 }}>{name}</T>
                   {made && <Badge label="New" tone="success" />}
@@ -345,11 +352,11 @@ function Page({ saved, restored, options, busy, save, close, discard, hostId, ba
           </View>
           <View
             style={[
-              { backgroundColor: colors.surface, borderTopLeftRadius: 26, borderTopRightRadius: side ? 0 : 26, paddingTop: 14, paddingBottom: keyboard ? space.sm : bottom + 10, gap: space.sm },
+              { backgroundColor: colors.surface, borderTopLeftRadius: 26, borderTopRightRadius: side ? 0 : 26, paddingTop: typing ? space.sm : 14, paddingBottom: keyboard ? space.sm : bottom + 10, gap: space.sm },
               side ? { width: panelWidth } : table ? { flex: 1 } : { flexShrink: 1 },
             ]}
           >
-            {side && tabs}
+            {side && !typing && tabs}
             {flow.shown ? (
               <View style={side ? { flex: 1 } : { height: bodyHeight, flexShrink: 1 }}>
                 <GenerateBody flow={flow} compact={keyboard || short || low} />
@@ -372,7 +379,7 @@ function Page({ saved, restored, options, busy, save, close, discard, hostId, ba
             {flow.shown ? <GenerateFooter flow={flow} /> : !side && tabs}
           </View>
         </View>
-      </KeyboardAvoidingView>
+      </Animated.View>
       <FaceMarket open={market} close={() => setMarket(false)} supported={!!options.capabilities?.includes("downloadable-faces-v1")} select={(head) => change((from) => ({ ...from, head }))} />
     </View>
   );

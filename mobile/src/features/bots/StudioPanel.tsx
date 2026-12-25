@@ -29,6 +29,8 @@ export type StudioPanelProps = {
   /** The panel sits beside the bot: grids wrap and scroll down. */
   side: boolean;
   short: boolean;
+  /** There is room for nothing but the color code being typed. */
+  typing: boolean;
   yours: readonly { id: string; name: string }[];
   onPick: (look: BotkinLook) => void;
   /** A swatch or a typed color for the open part. */
@@ -136,7 +138,7 @@ function Eyes({ look, width, height, side, onPick }: StudioPanelProps) {
 }
 
 function Colors(props: StudioPanelProps) {
-  const { look, options, part, onPart, recent, width, height, side, short, onPick, onColor, onTyped } = props;
+  const { look, options, part, onPart, recent, width, height, side, short, typing, onPick, onColor, onTyped } = props;
   const { colors } = useTheme();
   const four = colorsOf(look);
   const has = partsOf(resolveLook(look).head.id);
@@ -175,7 +177,7 @@ function Colors(props: StudioPanelProps) {
   const chips = [{ index: -1, name: "Sets" }, ...PARTS.map((name, index) => ({ index, name })).filter(({ index }) => has[index])];
   return (
     <View style={{ flex: 1 }}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ flexGrow: 1, gap: 4, paddingHorizontal: 10 }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, display: typing ? "none" : "flex" }} contentContainerStyle={{ flexGrow: 1, gap: 4, paddingHorizontal: 10 }}>
         {chips.map((chip) => {
           const on = chip.index === open;
           return (
@@ -203,8 +205,8 @@ function Colors(props: StudioPanelProps) {
         </View>
       ) : (
         <Body side={side}>
-          <Swatches key={"swatches" + open} name={PARTS[open]} value={four[open]} swatches={swatchesFor(open, recent)} side={side} onColor={onColor} onTyped={onTyped} />
-          <ColorSliders key={"sliders" + open} label={PARTS[open]} value={four[open]} short={short} onStart={props.onDragStart} onChange={props.onDrag} onEnd={props.onDragEnd} />
+          <Swatches key={"swatches" + open} name={PARTS[open]} value={four[open]} swatches={swatchesFor(open, recent)} side={side} typing={typing} onColor={onColor} onTyped={onTyped} />
+          {!typing && <ColorSliders key={"sliders" + open} label={PARTS[open]} value={four[open]} short={short} onStart={props.onDragStart} onChange={props.onDrag} onEnd={props.onDragEnd} />}
         </Body>
       )}
     </View>
@@ -221,11 +223,11 @@ function Body({ side, children }: { side: boolean; children: ReactNode }) {
   );
 }
 
-function Swatches({ name, value, swatches, side, onColor, onTyped }: { name: string; value: string; swatches: readonly string[]; side: boolean; onColor: (hex: string) => void; onTyped: (hex?: string) => void }) {
+function Swatches({ name, value, swatches, side, typing, onColor, onTyped }: { name: string; value: string; swatches: readonly string[]; side: boolean; typing: boolean; onColor: (hex: string) => void; onTyped: (hex?: string) => void }) {
   const { colors } = useTheme();
   const items = (
     <>
-      {swatches.map((hex) => {
+      {(typing ? [] : swatches).map((hex) => {
         const on = hex === value;
         return (
           <Tap
