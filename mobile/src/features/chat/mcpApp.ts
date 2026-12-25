@@ -4,13 +4,14 @@
 // The view is one page in a web view, built by `mcpAppPage`: the app's own head comes first (the
 // policy made from the origins the view's server declared, and a guard), then the view's markup. An
 // MCP App talks to `window.parent` by postMessage; in a web view the page is its own parent, so
-// `MCP_APP_BRIDGE` (injected before the page's code runs) sends what the page posts to the app
-// instead, and the app answers with message events from that same parent. `createMcpHost` speaks the
-// host's side of MCP Apps ("ui/initialize", then the tool's input and result, the view's tool calls
-// and resource reads, links, size, display mode and theme), with the calls themselves given by the
-// screen. `MCP_APP_MEASURE` also tells the screen how much of the page doesn't fit, since a page may
-// never report a size, or report the room it was given while more of it is clipped. When a page
-// can't be read in the chat, `resultLinks` finds a list of links in the tool's result to draw instead.
+// `MCP_APP_BRIDGE` (run before the page's code: injected on iPhone, in the page's head on Android)
+// sends what the page posts to the app instead, and the app answers with message events from that
+// same parent. `createMcpHost` speaks the host's side of MCP Apps ("ui/initialize", then the tool's
+// input and result, the view's tool calls and resource reads, links, size, display mode and theme),
+// with the calls themselves given by the screen. `MCP_APP_MEASURE` also tells the screen how much of
+// the page doesn't fit, since a page may never report a size, or report the room it was given while
+// more of it is clipped. When a page can't be read in the chat, `resultLinks` finds a list of links in
+// the tool's result to draw instead.
 import type { McpAppView, McpToolResult } from "@/link/types";
 import { REST_PAGE } from "../../ui/frame";
 
@@ -186,15 +187,17 @@ export const mcpAppUrl = (cardId: string) => "http://mcpview-" + cardId.toLowerC
 /**
  * The page the web view loads: the app's head first, so the policy holds before anything of the view's,
  * then the view's markup in the body (its own head and body tags are read there as their contents).
+ * `scripts` is what must run before the view's own, where the web view can't be relied on to inject it.
  */
-export function mcpAppPage(view: McpAppView, nestedGuard: string): string {
+export function mcpAppPage(view: McpAppView, nestedGuard: string, scripts = ""): string {
   const head =
     '<meta charset="utf-8">' +
     '<meta http-equiv="Content-Security-Policy" content="' + mcpAppCsp(view.csp) + '">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">' +
     // The app's theme reaches the view through MCP Apps' host context; the page's defaults follow the phone.
     "<style>:root{color-scheme:light dark}html,body{margin:0;background:transparent}</style>" +
-    "<script>" + nestedGuard + "</script>";
+    "<script>" + nestedGuard + "</script>" +
+    (scripts && "<script>" + scripts + "</script>");
   // A shadow root made from markup would hide a frame from the guard: the attribute that makes one is renamed, as on the computer.
   return "<!doctype html><html><head>" + head + "</head><body>" + String(view.html ?? "").replace(/shadowroot/gi, "data-no-shadowroot") + "</body></html>";
 }
@@ -263,6 +266,9 @@ export const MCP_APP_BRIDGE = String.raw`(() => {
   Object.defineProperty(window, "postMessage", { value: (message) => { try { relay.postMessage(stringify(message)); } catch (e) {} }, configurable: false, writable: false });
   Object.defineProperty(window, "__botkinsMcp", { value: (text) => { try { fire(new Event("message", { data: parse(text), source: window, origin: "null" })); } catch (e) {} }, configurable: false, writable: false });
 })();true;`;
+
+/** All that runs in the page before its own code. */
+export const MCP_APP_SCRIPTS = MCP_APP_BRIDGE + MCP_APP_REST + MCP_APP_MEASURE;
 
 /** The script the app runs in the page to hand it one message. */
 export const deliver = (message: object) => "window.__botkinsMcp(" + JSON.stringify(JSON.stringify(message)) + ");true;";

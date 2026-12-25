@@ -3,7 +3,7 @@ import { test, type TestContext } from "node:test";
 import { act, createContext, createElement as el, type ReactNode } from "react";
 import type { McpAppCard, McpAppView } from "../src/link/types";
 import { appSurface, repeatsName } from "../../desktop/src/shared/statusSurface";
-import { deliver } from "../src/features/chat/mcpApp";
+import { deliver, MCP_APP_SCRIPTS } from "../src/features/chat/mcpApp";
 import { useMcpStage } from "../src/features/chat/mcpStage";
 import * as cover from "../src/ui/cover";
 import * as frame from "../src/ui/frame";
@@ -38,7 +38,7 @@ const motion = {
 };
 const CAP = 257; // 56% of the 460 points of room.
 
-type Options = { rich?: boolean; supported?: boolean; visible?: boolean; quiet?: boolean; scale?: number; load?: () => Promise<McpAppView> };
+type Options = { rich?: boolean; supported?: boolean; visible?: boolean; quiet?: boolean; scale?: number; os?: "ios" | "android"; load?: () => Promise<McpAppView> };
 // Compile the real card, bridge and stage store. Stub native controls, the status renderer and the computer.
 async function render(t: TestContext, options: Options = {}) {
   useMcpStage.setState({ open: {}, room: {} });
@@ -76,7 +76,7 @@ async function render(t: TestContext, options: Options = {}) {
     },
     "./A2uiSurface": { A2uiSurface: ({ surface }: { surface: ReturnType<typeof appSurface> }) =>
       el("View", {}, surface.components.map((c: any) => (c.text || c.label) && el("T", { key: c.id }, c.text || c.label))) },
-  });
+  }, options.os);
   const shownCard = { ...card, ...(options.quiet && { quiet: true }) };
   const chat = { scrolledAway: false, resting: false };
   /** Something else that moves in the chat. */
@@ -142,6 +142,17 @@ test("a saved app is interactive in the feed, with one slim header and no model 
   assert.deepEqual(context().safeAreaInsets, { top: 0, right: 0, bottom: 0, left: 0 });
   assert.deepEqual(told().filter(message => message.method?.startsWith("ui/notifications/tool")).map(message => message.params), [{ arguments: view.input }, view.result]);
   assert.ok(web().props.accessibilityLabel.endsWith(APP));
+});
+
+// Android may inject a script after the page's own has run (#1427), so there the host's scripts are part of the page.
+test("Android has the host's scripts in the page's head, and iPhone has them injected", async t => {
+  const ios = (await render(t, { os: "ios" })).web().props;
+  assert.equal(ios.injectedJavaScriptBeforeContentLoaded, MCP_APP_SCRIPTS);
+  assert.ok(!ios.source.html.includes("__botkinsMcp"), "iPhone's page is as it was");
+  const android = (await render(t, { os: "android" })).web().props;
+  assert.equal(android.injectedJavaScriptBeforeContentLoaded, undefined, "never twice in one page");
+  const at = android.source.html.indexOf(MCP_APP_SCRIPTS);
+  assert.ok(at > 0 && at < android.source.html.indexOf(view.html), "before anything of the view's");
 });
 
 test("a server name that repeats the title is not a second line, and summaries never appear", () => {

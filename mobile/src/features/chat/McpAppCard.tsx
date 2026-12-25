@@ -16,7 +16,7 @@ import { appSurface, repeatsName } from "../../../../desktop/src/shared/statusSu
 import { LinearGradient } from "expo-linear-gradient";
 import { AppWindow, Maximize2, X } from "lucide-react-native";
 import { createContext, type ReactNode, type RefObject, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Alert, Keyboard, Linking, StyleSheet, View, type ViewInstance } from "react-native";
+import { Alert, Keyboard, Linking, Platform, StyleSheet, View, type ViewInstance } from "react-native";
 import { Portal } from "react-native-teleport";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import type { McpAppCard as Card, McpAppView, McpToolResult } from "@/link/types";
@@ -28,7 +28,7 @@ import { allowsLoad, NESTED_FRAME_GUARD } from "@/ui/frame";
 import { openLink as openWebLink } from "@/ui/LinkHold";
 import { LoadingGrid, radius, space, T, Tap, useTheme } from "@/ui";
 import { MediaInView } from "./GifMedia";
-import { createMcpHost, deliver, inlineFit, MCP_APP_BRIDGE, MCP_APP_MEASURE, MCP_APP_REST, mcpAppPage, mcpAppUrl, type ResultLink, resultLinks, unusable, VIEW_MIN } from "./mcpApp";
+import { createMcpHost, deliver, inlineFit, MCP_APP_SCRIPTS, mcpAppPage, mcpAppUrl, type ResultLink, resultLinks, unusable, VIEW_MIN } from "./mcpApp";
 import { leaveFull, showFull, useMcpStage } from "./mcpStage";
 
 /** How long a view may take to say it is ready. */
@@ -316,7 +316,10 @@ function AppView({ chatId, card, visible, available, stage }: Omit<Props, "rich"
 
   // The page is built once for a view: a change of theme is told to it, and it stays as it is.
   const home = mcpAppUrl(card.id);
-  const source = useMemo(() => view ? { html: mcpAppPage(view, NESTED_FRAME_GUARD), baseUrl: home } : null, [view, home]);
+  // Android injects a script from `onPageStarted`, which can come after the page's own has run: the page
+  // then posts to itself and never gets ready (#1427). There the scripts are in the page's head.
+  const inHead = Platform.OS === "android";
+  const source = useMemo(() => view ? { html: mcpAppPage(view, NESTED_FRAME_GUARD, inHead ? MCP_APP_SCRIPTS : ""), baseUrl: home } : null, [view, home, inHead]);
   useEffect(() => { touched.current = false; }, [source]);
 
   const name = card.title || card.tool;
@@ -381,7 +384,7 @@ function AppView({ chatId, card, visible, available, stage }: Omit<Props, "rich"
                     source={source}
                     originWhitelist={["*"]}
                     onShouldStartLoadWithRequest={(request) => allowsLoad(request.url, request.isTopFrame !== false, home)}
-                    injectedJavaScriptBeforeContentLoaded={MCP_APP_BRIDGE + MCP_APP_REST + MCP_APP_MEASURE}
+                    injectedJavaScriptBeforeContentLoaded={inHead ? undefined : MCP_APP_SCRIPTS}
                     onMessage={(event: WebViewMessageEvent) => { if (active.current) void host?.receive(event.nativeEvent.data); }}
                     onError={() => setPhase("failed")}
                     onRenderProcessGone={() => setPhase("failed")}
