@@ -9,7 +9,7 @@ import { memberPhone, scene } from "../team-lib.mjs";
 
 const HOUR_AND_MINUTE = /\b([01]\d|2[0-3]):[0-5]\d\b/g;
 
-/** The files of a zip, by name, from a file answer ({ name, base64 }). The times in it are left out. */
+/** The files of a zip, by name, from a file answer ({ name, base64 }). The times in it are left out, those in the lines of the wiki's log too. */
 export function unzipped(answer) {
   const data = Buffer.from(answer.base64, "base64");
   const out = {};
@@ -25,7 +25,8 @@ export function unzipped(answer) {
         if (data.readUInt32LE(c + 42) === at) size = data.readUInt32LE(c + 20);
     }
     const body = data.subarray(start, start + size);
-    out[name] = (method === 8 ? inflateRawSync(body) : body).toString("utf8");
+    const text = (method === 8 ? inflateRawSync(body) : body).toString("utf8");
+    out[name] = /(^|\/)log\.md$/.test(name) ? text.replace(HOUR_AND_MINUTE, "<hm>") : text;
     at = start + size + (flags & 8 ? 16 : 0);
   }
   return out;
