@@ -38,6 +38,7 @@ export default function BubbleColor() {
           label={title}
           value={shown}
           swatches={swatches}
+          swatchLimit={swatches.length}
           onChange={setHex}
           onCommit={(next) =>
             next.toLowerCase() !== bubble.toLowerCase() &&

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { act, createElement as el } from "react";
 import { create as store } from "zustand";
 import type { Appearance } from "../src/link/types";
-import { themeById } from "../src/ui/themes";
+import { THEMES, themeById } from "../src/ui/themes";
 import { mount, phoneModule } from "./render-phone";
 
 test("a theme's color, the default and a theme change show the same in the field and the picker", async t => {
@@ -33,7 +33,7 @@ test("a theme's color, the default and a theme change show the same in the field
     "react-native": { View: "View" },
     "@/state/hooks": { useSettings: () => settings() },
     "@/state/link": { api: {}, attempt: async () => {} },
-    "@/ui": { ColorPicker, Loading: "Loading", Sheet: "Sheet", space: {}, THEMES: [themeById("botkins"), themeById("honey")], useTheme },
+    "@/ui": { ColorPicker, Loading: "Loading", Sheet: "Sheet", space: {}, THEMES, useTheme },
   }).default;
   const set = (appearance: Partial<Appearance>) => act(async () => settings.setState({ appearance }));
 
@@ -50,7 +50,13 @@ test("a theme's color, the default and a theme change show the same in the field
   };
 
   assert.equal(shown(), "#F5DDBD");
-  assert.equal(tree.findAll(node => String(node.type) === "Tap").length, 4, "both themes' light and dark bubbles");
+  const bubbles = [...new Set(THEMES.flatMap(theme => [theme.light.bubble, theme.dark.bubble]).map(hex => hex.slice(1).toUpperCase()))];
+  const offered = (root: typeof tree) => root.findAll(node => String(node.type) === "Tap").map(node => node.props.accessibilityLabel as string);
+  assert.deepEqual(offered(tree), bubbles.map(hex => "Color " + hex), "every theme's light and dark bubble");
+  // Elsewhere the picker stops at twelve: Bot Studio offers its recent colors before the suggested ones.
+  const capped = await mount(el(ColorPicker, { value: "#000000", swatches: bubbles.map(hex => "#" + hex), onChange() {}, label: "Shell" }));
+  t.after(capped.unmount);
+  assert.equal(offered(capped.root.root).length, 12);
   await set({ theme: "light", colorTheme: "honey", bubble: "theme" });
   assert.equal(shown(), themeById("honey").light.bubble.toUpperCase());
   await set({ theme: "dark", colorTheme: "honey", bubble: "theme" });

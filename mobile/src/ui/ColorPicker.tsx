@@ -30,6 +30,8 @@ export type ColorPickerProps = {
   onCommit?: (hex: string) => void;
   /** Swatches to offer, most useful first. */
   swatches?: readonly string[];
+  /** How many of them to show. */
+  swatchLimit?: number;
   /** Told when a drag starts and ends, so a scroll view around it can hold still. */
   onDragging?: (dragging: boolean) => void;
   /** What the color is for, for screen readers: "Shell". */
@@ -38,7 +40,7 @@ export type ColorPickerProps = {
 
 const percent = (unit: number) => Math.round(unit * 100) + "%";
 
-export function ColorPicker({ value: given, onChange, onCommit, swatches = [], onDragging, label }: ColorPickerProps) {
+export function ColorPicker({ value: given, onChange, onCommit, swatches = [], swatchLimit = 12, onDragging, label }: ColorPickerProps) {
   const { colors, control } = useTheme();
   // Themes write their colors in capitals. Read either case, so every part here shows the same color.
   const value = parseHex(given) ?? "#000000";
@@ -161,7 +163,7 @@ export function ColorPicker({ value: given, onChange, onCommit, swatches = [], o
     setHeight(squareHeight(event.nativeEvent.layout.width));
   };
 
-  const shown = [...new Set(swatches.map(parseHex).filter(isHex))].slice(0, 12);
+  const shown = [...new Set(swatches.map(parseHex).filter(isHex))].slice(0, swatchLimit);
 
   return (
     <View style={{ gap: space.lg }}>
