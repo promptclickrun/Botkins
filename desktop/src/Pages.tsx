@@ -109,6 +109,8 @@ export type MenuItem =
       label: string;
       /** What it does, where the label can't say it all: on hover, and to a screen reader. */
       about?: string;
+      /** A quieter second line, such as a time. */
+      detail?: string;
       icon?: LucideIcon;
       run?: () => void;
       danger?: boolean;
@@ -219,7 +221,7 @@ function Menu({ request, close }: { request: MenuRequest; close: () => void }) {
             ) : (
               item.icon && <item.icon size={15} />
             )}
-            <span>{item.label}</span>
+            <span>{item.label}{item.detail && <small>{item.detail}</small>}</span>
             {item.submenu && <ChevronRight size={14} className="menu-more" />}
           </button>
         ),

@@ -28,15 +28,29 @@
 .artifact-preview-image { display: block; max-width: 100%; max-height: 160px; margin: 0 auto; object-fit: contain; }
 .artifact-preview-media { width: 100%; max-height: 160px; }
 .artifact-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-/* An HTML file's preview: the page rendered, its source a toggle away. */
-.artifact-page { margin-top: .6rem; display: flex; flex-direction: column; gap: .5rem; }
-.artifact-page .html-frame { --frame-cap: 520px; border-radius: 6px; overflow: hidden; }
-.artifact-page-toggle { display: flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--sunken); align-self: flex-start; }
-.artifact-page-toggle button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: .74rem; font-weight: 600; padding: 4px 12px; border-radius: 999px; cursor: pointer; transition: transform 80ms ease, background-color 80ms ease; }
-.artifact-page-toggle button.selected { background: var(--canvas); color: var(--ink); }
-.artifact-page-toggle button:active { transform: scale(0.96); background: color-mix(in srgb, var(--line) 60%, transparent); }
-.artifact-source { max-height: 420px; }
-.artifact-page-note { margin: 0; font-size: .74rem; color: var(--muted); }
+/* An HTML file as its page (src/PageView.tsx). Its controls are in the pane's header (desk/workpane.css). */
+.page-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.page-bar { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
+.page-strip { flex: none; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 12px; padding: 6px 12px; background: var(--sunken); color: var(--ink); font-size: calc(13px * var(--text-scale, 1)); }
+.page-chip { min-height: 32px; padding: 0 14px; border-radius: 16px; background: var(--ink); color: var(--canvas); font: 620 calc(13px * var(--text-scale, 1)) / 1.2 var(--face-display); }
+.page-well { position: relative; flex: 1; min-height: 0; overflow: hidden; display: flex; }
+.page-well > .loading-grid-region, .page-well > .html-frame.failed { margin: auto; }
+.page-well:is([data-size="phone"], [data-size="tablet"]) { background: var(--sunken); }
+.page-sheet { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; background: var(--canvas); }
+.page-sheet[hidden] { display: none; }
+[data-size="phone"] > .page-sheet { border-radius: 28px; }
+[data-size="tablet"] > .page-sheet { border-radius: 18px; }
+.page-well:is([data-size="phone"], [data-size="tablet"]) > .page-sheet { overflow: hidden; box-shadow: 0 0 0 1px var(--line), 0 8px 24px rgb(10 20 60 / .14); }
+.page-sheet .html-frame { height: 100%; --frame-cap: none; }
+.page-sheet .html-frame:not(.failed) iframe { height: 100% !important; max-height: none; }
+.page-code { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--sunken); }
+.page-code > p { margin: 0; padding: 8px 16px; font-size: calc(13px * var(--text-scale, 1)); color: var(--muted); }
+.page-code > .code-view { flex: 1; min-height: 0; border-radius: 0; }
+/* Gone in a moment, and never in the way of a press. */
+.page-note { position: absolute; top: 12px; left: 50%; translate: -50% 0; margin: 0; padding: 8px 16px; border-radius: 18px; background: var(--ink); color: var(--canvas); font: 620 calc(13px * var(--text-scale, 1)) / 1.3 var(--face-display); white-space: nowrap; pointer-events: none; }
+.page-note:empty { opacity: 0; }
+/* In Files, under the tree. */
+.files-preview-body .page-view { height: 100%; min-height: 260px; margin: 0 -10px -10px; }
 
 .pr-panel { overflow: auto; height: 100%; box-sizing: border-box; padding: 16px; overflow-wrap: anywhere; }
 .pr-panel h3 { margin: 22px 0 8px; }

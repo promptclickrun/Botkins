@@ -118,6 +118,26 @@ button.work-name:hover { background: color-mix(in srgb, var(--face-ink) 6%, tran
   cursor: pointer;
 }
 .work-round:hover { background: color-mix(in srgb, var(--face-ink) 6%, transparent); }
+.work-round[aria-pressed="true"] { background: var(--face-ink); color: var(--face-base); }
+
+/* A page's controls (src/PageView.tsx), between the title and Close. */
+.page-tools { flex: none; display: flex; align-items: center; gap: 2px; }
+.page-tools:empty { display: none; }
+.work-pane[data-page] .work-head { padding-bottom: 10px; border-bottom: 1px solid var(--face-hairline); }
+.page-sizes { flex: none; display: flex; padding: 2px; margin-right: 4px; border-radius: 18px; background: color-mix(in srgb, var(--face-ink) 7%, transparent); }
+.page-sizes button {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 16px;
+  background: none;
+  color: var(--face-ink);
+  font: 620 calc(13px * var(--text-scale, 1)) / 1.2 var(--face-display);
+  cursor: pointer;
+}
+.page-sizes button[aria-pressed="true"] { background: var(--face-base); box-shadow: 0 1px 3px rgb(10 20 60 / .18); }
+.page-sizes button:focus-visible { outline: 3px solid var(--face-focus); outline-offset: -2px; }
+.page-size-menu { display: none; }
 .pane-dot {
   flex: none;
   width: 8px;
@@ -322,10 +342,6 @@ button.work-author[aria-pressed="true"] { background: var(--face-selection); col
 .work-pane .pane-body.file .artifact-preview { padding: 4px var(--work-pad) 16px; overflow: auto; font-size: calc(14px * var(--text-scale, 1)); }
 .work-pane .pane-body.file .artifact-preview-image,
 .work-pane .pane-body.file .artifact-preview-media { max-height: 100%; width: auto; max-width: 100%; margin: 0 auto; border-radius: var(--face-radius-card); }
-.work-pane .pane-body.file .artifact-page-toggle { margin: 0 var(--work-pad) 4px; }
-.work-pane .pane-body.file .artifact-page .html-frame { flex: 1; min-height: 0; border-radius: 0; --frame-cap: none; }
-.work-pane .pane-body.file .artifact-page .html-frame iframe { height: 100% !important; max-height: none; }
-.work-pane .pane-body.file .artifact-source { flex: 1; min-height: 0; max-height: none; }
 
 /* The window's own details: the bot's profile (desk/WorkDetail.tsx). */
 .work-hosted,
@@ -343,7 +359,16 @@ button.work-author[aria-pressed="true"] { background: var(--face-selection); col
 .conversation[data-work="split"] .composer-bar { flex-wrap: wrap; }
 .conversation.with-side .composer-actions { margin-left: auto; }
 
+/* No room for three sizes beside the title: one button with a menu. Then the buttons close up. */
+@container work (max-width: 640px) {
+  .page-sizes { display: none; }
+  .page-size-menu { display: grid; }
+}
 @container work (max-width: 460px) {
+  .work-pane[data-page] .work-head { gap: 0; padding-right: 8px; }
+  .work-pane[data-page] .work-round { width: 36px; }
+  .work-pane[data-page] button.work-name { padding: 0 4px; gap: 2px; }
+  .page-tools { gap: 0; }
   .work-head { padding-left: 8px; }
   .work-by { padding-inline: 8px 12px; }
   .work-action { padding-inline: 14px; }

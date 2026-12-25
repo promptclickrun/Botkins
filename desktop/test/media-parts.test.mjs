@@ -6,7 +6,7 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { findPathSpans } from "../desktop/path-detector.mjs";
-import { INLINE_PICTURE_MAX, isPicture, isVisualMedia, mediaPlaces, pathMarkup, readsWhole, visualMediaFromFound } from "../src/mediaParts.ts";
+import { aloneOnLine, INLINE_PICTURE_MAX, isPicture, isVisualMedia, mediaPlaces, pathMarkup, readsWhole, visualMediaFromFound } from "../src/mediaParts.ts";
 
 test("GIFs within the upload limit keep their animation when a thumbnail would be static", () => {
   const size = 25 * 1024 * 1024;
@@ -31,7 +31,7 @@ function drawn(text, known, there = known) {
   const flat = [];
   const walk = (node) => {
     if (node.type === "chatMedia") flat.push({ media: found[node.data.hProperties["data-chat-media"]].media.path });
-    else if (node.type === "chatFile") flat.push({ link: node.children[0].value });
+    else if (node.type === "chatFile") flat.push({ link: node.children[0].value, ...(node.data.hProperties["data-chat-page"] && { page: true }) });
     else if (node.type === "text" || node.type === "inlineCode") flat.push(node.value);
     else for (const child of node.children ?? []) walk(child);
   };
@@ -41,6 +41,20 @@ function drawn(text, known, there = known) {
 const shownText = (flat) => flat.filter((part) => typeof part === "string").join("");
 const media = (flat) => flat.filter((part) => typeof part === "object" && part.media).map((part) => part.media);
 const links = (flat) => flat.filter((part) => typeof part === "object" && part.link);
+
+test("a page's path on a line of its own is a card, once; in a sentence it stays a link", () => {
+  const page = "/work/covers.html";
+  const pagesIn = (text) => links(drawn(text, [], [page, "/work/notes.txt"])).map((part) => !!part.page);
+  assert.deepEqual(pagesIn("Your page:\n\n`" + page + "`"), [true]);
+  assert.deepEqual(pagesIn("Your page:\n" + page + "\nand again\n" + page), [true, false]);
+  assert.deepEqual(pagesIn("I wrote " + page + " for you."), [false]);
+  assert.deepEqual(pagesIn("/work/notes.txt"), [false]);
+  // Sent as well: the attachment is the card.
+  const sent = drawn("MEDIA:" + page + "\n\n" + page, [page]);
+  assert.deepEqual(media(sent), [page]);
+  assert.deepEqual(links(sent).map((part) => !!part.page), [false]);
+  assert.ok(aloneOnLine("a\n**/x.html**\nb", { start: 4, end: 11 }));
+});
 
 test("a reply with MEDIA: lines draws each picture where it was written, and no raw line", () => {
   // The shape of the owner's report of 2026-11-20: pictures in the chat's own session folder, each

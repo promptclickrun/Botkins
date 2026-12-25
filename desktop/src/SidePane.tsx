@@ -7,7 +7,7 @@
 import { revealWord } from "./revealWord";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { Activity, AppWindow, ArrowLeft, ArrowRight, AtSign, ChevronDown, Ellipsis, ExternalLink, File, FileAudio, FileImage, FileText, FileVideo, Folder, GitFork, GitPullRequest, Globe, Info, Layers, ListChecks, Maximize2, Monitor, MonitorUp, Pin, PinOff, Pencil, RotateCw, Smartphone, Table2, Trash2, TriangleAlert, Users, WrapText, X, type LucideIcon } from "lucide-react";
+import { Activity, AppWindow, ArrowLeft, ArrowRight, AtSign, ChevronDown, Copy, Ellipsis, ExternalLink, File, FileAudio, FileImage, FileText, FileVideo, Folder, GitFork, GitPullRequest, Globe, Info, Layers, ListChecks, Maximize2, Monitor, MonitorUp, Pin, PinOff, Pencil, RotateCw, Share, Smartphone, Table2, Trash2, TriangleAlert, Users, WrapText, X, type LucideIcon } from "lucide-react";
 import { useMenu } from "./Pages";
 import { usePanelRows, useRunDetail } from "./windowHistory";
 import A2uiSurface from "./A2uiSurface";
@@ -27,7 +27,10 @@ import { isPanelFullscreenShortcut } from "./panelOpen";
 import { MOD } from "./places";
 import HtmlFrame, { type FrameAuthors } from "./HtmlFrame";
 import LoadingGrid from "./LoadingGrid";
-import { type ArtifactPick, isHtmlFile, isMarkdownFile, isPdfFile, openRoute, pickArtifact, readWholePage } from "./shared/htmlFile";
+import { PageView } from "./PageView";
+import { PAGE_PREVIEW, pageTitle } from "./shared/pagePreview";
+import { artifactSlot } from "./shared/artifactVersion";
+import { type ArtifactPick, isHtmlFile, isMarkdownFile, isPdfFile, openRoute, pickArtifact } from "./shared/htmlFile";
 import { openMarkdown } from "./markdownSession";
 import { openPdf, registerPdfSlot, pdfHost, pdfStore } from "./pdfSession";
 import { loadPictureUrl, loadThumbnailUrl, mediaKey } from "./artifactUrls";
@@ -157,6 +160,7 @@ export type Inspect = InspectTarget & { tab: "activity" | "crew" | "route" };
 /** One worker selected from the chat's top Workers ledger. */
 export type InspectWorker = { workerId: string; seq: number };
 export type ShownFile = { item: Artifact; local: boolean };
+const fileTitle = (item?: Artifact) => (!item ? VIEWS.file.title : isHtmlFile(item) ? pageTitle(item.name) : item.name);
 const bodyId = (chatId: string, id: string) => "work-body-" + chatId + "-" + id;
 
 export default function WorkPane({
@@ -341,6 +345,10 @@ export default function WorkPane({
 
   // ---- The other views.
   const live = useLive();
+  /** The header's place for the controls of a page in front. */
+  const [pageTools, setPageTools] = useState<HTMLElement | null>(null);
+  // The files here are on the chat's computer: this one, the one in use, or one of several shown together.
+  const versioned = !!(state.remote?.using ? state.remote.using.capabilities?.includes(PAGE_PREVIEW) : !chatHost || chatHost === "local" || scopedScreen?.capabilities?.includes(PAGE_PREVIEW));
   /** The file opened from a list in the pane, over that list. */
   const [viewed, setViewed] = useState<ShownFile>();
   const pdfRequest = (item: Artifact, local: boolean) => ({ item, local, host: pdfHost(state), chatId: chat.id });
@@ -376,13 +384,13 @@ export default function WorkPane({
     if (panel) return panel.title;
     if (id === "app" && app) return app.title;
     if (id === "pdf" && pdf) return pdf.item.name;
-    if (id === "file") return (work.details.includes("file") ? viewed : preview)?.item.name ?? VIEWS.file.title;
+    if (id === "file") return fileTitle((work.details.includes("file") ? viewed : preview)?.item);
     if (id === "hosted" && hosted) return hosted.title;
     return VIEWS[id as WorkItem]?.title ?? "Work";
   };
   const items: { id: string; title: string; icon: LucideIcon; panel?: PanePanel }[] = [
     ...panels.map((panel) => ({ id: panel.id, title: panel.title, icon: KIND_ICONS[panel.kind], panel })),
-    ...(["file", "pdf", "pull", "app"] as const).filter((id) => has[id]).map((id) => ({ id, icon: VIEWS[id].icon, title: id === "file" ? preview!.item.name : titleOf(id) })),
+    ...(["file", "pdf", "pull", "app"] as const).filter((id) => has[id]).map((id) => ({ id, icon: VIEWS[id].icon, title: id === "file" ? fileTitle(preview!.item) : titleOf(id) })),
     ...(computerSeen ? [{ id: "computer", ...VIEWS.computer }] : []),
   ];
   const lists = [...(has.files ? ["files" as const] : []), "artifacts" as const].map((id) => ({ id, ...VIEWS[id] }));
@@ -521,8 +529,8 @@ export default function WorkPane({
 
   const itemBody = (id: string): ReactNode => {
     switch (id as WorkItem) {
-      case "file": return preview && <FileView state={state} file={preview} />;
-      case "files": return <FilesPanel state={state} chat={chat} preview={(item) => <ArtifactPreview item={item} host={state.remote?.using?.id ?? ""} local={false} />} />;
+      case "file": return preview && <FileView state={state} file={preview} openChat={openChat} versioned={versioned} slot={covered ? null : pageTools} />;
+      case "files": return <FilesPanel state={state} chat={chat} preview={(item) => <ArtifactPreview item={item} host={state.remote?.using?.id ?? ""} local={false} versioned={versioned} />} />;
       case "artifacts": return <ArtifactsPanel bot={bot} chat={chat} state={state} openChat={openChat} view={viewFile} />;
       case "pull": return pull && <PullRequestPanel key={pull.url} url={pull.url} />;
       case "app": return app?.view;
@@ -532,7 +540,7 @@ export default function WorkPane({
   };
   const detailBody = (id: WorkDetailId): ReactNode => {
     if (id === "hosted") return hosted && <DetailSlot />;
-    if (id === "file") return viewed && <FileView state={state} file={viewed} />;
+    if (id === "file") return viewed && <FileView state={state} file={viewed} openChat={openChat} versioned={versioned} slot={front === "file" ? pageTools : null} />;
     if (id === "chat") return !group && (
       <ChatSide
         state={state}
@@ -636,6 +644,7 @@ export default function WorkPane({
   const DETAIL_CLASS: Partial<Record<WorkDetailId, string>> = { plan: "plan chat-side-todos", activity: "inspect", crew: "inspect", route: "inspect", agents: "inspect", chat: "details", file: "file", hosted: "hosted" };
 
   const title = titleOf(front);
+  const shownFile = front === "file" ? (covered ? viewed : preview)?.item : undefined;
   // The simulator has a bar of its own, a PDF has its Share and Save, and the live screen has no author.
   const panelBy = author && shownPanel && shownPanel.kind !== "device" && shownPanel.kind !== "screen" && (
     <footer className="work-by">
@@ -659,7 +668,9 @@ export default function WorkPane({
       </div>
     </footer>
   );
+  // A page has the pane to itself: what this holds is in the header (PageActions).
   const fileBy = (file: ShownFile) => {
+    if (isHtmlFile(file.item)) return null;
     const from = botOf(file.item.botId);
     return (
       <footer className="work-by">
@@ -679,6 +690,7 @@ export default function WorkPane({
       data-layout={layout}
       data-moving={moving}
       data-view={panelInFront?.kind ?? front}
+      data-page={(shownFile && isHtmlFile(shownFile)) || undefined}
       onKeyDown={onKeyDown}
     >
       <header className="work-head">
@@ -697,6 +709,7 @@ export default function WorkPane({
           <button type="button" className="work-round" aria-haspopup="menu" aria-label={"Options for " + title} title="Options" onClick={(e) => more.show(e, title, moreItems(panelInFront))}><Ellipsis size={18} aria-hidden="true" /></button>
         )}
         {more.node}
+        <div className="page-tools" ref={setPageTools} />
         <button type="button" className="work-round work-close" aria-label={covered ? "Close " + title : "Close work"} title="Close" onClick={close}><X size={19} aria-hidden="true" /></button>
       </header>
       <div className="work-stage">
@@ -758,7 +771,8 @@ function AuthorLine({ author, lead }: { author: Bot; lead?: boolean }) {
 }
 
 /** One file, filling the pane. A file that changed on its computer is read again by its new version. */
-function FileView({ state, file }: { state: State; file: ShownFile }) {
+function FileView({ file, versioned, slot, ...rest }: FileActionsProps & { versioned: boolean; /** The header's place for a page's controls (PageView.tsx), null while this file isn't in front. */ slot: HTMLElement | null }) {
+  const { state } = rest;
   const [now, setNow] = useState(file.item);
   useEffect(() => setNow(file.item), [file.item]);
   const revision = state.artifacts?.revision;
@@ -771,34 +785,66 @@ function FileView({ state, file }: { state: State; file: ShownFile }) {
       .then((r) => { if (live && r.items[0]?.path === file.item.path) setNow(r.items[0]); }, () => {});
     return () => { live = false; };
   }, [revision, file]);
-  return <ArtifactPreview item={now} host={state.remote?.using?.id ?? ""} local={file.local} />;
+  return <ArtifactPreview item={now} host={state.remote?.using?.id ?? ""} local={file.local} versioned={versioned} slot={slot}
+    actions={(fail) => <PageActions {...rest} file={{ ...file, item: now }} fail={fail} />} />;
 }
 
 /** A file on another computer is copied here to open or save; its path means nothing on this one. */
 const elsewhereIn = (state: State, item: Artifact) => !!state.remote?.using || item.id.startsWith("rh~");
 
-function FileActions({ state, file: { item, local }, openChat }: { state: State; file: ShownFile; openChat?: (id: string, messageIndex?: number) => void }) {
-  const menu = useMenu();
+type FileActionsProps = { state: State; file: ShownFile; openChat?: (id: string, messageIndex?: number) => void };
+
+/** What a person can do with a file: `open` it in its own app, `keep` a copy or find it, and `more` in Botkins. */
+function useFileActions({ state, file: { item, local }, openChat }: FileActionsProps, fail: (problem: string) => void) {
   const [adding, setAdding] = useState(false);
-  const [problem, setProblem] = useState("");
   const away = elsewhereIn(state, item);
   const run = (work: Promise<unknown>) => {
-    setProblem("");
-    void work.catch((e) => setProblem(e instanceof Error ? e.message : String(e)));
+    fail("");
+    void work.catch((e) => fail(e instanceof Error ? e.message : String(e)));
   };
-  // An HTML file's page is already here: Open is the app the computer opens it with.
-  const open = () => run(item.url ? artifactApi().openLink(item.url) : away ? artifactApi().artifactCopy(item.id, "open") : artifactApi().openChatPath(item.path, "open"));
+  return {
+    open: () => run(item.url ? artifactApi().openLink(item.url) : away ? artifactApi().artifactCopy(item.id, "open") : artifactApi().openChatPath(item.path, "open")),
+    keep: [
+      ...(item.url || local ? [] : [{ label: "Save a copy…", icon: FileText, run: () => run(artifactApi().artifactCopy(item.id, "save")) }]),
+      ...(away || item.url ? [] : [{ label: revealWord(), icon: Folder, run: () => run(artifactApi().openChatPath(item.path, "reveal")) }]),
+    ],
+    more: [
+      ...(item.chatId && openChat && !local ? [{ label: "Go to message", icon: Info, run: () => openChat(item.chatId!, item.messageIndex) }] : []),
+      ...(canAddToProject(state) && !local ? [{ label: "Add to a project…", icon: Layers, run: () => setAdding(true) }] : []),
+    ],
+    copyPath: { label: "Copy path", icon: Copy, run: () => run(artifactApi().copyText(item.path)) },
+    dialog: adding && <AddToProjectDialog state={state} artifact={item} close={() => setAdding(false)} />,
+  };
+}
+
+function FileActions(props: FileActionsProps) {
+  const { item } = props.file;
+  const menu = useMenu();
+  const [problem, setProblem] = useState("");
+  const { open, keep, more, dialog } = useFileActions(props, setProblem);
   return <>
     {problem && <span role="alert" className="work-problem">{problem}</span>}
     <button type="button" className="work-action" onClick={open}><ExternalLink size={15} aria-hidden="true" /><span>{item.url ? "Open on claude.ai" : "Open"}</span></button>
-    <button type="button" className="work-action icon" aria-haspopup="menu" aria-label={"More for " + item.name} title="More" onClick={(e) => menu.show(e, item.name, [
-      ...(item.url || local ? [] : [{ label: "Save a copy…", icon: FileText, run: () => run(artifactApi().artifactCopy(item.id, "save")) }]),
-      ...(away || item.url ? [] : [{ label: revealWord(), icon: Folder, run: () => run(artifactApi().openChatPath(item.path, "reveal")) }]),
-      ...(item.chatId && openChat && !local ? [{ label: "Go to message", icon: Info, run: () => openChat(item.chatId!, item.messageIndex) }] : []),
-      ...(canAddToProject(state) && !local ? [{ label: "Add to a project…", icon: Layers, run: () => setAdding(true) }] : []),
-    ])}><Ellipsis size={17} aria-hidden="true" /></button>
+    <button type="button" className="work-action icon" aria-haspopup="menu" aria-label={"More for " + item.name} title="More" onClick={(e) => menu.show(e, item.name, [...keep, ...more])}><Ellipsis size={17} aria-hidden="true" /></button>
     {menu.node}
-    {adding && <AddToProjectDialog state={state} artifact={item} close={() => setAdding(false)} />}
+    {dialog}
+  </>;
+}
+
+/** The same for a page, in the pane's header: Share takes it out of Botkins, Options has the rest. */
+function PageActions({ fail, ...props }: FileActionsProps & { fail: (problem: string) => void }) {
+  const { item } = props.file;
+  const share = useMenu();
+  const options = useMenu();
+  const { open, keep, more, copyPath, dialog } = useFileActions(props, fail);
+  return <>
+    <button type="button" className="work-round" aria-haspopup="menu" aria-label="Share" title="Share"
+      onClick={(e) => share.show(e, "Share", [{ label: item.url ? "Open on claude.ai" : "Open in browser", icon: ExternalLink, run: open }, ...keep])}><Share size={18} aria-hidden="true" /></button>
+    <button type="button" className="work-round" aria-haspopup="menu" aria-label={"Options for " + item.name} title="Options"
+      onClick={(e) => options.show(e, item.name, [...more, copyPath])}><Ellipsis size={18} aria-hidden="true" /></button>
+    {share.node}
+    {options.node}
+    {dialog}
   </>;
 }
 
@@ -921,7 +967,7 @@ function ArtifactsPanel({ bot, chat, state, openChat, view }: { bot: Bot; chat: 
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
   const open = (item: Artifact) => {
     const route = openRoute(item, elsewhere(item));
-    // An HTML file opens as its rendered page here, with its source a toggle away.
+    // An HTML file opens as its rendered page here, with its code a button away.
     // A PDF opens in the editor and Markdown in its reader, from this list the same as from the chat.
     if (route === "preview" || route === "pdf" || route === "markdown") return show(item);
     void (route === "link" ? artifactApi().openLink(item.url!) : route === "copy" ? artifactApi().artifactCopy(item.id, "open") : artifactApi().openChatPath(item.path, "open")).catch(fail);
@@ -1078,69 +1124,10 @@ async function readPreviewBytes(item: Artifact, local: boolean, limit = item.siz
   return output;
 }
 
-/** An HTML file: the page rendered in a view's sandbox (the same as a bot's view), or its source. */
-function PagePreview({ item, local }: { item: Artifact; local: boolean }) {
-  const [shown, setShown] = useState<"page" | "source">("page");
-  const [read, setRead] = useState<{ text: string; frame?: string; whole: boolean } | { error: string }>();
-  const [tries, setTries] = useState(0);
-  useEffect(() => {
-    let disposed = false;
-    let frame: string | undefined;
-    setRead(undefined);
-    void readWholePage(async (offset, length) => {
-      const reply = local ? await window.botkins.previewChatPath(item.path, { offset, length }) : await artifactRead(item.id, { offset, length });
-      if (item.version && reply.artifact.version !== item.version) throw new Error("The file changed. Open it again.");
-      return { data: Uint8Array.from(atob(reply.data), (character) => character.charCodeAt(0)), nextOffset: reply.nextOffset };
-    })
-      .then(async ({ bytes, whole }) => {
-        const text = new TextDecoder().decode(bytes);
-        // A page is drawn only from its whole file: a longer one shows its start as source.
-        frame = whole ? await window.botkins.openFilePage(text).catch(() => undefined) : undefined;
-        if (disposed) return;
-        setRead({ text, frame, whole });
-      })
-      .catch((e: unknown) => {
-        if (!disposed) setRead({ error: e instanceof Error ? e.message : "Couldn't read this file." });
-      });
-    return () => {
-      disposed = true;
-      if (frame) void window.botkins.closeFilePage(frame).catch(() => {});
-    };
-  }, [item.id, item.path, local, tries]);
-  return (
-    <div className="artifact-page">
-      {read && "whole" in read && !read.whole && <p className="artifact-page-note">This page is larger than 2 MB, so it isn't drawn here. Its start is below; open or save it to see the whole page.</p>}
-      {(!read || "error" in read || read.whole) && <div className="artifact-page-toggle" role="tablist" aria-label="Show">
-        {([["page", "Page"], ["source", "View source"]] as const).map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={shown === id} className={shown === id ? "selected" : ""} onClick={() => setShown(id)}>
-            {label}
-          </button>
-        ))}
-      </div>}
-      {!read ? (
-        <LoadingGrid compact label={"Loading " + item.name} />
-      ) : "error" in read ? (
-        <div className="html-frame failed" role="status">
-          <TriangleAlert size={16} aria-hidden="true" />
-          <span>{read.error}</span>
-          <button type="button" className="secondary" onClick={() => setTries((n) => n + 1)}>
-            <RotateCw size={13} aria-hidden="true" />
-            Try again
-          </button>
-        </div>
-      ) : shown === "page" && read.frame ? (
-        <HtmlFrame key={read.frame} frame={read.frame} height={420} title={item.name} />
-      ) : (
-        <div className="artifact-preview artifact-source"><CodeView text={read.text} language="xml" wrap={false} label={item.name + " source"} /></div>
-      )}
-    </div>
-  );
-}
-
-function ArtifactPreview({ item, host, local }: { item: Artifact; host: string; local: boolean }) {
-  const key = mediaKey(item, host, local);
-  if (isHtmlFile(item)) return <PagePreview key={key} item={item} local={local} />;
-  return <FilePreview key={key} item={item} host={host} local={local} />;
+/** A page keeps its view when its file changes: only another file is another view. */
+function ArtifactPreview({ item, host, local, ...page }: { item: Artifact; host: string; local: boolean } & Omit<Parameters<typeof PageView>[0], "item" | "local">) {
+  if (isHtmlFile(item)) return <PageView key={[host, local, artifactSlot(item)].join("\u0000")} item={item} local={local} {...page} />;
+  return <FilePreview key={mediaKey(item, host, local)} item={item} host={host} local={local} />;
 }
 
 /** How much of a text file a preview reads: one piece. More is cut, and the preview says so. */

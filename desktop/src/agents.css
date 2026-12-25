@@ -178,6 +178,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.agent-menu small {
+  display: block;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
 .agent-menu hr {
   border: 0;
   border-top: 1px solid var(--line);
