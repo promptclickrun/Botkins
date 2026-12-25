@@ -5,46 +5,16 @@ on:
     branches: [ci/carplay-first-call]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: carplay-first-call
   cancel-in-progress: true
 jobs:
-  build:
-    runs-on: xcode-27
-    timeout-minutes: 90
-    env:
-      BOTKINS_CARPLAY: "1"
-      EXPO_NO_TELEMETRY: "1"
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - run: python3 ci-tmp/arm.py
-      - working-directory: mobile
-        run: xcodebuild -version && npm ci --no-audit --no-fund && npx expo prebuild --platform ios
-      - name: Build new, then old
-        run: |
-          set -o pipefail
-          build() {
-            (cd mobile && xcodebuild -workspace ios/Botkins.xcworkspace -scheme Botkins -configuration Release -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ARCHS=arm64 build) > "$RUNNER_TEMP/x.log" 2>&1 || { grep -E "error:|BUILD" "$RUNNER_TEMP/x.log" | sort -u | head -60; exit 1; }
-            mkdir -p "$RUNNER_TEMP/$1" && cp -R "$RUNNER_TEMP"/dd/Build/Products/Release-iphonesimulator/Botkins.app "$RUNNER_TEMP/$1/"
-            shasum "$RUNNER_TEMP/$1/Botkins.app/main.jsbundle"
-          }
-          build new
-          git checkout -q 4aa6363a8 -- mobile/src && python3 ci-tmp/arm.py src
-          if grep -q "host: () => host" mobile/src/features/car/index.ts; then echo "not the old code"; exit 1; fi
-          # Without this the second build kept the first one's bundle.
-          rm -rf "$RUNNER_TEMP"/dd/Build/Products/Release-iphonesimulator/Botkins.app "$RUNNER_TEMP"/dd/Build/Intermediates.noindex/Botkins.build "${TMPDIR:-/tmp}"/metro-* mobile/node_modules/.cache mobile/.expo
-          build old
-          if cmp -s "$RUNNER_TEMP/new/Botkins.app/main.jsbundle" "$RUNNER_TEMP/old/Botkins.app/main.jsbundle"; then echo "both apps have the same code"; exit 1; fi
-      - run: tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/apps.tgz" new old
-      - uses: actions/upload-artifact@v4
-        with: { name: apps, path: "${{ runner.temp }}/apps.tgz", retention-days: 1 }
   probe:
-    needs: build
     runs-on: xcode-27
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: apps, path: "${{ runner.temp }}" }
+        with: { name: apps, path: "${{ runner.temp }}", run-id: 51716883537, github-token: "${{ github.token }}" }
       - run: npm ci --prefix mobile --ignore-scripts --no-audit --no-fund && tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/apps.tgz" && bash ci-tmp/probe.sh

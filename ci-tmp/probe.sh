@@ -23,12 +23,16 @@ run() { local name=$1 secs=$2 until=$3; shift 3
   for ((i = 0; i < secs; i++)); do sleep 1; grep -qE "$until" "/tmp/$name.log" && break; done
   xcrun simctl terminate "$DEV" $ID; wait $p; }
 FAIL=0
-for KIND in old new; do
-  xcrun simctl uninstall "$DEV" $ID; xcrun simctl install "$DEV" "$RUNNER_TEMP/$KIND/Botkins.app" || exit 1
-  xcrun simctl privacy "$DEV" grant microphone $ID
-  curl -s "http://127.0.0.1:47799/line?mode=pass&ms=0"
-  run setup-$KIND 240 "PROBE [0-9]+ (ready|setup failed)" SIMCTL_CHILD_PROBE=setup
-  grep -a PROBE /tmp/setup-$KIND.log | cut -c1-600
+for KIND in new old; do
+  for TRY in 1 2 3; do
+    xcrun simctl uninstall "$DEV" $ID; xcrun simctl install "$DEV" "$RUNNER_TEMP/$KIND/Botkins.app" || exit 1
+    xcrun simctl privacy "$DEV" grant microphone $ID
+    sqlite3 "$HOME/Library/Developer/CoreSimulator/Devices/$DEV/data/Library/TCC/TCC.db" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,flags) VALUES ('kTCCServiceSpeechRecognition','$ID',0,2,2,1,0)" || true
+    curl -s "http://127.0.0.1:47799/line?mode=pass&ms=0"
+    run setup-$KIND 240 "PROBE [0-9]+ (ready|setup failed)" SIMCTL_CHILD_PROBE=setup
+    grep -a PROBE /tmp/setup-$KIND.log | cut -c1-1200
+    grep -aq "ready true" /tmp/setup-$KIND.log && break
+  done
   grep -aq "ready true" /tmp/setup-$KIND.log || { tail -c 2500 /tmp/setup-$KIND.log; tail -20 /tmp/hosts.log; FAIL=1; continue; }
   for LINE in pass:0 pass:1 pass:2 refuse:3000 refuse:6000 hang:7000 slow:700 refuse:999999999; do
     MODE=${LINE%:*}; MS=${LINE#*:}
