@@ -691,6 +691,20 @@ The owner's phone or computer reads the complete file with `artifacts.read`, kee
 
 Members, gadgets and older hosts cannot save changes to the original. `markdownReadOnly: true` on the first chunk also marks managed files, such as approved plans, and files the host cannot safely replace. Download works on the viewing device and does not write to the host. The Plan reader continues to save drafts through its own revisioned actions. Opening or saving a regular Markdown file never starts a chat turn.
 
+### An HTML page at full size (`page-preview-v1`)
+
+The computer keeps each version of an HTML page a bot sent and can draw the top of it. Without the capability a client asks none of this and shows no versions. The shapes are in `desktop/src/shared/pagePreview.ts`. A page can be 16 MiB.
+
+| Call | Answer |
+| --- | --- |
+| `artifacts.read(id, { versions: true })` | `{ versions: [{ version, time, size }] }`, newest first |
+| `artifacts.read(id, { at, offset, length })` | a piece of saved version `at`, as an ordinary chunk |
+| `artifacts.read(id, { offset, length, screen })` | the ordinary chunk. The computer notes `screen`, the box this device draws the page in |
+| `artifacts.thumbnail(id, { size, screen })` | the top of the page at `screen`'s width, or `null` when the computer has nothing to draw it with |
+
+- `screen` is `{ label, width, height, top }` in CSS pixels: a label of at most 40 characters, 200 to 4,000 each way, and at most 400 of room above the page's start.
+- An artifact with saved versions says how many in `pageVersions`.
+
 ## A project's artifacts (`project-artifacts-v1`)
 
 A project keeps a list of artifacts: `Project.artifacts?: string[]`, artifact ids, newest attached first, at most 200, left out while empty. The computer's app names the capability. Attaching changes nothing about the artifact and gives a bot nothing new.

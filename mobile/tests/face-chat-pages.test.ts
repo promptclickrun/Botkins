@@ -99,6 +99,27 @@ test("the chat and the page beside it stand on their own sides of the fold", asy
   }
 });
 
+test("an HTML file fills the chat's room, keeps its place through every posture, and no swipe closes it", async (t) => {
+  born.length = gone.length = 0;
+  const { ChatPages, backs } = load();
+  const draw = (id: string) => {
+    const box = windowOf(id);
+    box.insets.top = 20;
+    return el(ChatPages, { box, layout: faceLayout(box), typing: false, active: true, hidden: false, chat: el(Held, { name: "chat" }), pages: [{ key: "html:a", node: el(Held, { name: "page" }), close() {}, full: true }] });
+  };
+  const screen = await mount(draw("dp"));
+  t.after(screen.unmount);
+  for (const id of ["dp", "openl", "book", "table", "openp", "dp"]) {
+    await act(async () => screen.root.update(draw(id)));
+    assert.equal(screen.root.root.findAllByType("SwipeAway" as never).length, 0, id);
+    assert.equal(screen.root.root.findAllByProps({ accessibilityLabel: "Dismiss chat work" }).length, 0, id);
+    const holder = screen.root.root.findAllByType("View" as never).map((node) => flat(node.props.style)).at(-1)!;
+    assert.ok(!holder.paddingTop && !holder.paddingBottom, id);
+    assert.equal(backs.at(-1)![1], true, "Back closes it");
+  }
+  assert.deepEqual([born, gone], [["chat", "page"], []]);
+});
+
 test("a resting page shows only beside a fold", async (t) => {
   const { ChatPages } = load();
   for (const d of devices) {

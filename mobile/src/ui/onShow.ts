@@ -22,7 +22,7 @@ export const SHEETS = new Set([
   "open/share",
   "chat/new", "topic-channel", "search", "chat/section", "chat/sections", "chat/model", "node-approval", "chat/activity", "chat/route", "chat/helper", "chat/command", "chat/context", "chat/people", "chat/changes", "chat/pane", "chat/model-info", "chat/message", "chat/todos",
   "bot/new", "bot/agents", "bot/takeover", "bot/[id]/edit", "bot/[id]/bubble", "bot/[id]/instructions", "bot/[id]/memory", "bot/[id]/profile", "bot/[id]/voice", "bot/[id]/proactive-setup",
-  "today/new", "today/routine", "space/share", "space/new-panel", "space/ask", "space/notes", "space/versions", "tools/[id]", "skills/[name]", "market/app/[slug]", "market/plugin-install", "market/plugin-update", "market/add-marketplace", "market/tool", "market/hook",
+  "today/new", "today/routine", "space/share", "space/new-panel", "space/ask", "space/notes", "space/versions", "artifacts/versions", "tools/[id]", "skills/[name]", "market/app/[slug]", "market/plugin-install", "market/plugin-update", "market/add-marketplace", "market/tool", "market/hook",
   "settings/bubble", "settings/usage-export", "settings/usage-range", "settings/channels/add", "settings/team/role", "tools/import", "folders", "credentials/[id]", "wiki/edit", "wiki/export", "models/signin", "projects/add-chats", "projects/attach", "projects/job", "projects/where", "pair/index", "pair/manual", "pair/name", "join", "setup",
 ]);
 export const isSheet = (name: string) => SHEETS.has(name);
@@ -31,11 +31,14 @@ export const noSheets = () => false;
 
 /** Pages that cover the whole window, also over a sheet. */
 const COVERS = new Set(["bot/[id]/look"]);
+type Opened = { key: string; name: string; params?: object };
+/** An HTML page at full size is one too (openArtifact in src/features/artifacts/data.ts). */
+const covers = ({ name, params }: Opened) => COVERS.has(name) || (name === "artifacts/view" && (params as { page?: string } | undefined)?.page === "1");
 
 /** A page pushed from a sheet. On an iPhone or iPad it opens inside that sheet, away from the status bar. */
-export function inSheet(routes: readonly { key: string; name: string }[], key: string, sheet = isSheet): boolean {
+export function inSheet(routes: readonly Opened[], key: string, sheet = isSheet): boolean {
   const index = routes.findIndex((route) => route.key === key);
-  return index > 0 && !sheet(routes[index].name) && !COVERS.has(routes[index].name) && routes.slice(0, index).some((route) => sheet(route.name));
+  return index > 0 && !sheet(routes[index].name) && !covers(routes[index]) && routes.slice(0, index).some((route) => sheet(route.name));
 }
 
 /**

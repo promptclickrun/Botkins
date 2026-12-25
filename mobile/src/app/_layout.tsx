@@ -510,7 +510,13 @@ export default function RootLayout() {
               <Stack.Screen name="people/index" />
               <Stack.Screen name="people/[slug]" />
               <Stack.Screen name="artifacts/index" options={destination} />
-              <Stack.Screen name="artifacts/view" options={destination} />
+              {/* An HTML page (openArtifact says so) covers the window, also over a sheet, and no drag closes it. */}
+              <Stack.Screen name="artifacts/view" options={({ route }) =>
+                (route.params as { page?: string } | undefined)?.page === "1" && !shape.duo
+                  ? { ...destination, presentation: "fullScreenModal", gestureEnabled: false, fullScreenGestureEnabled: false, animation: reduceMotion ? "fade" : "slide_from_bottom" }
+                  : destination} />
+              {/* A page's saved versions (src/features/artifacts/PageVersions.tsx). */}
+              <Stack.Screen name="artifacts/versions" options={half} />
               <Stack.Screen
                 name="artifacts/gallery"
                 options={{ presentation: "fullScreenModal", headerShown: false, gestureEnabled: true, fullScreenGestureEnabled: false, animation: "fade", contentStyle: { backgroundColor: "#000" }, statusBarStyle: "light" }}

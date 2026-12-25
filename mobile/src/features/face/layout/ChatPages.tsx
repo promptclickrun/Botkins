@@ -14,7 +14,11 @@ import { SwipeAway } from "@/ui/SwipeAway";
 import { FACE_MOTION } from "../../../../../desktop/src/shared/face";
 import { type FaceLayout, place } from "./geometry";
 
-export type OpenPage = { key: string; node: ReactNode; close: () => void };
+export type OpenPage = {
+  key: string; node: ReactNode; close: () => void;
+  /** An HTML file: out to the edges, over the chat's face too, and no swipe closes it. It keeps its own safe room. */
+  full?: boolean;
+};
 
 const FILL: ViewStyle = StyleSheet.absoluteFill as ViewStyle;
 
@@ -42,6 +46,7 @@ export function ChatPages({ box, layout, typing, inside, active, hidden, pages, 
   const { work: pane, kind, fold } = layout;
   const front = pages.at(-1);
   const over = !!front && !pane;
+  const full = !!front?.full;
   const parked = kind === "table" && typing;
   const shown = !!front && !parked && !(over && hidden);
   useBackLayer("pane", () => front?.close(), active && shown);
@@ -60,8 +65,9 @@ export function ChatPages({ box, layout, typing, inside, active, hidden, pages, 
   const safe = menuBounds(box);
   const bounds = inside ? { paddingLeft: 8, paddingRight: 8, paddingTop: face, paddingBottom: 8 } : { ...safe, paddingTop: Math.max(safe.paddingTop, box.insets.top + face) };
   const workStyle: ViewStyle = pane
-    ? { ...at(pane.x, pane.width), top: 0, ...(kind === "table" ? { height: pane.y + pane.height } : { bottom: 0 }), paddingTop: pane.y,
-      paddingBottom: kind === "table" ? 0 : box.insets.bottom, backgroundColor: (!front && restingFill) || colors.canvas }
+    ? { ...at(pane.x, pane.width), top: 0, ...(kind === "table" ? { height: pane.y + pane.height } : { bottom: 0 }), paddingTop: full ? 0 : pane.y,
+      paddingBottom: kind === "table" || full ? 0 : box.insets.bottom, backgroundColor: (!front && restingFill) || colors.canvas }
+    : full ? FILL
     : { ...FILL, ...bounds, ...(!inside && { paddingLeft: bounds.paddingLeft - origin, paddingRight: bounds.paddingRight - box.insets.right }) };
 
   // Only the second page fades as it moves. The chat's text is laid out again, never stretched.
@@ -86,7 +92,7 @@ export function ChatPages({ box, layout, typing, inside, active, hidden, pages, 
       {(!!front || (!!fold && !!resting)) && (
         <View style={[workStyle, !shown && !!front && { opacity: 0 }, parked && { opacity: 0 }]} pointerEvents={(front ? shown : !parked) ? "auto" : "none"} accessibilityViewIsModal={over && shown}
           accessibilityElementsHidden={front ? !shown : parked} importantForAccessibility={(front ? shown : !parked) ? "auto" : "no-hide-descendants"} onAccessibilityEscape={front?.close}>
-          {over && <Pressable style={[FILL, { backgroundColor: colors.scrim }]} onPress={front.close} accessibilityRole="button" accessibilityLabel="Dismiss chat work" />}
+          {over && !full && <Pressable style={[FILL, { backgroundColor: colors.scrim }]} onPress={front.close} accessibilityRole="button" accessibilityLabel="Dismiss chat work" />}
           <Animated.View style={[{ flex: 1, minWidth: 0, minHeight: 0 }, fade]}>
             {!front && <Unseen hidden={parked}>{resting}</Unseen>}
             {pages.map((page) => {
@@ -95,9 +101,9 @@ export function ChatPages({ box, layout, typing, inside, active, hidden, pages, 
                 <Animated.View key={page.key} entering={motion ? FadeIn.duration(FACE_MOTION.bubble) : undefined} pointerEvents={top ? "auto" : "none"} accessibilityElementsHidden={!top}
                   importantForAccessibility={top ? "auto" : "no-hide-descendants"} style={[FILL, !top && { opacity: 0 }]}>
                   <Unseen hidden={!shown || !top}><WorkPage.Provider value={page.close}>
-                    <SwipeAway close={page.close} leaves style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+                    {page.full ? page.node : <SwipeAway close={page.close} leaves style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
                       <View style={{ flex: 1, minWidth: 0, minHeight: 0, backgroundColor: colors.canvas, overflow: "hidden", borderRadius: over ? 24 : 0 }}>{page.node}</View>
-                    </SwipeAway>
+                    </SwipeAway>}
                   </WorkPage.Provider></Unseen>
                 </Animated.View>
               );
