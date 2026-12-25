@@ -9,13 +9,13 @@ mod common;
 use std::sync::Arc;
 
 use bk_base::{Error, Map, Value, json, now_ms};
-use bk_core::{Begin, ToolSource, Turn, Workspace};
+use bk_core::{Begin, Registry, ToolSource, Turn, Workspace};
 use bk_following::{Following, Options, install, tools::Tools};
 use bk_proactive::{
     util::Fut,
     verifier::{PassCall, PassReply, PassRequest, Upkeep},
 };
-use bk_state::{Bot, Chat, Doc, Message, Run, Step, Store};
+use bk_state::{Bot, Chat, Doc, Docs, Message, Run, Step, Store};
 use common::Harness;
 
 const LONG: usize = 100_000;
@@ -151,5 +151,87 @@ async fn the_end_of_a_long_chat_is_read_without_its_history() {
     // The alerts of a chat the owner isn't part of are not read, and the places stay.
     let theirs = host.call("chats.messages", vec![json!("theirs")]).await.unwrap();
     assert_eq!(rows(&theirs), [(0, "q".to_owned()), (2, "answer".to_owned())]);
+    host.close().await;
+}
+
+/// Everyone waits while the state is held, and a workspace has thousands of chats: what they said, and the steps of their turns,
+/// stay on the disk for whoever wants to know which chat is meant, or how many messages one has.
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn a_chat_is_named_and_counted_without_its_history() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let store = Store::open(&dir.path().join("data"), bk_state::Options::default()).unwrap();
+        let mut state = store.write();
+        state.bots_mut().push(Bot::from_map(Map::from_iter([("id".into(), "pip".into()), ("name".into(), "Pip".into())])));
+        state.docs_mut(Docs::Projects).push(json!({"id": "p1", "name": "Garden"}));
+        for id in ["one", "two", "three"] {
+            let mut held = chat(id, None);
+            held.messages = (0..300).map(|at| Message::new("user", format!("message {at}"), at)).collect::<Vec<_>>().into();
+            state.add_chat(held);
+            let mut turn = run(&format!("turn-{id}"), id, 1_000);
+            turn.steps = (0..300).map(|at| Step { id: format!("s{at}"), name: Some("bash".into()), ..Step::default() }).collect::<Vec<_>>().into();
+            turn.extra.insert("connects".into(), json!([{"id": format!("card-{id}"), "toolkit": "gmail", "status": "waiting"}]));
+            state.add_run(turn);
+        }
+        drop(state);
+        store.stop().await.unwrap();
+    }
+    let registry = |_: &Arc<Workspace>, calls: &mut Registry| {
+        calls.answer("team", |_| Ok(json!({"people": [{"id": "owner", "name": "Owner"}]})));
+        calls.answer("chatPeople", |_| Ok(json!({"createdBy": "owner"})));
+        calls.answer("projectChat", |_| Ok(json!("two")));
+        calls.answer("composio.catalog", |_| Ok(json!({"toolkits": [{"slug": "gmail", "name": "Gmail"}]})));
+        calls.answer("composio.cardCheck", |call| Ok(json!({"card": call.args.0[1], "status": "waiting"})));
+    };
+    let host = Harness::over(dir, registry, |terminal| terminal, |options| options).await;
+    let store = host.ws.store().clone();
+    let read = || (store.message_page_reads(), store.step_page_reads());
+    let before = read();
+    let people = host.call("team.chatPeople", vec![json!("thr")]).await.unwrap();
+    assert_eq!(people["chat"], json!({"id": "three", "title": "three"}));
+    assert_eq!(host.call("projects.talk", vec![json!("Garden")]).await.unwrap()["after"], json!(300));
+    assert_eq!(host.call("apps.card", vec![json!("gmail"), json!("one")]).await.unwrap()["card"], json!("card-one"));
+    assert_eq!(read(), before, "a history was read");
+    host.close().await;
+}
+
+/// Which chat a person means goes by its id and its title alone, and two with one title are told apart by their ids.
+#[tokio::test]
+async fn a_chat_is_found_by_its_title_unless_two_have_it() {
+    let registry = |calls: &mut Registry| {
+        calls.answer("team", |_| Ok(json!({"people": [{"id": "owner", "name": "Owner"}]})));
+        calls.answer("chatPeople", |_| Ok(json!({"createdBy": "owner"})));
+    };
+    let host = Harness::with(registry, |terminal| terminal).await;
+    {
+        let mut state = host.ws.write();
+        for (id, title) in [("chat_aaaa", "Garden"), ("chat_bbbb", "garden"), ("chat_cccc", "Garden shed"), ("chat_dddd", "Garden gate")] {
+            state.push_chat(Chat { title: Some(title.into()), ..chat(id, None) });
+        }
+        state.push_chat(Chat { title: None, ..chat("chat_eeee", None) });
+        state.chat_mut("chat_dddd").unwrap().extra.insert("temporary".into(), true.into());
+    }
+    let ask = async |given: &str| host.call("team.chatPeople", vec![json!(given)]).await;
+    for (given, id, title) in [
+        ("chat_bbbb", "chat_bbbb", json!("garden")),
+        ("garden s", "chat_cccc", json!("Garden shed")),
+        ("chat_a", "chat_aaaa", json!("Garden")),
+        ("chat_e", "chat_eeee", Value::Null),
+    ] {
+        assert_eq!(ask(given).await.unwrap()["chat"], json!({"id": id, "title": title}), "{given}");
+    }
+    for (given, code, said) in [
+        ("Garden", "AMBIGUOUS", "More than one chat matches Garden: Garden (chat_aaaa), garden (chat_bbbb). Use its id (see `botkins chats list`)."),
+        (
+            "gar",
+            "AMBIGUOUS",
+            "More than one chat matches gar: Garden (chat_aaaa), garden (chat_bbbb), Garden shed (chat_cccc). Use its id (see `botkins chats list`).",
+        ),
+        ("Garden gate", "NOT_FOUND", "There is no chat called Garden gate. See `botkins chats list`."),
+    ] {
+        let error = ask(given).await.unwrap_err();
+        assert_eq!((error.code(), error.message()), (Some(code), said));
+    }
     host.close().await;
 }

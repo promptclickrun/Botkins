@@ -413,9 +413,8 @@ fn card_in(req: &Req, kit: &Value, chat_ref: &Value) -> Result<(String, Value)> 
         return Err(coded("NOT_FOUND", format!("There is no chat {given}. See `botkins chat list`.")));
     }
     for run in state.runs().iter().filter(|run| run.chat_id == given) {
-        let connects = run.whole();
         let mine = |card: &&Value| card.at("toolkit") == kit.at("slug") && card.text("status") != Some("withdrawn");
-        if let Some(card) = connects.list("connects").iter().rev().find(mine) {
+        if let Some(card) = run.extra.list("connects").iter().rev().find(mine) {
             return Ok((given.to_owned(), card.clone()));
         }
     }

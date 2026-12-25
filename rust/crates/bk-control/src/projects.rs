@@ -453,7 +453,7 @@ fn chat_calls(api: &mut Api) {
         }
         let ids: Vec<Value> = bots.iter().map(|entry| entry.at("id").clone()).collect();
         let chat_id = req.handler("startProjectChat", vec![Value::Array(ids), found.at("id").clone(), json!(mode), options.at("folder").clone()]).await?;
-        let made = crate::lookup::chat(&req.ws, chat_id.as_str().unwrap_or(""))?;
+        let made = crate::lookup::chat_head(&req.ws, chat_id.as_str().unwrap_or(""))?;
         let mut out = Map::new();
         out.insert("chatId".into(), chat_id);
         out.insert("project".into(), named(&found));
@@ -473,8 +473,8 @@ fn chat_calls(api: &mut Api) {
         let from = if sending { sent_from(&req, &options)? } else { None };
         let chat_id = req.handler("projectChat", vec![found.at("id").clone(), chosen.as_ref().map_or(Value::Null, |chosen| chosen.at("id").clone())]).await?;
         let id = chat_id.as_str().unwrap_or("").to_owned();
-        let chat = crate::lookup::chat(&req.ws, &id)?;
-        let before = chat.list("messages").len();
+        let chat = crate::lookup::chat_head(&req.ws, &id)?;
+        let before = req.ws.read().chat(&id).map_or(0, |chat| chat.messages.len());
         if sending {
             let words = text(options.at("message"), 32000, "the message")?;
             if crate::chat::script_in(&req, &id, &json!(words)).is_some() {
@@ -497,7 +497,7 @@ fn chat_calls(api: &mut Api) {
             }
             req.handler("send", vec![json!(id), json!(words), Value::Object(sending_options)]).await?;
         }
-        let chat = crate::lookup::chat(&req.ws, &id)?;
+        let chat = crate::lookup::chat_head(&req.ws, &id)?;
         let agent_id = if truth(chat.at("lastAgent")) { chat.at("lastAgent").clone() } else { chat.at("botId").clone() };
         let agent = crate::lookup::bots(&req.ws).into_iter().find(|entry| entry.at("id") == &agent_id);
         let mut out = Map::new();
@@ -716,7 +716,7 @@ fn job_calls(api: &mut Api) {
         let ids = req.handler("startProjectJob", vec![found.at("id").clone(), Value::Object(start)]).await?;
         let mut jobs = Vec::new();
         for id in ids.as_array().into_iter().flatten() {
-            jobs.push(job_view(&req, &crate::lookup::chat(&req.ws, id.as_str().unwrap_or(""))?));
+            jobs.push(job_view(&req, &crate::lookup::chat_head(&req.ws, id.as_str().unwrap_or(""))?));
         }
         Ok(json!({"project": named(&found), "jobs": jobs}))
     });

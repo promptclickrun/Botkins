@@ -150,12 +150,8 @@ pub async fn selection(req: &Req, reference: &Value, options: Option<Value>) -> 
     Ok(view([("model", Some(found.at("id").clone())), ("provider", Some(found.at("provider").clone())), ("source", when_set(found.at("source")))]))
 }
 
-/// The chat as the workspace keeps it, with its messages; "Unknown chat" when there is none (`workspace.chat`).
-pub fn chat(ws: &Workspace, id: &str) -> Result<Value> {
-    ws.read().chat(id).map(|chat| chat.whole()).ok_or_else(|| bk_base::Error::new("Unknown chat"))
-}
-
-/// The chat without its messages, for a call that doesn't read them: none of them is read from the disk.
+/// The chat as the workspace keeps it, without its messages: none of them is read from the disk. "Unknown chat" when there is
+/// none (`workspace.chat`).
 pub fn chat_head(ws: &Workspace, id: &str) -> Result<Value> {
     ws.read().chat(id).map(|chat| Value::Object(bk_state::Doc::to_map(chat))).ok_or_else(|| bk_base::Error::new("Unknown chat"))
 }
