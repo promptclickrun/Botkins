@@ -1,4 +1,4 @@
-import { type Href, router, useLocalSearchParams, useNavigation, usePreventRemove } from "expo-router";
+import { type Href, router, useLocalSearchParams, usePreventRemove } from "expo-router";
 import { Bot as BotIcon, Check, Expand, FileUp, Info, Laptop, Layers, LayoutTemplate, Package, Pencil, Plus, Sparkles } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, View, useWindowDimensions } from "react-native";
@@ -18,13 +18,14 @@ import { api, attempt, callHost, hostView } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { idForHost } from "@/state/unified";
 import { BotAvatar, Button, EmptyState, Field, Group, HoldMenu, IconButton, Label, Loading, Row, Sheet, space, T, Tap, type TextPromptOptions, useTextPrompt, useTheme } from "@/ui";
-import { Studio, type StudioExit } from "./BotStudio";
-import { confirmDiscard, triedToSwipeAway } from "@/ui/useDraftExit";
+import { Studio } from "./BotStudio";
+import { confirmDiscard } from "@/ui/useDraftExit";
 import { addable } from "./agents";
 import { counter, LIMITS } from "./limits";
 import { type Starter, starterById, STARTERS } from "../../../link-host/starters.mjs";
 import { suggestedNamesForStarter, templateContentsLabel } from "@/features/chat/starterPrompts";
 import { PROACTIVE_TEAM } from "./proactive";
+import type { Draft } from "../../../../desktop/src/shared/botStudio";
 
 type Start = { key: string; name: string; role: string; instructions: string; summary?: string; look?: BotkinLook; avatar?: BotInput["avatar"]; bundle?: BotInput["bundle"]; note?: string; agent?: ImportableAgent; starter?: string };
 type Detail = "start" | "templates" | "import" | "computer" | "importComputer" | "look" | "names" | "instructions" | "about" | "included";
@@ -106,10 +107,8 @@ export default function NewBot() {
     if (!creating.current) showPicker(next);
   };
   const close = () => setPicker(undefined);
-  const studio = useRef<StudioExit>(null);
   const back = () => {
-    if (picker === "look") studio.current?.leave();
-    else if (picker === "importComputer") setPicker("import");
+    if (picker === "importComputer") setPicker("import");
     else if (picker === "templates" || picker === "import") setPicker("start");
     else close();
   };
@@ -117,6 +116,8 @@ export default function NewBot() {
   const prompt = useTextPrompt();
   const [look, setLook] = useState<BotkinLook>(() => randomLook({ capabilities: options.capabilities }));
   const [initialLook, setInitialLook] = useState(look);
+  // A look left in Bot Studio without Save, until Undo takes it back.
+  const [restored, restore] = useState<Draft<BotkinLook>>();
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
   const [summary, setSummary] = useState("");
@@ -128,17 +129,11 @@ export default function NewBot() {
   const editedLook = !sameLook(look, initialLook);
   const dirty = editedText || editedName || editedLook;
   const inDetail = !!picker && hosts.length > 0;
-  const allowRemove = usePreventRemove(inDetail || dirty || busy, ({ data, repeat }) => {
+  const allowRemove = usePreventRemove(inDetail || dirty || busy, ({ repeat }) => {
     if (creating.current) return;
-    if (picker === "look" && triedToSwipeAway(data.action)) return;
     if (inDetail) return back();
     confirmDiscard(repeat);
   });
-  // The Studio holds the sheet shut, as it does on its own screen.
-  const navigation = useNavigation();
-  useEffect(() => {
-    navigation.setOptions({ gestureEnabled: picker !== "look" });
-  }, [navigation, picker]);
   // A failed provider lookup still leaves file import available.
   const [agents, setAgents] = useState<ImportableAgent[]>();
   const [reading, setReading] = useState(false);
@@ -389,11 +384,6 @@ export default function NewBot() {
   );
 
   const agent = start?.agent;
-  if (picker === "look") return <Studio key={hostId} ref={studio} hostId={hostId ?? null} saved={look} options={options} close={close} save={value => {
-    selection.current++;
-    setLook(value);
-    close();
-  }} />;
   if (picker === "computer" || picker === "importComputer") return (
     <Sheet key="computer" title="Computer" onClose={back}>
       <Group>
@@ -454,7 +444,7 @@ export default function NewBot() {
       <KeyboardAwareScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space.xl, gap: space.lg, paddingBottom: space.lg }}
         bottomOffset={footerHeight + space.sm} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.md }}>
-          <Tap accessibilityLabel="Open Bot Studio" onPress={() => setPicker("look")}>
+          <Tap accessibilityLabel="Open Bot Studio" onPress={() => { restore(undefined); setPicker("look"); }}>
             <BotAvatar look={look} size={Math.min(100, Math.round(width * 0.24))} />
             <View style={{ position: "absolute", bottom: 0, right: 0, width: 32, height: 32, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, alignItems: "center", justifyContent: "center" }}>
               <Pencil size={16} color={colors.ink} />
@@ -494,6 +484,11 @@ export default function NewBot() {
         </Group>
         {!!included && !bundlesSupported && <T variant="footnote" color="muted">Update the app on your computer to include these items when creating this bot.</T>}
       </KeyboardAwareScrollView>
+      {picker === "look" && <Studio key={hostId} modal hostId={hostId ?? null} saved={look} restored={restored} options={options} close={close} save={value => {
+        selection.current++;
+        setLook(value);
+        close();
+      }} discard={draft => showToast("Changes discarded", "info", { label: "Undo", run: () => { restore(draft); setPicker("look"); } })} />}
     </Sheet>
   );
 }

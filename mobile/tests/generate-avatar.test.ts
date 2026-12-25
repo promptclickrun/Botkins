@@ -1,21 +1,13 @@
-// Generate avatar in Bot Studio: the real Studio and panel, compiled for the phone, with native views stubbed.
+// Generate avatar in Bot Studio: the real Studio and generator, compiled for the phone, with native views stubbed.
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { act, createElement as el, type ReactNode } from "react";
+import { act, createElement as el } from "react";
 import { mount, phoneModule } from "./render-phone";
+import { native } from "./studio-stubs";
 
 const PNG = "data:image/png;base64,iVBORw0KGgo=";
 type Try = { id: string; name: string; preview: string; token: string };
 type Pending = { description: string | { refine: string }; signal: AbortSignal; progress?: (step: number) => void; resolve: (made: Try) => void; reject: (error: Error) => void };
-
-const icons = new Proxy({}, { get: (_, key) => String(key) });
-const chain: unknown = new Proxy(() => chain, { get: () => chain, apply: () => chain });
-const ui = new Proxy({
-  space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24 }, radius: { md: 14, lg: 20, xl: 28 }, tint: () => "",
-  useTheme: () => ({ colors: {}, dark: false, type: { callout: {} }, control: { button: { sm: 36 } } }),
-  useBackLayer: () => {},
-  Sheet: ({ children, ...props }: { children: ReactNode }) => el("Sheet", props, children),
-}, { get: (o, key) => key in o ? o[key as keyof typeof o] : String(key) });
 
 function studio(t: TestContext, available = true) {
   const pending: Pending[] = [];
@@ -34,38 +26,18 @@ function studio(t: TestContext, available = true) {
       save: (token: string) => { saves.push(token); return state.saveReply ?? Promise.resolve("face-" + token); },
     }),
   };
-  const native = {
-    "react-native": {
-      View: "View", ScrollView: "ScrollView", Pressable: "Pressable", TextInput: "TextInput",
-      StyleSheet: { absoluteFill: {}, hairlineWidth: 1 },
-      AccessibilityInfo: { announceForAccessibility: () => {}, sendAccessibilityEvent: () => {} },
-    },
-    "react-native-keyboard-controller": { KeyboardAvoidingView: "KeyboardAvoidingView" },
-    "react-native-reanimated": {
-      __esModule: true, default: { View: "AnimatedView" }, FadeIn: chain, FadeOut: chain, SlideInDown: chain, SlideOutDown: chain, ReduceMotion: { System: "system" },
-      useSharedValue: (value: number) => ({ value }), useAnimatedStyle: () => ({}), withTiming: (value: number) => value,
-    },
-    "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 0 }) },
-    "expo-image": { Image: "Image" },
-    "lucide-react-native": icons,
-    "@/ui": ui,
-  };
-  const generator = phoneModule("../src/features/bots/GenerateAvatar", native);
-  const stage = phoneModule("../src/features/bots/LookStage", native);
+  const surroundings = native();
+  const generator = phoneModule("../src/features/bots/GenerateAvatar", surroundings);
   const { Studio } = phoneModule("../src/features/bots/BotStudio", {
-    ...native,
-    "expo-router": { router: {}, useLocalSearchParams: () => ({}) },
-    "@/ui/useDraftExit": { confirmDiscard: () => {}, useDraftExit: () => ({ finish: () => {} }) },
+    ...surroundings,
     "@/data/botLook": {
-      cleanLook: (look: unknown) => look, lookOf: () => ({}), randomLook: () => ({ head: "drip", palette: "mint" }),
+      cleanLook: (look: unknown) => look, lookOf: () => ({}), headName: (head: string) => head, randomLook: () => ({ head: "drip", palette: "mint" }),
       sameLook: (a: { head: string; palette: string }, b: { head: string; palette: string }) => a.head === b.head && a.palette === b.palette,
     },
     "@/state/avatarGenerator": hook,
-    "@/state/hooks": { useBot: () => undefined },
-    "@/state/link": { api: {}, attempt: async (work: unknown) => work },
     "./GenerateAvatar": generator,
-    "./LookStage": stage,
-    "./LookEditor": { LookEditor: "LookEditor", useLookOptions: () => ({}) },
+    "./StudioPanel": { StudioPanel: "StudioPanel", TARGET: 44 },
+    "./partMasks": {},
   });
   const saved = { head: "brim", palette: "original" };
   const studioSaves: unknown[] = [];
@@ -79,6 +51,10 @@ function studio(t: TestContext, available = true) {
 
 const press = (node: { props: Record<string, unknown> }) => act(async () => (node.props.onPress as () => void)());
 const texts = (root: { toJSON: () => unknown }) => JSON.stringify(root.toJSON());
+type Root = { findByProps: (props: object) => { props: Record<string, unknown> }; findAllByProps: (props: object) => { props: Record<string, unknown> }[] };
+/** The Studio's own Save, and the generator's Cancel under the one in the top bar. */
+const save = (root: Root) => root.findByProps({ title: "Save" });
+const cancel = (root: Root) => root.findAllByProps({ title: "Cancel" }).at(-1)!;
 
 test("Generate avatar shows only when the computer can draw, beside Shuffle", async t => {
   const off = studio(t, false);
@@ -116,7 +92,7 @@ test("a description is required, ideas fill it, and the steps follow the real re
   assert.equal(root.root.findByType("Image" as never).props.source.uri, PNG);
   assert.match(texts(root), /Mitten/);
   assert.equal(root.root.findByType("Badge" as never).props.label, "New");
-  assert.equal(root.root.findByType("Sheet" as never).props.actionDisabled, true, "the Studio can't save under the panel");
+  assert.equal(save(root.root).props.disabled, true, "the Studio can't save under the generator");
 });
 
 test("Refine uses the chosen token, keeps the original through Stop and errors, and lets you compare before saving", async t => {
@@ -140,21 +116,20 @@ test("Refine uses the chosen token, keeps the original through Stop and errors, 
   await act(async () => s.pending[1].resolve({ ...first, token: "late" }));
   await act(async () => s.pending[2].reject(new Error("Connection lost")));
   assert.match(texts(root), /Couldn't refine this avatar/);
-  assert.equal(button("Save").props.disabled, false);
+  assert.equal(button("Use this").props.disabled, false);
   await press(button("Refine"));
   await act(async () => s.pending[3].resolve({ ...first, token: "same" }));
   assert.match(texts(root), /kept this drawing/);
   assert.deepEqual(s.discarded, ["late", "same"]);
   await press(button("Refine"));
   await act(async () => s.pending[4].resolve({ ...first, id: "face-b", name: "Bee", token: "t2" }));
-  assert.match(texts(root), /2 of 2/);
-  await press(root.root.findByProps({ label: "Previous try" }));
-  await press(button("Save"));
+  await press(root.root.findByProps({ accessibilityLabel: "Try 1 of 2, Buzz" }));
+  await press(button("Use this"));
   assert.deepEqual(s.saves, ["t1"]);
   assert.deepEqual(s.discarded, ["late", "same", "t1", "t2"]);
 });
 
-test("a generation-only computer keeps Save and Try again without Refine", async t => {
+test("a generation-only computer keeps Use this and Try again without Refine", async t => {
   const s = studio(t);
   s.state.canRefine = false;
   const { root } = await s.mountIt();
@@ -163,7 +138,7 @@ test("a generation-only computer keeps Save and Try again without Refine", async
   await press(root.root.findByProps({ title: "Generate" }));
   await act(async () => s.pending[0].resolve({ id: "face-a", name: "Kitten", preview: PNG, token: "t1" }));
   assert.equal(root.root.findAllByProps({ title: "Refine" }).length, 0);
-  for (const title of ["Save", "Try again"]) assert.equal(root.root.findByProps({ title }).props.disabled, false);
+  for (const title of ["Use this", "Try again"]) assert.equal(root.root.findByProps({ title }).props.disabled, false);
 });
 
 test("a failed drawing says why and can be tried again", async t => {
@@ -179,7 +154,7 @@ test("a failed drawing says why and can be tried again", async t => {
   assert.equal(s.pending.length, 2);
 });
 
-test("tries page back and forth, and Save chooses the face without saving the bot", async t => {
+test("earlier tries stay to go back to, and Use this chooses the face without saving the bot", async t => {
   const s = studio(t);
   const { root } = await s.mountIt();
   await press(root.root.findByProps({ title: "Generate avatar" }));
@@ -188,20 +163,17 @@ test("tries page back and forth, and Save chooses the face without saving the bo
   await act(async () => s.pending[0].resolve({ id: "face-a", name: "Spout", preview: PNG, token: "t1" }));
   await press(root.root.findByProps({ title: "Try again" }));
   await act(async () => s.pending[1].resolve({ id: "face-b", name: "Puff", preview: "data:image/png;base64,AAAA", token: "t2" }));
-  assert.match(texts(root), /"2 of 2"/);
-  const prev = root.root.findByProps({ label: "Previous try" });
-  assert.equal(root.root.findByProps({ label: "Next try" }).props.disabled, true);
-  await press(prev);
+  assert.equal(root.root.findByProps({ accessibilityLabel: "Try 2 of 2, Puff" }).props.accessibilityState.selected, true);
+  await press(root.root.findByProps({ accessibilityLabel: "Try 1 of 2, Spout" }));
   assert.match(texts(root), /Spout/);
-  await press(root.root.findByProps({ title: "Save" }));
+  await press(root.root.findByProps({ title: "Use this" }));
   assert.deepEqual(s.saves, ["t1"]);
-  assert.deepEqual(s.discarded, ["t1", "t2"], "closing the panel releases every temporary preview");
+  assert.deepEqual(s.discarded, ["t1", "t2"], "leaving the generator releases every temporary preview");
   assert.equal(root.root.findAllByProps({ title: "Generating" }).length, 0);
-  assert.equal(root.root.findAllByType("Chip" as never).length, 0, "the panel closed");
-  const sheet = root.root.findByType("Sheet" as never);
-  assert.equal(sheet.props.actionDisabled, false, "the new look waits for the Studio's Save");
+  assert.equal(root.root.findAllByType("Chip" as never).length, 0, "the generator closed");
+  assert.equal(save(root.root).props.disabled, false, "the new look waits for the Studio's Save");
   assert.deepEqual(s.studioSaves, []);
-  await act(async () => sheet.props.onAction());
+  await press(save(root.root));
   assert.deepEqual(s.studioSaves, [{ head: "face-t1", palette: "original" }]);
 });
 
@@ -211,16 +183,16 @@ test("Cancel stops the drawing, drops its late answer and keeps the original loo
   await press(root.root.findByProps({ title: "Generate avatar" }));
   await act(async () => root.root.findByType("TextInput" as never).props.onChangeText("A ghost"));
   await press(root.root.findByProps({ title: "Generate" }));
-  await press(root.root.findByProps({ title: "Cancel" }));
+  await press(cancel(root.root));
   assert.equal(s.pending[0].signal.aborted, true);
   await act(async () => s.pending[0].resolve({ id: "face-x", name: "Boo", preview: PNG, token: "late" }));
   assert.equal(root.root.findAllByType("Image" as never).length, 0);
-  assert.equal(root.root.findByType("Sheet" as never).props.actionDisabled, true, "nothing changed");
+  assert.equal(save(root.root).props.disabled, true, "nothing changed");
   await press(root.root.findByProps({ title: "Generate avatar" }));
   assert.equal(root.root.findByType("TextInput" as never).props.value, "", "it opens fresh");
 });
 
-test("a Save that answers after the panel closed chooses nothing", async t => {
+test("a face saved after the generator closed chooses nothing", async t => {
   const s = studio(t);
   const { root } = await s.mountIt();
   await press(root.root.findByProps({ title: "Generate avatar" }));
@@ -229,10 +201,10 @@ test("a Save that answers after the panel closed chooses nothing", async t => {
   await act(async () => s.pending[0].resolve({ id: "face-a", name: "Buzz", preview: PNG, token: "t1" }));
   let finish!: (id: string) => void;
   s.state.saveReply = new Promise(resolve => { finish = resolve; });
-  await press(root.root.findByProps({ title: "Save" }));
-  await press(root.root.findByProps({ title: "Cancel" }));
+  await press(root.root.findByProps({ title: "Use this" }));
+  await press(cancel(root.root));
   await act(async () => finish("face-late"));
-  assert.equal(root.root.findByType("Sheet" as never).props.actionDisabled, true);
+  assert.equal(save(root.root).props.disabled, true);
 });
 
 test("losing the capability or leaving the Studio stops a drawing", async t => {

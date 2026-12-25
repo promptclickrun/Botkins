@@ -58,7 +58,7 @@ const viewOf = ({ params }: Page) => (params && "view" in params ? params.view :
 // is an item in a list even though the phone presents its detail as a sheet.
 const itemSheets = new Set(["task/[id]", "tools/[id]", "skills/[name]", "credentials/[id]", "market/app/[slug]", "market/tool", "market/hook"]);
 function isTransient(name: string) {
-  return name.startsWith("open/") || name.startsWith("pair/") || name === "first-run" || name === "welcome" ||
+  return name.startsWith("open/") || name.startsWith("pair/") || name === "first-run" || name === "welcome" || name === "bot/[id]/look" ||
     (isSheet(name) && !itemSheets.has(name));
 }
 

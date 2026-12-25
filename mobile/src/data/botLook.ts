@@ -131,7 +131,9 @@ export const lookOf = (bot: Looked): BotkinLook => {
 /** A bot's own color, for tinting what belongs to it. For a custom look it is the shell color. */
 export const colorOf = (bot: Looked) => resolveLook(lookOf(bot)).shell;
 const keptId = (id: string) => RETIRED_HEADS[id]?.[0] ?? id;
+/** A character's color layers: what can take a color of its own, and where a tap on it lands. */
+export const layersOf = (headId: string) => getFaces().get(headId)?.layers ?? HEAD_LAYERS[keptId(headId)];
 /** Does this character have accent parts? Some have only a shell and a faceplate. */
-export const hasAccent = (headId: string) => (getFaces().get(headId)?.layers ?? HEAD_LAYERS[keptId(headId)])?.accent != null;
+export const hasAccent = (headId: string) => layersOf(headId)?.accent != null;
 /** A character's name, such as "Clover". */
 export const headName = (id: string) => getFaces().get(id)?.head.name ?? heads.get(keptId(id))?.name ?? (isFaceId(id) ? "Face not downloaded" : id);

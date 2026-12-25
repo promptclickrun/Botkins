@@ -58,7 +58,7 @@ test("Studio keeps the selected preview during refinement and can save the origi
   const start = async () => {
     await page.getByLabel("Description", { exact: true }).fill(description);
     await button("Generate").click();
-    await button("Save").or(page.getByRole("alert")).first().waitFor();
+    await button("Use this").or(page.getByRole("alert")).first().waitFor();
     assert.deepEqual(await page.getByRole("alert").allTextContents(), []);
   };
   await start();
@@ -76,7 +76,7 @@ test("Studio keeps the selected preview during refinement and can save the origi
   await page.getByText("Rejected drawing").waitFor();
   await button("Refine").click();
   await button("Previous avatar").click();
-  await button("Save").click();
+  await button("Use this").click();
   await page.waitForFunction(() => !!window.saved);
   assert.equal(await page.evaluate(() => window.saved.name), "Bee 2");
   assert.deepEqual(await page.evaluate(() => window.jobs.slice(2)), Array(3).fill({ hostId: "computer", refine: "2" }));

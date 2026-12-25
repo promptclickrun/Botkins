@@ -487,8 +487,10 @@ try {
   const studio = page.getByRole("dialog", { name: "Bot Studio" });
   const characters = studio.getByRole("radiogroup", { name: "Character" });
   const checked = () => characters.getByRole("radio", { checked: true }).textContent();
+  const characterTab = () => studio.getByRole("tab", { name: "Character", exact: true }).click();
   await sheet.getByRole("button", { name: "Open Bot Studio", exact: true }).click();
   await studio.waitFor();
+  await characterTab();
   const initial = await checked();
   // Cancel discards the change.
   const other = initial === "Dune" ? "Brim" : "Dune";
@@ -497,7 +499,11 @@ try {
   await studio.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(studio).toHaveCount(0);
   await expect(sheet).toBeVisible();
-  await sheet.getByRole("button", { name: "Open Bot Studio", exact: true }).click();
+  // The discarded look can be taken back.
+  await sheet.getByRole("button", { name: "Undo", exact: true }).click();
+  await characterTab();
+  await expect.poll(checked).toBe(other);
+  await studio.getByRole("button", { name: "Undo", exact: true }).click();
   await expect.poll(checked).toBe(initial);
   // Escape closes only the studio.
   await page.keyboard.press("Escape");
@@ -505,7 +511,9 @@ try {
   await expect(sheet).toBeVisible();
   // Save returns the look to the form.
   await sheet.getByRole("button", { name: "Open Bot Studio", exact: true }).click();
+  await characterTab();
   await characters.getByRole("radio", { name: other, exact: true }).click();
+  await studio.getByRole("tab", { name: "Colors", exact: true }).click();
   await studio.getByRole("radiogroup", { name: "Palette" }).getByRole("radio", { name: "Tidepool", exact: true }).click();
   await shoot("bot-studio");
   await size(760, 560);

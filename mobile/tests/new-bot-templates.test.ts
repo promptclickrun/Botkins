@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { act, createElement as el, useImperativeHandle } from "react";
+import { act, createElement as el } from "react";
 import { useApp } from "../src/state/store";
 import { mount, phoneModule } from "./render-phone";
 
@@ -44,32 +44,25 @@ async function editor(t: TestContext, template?: string, replies: Array<() => un
   const picker = phoneModule("../src/features/bots/MarketTemplates", { ...modules, "@/features/market/data": market });
   const opened: unknown[] = [];
   let blocked = false;
-  const navigation = { setOptions: ({ gestureEnabled }) => held.push(!gestureEnabled) };
   const Alert = { alert: (title, text, actions) => prompts.push({ title, actions }) };
-  let dismiss: (type: string) => void;
-  const held: boolean[] = [];
-  let studioLeft = 0;
+  let dismiss: () => void;
   const NewBot = phoneModule("../src/features/bots/NewBot", { ...modules, "@/features/market/data": market,
     "@/ui/useDraftExit": phoneModule("../src/ui/useDraftExit", { "react-native": { Alert }, "expo-router": {} }),
     "expo-router": { useLocalSearchParams: () => ({ template }),
       usePreventRemove: (prevent, guard) => {
         blocked = prevent;
         const repeat = () => opened.push("dismiss");
-        dismiss = type => blocked ? guard({ repeat, data: { action: { type } } }) : repeat();
+        dismiss = () => blocked ? guard({ repeat }) : repeat();
         return () => { blocked = false; };
       },
       router: { replace: route => { if (!blocked) opened.push(route); } },
-      useNavigation: () => navigation,
     },
     "react-native": { View: "View", useWindowDimensions: () => ({ width: 390, height: 844 }), Alert },
     "react-native-keyboard-controller": { KeyboardAwareScrollView: "Scroll", KeyboardAvoidingView: "Footer" },
     "react-native-safe-area-context": { useSafeAreaInsets: () => ({ bottom: 32 }) },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }), "@/state/files": {},
     "@/data/botLook": { randomLook: () => ({}), sameLook: (a, b) => a === b, lookForHost: look => look, keptLook: look => look, cleanLook: look => look },
-    "./BotStudio": { Studio: function Studio({ ref, ...props }) {
-      useImperativeHandle(ref, () => ({ leave: () => { studioLeft++; props.close(); } }));
-      return el("Studio", props);
-    } }, "./TemplateBundle": { TemplateBundle: "TemplateBundle" },
+    "./BotStudio": { Studio: "Studio" }, "./TemplateBundle": { TemplateBundle: "TemplateBundle" },
     "./MarketTemplates": picker }).default;
   const screen = await mount(el(NewBot));
   t.after(async () => { await screen.unmount(); await act(async () => useApp.setState(previous)); });
@@ -81,8 +74,7 @@ async function editor(t: TestContext, template?: string, replies: Array<() => un
   const computer = async title => { await press({ title: "Computer" }); await press({ title }); };
   const name = () => tree.findByProps({ label: "Name" }).props.value;
   const update = () => act(async () => publish());
-  return { pool, calls, replies, tree, press, close, open, back, computer, name, update, market, modules, prompts, opened, held,
-    studioLeft: () => studioLeft, dismiss: (type = "GO_BACK") => act(async () => { dismiss(type); }) };
+  return { pool, calls, replies, tree, press, close, open, back, computer, name, update, market, modules, prompts, opened, dismiss: () => act(async () => { dismiss(); }) };
 }
 
 test("native dismissal goes back from a detail, then asks before losing a draft", async t => {
@@ -105,21 +97,6 @@ test("native dismissal goes back from a detail, then asks before losing a draft"
   assert.deepEqual(opened, []);
   await act(async () => { prompts[0].actions.find(a => a.text === "Discard").onPress(); });
   assert.deepEqual(opened, ["dismiss"]);
-});
-
-test("the Studio holds the sheet shut: a swipe stays in it, and Back leaves through it", async t => {
-  const { tree, press, dismiss, held, studioLeft, prompts } = await editor(t);
-  assert.equal(held.at(-1), false);
-  await press({ accessibilityLabel: "Open Bot Studio" });
-  assert.equal(held.at(-1), true);
-  await dismiss("POP");
-  assert.equal(tree.findAllByType("Studio").length, 1);
-  assert.equal(studioLeft(), 0);
-  await dismiss();
-  assert.equal(studioLeft(), 1);
-  assert.equal(tree.findAllByType("Studio").length, 0);
-  assert.equal(held.at(-1), false);
-  assert.equal(prompts.length, 0);
 });
 
 test("Included keeps the main editor compact without losing the selected template's bundle", async t => {

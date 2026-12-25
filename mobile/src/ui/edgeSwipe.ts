@@ -367,6 +367,8 @@ export const GESTURE_DISABLED_ROUTES: ReadonlySet<string> = new Set([
   "open/usage",
   "open/mission",
   "open/panel",
+  // Bot Studio keeps an unsaved look: only its own buttons and Android's Back leave it.
+  "bot/[id]/look",
 ]);
 
 /**

@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, RotateCcw, Sparkles } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { BotAvatar } from "./Avatar";
 import { addGeneratedFace, getFaces } from "./downloadedFaces";
 import { AVATAR_CAP, DESCRIPTION_MAX, generateAvatar, IDEAS, loadAvatarBatch, REFINE_CAP, STEPS, type AvatarEntry } from "./shared/generatedAvatar";
@@ -57,11 +58,15 @@ export function useSavedAvatars(hostId?: string) {
   return { rows, error, add };
 }
 
-export function GenerateAvatar({ host: { id: hostId, canRefine }, look, cancel, saved }: {
+/** It takes over Bot Studio's panel; the portrait goes to `stage`, where the big bot stands. */
+export function GenerateAvatar({ host: { id: hostId, canRefine }, look, cancel, saved, stage, escape }: {
   host: AvatarHost;
   look: BotLook;
   cancel: () => void;
   saved: (entry: AvatarEntry) => void;
+  stage?: HTMLElement | null;
+  /** Filled with what Escape does here: stop a drawing, else close. */
+  escape?: RefObject<(() => void) | null>;
 }) {
   const [text, setText] = useState("");
   const [tries, setTries] = useState<Preview[]>([]);
@@ -73,20 +78,16 @@ export function GenerateAvatar({ host: { id: hostId, canRefine }, look, cancel, 
   const current = tries[index];
   const active = useRef<AbortController | null>(null);
   const previews = useRef(new Set<Preview>());
-  const panel = useRef<HTMLDialogElement>(null);
   const saving = phase === "saving";
   const refining = phase === "refining";
   const working = phase === "drawing" || refining;
   const result = phase === "result" || saving;
   useEffect(() => {
-    const node = panel.current;
     const held = previews.current;
-    node?.showModal();
     return () => {
       active.current?.abort();
       for (const preview of held) preview.discard();
       held.clear();
-      node?.close();
     };
   }, []);
 
@@ -97,6 +98,13 @@ export function GenerateAvatar({ host: { id: hostId, canRefine }, look, cancel, 
     active.current = null;
     setPhase("result");
   }
+  useEffect(() => {
+    if (!escape) return;
+    escape.current = stopOrClose;
+    return () => {
+      escape.current = null;
+    };
+  });
   async function generate(refine = false) {
     if (active.current || (refine ? !canRefine || !current : !text.trim())) return;
     const request = new AbortController();
@@ -151,18 +159,17 @@ export function GenerateAvatar({ host: { id: hostId, canRefine }, look, cancel, 
     }
   }
 
+  const portrait = (
+    <div className="avatar-portrait" aria-live="polite">
+      {working && !refining ? <div className="avatar-placeholder"><Sparkles size={32} /></div>
+        : result || refining ? <><img src={current.preview} alt={current.name} /><strong>{current.name} <small>New</small></strong></>
+        : <BotAvatar look={look} size={120} animated={false} />}
+    </div>
+  );
   return (
-    <dialog ref={panel} aria-label="Generate avatar" className="avatar-dialog" onCancel={e => {
-      e.stopPropagation();
-      e.preventDefault();
-      stopOrClose();
-    }} onClick={e => { if (e.target === e.currentTarget) stopOrClose(); }}>
-      <div className="avatar-portrait" aria-live="polite">
-        {working && !refining ? <div className="avatar-placeholder"><Sparkles size={32} /></div>
-          : result || refining ? <><img src={current.preview} alt={current.name} /><strong>{current.name} <small>New</small></strong></>
-          : <BotAvatar look={look} size={120} animated={false} />}
-      </div>
-      <form className="avatar-panel" onSubmit={e => { e.preventDefault(); void (result ? save() : generate()); }}>
+    <>
+      {stage ? createPortal(portrait, stage) : portrait}
+      <form className="avatar-panel" aria-label="Generate avatar" onSubmit={e => { e.preventDefault(); void (result ? save() : generate()); }}>
         <div className="avatar-drawing-body">
           <h3>Generate avatar</h3>
           <label className="avatar-description">
@@ -187,15 +194,15 @@ export function GenerateAvatar({ host: { id: hostId, canRefine }, look, cancel, 
               <button type="button" disabled={index === tries.length - 1 || saving} aria-label="Next avatar" onClick={() => { setUnchanged(false); setError(""); setIndex(index + 1); }}><ChevronRight size={18} /></button>
             </>}
           </div>}
-          {!working && !error && <p role="status">{unchanged ? "The model kept this drawing as it is." : result ? "Saved faces appear under Yours and on phones paired with this computer." : "Describe one character. Botkins adds the eyes and expressions."}</p>}
+          {!working && !error && <p role="status">{unchanged ? "The model kept this drawing as it is." : result ? "A face you use comes first under Character, here and on paired phones." : "Describe one character. Botkins adds the eyes and expressions."}</p>}
         </div>
-        <footer className="studio-foot">
-          <button type="button" disabled={saving} onClick={stopOrClose}>{working && current ? "Stop" : "Cancel"}</button>
+        <footer className="avatar-foot">
+          <button type="button" className="set-button" disabled={saving} onClick={stopOrClose}>{working && current ? "Stop" : "Cancel"}</button>
           <button type="submit" className="set-button primary" disabled={working || saving || (!result && !text.trim())}>
-            {saving ? "Saving…" : result ? "Save" : refining ? "Refining…" : working ? "Generating…" : phase === "error" ? "Try again" : "Generate"}
+            {saving ? "Saving…" : result ? "Use this" : refining ? "Refining…" : working ? "Generating…" : phase === "error" ? "Try again" : "Generate"}
           </button>
         </footer>
       </form>
-    </dialog>
+    </>
   );
 }

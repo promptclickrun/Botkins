@@ -72,7 +72,8 @@ test("the agent you're with stops moving when a page or a sheet covers it, and m
 });
 
 test("a page pushed from a sheet opens inside it; a sheet, and a page with none under it, does not", () => {
-  const routes = [{ key: "1", name: "face" }, { key: "2", name: "bot/[id]/edit" }, { key: "3", name: "bot/[id]/capabilities" }, { key: "4", name: "bot/[id]/look" }];
-  assert.deepEqual(routes.map((route) => inSheet(routes, route.key)), [false, false, true, false]);
+  const routes = [{ key: "1", name: "face" }, { key: "2", name: "bot/[id]/edit" }, { key: "3", name: "bot/[id]/capabilities" }, { key: "4", name: "bot/[id]/memory" }, { key: "5", name: "bot/[id]/look" }];
+  // Bot Studio covers the whole window, so it keeps the status bar clear itself.
+  assert.deepEqual(routes.map((route) => inSheet(routes, route.key)), [false, false, true, false, false]);
   assert.equal(inSheet(routes, "gone"), false);
 });

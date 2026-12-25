@@ -1,0 +1,315 @@
+/* Bot Studio: a full page. Cancel, Undo and Save on top; the bot large on the left and its controls
+   on the right. A narrow window puts the controls under the bot. Theme tokens only. */
+dialog.bot-studio {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: 100dvh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  border-radius: 0;
+  background: var(--canvas);
+  color: var(--ink);
+}
+dialog.bot-studio:not([open]) {
+  display: none;
+}
+:root[data-window-controls] body dialog.bot-studio {
+  max-height: 100dvh;
+}
+.bs-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  padding: 14px 20px 8px;
+}
+:root[data-window-controls] .bs-top {
+  padding-left: var(--window-clear);
+  -webkit-app-region: drag;
+}
+.bot-studio button.set-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 6px 18px;
+  border-radius: 999px;
+}
+.bot-studio button.bs-undo {
+  width: 38px;
+  padding: 0;
+}
+.bs-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, min(46%, 480px));
+  grid-template-rows: minmax(0, 1fr);
+}
+.bs-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 8px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 20px 24px;
+  text-align: center;
+}
+.bs-preview {
+  flex: none;
+  padding: 0;
+  border-radius: 24px;
+}
+.bs-preview:hover {
+  background: none;
+  filter: none;
+}
+.bs-preview > span {
+  display: block;
+}
+.bs-preview .bot-avatar {
+  width: min(320px, 32vw, 46vh);
+  height: min(320px, 32vw, 46vh);
+}
+.look-name {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: calc(24px * var(--text-scale));
+}
+.bs-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+}
+.bs-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.bs-drawing {
+  display: contents;
+}
+.bs-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface);
+  border-radius: 26px 0 0 0;
+}
+.bs-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  flex: none;
+  margin: 14px 16px 6px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--sunken);
+}
+.bs-tabs button {
+  min-height: 36px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-weight: 700;
+}
+.bs-tabs button[aria-selected="true"] {
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.18);
+}
+.bs-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 8px 16px 20px;
+}
+.bs-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
+  gap: 4px;
+  flex: none;
+}
+.bs-tiles button {
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 4px 6px;
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+  overflow-wrap: anywhere;
+}
+.bs-tiles button:hover {
+  filter: none;
+  background: var(--hover);
+  color: var(--ink);
+}
+.bs-tiles button[aria-checked="true"] {
+  box-shadow: inset 0 0 0 2px var(--ink);
+  color: var(--ink);
+  font-weight: 700;
+}
+.bs-more {
+  align-self: center;
+  flex: none;
+}
+.bs-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: none;
+}
+.bs-parts button {
+  flex: 1 0 auto;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 2px var(--line);
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 700;
+}
+.bs-parts button[aria-checked="true"] {
+  background: var(--sunken);
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+.bs-parts i {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 25%, transparent);
+}
+.bs-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex: none;
+}
+.bs-swatches button {
+  width: 42px;
+  height: 42px;
+  padding: 4px;
+  border-radius: 50%;
+}
+.bs-swatches button[aria-checked="true"] {
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+.bs-swatches i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 20%, transparent);
+}
+.bs-code {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
+}
+.bot-studio .bs-code input {
+  width: 108px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: calc(13px * var(--text-scale));
+  text-align: center;
+}
+.bot-studio .bs-code input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.bs-sliders {
+  display: grid;
+  gap: 6px;
+  flex: none;
+}
+.bs-sliders label {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+  font-weight: 600;
+}
+/* The tracks are the color model itself; each gets its gradient and thumb color from the slider. */
+.bot-studio .bs-sliders input[type="range"] {
+  appearance: none;
+  width: 100%;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.bs-sliders input::-webkit-slider-runnable-track {
+  height: 20px;
+  border-radius: 999px;
+  background: var(--track);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 15%, transparent);
+}
+.bs-sliders input::-webkit-slider-thumb {
+  appearance: none;
+  width: 28px;
+  height: 28px;
+  margin-top: -4px;
+  border-radius: 50%;
+  border: 4px solid #fff;
+  background: var(--thumb);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
+}
+.bs-left {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 6px 0;
+  color: var(--muted);
+  font-size: calc(13px * var(--text-scale));
+}
+/* A narrow window: the bot over its controls. */
+@media (max-width: 679px) {
+  .bs-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
+  }
+  .bs-preview .bot-avatar {
+    width: min(200px, 24vh);
+    height: min(200px, 24vh);
+  }
+  .bs-panel {
+    border-radius: 26px 26px 0 0;
+  }
+}
+@media (max-height: 640px) {
+  .bs-hint {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bs-bounce {
+    animation: bs-bounce 280ms ease-out;
+  }
+}
+@keyframes bs-bounce {
+  50% {
+    transform: scale(1.05);
+  }
+}

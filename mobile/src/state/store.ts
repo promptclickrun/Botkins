@@ -23,7 +23,8 @@ export type ChatView = {
   loadingEarlier?: boolean;
 };
 
-export type Toast = { id: number; text: string; tone: "info" | "success" | "error" };
+/** `action` is a way back the toast offers, such as Undo. */
+export type Toast = { id: number; text: string; tone: "info" | "success" | "error"; action?: { label: string; run: () => void } };
 
 export type QuietLive = Omit<Live, "streams" | "thinking"> & { streams: Record<string, boolean>; thinking: Record<string, boolean> };
 export type PhoneParts = Omit<Parts, "live"> & { live: QuietLive };
@@ -367,10 +368,10 @@ export function applyParts(
 }
 
 let toastId = 0;
-export function showToast(text: string, tone: Toast["tone"] = "info") {
+export function showToast(text: string, tone: Toast["tone"] = "info", action?: Toast["action"]) {
   const id = ++toastId;
-  useApp.setState({ toast: { id, text, tone } });
-  setTimeout(() => useApp.getState().toast?.id === id && useApp.setState({ toast: null }), tone === "error" ? 4200 : 2400);
+  useApp.setState({ toast: { id, text, tone, action } });
+  setTimeout(() => useApp.getState().toast?.id === id && useApp.setState({ toast: null }), action ? 6000 : tone === "error" ? 4200 : 2400);
 }
 
 /** A chat's context window: on its own when the computer sends it apart ("chat-summary-deltas-v1"), else in the row. */
