@@ -86,7 +86,8 @@ impl Open {
             return Err(Bad::Replay);
         }
         let plain = open(&self.to_host, &seq_nonce(seq), &body[8..], &format!("rpc:{}", self.id)).map_err(|_| Bad::Sealed)?;
-        let message: Value = serde_json::from_slice(&plain).map_err(|_| Bad::Sealed)?;
+        // A paired browser answers with what a page holds: half an emoji, or a deep document.
+        let message = std::str::from_utf8(&plain).ok().and_then(|text| js::parse_deep(text).ok()).ok_or(Bad::Sealed)?;
         numbers.seen.insert(seq);
         numbers.max = numbers.max.max(seq);
         if numbers.seen.len() as u64 > REPLAY_WINDOW * 2 {
@@ -265,6 +266,23 @@ mod tests {
             let _ = session.open(&call(&session, 6000 + index, &json!({"m": "x"})));
         }
         assert!(session.numbers.lock().seen.len() as u64 <= REPLAY_WINDOW * 2);
+    }
+
+    #[test]
+    fn a_paired_browser_answers_with_whatever_a_page_holds() {
+        let mut sessions = Sessions::default();
+        let session = begin(&mut sessions, "d", false, 1).unwrap().session;
+        let sealed = |seq: u64, text: &str| {
+            let mut body = seq.to_be_bytes().to_vec();
+            body.extend(seal(&session.to_host, &seq_nonce(seq), text.as_bytes(), &format!("rpc:{}", session.id)));
+            body
+        };
+        // `JSON.stringify` writes half an emoji as an escape.
+        let cut = session.open(&sealed(1, r#"{"m":"link.browser.answer","a":["ask",{"ok":true,"result":{"title":"cut \ud83d"}}]}"#)).unwrap();
+        assert_eq!(cut.args[1].at("result").text("title"), Some("cut \u{fffd}"));
+        let deep = format!(r#"{{"m":"link.browser.answer","a":["ask",{}1{}]}}"#, "[".repeat(300), "]".repeat(300));
+        assert_eq!(session.open(&sealed(2, &deep)).unwrap().args.len(), 2);
+        assert_eq!(session.open(&sealed(3, r#"{"m":"link.browser.answer","a":["#)).err(), Some(Bad::Sealed));
     }
 
     #[test]

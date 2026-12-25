@@ -591,7 +591,7 @@ impl NativeBrowserEngine {
         };
         let me = self.me.clone();
         let removing = (!persistent).then(|| profile_dir.clone());
-        let cdp = CdpClient::from_pipe(reader, writer, Limits::default(), |error| tracing::warn!("{error}"));
+        let cdp = CdpClient::from_pipe(reader, writer, Limits::default());
         {
             let mut core = self.core.lock();
             core.child = Some(child);

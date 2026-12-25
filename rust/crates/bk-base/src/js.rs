@@ -2,6 +2,7 @@
 
 use std::fmt::Write as _;
 
+use serde::Deserialize as _;
 use serde_json::Value;
 
 use crate::json::whole;
@@ -302,6 +303,47 @@ pub fn quoted(text: &str) -> String {
 /// which JavaScript reads and Rust text can't hold: it is read as `U+FFFD`.
 pub fn parse(text: &str) -> serde_json::Result<Value> {
     serde_json::from_str(text).or_else(|error| mended(text).map_or(Err(error), |text| serde_json::from_str(&text)))
+}
+
+/// Most levels [`parse_deep`] reads. Chromium nests a message up to 300 levels, and what carries it adds a few.
+const DEEPEST: usize = 512;
+
+/// [`parse`] for a message that may be nested deeper than the 128 levels serde_json reads by itself,
+/// such as the whole document of a page. Deeper than 512 levels is refused, so that no text can use
+/// up the stack.
+pub fn parse_deep(text: &str) -> serde_json::Result<Value> {
+    let read = |text: &str| {
+        let mut reader = serde_json::Deserializer::from_str(text);
+        reader.disable_recursion_limit();
+        let value = Value::deserialize(&mut reader)?;
+        reader.end().map(|()| value)
+    };
+    parse(text).or_else(|error| {
+        if !(128..=DEEPEST).contains(&levels(text)) {
+            return Err(error);
+        }
+        read(text).or_else(|error| mended(text).map_or(Err(error), |text| read(&text)))
+    })
+}
+
+/// How many levels of lists and objects a JSON text has.
+fn levels(text: &str) -> usize {
+    let (mut now, mut most) = (0usize, 0);
+    let mut bytes = text.bytes();
+    let mut quoted = false;
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'"' => quoted = !quoted,
+            b'\\' if quoted => drop(bytes.next()),
+            b'[' | b'{' if !quoted => {
+                now += 1;
+                most = most.max(now);
+            }
+            b']' | b'}' if !quoted => now = now.saturating_sub(1),
+            _ => {}
+        }
+    }
+    most
 }
 
 /// The same JSON with every `\uD800`–`\uDFFF` that has no other half as `\uFFFD`; nothing when there

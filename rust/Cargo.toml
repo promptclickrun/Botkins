@@ -19,7 +19,7 @@ getrandom = "0.4"
 hkdf = "0.13"
 serde = { version = "1", features = ["derive"] }
 # preserve_order: a model request is forwarded with its fields in the order the engine wrote them.
-serde_json = { version = "1", features = ["raw_value", "preserve_order", "float_roundtrip"] }
+serde_json = { version = "1", features = ["raw_value", "preserve_order", "float_roundtrip", "unbounded_depth"] }
 sha2 = "0.11"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "process", "signal", "fs"] }

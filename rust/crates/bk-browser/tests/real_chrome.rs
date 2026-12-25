@@ -23,6 +23,20 @@ const PAGE: &str = r#"<!doctype html><html><head><title>Test page</title></head>
 <p id="out"></p><a href="/two">Second page</a>
 <div style="height:3000px"></div></body></html>"#;
 
+/// Half an emoji wherever a page can put one, an upload of bytes that Chromium shows as half characters, and a
+/// document that is nested deeply.
+const ODD: &str = r#"<!doctype html><title>Odd</title><p id="p" tabindex="0"></p><p id="sent"></p><script>
+const half = 'cut \ud83d';
+console.log(half);
+document.title = half;
+document.getElementById('p').textContent = half;
+document.getElementById('p').setAttribute('aria-label', half);
+let at = document.body;
+for (let i = 0; i < 100; i++) at = at.appendChild(document.createElement('div'));
+fetch('/two', { method: 'POST', body: new Uint8Array([0x1f, 0x8b, 8, 0, 0xed, 0xa0, 0xbd, 0x41]) })
+  .then((answer) => { document.getElementById('sent').textContent = 'upload ' + answer.status; });
+</script>"#;
+
 async fn serve() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -37,6 +51,7 @@ async fn serve() -> String {
                 let body = match path.as_str() {
                     "/two" => "<!doctype html><title>Second</title><p>The second page</p>",
                     "/dialog" => "<!doctype html><title>Dialog</title><button id=\"alert\" onclick=\"setTimeout(() => alert('Hello'), 0)\">Alert</button>",
+                    "/odd" => ODD,
                     "/field" => {
                         "<!doctype html><title>Field</title><body style=\"margin:0\"><input style=\"position:fixed;inset:0;width:100%;height:100%\" aria-label=\"Whole page\">"
                     }
@@ -251,5 +266,38 @@ async fn the_first_blank_tab_still_answers_after_a_dialog_was_dismissed_in_anoth
     let answer = call("browser_batch", json!({"steps": [{"action": "click", "ref": "e999"}]})).await.unwrap();
     assert!(answer.text("error").unwrap_or("").contains("is stale or unknown"), "{answer}");
     assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    engine.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_page_with_half_characters_uploads_and_a_deep_document_keeps_its_browser() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path());
+    if engine.executable().is_none() {
+        eprintln!("skipped: no Chrome on this computer");
+        return;
+    }
+    let base = serve().await;
+    let call = |name: &'static str, args: Value| {
+        let engine = engine.clone();
+        async move { engine.call(name, &args, Some("chat-1"), None).await }
+    };
+    let opened = call("browser_open", json!({"url": format!("{base}/odd"), "snapshot": true})).await.unwrap();
+    let tab = opened.at("tabId").clone();
+    // The upload was held, read and let through.
+    let waited = call("browser_wait", json!({"tabId": tab, "text": "upload 200", "timeoutMs": 5000})).await.unwrap();
+    assert!(waited.yes("matched"), "{waited}");
+    let value = call("browser_eval", json!({"tabId": tab, "expression": "document.title"})).await.unwrap();
+    assert_eq!(value.text("value"), Some("cut \u{fffd}"));
+    let snapshot = call("browser_snapshot", json!({"tabId": tab})).await.unwrap();
+    assert!(snapshot.text("text").unwrap().contains("cut \u{fffd}"), "{snapshot}");
+    let document = call("browser_cdp", json!({"tabId": tab, "method": "DOM.getDocument", "params": {"depth": -1}})).await.unwrap();
+    assert!(document.at("result").at("root").is_object());
+    // More than Chromium itself can send is its own error, and the page is still there.
+    call("browser_eval", json!({"tabId": tab, "expression": "for (let i = 0; i < 300; i++) at = at.appendChild(document.createElement('div')); 1"}))
+        .await
+        .unwrap();
+    call("browser_cdp", json!({"tabId": tab, "method": "DOM.getDocument", "params": {"depth": -1}})).await.unwrap_err();
+    assert_eq!(call("browser_eval", json!({"tabId": tab, "expression": "1 + 1"})).await.unwrap().whole("value"), Some(2));
     engine.close().await;
 }
