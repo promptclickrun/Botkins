@@ -1,7 +1,7 @@
 // My to-dos on Inbox (inbox-todos-v1): which computer and person a list belongs to, the save and
 // complete requests the phone sends, the words it shows, and that an old answer never lands.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { act, createElement as el } from "react";
 import { create } from "zustand";
 import { mount, phoneModule } from "./render-phone";
@@ -245,9 +245,9 @@ for (const unified of [false, true]) test(`New to-do follows a live ${unified ? 
 });
 
 function phoneSheet(callHost: (...args: unknown[]) => Promise<InboxTodoView>, alert = (_title: string, _message: string, _choices: AlertChoice[]) => {}) {
-  const state = { target: "studio", active: true };
+  const state = { target: "studio", active: true, link: "online", you: { kind: "owner" } as { kind: string; memberId?: string }, woken: [] as string[] };
   const useApp = Object.assign((read: (s: object) => unknown) => read({}), { getState: () => ({}) });
-  const hostView = () => ({ parts: { meta: meta({ serverId: state.target }) }, link: "online" });
+  const hostView = () => ({ parts: { meta: meta({ serverId: state.target, you: state.you }) }, link: state.link });
   const { InboxTodos } = phoneModule("../src/features/home/InboxTodos", {
     "react-native": { Modal: "Modal", View: "View", Alert: { alert }, StyleSheet: { hairlineWidth: 0.5 } },
     "lucide-react-native": new Proxy({}, { get: (_, key) => String(key) }),
@@ -255,9 +255,9 @@ function phoneSheet(callHost: (...args: unknown[]) => Promise<InboxTodoView>, al
     "@/ui": { T: "T", Tap: "Tap", Sheet: "Sheet", Button: "Button", Field: "Field", IconButton: "IconButton", Segmented: "Segmented",
       useTheme: () => ({ colors: {} }), space: {}, useOnShow: () => true },
     "@/state/useAppActive": { useAppActive: () => state.active }, "@/state/store": { useApp }, "@/state/team": { can: () => true },
-    "@/features/settings/SettingsGate": { settingsTarget: () => state.target, settingsOnline: () => true },
+    "@/features/settings/SettingsGate": { settingsTarget: () => state.target, settingsOnline: () => state.link === "online" },
     "@/features/settings/useFleet": { useHostView: hostView }, "./inboxTodoLogic": logic,
-    "@/state/link": { hostView, callHost },
+    "@/state/link": { hostView, callHost, wakeShortcutHost: (id: string) => state.woken.push(id) },
   });
   return { InboxTodos, state };
 }
@@ -347,4 +347,111 @@ for (const scenario of ["partial", "reselect", "private"]) test(`phone sheet rec
   assert.deepEqual(writes, [{ op: "save", id: original.id, revision: original.revision, title: "New title", remindAt: null,
     sharedWith: scenario === "partial" ? [scout.id] : scenario === "reselect" ? ["other"] : [] }]);
   assert.deepEqual(original.sharedWith, [pip.id, scout.id]);
+});
+
+// The list over a link that says "online" while calls fail (#1356). `fail` is what the next calls get.
+async function todoList(t: TestContext, fail: (request: InboxTodoRequest) => string | undefined) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sent: InboxTodoRequest[] = [];
+  const { InboxTodos, state } = phoneSheet(async (_host, _method, input) => {
+    const request = input as InboxTodoRequest;
+    sent.push(request);
+    const code = fail(request);
+    if (code) throw Object.assign(new Error("socket hang up"), { code });
+    return { ...view, items: [item()] };
+  });
+  const screen = await mount(el(InboxTodos));
+  t.after(screen.unmount);
+  const root = screen.root.root;
+  return {
+    sent, state, root,
+    rows: () => root.findAllByProps({ accessibilityRole: "checkbox" }).length,
+    error: () => root.findAllByProps({ accessibilityRole: "alert" }).map((node) => node.props.children).join(),
+    press: (find: Record<string, unknown>) => act(async () => root.findByProps(find).props.onPress()),
+    change: (patch: Partial<typeof state> = {}) => act(async () => { Object.assign(state, patch); screen.root.update(el(InboxTodos)); }),
+    /** Long enough for every retry, one at a time: each is scheduled when the one before has failed. */
+    wait: async (seconds = 60) => { for (let i = 0; i < seconds; i++) await act(async () => t.mock.timers.tick(1000)); },
+  };
+}
+
+for (const code of ["closed", "offline", "not-found"]) test(`a list call that fails once with "${code}" recovers with no error and no tap`, async t => {
+  let failures = 1;
+  const list = await todoList(t, () => failures-- > 0 ? code : undefined);
+  assert.equal(list.error(), "", "a first failure is not shown");
+  await list.wait();
+  assert.equal(list.rows(), 1);
+  assert.equal(list.error(), "");
+  assert.deepEqual(list.sent, [{ op: "list" }, { op: "list" }]);
+});
+
+test("to-dos already loaded stay through a short failure, and a lasting one ends in the error and Refresh", async t => {
+  let down = false;
+  const list = await todoList(t, () => down ? "offline" : undefined);
+  await list.change({ link: "connecting" });
+  assert.equal(list.rows(), 1, "a blip of the link keeps the rows");
+  assert.equal(list.root.findByProps({ accessibilityRole: "checkbox" }).props.disabled, true, "but nothing can be sent");
+  down = true;
+  list.sent.length = 0;
+  await list.change({ link: "online" });
+  assert.equal(list.error(), "");
+  assert.equal(list.rows(), 1);
+  await list.wait();
+  assert.match(list.error(), /Can't reach your computer/);
+  assert.equal(list.rows(), 1);
+  assert.equal(list.sent.length, 1 + logic.LIST_RETRY_MS.length, "the retries are bounded");
+  await list.press({ title: "Refresh" });
+  assert.match(list.error(), /Can't reach your computer/);
+  down = false;
+  await list.press({ title: "Refresh" });
+  assert.equal(list.error(), "");
+});
+
+test("a computer that goes offline between retries shows the error, and coming back clears it", async t => {
+  let down = true;
+  const list = await todoList(t, () => down ? "closed" : undefined);
+  await list.change({ link: "offline" });
+  assert.match(list.error(), /Can't reach your computer/);
+  await list.press({ title: "Refresh" });
+  assert.deepEqual(list.state.woken, ["studio"], "Refresh looks for the computer again");
+  await list.wait();
+  assert.equal(list.sent.length, 1, "nothing is sent while it is away");
+  down = false;
+  await list.change({ link: "online" });
+  assert.equal(list.error(), "");
+  assert.equal(list.rows(), 1);
+});
+
+for (const [name, patch, after] of [
+  ["hidden or in the background", { active: false }, 0],
+  ["offline", { link: "offline" }, 0],
+  // The new list makes its own first call and its own retries. The old one adds none.
+  ["on another computer", { target: "other" }, 1 + 3],
+  ["another person", { you: { kind: "member", memberId: "m_one" } }, 1 + 3],
+] as const) test(`no retry of the old list runs once the page is ${name}`, async t => {
+  const list = await todoList(t, () => "closed");
+  assert.equal(list.sent.length, 1);
+  await list.change(patch);
+  await list.wait();
+  assert.equal(list.sent.length, 1 + after);
+});
+
+test("a failed write is sent once, also when the list was about to be retried", async t => {
+  let down = false;
+  const list = await todoList(t, () => down ? "offline" : undefined);
+  down = true;
+  await list.change({ active: false });
+  await list.change({ active: true });
+  list.sent.length = 0;
+  await list.press({ accessibilityRole: "checkbox" });
+  await list.wait();
+  assert.deepEqual(list.sent, [completeRequest(item(), true)]);
+  assert.match(list.error(), /Can't reach your computer/, "its error stays until the person acts");
+  assert.equal(list.rows(), 1);
+});
+
+test("an answer from the computer is never retried, even when it is a refusal", async t => {
+  const list = await todoList(t, () => "remote");
+  await list.wait();
+  assert.equal(list.sent.length, 1);
+  assert.equal(list.error(), "That didn't work. Try again.");
 });

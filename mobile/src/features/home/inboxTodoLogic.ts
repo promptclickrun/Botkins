@@ -137,12 +137,18 @@ const KNOWN = new Set([
   "Your role can’t open My to-dos.",
 ]);
 
+export const UNREACHABLE = "Can't reach your computer. Try again when it's back.";
+/** The waits before a list that didn't reach the computer is read again. Only the list: a write is never sent again by itself. */
+export const LIST_RETRY_MS = [1000, 2000, 4000] as const;
+/** The call didn't get through, so the computer may still answer the next one. */
+export const isUnreachable = (error: unknown) => ["offline", "closed", "not-found"].includes((error as { code?: string } | null)?.code ?? "");
+
 export function todoError(error: unknown): { text: string; stale: boolean } {
   const code = (error as { code?: unknown } | null)?.code;
   const message = error instanceof Error ? error.message : "";
   if (code === "remote" && message === STALE) return { text: "This to-do changed on your computer. Check it and try again.", stale: true };
   if (code === "remote" && KNOWN.has(message)) return { text: message, stale: false };
-  if (code === "offline" || code === "closed" || code === "not-found") return { text: "Can't reach your computer. Try again when it's back.", stale: false };
+  if (isUnreachable(error)) return { text: UNREACHABLE, stale: false };
   if (code === "revoked") return { text: "This phone was removed from that computer.", stale: false };
   return { text: "That didn't work. Try again.", stale: false };
 }
