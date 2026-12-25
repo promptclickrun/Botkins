@@ -28,10 +28,10 @@ type TaskLike = NonNullable<Decisions["tasks"]>[number] & { hostName?: string; b
 type WorkflowLike = NonNullable<Decisions["workflowRuns"]>[number] & { hostName?: string; workflowName: string };
 type ChatLike = Hosted & {
   botId: string; title: string; time: number; unread?: boolean; archived?: boolean; panelId?: string | null; completedAt?: number;
-  inboxActions?: InboxAction[]; schedules?: readonly { routine?: boolean; notify?: boolean }[] | null;
+  inboxActions?: InboxAction[]; schedules?: readonly { routine?: boolean; notify?: boolean; deliver?: { to: string } }[] | null;
 };
 type RunLike = { id: string; chatId: string; time: number; finished?: number; status: string; detail?: string };
-type BoardLike = Hosted & { botId: string; kind: string; status: string; read: boolean; title: string; createdAt: number; snoozedUntil?: number; expiresAt?: number };
+type BoardLike = Hosted & { botId: string; kind: string; status: string; read: boolean; title: string; createdAt: number; snoozedUntil?: number; expiresAt?: number; source?: string };
 
 export type AttentionItem<R = RequestLike, T = TaskLike, W = WorkflowLike, C = ChatLike, B = BoardLike> = {
   /** The same for this decision wherever it is shown, and never reused for another. */
@@ -114,6 +114,9 @@ export function buildAttention<R extends RequestLike, T extends TaskLike, W exte
       list.push({ ...base, ...place(run.id, run), kind: "workflow", group: "decision", botId: owner(run.hostId), itemId: run.id, title: label || run.workflowName, detail: run.workflowName, workflow: run });
     } else if ("action" in decision) {
       const { action, chat, summary } = decision;
+      // A routine that posts its result in a chat posts its cards with it, and they are answered there. The
+      // original, in the routine's own chat, is not a second one. A connection isn't posted.
+      if (action.kind !== "connection" && chat.schedules?.some((entry) => entry.routine && entry.deliver?.to === "chat")) return;
       list.push({ ...base, ...place(chat.id, chat), kind: cardKind(action), group: isOptionalCard(action) ? "update" : "decision", botId: owner(chat.hostId, chat.botId),
         chatId: chat.id, itemId: action.key, at: action.at, title: summary, chat });
     } else {
@@ -239,10 +242,12 @@ const NAMES: Record<AttentionKind, string> = {
 };
 export const attentionName = (item: Pick<AttentionItem, "kind">) => NAMES[item.kind];
 
-/** What the pill under a bot's face counts besides the chat's own updates. `tasks` are the titles of listed tasks, so their notice in the chat isn't counted twice. */
-export type WaitingCount = { needs: number; news: number; tasks: readonly string[] };
-export function waitingCount(items: readonly Pick<AttentionItem, "group" | "title" | "task">[], others: readonly { count: number }[]): WaitingCount {
-  const { decision, failure, answer, update } = countAttention(items);
-  return { needs: others.reduce((sum, other) => sum + other.count, decision + failure), news: answer + update, tasks: items.flatMap((item) => (item.task ? item.title : [])) };
+const fromRoutine = ({ chat, entry }: Pick<AttentionItem, "chat" | "entry">) => !!entry?.source || !!chat?.schedules?.some((one) => one.routine);
+
+/** What the pill under a bot's face counts besides the chat's own updates. With `routines` off (this device's notification setting) their news is listed but not counted. */
+export type WaitingCount = { needs: number; news: number };
+export function waitingCount(items: readonly Pick<AttentionItem, "group" | "chat" | "entry">[], others: readonly { count: number }[], routines = true): WaitingCount {
+  const { decision, failure, answer, update } = countAttention(routines ? items : items.filter((item) => item.group !== "update" || !fromRoutine(item)));
+  return { needs: others.reduce((sum, other) => sum + other.count, decision + failure), news: answer + update };
 }
-export const NOTHING_WAITS: WaitingCount = { needs: 0, news: 0, tasks: [] };
+export const NOTHING_WAITS: WaitingCount = { needs: 0, news: 0 };

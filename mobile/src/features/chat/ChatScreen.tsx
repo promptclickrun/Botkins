@@ -56,6 +56,7 @@ import { stillThere } from "@/state/launch";
 import { parseScopedId } from "@/state/unified";
 import { ScreenHelp, useScreenAction } from './ScreenHelp';
 import { activeFor, visualTurn, useAssist, stopAssist } from '@/state/assist';
+import { useRoutineNews } from "@/state/push";
 import { aiAllowed, authorizeAI } from '@/state/aiChoice';
 import { AIOffLine } from '@/features/consent/AIOffLine';
 import { detectClientTimeZone } from "@/state/timezones";
@@ -91,7 +92,7 @@ import { ChatFeed, type ChatFeedHandle, type FeedPlace, type ChatFeedProps } fro
 import { FeedLookContext, useFeedLook } from "./feedLook";
 import { useChatLook } from "./useChatLook";
 import { updatesPanel, type UpdatesAnchor, useChatUpdates } from "./Updates";
-import { updatesLabel, waitingHere } from "../../../../desktop/src/shared/chatUpdates";
+import { updatesLabel } from "../../../../desktop/src/shared/chatUpdates";
 import { FEED, type FeedRow } from "./feedModel";
 import { useFeedItems } from "./useFeedItems";
 import { LATEST_TARGET, ScrollToLatest } from "./ScrollToLatest";
@@ -834,10 +835,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const target = useChatSplit(state => paneId && !home && state.target?.id === paneId ? state.target : undefined);
   const { draft, board, at } = paneId ? target ?? {} : params;
   const requestedPin = paneId ? panePin : params.pin;
-  // Where the updates panel sent the chat: a message waiting on the person.
-  const [jumpAt, setJumpAt] = useState<string>();
   const finishJump = useCallback(() => {
-    setJumpAt(undefined);
     if (paneId) clearThreadTarget(paneId, "at");
     else router.setParams({ at: undefined, pin: undefined });
   }, [paneId]);
@@ -913,7 +911,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const updates = useChatUpdates(chatId, view);
   // What waits outside this Main is in the pill too, never over the messages.
   const mainOf = chat?.main && !sheet ? bot?.id : undefined;
-  const waits = useMainWaiting(mainOf, chatId);
+  const waits = useMainWaiting(mainOf, chatId, useRoutineNews());
   const look = useChatLook(chat?.botId, !!chat?.projectChat);
   const accent = useContext(ChatAccent);
   const access = useWorkAccess();
@@ -1708,12 +1706,11 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     onWork={choices.length && placement.header ? () => pickWork("more") : undefined}
     chat={chat} bot={bot} bots={bots} started={!!view && view.messages.length > 0} working={working} projects={projects} settings={picker.settings}
     onArchive={() => void archive()} onRestore={() => void restore()} panes={placement.native ? 0 : pane.tabs} onPane={() => pane.show()} onNew={newThread} editChannel={editChannel} />;
-  const needs = waits.needs + waitingHere(updates.waiting, waits.tasks).length;
   const updatesPill = updates.unseen.length || waits.needs || waits.news ? {
-    ...updatesLabel(updates.unseen, needs, waits.news), needsYou: needs > 0,
+    ...updatesLabel(updates.unseen, waits.needs, waits.news), needsYou: waits.needs > 0,
     panel: (at: UpdatesAnchor) => updatesPanel(at, {
       chatId, mainOf, outside: mainOf && bot ? (room, close) => <FaceAttention key={bot.id} bot={bot} mainId={chatId} room={room} openBot={openFace} leave={close} /> : undefined,
-      since: updates.since, jump: (index) => setJumpAt(String(index)),
+      since: updates.since,
       // The panel is drawn over the screen, outside the chat: what a card opens closes it first.
       card: (one, close) => <MessageRow item={{ kind: "message", key: "m" + one.index, message: one.message, index: one.index, end: false, latest: false }} chatId={chatId} group={group} bots={bots}
         onSend={(text) => close(() => sendText(text))} onDraft={(text) => close(() => draftText(text))} onOpenChat={(id) => close(() => openChat(id))} actions={messageActions} />,
@@ -1808,7 +1805,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
           <McpAppViewport available={appRoom} visible={chatVisible} online={online} serverId={planHost} stage={appStage}>
             <ChatTimelineList
               chatId={chatId} view={view ?? EMPTY_CHAT} pending={pending} runPart={runPart} streaming={streaming} group={group} bot={bot} bots={bots} chatBotId={chat.botId} projectChat={projectChat}
-              at={jumpAt ?? at} pin={destinationPin} finishJump={finishJump} feed={feed} position={position} setPosition={setPosition} resumeLatest={resumeLatest} followLatest={followLatest} sendText={sendText} draftText={draftText} messageActions={messageActions} openPanel={pane.show} openChat={openChat}
+              at={at} pin={destinationPin} finishJump={finishJump} feed={feed} position={position} setPosition={setPosition} resumeLatest={resumeLatest} followLatest={followLatest} sendText={sendText} draftText={draftText} messageActions={messageActions} openPanel={pane.show} openChat={openChat}
               room={room} viewport={viewport} dismissRail={dismissRail} resume={resumed?.chat === chatId ? resumed.row : undefined} stripOk={!sheet && canvasHeight === null}
               ripple={showingTurn ? (!online && !catchingUp ? "offline" : chatVisible ? "active" : "still") : undefined}
               emptyView={empty && (

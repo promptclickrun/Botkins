@@ -81,9 +81,9 @@ export function useAttentionCount(botId: string): AttentionCount {
   return useAttention((attention) => countAttention(attention.attentionFor(botId)));
 }
 
-/** What the pill of a Main chat counts from outside it. The chat draws again only when that changes. Nothing without `mainId`. */
-export function useMainWaiting(botId: string | undefined, mainId: string | undefined): WaitingCount {
+/** What the pill of a Main chat counts from outside it. The chat draws again only when that changes. Nothing without `mainId`. `routines`: whether their news counts (useRoutineNews). */
+export function useMainWaiting(botId: string | undefined, mainId: string | undefined, routines: boolean): WaitingCount {
   const count = useAttention(({ attentionFor, bots }) => botId && mainId
-    ? JSON.stringify(waitingCount(elsewhere(attentionFor(botId), mainId), waitingBots(attentionFor, bots, botId))) : "");
+    ? JSON.stringify(waitingCount(elsewhere(attentionFor(botId), mainId), waitingBots(attentionFor, bots, botId), routines)) : "");
   return useMemo(() => (count ? JSON.parse(count) as WaitingCount : NOTHING_WAITS), [count]);
 }

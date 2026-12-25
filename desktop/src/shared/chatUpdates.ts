@@ -1,6 +1,7 @@
 // Updates: what lands in a chat without the person asking for it at that moment. They don't fill the
 // conversation; one pill under the face counts the unseen ones and opens them. Anything that needs the
-// person stays in the chat as before. The same rules on the computer and the phone.
+// person stays in the chat. `isTucked` decides which, so a message is in the chat or in the pill, never
+// in both. The same rules on the computer and the phone.
 
 export type UpdateKind = "bot" | "agent" | "task" | "flow" | "routine" | "alert";
 
@@ -9,6 +10,7 @@ export type UpdateMessage = {
   text?: string;
   time?: number;
   automatic?: boolean;
+  runId?: string;
   taskCardId?: string;
   interim?: boolean;
   from?: { kind?: string; botId?: string; name?: string };
@@ -70,6 +72,9 @@ export function needsPerson(message: UpdateMessage): boolean {
   return !!message.a2uiSurfaces?.length && ASKS.test(JSON.stringify(message.a2uiSurfaces));
 }
 
+/** The person already dealt with it in the chat, so it is not news to them. */
+const answered = (message: UpdateMessage) => !!message.alert?.chosen || (!!message.actionCard?.needsYou && message.actionCard.state !== "open");
+
 /** The person's own words: the computer also writes task briefs, reviews and prompts in their place. */
 const byPerson = (m: UpdateMessage) => m.role === "user" && !m.from && !m.handoffFrom && !m.automatic && !m.taskUpdate && !m.taskResult && !m.taskCardId;
 
@@ -83,55 +88,61 @@ export const tucksUpdates = (chat: TuckChat | undefined, messages: readonly Upda
   !!chat && !chat.schedules?.some((entry) => entry.routine) &&
   (!!(chat.main || chat.topicChannel || chat.projectChat) || from > 0 || messages.some(byPerson));
 
-/** Kept out of the conversation. What opened a chat stays in it: it is what the chat is about. */
-export const isTucked = (message: UpdateMessage, index: number): boolean => index > 0 && !needsPerson(message) && !!updateOf(message);
+/** Whether a turn is one of this chat's own that the app holds. */
+export type TurnHere = (runId: string) => boolean;
 
-export type Listed<M> = { message: M; index: number; update: Update };
+/**
+ * Kept out of the conversation, and so in the pill. What opened a chat stays in it: it is what the chat is
+ * about. So does the reply of a turn here, which carries that turn's work and cards. A project's notice
+ * is only filed under a turn.
+ */
+export const isTucked = (message: UpdateMessage, index: number, turnHere?: TurnHere): boolean =>
+  index > 0 && !!updateOf(message) && !(message.role === "assistant" && !message.projectCard && message.runId && turnHere?.(message.runId)) && !needsPerson(message);
+
+/** `quiet`: it can be read in the panel, but adds nothing to the pill. */
+export type Listed<M> = { message: M; index: number; update: Update; quiet: boolean };
 
 export type ChatUpdates<M> = {
   /** Every update kept out of the loaded messages, newest first. */
   all: Listed<M>[];
-  /** Those newer than what was seen. */
+  /** Those the pill counts: newer than what was seen, and not quiet. */
   unseen: Listed<M>[];
-  /** Those that wait on the person, asked since they last wrote. They stay in the chat: seeing them answers nothing. */
-  waiting: Listed<M>[];
-  needsYou: boolean;
   /** Updates after this time are unseen. */
   since: number;
   /** What to save as seen once they are shown. */
   latest: number;
 };
 
+/** What the panel lists, of what came after `since`: the news, then what was quiet, under Earlier. */
+export function panelUpdates<M>(all: readonly Listed<M>[], since: number): { fresh: Listed<M>[]; earlier: Listed<M>[] } {
+  const newer = all.filter((one) => ((one.message as UpdateMessage).time ?? 0) > since);
+  return { fresh: newer.filter((one) => !one.quiet), earlier: newer.filter((one) => one.quiet) };
+}
+
 /**
  * `from` is the first message's place in the chat. With nothing saved as seen, what came before the
- * person last wrote counts as seen, so an old chat doesn't open with a pile.
+ * person last wrote counts as seen, so an old chat doesn't open with a pile. `routines` is this device's
+ * Routines notification setting: off, a routine's messages are quiet.
  */
-export function chatUpdates<M extends UpdateMessage>(messages: readonly M[], from: number, seenAt: number | undefined, nameOf?: NameOf): ChatUpdates<M> {
+export function chatUpdates<M extends UpdateMessage>(messages: readonly M[], from: number, seenAt: number | undefined,
+  { nameOf, turnHere, routines = true }: { nameOf?: NameOf; turnHere?: TurnHere; routines?: boolean } = {}): ChatUpdates<M> {
   const asked = messages.reduce((last, m) => (byPerson(m) ? Math.max(last, m.time ?? 0) : last), 0);
   const since = seenAt ?? asked;
   const all: Listed<M>[] = [];
-  const waiting: Listed<M>[] = [];
   let latest = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i]!;
     const update = updateOf(message, nameOf);
     if (!update) continue;
-    const at = message.time ?? 0;
-    latest = Math.max(latest, at);
-    if (needsPerson(message)) {
-      if (at > asked) waiting.push({ message, index: from + i, update });
-    } else if (from + i > 0) all.push({ message, index: from + i, update });
+    latest = Math.max(latest, message.time ?? 0);
+    if (isTucked(message, from + i, turnHere)) all.push({ message, index: from + i, update, quiet: answered(message) || (!routines && update.kind === "routine") });
   }
-  return { all, unseen: all.filter((one) => (one.message.time ?? 0) > since), waiting, needsYou: waiting.length > 0, since, latest };
+  return { all, unseen: panelUpdates(all, since).fresh, since, latest };
 }
-
-/** Those in the chat that wait on the person, without the notice of a task that is listed itself. */
-export const waitingHere = <M>(waiting: readonly Listed<M>[], tasks: readonly string[]): readonly Listed<M>[] =>
-  waiting.filter((one) => !(one.update.kind === "task" && tasks.includes(one.update.title)));
 
 /**
  * The pill under the face: "2 need you · 3 updates", and for a screen reader "2 need you, 3 updates from
- * Alfie and Glory". `news` are the updates that aren't in this chat: answers in other threads and feed entries.
+ * Alfie and Glory". `needs` and `news` are outside this chat (faceAttention.ts): what it asks itself is in it.
  */
 export function updatesLabel(unseen: readonly Listed<unknown>[], needs: number, news = 0): { text: string; spoken: string } {
   const total = unseen.length + news;

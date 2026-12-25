@@ -82,6 +82,8 @@ export function usePushPrefs(): PushPrefs | null {
     return mergePushPrefs(hostPushRecords(phones, includedPairings.length ? includedPairings : [pairing]));
   }, [pairing, pairings, unified, unifiedHosts, phones]);
 }
+/** Whether news from routines counts on this phone: its own Routines switch. On until it is turned off. */
+export const useRoutineNews = (): boolean => usePushPrefs()?.routines !== false;
 
 /**
  * Updates push prefs on the active host, or across every connected included host in unified mode
