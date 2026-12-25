@@ -144,11 +144,19 @@ pub struct Scripted {
     /// Which connection a model of a provider is on, where that isn't the provider's own name.
     pub named: std::sync::Mutex<std::collections::HashMap<String, String>>,
     pub log: std::sync::Mutex<Vec<String>>,
+    /// Whether a request is on its way to a model, so a message that is added can end it.
+    pub asking: std::sync::atomic::AtomicBool,
 }
 
 impl Scripted {
     pub fn new(address: Address, connections: Vec<Connection>) -> Self {
-        Self { address, connections: std::sync::Mutex::new(connections), named: std::sync::Mutex::default(), log: std::sync::Mutex::new(Vec::new()) }
+        Self {
+            address,
+            connections: std::sync::Mutex::new(connections),
+            named: std::sync::Mutex::default(),
+            log: std::sync::Mutex::new(Vec::new()),
+            asking: std::sync::atomic::AtomicBool::new(false),
+        }
     }
 
     pub fn calls(&self) -> Vec<String> {
@@ -178,6 +186,10 @@ impl GatewayPort for Scripted {
 
     async fn connections(&self, _selection: &Map<String, Value>) -> Outcome<Vec<Connection>> {
         Ok(self.connections.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone())
+    }
+
+    fn generation(&self, _engine_id: &str) -> Option<Generation> {
+        self.asking.load(std::sync::atomic::Ordering::SeqCst).then(|| -> Generation { Box::new(|| Some(Box::new(|_| {}))) })
     }
 
     fn claude_policy(&self, session_id: &str, policy: Option<&Value>) {
