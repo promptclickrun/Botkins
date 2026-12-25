@@ -76,6 +76,13 @@ mod unix {
             .stderr(Stdio::null())
             .kill_on_drop(true)
             .process_group(0);
+        // A graphics driver fetched for a computer that has none (`engine`).
+        if let Some(sys) = program.parent().map(|build| build.join("minibrowser-wpe/sys")).filter(|sys| sys.join("egl.json").is_file()) {
+            command
+                .env("__EGL_VENDOR_LIBRARY_FILENAMES", sys.join("egl.json"))
+                .env("LIBGL_DRIVERS_PATH", sys.join("lib/dri"))
+                .env("GBM_BACKENDS_PATH", sys.join("lib/gbm"));
+        }
         command.fd_mappings(vec![FdMapping { parent_fd: commands_in, child_fd: 3 }, FdMapping { parent_fd: answers_out, child_fd: 4 }]).map_err(system)?;
         let child = command.spawn().map_err(system)?;
         drop(command);

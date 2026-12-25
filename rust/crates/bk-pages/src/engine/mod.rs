@@ -224,7 +224,10 @@ mod libraries {
     use super::*;
 
     /// Packages whose name doesn't follow from the library's, and that the distributions' lists leave out.
-    const MORE: [(&str, &str); 8] = [
+    const MORE: [(&str, &str); 11] = [
+        ("libLLVM-15.so.1", "libllvm15"),
+        ("libxml2.so.2", "libxml2"),
+        ("libglapi.so.0", "libglapi-mesa"),
         ("libSvtAv1Enc.so.1", "libsvtav1enc1d1"),
         ("libabsl_synchronization.so.20210324", "libabsl20210324"),
         ("libabsl_synchronization.so.20220623", "libabsl20220623t64"),
@@ -234,6 +237,16 @@ mod libraries {
         ("libgstsdp-1.0.so.0", "libgstreamer-plugins-base1.0-0"),
         ("libxslt.so.1", "libxslt1.1"),
     ];
+
+    /// Mesa's EGL driver. WebKit opens it while it runs, so `ldd` never asks for it. A computer with a
+    /// screen has it; a server often hasn't, and WebKit then ends at its first page.
+    const DRIVER: [&str; 5] = ["libegl-mesa0", "libgl1-mesa-dri", "libgbm1", "mesa-libgallium", "libglapi-mesa"];
+
+    fn has_driver() -> bool {
+        ["/usr/share/glvnd/egl_vendor.d", "/etc/glvnd/egl_vendor.d"]
+            .iter()
+            .any(|folder| std::fs::read_dir(folder).is_ok_and(|mut found| found.next().is_some()))
+    }
 
     /// The name Debian gives the package of `libfoo.so.2`: `libfoo2`, or with `t64` on newer releases.
     fn named(soname: &str) -> Vec<String> {
@@ -265,8 +278,8 @@ mod libraries {
     async fn missing(browser: &Path) -> Result<BTreeSet<String>> {
         let search = std::env::join_paths([browser.join("lib"), browser.join("sys/lib")]).map_err(|error| Error::system(error.to_string()))?;
         let mut files = vec![browser.join("bin/MiniBrowser"), browser.join("bin/WPEWebProcess"), browser.join("bin/WPENetworkProcess")];
-        for folder in ["lib", "sys/lib"] {
-            files.extend(std::fs::read_dir(browser.join(folder)).map_err(io)?.flatten().map(|entry| entry.path()));
+        for folder in ["lib", "sys/lib", "sys/lib/dri", "sys/lib/gbm"] {
+            files.extend(std::fs::read_dir(browser.join(folder)).into_iter().flatten().flatten().map(|entry| entry.path()));
         }
         let mut out = BTreeSet::new();
         for file in files {
@@ -290,6 +303,10 @@ mod libraries {
         let distribution = distribution(&std::fs::read_to_string("/etc/os-release").unwrap_or_default());
         let mut tried = BTreeSet::new();
         let mut own_lists = false;
+        let fetch_driver = !has_driver();
+        if fetch_driver {
+            fetch_packages(&browser, &DRIVER.map(str::to_owned), &mut own_lists).await?;
+        }
         let mut lacking = missing(&browser).await?;
         while !lacking.is_empty() {
             let wanted: Vec<String> = packages(distribution, &lacking).into_iter().filter(|package| tried.insert(package.clone())).collect();
@@ -303,6 +320,10 @@ mod libraries {
         if !lacking.is_empty() {
             let names: Vec<String> = lacking.into_iter().collect();
             refuse!("WebKit can't run on this computer. It needs these libraries: {}.", names.join(", "));
+        }
+        if fetch_driver && browser.join("sys/lib/libEGL_mesa.so.0").exists() {
+            // Tells WebKit to use the fetched driver (`draw/process.rs`).
+            std::fs::write(browser.join("sys/egl.json"), r#"{"file_format_version":"1.0.0","ICD":{"library_path":"libEGL_mesa.so.0"}}"#).map_err(io)?;
         }
         Ok(())
     }
@@ -355,6 +376,10 @@ mod libraries {
         for base in ["usr/lib", "lib"] {
             let Ok(triplets) = std::fs::read_dir(debs.join("root").join(base)) else { continue };
             for triplet in triplets.flatten().filter(|entry| entry.file_name().to_string_lossy().contains("linux")) {
+                // The driver's own folders are moved whole, so its hard links stay links.
+                for folder in ["dri", "gbm"] {
+                    let _ = std::fs::rename(triplet.path().join(folder), browser.join("sys/lib").join(folder));
+                }
                 for library in std::fs::read_dir(triplet.path()).map_err(io)?.flatten() {
                     let name = library.file_name();
                     if !name.to_string_lossy().contains(".so") {
