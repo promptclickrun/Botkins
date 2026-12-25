@@ -20,7 +20,7 @@ use bk_memory::{
     Remembers,
     ground::{FtsDoc, FtsRow, Ground, Index},
     people::{rebuild_all_domains, rebuild_derived},
-    recall::rebuild_memory_fts_index_beside,
+    recall::{rebuild_memory_fts_index_beside, search_tiered_memory},
 };
 use bk_state::{Bot, Chat, List, Run};
 
@@ -263,6 +263,49 @@ fn a_fact_that_was_erased_meanwhile_does_not_come_back_into_the_index() {
     // Nothing changes: it is made once.
     assert!(rebuild_memory_fts_index_beside(&ground, look));
     assert_eq!((ids(), ground.made.get()), (vec!["mem_2".to_owned()], 3));
+}
+
+/// The first search fills an empty index, and nobody waits for that.
+#[test]
+fn a_fact_that_was_erased_while_a_search_fills_the_index_does_not_come_back() {
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let world = common::World::new(&json!({"bots": [{"id": "ada"}, {"id": "bo"}]}), dir.path().to_owned());
+    let both = fact("mem_1", "world", "Planned a surprise party", &["bo"], json!({})) + &fact("mem_2", "world", "Has a blue bicycle", &["bo"], json!({}));
+    put(dir.path(), "bank/world.jsonl", &both);
+    let ground = Slow { world, docs: RefCell::default(), made: Cell::new(0) };
+    let settled = Cell::new(0);
+    let search = || search_tiered_memory(&ground, "bo", &json!({"query": "bicycle"}), || settled.set(settled.get() + 1)).expect("an answer");
+    assert_eq!(search()["results"][0]["id"], "mem_2");
+    assert_eq!(ground.docs.borrow().iter().map(|doc| doc.entry_id.as_str()).collect::<Vec<_>>(), ["mem_2"]);
+    assert_eq!((ground.made.get(), settled.get()), (2, 2));
+    search();
+    assert_eq!(ground.made.get(), 2, "it is there now");
+}
+
+#[test]
+fn what_an_earlier_version_left_is_brought_over_once_and_never_beside_a_change() {
+    let (_dir, ws, memory) = host(&["ada", "bo"]);
+    let folder = |bot: &str| ws.dir().join("memory").join(bot);
+    for (bot, text) in [("ada", "- Likes window seats\n"), ("bo", "- Plays chess\n")] {
+        fs::create_dir_all(folder(bot)).expect("a folder");
+        fs::write(folder(bot).join("MEMORY.md"), text).expect("written");
+    }
+    let search = |bot: &str| memory.searching(&ws, bot, |memory, settled| memory.search(bot, &json!({"query": "window"}), settled));
+    // The first time takes longer: the patterns that a text is checked with are made.
+    search("bo").expect("an answer");
+    assert!(folder("bo").join(".migrated.json").exists());
+    std::thread::scope(|scope| {
+        // Somebody who changes a memory has the state.
+        let state = ws.read();
+        let searches: Vec<_> = (0..4).map(|_| scope.spawn(|| search("ada"))).collect();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!folder("ada").join(".migrated.json").exists(), "files changed under somebody's hands");
+        drop(state);
+        for search in searches {
+            assert_eq!(search.join().expect("no panic").expect("an answer")["results"].as_array().map(Vec::len), Some(1));
+        }
+    });
+    assert_eq!(fs::read_to_string(ws.dir().join("memory/@owner/bank/world.jsonl")).expect("the bank").lines().count(), 2);
 }
 
 #[test]

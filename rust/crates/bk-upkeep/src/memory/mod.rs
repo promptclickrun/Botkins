@@ -504,8 +504,10 @@ pub(crate) fn read_memory(env: &Env, bot_id: &str) -> Result<String> {
     Memory { ws: env.ground, nb: &*env.links.neighbours }.read(bot_id).map_err(Error::new)
 }
 
-pub(crate) fn ensure_migrated(env: &Env, bot_id: &str) -> Result<()> {
-    Memory { ws: env.ground, nb: &*env.links.neighbours }.ensure_migrated(bot_id).map_err(Error::new)
+/// [`bk_memory::live::bring_over`], before a pass works on a copy: that one writes nothing.
+pub(crate) fn bring_over(upkeep: &Upkeep, bot_id: &str) -> Result<()> {
+    let ws = upkeep.workspace()?;
+    aside(|| bk_memory::live::bring_over(&ws, bot_id)).map_err(Error::new)
 }
 
 /// A target that appends lines to a file.

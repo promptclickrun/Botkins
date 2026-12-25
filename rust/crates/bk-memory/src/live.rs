@@ -13,7 +13,9 @@ use bk_state::{Bot, Chat, List, Run, State};
 use parking_lot::Mutex;
 
 use crate::{
-    ground::{Ground, Index, Neighbours},
+    files::{Failure, migrated_marker_path},
+    ground::{Alone, Ground, Index, Neighbours},
+    memory::Memory,
     sqlite::StoreIndex,
 };
 
@@ -67,6 +69,21 @@ impl Ground for Live<'_> {
     fn index(&self) -> Option<&dyn Index> {
         Some(&self.index)
     }
+}
+
+/// Brings what an earlier version left of a bot's memory into the tiered store, the first time somebody looks through it. That reads and
+/// writes the files of all memories, so nobody else has the state meanwhile: two at once would both bring it over, and a memory that is
+/// erased at that moment would be back.
+#[track_caller]
+pub fn bring_over(ws: &Workspace, bot_id: &str) -> Result<(), Failure> {
+    if migrated_marker_path(ws.dir(), bot_id).is_ok_and(|marker| marker.exists()) {
+        return Ok(());
+    }
+    let state = ws.write();
+    let live = Live::new(ws, &state);
+    let memory = Memory::new(&live, &Alone);
+    memory.check_bot(bot_id)?;
+    memory.ensure_migrated(bot_id)
 }
 
 /// What the views of bots need of the state: the bots and the settings, copied, so that the state can be let go while the views are made.

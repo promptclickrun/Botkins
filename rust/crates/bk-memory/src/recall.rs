@@ -227,8 +227,9 @@ fn text_option(opts: &Value, key: &str) -> String {
 }
 
 /// Searches what a bot may see: the bank, its own log, and the people and groups pages. The full-text
-/// index answers when it can, a scan otherwise. `opts`: `query`, `kind`, `since`, `until`, `limit`.
-pub fn search_tiered_memory(ws: &dyn Ground, bot_id: &str, opts: &Value) -> Result<Value, Failure> {
+/// index answers when it can, a scan otherwise. `opts`: `query`, `kind`, `since`, `until`, `limit`. An empty index is made first, and
+/// nobody waits for that: `settled` is the one of [`rebuild_memory_fts_index_beside`].
+pub fn search_tiered_memory(ws: &dyn Ground, bot_id: &str, opts: &Value, settled: impl Fn()) -> Result<Value, Failure> {
     let id = safe_bot_id(bot_id)?;
     let cap = limit_of(opts, 20.0, 50.0);
     let query = text_option(opts, "query");
@@ -274,7 +275,7 @@ pub fn search_tiered_memory(ws: &dyn Ground, bot_id: &str, opts: &Value) -> Resu
         && let Some(index) = ws.index()
     {
         if index.count() == 0 && !items.list.is_empty() {
-            rebuild_memory_fts_index(ws);
+            rebuild_memory_fts_index_beside(ws, settled);
         }
         if let Some(rows) = index.search(&query, 200).filter(|rows| !rows.is_empty()) {
             used_fts = true;

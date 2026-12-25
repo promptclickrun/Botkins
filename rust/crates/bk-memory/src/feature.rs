@@ -20,9 +20,9 @@ use parking_lot::Mutex;
 
 use crate::{
     context::{Build, build_personal_context, compose_personal_context},
-    files::bot_memory_dir,
+    files::{Failure, bot_memory_dir},
     ground::{Alone, Ground, Neighbours},
-    live::{Effects, Kept, Live},
+    live::{Effects, Kept, Live, bring_over},
     memory::{Memory, restart_sessions},
     people::rebuild_derived,
     people_ops::{
@@ -145,6 +145,13 @@ impl Remembers {
         let out = work(&Live::new(ws, &ws.snapshot()), &fx);
         fx.replay();
         out
+    }
+
+    /// [`Remembers::looking`] for who looks through all that a bot remembers. `work` is also given what waits until nobody is in the middle
+    /// of changing the memories.
+    pub fn searching<R>(&self, ws: &Workspace, bot: &str, work: impl FnOnce(&Memory, &dyn Fn()) -> std::result::Result<R, Failure>) -> Result<R> {
+        bring_over(ws, bot).map_err(fail)?;
+        self.looking(ws, |live, fx| work(&Memory::new(live, fx), &|| drop(ws.read()))).map_err(fail)
     }
 
     /// Does `work` with the state held for reading, then lets it go and does what `work` asked of the neighbours.
@@ -275,19 +282,22 @@ impl Remembers {
         let me = self.clone();
         registry.work("botMemoryHistory", move |call| {
             owner_only(call)?;
-            me.looking(&call.ws, |live, fx| Memory::new(live, fx).history(&call.args.string(0), &Value::Object(options_of(call.args.at(1)))).map_err(fail))
+            let bot = call.args.string(0);
+            me.searching(&call.ws, &bot, |memory, _| memory.history(&bot, &Value::Object(options_of(call.args.at(1)))))
         });
         let me = self.clone();
         registry.work("botMemorySearch", move |call| {
             owner_only(call)?;
-            me.looking(&call.ws, |live, fx| Memory::new(live, fx).search(&call.args.string(0), &Value::Object(options_of(call.args.at(1)))).map_err(fail))
+            let bot = call.args.string(0);
+            me.searching(&call.ws, &bot, |memory, settled| memory.search(&bot, &Value::Object(options_of(call.args.at(1))), settled))
         });
         let me = self.clone();
         registry.work("botMemoryExplain", move |call| {
             owner_only(call)?;
             let mut opts = options_of(call.args.at(1));
             opts.put("caller", "owner");
-            me.looking(&call.ws, |live, fx| Memory::new(live, fx).explain(&call.args.string(0), &Value::Object(opts)).map_err(fail))
+            let bot = call.args.string(0);
+            me.searching(&call.ws, &bot, |memory, _| memory.explain(&bot, &Value::Object(opts)))
         });
         let me = self.clone();
         registry.work("botMemoryForget", move |call| {

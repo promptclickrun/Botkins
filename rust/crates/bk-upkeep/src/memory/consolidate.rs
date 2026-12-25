@@ -11,8 +11,8 @@ use bk_memory::{
 };
 
 use super::{
-    Adds, Env, Patches, append_target, bank_entries, bank_index, daily_source_key, ensure_migrated, extract_chat_candidates, promotable_daily_entries,
-    share_patch, valid_bot, with_copy,
+    Adds, Env, Patches, append_target, bank_entries, bank_index, bring_over, daily_source_key, extract_chat_candidates, promotable_daily_entries, share_patch,
+    valid_bot, with_copy,
 };
 use crate::passes::{Cadence, Ctx, DueCtx, Fut, Pass};
 
@@ -46,6 +46,7 @@ impl Pass for Consolidate {
     fn run<'a>(&'a self, ctx: &'a Ctx) -> Fut<'a, Result<Option<Value>>> {
         Box::pin(async move {
             let Some(bot_id) = valid_bot(ctx.bot_id.as_deref()) else { return Ok(None) };
+            bring_over(&ctx.upkeep, bot_id)?;
             with_copy(&ctx.upkeep, |env| consolidate(env, bot_id, ctx.chat_id.as_deref(), ctx.now))
         })
     }
@@ -68,7 +69,6 @@ fn is_due(env: &Env, bot_id: &str, chat_id: Option<&str>, now: i64) -> bool {
 }
 
 fn consolidate(env: &Env, bot_id: &str, chat_id: Option<&str>, now: i64) -> Result<Option<Value>> {
-    ensure_migrated(env, bot_id)?;
     let bank = bank_entries(env);
     let index = bank_index(&bank.all, bot_id);
     let suppression = build_forgotten_suppression_index(&bank.all, bot_id, Some(env.ground));

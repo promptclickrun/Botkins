@@ -208,13 +208,13 @@ fn memory_read(env: &Env, _: &Value) -> Result<Value> {
 }
 
 fn memory_search(env: &Env, args: &Value) -> Result<Value> {
-    env.me.looking(&env.ws, |live, fx| Memory::new(live, fx).search(&env.bot, args).map_err(fail))
+    env.me.searching(&env.ws, &env.bot, |memory, settled| memory.search(&env.bot, args, settled))
 }
 
 fn memory_explain(env: &Env, args: &Value) -> Result<Value> {
     let mut asked = args.as_object().cloned().unwrap_or_default();
     asked.put("caller", "bot");
-    env.me.looking(&env.ws, |live, fx| Memory::new(live, fx).explain(&env.bot, &Value::Object(asked)).map_err(fail))
+    env.me.searching(&env.ws, &env.bot, |memory, _| memory.explain(&env.bot, &Value::Object(asked)))
 }
 
 fn profile_read(env: &Env, args: &Value) -> Result<Value> {

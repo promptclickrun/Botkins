@@ -16,7 +16,7 @@ use bk_memory::{
     tier::FORGET_UNDO_WINDOW_MS,
 };
 
-use super::{Env, append_target, bank_entries, ensure_migrated, promotable_daily_entries, prunable_daily_logs, read_memory, valid_bot, with_copy};
+use super::{Env, append_target, bank_entries, bring_over, promotable_daily_entries, prunable_daily_logs, read_memory, valid_bot, with_copy};
 use crate::{
     jsre::re,
     passes::{Cadence, Ctx, DueCtx, Fut, Pass},
@@ -55,6 +55,7 @@ impl Pass for BankCurate {
     fn run<'a>(&'a self, ctx: &'a Ctx) -> Fut<'a, Result<Option<Value>>> {
         Box::pin(async move {
             let Some(bot_id) = valid_bot(ctx.bot_id.as_deref()) else { return Ok(None) };
+            bring_over(&ctx.upkeep, bot_id)?;
             let change = with_copy(&ctx.upkeep, |env| curate(env, bot_id, ctx.now))?;
             Ok(change)
         })
@@ -310,7 +311,6 @@ fn spread(rec: &Value, over: &Value) -> Value {
 type KindPlan = (&'static str, Vec<Value>, Vec<Value>, Vec<Value>, bool);
 
 fn curate(env: &Env, bot_id: &str, now: i64) -> Result<Option<Value>> {
-    ensure_migrated(env, bot_id)?;
     let bank = bank_entries(env);
     let erased = env.erased_hashes();
     let (mut catch_up, catch_up_patches) = promotable_daily_entries(env, bot_id, &bank.all, &erased, now);
