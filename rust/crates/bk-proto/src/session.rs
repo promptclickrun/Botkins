@@ -259,9 +259,53 @@ pub struct Spec {
     /// How the gateway loads tools for a Claude plan (`gateway.setClaudeSessionPolicy`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claude_policy: Option<Value>,
+    /// What the harness itself added to the instructions when the session began, as it answered then ([`Opened::added`]).
+    /// Its prompt says that again, so that it stays the same. Without it, it says what is there now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added: Option<Added>,
+    /// The instructions and context as they are now, when the session began with others: what its prompt says once the
+    /// conversation is compacted ([`PROMPT_RENEWED`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub renewed: Option<Words>,
     /// Anything a newer workspace adds.
     #[serde(flatten)]
     pub more: Map<String, Value>,
+}
+
+/// What a harness adds to a bot's instructions by itself, and what its own words depend on.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Added {
+    /// The list of the bot's skills.
+    pub skills: String,
+    /// The guidance files of the folder it works in.
+    pub guidance: String,
+    /// "unattended", "autonomous" or "attended"; empty when its words are the same for all.
+    pub mode: String,
+}
+
+/// The two parts of a bot's instructions.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Words {
+    pub instructions: String,
+    pub context: String,
+}
+
+/// The event that says that a session was compacted and its prompt holds what is current from the next request on:
+/// [`Spec::renewed`], and [`Opened::added`] of the same turn. It can come twice for one compaction.
+pub const PROMPT_RENEWED: &str = "session.prompt_renewed";
+
+/// How the note begins that tells a session, at the end of a message, what changed in its instructions. It ends with the
+/// message or at an empty line.
+pub const CONTEXT_NOTE: &str = "[Botkins: context updated since this session began]";
+
+/// A message without that note.
+pub fn without_note(text: &str) -> std::borrow::Cow<'_, str> {
+    let opens = format!("\n\n{CONTEXT_NOTE}");
+    let Some(from) = text.rfind(&opens) else { return text.into() };
+    let to = text[from + 2..].find("\n\n").map_or(text.len(), |end| from + 2 + end);
+    format!("{}{}", &text[..from], &text[to..]).into()
 }
 
 /// A Botkins tool as the engine lists it.
@@ -295,6 +339,10 @@ pub struct Opened {
     pub harness: String,
     /// `{ model, reasoningEffort }`.
     pub model: Value,
+    /// What the harness adds to the instructions now. It is in the session's prompt when the spec named nothing else
+    /// ([`Spec::added`]); else the workspace tells the session what changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub added: Option<Added>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

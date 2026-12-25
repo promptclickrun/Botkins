@@ -72,13 +72,15 @@ pub trait Ground {
 /// What memory asks of the rest of the host. Every method does nothing unless the host says
 /// otherwise, so a test needs none of them.
 pub trait Neighbours: Send + Sync {
-    /// Closes the sessions of a bot, now or when each is idle (`busy`), so a changed system prompt is read.
+    /// Closes the sessions of a bot, now or when each is idle (`busy`), so its changed skills are read.
     fn release_bot_sessions(&self, _bot_id: &str, _busy: bool) {}
-    /// Marks the prompts of this bot's sessions stale, so they are rebuilt at the next turn.
+    /// Takes what this bot's sessions were told out of them, so that their prompts are made anew at the next turn. Only
+    /// for what must not stay in a prompt: something erased, deleted or no longer shared. Every other change is told
+    /// to the sessions, whose prompts stay as they are.
     fn stale_for_bot(&self, _bot_id: &str) {}
-    /// Marks the prompts of every bot's sessions stale.
+    /// The same for the sessions of every bot.
     fn stale_all(&self) {}
-    /// Marks the prompts of the sessions of these bots stale.
+    /// The same for the sessions of these bots.
     fn stale_for_bots(&self, bot_ids: &[String]) {
         for bot_id in bot_ids {
             self.stale_for_bot(bot_id);

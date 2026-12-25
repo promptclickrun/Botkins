@@ -24,7 +24,7 @@ use super::{
         Scopes, assert_no_symlinks, assert_pass_id, assert_safe_id, assert_valid_scope, classify_target, is_pass_id, is_safe_id, make_promote_id,
         quarantine_root, read_bytes, resolve_data_path, safe_mkdir, safe_rename, safe_rm, safe_write, sha256, staging_root, undo_dir,
     },
-    promote::{lock_keys, may_promote, stale_sessions},
+    promote::{after_change, lock_keys, may_promote},
 };
 
 const QUARANTINE_TTL_MS: i64 = 14 * 24 * 60 * 60 * 1000;
@@ -354,7 +354,6 @@ fn recover_one(cx: &Cx, run_dir: &Path, run_name: &str, q_root: &Path, journal: 
             if state.bot(&bot).is_some() {
                 cx.links.hill.skills_changed(&bot);
                 bk_memory::ground::Neighbours::release_bot_sessions(&fx, &bot, true);
-                bk_memory::ground::Neighbours::stale_for_bot(&fx, &bot);
             }
         }
     }
@@ -376,7 +375,7 @@ fn recover_one(cx: &Cx, run_dir: &Path, run_name: &str, q_root: &Path, journal: 
     safe_write(dir, &journal_path, format!("{}\n", js::stringify_indented(&done, 2)).as_bytes())?;
     safe_rm(dir, run_dir)?;
     prune_undo_copies(dir, primary, now)?;
-    stale_sessions(&state, &fx, journal.list("targets"), false);
+    after_change(&fx, journal.list("targets"));
     drop(state);
     fx.replay();
     report.completed.push(promote_id);

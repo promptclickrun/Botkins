@@ -165,7 +165,6 @@ impl<'a> Memory<'a> {
         }
         let file = self.file(bot_id)?;
         let clean = js::trim(&text.replace("\r\n", "\n")).to_owned();
-        let before = self.entries(bot_id)?;
         if clean.is_empty() {
             let _ = fs::remove_file(&file);
         } else {
@@ -173,11 +172,7 @@ impl<'a> Memory<'a> {
             bk_credentials::atomic::write_atomic(&file, format!("{clean}\n").as_bytes()).map_err(|e| e.to_string())?;
         }
         // Open sessions keep the memory they began with in their instructions, so the start of their
-        // requests stays cached. What the person took away must not stay in a session's prompt.
-        let now: std::collections::HashSet<&str> = clean.split('\n').map(js::trim).filter(|l| !l.is_empty()).collect();
-        if before.iter().any(|line| !now.contains(line.as_str())) {
-            self.nb.stale_for_bot(bot_id);
-        }
+        // requests stays cached. Their next turn tells them what is new and what no longer applies.
         if !silent {
             self.nb.schedule_voice_context(bot_id);
             self.nb.changed();
@@ -320,17 +315,10 @@ impl<'a> Memory<'a> {
             if replaces.is_empty() || superseded_norms.is_empty() || !result.get("supersededBots").is_some_and(Value::is_array) {
                 return Ok(());
             }
-            let mut stale: Vec<String> = Vec::new();
             for other in strings_at(&result, "supersededBots") {
-                if other == bot_id || !self.other_bot_known(&other) {
-                    continue;
+                if other != bot_id && self.other_bot_known(&other) {
+                    self.drop_bullets_of(&other, &superseded_norms)?;
                 }
-                if self.drop_bullets_of(&other, &superseded_norms)? {
-                    stale.push(other);
-                }
-            }
-            if !stale.is_empty() {
-                self.nb.stale_for_bots(&stale);
             }
             Ok(())
         };
@@ -434,9 +422,6 @@ impl<'a> Memory<'a> {
             }
             self.drop_bullets_of(other, &norms)?;
         }
-        if !affected.is_empty() {
-            self.nb.stale_for_bots(&affected);
-        }
         Ok(json!({"forgotten": removed_hot.max(forgotten.len()), "forgottenIds": forgotten.iter().map(|e| e.at("id").clone()).collect::<Vec<_>>()}))
     }
 
@@ -458,9 +443,6 @@ impl<'a> Memory<'a> {
             if self.other_bot_known(bot) {
                 self.drop_bullets_of(bot, &norm)?;
             }
-        }
-        if !res.affected_bots.is_empty() {
-            self.nb.stale_for_bots(&res.affected_bots);
         }
         self.nb.changed();
         Ok(json!({"ok": true, "id": entry_id, "tombstone": entry.at("tombstone")}))
@@ -488,9 +470,6 @@ impl<'a> Memory<'a> {
                     }
                 }
             }
-        }
-        if !res.affected_bots.is_empty() {
-            self.nb.stale_for_bots(&res.affected_bots);
         }
         self.nb.changed();
         Ok(json!({"ok": true, "entry": entry}))

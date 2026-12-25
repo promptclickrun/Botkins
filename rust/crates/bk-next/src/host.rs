@@ -792,6 +792,7 @@ impl Host {
         let session = match existing {
             Some(found) if found.can_reuse(&spec, generation) => {
                 found.reopen(spec);
+                found.look_up_added().await;
                 return Ok(found);
             }
             Some(found) => {
@@ -805,6 +806,7 @@ impl Host {
             None => Arc::new(Session::new(&spec.session_id, Arc::downgrade(self), self.next_owner(), self.workspace.clone())),
         };
         session.open(spec).await?;
+        session.look_up_added().await;
         Ok(session)
     }
 

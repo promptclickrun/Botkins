@@ -64,6 +64,8 @@ pub struct HistoryAnswer {
     pub checkpoint: Option<String>,
     /// The summary that was asked for: there is one already, and no model is asked.
     pub summary: Option<String>,
+    /// The session's system prompt from this request on, when it changes: after a compaction it says what is current.
+    pub prompt: Option<String>,
 }
 
 /// A session's word on its history.
@@ -137,9 +139,8 @@ fn summary_of(body: &Value, api: Api) -> Option<Option<Covers>> {
     })
 }
 
-/// Asks the session about a request's history and puts its answer in. Gives the summary back when
-/// the request asked for one that is there already.
-pub async fn settle_history(body: &mut Value, api: Api, hook: &HistoryHook) -> Option<String> {
+/// Asks the session about a request's history and puts what it starts with in. Gives the rest of the answer back.
+pub async fn settle_history(body: &mut Value, api: Api, hook: &HistoryHook) -> HistoryAnswer {
     let found = checkpoint(body, api);
     let summary = summary_of(body, api);
     let ask = HistoryAsk {
@@ -149,14 +150,14 @@ pub async fn settle_history(body: &mut Value, api: Api, hook: &HistoryHook) -> O
         bytes: read_bytes(body),
         reply: ["max_tokens", "max_output_tokens", "max_completion_tokens"].iter().find_map(|key| body.at(key).as_u64()).unwrap_or(0),
     };
-    let answer = hook(ask).await;
-    if let (Some((path, end)), Some(text)) = (found, answer.checkpoint)
+    let mut answer = hook(ask).await;
+    if let (Some((path, end)), Some(text)) = (found, answer.checkpoint.take())
         && let Some(slot) = at_path(body, &path)
     {
         let rest = slot.as_str().map(|text| text[end..].to_owned()).unwrap_or_default();
         *slot = Value::from(text + &rest);
     }
-    answer.summary
+    answer
 }
 
 /// A reply of one text, as the model would stream it in the request's own format. It used nothing.
@@ -225,14 +226,14 @@ mod tests {
         });
         let said = settle_history(body, api, &*hook).await;
         let ask = asked.lock().unwrap().clone();
-        (ask, said)
+        (ask, said.summary)
     }
 
     #[tokio::test]
     async fn the_start_of_a_compacted_conversation_is_the_sessions_to_say() {
         let old = message("S", "[User]: hi");
         let new = message("S", "more");
-        let answer = HistoryAnswer { checkpoint: Some(new.clone()), summary: None };
+        let answer = HistoryAnswer { checkpoint: Some(new.clone()), ..HistoryAnswer::default() };
         let mut chat = json!({"max_tokens": 9, "messages": [{"role": "system", "content": "p"}, {"role": "user", "content": format!("{old}\n<system-update>x</system-update>")}, {"role": "user", "content": "go on"}]});
         let (ask, _) = settle(&mut chat, Api::Chat, answer.clone()).await;
         assert_eq!((ask.checkpoint.as_deref(), ask.summary, ask.reply), (Some(old.as_str()), false, 9));

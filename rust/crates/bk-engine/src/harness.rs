@@ -6,15 +6,15 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Weak},
+    sync::{Arc, OnceLock, Weak},
     time::Duration,
 };
 
-use bk_base::{Error, Json, JsonMut, Result, Value, js, json};
+use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json};
 use bk_core::{Answer, BoxFuture, Heard, Responder, Tool, Turn, Use, Workspace};
 use bk_proto::{
     RpcError,
-    session::{Told, ToolAnswer, ask, tell},
+    session::{PROMPT_RENEWED, Told, ToolAnswer, ask, tell},
 };
 use parking_lot::{Mutex, RwLock};
 use tokio::sync::Notify;
@@ -129,6 +129,8 @@ pub(crate) struct Open {
     pub tools: RwLock<HashMap<String, Tool>>,
     pub hears: Hears,
     pub begun: Begun,
+    /// The key of its prompt's record, and the parts the prompt has once the harness renewed it.
+    pub renews: OnceLock<(String, Map)>,
 }
 
 /// The calls whose start the harness has told.
@@ -346,6 +348,11 @@ impl TurnEngine {
         };
         match method {
             tell::EVENT => match serde_json::from_value::<Told>(params) {
+                Ok(told) if told.kind == PROMPT_RENEWED => {
+                    if let Some((key, parts)) = open.renews.get() {
+                        self.records().renew(key, parts);
+                    }
+                }
                 Ok(told) => {
                     let begun = (told.kind == "tool.execution_start").then(|| told.data.text("toolCallId").unwrap_or_default().to_owned());
                     match &open.hears {

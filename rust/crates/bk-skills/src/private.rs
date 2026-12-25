@@ -279,7 +279,6 @@ impl SkillKeeper {
             Ok(updated)
         })?;
         self.neighbours.release_bot_sessions(bot_id, true);
-        self.neighbours.stale_prompts_of(bot_id);
         self.changed();
         Ok(updated)
     }

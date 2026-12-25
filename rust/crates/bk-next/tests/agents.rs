@@ -78,7 +78,7 @@ impl AgentSession for Talk {
         "own"
     }
     fn opened(&self) -> Opened {
-        Opened { resumed: false, harness: "botkins".into(), model: json!({"model": "grok-code"}) }
+        Opened { resumed: false, harness: "botkins".into(), model: json!({"model": "grok-code"}), added: None }
     }
     fn is_working(&self) -> bool {
         self.working.load(Ordering::SeqCst)

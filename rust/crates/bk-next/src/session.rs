@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use bk_proto::session::{Opened, Send as SendParams, Sent, Spec, ToolAnswer};
+use bk_proto::session::{Added, Opened, Send as SendParams, Sent, Spec, ToolAnswer, Words};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use tokio::{
@@ -101,6 +101,10 @@ pub struct State {
     pub window: Option<u64>,
     /// What the chat keeps when it is compacted.
     pub(crate) compacting: crate::kept::Compacting,
+    /// What the harness adds to the bot's instructions now, looked up when the session was opened.
+    pub(crate) added: Added,
+    /// The prompt with all that is current, for the first request after a compaction.
+    pub(crate) renewed: Option<String>,
     pub images: bool,
     pub plan_mode: bool,
     pub live: Live,
@@ -168,6 +172,8 @@ impl Session {
                 connections: Vec::new(),
                 window: None,
                 compacting: Default::default(),
+                added: Added::default(),
+                renewed: None,
                 images: true,
                 plan_mode: false,
                 live: Live::default(),
@@ -395,7 +401,24 @@ impl Session {
             resumed: state.engine.is_some() && state.reused_warm || state.lost.is_empty() && state.engine.is_some(),
             harness: "botkins".into(),
             model: model.unwrap_or(Value::Null),
+            added: Some(state.added.clone()),
         }
+    }
+
+    /// Looks up what the harness adds to the bot's instructions, for this use of the session.
+    pub(crate) async fn look_up_added(&self) {
+        let Some(spec) = self.spec() else { return };
+        let (folder, coding) = (std::path::PathBuf::from(&spec.folder), spec.coding);
+        let guidance = tokio::task::spawn_blocking(move || bk_prompt::project_context(&folder, coding)).await.unwrap_or_default();
+        let mode = if spec.unattended {
+            "unattended"
+        } else if spec.autonomous {
+            "autonomous"
+        } else {
+            "attended"
+        };
+        let skills = self.skill_support(&spec).instructions.clone();
+        self.lock().added = Added { skills, guidance, mode: mode.into() };
     }
 
     /// Whether a parked session can take the next turn's spec without being opened again.
@@ -755,7 +778,7 @@ impl Session {
     }
 
     /// Puts this session's prompt and addresses where the gateway finds them by the engine's session id.
-    fn register(self: &Arc<Self>, host: &Host, engine_id: &str, spec: &Spec, project: &str) {
+    fn register(self: &Arc<Self>, host: &Host, engine_id: &str, spec: &Spec) {
         let old = self.lock().registered_id.replace(engine_id.to_owned());
         if let Some(old) = old.filter(|old| old != engine_id) {
             host.detach(&old, self.owner);
@@ -796,18 +819,21 @@ impl Session {
         let code_mode = !plan_mode && spec.code_mode;
         let tools = self.bridge_tools(spec, plan_mode);
         let plan = tools.iter().any(|tool| tool.name == "update_plan");
-        let mut instructions = spec.instructions.clone();
-        if plan {
-            instructions.push_str("\n\n");
-            instructions.push_str(crate::plan::PLAN_INSTRUCTIONS);
-            instructions.push_str("\n\n");
-        }
-        instructions.push_str(&self.skill_support(spec).instructions);
-        instructions.push_str(&spec.context);
-        if plan_mode {
-            instructions.push_str("\n\n");
-            instructions.push_str(if spec.plan_review { PLAN_REVIEW } else { PLAN_MODE });
-        }
+        let instructions = |words: &Words, added: &Added| {
+            let mut text = words.instructions.clone();
+            if plan {
+                text.push_str("\n\n");
+                text.push_str(crate::plan::PLAN_INSTRUCTIONS);
+                text.push_str("\n\n");
+            }
+            text.push_str(&added.skills);
+            text.push_str(&words.context);
+            if plan_mode {
+                text.push_str("\n\n");
+                text.push_str(if spec.plan_review { PLAN_REVIEW } else { PLAN_MODE });
+            }
+            text
+        };
         let model_name = spec.model.get("model").and_then(Value::as_str).unwrap_or_default().to_owned();
         let profile_tools: Option<Vec<String>> = if plan_mode {
             Some(
@@ -820,21 +846,28 @@ impl Session {
         } else {
             spec.profile_tools.clone()
         };
-        let prompt = bk_prompt::session_prompt(&bk_prompt::PromptInput {
-            model: model_name,
-            transport: transport_label(spec.model.get("source").and_then(Value::as_str).unwrap_or_default()),
-            folder: spec.folder.clone(),
-            instructions,
-            bridge_tools: tools.iter().filter(|tool| !(code_mode && tool.name == "execute")).map(|tool| tool.name.clone()).collect(),
-            tool_prefix: "botkins_".to_owned(),
-            project: project.to_owned(),
-            coding: Some(spec.coding),
-            sources_only: spec.sources_only,
-            unattended: spec.unattended,
-            autonomous: spec.autonomous,
-            code_mode,
-            profile_tools,
-        });
+        let prompt_of = |words: &Words, added: &Added| {
+            bk_prompt::session_prompt(&bk_prompt::PromptInput {
+                model: model_name.clone(),
+                transport: transport_label(spec.model.get("source").and_then(Value::as_str).unwrap_or_default()),
+                folder: spec.folder.clone(),
+                instructions: instructions(words, added),
+                bridge_tools: tools.iter().filter(|tool| !(code_mode && tool.name == "execute")).map(|tool| tool.name.clone()).collect(),
+                tool_prefix: "botkins_".to_owned(),
+                project: added.guidance.clone(),
+                coding: Some(spec.coding),
+                sources_only: spec.sources_only,
+                unattended: added.mode == "unattended",
+                autonomous: added.mode == "autonomous",
+                code_mode,
+                profile_tools: profile_tools.clone(),
+            })
+        };
+        // The start of the session's requests stays as it was when it began. What is current goes in with a compaction.
+        let current = self.lock().added.clone();
+        let began = Words { instructions: spec.instructions.clone(), context: spec.context.clone() };
+        let prompt = prompt_of(&began, spec.added.as_ref().unwrap_or(&current));
+        self.lock().renewed = Some(prompt_of(spec.renewed.as_ref().unwrap_or(&began), &current));
         let denied = spec
             .profile_tools
             .as_ref()
@@ -966,8 +999,7 @@ impl Session {
             }
             host.store.set(&self.id, record);
         }
-        let project = self.project(&spec).await;
-        self.register(host, &id, &spec, &project);
+        self.register(host, &id, &spec);
         if info.get("agent").and_then(Value::as_str) != Some(agent) {
             api.post(&format!("{path}/agent"), Some(&json!({"agent": agent})), None, CALL).await?;
         }
@@ -1041,12 +1073,6 @@ impl Session {
         said
     }
 
-    /// The project's guidance, read once the engine has assigned its id.
-    async fn project(&self, spec: &Spec) -> String {
-        let (folder, coding) = (std::path::PathBuf::from(&spec.folder), spec.coding);
-        tokio::task::spawn_blocking(move || bk_prompt::project_context(&folder, coding)).await.unwrap_or_default()
-    }
-
     /// What the bot's shell commands run with. A plan runs none.
     async fn variables(&self, spec: &Spec, plan_mode: bool) -> Option<Value> {
         if spec.sources_only || plan_mode {
@@ -1078,8 +1104,7 @@ impl Session {
         let engine = self.lock().engine.clone().ok_or_else(|| Failure::new("This conversation isn't open."))?;
         let api = &server.api;
         let path = session_path(&engine.id);
-        let project = self.project(spec).await;
-        self.register(host, &engine.id, spec, &project);
+        self.register(host, &engine.id, spec);
         let mut now = engine.clone();
         now.agent = (if plan_mode { PLAN_AGENT } else { AGENT }).to_owned();
         let result: Result<(), ApiError> = async {
@@ -2130,7 +2155,6 @@ impl Session {
         let (window, images) = self.model_facts(&found, &connection, &id);
         let mut spec = self.spec().ok_or_else(|| Failure::new("This conversation isn't open."))?;
         spec.model = model;
-        let project = self.project(&spec).await;
         {
             let mut state = self.lock();
             let active = state.engine.as_mut().filter(|active| active.id == engine.id).ok_or_else(|| Failure::engine_gone(BRAND))?;
@@ -2141,7 +2165,7 @@ impl Session {
                 current.model = spec.model.clone();
             }
         }
-        self.register(&host, &engine.id, &spec, &project);
+        self.register(&host, &engine.id, &spec);
         Ok(())
     }
 

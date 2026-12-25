@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use bk_proto::session::{Spec, Told, ToolAnswer};
+use bk_proto::session::{Added, Spec, Told, ToolAnswer};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
@@ -91,9 +91,15 @@ impl Card<'_> {
     }
 }
 
-/// What goes ahead of the first message of a conversation, and again when it changes.
+/// What goes ahead of the first message of a conversation, and again when it changes. The list of skills stays the one
+/// the conversation began with: the workspace tells what changed in it.
 pub fn preamble(spec: &Spec, skills: &Support) -> String {
-    format!("{}{}{}", spec.instructions, skills.instructions, spec.context)
+    format!("{}{}{}", spec.instructions, spec.added.as_ref().map_or(&skills.instructions, |added| &added.skills), spec.context)
+}
+
+/// What the harness adds to an agent's instructions now.
+pub fn added(skills: &Support) -> Option<Added> {
+    Some(Added { skills: skills.instructions.clone(), ..Added::default() })
 }
 
 /// What says which preamble a session was given.
