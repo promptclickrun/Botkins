@@ -231,6 +231,12 @@ impl Turn {
         (chat.messages.len() > before).then(|| crate::Event::Said { chat: self.chat_id.clone() })
     }
 
+    /// Puts the last words of a reply that was cut off with the update it was cut from (`complete_interim`).
+    pub fn complete_interim_in(&self, state: &mut State, index: usize, begun: &str) -> bool {
+        let Some((chat, run)) = state.chat_and_run_mut(&self.chat_id, &self.run_id) else { return false };
+        bk_talk::transcript::complete_interim(chat, run, &mut self.state().live, index, begun)
+    }
+
     /// Adds a message to the chat, unless the turn shows nothing there.
     pub fn add_message(&self, ws: &Workspace, message: Message) {
         let mut state = ws.write();

@@ -69,6 +69,8 @@ pub struct Scripted {
     pub waits: Mutex<HashMap<&'static str, Arc<Semaphore>>>,
     /// `(session, prompt)` gives what happens.
     script: Mutex<Script>,
+    /// The answer to a message that is added waits for a permit of this.
+    steers: Mutex<Option<Arc<Semaphore>>>,
 }
 
 impl Scripted {
@@ -79,11 +81,17 @@ impl Scripted {
             at_work: Mutex::default(),
             waits: Mutex::default(),
             script: Mutex::new(Box::new(script)),
+            steers: Mutex::default(),
         })
     }
 
     pub fn plays(&self, script: impl Fn(&str, &str) -> Play + Send + Sync + 'static) {
         *self.script.lock() = Box::new(script);
+    }
+
+    /// From now on a message that is added is taken only with a permit of this.
+    pub fn hold_steers(&self) -> Arc<Semaphore> {
+        self.steers.lock().insert(Arc::new(Semaphore::new(0))).clone()
     }
 
     /// The parameters of every call by this name.
@@ -164,7 +172,14 @@ impl Harness for Port {
                     {"name": "permissions", "command": "permissions", "kind": "Command", "source": "Botkins", "description": "Approvals."},
                     {"name": "deploy", "command": "deploy", "kind": "Skill", "source": "you", "description": "Ships it."},
                 ], "servers": [], "plugins": []})),
-                call::STEER | call::SET_MODE => Ok(json!(true)),
+                call::STEER => {
+                    let gate = script.steers.lock().clone();
+                    if let Some(gate) = gate {
+                        gate.acquire().await.expect("open").forget();
+                    }
+                    Ok(json!(true))
+                }
+                call::SET_MODE => Ok(json!(true)),
                 _ => Ok(Value::Null),
             }
         })

@@ -37,7 +37,7 @@ if (process.argv[2] === 'app-server') {
   if (mode()) setTimeout(() => process.exit(0), 300000);
 }
 const tell = (method, params) => say({ method, params });
-let bridge, policy, asked = 0, copies = 0;
+let bridge, policy, steered, asked = 0, copies = 0;
 const waiting = new Map();
 const ask = (method, params) => new Promise((done) => { const id = 's' + ++asked; waiting.set(id, done); say({ id, method, params }); });
 const ended = (threadId, status = 'completed', error) => tell('turn/completed', { threadId, turn: { id: 'turn-1', status, error, durationMs: 5 } });
@@ -70,6 +70,16 @@ async function turn(threadId, text, approvals) {
     return;
   } else if (text.includes('wait')) {
     return;
+  } else if (text.includes('listen')) {
+    const heard = (id) => tell('item/started', { threadId, item: { id, type: 'userMessage', content: [] } });
+    heard('asked');
+    tell('item/started', { threadId, item: { id: 'old', type: 'agentMessage', text: '' } });
+    tell('item/agentMessage/delta', { threadId, itemId: 'old', delta: 'Considering' });
+    await new Promise((done) => { steered = done; });
+    tell('item/agentMessage/delta', { threadId, itemId: 'old', delta: ' red.' });
+    tell('item/completed', { threadId, item: { id: 'old', type: 'agentMessage', text: 'Considering red.' } });
+    heard('added');
+    reply(threadId, 'Green.');
   } else if (text.includes('refuse')) {
     return ended(threadId, 'failed', { message: 'No access to the model.' });
   } else if (text.includes('silent')) {
@@ -104,6 +114,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     answer({ turn: { id: 'turn-1' } });
     return void turn(params.threadId, params.input[0].text, params.approvalPolicy ?? policy);
   }
+  if (method === 'turn/steer') { answer({ turnId: 'turn-1' }); return void setTimeout(steered, 50); }
   if (method === 'thread/fork') return answer({ thread: { id: 'copy-' + ++copies } });
   if (method === 'turn/interrupt') { answer({}); return ended(params.threadId, 'interrupted'); }
   if (method === 'thread/unsubscribe') { answer({}); return tell('thread/closed', { threadId: params.threadId }); }
@@ -328,6 +339,32 @@ async fn a_chat_streams_asks_uses_botkins_tools_and_stops() {
     assert_eq!(world.sent("thread/resume")[0]["threadId"], "thr-1");
     assert_eq!(world.sent("thread/start").len(), 1);
     again.close(true).await;
+    agent.stop().await;
+}
+
+/// Codex takes a message at once and gives it to the model when the reply under way has ended. It says so with an item.
+#[tokio::test]
+async fn an_added_message_ends_the_reply_before_it_where_the_model_gets_it() {
+    let world = World::new("apiKey").await;
+    let agent = world.agent();
+    let session = world.open(&agent, "ask", false).await;
+    let running = session.clone();
+    let turn = tokio::spawn(async move { say(&running, "listen").await });
+    while world.workspace.events("assistant.message_delta").is_empty() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let message = Map::from_iter([("prompt".to_owned(), json!("Choose green."))]);
+    assert!(session.steer(bk_next::session::Message::from_map(&message)).await.unwrap());
+    turn.await.unwrap().unwrap();
+    let told: Vec<String> = (world.workspace.log().into_iter())
+        .filter_map(|seen| match seen {
+            Seen::Event(told) if told.kind == "assistant.message_delta" => told.data["deltaContent"].as_str().map(str::to_owned),
+            Seen::Event(told) if told.kind == "user.message" => Some(format!("[{}]", told.data["delivery"].as_str().unwrap_or("own"))),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(told.concat().replace("[own]", ""), "Considering red.[steering]\n\nGreen.");
+    assert_eq!(told.iter().filter(|told| told.starts_with('[')).count(), 2, "{told:?}");
     agent.stop().await;
 }
 

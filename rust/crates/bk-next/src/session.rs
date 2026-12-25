@@ -1622,6 +1622,7 @@ impl Session {
                 turn.text.clear();
                 turn.any = false;
                 turn.finish = None;
+                turn.steers.cut = true;
                 return;
             }
             let ctx = self.ctx(&mut state);

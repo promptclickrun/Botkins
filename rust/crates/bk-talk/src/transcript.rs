@@ -53,6 +53,30 @@ pub fn commit_interim(chat: &mut Chat, run: &mut Run, live: &mut Live) {
     }
 }
 
+/// Adds the last words of a reply that was cut off to the update it was cut from: the turn's last one, at `index`, whose
+/// text was streamed as `begun`. False when that update isn't the last one any more.
+pub fn complete_interim(chat: &mut Chat, run: &mut Run, live: &mut Live, index: usize, begun: &str) -> bool {
+    if run.extra.truthy("noOutput") || committed_interims(chat, run, live).last() != Some(&index) {
+        return false;
+    }
+    if !js::trim(&live.stream).is_empty()
+        && let Some(message) = chat.messages.get_mut(index)
+    {
+        let text = js::trim(&format!("{begun}{}", live.stream)).to_owned();
+        let said = js::trim(&spoken(&text)).to_owned();
+        if !is_silent(&said) {
+            message.text = Some(said);
+        }
+        live.raw_text.insert(index, text);
+    }
+    live.stream.clear();
+    live.stream_time = None;
+    if let Some(recovery) = run.extra.get_mut("recovery").and_then(Value::as_object_mut) {
+        recovery.shift_remove("draft");
+    }
+    true
+}
+
 fn is_interim(message: &Message) -> bool {
     message.interim == Some(true) || message.extra.truthy("interim")
 }
@@ -267,6 +291,22 @@ mod tests {
         assert_eq!(messages[0].text.as_deref(), Some("Two fixes are in."));
         assert_eq!(messages[0].interim, None);
         assert_eq!(answered_then_silent("\n\nThe third one too.")[0].text.as_deref(), Some("Two fixes are in.\n\nThe third one too."));
+    }
+
+    #[test]
+    fn the_last_words_of_a_reply_that_was_cut_off_lose_the_marker_too() {
+        let ended = |begun: &str, late: &str| {
+            let (mut chat, mut run) = (Chat::default(), Run { id: "r".into(), ..Run::default() });
+            let mut live = Live { stream: begun.into(), ..Live::default() };
+            commit_interim(&mut chat, &mut run, &mut live);
+            live.stream = late.into();
+            assert!(complete_interim(&mut chat, &mut run, &mut live, 0, begun));
+            assert!(live.stream.is_empty());
+            chat.messages.iter().map(|message| message.text.clone().unwrap()).collect::<Vec<_>>()
+        };
+        assert_eq!(ended("Considering ", "red "), ["Considering red"]);
+        assert_eq!(ended("Two fixes are in.", "\n\n[SILENT]"), ["Two fixes are in."]);
+        assert_eq!(ended("Considering ", " "), ["Considering"]);
     }
 
     #[test]
