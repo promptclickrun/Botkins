@@ -345,7 +345,7 @@ pub fn protected_run_ids(ws: &Workspace, state: &State, keeps: &dyn Keeps) -> Pr
     let mut ids: HashSet<String> = keeps.waiting_turns(state).into_iter().collect();
     let mut chats: HashSet<String> = HashSet::new();
     for chat in state.chats() {
-        for child in chat.field("childWork").as_array().into_iter().flatten() {
+        for child in chat.extra.list("childWork") {
             if let Some(run) = child.text("runId") {
                 ids.insert(run.to_owned());
             }
@@ -404,7 +404,8 @@ pub fn protected_run_ids(ws: &Workspace, state: &State, keeps: &dyn Keeps) -> Pr
         if run.id.is_empty() {
             continue;
         }
-        let widget = run.field("cards").as_array().is_some_and(|cards| cards.iter().any(|card| js::to_number(card.at("widget").at("revision")) > 0.0));
+        // Not `field`: that copies the cards, and everyone waits for the copies of thousands of turns.
+        let widget = run.extra.list("cards").iter().any(|card| js::to_number(card.at("widget").at("revision")) > 0.0);
         if matches!(run.status.as_str(), "Working" | "Queued") || chats.contains(&run.chat_id) || widget {
             ids.insert(run.id.clone());
         }

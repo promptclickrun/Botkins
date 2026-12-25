@@ -5,8 +5,8 @@ mod common;
 use std::{fs, io::Read, sync::Arc};
 
 use bk_base::{Json, Value};
-use bk_care::prune::{Extra, NoKeeps, Phase, Pruner, run_from_json};
-use bk_state::Doc;
+use bk_care::prune::{Extra, Keeps, NoKeeps, Phase, Pruner, run_from_json};
+use bk_state::{Chat, Doc, Docs, State};
 use common::{DAY, World, open, run};
 use flate2::read::GzDecoder;
 use parking_lot::Mutex;
@@ -184,6 +184,60 @@ async fn a_step_edited_while_the_archive_is_written_is_neither_trimmed_nor_delet
         let reopened = open(&copy);
         let outputs = reopened.read().run("old1").map(|run| run.steps.iter().filter_map(|step| step.output.clone()).collect::<Vec<_>>());
         assert_eq!(outputs, Some(vec!["EDITED AFTER THE ARCHIVE".to_owned()]), "{mode}: after a reopen");
+    }
+}
+
+/// A request in the Inbox that waits for the turn "inbox".
+struct Inbox;
+impl Keeps for Inbox {
+    fn waiting_turns(&self, _: &State) -> Vec<String> {
+        vec!["inbox".into()]
+    }
+}
+
+/// Every reason there is to keep a turn, beside turns that nothing keeps.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_reason_keeps_its_turn_and_the_others_go() {
+    for mode in ["trim", "delete"] {
+        let world = World::new();
+        let in_chat = |chat: &str, ids: &[&str]| ids.iter().enumerate().map(|(at, id)| run(id, chat, NOW - (60 + at as i64) * DAY, "Done")).collect::<Vec<_>>();
+        let mut runs = in_chat("talk", &["newest", "plain", "widget", "chart", "odd", "child", "task", "flow", "output", "check", "inbox", "last"]);
+        for run in &mut runs {
+            match run.text("id") {
+                Some("widget") => run["cards"] = json!([{"id": "a"}, {"id": "b", "widget": {"revision": 1}}]),
+                Some("chart") => run["cards"] = json!([{"id": "a", "html": "<p>text</p>"}, {"id": "b", "widget": {"revision": 0}}]),
+                Some("odd") => run["cards"] = json!("none"),
+                _ => {}
+            }
+        }
+        // A task that is open and a workflow that runs keep their whole chat.
+        runs.extend(in_chat("tasked", &["tasked1", "tasked2"]));
+        runs.extend(in_chat("flowing", &["flowing1", "flowing2"]));
+        world.put(runs).await;
+        {
+            let mut state = world.ws.write();
+            for (id, child) in [("talk", json!([{"id": "w", "runId": "child"}, {"id": "without"}])), ("tasked", json!("none"))] {
+                let Value::Object(chat) = json!({"id": id, "botId": "pip", "childWork": child}) else { unreachable!() };
+                state.push_chat(Chat::from_map(chat));
+            }
+            *state.docs_mut(Docs::Tasks) =
+                vec![json!({"id": "t1", "status": "done", "chatId": "talk", "runId": "task"}), json!({"id": "t2", "status": "doing", "chatId": "tasked"})];
+            *state.docs_mut(Docs::WorkflowRuns) = vec![
+                json!({"id": "f1", "status": "done", "steps": {"a": {"runId": "flow", "chatId": "talk"}, "b": {"outputs": {"runId": "output"}}}}),
+                json!({"id": "f2", "status": "running", "steps": {"a": {"chatId": "flowing"}}}),
+            ];
+            *state.docs_mut(Docs::Panels) = vec![json!({"id": "p1", "lastCheck": {"runId": "check"}})];
+        }
+        let pruner = Pruner::new(&world.ws, Arc::new(Inbox));
+        let out = pruner.prune(Some(&json!({"keepRuns": 0, "mode": mode})), asked(NOW)).await.unwrap().unwrap();
+        let went: Vec<String> = archive(out.text("archivePath").unwrap()).list("runs").iter().map(|run| run.text("id").unwrap().to_owned()).collect();
+        assert_eq!(went, ["plain", "chart", "odd", "last"], "{mode}");
+        let state = world.ws.read();
+        let whole: Vec<&str> =
+            state.runs().iter().filter(|run| run.steps.first().is_some_and(|step| step.input.is_some())).map(|run| run.id.as_str()).collect();
+        let kept = ["newest", "widget", "child", "task", "flow", "output", "check", "inbox", "tasked1", "tasked2", "flowing1", "flowing2"];
+        assert_eq!(whole, kept, "{mode}: these are as they were");
+        assert_eq!(state.runs().len(), if mode == "trim" { 16 } else { 12 });
     }
 }
 
