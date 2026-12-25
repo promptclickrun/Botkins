@@ -22,9 +22,10 @@ use super::{
     ops::{OpOpts, View, apply_mutation, skill_bots, validate_op},
     paths::{
         Scopes, assert_no_symlinks, assert_pass_id, assert_safe_id, assert_valid_scope, classify_target, is_pass_id, is_safe_id, make_promote_id,
-        quarantine_root, read_bytes, resolve_data_path, safe_mkdir, safe_rename, safe_rm, safe_write, sha256, staging_root, undo_dir,
+        quarantine_root, read_bytes, resolve_data_path, safe_mkdir, safe_rename, safe_rm, sha256, staging_root, undo_dir,
     },
-    promote::{lock_keys, may_promote, stale_sessions},
+    promote::{lock_keys, may_promote, scopes_of, stale_sessions},
+    ready::Ready,
 };
 
 const QUARANTINE_TTL_MS: i64 = 14 * 24 * 60 * 60 * 1000;
@@ -175,12 +176,13 @@ fn ledger_row(journal: &Value, primary: &str, at: i64, status: &str, extra: &[(&
     row
 }
 
+/// The scopes whose ledgers get a row of this run.
+fn both<'a>(journal: &Value, primary: &'a str) -> impl Iterator<Item = &'a str> + use<'a> {
+    scopes_of(primary, journal.list("scopes").iter().any(|scope| scope.as_str() == Some("owner")))
+}
+
 fn append_both(dir: &Path, journal: &Value, primary: &str, row: &Value) -> Result<()> {
-    append_ledger_row(dir, primary, row)?;
-    if journal.list("scopes").iter().any(|scope| scope.as_str() == Some("owner")) && primary != OWNER_SCOPE {
-        append_ledger_row(dir, OWNER_SCOPE, row)?;
-    }
-    Ok(())
+    both(journal, primary).try_for_each(|scope| append_ledger_row(dir, scope, row).map(drop))
 }
 
 fn summary_of(journal: &Value) -> String {
@@ -266,6 +268,40 @@ fn recover_one(cx: &Cx, run_dir: &Path, run_name: &str, q_root: &Path, journal: 
 
     let names: Vec<&str> = journal.list("scopes").iter().map(|scope| scope.as_str().unwrap_or("")).collect();
     let scopes = Scopes::of(&names, journal.text("botId"));
+    let row = ledger_row(
+        journal,
+        primary,
+        journal.number("promotedAt").map_or(now, |at| at as i64),
+        "promoted",
+        &[
+            ("recovered", true.into()),
+            ("summary", summary_of(journal).into()),
+            ("targets", journal.at("targets").clone()),
+            ("workspaceOps", journal.at("workspaceOps").clone()),
+        ],
+    );
+    let mut done = journal.clone();
+    done.put("state", "done");
+    let done = format!("{}\n", js::stringify_indented(&done, 2));
+
+    // What will most likely be written is written beside its place while the state is free.
+    let mut ready = Ready::new(dir, &promote_id);
+    let undo_root = undo_dir(dir, primary, &promote_id)?;
+    for path in journal.list("targets").iter().filter_map(|target| target.text("path")) {
+        let Ok(live_path) = resolve_data_path(dir, &Value::from(path)).map(|resolved| resolved.full) else { continue };
+        if let Ok(backup) = assert_no_symlinks(dir, &undo_root.join(path))
+            && !backup.exists()
+            && let Some(live) = read_bytes(&live_path, Some(dir))
+        {
+            ready.make(&backup, &live);
+        }
+        if let Some(staged) = read_bytes(&run_dir.join("files").join(path), Some(dir)) {
+            ready.make(&live_path, &staged);
+        }
+    }
+    both(journal, primary).for_each(|scope| ready.make_row(scope, &row));
+    ready.make(&journal_path, done.as_bytes());
+
     let fx = Effects::new(&*cx.links.neighbours);
     let mut state = cx.ws.write();
 
@@ -325,7 +361,6 @@ fn recover_one(cx: &Cx, run_dir: &Path, run_name: &str, q_root: &Path, journal: 
     }
 
     // Copies for undo that the crash kept from being made.
-    let undo_root = undo_dir(dir, primary, &promote_id)?;
     for step in &plan {
         if step.staged.is_some()
             && !step.created
@@ -333,13 +368,13 @@ fn recover_one(cx: &Cx, run_dir: &Path, run_name: &str, q_root: &Path, journal: 
         {
             let backup = assert_no_symlinks(dir, &undo_root.join(&step.path))?;
             if !backup.exists() {
-                safe_write(dir, &backup, live)?;
+                ready.write(&backup, live)?;
             }
         }
     }
     for step in &plan {
         if let Some(staged) = &step.staged {
-            safe_write(dir, &step.live_path, staged)?;
+            ready.write(&step.live_path, staged)?;
         }
     }
     let mut changed = false;
@@ -358,26 +393,15 @@ fn recover_one(cx: &Cx, run_dir: &Path, run_name: &str, q_root: &Path, journal: 
             }
         }
     }
-    let row = ledger_row(
-        journal,
-        primary,
-        journal.number("promotedAt").map_or(now, |at| at as i64),
-        "promoted",
-        &[
-            ("recovered", true.into()),
-            ("summary", summary_of(journal).into()),
-            ("targets", journal.at("targets").clone()),
-            ("workspaceOps", journal.at("workspaceOps").clone()),
-        ],
-    );
-    append_both(dir, journal, primary, &row)?;
-    let mut done = journal.clone();
-    done.put("state", "done");
-    safe_write(dir, &journal_path, format!("{}\n", js::stringify_indented(&done, 2)).as_bytes())?;
+    for scope in both(journal, primary) {
+        ready.append(scope, &row)?;
+    }
+    ready.write(&journal_path, done.as_bytes())?;
     safe_rm(dir, run_dir)?;
     prune_undo_copies(dir, primary, now)?;
     stale_sessions(&state, &fx, journal.list("targets"), false);
     drop(state);
+    ready.settle();
     fx.replay();
     report.completed.push(promote_id);
     Ok(())
