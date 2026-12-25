@@ -57,7 +57,9 @@ pub struct Observed {
     pub secure: bool,
     /// Whether a saved value may go into it: it is secure, and on a Mac the driver's rows say so, not only the text.
     pub proven: bool,
-    /// The address of the web page a password field of a Mac's window is in.
+    /// Whether it is a password field in a web page of a Mac's window.
+    pub web: bool,
+    /// The address of that page.
     pub page: Option<String>,
     pub role: Option<String>,
     /// Its label. A password field's is kept only to know the field again, and is not said.
@@ -140,6 +142,13 @@ impl Inspected {
     /// Whether a saved value may go into this control.
     fn proves(&self, node: &Node) -> bool {
         node.secure && (self.secrets.is_none() || self.secret(&node.token).is_some())
+    }
+
+    /// The one password field of the same page with the same name, wherever it is. To look at, never to write into.
+    fn only_like(&self, field: &SecretField) -> Option<&SecretField> {
+        field.name.as_ref()?;
+        let mut like = self.secrets.as_ref()?.values().filter(|one| one.web && one.name == field.name && one.page == field.page);
+        like.next().filter(|_| like.next().is_none())
     }
 }
 
@@ -537,6 +546,7 @@ impl ComputerUse {
                     Observed {
                         secure: node.secure,
                         proven: node.secure && (secrets.is_none() || field.is_some()),
+                        web: field.is_some_and(|field| field.web),
                         page: field.and_then(|field| field.page.clone()),
                         role: node.role.clone(),
                         title: node.title.clone(),
@@ -612,8 +622,9 @@ impl ComputerUse {
     /// now: then it is found where it is now. (The first digit in a calculator takes a line away and moves every key by one.) One that
     /// had others like it, such as the "Delete" of each row of a list, and one without a name, can only be where it was, among as many
     /// as there were: the one "Delete" that is left may be another row's. A password field is the same only in a window with the title it
-    /// had and in the same web page, for another page may ask for another password by the same name. (A web page's controls can be missing
-    /// from the first read of a window: it is that read which has them made.)
+    /// had and in the same web page, for another page may ask for another password by the same name. One in a web page isn't found
+    /// elsewhere by its label at all: a page can put another form in the place of the first and keep its title and address. (Only the
+    /// app's own fields have to be: a web page's controls can be missing from the first read of a window, which has them made.)
     fn resolve_fresh_node(&self, pid: i64, requested: &str, fresh: &Inspected, cached: Option<&Observed>) -> Option<Node> {
         let looked = if cached.is_none() { self.lookup(pid, requested) } else { None };
         let cached = cached.or(looked.as_ref());
@@ -638,7 +649,7 @@ impl ComputerUse {
         if snapshot_token(requested).is_none() {
             return there.filter(same).cloned();
         }
-        let named = cached.id.is_some() || cached.title.as_deref().is_some_and(|title| !js::trim(title).is_empty());
+        let named = cached.id.is_some() || (!cached.web && cached.title.as_deref().is_some_and(|title| !js::trim(title).is_empty()));
         let mut alike = fresh.nodes.iter().filter(same);
         match (alike.next(), alike.next()) {
             (Some(only), None) if named && cached.only => Some(only.clone()),
@@ -963,6 +974,7 @@ impl ComputerUse {
             meta: target.map(|target| Observed {
                 secure: target.secure,
                 proven: fresh.fresh.proves(target),
+                web: fresh.fresh.secret(&target.token).is_some_and(|field| field.web),
                 page: fresh.fresh.secret(&target.token).and_then(|field| field.page.clone()),
                 role: target.role.clone(),
                 title: target.title.clone(),
@@ -1301,57 +1313,49 @@ impl ComputerUse {
         // A web page on a Mac isn't told of a value that is set: the text stands in the field, and the page goes on as if it were empty.
         // It hears of keys. The value itself is never sent as keys: they go to whatever has the focus when they arrive, and that can change
         // between two of them. So the value is set on the field itself with a letter more, and the one key that tells the page takes that
-        // letter away again.
+        // letter away again. The window isn't read in between: a token stands for the very field until the next read, so nothing else gets
+        // the letter's place, and the letter doesn't stay when the page changes around the field.
         let mut typed = None;
-        let counts = [value.chars().count(), js::len(value)];
-        let shows = |fresh: &Inspected, node: &Node| fresh.secret(&node.token).map(|field| field.shown);
-        // Whether it shows the value and the letter. A page that puts back an old text of this very length couldn't be told from it.
-        let longer = |shown: Option<usize>| shown.is_some_and(|shown| counts.iter().any(|count| shown == count + 1));
-        if fresh.secret(&node.token).is_some_and(|field| field.web) && !longer(shows(&fresh, &node)) {
-            let sent = self.call("set_value", set(&node, window_value(&fresh), &format!("{value}x"), mode), Some(&signal)).await.map_err(safe)?;
-            let press = |node: &Node, window: Option<Value>, key: &str| {
-                let mut args = set(node, window, "", mode);
+        let is_count = |shown: usize, more: usize| [value.chars().count(), js::len(value)].iter().any(|count| shown == count + more);
+        // A field drops line breaks, and a page may put back an old text: where either could pass for the letter that went, no page is told.
+        if let Some(field) = fresh.secret(&node.token).filter(|field| field.web && !is_count(field.shown, 1) && !value.contains(['\r', '\n'])).cloned() {
+            let (at, to) = (window_value(&fresh), node.clone());
+            let sent = self.call("set_value", set(&to, at.clone(), &format!("{value}x"), mode), Some(&signal)).await.map_err(safe)?;
+            let mut pressed = true;
+            for key in ["end", "delete"] {
+                let mut args = set(&to, at.clone(), "", mode);
                 if let Some(args) = args.as_object_mut() {
                     args.shift_remove("value");
                     args.insert("key".into(), key.into());
                 }
-                args
-            };
-            let mut told = false;
-            let mut gone = false;
-            for key in ["end", "delete"] {
-                match verify().await {
-                    Ok(now) => (fresh, node) = now,
-                    Err(_) => gone = true,
-                }
-                signal.check()?;
-                let before = shows(&fresh, &node);
-                if gone || !longer(before) || self.call("press_key", press(&node, window_value(&fresh), key), Some(&signal)).await.is_err() {
-                    break;
-                }
+                pressed = pressed && self.call("press_key", args, Some(&signal)).await.is_ok();
+            }
+            if pressed {
                 // A key takes a moment to arrive. Nothing is set again while it may still be on its way.
-                for _ in 0..if key == "delete" { 15 } else { 0 } {
-                    match verify().await {
-                        Ok(now) => (fresh, node) = now,
-                        Err(_) => gone = true,
-                    }
+                let (mut told, mut there) = (0, None);
+                for _ in 0..15 {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
                     signal.check()?;
-                    let now = shows(&fresh, &node);
-                    told = !gone && now.is_some_and(|now| before == Some(now + 1));
-                    if gone || now != before {
+                    let Ok(now) = self.inspect(pid, window.as_deref(), false, Some(&signal)).await else { continue };
+                    let same = self.resolve_fresh_node(pid, token, &now, None).filter(|node| now.proves(node));
+                    // What the page shows once it heard may have moved the field. That is no matter for a look at it.
+                    let shown = same.as_ref().and_then(|node| now.secret(&node.token)).or_else(|| now.only_like(&field)).map(|field| field.shown);
+                    told = if shown.is_some_and(|shown| is_count(shown, 0)) { told + 1 } else { 0 };
+                    there = same.map(|node| (now, node));
+                    if told == 2 {
                         break;
                     }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
                 }
+                typed = match there {
+                    _ if told == 2 => Some((sent.data, Taken::Yes)),
+                    Some(now) => {
+                        (fresh, node) = now;
+                        None
+                    }
+                    // The page went on, or has something else there: that isn't written into.
+                    None => Some((sent.data, Taken::Unproven)),
+                };
             }
-            typed = if told {
-                Some((sent.data, Taken::Yes))
-            } else if gone {
-                // The page may have gone on with what it was given.
-                Some((sent.data, Taken::Unproven))
-            } else {
-                None
-            };
         }
         let first = match typed {
             Some((data, took)) => Ok((data, took)),
