@@ -2,6 +2,13 @@ import shutil,sys
 def patch(p, a, b):
     s=open(p).read(); assert s.count(a)==1,(p,a); open(p,'w').write(s.replace(a,b))
 shutil.copy('ci-tmp/keep.ts','mobile/src/state/keep.ts')
+# Why a call failed, in its own words, for both versions.
+patch('mobile/src/features/car/index.ts','''  const fail = (problem: unknown) => {
+    if (over) return;
+''','''  const fail = (problem: unknown) => {
+    if (over) return;
+    Car?.show("PROBE why " + String(problem instanceof Error ? problem.name + ": " + problem.message : problem).slice(0, 300));
+''')
 if len(sys.argv)>1: sys.exit()
 M='mobile/modules/botkins-car/ios/BotkinsCarModule.swift'
 patch(M,'''    Function("show") { (screen: String) in

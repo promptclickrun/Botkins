@@ -31,7 +31,11 @@ jobs:
           }
           build new
           git checkout -q origin/main -- mobile/src && python3 ci-tmp/arm.py src
+          if grep -q "host: () => host" mobile/src/features/car/index.ts; then echo "not the old code"; exit 1; fi
+          # Without this the second build kept the first one's bundle.
+          rm -rf "$RUNNER_TEMP"/dd/Build/Products/Release-iphonesimulator/Botkins.app "$RUNNER_TEMP"/dd/Build/Intermediates.noindex/Botkins.build "${TMPDIR:-/tmp}"/metro-* mobile/node_modules/.cache mobile/.expo
           build old
+          if cmp -s "$RUNNER_TEMP/new/Botkins.app/main.jsbundle" "$RUNNER_TEMP/old/Botkins.app/main.jsbundle"; then echo "both apps have the same code"; exit 1; fi
       - run: tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/apps.tgz" new old
       - uses: actions/upload-artifact@v4
         with: { name: apps, path: "${{ runner.temp }}/apps.tgz", retention-days: 1 }

@@ -30,7 +30,7 @@ for KIND in old new; do
   run setup-$KIND 240 "PROBE [0-9]+ (ready|setup failed)" SIMCTL_CHILD_PROBE=setup
   grep -a PROBE /tmp/setup-$KIND.log | cut -c1-600
   grep -aq "ready true" /tmp/setup-$KIND.log || { tail -c 2500 /tmp/setup-$KIND.log; tail -20 /tmp/hosts.log; FAIL=1; continue; }
-  for LINE in pass:0 refuse:6000 hang:7000 slow:700 refuse:999999999; do
+  for LINE in pass:0 pass:1 pass:2 refuse:3000 refuse:6000 hang:7000 slow:700 refuse:999999999; do
     MODE=${LINE%:*}; MS=${LINE#*:}
     curl -s "http://127.0.0.1:47799/line?mode=$MODE&ms=$MS"
     echo "CASE" >> /tmp/hosts.log
