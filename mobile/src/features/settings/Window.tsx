@@ -8,7 +8,7 @@ import type { Appearance } from "@/link/types";
 import { useOnline, usePart, useSettings } from "@/state/hooks";
 import { api } from "@/state/link";
 import { BACKDROPS, backdropById, Group, Label, Loading, Page, radius, Row, Segmented, space, T, THEMES, type ThemeDef, themeById, useTheme } from "@/ui";
-import { DESKTOP_TEXT_SIZES, desktopFonts, desktopFontShown } from "./computer";
+import { computerColors, DESKTOP_TEXT_SIZES, desktopFonts, desktopFontShown } from "./computer";
 import { useHeld } from "./shared";
 
 const MODES: { value: Appearance["theme"]; label: string }[] = [
@@ -150,7 +150,7 @@ export default function Window() {
       <View>
         <Label>Your messages</Label>
         <Group>
-          <Row title="Use the theme's color" toggled={look.bubble === "theme"} disabled={!online} onToggle={(on) => setLook({ bubble: on ? "theme" : themeById(look.colorTheme)[showDark ? "dark" : "light"].bubble })} />
+          <Row title="Use the theme's color" toggled={look.bubble === "theme"} disabled={!online} onToggle={(on) => setLook({ bubble: on ? "theme" : computerColors(look, dark).bubble })} />
           {look.bubble !== "theme" && (
             <Row
               title="Bubble color"

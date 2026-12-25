@@ -3,6 +3,7 @@
 // imports, so tests/settings.test.ts runs it. The words and lists are the desktop app's own
 // (desktop app: src/themes.ts, desktop/themes.json, src/access.ts, src/Usage.tsx).
 import type { Appearance, Bot, Preferences, Project, UsageReport, UsageTotals } from "@/link/types";
+import { type Colors, themeById } from "@/ui/themes";
 
 // ---- Fonts and text sizes on the computer (desktop desktop/themes.json, src/themes.ts) ----
 
@@ -41,6 +42,12 @@ export const DESKTOP_TEXT_SIZES: { value: NonNullable<Appearance["textSize"]>; l
 ];
 
 export const isHexColor = (value: string | undefined): value is string => /^#[0-9a-f]{6}$/i.test(value ?? "");
+
+/** The theme colors the computer shows. "System" follows the computer, shown here as this phone's. */
+export function computerColors(look: Appearance, phoneDark: boolean): Colors {
+  const dark = look.theme === "dark" || (look.theme === "system" && phoneDark);
+  return themeById((dark && look.darkColorTheme) || look.colorTheme)[dark ? "dark" : "light"];
+}
 
 // ---- Quiet hours ("HH:MM", the computer's own clock) ----
 
