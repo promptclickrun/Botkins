@@ -5,7 +5,7 @@ mod common;
 use std::{fs, io::Read, sync::Arc};
 
 use bk_base::{Json, Value};
-use bk_care::prune::{Extra, Keeps, NoKeeps, Phase, Pruner, run_from_json};
+use bk_care::prune::{Extra, Keeps, NoKeeps, Phase, Pruner, run_from_json, trim_run, whole_run};
 use bk_state::{Chat, Doc, Docs, State};
 use common::{DAY, World, open, run};
 use flate2::read::GzDecoder;
@@ -264,5 +264,53 @@ async fn nobody_waits_while_the_steps_of_the_old_turns_are_read() {
         let left = if mode == "delete" { 1 } else { OLD as usize + 1 };
         assert_eq!(world.ws.read().runs().len(), left);
         assert!(mode == "delete" || (1..=OLD).all(|at| steps_of(&world, &format!("r{at}")).iter().all(|step| step.at("input").is_null())));
+    }
+}
+
+/// Everyone waits while a few turns are changed, and what that takes grows with their text: 64 turns can be tens of megabytes.
+#[tokio::test(flavor = "multi_thread")]
+async fn so_much_text_is_changed_at_a_time() {
+    const LIMIT: usize = 4 * 1024 * 1024;
+    for mode in ["trim", "delete"] {
+        let world = World::new();
+        let sizes = [&[1_500_000, 1_500_000, 1_500_000, 6_000_000][..], &[1_000; 70], &[3_000_000]].concat();
+        let mut runs = vec![run("newest", "c1", NOW - DAY, "Done")];
+        for (at, size) in sizes.iter().enumerate() {
+            let mut run = run(&format!("r{at}"), "c1", NOW - (60 + at as i64) * DAY, "Done");
+            // What is large is dropped from some and kept in others: it is read and saved either way.
+            if at % 2 == 0 {
+                run["agents"][0]["result"] = json!("r".repeat(*size));
+            } else {
+                run["cards"] = json!([{"id": "a", "html": "h".repeat(*size)}]);
+            }
+            runs.push(run);
+        }
+        world.put(runs).await;
+        let before: Vec<(String, Value)> = world.ws.read().runs().iter().map(|run| (run.id.clone(), whole_run(run))).collect();
+        let pruner = Pruner::new(&world.ws, Arc::new(NoKeeps));
+        let (left, groups) = (Arc::new(Mutex::new(before.clone())), Arc::new(Mutex::new(Vec::new())));
+        let (ws, seen) = (world.ws.clone(), groups.clone());
+        pruner.watching(move |phase| {
+            if phase == Phase::Changed {
+                let state = ws.read();
+                let same = |(id, was): &(String, Value)| state.run(id).is_some_and(|run| whole_run(run) == *was);
+                let (same, changed): (Vec<_>, Vec<_>) = left.lock().drain(..).partition(same);
+                *left.lock() = same;
+                seen.lock().push(changed.iter().map(|(_, was)| was.to_string().len()).collect::<Vec<_>>());
+            }
+        });
+        let out = pruner.prune(Some(&json!({"keepRuns": 1, "mode": mode})), asked(NOW)).await.unwrap().unwrap();
+        assert_eq!(out.at("affectedCount"), &json!(sizes.len()), "{mode}");
+        let groups = groups.lock().clone();
+        assert!(groups.iter().all(|group| group.len() == 1 || group.iter().sum::<usize>() <= LIMIT), "{mode}: {groups:?}");
+        assert_eq!(groups.iter().map(Vec::len).collect::<Vec<_>>(), [2, 1, 1, 64, 7], "{mode}: as many as fit, and one that is larger by itself");
+        // Each of them is what it would have been in one go, and the newest one is as it was.
+        let after: Vec<(String, Value)> = world.ws.read().runs().iter().map(|run| (run.id.clone(), whole_run(run))).collect();
+        let wanted = before.iter().enumerate().filter(|(at, _)| *at == 0 || mode == "trim");
+        let wanted: Vec<(String, Value)> =
+            wanted.map(|(at, (id, was))| (id.clone(), if at == 0 { was.clone() } else { trim_run(was).expect("something to trim").0 })).collect();
+        assert!(after == wanted, "{mode}: the same turns, trimmed as before");
+        let kept = archive(out.text("archivePath").unwrap());
+        assert_eq!(kept.list("runs").len(), sizes.len());
     }
 }

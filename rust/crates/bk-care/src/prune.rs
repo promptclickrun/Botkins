@@ -537,6 +537,9 @@ pub fn run_from_json(value: Value) -> Run {
 
 /// So many runs are looked at, and changed, while the state is held: everyone waits for it.
 const AT_ONCE: usize = 64;
+/// And no more than so much text of theirs, for each of them is read, replaced and saved whole. Turns with many tools and
+/// helpers have megabytes.
+const TEXT_AT_ONCE: i64 = 4 * 1024 * 1024;
 
 /// What tells a run that changed from one that didn't: any change of it or of one of its steps gives another.
 /// No step is read for it, for it is asked while everyone waits.
@@ -558,8 +561,27 @@ struct Entry {
     id: String,
     /// What the run, steps and all, was when it was planned and archived: a run that is not that now is left alone.
     print: Print,
+    /// How much text the run is.
+    whole: i64,
+    /// How much of it goes.
     bytes: i64,
     replacement: Option<Run>,
+}
+
+/// The entries in their order, a few at a time: as many as may be changed while everyone waits. One that is larger alone
+/// comes by itself.
+fn few_at_a_time(mut left: &[Entry]) -> impl Iterator<Item = &[Entry]> {
+    std::iter::from_fn(move || {
+        let mut text = 0;
+        let fits = |entry: &&Entry| {
+            text += entry.whole;
+            text <= TEXT_AT_ONCE
+        };
+        let few = left.iter().take(AT_ONCE).take_while(fits).count().max(1).min(left.len());
+        let (now, later) = left.split_at(few);
+        left = later;
+        (!now.is_empty()).then_some(now)
+    })
 }
 
 /// What the scan and the archive found.
@@ -581,6 +603,8 @@ pub enum Phase {
     Planned,
     /// The archive is on disk. Nothing has changed yet.
     Archived,
+    /// A few of the runs were changed. This comes after each few.
+    Changed,
     /// The state was changed (and is on its way to the disk).
     Applied,
     /// The change is in the database.
@@ -731,11 +755,12 @@ impl Pruner {
             return Ok(None);
         }
         let mut changed = HashSet::new();
-        for some in outcome.entries.chunks(AT_ONCE) {
+        for some in few_at_a_time(&outcome.entries) {
             {
                 let _held = stall::holding("workspace");
                 changed.extend(tracked("prune.apply", || self.apply(some, mode, cutoff_at)));
             }
+            self.at(Phase::Changed);
             tokio::task::yield_now().await;
         }
         self.at(Phase::Applied);
@@ -874,17 +899,18 @@ fn scan(state: &State, plan: &HashSet<String>, mode: Mode, archive: Option<(Path
         for run in state.runs().iter().filter(|run| plan.contains(&run.id)).cloned() {
             let print = Print::of(&run);
             let full = whole_run(&run);
-            let (value, bytes, replacement) = match mode {
+            let (value, whole, bytes, replacement) = match mode {
                 Mode::Delete => {
-                    let bytes = json_bytes(&full);
-                    (Some(full), bytes, None)
+                    let whole = json_bytes(&full);
+                    (Some(full), whole, whole, None)
                 }
                 Mode::Trim => match trim_run(&full) {
                     Some((trimmed, removed)) => {
-                        let bytes = (json_bytes(&full) - json_bytes(&trimmed)).max(0);
-                        (Some(removed), bytes, Some(run_from_json(trimmed)))
+                        let whole = json_bytes(&full);
+                        let bytes = (whole - json_bytes(&trimmed)).max(0);
+                        (Some(removed), whole, bytes, Some(run_from_json(trimmed)))
                     }
-                    None => (None, 0, None),
+                    None => (None, 0, 0, None),
                 },
             };
             let Some(value) = value else { continue };
@@ -896,7 +922,7 @@ fn scan(state: &State, plan: &HashSet<String>, mode: Mode, archive: Option<(Path
             }
             outcome.archived += 1;
             outcome.removed_bytes += bytes;
-            outcome.entries.push(Entry { id: run.id.clone(), print, bytes, replacement });
+            outcome.entries.push(Entry { id: run.id.clone(), print, whole, bytes, replacement });
         }
         if let Some(mut gzip) = writer.take() {
             gzip.write_all(format!("],\"count\":{}}}", outcome.archived).as_bytes())?;
