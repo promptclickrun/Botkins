@@ -175,7 +175,8 @@ test("an open page is replaced in place by a new version, an older one says so, 
   const usePickedVersions = create<Record<string, number | undefined>>(() => ({}));
   const options: Record<string, unknown> = {};
   const screens: object[] = [];
-  const box = { ...windowOf(393, 852, { top: 59, bottom: 34, left: 0, right: 0 }) };
+  let box = windowOf(393, 852, { top: 59, bottom: 34, left: 0, right: 0 });
+  let putAway = 0;
   Object.assign(box.shape, { duo: false, hasWorkRail: false, viewport: box });
   const useKeys = create(() => ({ isVisible: false, height: 0 }));
   const icon = "Icon";
@@ -185,7 +186,7 @@ test("an open page is replaced in place by a new version, an older one says so, 
     "expo-router/react-navigation": { NavigationRouteContext: (await import("react")).createContext({ name: "artifacts/view" }) },
     "lucide-react-native": { CircleAlert: icon, Code: icon, History: icon, Package: icon, Share: icon, X: icon },
     "react-native": { AccessibilityInfo: { announceForAccessibility() {} }, ActionSheetIOS: {}, I18nManager: {}, Keyboard: { dismiss() {} }, Platform: { OS: "ios" }, ScrollView: "ScrollView", StyleSheet: { absoluteFill: { position: "absolute", top: 0, bottom: 0, left: 0, right: 0 }, hairlineWidth: 1 }, View: "View" },
-    "react-native-keyboard-controller": { useKeyboardState: (pick: (state: object) => unknown) => useKeys(pick) },
+    "react-native-keyboard-controller": { useKeyboardState: (pick: (state: object) => unknown) => useKeys(pick), KeyboardController: { dismiss: () => void putAway++ } },
     "@/features/chat/DuoWork": { DuoBar: "DuoBar", hasDuoBar: false }, "@/features/chat/navigate": {}, "@/features/face/layout/useFaceWindow": { useFaceWindow: () => box },
     "@/features/face/navigation": {}, "@/features/files/CodeView": { CodeView: "CodeView" }, "@/state/files": {}, "@/state/fileText": {}, "@/state/store": {},
     "@/ui": { EmptyState: "EmptyState", HtmlFrame: "HtmlFrame", Loading: "Loading", T: "T", Tap: "Tap", lift: () => ({}), space: { sm: 8, md: 12, lg: 16, xxl: 24 }, tint: (hex: string) => hex, useBackLayer() {}, useTheme: () => theme },
@@ -215,6 +216,12 @@ test("an open page is replaced in place by a new version, an older one says so, 
   assert.equal(Object.assign({}, ...boxView.props.style).bottom, 336);
   await wait(650);
   assert.deepEqual(screens, [{ label: "iPhone", width: 393, height: 818, top: 111 }]);
+  assert.ok(frames()[0] === first);
+  // A fold or turn puts the keyboard away: iOS tells a wrong height for it afterwards.
+  const before = putAway;
+  box = windowOf(852, 393, { top: 0, bottom: 21, left: 59, right: 59 });
+  await act(async () => useKeys.setState({ isVisible: true, height: 68 }));
+  assert.equal(putAway, before + 1);
   assert.ok(frames()[0] === first);
 
   // The new version is drawn behind the old one until it is laid out.

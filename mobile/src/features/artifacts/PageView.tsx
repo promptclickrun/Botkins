@@ -14,7 +14,7 @@ import { NavigationRouteContext } from "expo-router/react-navigation";
 import { CircleAlert, Code, History, type LucideIcon, Package, Share, X } from "lucide-react-native";
 import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, ActionSheetIOS, I18nManager, Keyboard, Platform, ScrollView, StyleSheet, View, type ViewStyle } from "react-native";
-import { useKeyboardState } from "react-native-keyboard-controller";
+import { KeyboardController, useKeyboardState } from "react-native-keyboard-controller";
 import { DuoBar, hasDuoBar } from "@/features/chat/DuoWork";
 import { type PageKey, pageButtons } from "@/features/chat/duoActions";
 import { openChat as openChatRoute } from "@/features/chat/navigate";
@@ -229,6 +229,11 @@ export function PageView({ id, close, area, front, inChat, split: held, chatFits
   // ---- The page's box: over the home indicator, and over the keyboard while it is up
   const keyboard = useKeyboardState((state) => (state.isVisible ? state.height : 0));
   const foot = Math.max(area.foot, keyboard - area.below);
+  // A fold or turn with the keyboard up in the page: iOS then tells only the height of the bar over the
+  // keys, and the page would end under them. The keyboard is put away, and what was typed stays.
+  useEffect(() => {
+    if (Platform.OS === "ios") void KeyboardController.dismiss();
+  }, [box.width]);
   const label = useScreenLabel();
   const [size, setSize] = useState<{ width: number; height: number }>();
   const told = useRef("");
