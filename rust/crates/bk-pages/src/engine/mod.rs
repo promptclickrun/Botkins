@@ -238,14 +238,20 @@ mod libraries {
         ("libxslt.so.1", "libxslt1.1"),
     ];
 
-    /// Mesa's EGL driver. WebKit opens it while it runs, so `ldd` never asks for it. A computer with a
-    /// screen has it; a server often hasn't, and WebKit then ends at its first page.
+    // WebKit opens OpenGL ES and Mesa's EGL driver while it runs, so `ldd` never asks for them. A
+    // computer with a screen has both; a server often hasn't, and WebKit then ends at its first page.
     const DRIVER: [&str; 5] = ["libegl-mesa0", "libgl1-mesa-dri", "libgbm1", "mesa-libgallium", "libglapi-mesa"];
 
     fn has_driver() -> bool {
         ["/usr/share/glvnd/egl_vendor.d", "/etc/glvnd/egl_vendor.d"]
             .iter()
             .any(|folder| std::fs::read_dir(folder).is_ok_and(|mut found| found.next().is_some()))
+    }
+
+    fn has_gles() -> bool {
+        ["/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/lib64", "/usr/lib"]
+            .iter()
+            .any(|folder| Path::new(folder).join("libGLESv2.so.2").exists())
     }
 
     /// The name Debian gives the package of `libfoo.so.2`: `libfoo2`, or with `t64` on newer releases.
@@ -304,8 +310,10 @@ mod libraries {
         let mut tried = BTreeSet::new();
         let mut own_lists = false;
         let fetch_driver = !has_driver();
-        if fetch_driver {
-            fetch_packages(&browser, &DRIVER.map(str::to_owned), &mut own_lists).await?;
+        let driver = if fetch_driver { &DRIVER[..] } else { &[] };
+        let opened: Vec<String> = driver.iter().copied().chain((!has_gles()).then_some("libgles2")).map(str::to_owned).collect();
+        if !opened.is_empty() {
+            fetch_packages(&browser, &opened, &mut own_lists).await?;
         }
         let mut lacking = missing(&browser).await?;
         while !lacking.is_empty() {
