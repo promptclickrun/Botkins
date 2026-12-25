@@ -12,10 +12,12 @@ import { clock } from "../../../../desktop/src/shared/contextRail";
 
 const icons = { todos: ListChecks, panes: PanelRight, agents: Users, activity: Activity, queue: ListEnd, pr: GitPullRequest, more: Ellipsis };
 const Anchor = Fold?.hasWorkBar?.() ? requireNativeView<ViewProps & {
-  items: (BarButton & { selected: string })[];
+  items: (BarButton<string> & { selected: string })[];
   onWorkReady: (e: { nativeEvent: { ready: boolean } }) => void;
-  onWorkPress: (e: { nativeEvent: { key: WorkKey | ChatKey } }) => void;
+  onWorkPress: (e: { nativeEvent: { key: string } }) => void;
 }>("BotkinsFold") : null;
+/** This phone and build have the system's bar to put buttons in. */
+export const hasDuoBar = !!Anchor;
 
 /** Swipes open work; only an explicit button press toggles it closed. */
 export function useWorkPicker({ focused, pane, agents, selected, close, select }: {
@@ -48,8 +50,8 @@ function MarkPicture({ family, onPicture }: { family: string; onPicture: (data?:
 }
 
 /** UIKit owns the buttons while ready. Otherwise the chat header fits them into the current pane. */
-export function DuoBar({ actions, selected, pick, since, mark, onReady }: {
-  actions: BarButton[]; selected?: WorkKey | ChatKey; pick: (key: WorkKey | ChatKey) => void;
+export function DuoBar<K extends string = WorkKey | ChatKey>({ actions, selected, pick, since, mark, onReady }: {
+  actions: (BarButton<K> & { on?: "yes" })[]; selected?: K; pick: (key: K) => void;
   /** The model maker's mark, for the model button. */
   mark?: string;
   since?: number; onReady: (ready: boolean) => void;
@@ -74,11 +76,11 @@ export function DuoBar({ actions, selected, pick, since, mark, onReady }: {
     <Anchor collapsable={false} pointerEvents="none" style={{ position: "absolute", width: 1, height: 1 }}
       items={actions.map(item => ({
         ...item, value: item.key === "activity" && since ? clock(now - since) : item.value,
-        selected: item.key === selected ? "yes" : "no",
+        selected: item.on || item.key === selected ? "yes" : "no",
         ...(item.key === "model" && image && { image, ...(!markColored(mark!) && { template: "yes" as const }) }),
       }))}
       onWorkReady={e => { if (attached.current) onReady(e.nativeEvent.ready); }}
-      onWorkPress={e => { if (attached.current) pick(e.nativeEvent.key); }} />
+      onWorkPress={e => { if (attached.current) pick(e.nativeEvent.key as K); }} />
   </>;
 }
 

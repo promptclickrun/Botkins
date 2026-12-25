@@ -363,6 +363,11 @@ const BRIDGE = String.raw`(() => {
       if (look === "app") root.style.colorScheme = mode;
       if (look !== "own") for (const [name, value] of Object.entries(m.colors || {})) if (/^--[a-z-]+$/.test(name)) root.style.setProperty(name, String(value));
       for (const fn of themed) { try { fn(mode); } catch (e) {} }
+      back();
+    } else if (m.type === "insets") {
+      // The room at the edges changed (a fold, a turn): the page is laid out again, never loaded again.
+      const style = document.getElementById("botkins-insets");
+      if (style) style.textContent = String(m.css);
     } else if (m.type === "state") {
       // Someone else changed the panel's state.
       for (const fn of stated) { try { fn(m.state && typeof m.state === "object" ? m.state : {}); } catch (e) {} }
@@ -410,14 +415,36 @@ const BRIDGE = String.raw`(() => {
     const height = Math.ceil(Math.max(body ? body.scrollHeight : 0, body ? body.offsetHeight : 0, root.offsetHeight, 1));
     if (height !== last) post("size", { height: (last = height) });
   };
+  // The color behind the page, for the app's own edges around it.
+  let behind = "";
+  const back = () => {
+    try {
+      const solid = (el) => { const color = el ? getComputedStyle(el).backgroundColor : ""; return /^rgba\(.*, 0\)$|^transparent$/.test(color) ? "" : color; };
+      const body = document.body;
+      // At full size the body's own ground reaches the edges, as in a browser. The app's white (lookStyle)
+      // stays only under a page that has none.
+      if (look === "own" && body && !root.hasAttribute("data-bk-ground") && document.getElementById("botkins-insets")) {
+        root.setAttribute("data-bk-ground", "");
+        if (solid(root) || (!solid(body) && getComputedStyle(body).backgroundImage === "none")) root.removeAttribute("data-bk-ground");
+      }
+      const color = solid(root) || solid(body);
+      if (color && color !== behind) post("background", { color: (behind = color) });
+    } catch (e) {}
+  };
   addEventListener("DOMContentLoaded", () => {
+    back();
     if (typeof ResizeObserver === "function") {
       new ResizeObserver(size).observe(root);
       if (document.body) new ResizeObserver(size).observe(document.body);
     }
     size();
   });
-  addEventListener("load", size);
+  addEventListener("load", () => { back(); size(); });
+  // The view gets shorter when the keyboard opens: what is typed in stays in sight.
+  addEventListener("resize", () => {
+    const field = document.activeElement;
+    if (field && field.matches && field.matches("input,textarea,select,[contenteditable]")) field.scrollIntoView({ block: "center" });
+  });
   // A link to a web page asks the app instead of leaving the view.
   addEventListener(
     "click",
@@ -448,7 +475,7 @@ const BASE_STYLE =
 
 // Padding on the root element: a page rarely styles it, so the room stays when the bot's own body has padding of its own.
 const clampInset = (value?: number) => (typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.min(400, Math.round(value))) : 0);
-const frameInsets = (top?: number, bottom?: number) => {
+export const frameInsets = (top?: number, bottom?: number) => {
   const t = clampInset(top);
   const b = clampInset(bottom);
   const vars = [t && "--inset-top:" + t + "px", b && "--inset-bottom:" + b + "px"].filter(Boolean).join(";");
@@ -478,7 +505,8 @@ export function framePage(html: string, data: unknown, theme: FrameTheme, option
     '<meta http-equiv="Content-Security-Policy" content="' + FRAME_CSP + '">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1' + (options.fill ? "" : ", maximum-scale=1, user-scalable=no") + '">' +
     schemeMeta(html) +
-    "<style>:root{" + vars + "}" + BASE_STYLE + lookStyle(look, theme.mode) + (options.fill ? frameInsets(options.top, options.bottom) : "html{overflow:hidden}") + "</style>" +
+    "<style>:root{" + vars + "}" + BASE_STYLE + lookStyle(look, theme.mode) + (options.fill ? ":where(html[data-bk-ground]){background:transparent}" : "html{overflow:hidden}") + "</style>" +
+    (options.fill ? '<style id="botkins-insets">' + frameInsets(options.top, options.bottom) + "</style>" : "") +
     // The guard runs in a script of its own, so nothing in the bridge's script can stop it.
     "<script>" + NESTED_FRAME_GUARD + "</script>" +
     "<script>" + fillBridge(BRIDGE, { DATA: inlineJson(data), MODE: JSON.stringify(theme.mode), LOOK: JSON.stringify(look) }) + "</script>";
@@ -488,6 +516,7 @@ export function framePage(html: string, data: unknown, theme: FrameTheme, option
 
 export type FrameMessage =
   | { type: "ready" }
+  | { type: "background"; color: string }
   | { type: "error"; message: string }
   /** A request the page may make, but not like this: it is told no. */
   | { type: "refused"; id: number }
@@ -544,6 +573,7 @@ export function readFrameMessage(raw: unknown): FrameMessage | null {
   if (m.botkins !== 1) return null;
   if (m.type === "ready") return { type: "ready" };
   if (m.type === "error") return { type: "error", message: typeof m.message === "string" ? m.message.slice(0, 200) : "" };
+  if (m.type === "background") return typeof m.color === "string" && m.color.length <= 64 && /^rgba?\([\d., ]+\)$/.test(m.color) ? { type: "background", color: m.color } : null;
   if (m.type === "size") return typeof m.height === "number" && Number.isFinite(m.height) ? { type: "size", height: m.height } : null;
   const id = typeof m.id === "number" && Number.isFinite(m.id) ? m.id : null;
   if (id === null) return null;
@@ -571,7 +601,7 @@ export function readFrameMessage(raw: unknown): FrameMessage | null {
 }
 
 /** The script that hands the page a message from the app. */
-export function frameScript(message: { type: "shown"; shown: boolean } | { type: "theme"; mode: "light" | "dark"; colors: Record<string, string> } | { type: "result"; id: number; value?: unknown; error?: string } | { type: "state"; state: Record<string, unknown> }): string {
+export function frameScript(message: { type: "insets"; css: string } | { type: "shown"; shown: boolean } | { type: "theme"; mode: "light" | "dark"; colors: Record<string, string> } | { type: "result"; id: number; value?: unknown; error?: string } | { type: "state"; state: Record<string, unknown> }): string {
   return "try{window.__botkinsIn(" + inlineJson(message) + ")}catch(e){};true;";
 }
 

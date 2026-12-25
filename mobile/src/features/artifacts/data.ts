@@ -12,14 +12,17 @@ import { fromUtf8, unb64u } from "@/link/crypto";
 import { nextTransferChunkBytes, relayPressure, transferYieldMs } from "@/link/relay";
 import type { Artifact, ArtifactPage } from "@/link/types";
 import { cleanFileName } from "@/state/fileText";
-import { useCapability, useOnline, usePart } from "@/state/hooks";
+import { useCapability, useHostCapability, useOnline, usePart } from "@/state/hooks";
+import { hostOfId } from "@/state/unified";
 import { api } from "@/state/link";
 import { onComputerChange, showToast, useApp } from "@/state/store";
 import type { PathLinks } from "@/ui";
+import { openPageBeside } from "@/features/face/layout/beside";
 import { FolderCache } from "../files/folderCache";
 import { readWholePage } from "../../../../desktop/src/shared/htmlFile";
+import { PAGE_PREVIEW, type PageScreen, type PageVersion, readVersions } from "../../../../desktop/src/shared/pagePreview";
 import { artifactKey, artifactSlot, artifactVersion } from "../../../../desktop/src/shared/artifactVersion";
-import { type Filter, inFilter, inlineOriginal, type Known, kindOf, linkKey, mediaOf, type MessagePart, messageParts, PathResolver, TEXT_LIMIT, uniquePaths } from "./logic";
+import { type Filter, inFilter, inlineOriginal, type Known, kindOf, linkKey, mediaOf, type MessagePart, messageParts, PathResolver, TEXT_LIMIT, textView, uniquePaths } from "./logic";
 import { isGif } from "../../../../desktop/src/shared/chatGif";
 
 const errorText = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
@@ -82,11 +85,13 @@ export const readMediaGallery = (key: string): GallerySession | undefined => gal
 /** A folder's own list. (The routes are new: typed routes learn them the next time Metro starts.) */
 export const folderHref = (artifact: Artifact) => ("/artifacts?botId=" + encodeURIComponent(artifact.botId) + "&folder=" + encodeURIComponent(artifact.id) + "&title=" + encodeURIComponent(artifact.name)) as unknown as Href;
 
-/** Opens an artifact: a folder as its list, anything else as its preview. */
+/** Opens an artifact: a folder as its list, anything else as its preview. On iPhone Duo a page opens in the chat in front, which stays mounted. */
 export function openArtifact(artifact: Artifact) {
   remember(artifact);
+  const page = textView(artifact) === "page";
+  if (page && openPageBeside(artifact.id)) return;
   if (artifact.kind === "folder") router.push(folderHref(artifact));
-  else router.push(("/artifacts/view?id=" + encodeURIComponent(artifact.id)) as unknown as Href);
+  else router.push(("/artifacts/view?id=" + encodeURIComponent(artifact.id) + (page ? "&page=1" : "")) as unknown as Href);
 }
 
 export async function reviewRecipeAttachment(artifact: Artifact) {
@@ -212,7 +217,7 @@ const THUMB_LARGE = 512;
 const thumbSlot = (item: Artifact, size: number) => size + "\u0000" + artifactSlot(item);
 
 /** The small picture as a data URI, or null when the computer has none. */
-export function loadThumbnail(item: Artifact, size = THUMB): Promise<string | null> {
+export function loadThumbnail(item: Artifact, size = THUMB, screen?: PageScreen): Promise<string | null> {
   const slot = thumbSlot(item, size);
   const version = artifactVersion(item);
   const held = thumbs.get(slot);
@@ -221,7 +226,7 @@ export function loadThumbnail(item: Artifact, size = THUMB): Promise<string | nu
   // A late response can only update its own entry, never the replacement's.
   const entry: Thumb = {
     version, uri: null,
-    result: thumbGate(async () => computer === computerGeneration ? api["artifacts.thumbnail"](item.id, { size }) : null)
+    result: thumbGate(async () => computer === computerGeneration ? api["artifacts.thumbnail"](item.id, { size, ...(screen && { screen }) }) : null)
       .then((thumb) => {
         if (thumb && typeof thumb.data === "string" && /^image\/[\w.+-]+$/.test(thumb.mime)) entry.uri = "data:" + thumb.mime + ";base64," + thumb.data;
         return entry.uri;
@@ -292,6 +297,85 @@ export function useThumbnail(artifact: Artifact, size = THUMB): string | null {
   return loaded?.key === key ? loaded.uri : held?.version === version ? held.uri : null;
 }
 
+// ---- Pages: HTML files shown full size ("page-preview-v1")
+
+/** Whether the computer a file is on keeps versions of its pages and draws their pictures. */
+export const usePagePreview = (id: string) => useHostCapability(PAGE_PREVIEW, useApp((state) => hostOfId(id, state.pairing?.serverId ?? null)));
+
+/** The computer's picture of the top of a page. `settled` with no `uri`: it has none (an older computer, or nothing to draw it with). */
+export function usePagePicture(artifact: Artifact, screen?: PageScreen): { uri: string | null; settled: boolean } {
+  const can = usePagePreview(artifact.id);
+  const online = useOnline();
+  const slot = thumbSlot(artifact, THUMB_LARGE);
+  const version = artifactVersion(artifact);
+  const key = slot + "\u0000" + version;
+  const [loaded, setLoaded] = useState<{ key: string; uri: string | null }>();
+  useEffect(() => {
+    if (!can || !online) return;
+    let live = true;
+    void loadThumbnail(artifact, THUMB_LARGE, screen).then((uri) => live && setLoaded({ key, uri }));
+    return () => {
+      live = false;
+    };
+  }, [can, online, key]);
+  if (!can) return { uri: null, settled: true };
+  const held = thumbs.get(slot);
+  if (held?.version === version && held.uri) return { uri: held.uri, settled: true };
+  return loaded?.key === key ? { uri: loaded.uri, settled: true } : { uri: null, settled: false };
+}
+
+/** A page short enough to draw live on its card, kept by its version: a row that comes back into view asks for nothing. */
+const cardPages = new Map<string, Promise<string | null>>();
+onComputerChange(() => cardPages.clear());
+export function cardPage(item: Artifact): Promise<string | null> {
+  const key = artifactKey(item);
+  const held = cardPages.get(key);
+  if (held) return held;
+  const text = readText(item.id).then((read) => (read.cut ? null : read.text));
+  cardPages.set(key, text);
+  text.catch(() => cardPages.delete(key));
+  if (cardPages.size > 8) cardPages.delete(cardPages.keys().next().value!);
+  return text;
+}
+
+/** The saved version each open page shows instead of the newest, by the file's id. The Versions sheet sets it. */
+export const usePickedVersions = create<Record<string, number | undefined>>(() => ({}));
+export const pickVersion = (id: string, version?: number) => usePickedVersions.setState({ [id]: version });
+
+export const readPageVersions = async (id: string): Promise<PageVersion[]> => readVersions(await api["artifacts.read"](id, { versions: true }));
+
+/** Tells the computer the box a page is drawn in here, so a bot can check its page at this size. */
+export const notePageScreen = (id: string, screen: PageScreen) => void api["artifacts.read"](id, { offset: 0, length: 1, screen }).catch(() => {});
+
+/**
+ * A file's own description, read when it opens and again when the computer's index changes. When online,
+ * wait for that read before showing or sharing a cached file.
+ */
+export function useArtifactFile(id: string) {
+  const can = useCapability("artifacts-v1");
+  const online = useOnline();
+  const revision = usePart("revs")?.artifacts;
+  const [checked, setChecked] = useState<Artifact>();
+  const [failed, setFailed] = useState<string>();
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    if (!can || !online || !id) return;
+    let live = true;
+    readArtifact(id).then(
+      (found) => {
+        if (!live) return;
+        setChecked(found);
+        setFailed(undefined);
+      },
+      (error: unknown) => live && setFailed(errorText(error, "Couldn't open that file.")),
+    );
+    return () => {
+      live = false;
+    };
+  }, [can, online, id, tries, revision]);
+  return { can, online, checked, current: checked ?? (!online ? remembered(id) : undefined), failed, retry: () => setTries((n) => n + 1) };
+}
+
 // ---- Reading
 
 /** The artifact itself, by a first small read. */
@@ -307,8 +391,8 @@ export async function readText(id: string): Promise<{ text: string; cut: boolean
   return { text: chunk.data ? fromUtf8(unb64u(chunk.data)) : "", cut: chunk.nextOffset !== null };
 }
 
-/** An HTML file whole, for its rendered preview (the rule is shared with the computer's window). */
-export async function readPage(item: Artifact): Promise<{ text: string; whole: boolean }> {
+/** An HTML file whole, for its rendered preview (the rule is shared with the computer's window), or its saved version `at`. */
+export async function readPage(item: Artifact, at?: number): Promise<{ text: string; whole: boolean }> {
   const partSize = nextTransferChunkBytes({
     route: useApp.getState().route,
     direction: "download",
@@ -316,8 +400,8 @@ export async function readPage(item: Artifact): Promise<{ text: string; whole: b
     cap: TEXT_LIMIT,
   });
   const { bytes, whole } = await readWholePage(async (offset, length) => {
-    const chunk = await api["artifacts.read"](item.id, { offset, length });
-    if (item.version && chunk.artifact.version !== item.version) throw new Error("The file changed. Open it again.");
+    const chunk = await api["artifacts.read"](item.id, { offset, length, ...(at && { at }) });
+    if (!at && item.version && chunk.artifact.version !== item.version) throw new Error("The file changed. Open it again.");
     return { data: chunk.data ? unb64u(chunk.data) : new Uint8Array(), nextOffset: chunk.nextOffset };
   }, partSize);
   return { text: fromUtf8(bytes), whole };

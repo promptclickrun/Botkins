@@ -12,7 +12,7 @@ import { usePart } from "@/state/hooks";
 import { api } from "@/state/link";
 import { showToast } from "@/state/store";
 import { useSeen } from "./faceMotion";
-import { AnswerPace, allowsLoad, clampHeight, FRAME_GUARD, frameColors, framePage, frameScript, readFrameMessage, STATE_TOUCH_MS, StatePace } from "./frame";
+import { AnswerPace, allowsLoad, clampHeight, FRAME_GUARD, frameColors, frameInsets, framePage, frameScript, readFrameMessage, STATE_TOUCH_MS, StatePace } from "./frame";
 import { type LoadedFrame, pageOf } from "./frameCache";
 import { LoadingGrid } from "./LoadingGrid";
 import { Tap } from "./Tap";
@@ -97,9 +97,13 @@ export type HtmlFrameProps = {
    * `frame` is then only its key: nothing is asked of the computer, and the page can't hand text to a chat.
    */
   page?: LoadedFrame;
+  /** Once: the page is laid out, or didn't load. */
+  onSettled?: () => void;
+  /** The color behind the page, as `rgb(…)`, when it has one. */
+  onBackground?: (color: string) => void;
 };
 
-export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, top = 0, bottom = 0, state, page: given }: HtmlFrameProps) {
+export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, top = 0, bottom = 0, state, page: given, onSettled, onBackground }: HtmlFrameProps) {
   const { colors, dark } = useTheme();
   const capable = usePart("meta")?.capabilities.includes("frames-v1");
   const supported = given ? true : capable;
@@ -163,12 +167,25 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
     return () => clearTimeout(timer);
   }, [phase, page]);
 
-  // The document is built once for a page: a change of theme is told to the page, which stays as it is.
-  const built = useRef<{ page: LoadedFrame; fill: boolean; top: number; bottom: number; html: string } | null>(null);
-  if (page && (built.current?.page !== page || built.current.fill !== !!fill || built.current.top !== top || built.current.bottom !== bottom)) built.current = { page, fill: !!fill, top, bottom, html: framePage(page.html, page.data, theme, { fill, top, bottom }) };
+  // The document is built once for a page: a change of theme, or of the room at its edges (a fold, a
+  // turn), is told to the page, which stays as it is with what the person did in it.
+  const built = useRef<{ page: LoadedFrame; fill: boolean; html: string } | null>(null);
+  if (page && (built.current?.page !== page || built.current.fill !== !!fill)) built.current = { page, fill: !!fill, html: framePage(page.html, page.data, theme, { fill, top, bottom }) };
   useEffect(() => {
     if (phase === "ready") web.current?.injectJavaScript(frameScript({ type: "theme", ...theme }));
   }, [theme, phase]);
+  useEffect(() => {
+    if (phase === "ready" && fill) web.current?.injectJavaScript(frameScript({ type: "insets", css: frameInsets(top, bottom) }));
+  }, [fill, top, bottom, phase]);
+  const settled = useRef(false);
+  const settle = () => {
+    if (settled.current) return;
+    settled.current = true;
+    onSettled?.();
+  };
+  useEffect(() => {
+    if (phase === "failed") settle();
+  }, [phase]);
   // The panel's state changed on the computer (someone else, or this phone's own change come back): the page is told.
   const held = useRef(state);
   useEffect(() => {
@@ -234,7 +251,12 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
       void reply(message.id, Promise.reject(new Error("That can't be done from a view.")));
       return;
     }
+    if (message.type === "background") {
+      onBackground?.(message.color);
+      return;
+    }
     if (message.type === "size") {
+      settle();
       if (!fill) setSize((now) => clampHeight(message.height, now));
       return;
     }
@@ -364,16 +386,18 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
       )}
     </View>
   );
-  if (!broken) return view;
+  // One place in the tree with the note or without it: a page that fails while in use is never loaded again.
   return (
-    <View style={fill ? { flex: 1, ...(inset ? {} : { minHeight: 240, gap: space.sm }) } : { gap: space.sm }}>
+    <View style={fill ? { flex: 1, ...(broken && !inset ? { minHeight: 240, gap: space.sm } : {}) } : { gap: space.sm }}>
       {view}
-      <View style={[{ flexDirection: "row", alignItems: "center", gap: 6 }, fill && inset && { padding: space.lg }]}>
-        <TriangleAlert size={13} color={colors.muted} strokeWidth={2.2} />
-        <T variant="footnote" color="muted" style={{ flex: 1 }}>
-          Part of this view didn't run on this phone.
-        </T>
-      </View>
+      {broken && (
+        <View style={[{ flexDirection: "row", alignItems: "center", gap: 6 }, fill && inset && { padding: space.lg }]}>
+          <TriangleAlert size={13} color={colors.muted} strokeWidth={2.2} />
+          <T variant="footnote" color="muted" style={{ flex: 1 }}>
+            Part of this view didn't run on this phone.
+          </T>
+        </View>
+      )}
     </View>
   );
 }
