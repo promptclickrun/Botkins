@@ -40,13 +40,13 @@
 .messages-wrap > .updates-panel {
   position: absolute;
   z-index: 30;
-  top: 108px;
+  top: max(108px, var(--head-room, 96px) - 8px);
   left: 50%;
   translate: -50% 0;
   display: flex;
   flex-direction: column;
   width: min(480px, calc(100% - 32px));
-  max-height: calc(100% - 124px);
+  max-height: calc(100% - max(108px, var(--head-room, 96px) - 8px) - 16px);
   border-radius: 22px;
   background: color-mix(in srgb, var(--raised) 92%, transparent);
   border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);

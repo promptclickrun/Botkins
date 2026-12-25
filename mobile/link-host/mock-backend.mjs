@@ -4776,7 +4776,7 @@ export class MockBackend {
         const declined = pendingA2uiDecisions(surface).some((decision) => decision.kind === "approval");
         const closed = { ...surface, state: "dismissed", ...(declined && { declined }), updatedAt: Date.now() };
         ownerMessage.a2uiSurfaces = ownerMessage.a2uiSurfaces.map((s) => (s === surface ? closed : s));
-        this.emit?.();
+        this.changed();
         return { ok: true, idempotent: false, actionId, surface: closed, route: "builtin", state: "dismissed" };
       }
       const next = {

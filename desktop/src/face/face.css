@@ -543,10 +543,11 @@
   padding-top: 0;
 }
 .face-chat .messages-wrap .messages {
-  padding-top: 96px;
+  /* ChatView keeps the height of the header with its pills in --head-room. */
+  padding-top: var(--head-room, 96px);
   /* The foot of the list is under the message box, and nothing shows again below it. */
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, rgb(0 0 0 / .35) 54px, #000 104px, #000 calc(100% - 44px), transparent calc(100% - 18px));
-  mask-image: linear-gradient(to bottom, transparent 0, rgb(0 0 0 / .35) 54px, #000 104px, #000 calc(100% - 44px), transparent calc(100% - 18px));
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, rgb(0 0 0 / .35) calc(var(--head-room, 96px) - 42px), #000 calc(var(--head-room, 96px) + 8px), #000 calc(100% - 44px), transparent calc(100% - 18px));
+  mask-image: linear-gradient(to bottom, transparent 0, rgb(0 0 0 / .35) calc(var(--head-room, 96px) - 42px), #000 calc(var(--head-room, 96px) + 8px), #000 calc(100% - 44px), transparent calc(100% - 18px));
 }
 /* Your own bubbles, sent and sending, take the bot's accent; another person's keep theirs. The article
    is the bubble, and its links, names and tags read these variables. */

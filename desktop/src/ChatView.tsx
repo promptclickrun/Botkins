@@ -226,6 +226,9 @@ type Owned = { message: Message; index: number };
  * once. Older ones are settled (data-settled) and skipped by the browser while off screen.
  */
 const SETTLED_AFTER = 8;
+/** The room for the floating header at the top of the messages, and what is left under its pills when they reach lower. */
+const HEAD_ROOM = 96;
+const PILLS_GAP = 14;
 const NONE: readonly Owned[] = [];
 
 /** A bot's face in a mention tag (src/PersonBadge.tsx): one function, so the chat's mention directory stays the same object. */
@@ -551,6 +554,8 @@ function ChatViewBody({
   const followState = useRef<TranscriptFollow>({ mode: "following" });
   const userIntentUntil = useRef(0);
   const readingBeginning = useRef(false);
+  /** Where the glide to the beginning of a reply ends, for as long as it may still be on its way. */
+  const beginningAt = useRef(0);
   // When the person last opened or closed a row in the chat (the follow code below holds still just after).
   const opened = useRef(0);
   const [away, setAway] = useState(false);
@@ -1213,6 +1218,38 @@ function ChatViewBody({
     sizes.observe(area);
     return () => sizes.disconnect();
   }, []);
+  // The header floats over the top of the messages. With pills under the face it reaches lower, more so
+  // when they wrap, and --head-room on the middle column is the room the messages leave for it. Only a
+  // chat that is at its top moves with it: the newest stays at the end, and a reader's row where it is.
+  const pillsShown = !!faceHead && !!(updatesPill || updatesPanel || backgroundPill || backgroundPanel);
+  useLayoutEffect(() => {
+    const column = main.current;
+    const el = scroller.current;
+    const pills = column?.querySelector<HTMLElement>(".face-pills");
+    if (!column || !el) return;
+    let room = parseFloat(column.style.getPropertyValue("--head-room")) || HEAD_ROOM;
+    const measure = () => {
+      // A chat that isn't shown has no size to measure.
+      if (!el.clientHeight) return;
+      const next = pills ? Math.max(HEAD_ROOM, Math.ceil(pills.getBoundingClientRect().bottom - el.getBoundingClientRect().top) + PILLS_GAP) : HEAD_ROOM;
+      if (next === room) return;
+      const grew = next - room;
+      room = next;
+      const following = followState.current.mode === "following";
+      const gliding = readingBeginning.current && Math.abs(el.scrollTop - beginningAt.current) > 1;
+      const anchor = following || gliding || el.scrollTop < 1 ? null : captureRowAnchor(el);
+      column.style.setProperty("--head-room", next + "px");
+      if (following) chaser.snap(el);
+      else if (gliding) el.scrollTo({ top: (beginningAt.current += grew), behavior: "smooth" });
+      else if (holdRowAnchor(el, anchor)) beginningAt.current += grew;
+    };
+    measure();
+    if (!pills || typeof ResizeObserver === "undefined") return;
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(pills);
+    sizes.observe(el);
+    return () => sizes.disconnect();
+  }, [pillsShown, chaser]);
   // Staged first-frame paint: render newest 20 rows synchronously on thread open, then backfill
   // via afterPaint + startTransition while anchoring visible [data-mid] rows.
   useEffect(() => {
@@ -1413,6 +1450,7 @@ function ChatViewBody({
       readingBeginning.current = true;
       // The reply rests below the faded top edge, where the first message rests.
       const top = el.scrollTop + row.getBoundingClientRect().top - el.getBoundingClientRect().top - parseFloat(style.paddingTop);
+      beginningAt.current = Math.min(top, el.scrollHeight - el.clientHeight);
       el.scrollTo({ top, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
     };
     showBeginning();

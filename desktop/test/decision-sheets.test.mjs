@@ -27,6 +27,7 @@ test("desktop decision sheets", async (t) => {
   const { outputFiles } = await build({
     stdin: { resolveDir: `${import.meta.dirname}/../src`, loader: "tsx", contents: `
       import { createRoot } from 'react-dom/client';
+      import { flushSync } from 'react-dom';
       import './style.css'; import './tokens.css'; import './integrations.css';
       import RequestPanel from './RequestPanel';
       import A2uiQuestionCard from './A2uiQuestionCard';
@@ -70,7 +71,7 @@ test("desktop decision sheets", async (t) => {
       window.workflow = state => root.render(<WorkflowActionCard chatId="demo" card={{ id:"photos", title:"Prepare prints", blocks:[], needsYou:true, state, dispatch:{ label:"Send to Scout", prompt:"Print the album" } }} />);
       window.receipt = text => root.render(<A2uiSurface chatId="demo" surface={groupReceipt("mixed", text)} />);
       window.live = (req, surface, online = true) => root.render(<Chat req={req} surface={surface} online={online} />);
-      window.closable = (surface, person) => root.render(surface && <CardPerson.Provider value={person}><A2uiSurface key={surface.surfaceId} inChat chatId="demo" surface={surface} /></CardPerson.Provider>);
+      window.closable = (surface, person) => flushSync(() => root.render(surface && <CardPerson.Provider value={person}><A2uiSurface key={surface.surfaceId} inChat chatId="demo" surface={surface} /></CardPerson.Provider>));
       window.quiz = () => root.render(<Quiz />);
       window.review = () => root.render(<TaskReviewCard task={{ id:'photos', title:'Prints', status:'review', reviewRule:'all', reviewers:[{kind:'person',id:'owner'},{kind:'bot',id:'scout'}] }} fail={e => {throw e}} />);
       window.wallet = view => root.render(<WalletPanel view={view} decide={card => window.choice = card} />);
