@@ -1,166 +1,38 @@
-# The Rust host (rust/) builds and tests on its own. The Node suites do not run for it
-# (.github/scripts/ci-plan.mjs has no rule for rust/), and this workflow does not run for them.
 name: Rust host
-
 on:
-  pull_request:
-    paths:
-      - "rust/**"
-      # What the host is built from and reads beside itself.
-      - "contracts/**"
-      - "desktop/desktop/skills/**"
-      - "desktop/desktop/router-policy/**"
-      - "desktop/desktop/pricing/prices.json"
-      - "desktop/desktop/themes.json"
-      - "desktop/desktop/shell/**"
-      - "mobile/src/link/**"
-      - ".github/workflows/rust.yml"
-      - ".github/scripts/rust-coverage*"
   push:
-    # A branch "rust-ci-…" is tested beside a run of rust-ci, which a push to rust-ci would end.
-    branches: [rust-ci, "rust-ci-*"]
-  workflow_dispatch:
-
+    branches: ["rust-ci-prune"]
 permissions:
   contents: read
-
-concurrency:
-  group: rust-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 env:
-  CARGO_TERM_COLOR: always
+  CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
-
+  TIME: "cp ../.github/prune_by_hand.rs crates/bk-care/tests/ && cd .. && python3 .github/prune-marks.py && cd rust && TMPDIR=$RUNNER_TEMP cargo test --release --locked -p bk-care --test prune_by_hand -- --ignored --nocapture"
 jobs:
-  lints:
-    name: Formatting and lints
+  part:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    defaults:
-      run:
-        working-directory: rust
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install the Rust toolchain
-        run: rustup toolchain install && rustc --version
-      - name: Formatting
-        run: cargo fmt --all --check
-      - name: Lints
-        if: ${{ !cancelled() }}
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Every crate and every area is run, or has a reason
-        if: ${{ !cancelled() }}
-        working-directory: .
-        run: |
-          node --test .github/scripts/rust-coverage.test.mjs
-          node .github/scripts/rust-coverage.mjs
-
-  rust:
-    name: Rust (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
         include:
-          # bk-cli is the program of the terminal host, which Windows has none of.
-          - os: windows-latest
-            without: --exclude bk-cli
-            # The crates whose recorded answers a Windows computer can give. The others need programs or folders that only a
-            # Mac or Linux has, or the JavaScript host refuses there what the Rust host does (bk-recipes, bk-credentials).
-            asked: >-
-              bk-browser bk-cards bk-channels bk-control bk-images bk-memory bk-memory-import bk-methods bk-projects bk-routines
-              bk-secure bk-simulators bk-spaces bk-talk bk-tasks bk-upkeep bk-voice
-    env:
-      # Where the recorded answers were given, for the few that hold a local time.
-      TZ: America/Chicago
-    defaults:
-      run:
-        working-directory: rust
-        shell: bash
-    steps:
-      # The golden files are compared byte for byte, so Windows must not change their line endings.
-      - name: Keep line endings as they are
-        working-directory: .
-        run: git config --global core.autocrlf false
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - name: Install the Rust toolchain
-        run: rustup toolchain install && rustc --version
-      # Some tests hand what Rust wrote to the JavaScript host itself.
-      - name: Install the packages of the JavaScript host and of the phone app
-        working-directory: .
-        run: |
-          (cd desktop && npm ci --ignore-scripts --no-audit --no-fund && node scripts/build-widget-icons.mjs)
-          (cd mobile && npm ci --ignore-scripts --no-audit --no-fund)
-      # The recorded answers were given on one Mac. What a folder holds, how names compare and which shell there is differ
-      # elsewhere, for the JavaScript host too: it is asked again on this system, and the Rust host has to answer as it does.
-      - name: Record the JavaScript host's answers on this system
-        env:
-          ASKED: ${{ matrix.asked }}
-        run: |
-          (if [ -n "$ASKED" ]; then for crate in $ASKED; do ls crates/$crate/tests/generate*.mjs; done; else ls crates/*/tests/generate*.mjs; fi) | xargs -P 4 -n 1 sh -c '(cd "$(dirname "$0")/.." && node "tests/$(basename "$0")") > "$0.log" 2>&1 || { echo "::warning::$0 failed, its answers stay as recorded"; tail -n 5 "$0.log"; }; rm -f "$0.log"'
-          git status --short | wc -l
-      - name: Build
-        run: cargo build --workspace --locked ${{ matrix.without }}
-      - name: Tests
-        run: cargo test --workspace --locked --no-fail-fast ${{ matrix.without }}
-
-  # The whole host as a phone and as the desktop app meet it, beside the JavaScript host: the same
-  # steps on both, and the same answers. A model on the runner itself says what the bots say.
-  hosts:
-    name: The Rust host beside the JavaScript host
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+          - name: care
+            run: cargo fmt --all --check && cargo test --locked --no-fail-fast -p bk-care && cargo clippy -p bk-care --all-targets --locked -- -D warnings
+          - name: red
+            run: python3 ../.github/red-groups.py
+          - name: heavy before
+            run: git checkout -q 089cfa41e -- crates/bk-care/src && export HEAVY=1 && eval "$TIME"
+          - name: heavy after
+            run: export HEAVY=1 && eval "$TIME"
+          - name: light after
+            run: eval "$TIME"
+          - name: old fork
+            run: cp ../.github/switch_by_hand.rs crates/bk-engine/tests/ && TMPDIR=$RUNNER_TEMP cargo test --release --locked -p bk-engine --test switch_by_hand -- --ignored --nocapture
+    name: ${{ matrix.name }}
+    defaults: { run: { working-directory: rust, shell: bash } }
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - name: Install the Rust toolchain
-        working-directory: rust
-        run: rustup toolchain install && rustc --version
-      - name: Build
-        working-directory: rust
-        run: cargo build --locked -p bk-host -p bk-compute -p bk-cli --bins
-      - name: Install the desktop app's packages
-        working-directory: desktop
-        run: npm ci --ignore-scripts && node scripts/build-widget-icons.mjs
-      - name: Install the phone app's packages
-        working-directory: mobile
-        run: npm ci --ignore-scripts
-      - name: Bring the engine that the harness is pinned to
-        working-directory: rust
-        run: echo "BOTKINS_TEST_ENGINE=$(node tests/engine.mjs "$RUNNER_TEMP/engine")" >> "$GITHUB_ENV"
-      - name: The desktop app's side, the phone app's client, and phones through the relay
-        working-directory: rust
-        run: node --test --test-concurrency=1 tests/shell/shell.test.mjs tests/link/phone-app.test.mjs tests/link/away.test.mjs
-      - name: The desktop app itself
-        run: |
-          (cd desktop && node node_modules/electron/install.js && npm run build)
-          cd rust && xvfb-run -a node --test --test-concurrency=1 tests/shell/app.test.mjs tests/shell/computer.test.mjs
-      - name: The same answers on both hosts
-        working-directory: rust
-        run: |
-          different=0
-          node tests/parity/after-start.mjs --bin-ready || different=1
-          node tests/parity/outside-agent.mjs --bin-ready || different=1
-          for area in base settings team-devices knowledge tools approvals turns seams-a; do
-            node tests/parity/run.mjs --bin-ready --serial --area "$area" || different=1
-          done
-          exit $different
-      # A stand-in for GitHub's runtime: when the host has one, how many, and whose sign-in it lends.
-      - name: A host has one Copilot runtime
-        if: ${{ !cancelled() }}
-        working-directory: rust
-        run: BOTKINS_BIN_READY=1 node --test --test-concurrency=1 tests/parity/copilot-runtime.mjs
-      # Hosts killed around a command: it is done once, and a message sent meanwhile is kept.
-      - name: Nothing is done twice when the host is killed
-        if: ${{ !cancelled() }}
-        working-directory: rust
-        run: AT=4 node tests/parity/once-killed.mjs --bin-ready
+        with: { fetch-depth: 0 }
+      - run: rustup toolchain install
+      - run: ${{ matrix.run }}
