@@ -178,9 +178,10 @@ impl Proactively {
         let Some(run) = about.filled("runId") else { return };
         // What the check decided stays in memory: only the wake that was reserved is on the run.
         let check = self.agent.running.lock().remove(run).or_else(|| about.get("proactiveCheck").filter(|check| check.is_object()).cloned().map(Check::new));
-        let mut guard = ws.write();
-        let state: &mut State = &mut guard;
-        self.agent.finished(ws, state, run, check.as_ref());
+        let trace = self.agent.finished(ws, &mut ws.write(), run, check.as_ref());
+        if let Some(trace) = trace {
+            self.agent.keep_trace(ws, &trace);
+        }
     }
 
     /// A thumb on a message: the recipient's own vote teaches their own check.

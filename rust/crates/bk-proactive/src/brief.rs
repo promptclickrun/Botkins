@@ -110,10 +110,9 @@ impl Agent {
             )
         };
         if crate::hours::pause_reason(None, Some(&quiet), received_at, &zone) == Some("quiet_hours") {
-            let state = ws.read();
             for bot in &bots {
-                if self.active(ws, &state, bot, OWNER) {
-                    self.skip_wake(ws, &state, bot, OWNER, "geofence", received_at, "quiet_hours");
+                if self.active(ws, &ws.read(), bot, OWNER) {
+                    self.skip_wake(ws, bot, OWNER, "geofence", received_at, "quiet_hours");
                 }
             }
             return json!({"delivered": false, "reason": "quiet-hours", "bots": []});
@@ -139,18 +138,16 @@ impl Agent {
                 self.routine(&state, bot, OWNER).map(|(chat, entry)| (chat.id.clone(), entry.clone()))
             };
             let Some((chat, entry)) = found else { continue };
-            let state = ws.read();
-            if !self.in_hours(&state, bot, received_at) {
-                self.skip_wake(ws, &state, bot, OWNER, "geofence", received_at, "active_hours");
+            if !self.in_hours(&ws.read(), bot, received_at) {
+                self.skip_wake(ws, bot, OWNER, "geofence", received_at, "active_hours");
                 skipped.push(json!({"botId": bot, "reason": "active-hours"}));
                 continue;
             }
             if ws.active.has(&chat) || ws.is_closing() {
-                self.skip_wake(ws, &state, bot, OWNER, "geofence", received_at, if ws.is_closing() { "closing" } else { "busy" });
+                self.skip_wake(ws, bot, OWNER, "geofence", received_at, if ws.is_closing() { "closing" } else { "busy" });
                 skipped.push(json!({"botId": bot, "reason": "busy"}));
                 continue;
             }
-            drop(state);
             let mut sent = geofence.clone();
             sent.put("eventId", registered.at("eventId").clone());
             sent.put("receivedAt", received_at);

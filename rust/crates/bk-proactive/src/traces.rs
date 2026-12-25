@@ -6,14 +6,15 @@
 //! rules or provider responses. The file is read and written the safe way: a regular file with one link, never
 //! through a symbolic link, replaced whole by a rename.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use bk_base::{Json, Map, Result, Value, js, json, os::MetadataExt as _, refuse};
 use bk_memory::guard::{is_precise_location_text, is_sensitive_text, scrub_text};
+use parking_lot::Mutex;
 use regex::Regex;
 
 use crate::model_json::safe_stop_reason;
@@ -231,6 +232,13 @@ pub struct Store<'a> {
     pub known: &'a dyn Fn(&str) -> bool,
 }
 
+/// Held by who reads a bot's file to write it again. The state is free meanwhile, so another check of the bot may end at the same
+/// moment, and neither trace may be lost.
+fn writing(store: &Store, bot: &str) -> Arc<Mutex<()>> {
+    static FILES: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = LazyLock::new(Mutex::default);
+    FILES.lock().entry(store.dir.join(bot)).or_default().clone()
+}
+
 impl Store<'_> {
     fn path(&self, bot: &str, create: bool) -> Result<PathBuf> {
         if !(self.known)(bot) || !is_bot_id(bot) {
@@ -276,7 +284,8 @@ impl Store<'_> {
         self.path(bot, false).map(Some)
     }
 
-    fn clear(&self, bot: &str) -> Result<()> {
+    /// Takes the traces of a bot away.
+    pub(crate) fn clear(&self, bot: &str) -> Result<()> {
         let Some(path) = self.path_if_there(bot)? else { return Ok(()) };
         match bk_base::os::lstat(&path) {
             Ok(meta) if meta.is_file() && meta.nlink() == 1 => Ok(fs::remove_file(path)?),
@@ -685,6 +694,8 @@ pub fn sanitize_traces_raw(bot: &str, raw: &str, now: i64, chat_map: Option<&Rem
 /// Drops what is older than 30 days, is not the owner's or no longer fits, rewrites the file when that changed
 /// anything, and gives what is kept.
 pub fn prune_traces(store: &Store, bot: &str, now: i64) -> Result<String> {
+    let file = writing(store, bot);
+    let _alone = file.lock();
     let raw = store.read_raw(bot)?;
     if raw.is_empty() {
         return Ok(String::new());
@@ -728,9 +739,13 @@ pub fn read_retained_traces_raw(store: &Store, bot: &str, now: i64) -> Result<St
     Ok(sanitize_traces_raw(bot, &prune_traces(store, bot, now)?, now, None, None, false))
 }
 
-/// Keeps one trace of a check (30 days, 1 MiB). A run that has its trace already keeps the first. Gives the record.
+/// Keeps one trace of a check (30 days, 1 MiB). A run that has its trace already keeps the first. Gives the record. The whole
+/// file is read, cleaned and written for it, so never with the state held.
 pub fn append_trace(store: &Store, bot: &str, input: &Value, now: i64) -> Result<Value> {
+    debug_assert!(!bk_state::Store::is_held(), "a file of up to a megabyte is read and written while everybody waits for the state");
     let record = build_trace_record(bot, input, now);
+    let file = writing(store, bot);
+    let _alone = file.lock();
     let mut existing = store.read_raw(bot).map(|raw| parse_jsonl(&sanitize_traces_raw(bot, &raw, now, None, None, true))).unwrap_or_default();
     let run_id = record.text("runId").unwrap_or_default();
     if !run_id.is_empty()

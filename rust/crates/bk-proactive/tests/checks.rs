@@ -200,9 +200,73 @@ async fn a_useful_proposal_is_posted_once_and_leaves_a_trace() {
         run.extra.insert("delivery".into(), json!({"chatId": chat, "at": 1}));
     }
     f.ws.tell(bk_core::Event::Told { name: "proactive.turn", about: json!({"chatId": chat, "runId": "run-1", "proactiveCheck": check}) });
-    let state = f.ws.read();
-    let gate = state.key("proactive").at("bots").at("b1").at("people").at("owner").clone();
+    let gate = f.ws.read().key("proactive").at("bots").at("b1").at("people").at("owner").clone();
     assert_eq!(gate.list("log").len(), 1, "{gate}");
+    // In a debug build it says so when the trace is written with the state held.
+    assert_eq!(whose(&f), ["run-1"]);
+}
+
+/// The runs of the traces of the bot, or why it wasn't woken.
+fn whose(f: &Fixture) -> Vec<String> {
+    let name = |trace: &Value| trace.filled("runId").or_else(|| trace.list("filters").first()?.text("name")).unwrap_or_default().to_owned();
+    f.me.traces("b1", &json!({"limit": 100})).iter().map(name).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wake_that_is_skipped_says_why_once() {
+    let f = fixture();
+    let wake = || f.me.agent.wake(&f.ws, "b1", "signal", bk_base::time::now_ms(), "owner", &json!({}));
+    f.ws.write().settings_mut()["proactive"]["enabled"] = json!(false);
+    assert_eq!((wake(), wake()), (None, None));
+    assert_eq!(whose(&f), ["inactive"]);
+    f.me.agent.skip_wake(&f.ws, "b1", "owner", "scheduled", bk_base::time::now_ms(), "busy");
+    f.me.agent.skip_wake(&f.ws, "b1", "someone", "scheduled", bk_base::time::now_ms(), "closing");
+    assert_eq!(whose(&f).len(), 2);
+}
+
+/// Writes one trace of the bot, as [`Proactively`] does when nobody has the state.
+fn trace(f: &Fixture, run: &str) {
+    let entry = json!({"runId": run, "wakeReason": "sweep", "outcome": "silent"});
+    let store = bk_proactive::traces::Store { dir: f.ws.dir(), known: &|_| true };
+    bk_proactive::traces::append_trace(&store, "b1", &entry, bk_base::time::now_ms()).expect("a trace");
+}
+
+/// Everybody reads the whole file and writes it again.
+#[test]
+fn checks_that_end_at_the_same_moment_all_leave_their_trace() {
+    let f = fixture();
+    std::thread::scope(|scope| {
+        for bot in 0..8 {
+            let f = &f;
+            scope.spawn(move || (0..5).for_each(|at| trace(f, &format!("r{bot}-{at}"))));
+        }
+    });
+    let mut all = whose(&f);
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), 40, "{all:?}");
+}
+
+#[test]
+fn a_trace_written_while_its_bot_is_deleted_goes_with_it() {
+    let f = fixture();
+    trace(&f, "r1");
+    // So many that the next one takes its time.
+    let folder = f.ws.dir().join("memory/b1");
+    let line = std::fs::read_to_string(folder.join("traces.jsonl")).expect("a trace");
+    let many: String = (0..1_000_000 / line.len()).map(|at| line.replace("r1", &format!("r{at}"))).take_while(|line| !line.is_empty()).collect();
+    std::fs::write(folder.join("traces.jsonl"), &many[..many.floor_char_boundary(1_000_000)]).expect("written");
+    let (ws, me) = (f.ws.clone(), f.me.clone());
+    let skip = std::thread::spawn(move || me.agent.skip_wake(&ws, "b1", "owner", "scheduled", bk_base::time::now_ms(), "busy"));
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    assert!(!skip.is_finished(), "it was written before the bot was deleted");
+    {
+        let mut state = f.ws.write();
+        std::fs::remove_dir_all(&folder).expect("removed");
+        state.bots_mut().retain(|bot| bot.id != "b1");
+    }
+    skip.join().expect("no panic");
+    assert!(!folder.exists(), "the bot is gone, and its trace is back");
 }
 
 /// Before an alert goes out, everything the person said lately is looked through once more. That can be thousands of conversations,
@@ -287,9 +351,7 @@ async fn a_search_of_the_traces_finds_a_check_by_the_words_of_the_card_it_became
         state.chat_mut("c1").expect("the chat").messages.push(message);
     }
     {
-        let state = f.ws.read();
-        let known = |id: &str| state.bot(id).is_some();
-        let store = bk_proactive::traces::Store { dir: f.ws.dir(), known: &known };
+        let store = bk_proactive::traces::Store { dir: f.ws.dir(), known: &|_| true };
         for (run, delivery) in [("r1", json!({"to": "feed", "itemId": "card-1"})), ("r2", json!({"to": "chat", "chatId": "c1"}))] {
             let entry = json!({"runId": run, "wakeReason": "sweep", "outcome": "alerted", "delivery": delivery});
             bk_proactive::traces::append_trace(&store, "b1", &entry, now).expect("a trace");
