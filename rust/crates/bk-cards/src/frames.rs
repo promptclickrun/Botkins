@@ -135,6 +135,18 @@ pub fn guarded_frame_page(html: &str, data: &Value) -> String {
     guarded_page(&frame_page(&unshadow(html), data))
 }
 
+/// A page file as `page_check` and a card's picture draw it: what the apps' preview puts around it, with
+/// their policy, and a viewport as wide as the box.
+pub fn page_document(file: &std::path::Path) -> Result<String> {
+    let read = std::fs::metadata(file).ok().filter(|meta| meta.len() <= MAX_FILE_PAGE as u64).and_then(|_| std::fs::read(file).ok());
+    let Some(bytes) = read else { refuse!("This page is too large to show, or can't be read.") };
+    let policy = FRAME_CSP.trim_end_matches("; sandbox allow-scripts");
+    Ok(format!(
+        "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">{}",
+        guarded_frame_page(&String::from_utf8_lossy(&bytes), &Value::Null)
+    ))
+}
+
 /// HTML files the window shows rendered (an artifact's preview). Each is kept in memory under a frame id
 /// of its own while its preview is open, and served like a bot's view: same policy, guard and bridge, no
 /// data, and no chat to answer into.

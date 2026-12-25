@@ -183,6 +183,7 @@ pub const KNOWN_TOOL_FAMILIES: &[(&str, &str)] = &[
     ("side_pane_update", "sidepane"),
     ("side_pane_close", "sidepane"),
     ("side_pane_list", "sidepane"),
+    ("page_check", "browser"),
     ("board_post", "board"),
     ("board_list", "board"),
     ("board_search_headlines", "board"),

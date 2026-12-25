@@ -618,7 +618,7 @@ impl Dispatch {
 /// A file as a member is told of it: not where it is on the computer, nor of which bot or chat.
 fn file(file: &Value) -> Value {
     let mut shown = Map::new();
-    for key in ["id", "name", "kind", "mime", "size", "time"] {
+    for key in ["id", "name", "kind", "mime", "size", "time", "pageVersions"] {
         shown.set(key, file.get(key).cloned());
     }
     shown.insert("botId".into(), "".into());

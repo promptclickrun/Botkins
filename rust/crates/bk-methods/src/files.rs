@@ -38,6 +38,21 @@ fn put_if_present(out: &mut Map, object: A, key: &str) {
     }
 }
 
+/// The screen a page is shown on, cut to its shape. The index checks what the numbers may be.
+fn put_screen(out: &mut Map, options: A) {
+    let Some(screen) = field(options, "screen").filter(|screen| screen.is_object()) else { return };
+    let mut kept = Map::new();
+    if let Some(label) = text(field(Some(screen), "label")) {
+        kept.insert("label".into(), s(&label.chars().take(40).collect::<String>()));
+    }
+    for key in ["width", "height", "top"] {
+        if let Some(value) = field(Some(screen), key).filter(|value| value.is_number()) {
+            kept.insert(key.into(), value.clone());
+        }
+    }
+    out.insert("screen".into(), Value::Object(kept));
+}
+
 /// The arguments of a call that stands in for a file or folder dialog, or nothing when `method` is not one.
 pub fn file_args(method: &str, args: &[Value]) -> Result<Option<Vec<Value>>> {
     let first = arg(args, 0);
@@ -219,9 +234,18 @@ pub fn file_args(method: &str, args: &[Value]) -> Result<Option<Vec<Value>>> {
             if has(options, "length") && !whole(field(options, "length"), 1.0, MAX_ARTIFACT_CHUNK) {
                 return Err(refusal("That file can't be opened."));
             }
+            // "page-preview-v1": a page's list of versions, a part of one of them, and the screen it is shown on.
+            if has(options, "versions") && !field(options, "versions").is_some_and(Value::is_boolean) {
+                return Err(refusal("That file can't be opened."));
+            }
+            if has(options, "at") && !whole(field(options, "at"), 1.0, crate::access::MAX_SAFE) {
+                return Err(refusal("That file can't be opened."));
+            }
             let mut out = Map::new();
-            put_if_present(&mut out, options, "offset");
-            put_if_present(&mut out, options, "length");
+            for key in ["offset", "length", "versions", "at"] {
+                put_if_present(&mut out, options, key);
+            }
+            put_screen(&mut out, options);
             vec![args[0].clone(), Value::Object(out)]
         }
         "artifacts.saveMarkdown" => {
@@ -239,11 +263,15 @@ pub fn file_args(method: &str, args: &[Value]) -> Result<Option<Vec<Value>>> {
             if !artifact_ref(first) {
                 return Err(refusal("That file can't be opened."));
             }
-            let size = arg(args, 1).filter(|options| options.is_object()).and_then(|options| options.get("size"));
-            if size.is_some() && !whole(size, 16.0, MAX_THUMBNAIL) {
+            let options_value = plain_or_empty(arg(args, 1));
+            let options = Some(&options_value);
+            if has(options, "size") && !whole(field(options, "size"), 16.0, MAX_THUMBNAIL) {
                 return Err(refusal("That picture can't be shown at that size."));
             }
-            vec![args[0].clone(), size.map_or_else(|| Value::Object(Map::new()), |size| obj([("size", size.clone())]))]
+            let mut out = Map::new();
+            put_if_present(&mut out, options, "size");
+            put_screen(&mut out, options);
+            vec![args[0].clone(), Value::Object(out)]
         }
         "artifacts.resolve" => {
             let paths = field(object, "paths").and_then(Value::as_array);
@@ -274,4 +302,24 @@ pub fn file_args(method: &str, args: &[Value]) -> Result<Option<Vec<Value>>> {
         }
         _ => return Ok(None),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use bk_base::json;
+
+    use super::*;
+
+    #[test]
+    fn a_devices_page_options_reach_the_host_cut_to_their_shape() {
+        let screen = json!({"label": "iPhone", "width": 393, "height": 818, "top": 111, "more": "x"});
+        let cut = json!({"label": "iPhone", "width": 393, "height": 818, "top": 111});
+        let asked = |method: &str, options: Value| file_args(method, &[json!("a"), options]).map(|args| args.expect("a file call")[1].clone());
+        assert_eq!(asked("artifacts.read", json!({"versions": true, "screen": screen, "more": 1})).unwrap(), json!({"versions": true, "screen": cut}));
+        assert_eq!(asked("artifacts.read", json!({"at": 2, "offset": 0, "length": 10})).unwrap(), json!({"offset": 0, "length": 10, "at": 2}));
+        assert_eq!(asked("artifacts.thumbnail", json!({"size": 160, "screen": screen})).unwrap(), json!({"size": 160, "screen": cut}));
+        assert_eq!(asked("artifacts.thumbnail", json!({})).unwrap(), json!({}));
+        assert!(asked("artifacts.read", json!({"at": 0})).is_err());
+        assert!(asked("artifacts.read", json!({"versions": "yes"})).is_err());
+    }
 }

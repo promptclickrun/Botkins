@@ -13,6 +13,7 @@ pub mod fsx;
 pub mod install;
 pub mod link_preview;
 pub mod media;
+pub mod page_check;
 pub mod panel_db;
 pub mod path_detector;
 pub mod seams;

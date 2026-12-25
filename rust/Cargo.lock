@@ -496,6 +496,7 @@ dependencies = [
  "bk-a2ui",
  "bk-base",
  "bk-core",
+ "bk-pages",
  "bk-state",
  "bk-talk",
  "bk-team",
@@ -1694,6 +1695,25 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+]
+
+[[package]]
+name = "bk-pages"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "bk-base",
+ "command-fds",
+ "parking_lot",
+ "reqwest",
+ "rustix",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]

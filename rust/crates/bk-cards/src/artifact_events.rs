@@ -54,7 +54,7 @@ pattern!(MENTIONS_MEDIA, r"(?i)media:|!\[");
 fancy_pattern!(PATCH_PATH, r"(?<![^\n\r\u{2028}\u{2029}])\*\*\* (?:Add File|Update File|Move to): ([^\n\r\u{2028}\u{2029}]+)");
 
 /// Whether `path` is `root` or below it, by the names alone.
-fn contained(root: &Path, path: &Path) -> bool {
+pub(crate) fn contained(root: &Path, path: &Path) -> bool {
     path.starts_with(root)
 }
 

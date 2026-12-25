@@ -1,0 +1,30 @@
+[package]
+name = "bk-pages"
+description = "Full-size HTML pages: the versions a bot sent, the sizes of the person's screens, and WebKit to draw a page at those sizes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+bk-base = { path = "../bk-base" }
+parking_lot = "0.12"
+reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls"] }
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["sync", "rt", "time", "macros", "fs", "io-util", "net", "process"] }
+tracing.workspace = true
+zip = { version = "2.6", default-features = false, features = ["deflate"] }
+
+[target.'cfg(unix)'.dependencies]
+command-fds = { version = "0.3", features = ["tokio"] }
+rustix = { version = "1", features = ["fs", "process", "pipe"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
