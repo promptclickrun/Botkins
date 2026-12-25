@@ -9,7 +9,6 @@ use bk_memory::{
     ground::Neighbours,
     guard::{OWNER_SCOPE, is_bot_id},
     live::Effects,
-    profile_files::PROMPT_PROFILE_FILES,
 };
 
 use super::{
@@ -94,25 +93,11 @@ fn is_synthesis(target: &Value) -> bool {
         || target.text("path").is_some_and(|path| path.starts_with("memory/") && path.ends_with("/alignment/SYNTHESIS.md") && path.matches('/').count() == 3)
 }
 
-/// What the sessions of the bots need after targets changed (or changed back with `undo`).
-pub fn stale_sessions(state: &bk_state::State, fx: &dyn Neighbours, targets: &[Value], undo: bool) {
-    let mut release: Vec<&str> = Vec::new();
-    let mut stale: Vec<String> = Vec::new();
+/// What follows from targets that changed. The bots' sessions are told of it by their next turns.
+pub fn after_change(fx: &dyn Neighbours, targets: &[Value]) {
     let mut voice: Vec<&str> = Vec::new();
     let mut index = false;
-    let add = |list: &mut Vec<String>, id: &str| {
-        if !list.iter().any(|held| held == id) {
-            list.push(id.to_owned());
-        }
-    };
     for target in targets {
-        let bot = target.filled("botId");
-        if undo
-            && target.text("storeId") == Some("S8-lesson")
-            && let Some(bot) = bot
-        {
-            add(&mut stale, bot);
-        }
         if let Some(path) = target.text("path")
             && path.ends_with(".jsonl")
             && ["/bank/", "/daily/", "/people/", "/groups/"].iter().any(|part| path.contains(part))
@@ -120,40 +105,11 @@ pub fn stale_sessions(state: &bk_state::State, fx: &dyn Neighbours, targets: &[V
             index = true;
         }
         if is_synthesis(target)
-            && let Some(bot) = bot
+            && let Some(bot) = target.filled("botId")
+            && !voice.contains(&bot)
         {
-            if undo {
-                add(&mut stale, bot);
-            }
-            if !voice.contains(&bot) {
-                voice.push(bot);
-            }
-            continue;
+            voice.push(bot);
         }
-        if !on(target, "promptVisible") {
-            continue;
-        }
-        let file = target.filled("profileFile");
-        if on(target, "isProfile")
-            && let Some(bot) = bot
-            && file.is_none_or(|file| PROMPT_PROFILE_FILES.contains(&file))
-        {
-            if !release.contains(&bot) {
-                release.push(bot);
-            }
-        } else if let Some(bot) = bot {
-            add(&mut stale, bot);
-        } else if target.text("scope") == Some("owner") {
-            for bot in state.bots() {
-                add(&mut stale, &bot.id);
-            }
-        }
-    }
-    for bot in release {
-        fx.release_bot_sessions(bot, true);
-    }
-    for bot in &stale {
-        fx.stale_for_bot(bot);
     }
     for bot in voice {
         fx.schedule_voice_context(bot);
@@ -433,7 +389,6 @@ fn write_all(
             if state.bot(&bot_id).is_some() {
                 cx.links.hill.skills_changed(&bot_id);
                 fx.release_bot_sessions(&bot_id, true);
-                fx.stale_for_bot(&bot_id);
             }
         }
         crash(options, "after-workspace-ops")?;
@@ -472,7 +427,7 @@ fn write_all(
     crash(options, "after-ledger")?;
     safe_rm(dir, safe_run)?;
     prune_undo_copies(dir, primary_scope, now)?;
-    stale_sessions(state, fx, journal.list("targets"), false);
+    after_change(fx, journal.list("targets"));
     fx.changed();
     Ok(Some(Outcome {
         ok: true,

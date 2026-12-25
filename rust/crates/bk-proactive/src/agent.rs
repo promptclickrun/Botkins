@@ -197,12 +197,9 @@ impl Agent {
             ws.notices.mark("proactive");
         }
         for effect in asked {
-            match effect {
-                Effect::ReleaseBotSessions { bot_id, busy } => self.neighbours.release_bot_sessions(&bot_id, busy),
-                Effect::StaleForBot(bot) => self.neighbours.stale_for_bot(&bot),
-                Effect::ScheduleVoiceContext(bot) => self.neighbours.schedule_voice_context(&bot),
-                // A profile file's save asks for nothing else.
-                _ => {}
+            // A profile file's save asks for nothing else.
+            if let Effect::ScheduleVoiceContext(bot) = effect {
+                self.neighbours.schedule_voice_context(&bot);
             }
         }
     }

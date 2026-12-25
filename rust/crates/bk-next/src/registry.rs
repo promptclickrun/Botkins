@@ -132,6 +132,8 @@ pub struct HistoryAnswer {
     pub checkpoint: Option<String>,
     /// The summary asked for, when there is one already.
     pub summary: Option<String>,
+    /// The session's system prompt from this request on, when it changes.
+    pub prompt: Option<String>,
 }
 
 pub type HistoryHook = Arc<dyn Fn(HistoryAsk) -> BoxFuture<HistoryAnswer> + Send + Sync>;

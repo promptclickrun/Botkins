@@ -4,17 +4,18 @@
 //! A model's prompt cache holds the start of a request: its tools, then its system prompt, then the
 //! conversation. A request that changes any of it pays for the whole of it again. So a session's system
 //! prompt and tool list are fixed when it begins, and stay byte for byte the same on every turn of it,
-//! including after Botkins or the harness restarts:
-//!   - The parts of a bot's instructions that change while it works (its memory, the project, the
-//!     space, its team) are taken as they were. When one changes, the turn's own message tells the
-//!     model what changed ([`context_note`]), once; the system prompt stays as it was.
+//! including after Botkins or the harness restarts or is updated:
+//!   - Every part of a bot's instructions is taken as it was: its profile files and the person's
+//!     instructions, its memory, the project, its team, its skills. When one changes, the turn's own
+//!     message tells the model what changed ([`context_note`]), once; the system prompt stays as it was.
 //!   - The tools are those the session began with, in a fixed order (by name). A tool that isn't there
 //!     for a turn stays listed and says why when it is called. A tool that first appears later is
 //!     added, which changes the list once ([`stable_tools`]).
 //!   - Each MCP server Botkins runs stays on the side it began on.
 //!
-//! A new session starts afresh: a new chat, a restart of its session, a compaction, another model, or
-//! a change to the bot's own instructions or profile.
+//! A compaction rewrites the conversation, so what is current goes into the prompt then, and the notes
+//! are dropped ([`SessionPrompts::renew`]). A new session starts afresh: a new chat, a restart of its
+//! session, another model or audience, or something that was erased.
 
 use std::{
     collections::HashSet,
@@ -48,82 +49,125 @@ pub const LIVE_PARTS: [(&str, &str); 14] = [
     ("memory", "Your memory"),
 ];
 
-/// The start of a note that tells a session what changed in its live parts.
-pub const NOTE_HEAD: &str = "[Botkins: context updated since this session began]";
-/// UTF-8 byte cap per non-profile delta in one context note.
-pub const CONTEXT_NOTE_PART_MAX_BYTES: usize = 2048;
+/// The parts that seldom change, as a context note names them. A change to one is told whole, never cut.
+/// `skills`, `guidance` and `mode` are the harness's own words, which it tells when a session opens.
+pub const INSTRUCTION_PARTS: [(&str, &str); 10] = [
+    ("mode", "Whether somebody is there"),
+    ("head", "How you work in Botkins"),
+    ("group", "This group"),
+    ("sessions", "Your past chats"),
+    ("extra", "This work"),
+    ("channel", "This channel"),
+    ("profile", "Your profile"),
+    ("own", "The person's instructions for you"),
+    ("skills", "Your skills"),
+    ("guidance", "The folder's own instructions"),
+];
 
-/// One part's changes as text, cut to `max_bytes` (UTF-8) with a line that says how many were left out.
-fn format_capped_part(label: &str, added: &[String], removed: &[String], max_bytes: Option<usize>) -> String {
-    let mut full_blocks = Vec::new();
-    if !added.is_empty() {
-        full_blocks.push(format!("{label}, now also:\n{}", added.iter().map(|line| format!("+ {line}")).collect::<Vec<_>>().join("\n")));
+/// The start of a note that tells a session what changed in what it was told.
+pub const NOTE_HEAD: &str = bk_proto::session::CONTEXT_NOTE;
+/// UTF-8 byte cap for what is new in one part that can be looked up, in one context note.
+pub const CONTEXT_NOTE_PART_MAX_BYTES: usize = 2048;
+/// How much of a line that no longer applies such a part repeats, in characters: enough to know it by.
+const GONE_LINE: usize = 200;
+
+fn block(head: &str, mark: char, lines: &[String]) -> String {
+    let lines: Vec<String> = lines.iter().map(|line| format!("{mark} {line}")).collect();
+    format!("{head}\n{}", lines.join("\n"))
+}
+
+/// One part's changes as text. What is new is cut to `max_bytes` (UTF-8) with a line that says how many were left out.
+/// What no longer applies is always named: nothing else would tell the model.
+fn format_part(label: &str, added: &[String], removed: &[String], max_bytes: Option<usize>) -> String {
+    let (now, gone) = (format!("{label}, now also:"), format!("{label}, no longer:"));
+    let mut blocks = Vec::new();
+    let whole = if added.is_empty() { String::new() } else { block(&now, '+', added) };
+    match max_bytes.filter(|most| whole.len() > *most) {
+        Some(most) => {
+            let trailer = |omitted: usize| format!("+ {omitted} more changes to {label}; search memory for the rest");
+            let kept = (1..added.len()).rev().find(|kept| block(&now, '+', &added[..*kept]).len() + 1 + trailer(added.len() - kept).len() <= most);
+            blocks.extend(kept.map(|kept| block(&now, '+', &added[..kept])));
+            blocks.push(trailer(added.len() - kept.unwrap_or(0)));
+        }
+        None if whole.is_empty() => {}
+        None => blocks.push(whole),
     }
     if !removed.is_empty() {
-        full_blocks.push(format!("{label}, no longer:\n{}", removed.iter().map(|line| format!("- {line}")).collect::<Vec<_>>().join("\n")));
+        let short = |line: &String| if js::len(line) > GONE_LINE { format!("{}…", js::head(line, GONE_LINE)) } else { line.clone() };
+        let removed: Vec<String> = if max_bytes.is_some() { removed.iter().map(short).collect() } else { removed.to_vec() };
+        blocks.push(block(&gone, '-', &removed));
     }
-    let full_text = full_blocks.join("\n");
-    let Some(max_bytes) = max_bytes else { return full_text };
-    if full_text.len() <= max_bytes {
-        return full_text;
-    }
+    blocks.join("\n")
+}
 
-    let total = added.len() + removed.len();
-    let trailer = |omitted: usize| format!("+ {omitted} more changes to {label}; search memory for the rest");
-    let fits = |body: &str, kept: usize| {
-        let omitted = total - kept;
-        let text = if omitted > 0 { if body.is_empty() { trailer(omitted) } else { format!("{body}\n{}", trailer(omitted)) } } else { body.to_owned() };
-        text.len() <= max_bytes
-    };
+/// A change to instructions: its lines, or the whole text when that is shorter.
+fn format_instructions(label: &str, before: &Value, after: &Value) -> String {
+    let Delta { added, removed } = delta(&placed_lines(before), &placed_lines(after));
+    if added.is_empty() && removed.is_empty() {
+        return String::new();
+    }
+    let lines = lines_of(after);
+    if lines.is_empty() {
+        return format!("{label}, now empty: what it said before no longer applies.");
+    }
+    let whole = format!("{label}, now in full (what it said before no longer applies):\n{}", lines.join("\n"));
+    let changes = format_part(label, &added, &removed, None);
+    if changes.len() < whole.len() { changes } else { whole }
+}
 
-    let (mut body, mut kept, mut stopped) = (String::new(), 0, false);
-    if !added.is_empty() {
-        let header = format!("{label}, now also:");
-        let mut started = false;
-        for line in added {
-            let next = if started { format!("{body}\n+ {line}") } else { format!("{header}\n+ {line}") };
-            if !fits(&next, kept + 1) {
-                stopped = true;
-                break;
-            }
-            body = next;
-            started = true;
-            kept += 1;
-        }
+/// The profile files in a prompt's profile part, each with its text.
+fn profile_files(text: &str) -> Vec<(&str, &str)> {
+    const OPENS: &str = "<bot_profile_file name=\"";
+    const CLOSES: &str = "\n</bot_profile_file>";
+    let mut files = Vec::new();
+    let mut rest = text;
+    while let Some((_, after)) = rest.split_once(OPENS) {
+        let Some(((name, _), (body, more))) = after.split_once('"').zip(after.split_once(">\n").and_then(|(_, body)| body.split_once(CLOSES))) else { break };
+        files.push((name, body));
+        rest = more;
     }
-    if !stopped && !removed.is_empty() {
-        let header = format!("{label}, no longer:");
-        let mut started = false;
-        for line in removed {
-            let prefix = if started {
-                body.clone()
-            } else if body.is_empty() {
-                header.clone()
-            } else {
-                format!("{body}\n{header}")
-            };
-            let next = format!("{prefix}\n- {line}");
-            if !fits(&next, kept + 1) {
-                break;
-            }
-            body = next;
-            started = true;
-            kept += 1;
-        }
-    }
-    let omitted = total - kept;
-    if omitted == 0 {
-        body
-    } else if body.is_empty() {
-        trailer(omitted)
-    } else {
-        format!("{body}\n{}", trailer(omitted))
+    files
+}
+
+/// Each profile file that changed, under its own name.
+fn format_profile(before: &Value, after: &Value) -> Vec<String> {
+    let (before, after) = (profile_files(before.as_str().unwrap_or_default()), profile_files(after.as_str().unwrap_or_default()));
+    let mut names: Vec<&str> = after.iter().chain(&before).map(|(name, _)| *name).collect();
+    let mut seen = HashSet::new();
+    names.retain(|name| seen.insert(*name));
+    let text = |files: &[(&str, &str)], name: &str| Value::from(files.iter().find(|(file, _)| *file == name).map_or("", |(_, text)| *text));
+    names.into_iter().map(|name| format_instructions(&format!("Your {name}"), &text(&before, name), &text(&after, name))).collect()
+}
+
+/// What a session is told of who is there: `mode` is "unattended", "autonomous" or "attended".
+fn mode_told(mode: &Value) -> Value {
+    match mode.as_str().unwrap_or_default() {
+        "unattended" => "Nobody watches this turn. Work until the task is done: don't stop to ask, make reasonable assumptions and say which.".into(),
+        "autonomous" => "The person approved all actions and may be away. Work until the task is done, make reasonable assumptions and say which, and ask only in the situations your instructions name.".into(),
+        "attended" => "The person is here. Look for the answer first, and ask when a choice that matters stays open.".into(),
+        _ => Value::Null,
     }
 }
 
 fn lines_of(text: &Value) -> Vec<String> {
     let text = if text.is_null() { String::new() } else { js::string(text) };
     text.split('\n').map(|line| js::trim(line).to_owned()).filter(|line| !line.is_empty()).collect()
+}
+
+/// The lines of a text, each with the heading it stands under: the same line says something else elsewhere.
+fn placed_lines(text: &Value) -> Vec<String> {
+    let mut under = String::new();
+    let place = |line: String| {
+        if line.starts_with('#') {
+            under.clone_from(&line);
+            line
+        } else if under.is_empty() {
+            line
+        } else {
+            format!("[{under}] {line}")
+        }
+    };
+    lines_of(text).into_iter().map(place).collect()
 }
 
 /// What changed between two texts, line by line.
@@ -138,7 +182,10 @@ pub struct Delta {
 /// Lines of `after` that `before` doesn't have, and lines of `before` that `after` doesn't, each kept in
 /// order. Repeated lines count.
 pub fn line_delta(before: &Value, after: &Value) -> Delta {
-    let (left, right) = (lines_of(before), lines_of(after));
+    delta(&lines_of(before), &lines_of(after))
+}
+
+fn delta(left: &[String], right: &[String]) -> Delta {
     let take = |lines: &[String], other: &[String]| {
         let mut spare: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
         for line in other {
@@ -156,35 +203,38 @@ pub fn line_delta(before: &Value, after: &Value) -> Delta {
             .cloned()
             .collect::<Vec<_>>()
     };
-    Delta { added: take(&right, &left), removed: take(&left, &right) }
+    Delta { added: take(right, left), removed: take(left, right) }
 }
 
-/// The note that tells a session what changed in the live parts since it was last told, or "" when
+/// The note that tells a session what changed in its instructions since it was last told, or "" when
 /// nothing did. `told` is what the session knows (its system prompt, then each note it was given); `now`
-/// is the parts as they are.
+/// is the parts as they are. It has no empty line in it, so that its end can be found
+/// ([`bk_proto::session::without_note`]).
 pub fn context_note(told: &Value, now: &Value) -> String {
-    let empty = Value::String(String::new());
     let mut sections = Vec::new();
-    for (part, label) in LIVE_PARTS {
+    for (part, label) in INSTRUCTION_PARTS {
         let (before, after) = (told.at(part), now.at(part));
-        let (shown_before, shown_after) = (if before.is_null() { &empty } else { before }, if after.is_null() { &empty } else { after });
-        if shown_before == shown_after {
+        if before == after {
             continue;
         }
-        let Delta { added, removed } = line_delta(before, after);
-        if added.is_empty() && removed.is_empty() {
-            continue;
-        }
-        let section =
-            format_capped_part(label, &added, &removed, if part == "tools" || part == "preferences" { None } else { Some(CONTEXT_NOTE_PART_MAX_BYTES) });
-        if !section.is_empty() {
-            sections.push(section);
+        match part {
+            "profile" => sections.extend(format_profile(before, after)),
+            "mode" => sections.push(format_instructions(label, &mode_told(before), &mode_told(after))),
+            _ => sections.push(format_instructions(label, before, after)),
         }
     }
+    for (part, label) in LIVE_PARTS {
+        let (before, after) = (told.at(part), now.at(part));
+        // What may be told and what never is stand in one file.
+        let own = part == "tools" || part == "preferences";
+        let Delta { added, removed } = if own { delta(&placed_lines(before), &placed_lines(after)) } else { line_delta(before, after) };
+        sections.push(format_part(label, &added, &removed, (!own).then_some(CONTEXT_NOTE_PART_MAX_BYTES)));
+    }
+    sections.retain(|section| !section.is_empty());
     if sections.is_empty() {
         String::new()
     } else {
-        format!("{NOTE_HEAD} These replace what your instructions said above where they differ.\n{}", sections.join("\n"))
+        format!("{NOTE_HEAD} These replace what your instructions and earlier notes said where they differ: the newest counts.\n{}", sections.join("\n"))
     }
 }
 
@@ -382,6 +432,24 @@ fn valid(record: &Value, key: &str) -> bool {
         && record.at("routes").is_object()
 }
 
+/// Whether a record still has what its session was told ([`SessionPrompts::stale_where`] takes it out).
+pub fn holds(record: &Map) -> bool {
+    record.object("parts").is_some_and(|parts| !parts.is_empty())
+}
+
+/// The parts of its instructions as a session knows them: those of its prompt, and what it was told since.
+pub fn told_parts(record: &Map) -> Map {
+    let mut parts = record.object("parts").cloned().unwrap_or_default();
+    parts.extend(record.object("told").cloned().unwrap_or_default());
+    parts
+}
+
+/// Notes in a record that its session was told of the parts as they are in `now`.
+pub fn note_told(record: &mut Map, now: &Map) {
+    let told: Map = now.iter().filter(|(name, text)| record.at("parts").at(name) != *text).map(|(name, text)| (name.clone(), text.clone())).collect();
+    record.insert("told".into(), Value::Object(told));
+}
+
 /// How many records are kept in memory; one that is let go is read again from its file.
 const HELD: usize = 400;
 /// A record not used for this long is removed: the model's cache of that session is long gone.
@@ -433,13 +501,14 @@ fn remove_file(file: &Path) -> std::io::Result<()> {
 /// Each session's record, kept in a file of its own in Botkins' data folder (or in memory without one,
 /// and for a temporary session), so it outlives a restart of Botkins or of the harness:
 ///
-/// `{ key, chatId, botId, basis, parts, told, tools, untold?, missing?, loading?, deferredTools?, routes, stale? }`
+/// `{ key, chatId, botId, basis, parts, told, tools, untold?, missing?, loading?, routes, stale? }`
 ///
 /// `chatId` and `botId` say whose session it is (for [`SessionPrompts::forget`]); `basis` is the digest
-/// of what starts a new record when it changes; `parts` the live parts as the system prompt has them;
-/// `told` the live parts as the session knows them now; `tools` the tools the session lists, without
-/// handlers; `untold` and `missing` what [`tool_changes`] keeps; `routes` which side each MCP server is
-/// on; `stale` is set after a compaction: the next turn starts a new record.
+/// of what starts a new record when it changes; `parts` the parts of the instructions, word for word as
+/// the system prompt has them; `told` those that it was told of since, as they were then ([`told_parts`]);
+/// `tools` the tools the session lists, without handlers; `untold` and `missing` what [`tool_changes`] keeps; `routes` which
+/// side each MCP server is on; `stale` is set after a compaction: the next turn starts a new record,
+/// unless the prompt was renewed right after it ([`SessionPrompts::renew`]).
 ///
 /// Not thread-safe by itself: the host holds it behind a lock.
 #[derive(Debug)]
@@ -555,6 +624,19 @@ impl SessionPrompts {
         self.save(key);
     }
 
+    /// A compaction was followed by a request with these parts in its system prompt: the session goes on
+    /// from them, and has nothing left to be told of. Not when what it was told had to go meanwhile.
+    pub fn renew(&mut self, key: &str, parts: &Map) {
+        let Some(record) = self.get(key).filter(|record| holds(record)) else { return };
+        if !record.truthy("stale") && record.object("parts") == Some(parts) && record.object("told").is_none_or(Map::is_empty) {
+            return;
+        }
+        record.insert("parts".into(), Value::Object(parts.clone()));
+        record.insert("told".into(), Value::Object(Map::new()));
+        record.shift_remove("stale");
+        self.save(key);
+    }
+
     /// Forgets a session's record, held and written.
     pub fn delete(&mut self, key: &str) {
         if let Some(at) = self.held(key) {
@@ -565,7 +647,6 @@ impl SessionPrompts {
         }
     }
 
-    /// The files of the records, whatever is in them.
     /// The files of the records as they are on disk now.
     pub fn files(&self) -> Vec<PathBuf> {
         self.dir.as_ref().and_then(|dir| fs::read_dir(dir).ok()).into_iter().flatten().flatten().map(|entry| entry.path()).collect()
@@ -645,5 +726,84 @@ impl SessionPrompts {
             }
         }
         removed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bk_base::json;
+
+    use super::*;
+
+    fn note(before: &Value, after: &Value) -> String {
+        context_note(before, after).split_once('\n').map(|(_, sections)| sections.to_owned()).unwrap_or_default()
+    }
+
+    fn profile(files: &[(&str, &str)]) -> Value {
+        let files: Vec<String> = files.iter().map(|(name, text)| format!("<bot_profile_file name=\"{name}\">\n{text}\n</bot_profile_file>")).collect();
+        json!({"profile": format!("\n\n## Bot profile\n{}", files.join("\n\n"))})
+    }
+
+    const RULES: &str = "# Rules\n- Answer in one paragraph, whatever is asked.\n- Check the calendar before a time is named.\n- Say which file was changed.";
+
+    #[test]
+    fn a_changed_line_of_a_profile_file_is_told_with_its_place_and_what_it_replaces() {
+        let before = profile(&[("AGENTS.md", RULES), ("USER.md", "Likes tea.")]);
+        let after = profile(&[("AGENTS.md", &RULES.replace("one paragraph", "two")), ("USER.md", "Likes tea.")]);
+        assert_eq!(
+            note(&before, &after),
+            "Your AGENTS.md, now also:\n+ [# Rules] - Answer in two, whatever is asked.\nYour AGENTS.md, no longer:\n- [# Rules] - Answer in one paragraph, whatever is asked."
+        );
+        // A file that is mostly another one is told whole, and one that is gone says so.
+        assert_eq!(
+            note(&before, &profile(&[("AGENTS.md", "Be kind.\n\nBe quick.")])),
+            "Your AGENTS.md, now in full (what it said before no longer applies):\nBe kind.\nBe quick.\nYour USER.md, now empty: what it said before no longer applies."
+        );
+        assert_eq!(context_note(&before, &before), "");
+    }
+
+    #[test]
+    fn a_line_that_moves_under_another_heading_is_told() {
+        let list = |tell: &str, never: &str| json!({"preferences": format!("## Tell me about\n{tell}\n## Never tell me about\n{never}")});
+        assert_eq!(
+            note(&list("- Flights\n- Sports", "- Spam"), &list("- Flights", "- Spam\n- Sports")),
+            "Proactive preferences, now also:\n+ [## Never tell me about] - Sports\nProactive preferences, no longer:\n- [## Tell me about] - Sports"
+        );
+    }
+
+    #[test]
+    fn what_no_longer_applies_is_named_however_much_is_new() {
+        let long = (0..60).map(|at| format!("- fact {at} {}", "x".repeat(80))).collect::<Vec<_>>().join("\n");
+        let told = note(&json!({"memory": "- The old address."}), &json!({"memory": long}));
+        assert!(told.contains("more changes to Your memory; search memory for the rest\nYour memory, no longer:\n- - The old address."), "{told}");
+        assert!(told.len() < CONTEXT_NOTE_PART_MAX_BYTES + 100);
+    }
+
+    #[test]
+    fn who_is_there_is_told_in_words() {
+        let told = note(&json!({"mode": "attended"}), &json!({"mode": "unattended"}));
+        assert!(told.starts_with("Whether somebody is there, now in full") && told.contains("Nobody watches this turn."), "{told}");
+        // A session from before has none, and there is nothing to compare.
+        assert_eq!(note(&json!({"mode": "attended"}), &json!({"mode": "attended"})), "");
+    }
+
+    #[test]
+    fn a_renewed_record_goes_on_from_its_new_parts_unless_they_had_to_go() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut records = SessionPrompts::new(Some(folder.path().to_owned()));
+        let map = |value: Value| value.as_object().cloned().unwrap();
+        records.set("a", map(json!({"basis": "b", "parts": {"own": "one"}, "told": {"own": "two"}, "tools": [], "routes": {}})), false);
+        records.stale("a");
+        let now = map(json!({"own": "two"}));
+        records.renew("a", &now);
+        let mut again = SessionPrompts::new(Some(folder.path().to_owned()));
+        let record = again.get("a").unwrap();
+        assert!(!record.truthy("stale") && record.object("parts") == Some(&now) && told_parts(record) == now);
+        let next = map(json!({"own": "three"}));
+        note_told(record, &next);
+        assert_eq!((record.object("parts"), told_parts(record)), (Some(&now), next));
+        records.stale_where(&|_| true);
+        records.renew("a", &now);
+        assert!(records.get("a").is_some_and(|record| record.truthy("stale") && !holds(record)));
     }
 }

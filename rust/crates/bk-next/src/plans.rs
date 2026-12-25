@@ -362,7 +362,7 @@ fn history_hook(hook: HistoryHook) -> Arc<bk_gateway::history::HistoryHook> {
         let answer = hook(HistoryAsk { checkpoint: asked.checkpoint, summary: asked.summary, covers, bytes: asked.bytes, reply: asked.reply });
         Box::pin(async move {
             let said = answer.await;
-            Answered { checkpoint: said.checkpoint, summary: said.summary }
+            Answered { checkpoint: said.checkpoint, summary: said.summary, prompt: said.prompt }
         })
     })
 }

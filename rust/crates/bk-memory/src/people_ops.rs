@@ -1053,9 +1053,6 @@ impl People<'_> {
                 self.nb.stale_all();
             } else if !affected.0.is_empty() {
                 self.rebuild_all(Some(&affected.0), now)?;
-                if !superseded_ids.is_empty() || !creating {
-                    self.nb.stale_for_bots(&affected.0);
-                }
             }
             self.nb.changed();
         }
@@ -1404,7 +1401,6 @@ impl People<'_> {
                 self.nb.stale_all();
             } else {
                 self.rebuild_all(Some(&affected.0), now)?;
-                self.nb.stale_for_bots(&affected.0);
             }
             self.nb.changed();
         }
@@ -1553,11 +1549,6 @@ impl People<'_> {
         delete_named_fts(ws, &forgotten_ids);
         if opts.rebuild_derived {
             self.rebuild_all(if affected.0.is_empty() { None } else { Some(&affected.0) }, now)?;
-            if affected.0.is_empty() {
-                self.nb.stale_all();
-            } else {
-                self.nb.stale_for_bots(&affected.0);
-            }
             self.nb.changed();
         }
         Ok(json!({"ok": true, "forgottenIds": forgotten_ids, "affectedBots": affected.0}))

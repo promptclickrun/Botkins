@@ -1,4 +1,5 @@
-//! A skill edit invalidates the bot's prompt and the command menus that used it.
+//! After a skill edit the bot's sessions read their skills again, and so do the command menus. The next turn of each
+//! session tells it what changed.
 use bk_core::{BoxFuture, Feature, Registry, Workspace};
 use bk_engine::TurnEngine;
 use bk_skills::{Neighbours, Options, SkillKeeper};
@@ -22,11 +23,6 @@ impl Neighbours for Changes {
             // An edit may have been performed on the keeper's own disk thread.
             let _entered = self.runtime.enter();
             engine.release_bot(&ws, bot, busy);
-        }
-    }
-    fn stale_prompts_of(&self, bot: &str) {
-        if let Some(engine) = self.engine.upgrade() {
-            engine.forget_told(Some(bot));
         }
     }
 }

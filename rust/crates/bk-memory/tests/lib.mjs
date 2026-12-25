@@ -106,6 +106,12 @@ export function rig({ bots = [], chats = [], runs = [], settings = {}, files = {
   return { dir, ws, asked, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
+/**
+ * Whether what a step changed must not stay in a prompt: something erased, a page deleted, a child's page. The JavaScript host
+ * closes sessions or makes their prompts anew after every other change too. The Rust host tells the open chats of those (#1564).
+ */
+const leavesPrompts = (op, args) => /\.(erase|delete)$/.test(op) || (op === "people.upsert" && args[0]?.isChild === true);
+
 const plain = (_key, value) => (value instanceof Set ? [...value] : value);
 
 /** Runs steps `[op, ...args]` with `ops`, and keeps what each answered, asked of the neighbours, and the folder's files at a "tree" step. */
@@ -132,7 +138,7 @@ export function play(rigged, ops, steps) {
     } catch (error) {
       step = { op, a: args, err: String(error?.message ?? error) };
     }
-    step.asked = [...rigged.asked].sort();
+    step.asked = [...rigged.asked].filter((what) => leavesPrompts(op, args) || !/^(stale|release):/.test(what)).sort();
     out.push(step);
   }
   return out;

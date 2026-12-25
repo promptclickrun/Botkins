@@ -50,7 +50,10 @@ export function cases() {
     [{ tools: lines(200, "t", 20) }, { tools: lines(200, "u", 20) }], [{ preferences: lines(100, "p", 40) }, { preferences: "" }], [{ memory: lines(40, "keep", 20) + "\nremoved", team: "a" }, { memory: lines(40, "keep", 20) + "\nadded", team: "b\nc", wiki: "w" }], [{ asking: "a", project: "b", space: "c", team: "d", subagents: "e", wiki: "f", notes: "g", repairs: "h", tools: "i", preferences: "j", people: "k", domains: "l", synthesis: "m", memory: "n" }, { asking: "A", project: "B", space: "C", team: "D", subagents: "E", wiki: "F", notes: "G", repairs: "H", tools: "I", preferences: "J", people: "K", domains: "L", synthesis: "M", memory: "N" }],
     [{ memory: "x" }, { memory: "x\n" }], [{ memory: "x" }, { memory: " x " }], [{ memory: 5 }, { memory: "5" }], [{ memory: lines(60, "w", 33) }, { memory: lines(60, "w", 33).split("\n").reverse().join("\n") }], [{ memory: "😀".repeat(1000) }, { memory: "😀".repeat(999) + "a\n" + "😀".repeat(900) }], [{ memory: "" }, { memory: lines(100, "a", 0) }], [{ memory: lines(100, "a", 5) }, { memory: lines(100, "a", 5) + "\n" + lines(3, "b", 1900) }]];
   for (const n of [1100, 2040, 2060]) noteCases.push([{ memory: "" }, { memory: lines(3, "m", n) }]);
-  out.push(...over("context_note", noteCases, contextNote), ...over("digest", [[{ a: 1 }], [[1, "é"]], ["x"], [null], [{ a: [], b: {} }], [5], [{ k: "😀" }]], digest));
+  // The Rust host tells of every part of the instructions, also of one that an earlier note told of (#1564).
+  const note = (told, now) =>
+    contextNote(told, now).replace("what your instructions said above where they differ.", "what your instructions and earlier notes said where they differ: the newest counts.");
+  out.push(...over("context_note", noteCases, note), ...over("digest", [[{ a: 1 }], [[1, "é"]], ["x"], [null], [{ a: [], b: {} }], [5], [{ k: "😀" }]], digest));
   // tool changes (Sets are carried as lists)
   const known = ["a", "b", "c"];
   const changes = [[[], ["a"], {}, {}], [known, known, {}, {}], [known, ["a", "b", "c", "d"], {}, {}], [known, ["a"], {}, {}], [known, ["a"], { missing: ["b", "c"] }, {}], [known, ["a"], { missing: ["b"] }, {}], [known, ["a"], { missing: ["c", "b"] }, {}], [known, ["a", "b", "c"], { untold: ["z", "d"] }, {}], [known, ["a", "d"], { untold: ["d", "e"] }, {}], [known, ["a", "b", "c"], { untold: ["q"] }, {}],

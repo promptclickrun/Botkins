@@ -5,14 +5,19 @@ mod common;
 
 use std::{
     collections::{BTreeMap, VecDeque},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
 use bk_gateway::{
     ClaudeAnswer, ClaudePlan, ClaudeRequest, CodexCli, CodexFuture, DirectEvent, DirectMessage, DirectRequest, Gateway, GatewayError, GatewayOptions, HttpBody,
     HttpClient, HttpFuture, HttpRequest, HttpResponse, PlanError, SessionRoute, Timing, WireApi,
+    history::{HistoryAnswer, HistoryHook},
     seams::{BoxFuture, Credentials, Off, RequestListener, UsageListener},
+    sessions::Callback,
 };
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -506,5 +511,40 @@ async fn a_hold_keeps_a_tool_call_from_the_engine_until_the_interrupt_is_acknowl
         }
     }
     assert!(!rest.iter().any(|piece| piece.contains("\"b\"")), "the held piece never reaches the engine: {rest:?}");
+    gateway.shutdown().await;
+}
+
+/// A session can have another prompt from one request on: the first one after a compaction. That request can be steered as
+/// any other, and the ones after it keep the prompt.
+#[tokio::test]
+async fn a_prompt_is_renewed_with_a_request_and_stays() {
+    let pipe = Pipe::default();
+    let gateway = gateway_with(&pipe, GatewayOptions::default(), None).await;
+    let asked = Arc::new(AtomicUsize::new(0));
+    let hook: Arc<HistoryHook> = Arc::new(move |_| {
+        let second = asked.fetch_add(1, Ordering::SeqCst) == 1;
+        Box::pin(async move { HistoryAnswer { prompt: second.then(|| "The current prompt.".into()), ..HistoryAnswer::default() } })
+    });
+    let route = SessionRoute {
+        connection: "openrouter".into(),
+        bridge: Some("botkins-0123456789abcdef".into()),
+        prompt: "The first prompt.".into(),
+        routes: BTreeMap::from([("openrouter".to_owned(), "/key/openrouter".to_owned())]),
+        history: Some(Callback(hook)),
+        ..SessionRoute::default()
+    };
+    gateway.register_session("ses_1", route);
+    let body =
+        json!({"model": "m", "stream": true, "messages": [{"role": "system", "content": "<<botkins-session-prompt>>"}, {"role": "user", "content": "hi"}]});
+    for prompt in ["The first prompt.", "The current prompt.", "The current prompt."] {
+        let sender = pipe.reply(200, "text/event-stream");
+        let response = post_with(&gateway, "/botkins/c/openrouter/chat/completions", &body, &[("x-opencode-session-id", "ses_1")]).await;
+        let mut stream = response.bytes_stream();
+        sender.send(b"data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\n\n".to_vec()).expect("sent");
+        assert!(next_text(&mut stream).await.is_some());
+        gateway.hold_generation("ses_1").expect("the reply is open to steering").release(false);
+        let sent: Value = serde_json::from_slice(&pipe.requests().last().expect("a request").0.body).expect("json");
+        assert_eq!(sent["messages"], json!([{"role": "system", "content": prompt}, {"role": "user", "content": "hi"}]));
+    }
     gateway.shutdown().await;
 }
