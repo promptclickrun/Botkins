@@ -1,5 +1,6 @@
 //! The list of children and what opening one shows, held to what `child-work.mjs` says of the same
-//! state (tests/golden/child_work.json, made by tests/generate.mjs).
+//! state (tests/golden/child_work.json, made by tests/generate.mjs). One thing is not as it was there: a task that waits
+//! for the person has a time that stands still.
 
 mod common;
 
@@ -10,6 +11,15 @@ use bk_state::Docs;
 use bk_teamwork::{Hub, port::Ports};
 
 use common::{golden, load, norm, workspace};
+
+/// A row of the JavaScript host, with the time of a task that waits for the person standing still.
+fn still(row: &Value) -> Value {
+    let mut row = norm(row);
+    if row.has("gateReason") && row.text("status") == Some("waiting") {
+        row["finished"] = row["started"].clone();
+    }
+    row
+}
 
 #[test]
 fn rows_and_details_are_the_ones_of_the_javascript_host() {
@@ -24,10 +34,10 @@ fn rows_and_details_are_the_ones_of_the_javascript_host() {
         let name = case.text("name").unwrap_or_default();
         let state = ws.read();
         let list = norm(&Value::Array(hub.child_work_list(&ws, &state, now)));
-        assert_eq!(list, norm(case.at("list")), "the rows of: {name}");
+        assert_eq!(list, case.list("list").iter().map(still).collect::<Value>(), "the rows of: {name}");
         for opened in case.list("details") {
             let detail = hub.child_work_detail(&ws, &state, opened.text("chatId").unwrap_or_default(), opened.text("id").unwrap_or_default());
-            assert_eq!(norm(&detail), norm(opened.at("detail")), "opening {} of: {name}", opened.text("id").unwrap_or_default());
+            assert_eq!(norm(&detail), still(opened.at("detail")), "opening {} of: {name}", opened.text("id").unwrap_or_default());
         }
     }
 }
@@ -274,4 +284,162 @@ async fn what_ends_while_the_list_is_made_is_in_it_or_in_the_next() {
     worker.join().expect("the turn");
     let row = task(&hub.child_work_list(&ws, &ws.read(), NOW));
     assert_eq!((row.text("status"), row.whole("steps"), row.at("latest").text("label")), (Some("done"), Some(400), Some("Step 399")), "after {lists} lists");
+}
+
+/// Ada's chat, where she gave Bob a task, with what is given laid over the task. `runs` are the turns he had on it.
+fn handed(task: Value, runs: Vec<Value>) -> Value {
+    let mut held = json!({"id": "t", "title": "Release 2", "botId": "bob", "chatId": "work"});
+    held.as_object_mut().unwrap().extend(task.as_object().unwrap().clone());
+    let mut all = vec![json!({"id": "asked", "chatId": "c", "botId": "ada", "status": "Completed", "time": NOW - 5 * HOUR, "finished": NOW - 5 * HOUR + 1000,
+        "taskHandoffs": [{"id": "h", "taskId": "t", "botId": "bob", "started": NOW - 5 * HOUR}]})];
+    all.extend(runs);
+    json!({
+        "settings": {},
+        "bots": [{"id": "ada", "name": "Ada"}, {"id": "bob", "name": "Bob"}, {"id": "cy", "name": "Cy"}],
+        "chats": [{"id": "c", "botId": "ada", "messages": []}, {"id": "work", "botId": "bob", "messages": []}, {"id": "look", "botId": "cy", "messages": []}],
+        "runs": all,
+        "tasks": [held, {"id": "first", "title": "Release 1", "status": "working"}, {"id": "second", "title": "Notes", "status": "ready"},
+            {"id": "over", "title": "Old", "status": "done"}],
+    })
+}
+
+/// A turn of Bob's on that task, by how many minutes ago it began and ended.
+fn turn_on_task(id: &str, chat: &str, began: i64, ended: Option<i64>) -> Value {
+    let minute = 60_000;
+    let mut run = json!({"id": id, "chatId": chat, "taskId": "t", "botId": "bob", "status": if ended.is_some() { "Completed" } else { "Working" }, "time": NOW - began * minute,
+        "steps": [{"id": format!("{id}-s"), "name": "shell", "label": "Run the checks", "status": "Done", "started": NOW - began * minute}]});
+    if let Some(ended) = ended {
+        run["finished"] = (NOW - ended * minute).into();
+    }
+    run
+}
+
+/// The task's row, and how many minutes its time says.
+fn task_row(input: &Value) -> (Value, i64) {
+    let dir = tempfile::tempdir().expect("a folder");
+    let ws = workspace(dir.path());
+    load(&ws, input);
+    let row = Hub::new(Ports::default()).child_work_list(&ws, &ws.read(), NOW).into_iter().find(|row| row.text("id") == Some("h")).expect("its row");
+    let minutes = (row.whole("finished").unwrap_or(NOW) - row.whole("started").expect("a start")) / 60_000;
+    (row, minutes)
+}
+
+/// What a row says of a task: `(status, state, detail)`. The status is a word every app knows, and only work reads as work.
+fn said_of(row: &Value) -> (Option<&str>, Option<&str>, Option<&str>) {
+    (row.text("status"), row.text("state"), row.text("detail"))
+}
+
+#[test]
+fn a_task_says_what_is_true_and_counts_only_the_time_its_bot_worked() {
+    let once = || vec![turn_on_task("r1", "work", 290, Some(280))];
+
+    // It works: an earlier turn of ten minutes, and five minutes of this one.
+    let working = [once(), vec![turn_on_task("r2", "work", 5, None)]].concat();
+    let (row, minutes) = task_row(&handed(json!({"status": "working", "runId": "r2"}), working.clone()));
+    assert_eq!((said_of(&row), minutes, row.whole("finished")), ((Some("running"), None, None), 15, None), "{row}");
+
+    // Its bot is done and another bot looks at it, which is no work on the task.
+    let review = [once(), vec![turn_on_task("r2", "look", 200, None)]].concat();
+    let (row, minutes) = task_row(&handed(json!({"status": "review", "runId": "r1", "reviewChatId": "look", "reviewerBotId": "cy"}), review));
+    assert_eq!((said_of(&row), minutes), ((Some("done"), Some("review"), Some("Waiting for review")), 10), "{row}");
+
+    // It waits for others and never began. What is done, or gone, isn't waited for.
+    let (row, minutes) = task_row(&handed(json!({"status": "ready", "dependsOn": ["over", "first", "gone"]}), vec![]));
+    assert_eq!((said_of(&row), minutes), ((Some("stopped"), Some("held"), Some("Waiting for \u{201c}Release 1\u{201d}")), 0), "{row}");
+    assert_eq!(row.whole("steps"), Some(0));
+    let (row, _) = task_row(&handed(json!({"status": "ready", "dependsOn": ["first", "second"]}), vec![]));
+    assert_eq!(row.text("detail"), Some("Waiting for \u{201c}Release 1\u{201d} and 1 more"));
+
+    // It waits for its bot: for the first time, or because it was sent back.
+    let (row, minutes) = task_row(&handed(json!({"status": "ready", "dependsOn": ["over"]}), vec![]));
+    assert_eq!((said_of(&row), minutes), ((Some("stopped"), Some("queued"), Some("Waiting for its bot")), 0), "{row}");
+    let (row, minutes) = task_row(&handed(json!({"status": "ready", "runId": "r1"}), once()));
+    assert_eq!((said_of(&row), minutes), ((Some("stopped"), Some("queued"), Some("Sent back, waiting for its bot")), 10), "{row}");
+
+    // It ended.
+    let (row, minutes) = task_row(&handed(json!({"status": "done", "runId": "r1", "result": "Out."}), once()));
+    assert_eq!((said_of(&row), minutes), ((Some("done"), None, None), 10), "{row}");
+    let (row, minutes) = task_row(&handed(json!({"status": "blocked", "runId": "r1", "problem": "No key."}), once()));
+    assert_eq!((said_of(&row), minutes), ((Some("failed"), None, Some("No key.")), 10), "{row}");
+}
+
+#[test]
+fn a_task_says_the_step_it_is_at() {
+    let mut run = turn_on_task("r1", "work", 5, None);
+    run["todos"] = json!([{"id": "1", "title": "Fix the list", "status": "done"}, {"id": "2", "title": "Rehearsing the release", "status": "in_progress"},
+        {"id": "3", "title": "Ship", "status": "pending"}]);
+    let (row, _) = task_row(&handed(json!({"status": "working", "runId": "r1"}), vec![run.clone()]));
+    assert_eq!((row.text("label"), row.text("now")), (Some("Release 2"), Some("Rehearsing the release")), "{row}");
+    // Without a plan it is the tool that runs. A task that nobody works on is at no step.
+    run["todos"] = json!([]);
+    run["steps"][0]["status"] = "Running".into();
+    let (row, _) = task_row(&handed(json!({"status": "working", "runId": "r1"}), vec![run]));
+    assert_eq!(row.text("now"), Some("Run the checks"), "{row}");
+    let (row, _) = task_row(&handed(json!({"status": "review", "runId": "r1", "reviewerBotId": "cy"}), vec![turn_on_task("r1", "work", 9, Some(8))]));
+    assert!(!row.has("now"), "{row}");
+}
+
+/// The chat's commands in the background, beside its other work: in the same list, in the same states.
+#[test]
+fn a_command_in_the_background_has_a_row_for_as_long_as_it_runs() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let ws = workspace(dir.path());
+    let day = 24 * HOUR;
+    let job = |id: &str, status: &str, more: Value| {
+        let mut job =
+            json!({"id": id, "session": "c", "label": format!("Start {id}"), "command": format!("npm run {id}"), "status": status, "started": NOW - 3 * day});
+        job.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        job
+    };
+    load(
+        &ws,
+        &json!({
+            "settings": {}, "bots": [{"id": "ada", "name": "Ada"}], "chats": [{"id": "c", "botId": "ada", "messages": []}], "tasks": [],
+            "runs": [{"id": "r", "chatId": "c", "botId": "ada", "status": "Completed", "time": NOW - 3 * day, "finished": NOW - 3 * day + 1000,
+                "steps": [{"id": "serve", "name": "shell", "label": "Start serve", "status": "Done", "started": NOW - 3 * day, "output": "Listening on 3000"}],
+                "backgroundJobs": [job("serve", "Running", json!({})), job("old", "Done", json!({"finished": NOW - 2 * day}))]},
+                {"id": "r2", "chatId": "c", "botId": "ada", "status": "Completed", "time": NOW - HOUR, "finished": NOW - HOUR + 1000,
+                "backgroundJobs": [job("test", "Failed", json!({"finished": NOW - 1000, "detail": "Ended with exit code 1."})),
+                    job("build", "Done", json!({"finished": NOW - 2000})), job("watch", "Stopped", json!({"finished": NOW - 3000, "detail": "Stopped by you"}))]}],
+        }),
+    );
+    let hub = Hub::new(Ports::default());
+    let list = hub.child_work_list(&ws, &ws.read(), NOW);
+    let said: Vec<_> = list.iter().map(|row| (row.text("id").unwrap(), row.text("status").unwrap(), row.text("detail"), row.truthy("stoppable"))).collect();
+    // One that runs stays however old it is, also with its turn long over. The others go after a day.
+    assert_eq!(
+        said,
+        [
+            ("serve", "running", None, true),
+            ("test", "failed", Some("Ended with exit code 1."), false),
+            ("build", "done", None, false),
+            ("watch", "stopped", Some("Stopped by you"), false)
+        ]
+    );
+    let row = &list[0];
+    assert_eq!(
+        (row.text("kind"), row.text("label"), row.text("intent"), row.has("finished")),
+        (Some("command"), Some("Start serve"), Some("npm run serve"), false)
+    );
+    let detail = hub.child_work_detail(&ws, &ws.read(), "c", "serve");
+    assert_eq!((detail.text("prompt"), detail.text("result")), (Some("npm run serve"), Some("Listening on 3000")));
+}
+
+/// A restart takes every subagent along. None of them may read as work under way after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subagent_that_a_restart_cut_off_is_told_as_failed() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let ws = workspace(dir.path());
+    let now = bk_base::now_ms();
+    let agent = json!({"id": "a", "childWork": true, "name": "Reader", "status": "Running", "stoppable": true, "started": now - HOUR});
+    load(
+        &ws,
+        &json!({"settings": {}, "bots": [{"id": "ada", "name": "Ada"}], "chats": [{"id": "c", "botId": "ada", "messages": []}], "tasks": [],
+            "runs": [{"id": "r", "chatId": "c", "botId": "ada", "status": "Completed", "time": now - HOUR, "finished": now - HOUR + 1000, "agents": [agent]}]}),
+    );
+    let hub = Hub::new(Ports::default());
+    hub.recover_children(&ws);
+    let list = hub.child_work_list(&ws, &ws.read(), bk_base::now_ms());
+    assert_eq!(said_of(&list[0]), (Some("failed"), None, Some("Interrupted when Botkins restarted.")), "{}", list[0]);
+    assert!(!list[0].truthy("stoppable"));
 }

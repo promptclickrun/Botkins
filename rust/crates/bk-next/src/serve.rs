@@ -468,6 +468,8 @@ async fn answer(host: &Arc<Host>, method: &str, params: Value, cancel: Cancellat
             known(&ids.session_id)?.stop_helper(&ids.id).await?;
             Ok(Value::Null)
         }
+        call::JOBS => Ok(host.jobs(params.get("jobs").and_then(Value::as_array).map_or(&[], Vec::as_slice)).await),
+        call::STOP_JOB => Ok(json!(host.stop_job(&ids.session_id, &ids.id).await)),
         call::CANCEL_TOOL => match host.session(&ids.session_id) {
             Some(session) => Ok(json!(session.cancel_tool(&ids.id, &ids.reason).await)),
             None => Ok(json!(false)),

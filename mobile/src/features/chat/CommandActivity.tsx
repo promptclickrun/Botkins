@@ -7,7 +7,7 @@
 import * as Clipboard from "expo-clipboard";
 import { useLocalSearchParams } from "expo-router";
 import { CircleDashed, ExternalLink } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { StepDetail } from "@/link/types";
@@ -19,9 +19,12 @@ import { openLink } from "@/ui/LinkHold";
 import { commandShown, parseStepInput } from "./activityModel";
 import { clockOffset, commandOf, linkLabel, onComputer, outputLinks, outputTail, whyThought } from "./crew";
 import { confirmStop, Elapsed, STOP_HELPER, useRun } from "./CrewCard";
+import { statusWords, withCommands } from "./childWork";
 import { useWatchedReasoning } from "./useWatchedReasoning";
+import { useChatWork } from "./workers";
 
 const TONE: Record<string, Tone> = { Running: "accent", Done: "success", Failed: "danger" };
+const WORDS: Record<string, string> = { Running: statusWords.running, Done: statusWords.done };
 /** The newest lines the sheet draws at most. */
 const LINES = 400;
 
@@ -29,7 +32,9 @@ export default function CommandActivity() {
   const { colors } = useTheme();
   const { chatId, runId, stepId } = useLocalSearchParams<{ chatId: string; runId: string; stepId: string }>();
   useWatchedChat(chatId);
-  const run = useRun(chatId, runId);
+  const saved = useRun(chatId, runId);
+  const work = useChatWork(chatId);
+  const run = useMemo(() => saved && withCommands(saved, work), [saved, work]);
   const turnLive = useApp((state) => state.running[chatId]?.id === runId && state.running[chatId]?.status === "Working");
   // A turn under way sends its thoughts' text only to a screen that watches them.
   useWatchedReasoning(chatId, turnLive);
@@ -97,7 +102,7 @@ export default function CommandActivity() {
           {name}
         </T>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flexWrap: "wrap" }}>
-          <Badge label={step.status} tone={TONE[step.status] ?? "neutral"} />
+          <Badge label={WORDS[step.status] ?? step.status} tone={TONE[step.status] ?? "neutral"} />
           <Elapsed started={step.started} finished={step.finished} on={onShow && live} />
         </View>
         <T variant="footnote" color="muted" numberOfLines={2}>

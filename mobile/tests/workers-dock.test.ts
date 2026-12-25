@@ -203,7 +203,7 @@ function loadLiveWork(state: { running: Record<string, Run>; intents?: Record<st
   };
   const router = { router: { push: (target: unknown) => pushed.push(target) } };
   const icons = new Proxy({}, { get: (_, key) => String(key) });
-  const workers = { useChatWorkers: () => state.workers ?? [], openWorker: (row: { id: string }) => pushed.push({ worker: row.id }) };
+  const workers = { useChatWorkers: () => state.workers ?? [], useChatWork: () => state.workers ?? [], openWorker: (row: { id: string }) => pushed.push({ worker: row.id }) };
   const foldRow = phoneModule("../src/features/chat/FoldRow", {
     "expo-router": router, "lucide-react-native": icons,
     "react-native": { View: "View", ScrollView: "ScrollView", StyleSheet: { hairlineWidth: 0.5 } },
@@ -562,8 +562,8 @@ test("WorkerLedger reserves in-bounds layout space, avoids Send hitSlop overlap,
   const doneRow = screen.root.root.find((n) => typeof n.type === "string" && n.props.testID === "worker-dock-row-w-done");
   assert.equal(waitRow.props.accessibilityRole, "button");
   assert.match(String(waitRow.props.accessibilityLabel), /Gordiehausen.*Needs you.*Needs approval/);
-  assert.match(String(runRow.props.accessibilityLabel), /Diff Audit.*Running.*Running tests/);
-  assert.match(String(doneRow.props.accessibilityLabel), /Relay Smoke.*Done/);
+  assert.match(String(runRow.props.accessibilityLabel), /Diff Audit.*Working.*Running tests/);
+  assert.match(String(doneRow.props.accessibilityLabel), /Relay Smoke.*Finished/);
   assert.equal(runRow.props.accessibilityHint, "Opens its history");
   assert.ok(Number(flattenStyle(runRow.props.style).minHeight) >= 44, "every row is at least 44pt");
   assert.equal(flattenStyle(runRow.props.style).paddingVertical, 14);

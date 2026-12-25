@@ -14,7 +14,7 @@ import { foldStory, WORK_LINE } from "./fold";
 import { flipFold, TrailList, useFoldOpen } from "./FoldRow";
 import { StepLine } from "./WorkRows";
 import { type Item, resolveLiveBody, underWay } from "./turn";
-import { useChatWorkers } from "./workers";
+import { useChatWork } from "./workers";
 import { backgroundWords, liveCalls, liveEntries, needsYouWords, trailSteps, workCounts, workRows } from "./workTrail";
 
 /** `ripple` is the dots, drawn by the list (ChatFeed.tsx). */
@@ -30,7 +30,7 @@ export function LiveWork({ chatId, ripple, status }: {
   const body = useApp(state => visible && showThinking && status && !status.reasoningIds ? state.texts[chatId] : undefined);
   const thinking = visible && showThinking && status ? resolveLiveBody(status, body, run).thinking : "";
   const tools = useChatPrefs((prefs) => prefs.tools);
-  const workers = useChatWorkers(chatId);
+  const workers = useChatWork(chatId);
   const updates = useChatPrefs(prefs => prefs.updates);
   const intent = useApp(state => visible && updates ? state.parts.live?.intents?.[chatId] : undefined)?.replace(/\s+/g, " ").trim().replace(/(…|\.\.\.)$/, "");
   const reasoning = showThinking ? run?.reasoning : undefined;

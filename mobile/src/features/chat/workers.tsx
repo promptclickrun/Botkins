@@ -21,8 +21,10 @@ import {
   chatWorkersLine,
   elapsedWords,
   endedWords,
+  isOver,
   isWorking,
   previewWords,
+  stateOf,
   statusWords,
   waitingReasonWords,
   workerSpecWords,
@@ -30,8 +32,9 @@ import {
   workerTree,
   workersLedgerStats,
   workersOf,
+  workOf,
   type ChildWorkRow,
-  type ChildWorkStatus,
+  type ChildWorkState,
   type WorkerTreeNode,
 } from "./childWork";
 import { RAIL, RailCapsule, type RailSegment, useRailSegments } from "./ContextRail";
@@ -85,7 +88,7 @@ export function workerDockModalLayout(input: {
 }
 
 /** A status's tone on the phone. Running reads in info blue, as its dot does: Ink's accent is grey. */
-export const DOT: Record<ChildWorkStatus, Tone> = { running: "info", waiting: "warning", done: "success", failed: "danger", stopped: "neutral" };
+export const DOT: Record<ChildWorkState, Tone> = { running: "info", waiting: "warning", review: "neutral", queued: "neutral", held: "neutral", done: "success", failed: "danger", stopped: "neutral" };
 
 /** The worker page for a row. (Typed routes are made when Metro starts; this one is cast until then.) */
 export const openWorker = (row: Pick<ChildWorkRow, "chatId" | "id">) => router.push({ pathname: "/chat/worker", params: { chatId: row.chatId, id: row.id } } as never);
@@ -105,7 +108,7 @@ export function WorkerMark({ row, bots, size = 20 }: { row: ChildWorkRow; bots: 
   return (
     <View style={{ width: size, height: size, borderRadius: size * 0.3, borderWidth: 1.5, borderColor: colors.ink2, alignItems: "center", justifyContent: "center" }}>
       <T variant="caption" weight="700" color="ink2" style={{ fontSize: Math.max(9, size * 0.45), lineHeight: size * 0.6 }}>
-        {row.kind === "mcp" ? "M" : row.kind === "teammate" ? "T" : "S"}
+        {row.kind === "command" ? ">" : row.kind === "mcp" ? "M" : row.kind === "teammate" ? "T" : "S"}
       </T>
     </View>
   );
@@ -118,8 +121,8 @@ export function WorkerMark({ row, bots, size = 20 }: { row: ChildWorkRow; bots: 
 export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots }: { rows: readonly ChildWorkRow[]; bots: readonly Bot[] }) {
   const { colors } = useTheme();
   const [unfolded, setUnfolded] = useState(false);
-  const finished = rows.filter((row) => !isWorking(row));
-  const shown = unfolded ? rows : rows.filter(isWorking);
+  const finished = rows.filter(isOver);
+  const shown = unfolded ? rows : rows.filter((row) => !isOver(row));
   return (
     <View accessibilityLabel={chatWorkersLine(rows)} style={{ paddingLeft: 44, paddingBottom: space.sm, gap: 2 }}>
       {shown.map((row) => {
@@ -130,10 +133,10 @@ export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots }: { rows:
             onPress={() => openWorker(row)}
             feel="select"
             sink={1}
-            accessibilityLabel={[row.label, statusWords[row.status], reason].filter(Boolean).join(", ")}
+            accessibilityLabel={[row.label, statusWords[stateOf(row)], reason].filter(Boolean).join(", ")}
             style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 36 }}
           >
-            <Dot tone={DOT[row.status]} size={7} />
+            <Dot tone={DOT[stateOf(row)]} size={7} />
             <WorkerMark row={row} bots={bots} size={18} />
             <View style={{ flex: 1, minWidth: 0 }}>
               <T variant="subhead" color="ink2" numberOfLines={1}>
@@ -168,6 +171,13 @@ export function useChatWorkers(chatId: string): ChildWorkRow[] {
   return useMemo(() => workersOf(list, chatId, chat), [list, chatId, chat?.main, chat?.activeFork]);
 }
 
+/** Those, and the chat's background commands: what a turn's own work is counted from. */
+export function useChatWork(chatId: string): ChildWorkRow[] {
+  const list = useChildWork();
+  const chat = useChat(chatId);
+  return useMemo(() => workOf(list, chatId, chat), [list, chatId, chat?.main, chat?.activeFork]);
+}
+
 /** Active workers only (running or waiting on the person), for the in-chat composer dock. */
 export function activeWorkersOf(rows: readonly ChildWorkRow[]): ChildWorkRow[] {
   return rows.filter(isWorking);
@@ -190,7 +200,7 @@ const AgentSheetRow = memo(function AgentSheetRow({ node, first, now, onOpen }: 
       feel="select"
       sink={1}
       accessibilityRole="button"
-      accessibilityLabel={`${row.label}, ${spec}, ${words.status}, ${words.elapsed}, ${preview}`}
+      accessibilityLabel={[row.label, spec, words.status, words.elapsed, preview].filter(Boolean).join(", ")}
       accessibilityHint="Opens its history"
       style={{
         flexDirection: "row",
@@ -206,7 +216,7 @@ const AgentSheetRow = memo(function AgentSheetRow({ node, first, now, onOpen }: 
         <View key={level} testID="worker-dock-depth" style={{ width: StyleSheet.hairlineWidth, marginRight: space.md, backgroundColor: colors.line }} />
       ))}
       <View style={{ paddingTop: 6, marginRight: space.md }}>
-        <Dot tone={DOT[row.status]} size={8} />
+        <Dot tone={DOT[stateOf(row)]} size={8} />
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs + 2 }}>

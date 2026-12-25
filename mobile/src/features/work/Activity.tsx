@@ -15,7 +15,7 @@ import { useApp } from "@/state/store";
 import { ago } from "@/state/time";
 import { useAppActive } from "@/state/useAppActive";
 import { BotAvatar, Button, Chip, Group, Label, Loading, Segmented, space, T, Tap, useOnShow, useTheme } from "@/ui";
-import { childWorkGroups, elapsedWords, isWorking, latestWords, modelWords, statusWords, workingCount, type ChildWorkFilter, type ChildWorkRow } from "@/features/chat/childWork";
+import { childWorkGroups, isWorking, latestWords, modelWords, stateLine, stateOf, statusWords, workingCount, type ChildWorkFilter, type ChildWorkRow } from "@/features/chat/childWork";
 import { confirmStop } from "@/features/chat/CrewCard";
 import { useElapsedClock } from "@/features/chat/useElapsedClock";
 import { openWorker, useChildWork, WorkerMark } from "@/features/chat/workers";
@@ -120,12 +120,12 @@ export function WorkersList({ list }: { list: ChildWorkRow[] }) {
   return (
     <View style={{ gap: space.md }}>
       <View style={{ flexDirection: "row", gap: space.sm }}>
-        <Chip label={"Running · " + workingCount(list)} selected={filter === "working"} onPress={() => setFilter("working")} />
+        <Chip label={"Working · " + workingCount(list)} selected={filter === "working"} onPress={() => setFilter("working")} />
         <Chip label={"Last day · " + list.length} selected={filter === "recent"} onPress={() => setFilter("recent")} />
       </View>
       {groups.length === 0 ? (
         <T variant="callout" color="muted" center style={{ paddingVertical: space.huge }}>
-          {filter === "working" ? "No subagent or teammate is working now." : "No subagent or teammate worked in the last day."}
+          {filter === "working" ? "Nothing works in the background now." : "Nothing worked in the background in the last day."}
         </T>
       ) : (
         groups.map((group) => {
@@ -138,17 +138,17 @@ export function WorkersList({ list }: { list: ChildWorkRow[] }) {
               </View>
               <Group>
                 {group.rows.map((row) => (
-                  <Tap key={row.id} onPress={() => openWorker(row)} sink={1} feel="select" hitSlop={0} accessibilityLabel={[row.label, statusWords[row.status], modelWords(row), latestWords(row)].join(", ")}
+                  <Tap key={row.id} onPress={() => openWorker(row)} sink={1} feel="select" hitSlop={0} accessibilityLabel={[row.label, statusWords[stateOf(row)], modelWords(row), latestWords(row)].join(", ")}
                     style={{ paddingHorizontal: space.lg, paddingVertical: 11, flexDirection: "row", alignItems: "center", gap: space.md }}>
                     <WorkerMark row={row} bots={allBots} size={24} />
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                       <T variant="callout" weight="600" numberOfLines={1}>{row.label}</T>
                       <T variant="footnote" color={row.status === "waiting" ? "warning" : row.status === "failed" ? "danger" : "muted"} numberOfLines={1}>
-                        {statusWords[row.status] + " · " + elapsedWords(row, now) + " · " + modelWords(row)}
+                        {stateLine(row, now) + " · " + modelWords(row)}
                       </T>
                       <T variant="footnote" color="muted" numberOfLines={1}>{latestWords(row) + " · " + title(row.chatId)}</T>
                     </View>
-                    {row.stoppable && isWorking(row) && <Button title="Stop" size="sm" variant="secondary" onPress={() => confirmStop(row.chatId, row.id, row.label, row.kind === "mcp" ? "mcp" : "helper")} />}
+                    {row.stoppable && isWorking(row) && <Button title="Stop" size="sm" variant="secondary" onPress={() => confirmStop(row.chatId, row.id, row.label, row.kind === "mcp" || row.kind === "command" ? row.kind : "helper")} />}
                   </Tap>
                 ))}
               </Group>

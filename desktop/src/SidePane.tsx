@@ -39,7 +39,7 @@ import { placeMenu } from "./menuPlacement";
 import { ActivityPanel, CrewPanel, canStopHelpers, type InspectTarget } from "./ActivityInspector";
 import { showsWorkers, WorkerInspectorPanel } from "./ChildWork";
 import { usePublishRailChat } from "./ContextRail";
-import { filterRunForWorkerLedger, workersOf, type ChildWorkRow } from "./shared/childWork";
+import { filterRunForWorkerLedger, withCommands, workOf, workersOf, type ChildWorkRow } from "./shared/childWork";
 import type { ChatFiles } from "./ChatFileLink";
 import { crewOf, storySteps, type StoryUpdate } from "./activityStory";
 import { hasDispatches } from "./agentRailModel";
@@ -307,7 +307,8 @@ export default function WorkPane({
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | undefined>(() => inspectWorker?.workerId);
   useEffect(() => { if (inspect) setTargets((old) => ({ ...old, [inspect.tab]: inspect })); }, [inspect?.seq]);
   useEffect(() => { if (inspectWorker) setSelectedWorkerId(inspectWorker.workerId); }, [inspectWorker?.seq]);
-  const chatWorkers = useMemo(() => (showsWorkers(state) ? workersOf(state.childWork, chat.id, chat) : []), [state.childWork, state.remote?.using, chat.id, chat.main, chat.activeFork]);
+  const chatWork = useMemo(() => (showsWorkers(state) ? workOf(state.childWork, chat.id, chat) : []), [state.childWork, state.remote?.using, chat.id, chat.main, chat.activeFork]);
+  const chatWorkers = useMemo(() => workersOf(chatWork, chat.id), [chatWork, chat.id]);
   const chatWorkerIds = useMemo(() => new Set(chatWorkers.map((w) => w.id)), [chatWorkers]);
   const workerRow: ChildWorkRow | undefined = (selectedWorkerId ? chatWorkers.find((w) => w.id === selectedWorkerId) : undefined) ?? chatWorkers[0];
   const runOf = (id?: string) => (id ? state.runs.find((r) => r.id === id && r.chatId === chat.id) : undefined);
@@ -325,8 +326,8 @@ export default function WorkPane({
   const scopedScreen = state.remote?.unifiedHosts?.find(h => h.id === chatHost);
   const { models } = useModelCatalog(chatHost);
   const defaultProvider = useDefaultProvider(chatHost);
-  const filteredActivityRun = useMemo(() => (activityRun ? filterRunForWorkerLedger(activityRun, chatWorkerIds) : undefined), [activityRun, chatWorkerIds]);
-  const filteredCrewRun = useMemo(() => (crewRun ? filterRunForWorkerLedger(crewRun, chatWorkerIds) : undefined), [crewRun, chatWorkerIds]);
+  const filteredActivityRun = useMemo(() => (activityRun ? filterRunForWorkerLedger(withCommands(activityRun, chatWork), chatWorkerIds) : undefined), [activityRun, chatWork, chatWorkerIds]);
+  const filteredCrewRun = useMemo(() => (crewRun ? filterRunForWorkerLedger(withCommands(crewRun, chatWork), chatWorkerIds) : undefined), [crewRun, chatWork, chatWorkerIds]);
   const crew = useMemo(() => (filteredCrewRun ? crewOf(filteredCrewRun) : null), [filteredCrewRun]);
   // The turn's updates: what the bot wrote before it moved on, keyed as the chat keys them. The window holds
   // the end of a long chat only, so an older turn's are read when its Activity is in front.

@@ -33,11 +33,11 @@ const flat = (text: string) => text.replace(/\*\*|__|`/g, "").replace(/^#{1,6}\s
 const plainLine = (text: string) => flat(text.replace(/^\s*(?:[-*+]|\d+[.)]|>)\s+/, ""));
 
 function statusWord(status: string) {
-  return status === "Working" || status === "Running" ? "Running" : status === "Completed" || status === "Done" ? "Done" : status;
+  return status === "Working" || status === "Running" ? "Working" : status === "Completed" || status === "Done" ? "Finished" : status;
 }
 function statusTone(status: string) {
   const word = statusWord(status);
-  return word === "Running" ? "run" : word === "Done" ? "ok" : word === "Stopped" ? "quiet" : "bad";
+  return word === "Working" ? "run" : word === "Finished" ? "ok" : word === "Stopped" ? "quiet" : "bad";
 }
 
 /** "2m 14s", counting up once a second while the turn runs. Only this text re-renders. */

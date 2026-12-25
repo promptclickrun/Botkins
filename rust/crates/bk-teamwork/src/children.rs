@@ -83,6 +83,9 @@ pub struct Children {
     pub wait_ms: AtomicU64,
 }
 
+/// What a child says that a restart cut off.
+const CUT: &str = "Interrupted when Botkins restarted.";
+
 /// How long a wait lasts unless a test says otherwise.
 pub const WAIT_MS: u64 = 240_000;
 
@@ -380,6 +383,22 @@ impl Hub {
         let mut waiting = Vec::new();
         {
             let mut state = ws.write();
+            // Not every child has a row in its chat, and nothing works for any of them right after a start.
+            let cut = |agent: &Value| {
+                agent.truthy("childWork") && agent.text("status") == Some("Running") && !agent.text("id").is_some_and(|id| self.children.has(id))
+            };
+            let now = now_ms();
+            state.change_runs(
+                |run| run.extra.list("agents").iter().any(cut),
+                |run| {
+                    for agent in run.extra.list_mut("agents").iter_mut().filter(|agent| cut(agent)) {
+                        agent.put("status", "Failed");
+                        agent.put("finished", now);
+                        agent.put("detail", CUT);
+                        agent.put("stoppable", false);
+                    }
+                },
+            );
             let chats: Vec<String> = state.chats().iter().filter(|chat| !chat.extra.list("childWork").is_empty()).map(|chat| chat.id.clone()).collect();
             let now = now_ms();
             for chat_id in chats {
@@ -395,7 +414,6 @@ impl Hub {
                     })
                     .unwrap_or_default();
                 for (id, run_id) in cut {
-                    const CUT: &str = "Interrupted when Botkins restarted.";
                     if let Some(item) =
                         state.chat_mut(&chat_id).and_then(|chat| chat.extra.list_mut("childWork").iter_mut().find(|item| item.text("id") == Some(&id)))
                     {

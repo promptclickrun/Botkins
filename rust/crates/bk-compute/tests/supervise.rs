@@ -424,3 +424,72 @@ async fn syntax_checks_of_captured_text_share_one_run_and_forget_it() {
     let error = host.verification.check(bk_compute::verify::Check { mode: "script".into(), ..check("x") }, None).await.expect_err("refused");
     assert_eq!(error.message(), "Specify the input format.");
 }
+
+/// A command that the call "serve" of the chat "chat" left in the background, and a process of it.
+async fn left_running(dir: &Path, host: &Arc<Compute>) -> (tokio::process::Child, i64) {
+    let launcher = bk_compute::launch::shell_launcher(&helper(), dir, Some("/bin/sh"), "/usr/bin:/bin").expect("a launcher");
+    let owner = Execution { dir: dir.to_string_lossy().into_owned(), chat: Some("chat".into()), ..Execution::default() };
+    let session = Session::new(host.clone(), &owner);
+    let base: Env = [("PATH".to_owned(), std::env::var("PATH").unwrap_or_default())].into();
+    let command = "sleep 60 & echo $! > child; wait";
+    session.note("serve", Some(command), true);
+    let shell = tokio::process::Command::new(&launcher)
+        .args(["-c", command])
+        .env_clear()
+        .envs(session.variables(&base))
+        .current_dir(dir)
+        .spawn()
+        .expect("the shell runs");
+    let file = dir.join("child");
+    until(|| std::fs::read_to_string(&file).is_ok_and(|pid| pid.ends_with('\n')) && first_job(host).text("state") == Some("detached")).await;
+    let pid = std::fs::read_to_string(&file).expect("a pid").trim().parse().expect("a number");
+    (shell, pid)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_can_stop_a_command_in_the_background() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let host = open(dir.path(), IDLE);
+    let (mut shell, pid) = left_running(dir.path(), &host).await;
+    assert!(host.runs("chat", "serve").await);
+    // Another chat's call by the same name is another one.
+    assert!(!host.runs("other", "serve").await && !host.stop_tool("other", "serve").await);
+    assert!(alive(pid));
+    assert!(host.stop_tool("chat", "serve").await);
+    assert!(!host.runs("chat", "serve").await);
+    until(|| !alive(pid)).await;
+    shell.wait().await.expect("the shell ends");
+}
+
+/// A host that closes, or is killed, takes the supervisor along. What was handed off as background work goes on, and the
+/// next host still knows it by the call that started it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_in_the_background_is_found_and_stopped_after_its_supervisor_is_gone() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let first = open(dir.path(), IDLE);
+    let (mut shell, pid) = left_running(dir.path(), &first).await;
+    shell.start_kill().expect("killed");
+    shell.wait().await.expect("gone");
+    drop(first);
+
+    let next = open(dir.path(), IDLE);
+    assert!(alive(pid) && next.runs("chat", "serve").await);
+    assert!(next.stop_tool("chat", "serve").await);
+    until(|| !alive(pid)).await;
+    assert!(next.live().is_empty());
+
+    // One that ended while nobody watched is over as well.
+    std::fs::remove_file(dir.path().join("child")).expect("the note goes");
+    let (mut shell, pid) = left_running(dir.path(), &next).await;
+    shell.start_kill().expect("killed");
+    shell.wait().await.expect("gone");
+    // SAFETY: the process was started above.
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    for _ in 0..200 {
+        if !next.runs("chat", "serve").await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("a command that is over still runs");
+}

@@ -169,3 +169,13 @@ impl Group {
         self.led && system::processes(None).await.unwrap_or_default().iter().any(|row| row.group == Some(own) && row.pid != own && row.parent != own)
     }
 }
+
+/// Asks a guard to end: it ends its group and then itself.
+pub(crate) fn ask_to_end(guard: i64) {
+    if let Ok(pid) = libc::pid_t::try_from(guard)
+        && pid > 1
+    {
+        // SAFETY: kill(2) takes plain integers.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+}

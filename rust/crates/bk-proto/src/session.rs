@@ -72,6 +72,12 @@ pub mod call {
     /// Answers the ones that can.
     pub const CAN_STOP: &str = "session.canStop";
     pub const STOP_HELPER: &str = "session.stopHelper";
+    /// How the commands do that calls left running in the background, also those of a turn that is over:
+    /// `{ jobs: [{ sessionId, id }] }`, `id` the call's. Answers one for each: `{ running: true }`, `{ exit?, signal?, at? }`
+    /// once it ended, `{ gone: true }`, or null for one that the engine that runs now didn't start.
+    pub const JOBS: &str = "session.jobs";
+    /// Ends one of them: `{ sessionId, id }`. False when this engine didn't start it.
+    pub const STOP_JOB: &str = "session.stopJob";
     /// Ends one running tool call as a failed one that says why, and lets the model go on:
     /// `{ sessionId, id, reason }`. False when that can't be done.
     pub const CANCEL_TOOL: &str = "session.cancelTool";

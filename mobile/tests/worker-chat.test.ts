@@ -82,7 +82,7 @@ test("a subagent's page reads as a chat, and its message box sends to the worker
     "./childWork": work, "./CrewCard": {}, "./feedModel": feedModel, "./navigate": {}, "./RequestPanel": {}, "./RunActivity": { StepRow: "Step" },
     "./useElapsedClock": { useElapsedClock: () => T0 + 70_000 },
     "./WorkerChatRows": rows,
-    "./workers": { DOT: {}, WorkerMark: "Mark", useChatWorkers: () => [row], useChildWork: () => [row] },
+    "./workers": { DOT: {}, WorkerMark: "Mark", useChatWorkers: () => [row], useChatWork: () => [row], useChildWork: () => [row] },
   });
   const screen = await mount(el(WorkerThread));
   try {

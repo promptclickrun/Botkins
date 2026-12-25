@@ -115,3 +115,6 @@ impl Group {
         false
     }
 }
+
+/// A guard here goes with its supervisor, and its job object with both: there is none left to ask.
+pub(crate) fn ask_to_end(_guard: i64) {}

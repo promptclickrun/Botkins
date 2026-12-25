@@ -14,12 +14,12 @@ use tokio::{
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub(crate) use unix::{Group, Terminate, channel, ended, start_guard};
+pub(crate) use unix::{Group, Terminate, ask_to_end, channel, ended, start_guard};
 
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(crate) use windows::{Group, Terminate, channel, ended, start_guard};
+pub(crate) use windows::{Group, Terminate, ask_to_end, channel, ended, start_guard};
 
 /// What one side of the channel reads.
 pub(crate) type Reader = Box<dyn AsyncRead + Send + Unpin>;

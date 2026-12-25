@@ -42,7 +42,7 @@ pub use people::{Access, People, Said, Sender};
 pub use registry::{BoxFuture, Prompting, Registry, Sending, Shown};
 pub use services::Services;
 pub use tools::{Answer, Defer, Prepared, Tool, ToolSource, Use};
-pub use turns::{Active, Begin, QUEUES, Restore, Steer, Turn, TurnHeld, TurnState, queued};
+pub use turns::{Active, BACKGROUND_JOBS, Begin, QUEUES, Restore, Steer, Turn, TurnHeld, TurnState, queued};
 pub use workspace::{AroundCalls, Opening, Workspace};
 
 /// This computer's system by the name the apps know ("darwin", "linux", "win32").

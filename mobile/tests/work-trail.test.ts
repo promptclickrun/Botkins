@@ -108,3 +108,11 @@ test("a finished turn's line sits directly above its final reply, not in the rep
   const footer = source.slice(source.indexOf("function ReplyFooter"), source.indexOf("export const MessageRow"));
   assert.equal(footer.includes("WorkStory"), false);
 });
+
+test("a command says how it does itself, not how the call that let it go did", () => {
+  const run = { id: "r", chatId: "c", time: 1, status: "Completed", finished: 9, steps: [build({ status: "Done", finished: 7 })] } as unknown as Run;
+  const row = { id: "build", kind: "command", label: "Mobile build", chatId: "c", runId: "r", status: "running", started: 6, steps: 0, intent: "npm run build:mobile" } as ChildWorkRow;
+  const shown = (over: Partial<ChildWorkRow>) => workRows(run, [{ ...row, ...over }]).map((one) => [one.kind, one.id, one.status, one.detail]);
+  assert.deepEqual(shown({}), [["command", "build", "running", "npm run build:mobile"]]);
+  assert.deepEqual(shown({ status: "failed", finished: 8, detail: "Ended with exit code 1." }), [["command", "build", "failed", "Ended with exit code 1."]]);
+});

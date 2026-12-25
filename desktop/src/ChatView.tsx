@@ -149,11 +149,12 @@ import { closeTop, dropDetail, enterDetail, frontPanel, NO_WORK, openDetail, ope
 import { openPdf, pdfHost, pdfStore } from "./pdfSession";
 import { filesOffered } from "./FilesPanel";
 import WorkPane, { paneAction, usePaneAsk, type Inspect, type InspectWorker } from "./SidePane";
+import { BackgroundPanel, BackgroundPill } from "./BackgroundWork";
 import { UpdateList, UpdatesPanel } from "./ChatUpdates";
 import { CHAT_UPDATES_CAP, chatUpdates, panelUpdates, tucksUpdates, updatesLabel } from "./shared/chatUpdates";
 import { NOTHING_WAITS, type WaitingCount } from "./shared/faceAttention";
 import { AGENTS_LIST, showsWorkers } from "./ChildWork";
-import { foregroundRequests, workersOf } from "./shared/childWork";
+import { backgroundLabel, backgroundOf, foregroundRequests, workersOf, workOf, type ChildWorkRow } from "./shared/childWork";
 import { foregroundStep } from "./shared/contextRail";
 import ComputerScreen from "./ComputerScreen";
 import { chatDefault, ModelBadge, modelLabel, useDefaultProvider } from "./ModelPicker";
@@ -761,13 +762,17 @@ function ChatViewBody({
   const chatWorkers = useMemo(() => (showsWorkers(state) ? workersOf(state.childWork, chat.id, chat) : []), [state.childWork, state.remote?.using, chat.id, chat.main, chat.activeFork]);
   const workersByRun = useMemo(() => {
     const byRun = new Map<string, typeof chatWorkers>();
-    for (const worker of chatWorkers) {
+    for (const worker of showsWorkers(state) ? workOf(state.childWork, chat.id, chat) : []) {
       const rows = byRun.get(worker.runId);
       if (rows) rows.push(worker);
       else byRun.set(worker.runId, [worker]);
     }
     return byRun;
-  }, [chatWorkers]);
+  }, [state.childWork, state.remote?.using, chat.id, chat.main, chat.activeFork]);
+  const background = useMemo(() => (showsWorkers(state) ? backgroundOf(state.childWork, chat.id, chat) : []), [state.childWork, state.remote?.using, chat.id, chat.main, chat.activeFork]);
+  const backgroundPill = backgroundLabel(background);
+  const [backgroundOpen, setBackgroundOpen] = useState<string>();
+  const backgroundPanel = backgroundOpen === chat.id && background.length > 0;
   const routedRequests = foregroundRequests(requests, chatWorkers);
   const turnWaits = routedRequests.some(request => !request.detached);
   const latestJobs = useMemo(() => latest ? backgroundWork(latest, workersByRun.get(latest.id) ?? []) : [], [latest, workersByRun]);
@@ -828,6 +833,15 @@ function ChatViewBody({
   };
   const openerFor = (runId: string) => (key?: string) => inspectNow.current("activity", runId, key);
   const jobOpenerFor = (runId: string) => (job: WorkJob) => job.worker ? openWorker(job.id) : inspectNow.current("crew", runId, job.id);
+  // Its page beside the chat: a helper's history, or the command's output while its turn is loaded here.
+  const backgroundOpener = (row: ChildWorkRow) => {
+    if (row.kind === "command" && !runs.has(row.runId)) return undefined;
+    return () => {
+      setBackgroundOpen(undefined);
+      if (row.kind === "command") inspectNow.current("crew", row.runId, row.id);
+      else openWorker(row.id);
+    };
+  };
   const hostId = state.remote?.using?.id;
   const computer = state.remote?.using;
   const [watching, setWatching] = useState<{ hostId: string; chatId: string } | null>(null);
@@ -979,10 +993,12 @@ function ChatViewBody({
   if (updatesPanel && panelKept !== chat.id) setPanelKept(chat.id);
   useEffect(() => {
     setUpdatesOpen(undefined);
+    setBackgroundOpen(undefined);
   }, [chat.id]);
   useEffect(() => {
     if (!outside?.asked || outside.asked <= askedShown) return;
     askedShown = outside.asked;
+    setBackgroundOpen(undefined);
     setUpdatesOpen({ chatId: chat.id, since: found?.since ?? 0 });
   }, [chat.id, outside?.asked]);
   // Also one that arrives while the panel is open.
@@ -2483,11 +2499,24 @@ function ChatViewBody({
             </button>
           ) : head;
         })()}
-        {faceHead && (updatesPill || updatesPanel) && (
-          <button type="button" className="face-updates" data-needs={needs > 0 || undefined} aria-haspopup="dialog" aria-expanded={!!updatesPanel} aria-label={updatesPill?.spoken ?? "Updates"}
-            onClick={() => setUpdatesOpen(updatesPanel ? undefined : { chatId: chat.id, since: found?.since ?? 0 })}>
-            {updatesPill?.text ?? "Updates"}
-          </button>
+        {faceHead && (updatesPill || updatesPanel || backgroundPill || backgroundPanel) && (
+          <div className="face-pills">
+            {(updatesPill || updatesPanel) && (
+              <button type="button" className="face-updates" data-needs={needs > 0 || undefined} aria-haspopup="dialog" aria-expanded={!!updatesPanel} aria-label={updatesPill?.spoken ?? "Updates"}
+                onClick={() => {
+                  setBackgroundOpen(undefined);
+                  setUpdatesOpen(updatesPanel ? undefined : { chatId: chat.id, since: found?.since ?? 0 });
+                }}>
+                {updatesPill?.text ?? "Updates"}
+              </button>
+            )}
+            {(backgroundPill || backgroundPanel) && (
+              <BackgroundPill label={backgroundPill ?? "In the background"} open={backgroundPanel} toggle={() => {
+                setUpdatesOpen(undefined);
+                setBackgroundOpen(backgroundPanel ? undefined : chat.id);
+              }} />
+            )}
+          </div>
         )}
         <div className="chathead-title">
           {/* A thread that has a name is headed by it, with its bot under it; a main chat is the bot's own. */}
@@ -2599,6 +2628,9 @@ function ChatViewBody({
       <div className="messages-wrap">
         {(updatesPanel || (outside && panelKept === chat.id)) && (
           <UpdatesPanel key={chat.id} open={!!updatesPanel} list={outside?.list(closeUpdates)} items={freshUpdates} earlier={earlierUpdates} bots={state.bots} card={updateCard} close={closeUpdates} />
+        )}
+        {faceHead && backgroundOpen === chat.id && (
+          <BackgroundPanel key={"background:" + chat.id} rows={background} botName={bot.name} canStop={teamCan(state, "chats", "control")} opener={backgroundOpener} close={() => setBackgroundOpen(undefined)} />
         )}
         {contextOpen && context && context.limit > 0 && (
           <ContextDetails

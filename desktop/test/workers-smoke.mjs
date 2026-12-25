@@ -141,7 +141,7 @@ try {
   await list.waitFor();
   const agentRow = (name) => list.getByRole("button", { name: new RegExp("^" + name + ",") });
   for (const name of ["Changelog draft", "Scout", "Ledger", "Version bump", "Changelog proofread"]) await agentRow(name).waitFor();
-  assert.equal(await list.getByRole("button", { name: /^[^,]+, (Running|Working|Done|Failed|Stopped)/ }).count() >= 5, true, "each worker is a row with its status in its name");
+  assert.equal(await list.getByRole("button", { name: /^[^,]+, (Running|Working|Finished|Failed|Stopped)/ }).count() >= 5, true, "each worker is a row with its status in its name");
   const nesting = await page.evaluate(() => {
     const items = [...document.querySelectorAll(".cw-agents-list li.cw-agent")];
     const at = (label) => items.findIndex((li) => li.querySelector(".cw-agent-title")?.textContent === label);

@@ -27,8 +27,8 @@ import { clockOffset, countWords, failedTail, openChapters } from "./crew";
 import { TodoList, TodoSummaryLine } from "./TodoList";
 import { StepMark } from "./bits";
 import { commandSheet, helperSheet } from "./HelperRail";
-import { activeWorkersOf, openWorker, useChatWorkers } from "./workers";
-import { latestWords } from "./childWork";
+import { activeWorkersOf, openWorker, useChatWork, useChatWorkers } from "./workers";
+import { latestWords, withCommands } from "./childWork";
 import { isVoiceTranscriptInterim } from "./turn";
 
 const STATUS_TONE: Record<string, Tone> = { Working: "accent", Completed: "success", "Needs you": "danger", Stopped: "neutral", Interrupted: "warning" };
@@ -354,6 +354,7 @@ export default function RunActivity({ target }: { target?: ActivityTarget } = {}
   const chat = useWatchedChat(chatId);
   const chatBot = useChat(chatId)?.botId;
   const speaker = useApp((state) => state.parts.live?.speakers?.[chatId]);
+  const work = useChatWork(chatId);
   const workers = useChatWorkers(chatId);
   const status = useChatActivity(chatId);
   const running = useApp((state) => state.running[chatId]);
@@ -365,7 +366,8 @@ export default function RunActivity({ target }: { target?: ActivityTarget } = {}
     if (!requested && !bound && runId) setBound(runId);
   }, [requested, bound, runId]);
   const saved = useApp((state) => state.chats[chatId]?.runs[runId]);
-  const run = running?.id === runId ? running : saved;
+  const held = running?.id === runId ? running : saved;
+  const run = useMemo(() => held && withCommands(held, work), [held, work]);
   const markdown = useChatPrefs((prefs) => prefs.markdown);
   const live = running?.id === runId && running.status === "Working" && running.finished === undefined;
   // The activity is the whole log: thoughts, tool calls, and updates always show regardless of chat switches.

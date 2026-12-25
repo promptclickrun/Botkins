@@ -158,7 +158,7 @@ impl Hub {
             hub.message(&call.ws, &js::string(call.args.at(0)), &js::string(call.args.at(1)), text, author)
         });
         let hub = self.clone();
-        registry.show("childWork", &["runs", "chats", "bots", "childWork"], move |ws, state| Value::Array(hub.child_work_list(ws, state, now_ms())));
+        registry.show("childWork", &["runs", "chats", "bots", "tasks", "childWork"], move |ws, state| Value::Array(hub.child_work_list(ws, state, now_ms())));
         let hub = self.clone();
         registry.ready("childWork", move |ws| hub.child_work_ready(ws, now_ms()));
 

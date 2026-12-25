@@ -1,7 +1,7 @@
 // The Workers panel's plain logic (src/shared/childWork.ts), shared with the phone: a chat's
 // workers as a tree (children under the worker that started them, indent capped at three levels,
 // working ones first, then newest), each row's one-line progress preview, the words at its right
-// ("Running · 45s", "Finished 3m ago"), and a worker's history read as a conversation (its task,
+// ("Working · 45s", "Finished 3m ago"), and a worker's history read as a conversation (its task,
 // then its steps, thinking and messages in time order, then its reply or how it ended).
 // The phone runs these same cases (mobile/tests/desktop-shared.test.ts imports this file).
 import test from "node:test";
@@ -32,7 +32,7 @@ test('MCP work shows server progress instead of inventing an agent model or a st
   assert.equal(modelWords(job), 'MCP server');
   assert.equal(workerSpecWords(job), 'MCP server');
   assert.equal(previewWords(job), 'Stopping');
-  assert.equal(previewWords({ ...job, status: 'done' }), 'Done');
+  assert.equal(previewWords({ ...job, status: 'done' }), 'Finished');
 });
 
 test("a flat list: working ones first, each part newest first; no indent, no children", () => {
@@ -155,10 +155,10 @@ test("the preview line: latest step or intent while working, a short result or w
 
 test("the words at a row's right: the status and how long, coloured by what it is", () => {
   const now = T0 + 75 * S;
-  assert.deepEqual(workerStatusWords(row({ id: "r" }), now), { status: "Running", elapsed: "1m 15s", tone: "active" });
+  assert.deepEqual(workerStatusWords(row({ id: "r" }), now), { status: "Working", elapsed: "1m 15s", tone: "active" });
   assert.deepEqual(workerStatusWords(row({ id: "w", status: "waiting" }), now), { status: "Needs you", elapsed: "1m 15s", tone: "attention" });
   assert.deepEqual(workerStatusWords(row({ id: "f", status: "failed", finished: T0 + 9 * S }), now), { status: "Failed", elapsed: "9s", tone: "danger" });
-  assert.deepEqual(workerStatusWords(row({ id: "d", status: "done", finished: T0 + 30 * S }), now), { status: "Done", elapsed: "30s", tone: "muted" });
+  assert.deepEqual(workerStatusWords(row({ id: "d", status: "done", finished: T0 + 30 * S }), now), { status: "Finished", elapsed: "30s", tone: "muted" });
   assert.deepEqual(workerStatusWords(row({ id: "s", status: "stopped", finished: T0 + 30 * S }), now), { status: "Stopped", elapsed: "30s", tone: "muted" });
 });
 

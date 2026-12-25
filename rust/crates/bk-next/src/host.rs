@@ -108,6 +108,15 @@ pub struct Server {
     /// The tool servers it was given, by folder and name.
     tools: Mutex<HashMap<(String, String), Value>>,
     stream: Mutex<Option<Follow>>,
+    /// The commands that calls left running, by session and call. They can outlive the turn and its session.
+    left: Mutex<HashMap<(String, String), Left>>,
+}
+
+/// A command of the engine's shell, and the folder it is asked for with.
+#[derive(Clone)]
+struct Left {
+    shell: String,
+    folder: String,
 }
 
 impl Server {
@@ -403,7 +412,8 @@ impl Host {
             }
         };
         let generation = self.generations.fetch_add(1, Ordering::SeqCst) + 1;
-        let server = Arc::new(Server { api: process.api.clone(), process, generation, tools: Mutex::new(HashMap::new()), stream: Mutex::new(None) });
+        let server =
+            Arc::new(Server { api: process.api.clone(), process, generation, tools: Mutex::default(), stream: Mutex::default(), left: Mutex::default() });
         tracing::info!(pid = server.process.pid, generation, "the engine is running");
         *slot = Some(server.clone());
         *lock(&self.running) = Some(server.clone());
@@ -636,6 +646,62 @@ impl Host {
                 follow.stop.cancel();
             }
         }
+    }
+
+    // ── Commands in the background ──────────────────────────────────────────────────────────────
+
+    /// A call of this session ended, and its command goes on.
+    pub(crate) fn note_left(&self, session: &str, call: String, shell: String, folder: String) {
+        if let Some(server) = self.running() {
+            lock(&server.left).insert((session.to_owned(), call), Left { shell, folder });
+        }
+    }
+
+    /// How one of them does (`call::JOBS`). The engine keeps the end of a command, so a turn that is over misses nothing.
+    async fn job(&self, server: &Server, session: &str, call: &str) -> Value {
+        let key = (session.to_owned(), call.to_owned());
+        let Some(left) = lock(&server.left).get(&key).cloned() else { return Value::Null };
+        let path = format!("/api/shell/{}", segment(&left.shell));
+        let said = match server.api.get(&path, Some(&left.folder), crate::api::CALL).await {
+            Ok(answer) => crate::api::data(answer),
+            Err(error) if error.is_missing() => {
+                lock(&server.left).remove(&key);
+                return json!({"gone": true});
+            }
+            // It didn't say, which is no end.
+            Err(_) => return json!({"running": true}),
+        };
+        if said.get("status").and_then(Value::as_str).is_none_or(|status| status == "running") {
+            return json!({"running": true});
+        }
+        lock(&server.left).remove(&key);
+        let mut ended = json!({});
+        for (name, from) in [("exit", said.get("exit")), ("signal", said.get("signal")), ("at", said.pointer("/time/completed"))] {
+            if let Some(value) = from.filter(|value| !value.is_null()) {
+                ended[name] = value.clone();
+            }
+        }
+        ended
+    }
+
+    pub(crate) async fn jobs(&self, asked: &[Value]) -> Value {
+        let Some(server) = self.running() else { return Value::Array(vec![Value::Null; asked.len()]) };
+        let text = |job: &Value, name: &str| job.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let asked: Vec<(String, String)> = asked.iter().map(|job| (text(job, "sessionId"), text(job, "id"))).collect();
+        Value::Array(futures_util::future::join_all(asked.iter().map(|(session, call)| self.job(&server, session, call))).await)
+    }
+
+    pub(crate) async fn stop_job(&self, session: &str, call: &str) -> bool {
+        let Some(server) = self.running() else { return false };
+        let Some(left) = lock(&server.left).get(&(session.to_owned(), call.to_owned())).cloned() else { return false };
+        server.api.delete(&format!("/api/shell/{}", segment(&left.shell)), Some(&left.folder)).await.is_ok()
+    }
+
+    /// Whether a command that a call left running still does. The engine isn't idle then: it would take the command with it.
+    async fn has_jobs(&self, server: &Server) -> bool {
+        let left: Vec<(String, String)> = lock(&server.left).keys().cloned().collect();
+        let known = futures_util::future::join_all(left.iter().map(|(session, call)| self.job(server, session, call))).await;
+        known.iter().any(|job| job.get("running").is_some())
     }
 
     async fn dispatch(self: &Arc<Self>, event: Value) {
@@ -879,7 +945,8 @@ async fn watch_server(host: Weak<Host>, server: Arc<Server>) {
         let idle = {
             let activity = lock(&host.activity);
             activity.busy == 0 && activity.since.elapsed() >= host.idle
-        } && host.all_sessions().is_empty();
+        } && host.all_sessions().is_empty()
+            && !host.has_jobs(&server).await;
         if idle {
             tracing::info!("stopping the idle engine; it starts again when a chat needs it");
             server.process.stop().await;

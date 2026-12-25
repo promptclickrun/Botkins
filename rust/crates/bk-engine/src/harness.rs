@@ -348,6 +348,8 @@ impl TurnEngine {
             tell::EVENT => match serde_json::from_value::<Told>(params) {
                 Ok(told) => {
                     let begun = (told.kind == "tool.execution_start").then(|| told.data.text("toolCallId").unwrap_or_default().to_owned());
+                    let job = matches!(told.kind.as_str(), "job.left_running" | "job.ended") && matches!(open.hears, Hears::Turn | Hears::Told(_));
+                    let job = job.then(|| (told.kind == "job.left_running", told.data.clone()));
                     match &open.hears {
                         Hears::Turn => self.happened(ws, &open, &told),
                         Hears::Context => self.summed_up(ws, &open, &told),
@@ -366,6 +368,9 @@ impl TurnEngine {
                             tell(&event);
                         }
                         Hears::Nothing => {}
+                    }
+                    if let Some((left, data)) = job {
+                        self.job_told(ws, &open.turn, &open.id, left, &data);
                     }
                     // Behind the rest: it is written down now, in memory.
                     if let Some(call) = begun {

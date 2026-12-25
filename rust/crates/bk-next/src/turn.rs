@@ -226,6 +226,11 @@ pub enum After {
     Delivered,
     /// A command started behind a steer that the model hasn't read yet.
     Release,
+    /// A call ended and its command goes on in the background.
+    LeftRunning {
+        call: String,
+        shell: String,
+    },
 }
 
 /// A stream's held-back tail.
@@ -367,10 +372,14 @@ impl Live {
     }
 
     /// The engine has the end of a command that went on in the background.
-    fn job_ended(&mut self, ctx: &Ctx, shell: &str, said: Option<&Value>) {
+    fn job_ended(&mut self, ctx: &Ctx, shell: &str, said: Option<&Value>, state: Option<&str>) {
         let Some(call) = self.turn.as_mut().and_then(|turn| turn.shells.open.insert(shell.to_owned(), None).flatten()) else { return };
         let said = ctx.scrubber.replace(said.and_then(Value::as_str).unwrap_or_default());
-        self.emit(ctx, "job.ended", json!({"toolCallId": call, "result": {"content": said}}), None, None);
+        let mut ended = json!({"toolCallId": call, "result": {"content": said}});
+        if let Some(state) = state.filter(|state| *state != "completed") {
+            ended["state"] = json!(state);
+        }
+        self.emit(ctx, "job.ended", ended, None, None);
     }
 
     fn shell_delivered(&mut self, ctx: &Ctx, shell: &str) {
@@ -475,7 +484,7 @@ impl Live {
             && item.pointer("/metadata/source").and_then(Value::as_str) == Some("shell")
             && let Some(shell) = item.pointer("/metadata/shellID").and_then(Value::as_str)
         {
-            self.job_ended(ctx, shell, item.get("text"));
+            self.job_ended(ctx, shell, item.get("text"), item.pointer("/metadata/state").and_then(Value::as_str));
         }
         let text = |name: &str| data.get(name).and_then(Value::as_str).unwrap_or_default();
         let message = || data.pointer("/error/message").or_else(|| data.get("message")).and_then(Value::as_str).map(str::to_owned);
@@ -636,8 +645,8 @@ impl Live {
                 }
                 self.emit(ctx, "tool.execution_progress", event, None, agent);
             }
-            "session.tool.success" => self.tool_ended(ctx, data, child, agent, true),
-            "session.tool.failed" => self.tool_ended(ctx, data, child, agent, false),
+            "session.tool.success" => self.tool_ended(ctx, data, child, agent, true, after),
+            "session.tool.failed" => self.tool_ended(ctx, data, child, agent, false, after),
             "session.step.ended" | "session.step.failed" => {
                 if !child
                     && let Some(finish) = data.get("finish").or_else(|| data.get("rawFinish")).and_then(Value::as_str)
@@ -736,7 +745,7 @@ impl Live {
         }
     }
 
-    fn tool_ended(&mut self, ctx: &Ctx, data: &Value, child: bool, agent: Option<String>, ok: bool) {
+    fn tool_ended(&mut self, ctx: &Ctx, data: &Value, child: bool, agent: Option<String>, ok: bool, after: &mut Vec<After>) {
         let id = data.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
         let mut had_shell = false;
         let mut name = String::new();
@@ -768,6 +777,7 @@ impl Live {
             && let Entry::Vacant(open) = turn.shells.open.entry(shell.to_owned())
         {
             open.insert(Some(id.clone()));
+            after.push(After::LeftRunning { call: id.clone(), shell: shell.to_owned() });
             self.emit(ctx, "job.left_running", json!({"toolCallId": id}), None, None);
         }
         if let Some(shell) = left
@@ -996,7 +1006,7 @@ impl Live {
             let answered = !turn.shells.waiting && !turn.shells.running.is_empty() && !turn.awaits_shell(&reply, &ctx.plan_rows);
             if !answered {
                 for (at, id) in &results {
-                    self.job_ended(ctx, id, messages[*at].get("text"));
+                    self.job_ended(ctx, id, messages[*at].get("text"), messages[*at].pointer("/metadata/state").and_then(Value::as_str));
                     self.shell_delivered(ctx, id);
                 }
                 let still = self.turn.as_ref().is_none_or(|turn| !turn.shells.running.is_empty());

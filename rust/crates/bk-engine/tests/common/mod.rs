@@ -71,6 +71,8 @@ pub struct Scripted {
     pub waits: Mutex<HashMap<&'static str, Arc<Semaphore>>>,
     /// `(session, prompt)` gives what happens.
     script: Mutex<Script>,
+    /// How the commands in the background do that the engine knows, by the call that started them (`call::JOBS`).
+    pub jobs: Mutex<HashMap<String, Value>>,
     /// The answer to a message that is added waits for a permit of this.
     steers: Mutex<Option<Arc<Semaphore>>>,
 }
@@ -84,6 +86,7 @@ impl Scripted {
             called_off: Mutex::default(),
             waits: Mutex::default(),
             script: Mutex::new(Box::new(script)),
+            jobs: Mutex::default(),
             steers: Mutex::default(),
         })
     }
@@ -187,6 +190,11 @@ impl Harness for Port {
                     Ok(json!(true))
                 }
                 call::SET_MODE => Ok(json!(true)),
+                call::JOBS => {
+                    let jobs = script.jobs.lock();
+                    Ok(params.list("jobs").iter().map(|job| jobs.get(job.text("id").unwrap_or_default()).cloned().unwrap_or_default()).collect())
+                }
+                call::STOP_JOB => Ok(script.jobs.lock().remove(params.text("id").unwrap_or_default()).is_some().into()),
                 _ => Ok(Value::Null),
             }
         })

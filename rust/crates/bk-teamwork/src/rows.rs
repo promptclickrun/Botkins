@@ -12,7 +12,7 @@ use std::{
 };
 
 use bk_base::{Json, JsonMut, Map, Value, js, json, now_ms};
-use bk_core::Workspace;
+use bk_core::{BACKGROUND_JOBS, Workspace};
 use bk_models::model_ids::{Known, canonical_model_id};
 use bk_state::{Chat, Docs, Run, State, Step};
 use parking_lot::Mutex;
@@ -44,13 +44,14 @@ fn call_status(status: Option<&str>) -> Option<&'static str> {
     }
 }
 
-fn task_status(status: Option<&str>) -> &'static str {
-    match status {
-        Some("ready") | Some("working") | Some("review") => "running",
-        Some("blocked") => "failed",
-        Some("done") => "done",
-        Some("archived") => "stopped",
-        _ => "running",
+/// The word every app knows for a state. Three of them came later ("review": its bot is done and a bot reviews it;
+/// "queued": it waits for its bot; "held": it waits for another task), and a row says those in `state` as well. An older
+/// app must never read one of them as work under way.
+fn known_word(state: &'static str) -> &'static str {
+    match state {
+        "review" => "done",
+        "queued" | "held" => "stopped",
+        state => state,
     }
 }
 
@@ -238,6 +239,7 @@ fn glance(step: &Step) -> Step {
 /// A row of the list, as far as it takes to know whether and where it is listed. Most turns of a
 /// large workspace aren't: the texts of a row, and the steps on disk, are for the ones that are.
 struct Line<'a> {
+    /// "running", "waiting" (on the person), "review", "queued", "held", "done", "failed" or "stopped".
     status: &'static str,
     started: Option<i64>,
     finished: Option<i64>,
@@ -245,8 +247,14 @@ struct Line<'a> {
 }
 
 impl Line<'_> {
-    fn is_open(&self) -> bool {
+    /// It works, or waits for the person.
+    fn is_live(&self) -> bool {
         matches!(self.status, "running" | "waiting")
+    }
+
+    /// It isn't over: it stays in the list however long ago it began.
+    fn is_open(&self) -> bool {
+        self.is_live() || matches!(self.status, "review" | "queued" | "held")
     }
 
     fn fill(self) -> Value {
@@ -272,6 +280,8 @@ struct Context<'a> {
 struct Runs<'a> {
     by_id: HashMap<&'a str, &'a Run>,
     newest: HashMap<&'a str, &'a Run>,
+    /// The turns that worked on each task.
+    of_task: HashMap<&'a str, Vec<&'a Run>>,
 }
 
 impl<'a> Context<'a> {
@@ -289,6 +299,9 @@ impl<'a> Context<'a> {
             for run in self.state.runs() {
                 runs.by_id.entry(&run.id).or_insert(run);
                 runs.newest.entry(&run.chat_id).or_insert(run);
+                if let Some(task) = run.task_id.as_deref().or_else(|| run.extra.filled("chatTaskId")) {
+                    runs.of_task.entry(task).or_default().push(run);
+                }
             }
             runs
         })
@@ -431,6 +444,54 @@ fn call_row<'a>(cx: &'a Context<'_>, run: &'a Run, call: &'a Value) -> Line<'a> 
     Line { status, started: call.whole("started"), finished, fill }
 }
 
+/// How long the bot has worked on a task, as `(started, finished)`: the turns it had, one after another without the time
+/// between them. It is counted back from the turn under way, or from the last one's end, so an app that subtracts the two
+/// says how long the work took and not how long ago it was handed over. Nothing before its first turn.
+fn time_worked(cx: &Context, task: &Value) -> Option<(i64, Option<i64>)> {
+    let review = task.filled("reviewChatId");
+    let turns = cx.runs().of_task.get(task.text("id")?)?.iter().filter(|run| review != Some(run.chat_id.as_str()));
+    let (mut under_way, mut last, mut before) = (None, None, 0);
+    for run in turns {
+        match run.finished {
+            Some(finished) if !run.is_working() => {
+                before += (finished - run.time).max(0);
+                last = last.max(Some(finished));
+            }
+            _ if run.is_working() => under_way = under_way.max(Some(run.time)),
+            _ => {}
+        }
+    }
+    match (under_way, last) {
+        (Some(since), _) => Some((since - before, None)),
+        (None, Some(last)) => Some((last - before, Some(last))),
+        (None, None) => None,
+    }
+}
+
+/// What a task waits for, when it waits for others: "Waiting for “Release 2”", or "… and 2 more".
+fn held_by(cx: &Context, task: &Value) -> Option<String> {
+    let open: Vec<&Value> = task
+        .list("dependsOn")
+        .iter()
+        .filter_map(|id| cx.state.doc(Docs::Tasks, id.as_str()?))
+        .filter(|other| !matches!(other.text("status"), Some("done" | "archived")))
+        .collect();
+    let title = clip(Some(&cx.scrubbed(open.first()?.text("title").unwrap_or_default())), 80).unwrap_or_else(|| "another task".into());
+    Some(match open.len() {
+        1 => format!("Waiting for “{title}”"),
+        more => format!("Waiting for “{title}” and {} more", more - 1),
+    })
+}
+
+/// What the bot of a turn does now: the step of its plan that is under way, else what it says it does, else its tool.
+fn doing_now(cx: &Context, run: &Run, steps: &[Step]) -> Option<String> {
+    let step = run.extra.list("todos").iter().find(|todo| todo.text("status") == Some("in_progress")).and_then(|todo| todo.filled("title"));
+    let intent = || cx.active_run(&run.chat_id).filter(|(_, held)| held.id == run.id).map(|(turn, _)| turn.state().intent.clone());
+    let tool = || steps.iter().rev().find(|step| step.status.as_deref() == Some("Running")).and_then(|step| step.label.clone());
+    let said = step.map(str::to_owned).or_else(|| intent().filter(|intent| !js::trim(intent).is_empty())).or_else(tool)?;
+    clip(Some(&cx.scrubbed(&said)), 200)
+}
+
 fn handoff_row<'a>(cx: &'a Context<'_>, run: &'a Run, handoff: &'a Value) -> Option<Line<'a>> {
     let task = cx.state.doc(Docs::Tasks, handoff.text("taskId")?)?;
     let active = active_handoff_run(cx, task);
@@ -461,20 +522,34 @@ fn handoff_row<'a>(cx: &'a Context<'_>, run: &'a Run, handoff: &'a Value) -> Opt
         "failed"
     } else if gate.is_some() {
         "waiting"
-    } else if task.text("status") == Some("working") && !in_flight && work.is_some_and(|work| work.status != "Working") {
-        match work.map(|work| work.status.as_str()) {
-            Some("Stopped") => "stopped",
-            Some("Needs you") | Some("Failed") => "failed",
+    } else if in_flight {
+        "running"
+    } else if task.text("status") == Some("review") {
+        "review"
+    } else if task.text("status") == Some("ready") {
+        if held_by(cx, task).is_some() { "held" } else { "queued" }
+    } else if let Some(work) = work.filter(|work| work.status != "Working") {
+        match work.status.as_str() {
+            "Stopped" => "stopped",
+            "Needs you" | "Failed" => "failed",
             _ => "done",
         }
     } else {
-        task_status(task.text("status"))
+        "running"
     };
-    let ended = status != "running" && status != "waiting";
-    let finished = if ended {
-        handoff.whole("finished").or_else(|| work.and_then(|work| work.finished)).or_else(|| task.whole("updatedAt")).or(handoff.whole("started"))
+    let given = handoff.whole("started");
+    let worked = time_worked(cx, task);
+    let ended = matches!(status, "done" | "failed" | "stopped");
+    let (started, finished) = if ended {
+        let finished = handoff.whole("finished").or_else(|| work.and_then(|work| work.finished)).or_else(|| task.whole("updatedAt")).or(given);
+        // Its end is when it was accepted or given up; the time is still the bot's own.
+        let took = worked.and_then(|(started, finished)| Some(finished? - started));
+        (took.zip(finished).map(|(took, finished)| finished - took).or(given), finished)
+    } else if status == "running" {
+        (worked.map(|(started, _)| started).or(given), None)
     } else {
-        None
+        // Nothing works on it, so its time stands still.
+        worked.map_or((given, given), |(started, finished)| (Some(started), finished.or(Some(started))))
     };
     let stoppable = active.is_some();
     let fill = Box::new(move || {
@@ -483,6 +558,10 @@ fn handoff_row<'a>(cx: &'a Context<'_>, run: &'a Run, handoff: &'a Value) -> Opt
         let detail = match (&gate, status) {
             (Some((_, text)), "waiting") => Some(text.clone()),
             (_, "failed") if task.truthy("problem") => clip(Some(&cx.scrubbed(task.text("problem").unwrap_or_default())), 300),
+            (_, "review") => Some("Waiting for review".to_owned()),
+            (_, "held") => held_by(cx, task),
+            (_, "queued") if worked.is_some() => Some("Sent back, waiting for its bot".to_owned()),
+            (_, "queued") => Some("Waiting for its bot".to_owned()),
             _ => None,
         };
         let preview = if status == "done" && task.truthy("result") { clip(Some(js::trim(&cx.scrubbed(&js::string(task.at("result"))))), 200) } else { None };
@@ -504,10 +583,14 @@ fn handoff_row<'a>(cx: &'a Context<'_>, run: &'a Run, handoff: &'a Value) -> Opt
                 row.insert("reasoningEffort".into(), effort.into());
             }
         }
-        row.insert("status".into(), status.into());
-        row.insert("started".into(), handoff.at("started").clone());
-        if let Some(finished) = finished {
-            row.insert("finished".into(), finished.into());
+        row.insert("status".into(), known_word(status).into());
+        if known_word(status) != status {
+            row.insert("state".into(), status.into());
+        }
+        insert_some(&mut row, "started", started);
+        insert_some(&mut row, "finished", finished);
+        if status == "running" {
+            insert_some(&mut row, "now", work.and_then(|work| doing_now(cx, work, &steps)));
         }
         if let Some(last) = steps.last() {
             row.insert("latest".into(), Value::Object(step_view(last, cx.scrub)));
@@ -525,7 +608,7 @@ fn handoff_row<'a>(cx: &'a Context<'_>, run: &'a Run, handoff: &'a Value) -> Opt
         insert_some(&mut row, "resultPreview", preview);
         Value::Object(row)
     });
-    Some(Line { status, started: handoff.whole("started"), finished, fill })
+    Some(Line { status, started, finished, fill })
 }
 
 /// The steps of one agent of a run, in order, by agent id.
@@ -557,7 +640,7 @@ fn child_row<'a>(cx: &'a Context<'_>, run: &'a Run, agent: &'a Value) -> Line<'a
         }
     }
     let raw = row_status(agent.text("status"));
-    let background_running = agent.truthy("childWork") && !agent.truthy("finished") && (live.is_some() || nested_live || agent.truthy("stoppable"));
+    let background_running = agent.truthy("childWork") && !agent.truthy("finished") && (live.is_some() || nested_live);
     let status = if !open.is_empty() {
         "waiting"
     } else if raw == "running" && live.is_none() && !nested_live && !background_running && run_ended {
@@ -691,10 +774,42 @@ fn child_row<'a>(cx: &'a Context<'_>, run: &'a Run, agent: &'a Value) -> Line<'a
     Line { status, started: agent.whole("started"), finished, fill }
 }
 
+/// A command that a call left running in the background. It works for the chat until it ends, also when the turn is over.
+fn command_row<'a>(cx: &'a Context<'_>, run: &'a Run, job: &'a Value) -> Line<'a> {
+    let status = row_status(job.text("status"));
+    let finished = truthy_i64(job.whole("finished"));
+    let fill = Box::new(move || {
+        let said = |key: &str, most: usize| job.filled(key).and_then(|text| clip(Some(&cx.scrubbed(text)), most));
+        let mut row = Map::new();
+        row.insert("id".into(), job.at("id").clone());
+        row.insert("kind".into(), "command".into());
+        row.insert("label".into(), said("label", 80).unwrap_or_else(|| "Command".into()).into());
+        row.insert("chatId".into(), run.chat_id.as_str().into());
+        row.insert("runId".into(), run.id.as_str().into());
+        if bk_base::json::truthy(run.extra.at("forkId")) {
+            row.insert("forkId".into(), run.extra.at("forkId").clone());
+        }
+        insert_some(&mut row, "taskId", run.task_id.as_deref().filter(|id| !id.is_empty()));
+        insert_some(&mut row, "botId", cx.chat(&run.chat_id).map(|chat| chat.bot_id.as_str()));
+        row.insert("status".into(), status.into());
+        insert_some(&mut row, "started", job.whole("started"));
+        insert_some(&mut row, "finished", finished);
+        insert_some(&mut row, "intent", said("command", 200));
+        row.insert("steps".into(), 0.into());
+        insert_some(&mut row, "detail", said("detail", 300));
+        if status == "running" {
+            row.insert("stoppable".into(), true.into());
+        }
+        insert_some(&mut row, "parentAgentId", job.filled("agentId"));
+        Value::Object(row)
+    });
+    Line { status, started: job.whole("started"), finished, fill }
+}
+
 impl Hub {
-    /// Every subagent and teammate worker that runs now or ended lately, newest first, for Activity
-    /// and Threads ("child-work-v1"). Running ones come first, newest start first; the finished ones
-    /// follow by when they ended, a day at most, and 40 at most.
+    /// Every subagent, teammate, handed over task and background command that works now or ended lately, for Activity,
+    /// Threads and the chat ("child-work-v1"). What works or waits for the person comes first, the newest start first. Then
+    /// the tasks that nobody works on now, and the finished ones by when they ended, a day at most, and 40 at most.
     pub fn child_work_list(&self, ws: &Workspace, state: &State, now: i64) -> Vec<Value> {
         let scrub = self.ports.scrub.clone();
         let cx = Context::new(self, ws, state, &*scrub);
@@ -734,7 +849,8 @@ impl Hub {
             let agents = run.extra.list("agents");
             let calls = run.extra.list("calls");
             let handoffs = run.extra.list("taskHandoffs");
-            if agents.is_empty() && calls.is_empty() && handoffs.is_empty() {
+            let commands = run.extra.list(BACKGROUND_JOBS);
+            if agents.is_empty() && calls.is_empty() && handoffs.is_empty() && commands.is_empty() {
                 continue;
             }
             let chat = cx.chat(&run.chat_id);
@@ -746,6 +862,8 @@ impl Hub {
             for handoff in handoffs {
                 lines.extend(handoff_row(cx, run, handoff).filter(|line| !old || line.is_open()));
             }
+            // So does the row of a server that was left on.
+            lines.extend(commands.iter().map(|job| command_row(cx, run, job)).filter(|line| !old || line.is_open()));
             if old {
                 continue;
             }
@@ -772,12 +890,14 @@ impl Hub {
             }
         }
         let ended = |line: &Line| line.finished.or(line.started).unwrap_or(0);
-        let (mut running, mut finished): (Vec<Line>, Vec<Line>) = lines.into_iter().partition(Line::is_open);
+        let (mut running, rest): (Vec<Line>, Vec<Line>) = lines.into_iter().partition(Line::is_live);
+        let (mut waiting, mut finished): (Vec<Line>, Vec<Line>) = rest.into_iter().partition(Line::is_open);
         finished.retain(|line| ended(line) >= cutoff);
         running.sort_by_key(|line| std::cmp::Reverse(line.started.unwrap_or(0)));
+        waiting.sort_by_key(|line| std::cmp::Reverse(ended(line)));
         finished.sort_by_key(|line| std::cmp::Reverse(ended(line)));
         finished.truncate(CHILD_WORK_KEEP);
-        running.into_iter().chain(finished).map(Line::fill).collect()
+        running.into_iter().chain(waiting).chain(finished).map(Line::fill).collect()
     }
 
     /// One child in full, for its Open view: the task it was given, every step (without tool text:
@@ -796,6 +916,10 @@ impl Hub {
         if let Some(run) = find("taskHandoffs") {
             let handoff = run.extra.list("taskHandoffs").iter().find(|handoff| handoff.text("id") == Some(id)).cloned().unwrap_or(Value::Null);
             return handoff_detail(&cx, run, &handoff);
+        }
+        if let Some(run) = find(BACKGROUND_JOBS) {
+            let job = run.extra.list(BACKGROUND_JOBS).iter().rfind(|job| job.text("id") == Some(id)).cloned().unwrap_or(Value::Null);
+            return command_detail(&cx, run, &job);
         }
         let Some(run) = find("agents") else { return Value::Null };
         let agent = run.extra.list("agents").iter().find(|agent| agent.text("id") == Some(id)).cloned().unwrap_or(Value::Null);
@@ -1004,6 +1128,20 @@ fn call_detail(cx: &Context, run: &Run, call: &Value) -> Value {
     }
     let log: Vec<Value> = call_steps(run.steps.iter(), call).into_iter().map(|step| Value::Object(step_view(step, cx.scrub))).collect();
     detail.insert("log".into(), Value::Array(log));
+    Value::Object(detail)
+}
+
+/// A command in full: what it runs, and what it had printed when its call let it go or since.
+fn command_detail(cx: &Context, run: &Run, job: &Value) -> Value {
+    let mut detail = command_row(cx, run, job).fill().as_object().cloned().unwrap_or_default();
+    let printed = run.steps.iter().rfind(|step| Some(step.id.as_str()) == job.text("id")).and_then(|step| step.output.clone());
+    if let Some(command) = job.filled("command") {
+        insert_some(&mut detail, "prompt", clip(Some(&cx.scrubbed(command)), 4000));
+    }
+    if let Some(printed) = printed.filter(|printed| !printed.is_empty()) {
+        insert_some(&mut detail, "result", clip(Some(&cx.scrubbed(&printed)), 8000));
+    }
+    detail.insert("log".into(), Value::Array(Vec::new()));
     Value::Object(detail)
 }
 

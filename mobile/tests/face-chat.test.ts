@@ -400,3 +400,17 @@ test("updates get one pill under the face, in a row with a side chat's title", a
   await act(async () => screen.root.update(el(FaceChatHeader, { bot })));
   assert.equal(tree.findAllByProps({ testID: "face-under" }).length, 0);
 });
+
+test("what runs in the background gets a pill of its own beside the updates, and keeps it without them", async t => {
+  const { FaceChatHeader } = load();
+  const pill = (text: string) => ({ text, spoken: text, needsYou: false, runs: true, panel: () => ({}) });
+  const screen = await mount(el(FaceChatHeader, { bot, background: pill("1 running in background"), updates: { ...pill("2 updates"), runs: false } }));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const words = () => tree.findByProps({ testID: "face-under" }).findAllByType("T").map((one) => one.props.children);
+  assert.deepEqual(words(), ["2 updates", "1 running in background"]);
+  await act(async () => screen.root.update(el(FaceChatHeader, { bot, background: pill("3 running in background") })));
+  assert.deepEqual(words(), ["3 running in background"]);
+  await act(async () => screen.root.update(el(FaceChatHeader, { bot })));
+  assert.equal(tree.findAllByProps({ testID: "face-under" }).length, 0, "nothing runs");
+});

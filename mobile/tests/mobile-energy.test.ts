@@ -70,7 +70,7 @@ test("a covered worker makes no reads, slow reads coalesce changes, and the fina
     "@/ui": { ...hooks["@/ui/useOnShow"], useTheme: () => ({ colors: {} }), space: {}, radius: {}, Page: "Page", Tap: "Tap", T: "Text", Badge: "Badge", Button: "Button", IconButton: "IconButton", EmptyState: "Empty" },
     "./CrewCard": {}, "./navigate": {}, "./RequestPanel": {}, "./RunActivity": {}, "./WorkerChatRows": {}, "./feedModel": feedModel,
     "./useElapsedClock": { useElapsedClock: () => Date.now() },
-    "./workers": { DOT: {}, WorkerMark: "Mark", useChatWorkers: () => [], useChildWork: () => [work()] },
+    "./workers": { DOT: {}, WorkerMark: "Mark", useChatWorkers: () => [], useChatWork: () => [], useChildWork: () => [work()] },
   }).default;
   t.mock.timers.enable({ apis: ["setInterval"] });
   const screen = await mount(el(Worker));

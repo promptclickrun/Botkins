@@ -24,6 +24,7 @@ mod group;
 mod harness;
 mod holder;
 mod isolated;
+mod jobs;
 mod live;
 mod menu;
 mod models;
@@ -78,6 +79,8 @@ pub struct TurnEngine {
     harness: Arc<dyn Harness>,
     /// The sessions that turns have open, by their ids.
     open: Mutex<HashMap<String, Arc<harness::Open>>>,
+    /// The commands that run in the background.
+    jobs: jobs::Jobs,
     /// Told when a session is opened.
     opened: tokio::sync::Notify,
     /// What each session was told when it began.
@@ -132,6 +135,7 @@ impl TurnEngine {
             me: me.clone(),
             harness,
             open: Mutex::default(),
+            jobs: jobs::Jobs::default(),
             opened: tokio::sync::Notify::new(),
             prompts: Mutex::new(SessionPrompts::new(Some(ws.dir().join("session-prompts")))),
             holds: Mutex::new(ModelHolds::open(Some(&ws.dir().join("model-holds.json")), now, Some(held_changed))),
