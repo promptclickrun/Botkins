@@ -15,7 +15,8 @@ export const STOP_HELPER = "stop-helper-v1";
 export function confirmStop(chatId: string, id: string, name: string, kind: "helper" | "command" | "mcp", done?: () => void) {
   const message = kind === "mcp" ? "The server may finish before it receives your request. Check Activity for the outcome." :
     kind === "helper" ? "It stops where it is. The bot keeps going." : "The process on your computer ends.";
-  Alert.alert("Stop " + name + "?", message, [
+  // A command goes by what it does ("Start the dev server"), so its name is quoted.
+  Alert.alert("Stop " + (kind === "command" ? "“" + name + "”" : name) + "?", message, [
     { text: "Cancel", style: "cancel" },
     {
       text: kind === "mcp" ? "Request stop" : kind === "helper" ? "Stop helper" : "Stop process",

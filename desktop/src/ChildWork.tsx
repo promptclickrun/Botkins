@@ -81,7 +81,7 @@ export function useStopWorker() {
   const [error, setError] = useState<string>();
   const [stopping, setStopping] = useState<string>();
   const stop = async (row: ChildWorkRow, parentName: string) => {
-    const yes = await ask({ title: "Stop " + row.label + "?", ...stopWords(row, parentName), danger: true });
+    const yes = await ask({ ...stopWords(row, parentName), danger: true });
     if (yes === null) return;
     setError(undefined);
     setStopping(row.id);

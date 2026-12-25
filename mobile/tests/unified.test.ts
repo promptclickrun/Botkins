@@ -5,7 +5,9 @@ import { test } from "node:test";
 import { installBots } from "../link-host/install-bots.mjs";
 import { installBotSelection } from "../src/features/settings/installBotSelection";
 import { mergeUsageReports } from "../src/features/usage/view";
-import type { Parts } from "../src/link/types";
+import type { BotTask, Parts, Run } from "../src/link/types";
+import { isStepCoveredByRail } from "../src/features/chat/activityModel";
+import { buildTaskHandoffRail } from "../src/features/chat/agentRailModel";
 import {
   buildUnifiedHostsStatus,
   combineMergedSpaceContent,
@@ -1420,4 +1422,22 @@ test("a turn of another computer names its bots by their ids in the one view", (
   assert.deepEqual(run.teamwork.map((ask) => ask.fromBotId), Array(3).fill(scopeId("second", "bot-b")));
   // Neither a tool on a computer nor a bot of a third one is a bot of this one.
   assert.deepEqual(run.teamwork.map((ask) => ask.botId), [scopeId("second", "helper"), "node:exec", "gus"]);
+});
+
+test("a task another computer's turn handed over is found, with its chat, and its tool row stays behind the card", () => {
+  const parts = sampleParts("b");
+  const task = { id: "t", title: "Release", botId: "bot-b", chatId: "work", status: "done", result: "Out." };
+  const handed = { id: "h", taskId: "t", botId: "bot-b", title: "Release", status: "working", started: 1 };
+  const step = { id: "s", name: "task_create", label: "Create a task", status: "Done", output: JSON.stringify({ id: "t" }), started: 1 };
+  const turn = { ...parts.runs![0], steps: [step], taskHandoffs: [{ ...handed, chatId: "work" }, { ...handed, id: "h2", taskId: "t2" }] };
+  const scoped = scopePartsForHost({ ...parts, tasks: [task], runs: [turn] }, "second", "Second", "main");
+  const [run] = scoped.runs as Run[];
+  const card = buildTaskHandoffRail(run.taskHandoffs![0], { tasks: scoped.tasks as BotTask[] });
+  assert.deepEqual([card.status, card.result, card.taskChatId], ["done", "Out.", scopeId("second", "work")]);
+  // Without the live task, the handoff's own chat opens. One that has none yet still has none.
+  assert.equal(buildTaskHandoffRail(run.taskHandoffs![0]).taskChatId, scopeId("second", "work"));
+  assert.equal(run.taskHandoffs![1].chatId, undefined);
+  assert.equal(isStepCoveredByRail(run.steps![0], run), true);
+  assert.equal(isStepCoveredByRail(run.steps![0], { ...run, taskHandoffs: [run.taskHandoffs![1]] }), false, "another task's");
+  assert.equal(isStepCoveredByRail(step, turn), true, "one computer alone");
 });

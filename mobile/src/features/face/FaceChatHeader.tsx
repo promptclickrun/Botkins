@@ -216,7 +216,7 @@ export function FaceChatHeader({ bot, title, onTitle, about, updates, background
         </BotSwipe>
         {/* The title and the pills share a row where they fit, else the title is above. */}
         {under && (about || updates || background ? (
-          <View testID="face-under" style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", alignItems: "center", columnGap: space.xs, rowGap: PILL_GAP, marginTop: PILL_GAP, maxWidth: "100%" }}>
+          <View testID="face-under" style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", alignItems: "center", columnGap: space.xs, rowGap: space.xs, marginTop: PILL_GAP, maxWidth: "100%" }}>
             {thread && !!about && (
               <Tap feel="select" sink={0.96} testID="face-thread" onPress={open} disabled={!open} preserveOpacity hitSlop={{ top: PILL_GAP, bottom: 10, left: 8, right: 8 }}
                 accessibilityLabel={about} accessibilityHint={open ? "Opens the chat's options" : undefined}

@@ -188,7 +188,8 @@ function matchesTaskHandoffCard(
   const taskId = entry.taskId || entry.id;
   if (taskId) {
     const output = parseJsonObject(step.output);
-    if (output?.id === taskId) return true;
+    // The step says the task's id on its own computer. In one view of several the entry's names that computer first.
+    if (output?.id === taskId || output?.id === taskId.replace(/^rh~[^~]*~/, "")) return true;
   }
   return false;
 }

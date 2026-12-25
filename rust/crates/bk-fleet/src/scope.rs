@@ -72,6 +72,8 @@ fn scope_run_bots(run: &mut Map, s: Scope) {
             }
         });
     }
+    // The card of a handoff finds its task, and that one's chat, in the lists of the one view.
+    each_object(run, "taskHandoffs", |handoff| scope_fields(handoff, &["taskId", "chatId"], s));
 }
 
 /// A bot that wrote or changed something in a channel. Goals, people and guests keep their ids: they are named with their channel.

@@ -70,7 +70,7 @@ function Panel({ at, chatId, canStop, close }: { at: UpdatesAnchor; chatId: stri
               <ChevronRight size={18} color={colors.muted} />
             </Tap>
             {canStop && !!row.stoppable && (
-              <Button title="Stop" size="sm" variant="danger" accessibilityLabel={"Stop " + row.label} onPress={() => confirmStop(row.chatId, row.id, row.label, row.kind === "command" ? "command" : "helper")} />
+              <Button title="Stop" size="sm" variant="danger" style={{ alignSelf: "center" }} accessibilityLabel={"Stop " + row.label} onPress={() => confirmStop(row.chatId, row.id, row.label, row.kind === "command" ? "command" : "helper")} />
             )}
           </View>
         );

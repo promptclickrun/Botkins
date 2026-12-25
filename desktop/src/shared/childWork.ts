@@ -329,12 +329,13 @@ export function backgroundLine(row: ChildWorkRow): string {
 const plainCommand = (command = "") => command.replace(/\s+/g, " ").trim().slice(0, 200);
 
 /** What stopping one asks first. */
-export const stopWords = (row: Pick<ChildWorkRow, "kind" | "host">, parentName: string) =>
-  row.kind === "mcp"
-    ? { body: "The server may finish before it receives your request. Check Activity for the outcome.", confirm: "Request stop" }
-    : row.kind === "command"
-      ? { body: "The process on " + (row.host ?? "your computer") + " ends.", confirm: "Stop process" }
-      : { body: "It stops where it is, and " + parentName + " gets what it found so far.", confirm: "Stop helper" };
+export function stopWords(row: Pick<ChildWorkRow, "kind" | "host" | "label">, parentName: string): { title: string; body: string; confirm: string } {
+  const title = "Stop " + row.label + "?";
+  if (row.kind === "mcp") return { title, body: "The server may finish before it receives your request. Check Activity for the outcome.", confirm: "Request stop" };
+  // A command goes by what it does ("Start the dev server"), so its name is quoted.
+  if (row.kind === "command") return { title: "Stop “" + row.label + "”?", body: "The process on " + (row.host ?? "your computer") + " ends.", confirm: "Stop process" };
+  return { title, body: "It stops where it is, and " + parentName + " gets what it found so far.", confirm: "Stop helper" };
+}
 
 /**
  * Every chat that has workers, by chat id, for a list of chats to look up once.
