@@ -464,7 +464,7 @@ export function savingTips({ byBotModel, byModel, totals, toolSchemas = [] }) {
       perHost: true,
       text:
         "Tool definitions took about " + kTokens(median(heavy.map((schema) => schema.tokens))) + " tokens of each request in " + heavy.length + " turns (" + (tools ? tools + " tools, " : "") + "all loaded up front). " +
-        "With Tool loading on Deferred (Settings › Runtime), extra tools load only when a bot searches for them.",
+        "With Tool loading on Deferred (Settings › Tools and context), extra tools load only when a bot searches for them.",
     });
   }
   const unpriced = byModel.filter((row) => row.unpriced > 0);
