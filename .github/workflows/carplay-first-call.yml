@@ -1,0 +1,35 @@
+# Throwaway: cold starts of the CarPlay app against two computers. Lives only on ci/carplay-first-call. No signing, no secrets.
+name: CarPlay first call
+on:
+  push:
+    branches: [ci/carplay-first-call]
+permissions:
+  contents: read
+concurrency:
+  group: carplay-first-call
+  cancel-in-progress: true
+jobs:
+  probe:
+    runs-on: xcode-27
+    timeout-minutes: 110
+    env:
+      BOTKINS_CARPLAY: "1"
+      EXPO_NO_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: python3 ci-tmp/arm.py
+      - working-directory: mobile
+        run: xcodebuild -version && npm ci --no-audit --no-fund && npx expo prebuild --platform ios
+      - name: Build new, then old
+        run: |
+          set -o pipefail
+          build() {
+            (cd mobile && xcodebuild -workspace ios/Botkins.xcworkspace -scheme Botkins -configuration Release -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/dd" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ARCHS=arm64 build) > "$RUNNER_TEMP/x.log" 2>&1 || { grep -E "error:|BUILD" "$RUNNER_TEMP/x.log" | sort -u | head -60; exit 1; }
+            mkdir -p "$RUNNER_TEMP/$1" && cp -R "$RUNNER_TEMP"/dd/Build/Products/Release-iphonesimulator/Botkins.app "$RUNNER_TEMP/$1/"
+            shasum "$RUNNER_TEMP/$1/Botkins.app/main.jsbundle"
+          }
+          build new
+          git checkout -q origin/main -- mobile/src && python3 ci-tmp/arm.py src
+          build old
+      - run: bash ci-tmp/probe.sh
