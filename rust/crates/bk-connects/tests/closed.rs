@@ -96,7 +96,7 @@ struct World {
     told: Arc<Told>,
     clock: Arc<AtomicI64>,
     turns: AtomicUsize,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 /// One chat with a turn of the bot under way.
@@ -107,11 +107,14 @@ struct Talk<'a> {
     turn: Arc<Turn>,
 }
 
+fn open(dir: &std::path::Path) -> Arc<Workspace> {
+    let opening = Opening { dir: dir.into(), version: "1.0.0".into(), host: Arc::new(Headless::default()), scrub: None, closing: CancellationToken::new() };
+    Workspace::open(opening).expect("a workspace")
+}
+
 fn world() -> World {
     let dir = tempfile::tempdir().expect("a temporary folder");
-    let opening =
-        Opening { dir: dir.path().into(), version: "1.0.0".into(), host: Arc::new(Headless::default()), scrub: None, closing: CancellationToken::new() };
-    let ws = Workspace::open(opening).expect("a workspace");
+    let ws = open(dir.path());
     let told = Arc::new(Told::default());
     ws.put_engine(told.clone());
     for id in ["bot", "other-bot"] {
@@ -126,7 +129,7 @@ fn world() -> World {
     });
     let clock = Arc::new(AtomicI64::new(1_000_000));
     let (connects, turns) = (cards(&ws, &apps, &clock), AtomicUsize::new(0));
-    World { ws, connects, apps, told, clock, turns, _dir: dir }
+    World { ws, connects, apps, told, clock, turns, dir }
 }
 
 fn cards(ws: &Arc<Workspace>, apps: &Arc<Fake>, clock: &Arc<AtomicI64>) -> Connects {
@@ -271,6 +274,25 @@ async fn a_dismissed_card_is_settled_for_good() {
         assert_eq!(world.apps.looks(), looks, "Composio isn't asked");
         assert!(world.told().is_empty(), "dismissing starts no turn");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_card_is_closed_when_the_workspace_opens_again() {
+    let world = world();
+    let talk = world.talk();
+    let (github, gmail) = (talk.card("github").await, talk.card("gmail").await);
+    world.dismiss(&talk.chat, &github);
+    talk.withdraw(json!({"card": gmail, "reason": "You meant Slack."})).await.unwrap();
+    talk.done();
+    let before = talk.held();
+    world.ws.store().flush().await.unwrap();
+
+    let again = open(world.dir.path());
+    let held = again.read().run(&talk.run).map(|run| run.extra.list("connects").to_vec());
+    assert_eq!(held, Some(before));
+    let after = cards(&again, &world.apps, &world.clock);
+    assert_eq!(closed(&after.check(&json!(talk.chat), &json!(github)).await.unwrap()), DISMISSED);
+    assert_eq!(closed(&after.check(&json!(talk.chat), &json!(gmail)).await.unwrap()), WITHDRAWN);
 }
 
 #[tokio::test(flavor = "multi_thread")]

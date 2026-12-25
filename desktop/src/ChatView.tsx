@@ -2241,6 +2241,7 @@ function ChatViewBody({
           openMcpApp={canShowApp ? openMcpApp : undefined}
           inlineAppId={inlineAppId}
           showTools={showTools}
+          member={!owner}
           prefill={prefill}
           pickModel={canManageAgents ? pickModel : undefined}
           spaces={state.spaces}

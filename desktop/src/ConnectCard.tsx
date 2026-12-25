@@ -2,6 +2,7 @@
 // Connect asks the computer to start or join the app's sign-in and opens the page it answers in
 // the browser. Coming back to the window looks again; the computer goes on with the chat once.
 // Not now closes the card on every device, and leaves a quiet line that can still connect the app.
+// A team member sees that the computer's owner is asked: the computer refuses these calls to anyone else.
 import { useEffect, useState } from "react";
 import A2uiSurface from "./A2uiSurface";
 import { statusSurface } from "./shared/statusSurface";
@@ -13,19 +14,19 @@ import type { ConnectCard as Card } from "./types";
 
 const api = window.botkins;
 
-export function ConnectCard({ chatId, card }: { chatId: string; card: Card }) {
+export function ConnectCard({ chatId, card, member }: { chatId: string; card: Card; member?: boolean }) {
   const [busy, setBusy] = useState<"connect" | "dismiss">();
   const [error, setError] = useState("");
-  const view = connectView(card);
+  const view = connectView(card, member);
   const { state } = view;
 
   // Back from the browser: the computer looks at Composio again at once.
   useEffect(() => {
-    if (state !== "waiting") return;
+    if (member || state !== "waiting") return;
     const look = () => void api["composio.cardCheck"](chatId, card.id).catch(() => {});
     window.addEventListener("focus", look);
     return () => window.removeEventListener("focus", look);
-  }, [chatId, card.id, state]);
+  }, [member, chatId, card.id, state]);
 
   const run = async (kind: "connect" | "dismiss", call: () => Promise<unknown>) => {
     setBusy(kind);

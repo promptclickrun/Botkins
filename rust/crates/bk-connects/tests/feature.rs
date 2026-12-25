@@ -117,6 +117,7 @@ async fn every_call_of_the_javascript_handlers_is_answered() {
         "composio.removeAccount",
         "composio.cardOpen",
         "composio.cardCheck",
+        "composio.cardDismiss",
         "mcpCatalog.list",
         "mcpCatalog.add",
         "mcpCatalog.addMail",
@@ -149,7 +150,7 @@ async fn composio_calls_check_their_arguments_before_anything_is_sent() {
     assert_eq!(call(&opened, local(), "composio.connect", vec![json!("Not A Slug")]).await, Err("That app can't be found.".to_owned()));
     assert_eq!(call(&opened, local(), "composio.removeAccount", vec![json!("gmail"), json!("")]).await, Err("That account can't be found.".to_owned()));
     assert_eq!(call(&opened, local(), "composio.connected", vec![]).await, Err("Sign in with Composio first.".to_owned()));
-    for method in ["composio.cardOpen", "composio.cardCheck"] {
+    for method in ["composio.cardOpen", "composio.cardCheck", "composio.cardDismiss"] {
         assert_eq!(call(&opened, local(), method, vec![json!("c1"), json!("card")]).await, Err("That card can't be found.".to_owned()));
     }
 }

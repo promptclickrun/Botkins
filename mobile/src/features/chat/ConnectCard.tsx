@@ -21,7 +21,7 @@ export function ConnectCard({ chatId, card, close }: { chatId: string; card: Car
   const member = useHostMember(parseScopedId(chatId)?.hostId);
   const online = useOnline();
   const [busy, setBusy] = useState<"connect" | "dismiss">();
-  const view = connectView(card);
+  const view = connectView(card, member);
   const { state } = view;
   const look = () => void api["composio.cardCheck"](chatId, card.id).catch(() => {});
 
@@ -58,7 +58,7 @@ export function ConnectCard({ chatId, card, close }: { chatId: string; card: Car
   if (state === "dismissed" || state === "withdrawn") return (
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space.md, minHeight: 44 }}>
       <T variant="footnote" color="ink2" accessibilityLiveRegion="polite" style={{ flexShrink: 1 }}><T variant="footnote" weight="600" color="ink2">{view.title}</T> {view.line}</T>
-      {!member && view.button && (
+      {view.button && (
         <Tap accessibilityRole="button" accessibilityLabel={view.button + ", " + card.name} disabled={!!busy || !online} onPress={() => void connect()}
           style={{ minHeight: 44, justifyContent: "center", opacity: busy || !online ? 0.6 : 1 }}>
           <T variant="footnote" weight="600" color="accentText">{view.button}</T>
@@ -67,8 +67,7 @@ export function ConnectCard({ chatId, card, close }: { chatId: string; card: Car
     </View>
   );
   const done = state === "connected";
-  const line = member && view.button ? "Waiting for the computer's owner to connect " + card.name + "."
-    : state === "sign_in" && !card.note ? "Sign in with Composio in Marketplace › Apps on the computer first." : view.line;
+  const line = !member && state === "sign_in" && !card.note ? "Sign in with Composio in Marketplace › Apps on the computer first." : view.line;
   const body = (
     <View
       accessible={false}
@@ -81,7 +80,7 @@ export function ConnectCard({ chatId, card, close }: { chatId: string; card: Car
       </View>
     </View>
   );
-  if (member || !view.dismiss) return body;
+  if (!view.dismiss) return body;
   // Not held back by Connect: the person can change their mind while the page is being made.
   const notNow = <Button wide={!!view.button} title={NOT_NOW} variant="secondary" loading={busy === "dismiss"} disabled={busy === "dismiss" || !online}
     onPress={() => void dismiss()} accessibilityLabel={NOT_NOW + ", " + card.name} />;
