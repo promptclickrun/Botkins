@@ -1152,65 +1152,6 @@ dialog.new-bot-sheet > .sectionhead {
   font-size: calc(12px * var(--text-scale));
 }
 
-/* --------------------------------------------------------------- Bot Studio */
-/* A sheet over whatever opened it: a stage with the Botkin, then its characters and 7 palettes. */
-dialog.bot-studio {
-  width: min(580px, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
-  padding: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  border: 0;
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow);
-}
-dialog.bot-studio:not([open]) {
-  display: none;
-}
-.studio-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 16px 8px 24px;
-  flex: none;
-}
-.studio-head h2 {
-  font-size: calc(19px * var(--text-scale));
-}
-.studio-close {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-sm);
-  color: var(--muted);
-}
-.bot-studio .look-picker {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 4px 24px 18px;
-}
-/* The preview stays in view while the controls under it scroll, as on the phone, so a color
-   change shows while the picker is dragged. */
-.bot-studio .look-stage {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  box-shadow: 0 -4px 0 var(--surface);
-}
-.studio-foot {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 12px 20px 14px;
-  border-top: 1px solid var(--line);
-  flex: none;
-}
-.studio-foot .set-button {
-  min-width: 84px;
-  min-height: 34px;
-}
-
 /* ------------------------------------------------------------ welcome */
 /* The first-run screens: the Botkins illustration fills one side to the window's edge, the
    words and providers sit on the canvas beside it. */

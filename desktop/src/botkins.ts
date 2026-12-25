@@ -27,6 +27,8 @@ export const HEADS: Head[] = Object.entries(sources)
 const heads = new Map(HEADS.map((head) => [head.id, head]));
 const headFor = (id: string) => heads.get(RETIRED_HEADS[id]?.[0] ?? id) ?? getFaces().get(id);
 export const hasHead = (id: string) => !!headFor(id);
+/** A character with its drawing, a downloaded one too. */
+export const headOf = (id: string) => headFor(id) ?? HEADS[0];
 /** A look as the computer it is sent to can save it. Without `capabilities`, that is this computer. */
 export const lookFor = (capabilities: readonly string[] | undefined, look: BotLook): BotLook => (capabilities ? hostLook(look, capabilities) : look);
 

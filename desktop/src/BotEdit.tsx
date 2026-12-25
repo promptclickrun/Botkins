@@ -8,7 +8,8 @@ import {
 } from "lucide-react";
 import { Switch } from "glisse";
 import { BotAvatar } from "./Avatar";
-import { BotStudio } from "./BotStudio";
+import { BotStudio, StudioLeft } from "./BotStudio";
+import type { Draft } from "./shared/botStudio";
 import { avatarHost } from "./GenerateAvatar";
 import { lookFor, lookOf } from "./botkins";
 import { AGENT_BUBBLE_SWATCHES, inkOn } from "./themes";
@@ -31,7 +32,7 @@ import { counted, type BotDetail } from "./botPageModel";
 import { botVoiceSummary } from "./botVoice";
 import { EDIT_GROUPS, EDIT_MORE, EDIT_TITLES, type EditRow } from "./shared/botSpace";
 import { FaceRow } from "./face/FaceRow";
-import type { Bot, Catalog, State } from "./types";
+import type { BotLook, Bot, Catalog, State } from "./types";
 import { More, errorText } from "./SettingsRows";
 import "./integrations.css";
 import "./agents.css";
@@ -229,7 +230,7 @@ export function BotEditDetail({ state, bot, actions, detail, proactiveSetup, rou
         </>
       )}
       {detail === "voice" && <BotVoiceCard bot={bot} showVoiceContext={may.voiceContext} />}
-      {(detail === "look" || detail === "identity" || detail === "instructions") && <BotFields key={detail} state={state} bot={bot} part={detail} fail={actions.fail} />}
+      {(detail === "look" || detail === "identity" || detail === "instructions") && <BotFields key={bot.id + detail} state={state} bot={bot} part={detail} fail={actions.fail} />}
       {detail === "vault" && <BotCredentials bot={bot} />}
       {detail === "memory" && <section className="profile-card"><BotMemory bot={bot} state={state} /></section>}
       {(detail === "files" || detail === "personality") && (
@@ -256,6 +257,8 @@ function BotFields({ state, bot, part, fail }: { state: State; bot: Bot; part: k
   const [draft, setDraft] = useState(initial);
   const [customBubbleHex, setCustomBubbleHex] = useState(bot.bubbleColor || AGENT_BUBBLE_SWATCHES[1].hex);
   const [studio, setStudio] = useState(false);
+  // A look left in Bot Studio without Save.
+  const [left, setLeft] = useState<Draft<BotLook>>();
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const bubbles = document.documentElement.dataset.agentMessages === "bubbles";
@@ -296,7 +299,7 @@ function BotFields({ state, bot, part, fail }: { state: State; bot: Bot; part: k
     >
       {part === "look" && (
         <>
-          <button type="button" className="bot-look" aria-haspopup="dialog" aria-label="Change character and palette" onClick={() => setStudio(true)}>
+          <button type="button" className="bot-look" aria-haspopup="dialog" aria-label="Change character and palette" onClick={() => { setLeft(undefined); setStudio(true); }}>
             <BotAvatar look={lookOf(bot)} size={132} />
             <span>Change</span>
           </button>
@@ -305,11 +308,13 @@ function BotFields({ state, bot, part, fail }: { state: State; bot: Bot; part: k
               generator={avatarHost(state.remote, bot.hostId)}
               downloads={!state.remote?.using || state.remote.using.capabilities.includes("downloadable-faces-v1")}
               value={lookOf(bot)}
+              restored={left}
               saving={saving}
-              cancel={() => setStudio(false)}
-              save={(look) => void update({ look: lookFor((state.remote?.unified ? state.remote.unifiedHosts?.find((h) => h.id === bot.hostId) : state.remote?.using)?.capabilities, look) }).then((done) => done && setStudio(false))}
+              cancel={(draft) => { setLeft(draft); setStudio(false); }}
+              save={(look) => void update({ look: lookFor((state.remote?.unified ? state.remote.unifiedHosts?.find((h) => h.id === bot.hostId) : state.remote?.using)?.capabilities, look) }).then((done) => { if (done) { setLeft(undefined); setStudio(false); } })}
             />
           )}
+          {left && !studio && <StudioLeft undo={() => setStudio(true)} />}
           <div className="profile-bubble-field">
             <div className="profile-bubble-head">
               <span>Message bubble color</span>

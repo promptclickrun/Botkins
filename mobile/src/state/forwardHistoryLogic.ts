@@ -55,6 +55,7 @@ const NON_FORWARDABLE_ROUTES = new Set([
   "remote",
   "pair/scan",
   "artifacts/gallery",
+  "bot/[id]/look",
   "open/bot/[id]",
   "open/chat/[id]",
   "open/answer",

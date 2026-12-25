@@ -116,7 +116,7 @@
 :where(:root[data-window-controls]) dialog {
   max-height: min(85vh, 100dvh - 104px);
 }
-:root[data-window-controls] body dialog:is(.bot-sheet, .bot-studio, .sketch-dialog) {
+:root[data-window-controls] body dialog:is(.bot-sheet, .sketch-dialog) {
   max-height: calc(100dvh - 104px);
 }
 :root[data-window-controls] body dialog:is(.frost-sheet, .studio-review, .goal-sheet[open]) {

@@ -1,16 +1,14 @@
-// Generate avatar: a panel that slides up over Bot Studio while the portrait stays in view above it.
-// The computer draws a character from a description. The person can try again, page back through
-// earlier tries and Save one into Yours. Saving chooses the new look in the Studio; the bot changes
-// only with the Studio's own Save. Nothing here loops or keeps time: the steps follow what the
-// computer reports, and each holds until it reports the next.
+// Generate avatar: it takes over Bot Studio's panel while the big bot stays in view above or beside it.
+// The computer draws a character from a description. The person can try again, go back to an earlier
+// try and use one, which saves it to their characters. That chooses the new look in the Studio; the
+// bot changes only with the Studio's own Save. Nothing here loops or keeps time: the steps follow what
+// the computer reports, and each holds until it reports the next.
 import { Image } from "expo-image";
-import { ChevronLeft, ChevronRight, RotateCcw, Sparkles } from "lucide-react-native";
+import { RotateCcw, Sparkles } from "lucide-react-native";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, TextInput, View, type ViewInstance } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import Animated, { FadeIn, FadeOut, ReduceMotion, SlideInDown, SlideOutDown, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Badge, Button, Chip, IconButton, radius, space, T, tint, useTheme } from "@/ui";
+import { AccessibilityInfo, ScrollView, TextInput, View, type ViewInstance } from "react-native";
+import Animated, { FadeIn, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import { Button, Chip, radius, space, T, Tap, useTheme } from "@/ui";
 import { DESCRIPTION_MAX, IDEAS, STEPS, type AvatarInput, type generateAvatar } from "../../../../desktop/src/shared/generatedAvatar";
 
 type AvatarTry = Awaited<ReturnType<typeof generateAvatar>>;
@@ -18,8 +16,6 @@ type Generate = (input: AvatarInput, signal: AbortSignal, progress?: (step: numb
 type Save = (token: string) => Promise<string>;
 
 const STEP_FILL = [30, 64, 90];
-/** The panel never gets shorter than this; the space above it gives way first. */
-const PANEL_MIN = 300;
 
 export type GenerateError = { title: string; text: string };
 export type GenerateState = { text: string; running: boolean; refining?: boolean; unchanged?: boolean; step: number; tries: AvatarTry[]; at: number; error?: GenerateError; saving: boolean };
@@ -81,7 +77,7 @@ export function useGenerateAvatar({ available, canRefine, scope, generate, save,
     setOpen(false);
   };
   const setText = (text: string) => setState((s) => ({ ...s, text: text.slice(0, DESCRIPTION_MAX) }));
-  const page = (by: number) => setState((s) => ({ ...s, unchanged: false, error: undefined, at: Math.max(0, Math.min(s.tries.length - 1, s.at + by)) }));
+  const show = (index: number) => setState((s) => ({ ...s, unchanged: false, error: undefined, at: Math.max(0, Math.min(s.tries.length - 1, index)) }));
 
   const start = (refining: boolean) => {
     const source = state.tries[state.at];
@@ -142,7 +138,7 @@ export function useGenerateAvatar({ available, canRefine, scope, generate, save,
       });
   };
 
-  return { shown, state, stage: stageOf(state), begin, close, setText, run: () => start(false), refine: canRefine ? () => start(true) : undefined, keep, page };
+  return { shown, state, stage: stageOf(state), begin, close, setText, run: () => start(false), refine: canRefine ? () => start(true) : undefined, keep, show };
 }
 
 /** What the portrait shows while the panel is open: the drawing in progress or the try on show. Undefined keeps the current look. */
@@ -167,92 +163,62 @@ function Drawing({ size }: { size: number }) {
   );
 }
 
-/** The line under the portrait while the panel is open. As tall as the buttons it replaces, so the panel holds still. */
-export function GeneratedCaption({ flow }: { flow: GenerateFlow }) {
-  const { control } = useTheme();
-  const pick = flow.stage === "result" ? flow.state.tries[flow.state.at] : undefined;
-  return (
-    <View accessibilityLiveRegion="polite" style={{ minHeight: control.button.sm, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm, paddingHorizontal: space.lg }}>
-      {flow.stage === "working" ? (
-        <T variant="subhead" color="muted">{flow.state.refining ? "Refining…" : "Drawing…"}</T>
-      ) : pick ? (
-        <>
-          <T variant="headline" numberOfLines={1} style={{ flexShrink: 1 }}>{pick.name}</T>
-          <View style={{ justifyContent: "center" }}>
-            <Badge label="New" tone="success" />
-          </View>
-        </>
-      ) : (
-        <T variant="subhead" color="muted">Current look</T>
-      )}
-    </View>
-  );
-}
-
-/** The panel and its scrim. `top` is where the portrait ends, measured from the top of this overlay. The caller makes the overlay modal for VoiceOver. */
-export function GeneratePanel({ flow, top }: { flow: GenerateFlow; top: number }) {
-  const { colors, dark } = useTheme();
-  const insets = useSafeAreaInsets();
+/** What the panel shows while drawing: the description and ideas, the steps, or the tries. */
+export function GenerateBody({ flow, compact }: { flow: GenerateFlow; compact?: boolean }) {
   const { state, stage } = flow;
   const title = useRef<ViewInstance>(null);
   useEffect(() => {
     if (title.current) AccessibilityInfo.sendAccessibilityEvent(title.current, "focus");
   }, []);
-  const ready = canGenerate(state);
-  const enter = SlideInDown.duration(320).reduceMotion(ReduceMotion.System);
-  const leave = SlideOutDown.duration(220).reduceMotion(ReduceMotion.System);
+  return (
+    <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: space.xs, paddingBottom: space.sm, gap: space.sm }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false}>
+      {stage === "working" ? (
+        <Working step={state.step} text={state.refining ? state.tries[state.at].name : state.text} refining={state.refining} />
+      ) : (
+        <>
+          {/* With the keyboard up the field matters more than the heading. */}
+          {!compact && (
+            <View ref={title} accessible accessibilityRole="header">
+              <T variant="title3">Generate avatar</T>
+            </View>
+          )}
+          {!compact && stage === "describe" && (
+            <T variant="footnote" color="muted">Describe one character. Botkins adds the eyes and expressions.</T>
+          )}
+          {!!state.error && <Notice error={state.error} />}
+          <Description flow={flow} />
+          {stage === "describe" && (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
+              {IDEAS.map((idea) => (
+                <Chip key={idea.name} label={idea.name} selected={state.text === idea.text} onPress={() => flow.setText(idea.text)} accessibilityHint="Fills in the description" />
+              ))}
+            </View>
+          )}
+          {stage === "result" && <Tries flow={flow} />}
+          {stage === "result" && (
+            <T variant="footnote" color="muted">{state.unchanged ? "The model kept this drawing as it is." : "A face you use comes first under Character, here and on paired phones."}</T>
+          )}
+        </>
+      )}
+    </ScrollView>
+  );
+}
 
+/** The generator's buttons, where the Studio's tabs are. */
+export function GenerateFooter({ flow }: { flow: GenerateFlow }) {
+  const { state, stage } = flow;
+  const ready = canGenerate(state);
   let main: ReactNode;
   if (stage === "working") main = <Button title={state.refining ? "Refining" : "Generating"} size="lg" disabled style={{ flex: 1 }} />;
-  else if (stage === "result") main = <Button title={state.saving ? "Saving…" : "Save"} size="lg" disabled={state.saving} onPress={flow.keep} style={{ flex: 1 }} />;
+  else if (stage === "result") main = <Button title={state.saving ? "Saving…" : "Use this"} size="lg" disabled={state.saving} onPress={flow.keep} style={{ flex: 1 }} />;
   else if (stage === "error") main = <Button title="Try again" icon={RotateCcw} size="lg" disabled={!ready} onPress={flow.run} style={{ flex: 1 }} />;
   else main = <Button title="Generate" icon={Sparkles} size="lg" disabled={!ready} onPress={flow.run} style={{ flex: 1 }} />;
-
   return (
-    <KeyboardAvoidingView behavior="padding" automaticOffset style={{ flex: 1 }} pointerEvents="box-none">
-      <Animated.View entering={FadeIn.duration(200).reduceMotion(ReduceMotion.System)} exiting={FadeOut.duration(220).reduceMotion(ReduceMotion.System)} style={[StyleSheet.absoluteFill, { backgroundColor: tint(colors.shadow, dark ? 0.32 : 0.08) }]}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={flow.close} accessible={false} importantForAccessibility="no" />
-      </Animated.View>
-      <View pointerEvents="none" style={{ height: Math.max(0, top), flexShrink: 1 }} />
-      <Animated.View
-        entering={enter}
-        exiting={leave}
-        style={{ flexGrow: 1, flexBasis: 0, minHeight: PANEL_MIN, backgroundColor: colors.raised, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, borderWidth: StyleSheet.hairlineWidth, borderBottomWidth: 0, borderColor: colors.line, shadowColor: colors.shadow, shadowOpacity: dark ? 0.4 : 0.16, shadowRadius: 18, shadowOffset: { width: 0, height: -6 }, elevation: 12 }}
-      >
-        <View accessible={false} importantForAccessibility="no" style={{ alignSelf: "center", width: 38, height: 5, borderRadius: 3, backgroundColor: colors.lineStrong, marginTop: space.sm }} />
-        <View ref={title} accessible accessibilityRole="header" style={{ paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: space.xs }}>
-          <T variant="title3">Generate avatar</T>
-        </View>
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: space.xl, paddingTop: space.sm, paddingBottom: space.lg, gap: space.md }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false}>
-          {stage === "working" ? (
-            <Working step={state.step} text={state.refining ? state.tries[state.at].name : state.text} refining={state.refining} />
-          ) : (
-            <>
-              {stage === "describe" && (
-                <T variant="subhead" color="muted">Describe one character. Botkins adds the eyes and expressions.</T>
-              )}
-              {!!state.error && <Notice error={state.error} />}
-              <Description flow={flow} />
-              {stage === "describe" && (
-                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
-                  {IDEAS.map((idea) => (
-                    <Chip key={idea.name} label={idea.name} selected={state.text === idea.text} onPress={() => flow.setText(idea.text)} accessibilityHint="Fills in the description" />
-                  ))}
-                </View>
-              )}
-              {stage === "result" && <Tries flow={flow} ready={ready} />}
-              {stage === "result" && (
-                <T variant="subhead" color="muted">{state.unchanged ? "The model kept this drawing as it is." : "Saved faces appear under Yours and on phones paired with this computer."}</T>
-              )}
-            </>
-          )}
-        </ScrollView>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: Math.max(insets.bottom, space.lg), borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.line }}>
-          <Button title={state.running && state.tries.length ? "Stop" : "Cancel"} variant="ghost" size="lg" onPress={flow.close} />
-          {main}
-        </View>
-      </Animated.View>
-    </KeyboardAvoidingView>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm, paddingHorizontal: space.lg }}>
+      <Button title={state.running && state.tries.length ? "Stop" : "Cancel"} variant="secondary" size="lg" onPress={flow.close} />
+      {stage === "result" && <Button title="Try again" variant="secondary" size="lg" disabled={!ready || state.saving} onPress={flow.run} />}
+      {main}
+    </View>
   );
 }
 
@@ -325,22 +291,30 @@ function Notice({ error }: { error: GenerateError }) {
   );
 }
 
-function Tries({ flow, ready }: { flow: GenerateFlow; ready: boolean }) {
+function Tries({ flow }: { flow: GenerateFlow }) {
   const { colors } = useTheme();
   const { tries, at, saving } = flow.state;
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: space.md }}>
-      <Button title="Try again" icon={RotateCcw} variant="secondary" size="sm" disabled={!ready} onPress={flow.run} />
-      {flow.refine && <Button title="Refine" icon={Sparkles} variant="secondary" size="sm" disabled={saving} onPress={flow.refine} />}
-      {tries.length > 1 && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-          <IconButton icon={ChevronLeft} label="Previous try" disabled={at === 0 || saving} onPress={() => flow.page(-1)} color={at === 0 ? colors.faint : colors.ink} />
-          <T variant="subhead" color="muted" accessibilityLabel={"Try " + (at + 1) + " of " + tries.length}>
-            {at + 1 + " of " + tries.length}
-          </T>
-          <IconButton icon={ChevronRight} label="Next try" disabled={at === tries.length - 1 || saving} onPress={() => flow.page(1)} color={at === tries.length - 1 ? colors.faint : colors.ink} />
-        </View>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
+      {tries.length > 1 ? (
+        tries.map((made, index) => (
+          <Tap
+            key={made.token}
+            onPress={() => flow.show(index)}
+            disabled={saving}
+            feel="select"
+            accessibilityRole="radio"
+            accessibilityLabel={"Try " + (index + 1) + " of " + tries.length + ", " + made.name}
+            accessibilityState={{ selected: index === at, checked: index === at }}
+            style={{ padding: 2, borderRadius: radius.md, borderWidth: 3, borderColor: index === at ? colors.ink : "transparent" }}
+          >
+            <Image source={{ uri: made.preview }} style={{ width: 52, height: 52 }} contentFit="contain" />
+          </Tap>
+        ))
+      ) : (
+        <T variant="footnote" color="muted">You can change its colors and eyes next.</T>
       )}
+      {flow.refine && <Button title="Refine" icon={Sparkles} variant="secondary" size="sm" disabled={saving} onPress={flow.refine} />}
     </View>
   );
 }

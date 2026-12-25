@@ -111,7 +111,7 @@
 
 /* Dialogs, including custom confirmation sheets, detached menus and portalled
    pickers. Keep the existing focus traps, placement math and scrolling roots. */
-:root dialog:not(.space-opened-panel,.media-gallery,.computer-screen,.fullscreen,.screen-dialog,.frost-sheet,.studio-review),
+:root dialog:not(.space-opened-panel,.media-gallery,.computer-screen,.fullscreen,.screen-dialog,.frost-sheet,.studio-review,.bot-studio),
 :root :is(.md-sheet,.canvas-drawer,.task-drawer,.board-provenance-drawer,.a2ui-modal-dialog,.a2ui-triage-drawer,.model-dialog,.int-sheet,.space-sheet,.pick-dialog,.wiki-dialog,.app-catalog-sheet,.team-detail,.chat-confirm,.alert-dialog,.live-panel) {
   border-radius: 23px;
   border: 1px solid var(--desk-line);

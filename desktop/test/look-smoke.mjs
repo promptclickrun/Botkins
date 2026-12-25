@@ -197,11 +197,14 @@ try {
       await page.getByRole("region", { name: "Edit bot", exact: true }).getByRole("button", { name: /^Character and palette/ }).click();
       await page.getByRole("button", { name: "Change character and palette", exact: true }).click();
       await page.getByRole("dialog", { name: "Bot Studio" }).waitFor();
-      // The current characters, the seven palettes and eight color templates, and six kinds of eyes.
+      // The seven palettes and eight color templates, the current characters and six kinds of eyes.
       const studio = page.getByRole("dialog", { name: "Bot Studio" });
-      assert.equal(await studio.getByRole("radiogroup", { name: "Character" }).getByRole("radio").count(), 10);
       assert.equal(await studio.getByRole("radiogroup", { name: "Palette" }).getByRole("radio").count(), 15);
+      await studio.getByRole("tab", { name: "Character", exact: true }).click();
+      assert.equal(await studio.getByRole("radiogroup", { name: "Character" }).getByRole("radio").count(), 10);
+      await studio.getByRole("tab", { name: "Eyes", exact: true }).click();
       assert.equal(await studio.getByRole("radiogroup", { name: "Eyes" }).getByRole("radio").count(), 6);
+      await studio.getByRole("tab", { name: "Colors", exact: true }).click();
     },
     "new-chat": async () => {
       await goHome(page);

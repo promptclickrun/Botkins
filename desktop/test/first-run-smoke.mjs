@@ -144,6 +144,7 @@ try {
   await heading("Create your first bot").waitFor();
   await button("Open Bot Studio").click();
   const studio = page.getByRole("dialog", { name: "Bot Studio" });
+  await studio.getByRole("tab", { name: "Character", exact: true }).click();
   await studio.getByRole("radio", { name: /^(Drip|Wisp)$/, checked: false }).first().click();
   await studio.getByRole("button", { name: "Save", exact: true }).click();
   await page.getByRole("button", { name: /^Start from From scratch/ }).click();

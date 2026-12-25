@@ -12,7 +12,7 @@ const MOVING = {
   "ChatView.tsx": 2, // the chat header's face and a group header's faces
   "ChatSide.tsx": 1, // the chat's details panel, beside the chat
   "LiveVoice.tsx": 1, // live voice
-  "BotStudio.tsx": 1, // the look editor's preview
+  "BotStudio.tsx": 1, // Bot Studio's big bot
   "QuickChat.tsx": 1, // the active bot in Quick Chat while streaming
 };
 

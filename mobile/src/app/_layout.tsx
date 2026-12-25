@@ -358,8 +358,8 @@ export default function RootLayout() {
               <Stack.Screen name="bot/takeover" options={tall} />
               <Stack.Screen name="bot/[id]/index" options={destination} />
               <Stack.Screen name="bot/[id]/edit" options={tall} />
-              {/* Held shut: a swipe in the Studio must not drop the look. Close, Save and Back leave it. */}
-              <Stack.Screen name="bot/[id]/look" options={{ ...tall, gestureEnabled: false }} />
+              {/* Bot Studio is a full page with its own top bar. No swipe closes it, so a look isn't lost by accident. */}
+              <Stack.Screen name="bot/[id]/look" options={{ headerShown: false, presentation: "fullScreenModal", gestureEnabled: false, fullScreenGestureEnabled: false, animation: reduceMotion ? "fade" : "slide_from_bottom", contentStyle: { backgroundColor: screenBg } }} />
               <Stack.Screen name="bot/[id]/bubble" options={tall} />
               <Stack.Screen name="bot/[id]/instructions" options={tall} />
               <Stack.Screen name="bot/[id]/memory" options={tall} />

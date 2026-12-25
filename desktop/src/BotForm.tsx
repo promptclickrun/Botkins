@@ -1,7 +1,8 @@
 import { type ReactNode, type Ref, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react";
 import { ArrowLeft, Bot as BotIcon, ChevronRight, Download, Ellipsis, Expand, Laptop, Layers, LayoutTemplate, Package, Pencil, Plus, Shuffle, Trash2, Upload } from "lucide-react";
 import { Button } from "glisse";
-import { BotStudio } from "./BotStudio";
+import { BotStudio, StudioLeft } from "./BotStudio";
+import type { Draft } from "./shared/botStudio";
 import { avatarHost } from "./GenerateAvatar";
 import { getFaces } from "./downloadedFaces";
 import { BotAvatar } from "./Avatar";
@@ -66,6 +67,13 @@ export default function BotForm({
   const lostTarget = targetHost !== "local" && !onlineUnifiedHosts.some(h => h.id === targetHost);
   const [busy, setBusy] = useState(false);
   const [studio, setStudio] = useState(false);
+  // A look left in Bot Studio without Save.
+  const [left, setLeft] = useState<Draft<BotLook>>();
+  // Opening it anew starts from the look shown; only Undo takes the left one back.
+  const openStudio = () => {
+    setLeft(undefined);
+    setStudio(true);
+  };
   const [expanded, setExpanded] = useState(false);
   const [showIncluded, setShowIncluded] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -170,13 +178,14 @@ export default function BotForm({
         <div className="botform-body">
           <div className="botform-side">
             <div className="botform-face">
-              <button type="button" className="botform-avatar" aria-label="Open Bot Studio" onClick={() => setStudio(true)}>
+              <button type="button" className="botform-avatar" aria-label="Open Bot Studio" onClick={openStudio}>
                 <BotAvatar look={look} size={120} />
               </button>
               <div className="botform-look-actions">
-                <button type="button" className="set-button" onClick={() => setStudio(true)}><Pencil size={15} /> Customize</button>
+                <button type="button" className="set-button" onClick={openStudio}><Pencil size={15} /> Customize</button>
                 <button type="button" className="set-button" aria-label="Shuffle look" title="Shuffle look" onClick={shuffle}><Shuffle size={16} /></button>
               </div>
+              {left && !studio && <StudioLeft undo={() => setStudio(true)} />}
             </div>
             <div className="botform-options">
               <button type="button" className="botform-option" aria-haspopup="dialog" onClick={() => setPicking(true)}>
@@ -267,8 +276,9 @@ export default function BotForm({
           generator={avatarHost(remote, targetHost)}
           downloads={!remote?.using || remote.using.capabilities.includes("downloadable-faces-v1")}
           value={look}
-          cancel={() => setStudio(false)}
-          save={(v) => { setLook(v); setStudio(false); }}
+          restored={left}
+          cancel={(draft) => { setLeft(draft); setStudio(false); }}
+          save={(v) => { setLook(v); setLeft(undefined); setStudio(false); }}
         />
       )}
     </>

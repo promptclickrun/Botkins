@@ -3,16 +3,15 @@ import type { MarketFace } from "../desktop/link/face-market.mjs";
 import { setFaces, useFaces } from "./downloadedFaces";
 import { useAsk } from "./Pages";
 
+/** More characters to download. Bot Studio shows it in place of its grid. */
 export function FaceMarket({ select, supported }: { select: (id: string) => void; supported: boolean }) {
   const installed = useFaces();
   const downloads = [...installed.values()].filter(face => !face.generated);
-  const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<MarketFace[]>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [retry, setRetry] = useState(0);
   useEffect(() => {
-    if (!open) return;
     let active = true;
     setError("");
     setRows(undefined);
@@ -27,7 +26,7 @@ export function FaceMarket({ select, supported }: { select: (id: string) => void
     return () => {
       active = false;
     };
-  }, [open, retry]);
+  }, [retry]);
   const dialogs = useAsk();
   async function change(id: string, remove: boolean, name = "") {
     if (remove && (await dialogs.ask({ title: `Remove “${name}”?`, body: "Bots using it show a built-in face until you download it again.", confirm: "Remove", danger: true })) === null) return;
@@ -45,53 +44,46 @@ export function FaceMarket({ select, supported }: { select: (id: string) => void
   return (
     <section className="face-market">
       {dialogs.node}
-      <button type="button" className="set-button" aria-expanded={open} onClick={() => setOpen(!open)}>
-        More faces
-      </button>
-      {open && (
-        <div>
-          {!supported && <p>Update the connected computer to use downloaded faces.</p>}
-          {downloads.length > 0 && (
-            <>
-              <h4>Downloaded on this computer</h4>
-              {downloads.map((face) => (
-                <div className="face-market-row" key={face.id}>
-                  <span>{face.name}</span>
-                  <button type="button" className="set-button" disabled={!!busy} aria-label={"Remove " + face.name} onClick={() => void change(face.id, true, face.name)}>
-                    Remove
-                  </button>
-                </div>
-              ))}
-            </>
-          )}
-          {error && (
-            <p role="alert">
-              {error}{" "}
-              <button type="button" onClick={() => setRetry(retry + 1)}>
-                Retry
-              </button>
-            </p>
-          )}
-          {!rows && !error && <p role="status">Loading faces…</p>}
-          {rows?.map((face) => (
-            <div className="face-market-row" key={face.key}>
-              <img src={face.preview} loading="lazy" width="48" height="48" alt="" />
-              <span>
-                {face.name}
-                <small>{face.collection}</small>
-              </span>
-              <button
-                type="button"
-                className="set-button"
-                disabled={!!busy || (installed.has(face.key) && !supported)}
-                onClick={() => (installed.has(face.key) ? select(face.key) : void change(face.key, false))}
-              >
-                {busy === face.key ? "Downloading…" : installed.has(face.key) ? "Use face" : "Download"}
+      {!supported && <p>Update the connected computer to use downloaded faces.</p>}
+      {downloads.length > 0 && (
+        <>
+          <h4>Downloaded on this computer</h4>
+          {downloads.map((face) => (
+            <div className="face-market-row" key={face.id}>
+              <span>{face.name}</span>
+              <button type="button" className="set-button" disabled={!!busy} aria-label={"Remove " + face.name} onClick={() => void change(face.id, true, face.name)}>
+                Remove
               </button>
             </div>
           ))}
-        </div>
+        </>
       )}
+      {error && (
+        <p role="alert">
+          {error}{" "}
+          <button type="button" onClick={() => setRetry(retry + 1)}>
+            Retry
+          </button>
+        </p>
+      )}
+      {!rows && !error && <p role="status">Loading faces…</p>}
+      {rows?.map((face) => (
+        <div className="face-market-row" key={face.key}>
+          <img src={face.preview} loading="lazy" width="48" height="48" alt="" />
+          <span>
+            {face.name}
+            <small>{face.collection}</small>
+          </span>
+          <button
+            type="button"
+            className="set-button"
+            disabled={!!busy || (installed.has(face.key) && !supported)}
+            onClick={() => (installed.has(face.key) ? select(face.key) : void change(face.key, false))}
+          >
+            {busy === face.key ? "Downloading…" : installed.has(face.key) ? "Use face" : "Download"}
+          </button>
+        </div>
+      ))}
     </section>
   );
 }

@@ -64,7 +64,7 @@ try {
   // The Botkin opens Bot Studio in its own sheet, on the template's character.
   await dialog.getByRole("button", { name: "Open Bot Studio", exact: true }).click();
   const studio = page.getByRole("dialog", { name: "Bot Studio" });
-  const preview = studio.locator(".look-preview .bot-avatar");
+  const preview = studio.locator(".bs-preview .bot-avatar");
   // The motion engine advances the pose on animation frames. Only blinks use Web Animations.
   const moving = () => preview.locator(".botkin-head").evaluate(async head => {
     const before = head.style.transform;
@@ -74,10 +74,13 @@ try {
   const trackCount = () => preview.evaluate((avatar) => avatar.getAnimations({ subtree: true }).length);
   const characters = studio.getByRole("radiogroup", { name: "Character" });
   const palettes = studio.getByRole("radiogroup", { name: "Palette" });
-  // All characters share a grid. The seven palettes and eight color templates share a row.
-  await expect(characters.getByRole("radio")).toHaveCount(10);
+  const eyes = studio.getByRole("radiogroup", { name: "Eyes" });
+  const parts = studio.getByRole("radiogroup", { name: "Part to color" });
+  const tab = (name) => studio.getByRole("tab", { name, exact: true }).click();
+  // Character, Eyes and Colors share the panel. It opens on the seven palettes and eight color templates.
   await expect(palettes.getByRole("radio")).toHaveCount(15);
-  assert.equal(await studio.getByRole("tab").count(), 0, "no pack tabs");
+  await tab("Character");
+  await expect(characters.getByRole("radio")).toHaveCount(10);
   // The template's own character was retired; Ripple took its place (desktop/link/botkin-heads.mjs).
   await expect(characters.getByRole("radio", { name: "Ripple", exact: true })).toHaveAttribute("aria-checked", "true");
   // Arrow keys move through the characters (they are in the kit's order: …, ripple, wisp).
@@ -85,8 +88,10 @@ try {
   await page.keyboard.press("ArrowRight");
   await expect(characters.getByRole("radio", { name: "Wisp", exact: true })).toHaveAttribute("aria-checked", "true");
   await characters.getByRole("radio", { name: "Dune", exact: true }).click();
+  await tab("Colors");
   await palettes.getByRole("radio", { name: "Bluebell", exact: true }).click();
   await expect(studio.locator(".look-name")).toHaveText("Dune");
+  await tab("Character");
   // At rest the preview takes one breath on a shared 30-second beat (src/shared/avatarRest.ts); its picker
   // thumbnails hold still, and a breath stops when scrolled away. It obeys the system preference and plays a reaction just once.
   const breath = { timeout: 35000, intervals: [100] };
@@ -105,12 +110,13 @@ try {
   await expect.poll(trackCount).toBe(0);
   await expect.poll(moving).toBe(false);
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await studio.getByRole("button", { name: /^Preview:/ }).click();
+  // A click beside the bot's parts plays a reaction.
+  await studio.getByRole("button", { name: /^Preview:/ }).click({ position: { x: 4, y: 4 } });
   await expect(preview).toHaveAttribute("data-state", "like");
   await expect.poll(moving).toBe(true);
   await expect(preview).toHaveAttribute("data-state", "idle");
   await studio.getByRole("button", { name: "Generate avatar", exact: true }).click();
-  const generator = page.getByRole("dialog", { name: "Generate avatar" });
+  const generator = studio.getByRole("form", { name: "Generate avatar" });
   const draw = generator.getByRole("button", { name: "Generate", exact: true });
   assert.ok(await draw.isDisabled());
   await generator.getByRole("button", { name: "Ginger kitten" }).click();
@@ -118,14 +124,18 @@ try {
   await page.keyboard.press("Escape");
   await generator.waitFor({ state: "hidden" });
   await expect(characters.getByRole("radio", { checked: true })).toHaveAccessibleName("Dune");
+  const look = () => studio.getByRole("button", { name: /^Preview:/ }).getAttribute("aria-label");
+  const before = await look();
   await studio.getByRole("button", { name: "Shuffle", exact: true }).click();
-  await expect
-    .poll(async () => [await studio.locator(".look-name").textContent(), await palettes.getByRole("radio", { checked: true }).textContent()])
-    .not.toEqual(["Dune", "Bluebell"]);
+  await expect.poll(look).not.toBe(before);
+  // Undo takes back the shuffle.
+  await studio.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(look).toBe(before);
   await characters.getByRole("radio", { name: "Wisp", exact: true }).click();
+  await tab("Colors");
   await palettes.getByRole("radio", { name: "Bluebell", exact: true }).click();
   // Eyes: six, each drawn on the current character.
-  const eyes = studio.getByRole("radiogroup", { name: "Eyes" });
+  await tab("Eyes");
   const shellImage = preview.locator("img");
   await expect(eyes.getByRole("radio")).toHaveCount(6);
   // Shuffle may have picked eyes too, and a character or palette keeps them.
@@ -139,36 +149,59 @@ try {
   await expect(eyes.getByRole("radio", { name: "Wink", exact: true })).toHaveAttribute("aria-checked", "true");
   await expect(eyeMarks).toHaveCount(1);
   assert.equal(await shellImage.getAttribute("src"), originalShell, "the new expression uses the same shell");
-  // A palette fills the four color slots; changing one makes the colors the bot's own.
+  // A palette fills the four parts; changing one makes the colors the bot's own.
+  await tab("Colors");
   await palettes.getByRole("radio", { name: "Fern", exact: true }).click();
-  const slots = studio.getByRole("group", { name: "Custom colors" });
-  await expect(slots.getByRole("button")).toHaveCount(4);
-  await expect(slots.getByRole("button", { name: "Accent color, #dfae52", exact: true })).toBeVisible();
+  await expect(parts.getByRole("radio")).toHaveCount(5);
+  await expect(parts.getByRole("radio", { name: "Accent color, #dfae52", exact: true })).toBeVisible();
   const fernShell = await shellImage.getAttribute("src");
-  await slots.getByRole("button", { name: "Shell color, #748848", exact: true }).click();
-  const shell = page.getByRole("dialog", { name: "Shell color", exact: true });
-  await expect(shell).toBeVisible();
-  await expect(shell.getByRole("slider", { name: "Shell saturation and brightness" })).toBeFocused();
-  await expect(shell.getByRole("slider", { name: "Shell hue" })).toBeVisible();
-  // The hex field takes the short form too.
-  await shell.getByLabel("Hex", { exact: true }).fill("#36c");
-  await expect(slots.getByRole("button", { name: "Shell color, #3366cc", exact: true })).toBeVisible();
+  // A click on Wisp's faceplate, between its eyes, opens the face color.
+  const art = await preview.boundingBox();
+  await studio.getByRole("button", { name: /^Preview:/ }).click({ position: { x: art.width * (126 / 256), y: art.height * (176 / 256) } });
+  await expect(parts.getByRole("radio", { checked: true })).toHaveAccessibleName(/^Face color/);
+  await parts.getByRole("radio", { name: "Body color, #748848", exact: true }).click();
+  await expect(studio.getByRole("slider", { name: "Body color", exact: true })).toBeVisible();
+  await expect(studio.getByRole("slider", { name: "Body brightness", exact: true })).toBeVisible();
+  // The color code takes the short form too.
+  const code = studio.getByLabel("Color code", { exact: true });
+  await code.fill("#36c");
+  await code.press("Enter");
+  await expect(parts.getByRole("radio", { name: "Body color, #3366cc", exact: true })).toBeVisible();
   await expect.poll(() => shellImage.getAttribute("src")).not.toBe(fernShell);
-  await expect(palettes.getByRole("radio", { checked: true })).toHaveCount(0);
-  // Arrow keys move the square's point: down is darker, and up comes back.
-  const square = shell.getByRole("slider", { name: "Shell saturation and brightness" });
-  await square.press("ArrowDown");
-  await expect(shell.getByLabel("Hex", { exact: true })).not.toHaveValue("#3366cc");
-  await square.press("ArrowUp");
-  await expect(shell.getByLabel("Hex", { exact: true })).toHaveValue("#3366cc");
-  await shell.getByLabel("Hex", { exact: true }).fill("#3e4f86");
+  // Arrow keys move a slider, and each press is a step Undo takes back.
+  const brightness = studio.getByRole("slider", { name: "Body brightness", exact: true });
+  await brightness.press("ArrowLeft");
+  await expect(code).not.toHaveValue("#3366CC");
+  await studio.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(code).toHaveValue("#3366CC");
+  await code.fill("#3e4f86");
+  await code.press("Enter");
   await shoot("create-bot-colors");
-  // Escape closes only the color picker.
-  await page.keyboard.press("Escape");
-  await expect(shell).toBeHidden();
-  await expect(studio).toBeVisible();
+  await tab("Eyes");
   await expect(eyes.getByRole("radio", { name: "Wink", exact: true })).toHaveAttribute("aria-checked", "true");
   await shoot("create-bot-picker");
+  // Cancel offers the look back.
+  await studio.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(studio).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(parts.getByRole("radio", { name: "Body color, #3e4f86", exact: true })).toBeVisible();
+  // After Cancel and Shuffle, Customize starts from the look shown, not the one left.
+  await studio.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialog.getByRole("button", { name: "Shuffle look", exact: true }).click();
+  await dialog.getByRole("button", { name: "Customize", exact: true }).click();
+  await expect(studio.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
+  await studio.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialog.getByRole("button", { name: "Customize", exact: true }).click();
+  await tab("Character");
+  await characters.getByRole("radio", { name: "Wisp", exact: true }).click();
+  await tab("Colors");
+  await palettes.getByRole("radio", { name: "Fern", exact: true }).click();
+  await tab("Eyes");
+  await eyes.getByRole("radio", { name: "Wink", exact: true }).click();
+  await tab("Colors");
+  await parts.getByRole("radio", { name: /^Body color/ }).click();
+  await code.fill("#3e4f86");
+  await code.press("Enter");
   await studio.getByRole("button", { name: "Save", exact: true }).click();
   await expect(studio).toHaveCount(0);
   await dialog.getByLabel("Name", { exact: true }).fill("Ranger");
@@ -262,9 +295,13 @@ try {
   await main.getByRole("button", { name: "Change character and palette", exact: true }).click();
   const editor = page.getByRole("dialog", { name: "Bot Studio" });
   await expect(editor.getByRole("button", { name: "Generate avatar" })).toBeEnabled();
+  const editorTab = (name) => editor.getByRole("tab", { name, exact: true }).click();
+  await editorTab("Character");
   await expect(editor.getByRole("radiogroup", { name: "Character" }).getByRole("radio", { name: "Wisp", exact: true })).toHaveAttribute("aria-checked", "true");
+  await editorTab("Eyes");
   await expect(editor.getByRole("radiogroup", { name: "Eyes" }).getByRole("radio", { name: "Wink", exact: true })).toHaveAttribute("aria-checked", "true");
-  await expect(editor.getByRole("group", { name: "Custom colors" }).getByRole("button", { name: "Shell color, #3e4f86", exact: true })).toBeVisible();
+  await editorTab("Colors");
+  await expect(editor.getByRole("radio", { name: "Body color, #3e4f86", exact: true })).toBeVisible();
   await editor.getByRole("radiogroup", { name: "Palette" }).getByRole("radio", { name: "Fig", exact: true }).click();
   await shoot("edit-avatar");
   await editor.getByRole("button", { name: "Save", exact: true }).click();
