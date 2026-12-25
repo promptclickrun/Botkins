@@ -339,7 +339,15 @@ impl TurnEngine {
         self.break_cache(ws, &mut ws.write(), &turn.chat_id, reason, &choice);
     }
 
-    /// The session summarized its own conversation: its next turn begins from the current prompt.
+    /// Whether the model's cache of a chat's session ran out for sure: the provider says how long it lasts, and the last
+    /// request was longer ago.
+    pub(crate) fn cache_is_gone(&self, chat: &str, session: &str) -> bool {
+        let last = self.caches.lock().store.latest_main(chat);
+        last.is_some_and(|row| row.session_id.as_deref() == Some(session) && !row.estimated && row.expires_at.is_some_and(|expires| now_ms() >= expires))
+    }
+
+    /// The session summarized its own conversation: its next turn begins from the current prompt, unless the harness
+    /// says that a request of this turn did already ([`bk_proto::session::PROMPT_RENEWED`]).
     pub(crate) fn compacted(&self, ws: &Workspace, turn: &Turn, open: &crate::harness::Open) {
         self.records().stale(&format!("{HARNESS}:{}", open.id));
         self.note_cache_break(ws, turn, "compaction");

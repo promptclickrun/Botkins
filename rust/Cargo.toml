@@ -25,6 +25,11 @@ thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "process", "signal", "fs"] }
 tracing = "0.1"
 
+# Every file in a tests folder is a program of its own, and there are hundreds. With debug data each is about six times as
+# large, and a full test build fills a disk. A panic still names its file and line. For a debugger: CARGO_PROFILE_DEV_DEBUG=2.
+[profile.dev]
+debug = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 4

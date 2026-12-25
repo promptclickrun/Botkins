@@ -1,4 +1,5 @@
 import { DemoImages, IMAGE_TURN } from "./mock-images.mjs";
+import { PAGE_PATH, PAGE_TURN, pageHtml, pagePicture, pagesOn } from "./mock-pages.mjs";
 import { defaultLook } from "./botkin-heads.mjs";
 import { decide as decideLearning, hostAllows, ownerBot } from "./learning-rules.mjs";
 import { setReaction } from "./message-reactions.mjs";
@@ -422,6 +423,14 @@ export function seed() {
       messages: [
         message("user", "Compare the three closest competitors on price.", 26 * 60 + 4, { runId: "run-market" }),
         message("assistant", "All three sit between $12 and $20 per seat. Two bill yearly only.", 26 * 60, { runId: "run-market" }),
+      ],
+    },
+    // An HTML page a bot sent ("page-preview-v1"), with three versions (mock-pages.mjs).
+    {
+      id: "chat-covers", botId: "bot-mira", title: "Launch covers", time: t - 27 * HOUR,
+      messages: [
+        message("user", "Show me the cover drafts", 27 * 60 + 3),
+        message("assistant", "Here are the three drafts on one page.\n\nMEDIA:" + PAGE_PATH, 27 * 60),
       ],
     },
     // A chat several people write in ("people-avatars-v1"): the owner, two members (dev-host.mjs puts
@@ -1255,6 +1264,11 @@ function demoArtifacts(state) {
     add(botId, "/Users/demo/Code/website/out/index.html", "file", "text/html", "<!doctype html><title>Demo</title><h1>Built page</h1>\n", "tool", 20, { parent: folder.id });
     add(botId, "/Users/demo/Code/website/out/notes.txt", "file", "text/plain", "Built by the demo bot.\n", "tool", 20, { parent: folder.id });
     add(botId, "/Users/demo/Code/website/out/assets", "folder", "inode/directory", null, "tool", 20, { parent: folder.id });
+    if (botId === "bot-mira") {
+      const page = add(botId, PAGE_PATH, "file", "text/html", pageHtml(3), "media", 27 * 60, { noChat: true });
+      Object.assign(page, { chatId: "chat-covers", chatTitle: "Launch covers", messageIndex: 1, ...(pagesOn() && { pageVersions: 3 }) });
+      items.at(-1).versions = [1, 2, 3].map((version) => ({ version, time: t - (30 - version) * HOUR, data: Buffer.from(pageHtml(version)) }));
+    }
     // Enough of them for a second page.
     for (let n = 1; n <= 55; n++) add(botId, "/Users/demo/Documents/Reports/report-" + String(n).padStart(2, "0") + ".md", "file", "text/markdown", "# Report " + n + "\n\nMade up by the demo computer.\n", "tool", 300 + n * 60);
   }
@@ -1696,7 +1710,7 @@ export class MockBackend {
     // What this stand-in app supports itself, beyond the link's own list.
     // "files-v1": a file out and in as text, without a dialog. "folders-v1": the folder browser.
     // "artifacts-v1": what the bots made or were given, from an index the app keeps (here: made up).
-    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "orchestration-rules-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "continuity-v1", ...(process.env.BOTKINS_DEV_MEMORY_IMPORT === "off" ? [] : ["memory-import-v1"]), ...(process.env.BOTKINS_DEV_TIMEZONES === "off" ? [] : ["timezones-v1"]), "people-graph-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", ...(process.env.BOTKINS_DEV_MODELS_REFRESH === "off" ? [] : ["models-refresh-v1"]), ...(process.env.BOTKINS_DEV_PROVIDER_CLI_UPDATE === "off" ? [] : ["provider-cli-update-v1"]), "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "project-notebook-v1", "artifacts-v1", "secure-input-v1", "chat-title-regeneration-v1", "chat-updates-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1", "chatgpt-banked-resets-v1"])];
+    this.capabilities = ["main-chat-v1", SYNC_SETTINGS_CAP, WORK_IN_CHAT_CAP, CHAT_DISPLAY_SWITCHES_CAP, "message-reactions-v1", "client-message-id-v1", "voice-turns-v1", "voice-history-v1", "quiet-replies-v1", "routine-delivery-v1", "routine-owner-v1", ...(process.env.BOTKINS_DEV_NO_OUTPUT === "off" ? [] : ["routine-no-output-v1"]), "routine-scripts-v1", "routine-models-v1", "subagent-models-v1", "model-failover-v1", "orchestration-rules-v1", "routine-silent-v1", "routine-notify-targets-v1", "routine-self-destruct-v1", "routine-light-context-v1", "proactive-agent-v2", "proactive-learning-v1", "proactive-team-v1", "background-sync-v1", "proactive-traces-v1", "self-improvement-v1", "upkeep-v1", "continuity-v1", ...(process.env.BOTKINS_DEV_MEMORY_IMPORT === "off" ? [] : ["memory-import-v1"]), ...(process.env.BOTKINS_DEV_TIMEZONES === "off" ? [] : ["timezones-v1"]), "people-graph-v1", "bot-profile-files-v1", "bot-voice-context-v1", "feed-brief-v1", "goal-workspaces-v1", "models-v2", ...(process.env.BOTKINS_DEV_MODELS_REFRESH === "off" ? [] : ["models-refresh-v1"]), ...(process.env.BOTKINS_DEV_PROVIDER_CLI_UPDATE === "off" ? [] : ["provider-cli-update-v1"]), "fast-mode-v1", "side-pane-v1", "files-v1", "folders-v1", "project-artifacts-v1", "project-notebook-v1", "artifacts-v1", ...(pagesOn() ? ["page-preview-v1"] : []), "secure-input-v1", "chat-title-regeneration-v1", "chat-updates-v1", ...(process.env.BOTKINS_DEV_EXPORT === "off" ? [] : ["chat-export-v1"]), ...(process.env.BOTKINS_DEV_USAGE === "off" ? [] : ["provider-usage-v1", "chatgpt-banked-resets-v1"])];
     this.capabilities.push("stop-submission-v1", "chat-goal-v1", "markdown-files-v1");
     if (process.env.BOTKINS_DEV_GEOFENCES !== "off") {
       this.geofenceEvents = [];
@@ -3023,6 +3037,16 @@ export class MockBackend {
         chatNow.pane = { panels: [...before.panels.filter((panel) => panel.pinned), ...panels].slice(-8), active: table.id, ask: { seq, panelId: table.id, runId: run.id, botId: chat.botId, at } };
         reply = "I opened the side pane with a table, a chart, a website and the screen.";
       }
+      this.changed();
+    } else if (live() && PAGE_TURN.test(prompt) && chat.botId === "bot-mira") {
+      // The next version of the page, sent again: an open one is replaced in place, and its card changes.
+      const entry = this.artifacts.find((each) => each.item.path === PAGE_PATH);
+      const version = entry.versions.at(-1).version + 1;
+      entry.data = Buffer.from(pageHtml(version));
+      entry.versions.push({ version, time: now(), data: entry.data });
+      entry.item = { ...entry.item, time: now(), size: entry.data.length, version: createHash("sha256").update(entry.data).digest("hex"), ...(pagesOn() && { pageVersions: version }) };
+      reply = "Here is the next draft of the covers.\n\nMEDIA:" + PAGE_PATH;
+      this.state.artifacts.revision++;
       this.changed();
     } else if (live() && /mockups?|pictures/i.test(prompt)) {
       // Several pictures, each under a line of its own, as a bot sends mockups: each is drawn in the
@@ -7452,7 +7476,15 @@ export class MockBackend {
       // A file of a chat's workspace (files.list) is read by its whole path, as the computer reads one.
       const entry = this.artifacts.find((each) => each.item.id === id || each.item.path === id) ?? this.demoWorkspaceFile(id);
       if (!entry) throw new Error("That file isn't available any more.");
-      const data = entry.data ?? Buffer.alloc(0);
+      if (options?.versions) return { versions: (entry.versions ?? []).map(({ version, time, data }) => ({ version, time, size: data.length })).reverse() };
+      if (options?.screen) {
+        const { label, width, height, top } = options.screen;
+        this.pageScreen = label + ", " + width + " x " + height + ", " + top + " above";
+        if (!process.env.NODE_TEST_CONTEXT) console.log("Page shown on: " + this.pageScreen);
+      }
+      const saved = options?.at && entry.versions?.find((each) => each.version === options.at);
+      if (options?.at && !saved) throw new Error("That version isn't kept any more.");
+      const data = saved?.data ?? entry.data ?? Buffer.alloc(0);
       const offset = Math.min(options?.offset ?? 0, data.length);
       const end = Math.min(data.length, offset + Math.min(options?.length ?? ARTIFACT_CHUNK, ARTIFACT_CHUNK));
       return { artifact: entry.item, data: data.subarray(offset, end).toString("base64"), encoding: "base64", offset, nextOffset: end < data.length ? end : null };
@@ -7477,6 +7509,7 @@ export class MockBackend {
       // BOTKINS_DEV_THUMBS=off: a host with no display makes no small pictures (a server host).
       if (process.env.BOTKINS_DEV_THUMBS === "off") return null;
       const entry = this.artifacts.find((each) => each.item.id === id);
+      if (entry?.versions && pagesOn()) return { data: pagePicture(entry.versions.at(-1).version).toString("base64"), mime: "image/svg+xml" };
       return entry?.item.kind === "image" && entry.data ? { data: entry.data.toString("base64"), mime: entry.item.mime } : null;
     },
     // A chat's workspace files ("workspace-files-v1"): the made-up disk above, never the real one.

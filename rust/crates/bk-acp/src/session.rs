@@ -755,7 +755,12 @@ impl AgentSession for AcpSession {
     }
 
     fn opened(&self) -> Opened {
-        Opened { resumed: false, harness: self.shared.program.id.to_owned(), model: Value::Object(self.spec.lock().model.clone()) }
+        Opened {
+            resumed: false,
+            harness: self.shared.program.id.to_owned(),
+            model: Value::Object(self.spec.lock().model.clone()),
+            added: desk::added(&self.skills),
+        }
     }
 
     fn is_working(&self) -> bool {

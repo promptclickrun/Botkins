@@ -13,7 +13,7 @@ use std::{
 use async_trait::async_trait;
 use bk_gateway::chatgpt::tier_rejected;
 use bk_next::{
-    agents::{AgentSession, Desk},
+    agents::{AgentSession, Desk, desk},
     bridge::{BridgeCall, IDLE},
     failure::{Failure, Outcome, PROVIDER_EXIT, SESSION_LOST, TURN_TIMEOUT, missing_conversation},
     inventory::{ServerView, build_inventory},
@@ -242,7 +242,7 @@ impl Session {
             "sandbox": settings.sandbox,
             "baseInstructions": wire::BASE_INSTRUCTIONS,
             "config": config,
-            "developerInstructions": format!("{}{}{}", spec.instructions, self.skills.instructions, spec.context),
+            "developerInstructions": desk::preamble(spec, &self.skills),
         })
     }
 
@@ -260,9 +260,7 @@ impl Session {
         let link = self.shared.link().await?;
         let params = self.thread_params().await;
         let spec = &self.spec;
-        let signature = hex_of(
-            Sha256::digest(json!([spec.folder, spec.instructions, spec.context, self.skills.instructions, params["config"]]).to_string().as_bytes()).as_slice(),
-        );
+        let signature = hex_of(Sha256::digest(json!([spec.folder, params["developerInstructions"], params["config"]]).to_string().as_bytes()).as_slice());
         let known = (spec.established && !spec.temporary).then(|| self.shared.store.get(&self.id)).flatten();
         let mut resumed = None;
         if let Some(record) = &known
@@ -931,6 +929,7 @@ impl AgentSession for Session {
             resumed: self.spec.established && self.shared.store.get(&self.id).is_some(),
             harness: "botkins".into(),
             model: json!({"model": state.model.get("model"), "reasoningEffort": state.model.get("reasoningEffort")}),
+            added: desk::added(&self.skills),
         }
     }
 

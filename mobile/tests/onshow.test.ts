@@ -76,4 +76,7 @@ test("a page pushed from a sheet opens inside it; a sheet, and a page with none 
   // Bot Studio covers the whole window, so it keeps the status bar clear itself.
   assert.deepEqual(routes.map((route) => inSheet(routes, route.key)), [false, false, true, false, false]);
   assert.equal(inSheet(routes, "gone"), false);
+  // An HTML page covers the window, so it keeps clear of the status bar itself. Another file is a page of the sheet.
+  const file = (params: object) => [{ key: "s", name: "chat/activity" }, { key: "f", name: "artifacts/view", params }];
+  assert.deepEqual([inSheet(file({ page: "1" }), "f"), inSheet(file({}), "f")], [false, true]);
 });

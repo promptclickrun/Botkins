@@ -160,6 +160,7 @@ impl TurnEngine {
             tools: parking_lot::RwLock::new(tools.into_iter().map(|tool| (tool.name.clone(), tool)).collect::<HashMap<_, _>>()),
             hears: Hears::Usage(Arc::default(), heard.clone()),
             begun: Begun::default(),
+            renews: Default::default(),
         });
         self.open.lock().insert(id.clone(), open.clone());
         let answered = async {

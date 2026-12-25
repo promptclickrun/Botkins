@@ -41,7 +41,7 @@ use crate::{
     names::{EngineNamer, bridge_route, to_model_names},
     opencode::{Completion, OpenCodeRelay},
     plan_error::{Failure, PlanError},
-    request_prompt::{Api, leading_system_text},
+    request_prompt::{Api, leading_system_text, set_request_prompt},
     results::{ResultFilters, UNCHECKED_MESSAGE, filter_results},
     rewrite::{apply_long_cache, clamp_output},
     scrub::{TrustedPrompts, UNTRUSTED_MESSAGE, scrub_botkins_request},
@@ -348,12 +348,17 @@ impl Work {
             return Err(plan(400, "invalid_request_error", UNCHECKED_MESSAGE));
         }
         // What a compacted conversation starts with is the session's to say, and so is a summary it has already.
-        if let Some(history) = self.session.as_ref().and_then(|session| session.route.history.clone())
-            && let Some(summary) = settle_history(body, api, &*history.0).await
-        {
-            let reply = said(api, body.text("model").unwrap_or_default(), &summary);
-            self.said = Some(Answer::Whole { status: 200, headers: vec![("content-type".into(), "text/event-stream".into())], body: reply.into_bytes() });
-            return Ok(());
+        if let Some(history) = self.session.as_ref().and_then(|session| session.route.history.clone()) {
+            let answer = settle_history(body, api, &*history.0).await;
+            if let Some(summary) = answer.summary {
+                let reply = said(api, body.text("model").unwrap_or_default(), &summary);
+                self.said = Some(Answer::Whole { status: 200, headers: vec![("content-type".into(), "text/event-stream".into())], body: reply.into_bytes() });
+                return Ok(());
+            }
+            if let Some(prompt) = answer.prompt {
+                set_request_prompt(body, api, &prompt, true).map_err(|error| refused(&error.to_string()))?;
+                self.session = self.engine_id.as_deref().and_then(|id| shared.sessions.renew(id, &prompt)).or(self.session.take());
+            }
         }
         // Only the newest images are sent, per session and in batches so the cached prefix holds.
         let retention = self.bridge.as_deref().and_then(|bridge| shared.timings.get_retention(bridge));

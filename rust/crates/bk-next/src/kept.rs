@@ -8,10 +8,15 @@
 //!
 //! What was settled for a compaction is kept with the chat, so that every later request starts with the
 //! same text and the model's cache of it holds, also after a restart.
+//!
+//! A compaction changes the start of the conversation anyway, so the session's system prompt is renewed with
+//! it: what changed in the bot's instructions since the session began goes in there, and the notes that told
+//! of it are left out of what is kept.
 
 use std::{collections::VecDeque, sync::Arc};
 
 use bk_base::Json;
+use bk_proto::session::{PROMPT_RENEWED, Words, without_note};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -114,7 +119,8 @@ fn pieces(message: &Value) -> Vec<Piece> {
                     lines.push(format!("[Skill activated: {}]\n{text}", skill.text("name").unwrap_or_default()));
                 }
             }
-            lines.push(format!("[User]: {words}"));
+            // What such a note says is in the prompt now.
+            lines.push(format!("[User]: {}", without_note(words)));
             for file in message.list("files") {
                 let source = file.at("source");
                 let name = file.text("name").or_else(|| source.text("uri").filter(|_| source.text("type") == Some("uri")));
@@ -320,6 +326,8 @@ pub struct Compacting {
     pub(crate) handed: Option<String>,
     /// The summary of the compaction after a rest.
     pub(crate) rested: Option<String>,
+    /// The next request is the first one after a compaction.
+    renews: bool,
 }
 
 /// The bytes of text for one token of a chat: what is likely, and what is safe to reckon a limit with.
@@ -442,10 +450,29 @@ impl Session {
             let grown = checkpoint.as_ref().map_or(0, String::len).saturating_sub(ask.checkpoint.as_ref().map_or(0, String::len));
             drop(state);
             self.note("sent", (ask.bytes + grown).into(), false);
-            return HistoryAnswer { checkpoint, summary: None };
+            return HistoryAnswer { checkpoint, summary: None, prompt: self.renew() };
         }
         state.compacting.covers = ask.covers;
-        HistoryAnswer { checkpoint, summary: state.compacting.handed.clone() }
+        HistoryAnswer { checkpoint, summary: state.compacting.handed.clone(), prompt: None }
+    }
+
+    /// The system prompt with all that is current, for the first request after a compaction. The workspace hears of it.
+    fn renew(&self) -> Option<String> {
+        let prompt = {
+            let mut state = self.lock();
+            if !std::mem::take(&mut state.compacting.renews) {
+                return None;
+            }
+            let prompt = state.renewed.clone()?;
+            let spec = state.spec.as_mut()?;
+            if let Some(Words { instructions, context }) = spec.renewed.take() {
+                (spec.instructions, spec.context) = (instructions, context);
+            }
+            spec.added = None;
+            prompt
+        };
+        self.emit(PROMPT_RENEWED, json!({}), None);
+        Some(prompt)
     }
 
     /// Keeps something with the chat: what was settled for its last compaction, and how large its last request was.
@@ -511,6 +538,9 @@ impl Session {
         let keep_from = compaction.at("metadata").filled("keepID").map(str::to_owned);
         let noted = host.gateway.kept(&self.bridge).unwrap_or_default();
         let settled = Choice::of(noted.at("choice")).filter(|choice| choice.id == id);
+        if settled.is_none() {
+            self.lock().compacting.renews = true;
+        }
         // A chat that went on to a smaller model starts smaller there.
         let known = settled.clone().filter(|choice| choice.window <= window);
         walk.load().await?;

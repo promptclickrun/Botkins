@@ -17,7 +17,7 @@ use super::{
     locks::Locks,
     ops::{MAX_ACTIVE_SKILLS, OpOpts, View, active_skills, apply_mutation, is_retired_skill, skill_bots, validate_op},
     paths::{Scopes, assert_no_symlinks, assert_valid_scope, is_safe_id, read_bytes, resolve_data_path, safe_rm, safe_write, sha256, undo_dir},
-    promote::{lock_keys, stale_sessions},
+    promote::{after_change, lock_keys},
     scan::{collect_all_erased_hashes, strip_bullet},
 };
 
@@ -275,7 +275,6 @@ fn run_undo(cx: &Cx, row: &Value, primary: &str, promote_id: &str, now: i64) -> 
             if state.bot(&bot).is_some() {
                 cx.links.hill.skills_changed(&bot);
                 bk_memory::ground::Neighbours::release_bot_sessions(&fx, &bot, true);
-                bk_memory::ground::Neighbours::stale_for_bot(&fx, &bot);
             }
         }
     }
@@ -297,7 +296,7 @@ fn run_undo(cx: &Cx, row: &Value, primary: &str, promote_id: &str, now: i64) -> 
     if row.list("scopes").iter().any(|scope| scope.as_str() == Some("owner")) && primary != OWNER_SCOPE {
         append_ledger_row(dir, OWNER_SCOPE, &undo_row)?;
     }
-    stale_sessions(&state, &fx, row.list("targets"), true);
+    after_change(&fx, row.list("targets"));
     bk_memory::ground::Neighbours::changed(&fx);
     drop(state);
     fx.replay();

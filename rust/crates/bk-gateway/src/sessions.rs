@@ -309,6 +309,14 @@ impl BotkinsSessions {
         }
     }
 
+    /// Gives a session another system prompt ([`crate::history::HistoryAnswer::prompt`]).
+    pub(crate) fn renew(&self, engine_id: &str, prompt: &str) -> Option<Arc<Session>> {
+        let mut held = self.by_engine_id.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let session = held.get_mut(engine_id)?;
+        *session = Session::new(SessionRoute { prompt: prompt.to_owned(), ..session.route.clone() });
+        Some(session.clone())
+    }
+
     /// The session registered under an engine session id.
     pub fn get(&self, engine_id: &str) -> Option<Arc<Session>> {
         self.by_engine_id.read().unwrap_or_else(|poisoned| poisoned.into_inner()).get(engine_id).cloned()

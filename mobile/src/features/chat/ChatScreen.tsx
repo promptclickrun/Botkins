@@ -3,7 +3,7 @@ import { AgentPage, WorkerLedger, useChatWorkers } from "./workers";
 import { foregroundRequests, workersOf } from "./childWork";
 import { agentsRailSegment } from "../../../../desktop/src/shared/contextRail";
 import { chatHeaderEdges, workSlots } from "@/ui/duoLayout";
-import { type BesidePage, holdBeside, openActivity, openChatModel } from "@/features/face/layout/beside";
+import { type BesidePage, holdBeside, type HtmlPage, openActivity, openChatModel } from "@/features/face/layout/beside";
 import { ChatPages, type OpenPage } from "@/features/face/layout/ChatPages";
 import { editingOnly, faceLayout, MEASURE, tabletopTyping } from "@/features/face/layout/geometry";
 import { colorOf, lookOf } from "@/data/botLook";
@@ -12,6 +12,8 @@ import { RestingFace } from "@/features/face/layout/RestingFace";
 import { useFaceWindow } from "@/features/face/layout/useFaceWindow";
 import { Sheet } from "@/ui/Screen";
 import { chatButtons, type ChatKey, workActions, workMenu, workPlacement, type WorkKey, type WorkOverflow } from "./duoActions";
+import { PageView } from "@/features/artifacts/PageView";
+import { pageArea } from "@/features/artifacts/pages";
 import { DuoBar, useWorkPicker, WorkChoices } from "./DuoWork";
 import { ChatPaneContent } from "../pane/PaneSheet";
 import { PullRequestSheet } from "../pane/PullRequestSheet";
@@ -1340,6 +1342,10 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     keepPlace(chatId, { work: work?.chat === chatId ? { key: work.key, panel: work.panel } : undefined, page: page?.chat === chatId ? page.page : undefined });
   }, [chatId, work, page]);
   const openPage = page?.chat === chatId ? page.page : undefined;
+  // An HTML file at full size (iPhone Duo): over the chat or beside it. A profile or a picker covers it for a while.
+  const [html, setHtml] = useState<{ chat: string; page: HtmlPage }>();
+  const htmlPage = html?.chat === chatId ? html.page : undefined;
+  const closeHtml = useCallback(() => setHtml(undefined), []);
   const inlineWork = !sheet && (workEnabled || tabletWork);
   const pane = usePane(chatId, draftText, inlineWork || work?.key === "panes" ? showPanel : undefined);
   const [workWidth, setWorkWidth] = useState(0);
@@ -1540,9 +1546,12 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     : canPickModel(chat, picker) ? () => openChatModel(chatId) : undefined;
   const call = useChatCall(chatId, canChat && !chat?.hostDispatch && !group && !projectChat ? chat?.botId : undefined);
   const slots = shape.hasWorkRail ? workSlots(windowHeight) : 0;
+  // The file's own buttons take the system's bar while it is in front, and the chat's go back to its header.
+  const pageHidden = !!openRequest || optionsOpen || showingGoal || docked;
+  const htmlFront = !!htmlPage && !openPage && !(onWork && beside) && (!pageHidden || faceLayout(box, htmlPage.beside ? "document" : undefined).work !== null);
   const placement = workPlacement({
     duo: shape.duo, tablet: tabletWork, active: focused && shown, docked,
-    sheet: !!sheet, rail: slots > 0, ready: readyLayout === barLayout,
+    sheet: !!sheet || htmlFront, rail: slots > 0, ready: readyLayout === barLayout,
   });
   // Menu, the call and the model picker move into the Touch Bar, under whatever work there is.
   const chatKeys = placement.bar && slots > 0 ? chatButtons({ call, model: pickModel ? model : undefined }) : [];
@@ -1560,20 +1569,20 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     : actions.some(a => a.key === work.key)) ? work : undefined;
   const selected = currentWork?.key;
   useLayoutEffect(() => {
-    if (!onWork || !selected) return;
+    if (!onWork || !(selected || htmlPage)) return;
     onWork(chatId);
     return () => onWork(null);
-  }, [onWork, selected, chatId]);
+  }, [onWork, selected, !!htmlPage, chatId]);
   useEffect(() => {
     // A chat still loading can't say yet that its list is gone.
     if (work && !currentWork && (view || work.chat !== chatId)) setWork(undefined);
   }, [work, currentWork, view, chatId]);
   // A shortcut names the work itself: a profile or a model picker in front of it goes first.
   const toWork = useWorkPicker({
-    focused, pane: { tabs: pane.tabs, show: () => { setPage(undefined); pane.show(); } }, selected, close: closeWork, select: key => { setPage(undefined); setWork({ chat: chatId, key }); },
+    focused, pane: { tabs: pane.tabs, show: () => { setPage(undefined); setHtml(undefined); pane.show(); } }, selected, close: closeWork, select: key => { setPage(undefined); setHtml(undefined); setWork({ chat: chatId, key }); },
     agents: panelAgents ? (agentCount ? "panel" : undefined) : hasAgentsRail ? () => openAgentsRef.current?.() : undefined,
   });
-  const pickWork = (key: WorkKey) => openPage && key === selected ? setPage(undefined) : toWork(key);
+  const pickWork = (key: WorkKey) => (openPage || htmlPage) && key === selected ? (setPage(undefined), setHtml(undefined)) : toWork(key);
   // Beside the chat the model stays in reach of its button, which closes it again.
   const modelBeside = openPage?.kind === "model";
   const toggleModel = modelBeside ? () => setPage(undefined) : pickModel;
@@ -1607,14 +1616,21 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     expanded: selected === "agents", spoken: agentSummary?.spoken, waiting: agentSummary?.waiting,
     onPress: () => { dismissRail.current?.(); pickWork("agents"); },
   } : undefined;
-  const purpose = openPage ? (openPage.kind === "activity" ? "inspector" : "document") : !selected ? undefined
+  const purpose = openPage ? (openPage.kind === "activity" ? "inspector" : "document") : htmlPage ? (htmlPage.beside ? "document" : undefined) : !selected ? undefined
     : selected === "panes" || selected === "pr" ? "document" : "inspector";
   const alone = { ...posture, kind: "single" as const, chat: posture.usable, work: null, fold: null };
   const layout = whole ? faceLayout(box, purpose, I18nManager.isRTL) : alone;
   const closePage = useCallback(() => setPage(undefined), []);
+  const holdsHtml = shape.duo && !sheet && (!beside || !!onWork);
+  const besideFits = !!htmlPage && !layout.fold && faceLayout(box, "document").work !== null;
   useEffect(() => {
-    if (focused && shown && splits) return holdBeside({ chatId, open: next => { Keyboard.dismiss(); setPage({ chat: chatId, page: next }); } });
-  }, [focused, shown, splits, chatId]);
+    if (focused && shown && (splits || holdsHtml)) return holdBeside({ chatId, html: holdsHtml, narrow: !splits, open: next => {
+      Keyboard.dismiss();
+      if (next.kind !== "html") return setPage({ chat: chatId, page: next });
+      setPage(undefined);
+      setHtml({ chat: chatId, page: next });
+    } });
+  }, [focused, shown, splits, holdsHtml, chatId]);
   const workBody = selected === "todos" ? <TodoBody chatId={chatId} close={closeWork} send={sendText} />
     : selected === "panes" ? <ChatPaneContent embedded chatId={chatId} wanted={currentWork?.panel} select={showPanel} close={closeWork} />
     : selected === "activity" ? <RunActivity key={turnRun?.id ?? chatId} target={{ chatId, runId: turnRun?.id }} />
@@ -1626,11 +1642,12 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     : selected === "more" ? <WorkChoices actions={choices} pick={pickWork} /> : null;
   const pages: OpenPage[] = [
     ...(workBody && !(onWork && beside) ? [{ key: selected!, node: workBody, close: closeWork }] : []),
+    ...(htmlPage && !(onWork && beside) ? [{ key: "html:" + htmlPage.id, close: closeHtml, full: true, node: <PageView id={htmlPage.id} close={closeHtml} area={pageArea(box, layout, shape.duo)} front={htmlFront} inChat
+      split={besideFits ? { on: !!htmlPage.beside, toggle: () => setHtml({ chat: chatId, page: { ...htmlPage, beside: !htmlPage.beside } }) } : undefined} /> }] : []),
     ...(openPage ? [{ key: openPage.kind, close: closePage, node: openPage.kind === "profile" ? <FaceProfile botId={openPage.bot} chatId={chatId} close={closePage} />
       : openPage.kind === "model" ? <ModelPicker scope="chat" id={chatId} close={closePage} />
       : <RunActivity key={openPage.runId} target={{ chatId, runId: openPage.runId, stepId: openPage.stepId }} /> }] : []),
   ];
-  const pageHidden = !!openRequest || optionsOpen || showingGoal || docked;
   const covering = pages.length > 0 && !layout.work && !pageHidden;
   // A fold can put an open page over the chat while someone is dictating. Only opening one ends that.
   const [besidePage, setBesidePage] = useState<string>();

@@ -75,6 +75,8 @@ pub struct Scripted {
     pub jobs: Mutex<HashMap<String, Value>>,
     /// The answer to a message that is added waits for a permit of this.
     steers: Mutex<Option<Arc<Semaphore>>>,
+    /// What the harness says it adds to a bot's instructions.
+    pub added: Mutex<Value>,
 }
 
 impl Scripted {
@@ -88,6 +90,7 @@ impl Scripted {
             script: Mutex::new(Box::new(script)),
             jobs: Mutex::default(),
             steers: Mutex::default(),
+            added: Mutex::default(),
         })
     }
 
@@ -169,7 +172,9 @@ impl Harness for Port {
                 gate.acquire().await.expect("open").forget();
             }
             match method {
-                call::OPEN => Ok(json!({"resumed": params.at("spec").yes("established"), "harness": "botkins", "model": params.at("spec").at("model")})),
+                call::OPEN => Ok(
+                    json!({"resumed": params.at("spec").yes("established"), "harness": "botkins", "model": params.at("spec").at("model"), "added": script.added.lock().clone()}),
+                ),
                 call::SEND => script.play(params, cancel).await,
                 call::MODELS => {
                     let model = |id: &str, name: &str| json!({"id": id, "name": name, "provider": "codex", "available": true, "efforts": ["low", "high"]});

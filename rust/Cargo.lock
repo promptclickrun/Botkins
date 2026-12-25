@@ -2227,6 +2227,7 @@ version = "0.1.0"
 dependencies = [
  "bk-base",
  "bk-models",
+ "bk-proto",
  "bk-state",
  "jiff",
  "regex",
