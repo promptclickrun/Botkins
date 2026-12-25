@@ -102,6 +102,8 @@ jobs:
           crates=$(node ../.github/scripts/rust-parts.mjs ${{ matrix.part }} ${{ runner.os == 'Windows' && '--without bk-cli' || '' }})
           echo "$crates"
           echo "CRATES=$crates" >> "$GITHUB_ENV"
+          flags=$(node ../.github/scripts/rust-parts.mjs ${{ matrix.part }} --flags ${{ runner.os == 'Windows' && '--without bk-cli' || '' }})
+          echo "FLAGS=$flags" >> "$GITHUB_ENV"
       # Some tests hand what Rust wrote to the JavaScript host itself.
       - name: Install the packages of the JavaScript host and of the phone app
         working-directory: .
@@ -125,9 +127,9 @@ jobs:
           done | xargs -P 4 -n 1 sh -c '(cd "$(dirname "$0")/.." && node "tests/$(basename "$0")") > "$0.log" 2>&1 || { echo "::warning::$0 failed, its answers stay as recorded"; tail -n 5 "$0.log"; }; rm -f "$0.log"'
           git status --short | wc -l
       - name: Build
-        run: cargo test --locked --no-run ${CRATES//bk-/-p bk-}
+        run: cargo test --locked --no-run $FLAGS
       - name: Tests
-        run: node ../.github/scripts/rust-tests.mjs --at-once 3 -- --locked ${CRATES//bk-/-p bk-}
+        run: node ../.github/scripts/rust-tests.mjs --at-once 3 -- --locked $FLAGS
 
   # One result for each system, under the name that a release asks for (desktop/scripts/promote.mjs). It is green only when
   # every part of every system is.

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compared, gaps, killed, shares, tested } from "./rust-coverage.mjs";
-import { parts } from "./rust-parts.mjs";
+import { flags, parts } from "./rust-parts.mjs";
 
-const RUN = "cargo test --locked ${CRATES//bk-/-p bk-}";
+const RUN = "cargo test --locked $FLAGS";
 const workflow = (run, linux = ["1/2", "2/2"]) => `jobs:
   rust-part:
     strategy:
@@ -38,12 +38,22 @@ const all = ["bk-a", "bk-a-more", "bk-b", "bk-c"];
 test("the crates of all parts count, when every system has all of its parts", () => {
   assert.deepEqual(shares(workflow(RUN)), { "ubuntu-latest": ["1/2", "2/2"], "macos-latest": ["1/1"] });
   assert.deepEqual(tested(workflow(RUN), all), all);
-  assert.deepEqual(tested(workflow("node ../.github/scripts/rust-tests.mjs -- --locked ${CRATES//bk-/-p bk-}"), all), all);
+  assert.deepEqual(tested(workflow("node ../.github/scripts/rust-tests.mjs -- --locked $FLAGS"), all), all);
   assert.deepEqual(tested(workflow(RUN, ["1/2"]), all), parts(all, 2)[0]);
   assert.deepEqual(tested(workflow(RUN, ["1/2", "2/3"]), all).length < all.length, true);
   assert.deepEqual(tested(workflow("echo nothing"), all), []);
   assert.throws(() => tested("jobs:\n", all), /no step "Tests"/);
   assert.deepEqual(compared(workflow(RUN)), ["base", "tools"]);
+});
+
+test("a part names the features that the whole workspace gives its crates", () => {
+  const metadata = {
+    workspace_members: ["1", "2"],
+    packages: [{ id: "1", name: "bk-a" }, { id: "2", name: "bk-b" }, { id: "3", name: "serde" }],
+    resolve: { nodes: [{ id: "1", features: [] }, { id: "2", features: ["default", "gateway"] }, { id: "3", features: ["std"] }] },
+  };
+  assert.deepEqual(flags(["bk-a", "bk-b"], metadata), ["-p", "bk-a", "-p", "bk-b", "--features", "bk-b/default,bk-b/gateway"]);
+  assert.deepEqual(flags(["bk-a"], metadata), ["-p", "bk-a"]);
 });
 
 test("every crate is in one part, and the parts are about as long", () => {

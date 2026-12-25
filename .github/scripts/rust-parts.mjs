@@ -1,8 +1,13 @@
 // Which crates of the Rust host one computer tests, when several share them (.github/workflows/rust.yml):
 //
-//   node .github/scripts/rust-parts.mjs 2/3 [--without bk-cli]     prints the crates of the second of three parts
+//   node .github/scripts/rust-parts.mjs 2/3 [--flags] [--without bk-cli]     prints the crates of the second of three parts
+//
+// --flags prints what cargo is told to test them. A crate's optional features are turned on by the crates that use it, and
+// those can be in another part: its tests of such a feature would then not be there, and nothing would say so. So each part
+// names the features that its crates have when the whole workspace is built.
 //
 // Every crate is in one part. A new one needs nothing here: it is counted as a small one.
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,6 +43,15 @@ export function parts(crates, of, programs = {}) {
   return made.map((part) => part.sort());
 }
 
+/** What cargo is told for these crates, with their features as `cargo metadata` gives them for the whole workspace. */
+export function flags(crates, metadata) {
+  const names = new Map(metadata.packages.map(({ id, name }) => [id, name]));
+  const members = new Set(metadata.workspace_members);
+  const features = metadata.resolve.nodes.filter(({ id }) => members.has(id) && crates.includes(names.get(id)))
+    .flatMap(({ id, features: on }) => on.map((feature) => names.get(id) + "/" + feature)).sort();
+  return [...crates.flatMap((name) => ["-p", name]), ...(features.length ? ["--features", features.join(",")] : [])];
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [part, of] = (process.argv[2] ?? "").split("/").map(Number);
   if (!(part >= 1 && part <= of)) throw new Error("Which part? For example 1/3.");
@@ -45,5 +59,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const folder = join(dirname(fileURLToPath(import.meta.url)), "../../rust/crates");
   const crates = readdirSync(folder).filter((name) => existsSync(join(folder, name, "Cargo.toml")) && !without.includes(name));
   const tests = (name) => (existsSync(join(folder, name, "tests")) ? readdirSync(join(folder, name, "tests")).filter((file) => file.endsWith(".rs")).length : 0);
-  console.log(parts(crates, of, Object.fromEntries(crates.map((name) => [name, 1 + tests(name)])))[part - 1].join(" "));
+  const mine = parts(crates, of, Object.fromEntries(crates.map((name) => [name, 1 + tests(name)])))[part - 1];
+  const metadata = () => JSON.parse(execFileSync("cargo", ["metadata", "--locked", "--format-version", "1"], { cwd: join(folder, ".."), encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "inherit"] }));
+  console.log((process.argv.includes("--flags") ? flags(mine, metadata()) : mine).join(" "));
 }

@@ -33,7 +33,7 @@ export function shares(workflow) {
 
 /** The crates that the step "Tests" runs, of all there are: on each system those of its parts, and here those that every system runs. */
 export function tested(workflow, all) {
-  if (!/(?:cargo test|rust-tests\.mjs)\b.*\$\{CRATES\/\/bk-\/-p bk-\}/.test(step(workflow, "Tests"))) return [];
+  if (!/(?:cargo test|rust-tests\.mjs)\b.*\$FLAGS\b/.test(step(workflow, "Tests"))) return [];
   const systems = Object.values(shares(workflow));
   const run = systems.map((given) => new Set(given.flatMap((one) => {
     const [part, of] = one.split("/").map(Number);
