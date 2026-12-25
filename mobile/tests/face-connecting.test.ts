@@ -55,15 +55,14 @@ async function open(t: TestContext, start: Partial<App>) {
   };
 }
 
-test("while it connects, the page has its menu and a centered loader, and says so once it is slow", async (t) => {
+test("while it connects, the page has its menu and a centered loader, and says so at once", async (t) => {
   const page = await open(t, {});
   const frame = page.all("FacePage")[0]!;
   assert.equal(frame.props.back, false, "the menu, not Back");
   assert.equal(page.all("LoadingGrid").length, 1);
   const body = page.all("ScrollView")[0]!.props.contentContainerStyle;
   assert.deepEqual([body.flexGrow, body.justifyContent, body.paddingBottom], [1, "center", 58], "centered, clear of the safe area");
-  assert.equal(page.text(), "");
-  await page.set({ connectingForMs: LINK_BANNER_GRACE_MS });
+  // Nothing else is on the page, so it doesn't wait out the grace period other pages give a quick connect.
   assert.match(page.text(), /Connecting to Studio Mac…/);
   await page.press(/Connecting/);
   assert.deepEqual(page.calls, ["wake"]);
@@ -77,6 +76,9 @@ test("a computer that can't be reached: why that may be, Retry, and pairing agai
   await page.press(/Retry/);
   await page.press(/^Pair again$/);
   assert.deepEqual(page.calls, ["wake", "/pair/scan"]);
+  // Retry shows the link as connecting again (LinkClient.wake), for about as long as the grace period.
+  await page.set({ link: "connecting" });
+  assert.match(page.text(), /Connecting to Studio Mac…/);
 });
 
 test("a phone that was removed is told, and can pair again", async (t) => {

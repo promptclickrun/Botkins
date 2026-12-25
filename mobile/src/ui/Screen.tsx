@@ -31,7 +31,7 @@ import { radius, slopFor, space, useTheme } from "./theme";
  * nothing for a connect on launch or a short reconnect: only one that lasts LINK_BANNER_GRACE_MS is
  * said, calmly (src/state/launch.ts). Amber is for a computer that can't be reached, red for a removed phone.
  */
-export function LinkBanner({ animate = true }: { animate?: boolean } = {}) {
+export function LinkBanner({ animate = true, atOnce }: { animate?: boolean; /** Says "Connecting" without the grace period, for a page with nothing else on it. */ atOnce?: boolean } = {}) {
   const { colors } = useTheme();
   const link = useApp((state) => state.link);
   const synced = useApp((state) => state.synced);
@@ -40,7 +40,7 @@ export function LinkBanner({ animate = true }: { animate?: boolean } = {}) {
   // instead of a failure (src/state/appUpdate.ts), and a tap still tries again.
   const restarting = useRestarting();
   const connectingForMs = useConnectingFor(LINK_BANNER_GRACE_MS);
-  const kind = linkBanner({ link, synced, restarting: restarting?.stage === "restarting", connectingForMs });
+  const kind = linkBanner({ link, synced, restarting: restarting?.stage === "restarting", connectingForMs: atOnce ? LINK_BANNER_GRACE_MS : connectingForMs });
   if (kind === "none") return null;
   if (kind === "connecting")
     return (
