@@ -316,6 +316,7 @@ impl bk_gateway::CodexCli for NoCodex {
             id: "m1".into(),
             name: "M1".into(),
             context_window: Some(200_000),
+            max_prompt: None,
             max_output: Some(8000),
             efforts: Vec::new(),
             default_effort: None,
@@ -358,6 +359,7 @@ fn entry(owner: u64, bridge: &str, routes: &[(String, String)]) -> bk_next::regi
         denied_native_tools: None,
         can_warm: Arc::new(|| false),
         on_warm: None,
+        history: None,
     }
 }
 

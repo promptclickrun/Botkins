@@ -36,6 +36,15 @@ pub struct ModelFacts {
     pub reasoning: bool,
     pub max_tokens: Option<u64>,
     pub context_window: Option<u64>,
+    /// The most one prompt may hold, where the provider says less than the window.
+    pub max_prompt: Option<u64>,
+}
+
+impl ModelFacts {
+    /// What a chat can fill: the window, or the most a prompt may hold when that is less.
+    pub fn room(&self) -> Option<u64> {
+        [self.context_window, self.max_prompt].into_iter().flatten().filter(|tokens| *tokens > 0).min()
+    }
 }
 
 /// One way to reach models for a selection (`session.inference.providers` of the JavaScript host).
@@ -87,6 +96,11 @@ pub trait GatewayPort: Send + Sync + 'static {
     /// keeps exactly that line even on a later turn when the meter is switched off.
     fn context(&self, _bridge: &str, _settings: Value) {}
     fn delete_context(&self, _bridge: &str) {}
+    /// What the session noted of its compactions. Kept with the chat's context: written now, or soon.
+    fn kept(&self, _bridge: &str) -> Option<Value> {
+        None
+    }
+    fn note_kept(&self, _bridge: &str, _kept: Value, _now: bool) {}
     fn meter_line(&self, _bridge: &str, _id: &str, line: Option<String>) -> Option<String> {
         line
     }

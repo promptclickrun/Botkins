@@ -100,6 +100,7 @@ async fn harness(dir: &Path) -> Arc<Host> {
             reasoning: false,
             max_tokens: Some(8000),
             context_window: Some(200_000),
+            max_prompt: None,
         }],
     };
     let gateway = Arc::new(ScriptedGateway::new(Address { base_url: model(command).await, secret: "s".into() }, vec![connection]));

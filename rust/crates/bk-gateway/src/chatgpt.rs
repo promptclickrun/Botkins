@@ -491,6 +491,7 @@ pub(crate) fn read_models(home: &Path) -> Vec<ModelEntry> {
                     id: id.into(),
                     name: model.get("display_name").and_then(Value::as_str).filter(|name| !name.trim().is_empty()).unwrap_or(id).trim().into(),
                     context_window: model.get("context_window").and_then(Value::as_u64),
+                    max_prompt: usable_share(model).and_then(|share| Some((model.get("context_window")?.as_f64()? * share).floor() as u64)),
                     max_output: model.get("max_output_tokens").and_then(Value::as_u64),
                     efforts: levels,
                     default_effort,
@@ -509,6 +510,11 @@ pub(crate) fn read_models(home: &Path) -> Vec<ModelEntry> {
         first.recommended = true;
     }
     models
+}
+
+/// The share of a model's window that Codex says a prompt may fill, when that isn't all of it.
+fn usable_share(model: &Value) -> Option<f64> {
+    model.get("effective_context_window_percent").and_then(Value::as_f64).filter(|percent| *percent > 0.0 && *percent < 100.0).map(|percent| percent / 100.0)
 }
 
 /// What the gateway asks of Codex: only Codex renews its sign-in, and it knows its models before
@@ -564,6 +570,7 @@ fn listed_models(answer: &Value) -> Vec<ModelEntry> {
                 id: id.into(),
                 name: text("displayName").unwrap_or(id).into(),
                 context_window: None,
+                max_prompt: None,
                 max_output: None,
                 default_effort: text("defaultReasoningEffort").filter(|level| efforts.iter().any(|listed| listed == level)).map(str::to_owned),
                 efforts,

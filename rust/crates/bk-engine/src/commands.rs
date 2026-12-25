@@ -197,7 +197,7 @@ impl TurnEngine {
                 said("Approvals for this chat were forgotten. Tool requests ask again.")
             }
             "compact" => {
-                session.compact().await?;
+                session.compact(None).await?;
                 self.records().stale(&session.key);
                 said("The conversation so far was summarized.")
             }

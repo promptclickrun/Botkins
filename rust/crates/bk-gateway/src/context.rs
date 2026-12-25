@@ -52,6 +52,9 @@ pub struct ContextState {
     pub meter: IndexMap<String, String>,
     /// `{ compaction, contextWindow, temporary }`, set when the session opens.
     pub settings: Option<Value>,
+    /// How much of the conversation its last compaction kept and how large its last request was, in the
+    /// session's own terms: every request from then on starts the same, also after a restart.
+    pub kept: Option<Value>,
     /// When it last reached the model, in ms; 0 for never.
     pub last_at: i64,
 }
@@ -178,6 +181,7 @@ impl BotkinsContexts {
         }
         state.cleared = pairs(kept.at("cleared"));
         state.meter = pairs(kept.at("meter"));
+        state.kept = Some(kept.at("kept").clone()).filter(Value::is_object);
         if let Some(at) = kept.number("lastAt").filter(|at| at.is_finite() && *at > 0.0) {
             state.last_at = at as i64;
         }
@@ -308,13 +312,17 @@ impl BotkinsContexts {
         // The file holds what memory holds: past the limit the oldest go from both.
         cap(state.cleared.len(), MAX_KEPT, || state.cleared.shift_remove_index(0));
         cap(state.images.evicted.len(), MAX_KEPT, || state.images.evicted.shift_remove_index(0));
-        let text = js::stringify(&json!({
+        let mut record = json!({
             "v": 1,
             "lastAt": state.last_at,
             "images": state.images.evicted.iter().collect::<Vec<_>>(),
             "cleared": state.cleared.iter().map(|(id, stub)| json!([id, stub])).collect::<Vec<_>>(),
             "meter": state.meter.iter().map(|(id, line)| json!([id, line])).collect::<Vec<_>>(),
-        }));
+        });
+        if let Some(kept) = &state.kept {
+            record["kept"] = kept.clone();
+        }
+        let text = js::stringify(&record);
         drop(state);
         let dir = inner.dir.clone();
         let written = match write_whole(&file, &text) {
