@@ -71,6 +71,7 @@ async fn what_a_turn_does_is_shown_while_it_works() {
     assert!(host.shown("intents").text("c").is_some_and(|intent| !intent.is_empty()), "{}", host.shown("intents"));
     let queued = host.shown("queued");
     let item = &queued.list("c")[0];
+    let first = host.ws.read().runs()[0].id.clone();
     assert_eq!((item.text("text"), item.text("clientMessageId"), item.has("steer")), (Some("And then?"), Some("q1"), false));
     let shown = {
         let state = host.ws.read();
@@ -92,8 +93,11 @@ async fn what_a_turn_does_is_shown_while_it_works() {
         pairs(&[("user", "Search"), ("assistant", "Looking at it"), ("user", "And then?"), ("assistant", "Looking at it"), ("assistant", "Done.")])
     );
     assert_eq!(host.shown("queued"), json!({}));
-    let stopped = host.harness.called(call::ABORT);
-    assert_eq!(stopped.len(), 1);
+    // The first reply was stopped and no other. Its message is called off, which is what stops it. It is also told to stop,
+    // unless its end was quicker than that: then its session is closed, and nothing is left to stop.
+    assert_eq!(*host.harness.called_off.lock(), [first]);
+    let told = host.harness.called(call::ABORT).len();
+    assert!(told <= 1, "it was told to stop {told} times");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

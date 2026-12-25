@@ -65,6 +65,8 @@ pub struct Scripted {
     pub calls: Mutex<Vec<(String, Value)>>,
     /// How many turns each session has at the model now, and had at most.
     pub at_work: Mutex<HashMap<String, (usize, usize)>>,
+    /// The turns whose message was called off before it was answered: the harness stops them for that alone.
+    pub called_off: Mutex<Vec<String>>,
     /// Calls other than messages that wait for a permit.
     pub waits: Mutex<HashMap<&'static str, Arc<Semaphore>>>,
     /// `(session, prompt)` gives what happens.
@@ -79,6 +81,7 @@ impl Scripted {
             host: OnceLock::new(),
             calls: Mutex::default(),
             at_work: Mutex::default(),
+            called_off: Mutex::default(),
             waits: Mutex::default(),
             script: Mutex::new(Box::new(script)),
             steers: Mutex::default(),
@@ -138,8 +141,12 @@ impl Scripted {
             }
         };
         let answer = tokio::select! {
+            biased;
+            () = cancel.cancelled() => {
+                self.called_off.lock().push(turn.clone());
+                Err(RpcError::cancelled())
+            }
             answer = answer => answer,
-            () = cancel.cancelled() => Err(RpcError::cancelled()),
         };
         self.at_work.lock().entry(session.clone()).or_default().0 -= 1;
         answer
