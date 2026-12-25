@@ -2,12 +2,14 @@
 //! that go with it, and the automatic prune (workspace-prune.mjs).
 //!
 //! A prune plans which runs are old enough and not protected, writes a gzip archive of what it
-//! will change, and only then changes the state in one mutation. The scan, the sizing and the
+//! will change, and only then changes the state, a few runs at a time. The scan, the sizing and the
 //! archive run on a blocking thread from clones of the runs (their steps are read from the
-//! database as they are needed), so turns go on while it works. A full `VACUUM` rewrites the whole
-//! database and blocks every write for its length, so it runs only when a person asked for the
-//! prune and the free space is worth it; that `VACUUM` also turns on incremental auto-vacuum, after
-//! which any prune hands space back in small slices.
+//! database as they are needed), so turns go on while it works. When it is stopped halfway the
+//! archive has all of the planned runs, and the next prune takes the ones that are still there.
+//!
+//! A full `VACUUM` rewrites the whole database and blocks every write for its length, so it runs
+//! only when a person asked for the prune and the free space is worth it; that `VACUUM` also turns
+//! on incremental auto-vacuum, after which any prune hands space back in small slices.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -457,7 +459,7 @@ pub fn compute_workspace_stats(ws: &Workspace) -> Value {
         (stamps, ids, state.chats().len())
     };
     let queried =
-        |sql: &str| ws.store().query(sql, &[]).ok().and_then(|rows| rows.first().and_then(|row| row.first().cloned())).and_then(|value| value.as_i64());
+        |sql: &str| ws.store().query_long(sql, &[]).ok().and_then(|rows| rows.first().and_then(|row| row.first().cloned())).and_then(|value| value.as_i64());
     let runs_bytes = match (
         queried("SELECT COALESCE(SUM(LENGTH(CAST(data AS BLOB))), 0) FROM runs"),
         queried(
@@ -476,7 +478,7 @@ pub fn compute_workspace_stats(ws: &Workspace) -> Value {
     }
     let trimmed = ws
         .store()
-        .query(
+        .query_long(
             "SELECT run_id, MAX(heavy) FROM (SELECT run_id, (input IS NOT NULL OR output IS NOT NULL OR \
              CASE WHEN json_valid(data) THEN EXISTS (SELECT 1 FROM json_each(run_steps.data) WHERE key NOT IN \
              ('id','name','source','label','status','started','finished','agentId','botId','background')) ELSE 0 END) AS heavy FROM run_steps) GROUP BY run_id",
@@ -532,17 +534,29 @@ pub fn run_from_json(value: Value) -> Run {
     run
 }
 
-/// A hash over a run and every step of it as they are archived: any change of either changes it.
-fn fingerprint(whole: &Value) -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(js::stringify(whole).as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
+/// So many runs are looked at, and changed, while the state is held: everyone waits for it.
+const AT_ONCE: usize = 64;
+
+/// What tells a run that changed from one that didn't: any change of it or of one of its steps gives another.
+/// No step is read for it, for it is asked while everyone waits.
+#[derive(Debug, PartialEq, Eq)]
+struct Print {
+    rest: Vec<u8>,
+    steps: u64,
+}
+
+impl Print {
+    fn of(run: &Run) -> Self {
+        use sha2::{Digest, Sha256};
+        Self { rest: Sha256::digest(js::stringify(&Value::Object(run.to_map())).as_bytes()).to_vec(), steps: run.steps.version() }
+    }
 }
 
 /// What one run came to in a prune.
 struct Entry {
     id: String,
     /// What the run, steps and all, was when it was planned and archived: a run that is not that now is left alone.
-    fingerprint: String,
+    print: Print,
     bytes: i64,
     replacement: Option<Run>,
 }
@@ -668,21 +682,16 @@ impl Pruner {
         let cutoff = now - keep_days * DAY_MS;
         let cutoff_at = cutoff as f64;
 
-        let (runs, protected) = {
-            let state = self.ws.read();
-            (state.runs().to_vec(), protected_run_ids(&self.ws, &state, &*self.keeps).ids)
-        };
+        let state = self.ws.snapshot();
+        let protected = protected_run_ids(&self.ws, &state, &*self.keeps).ids;
         let before = store_bytes(&dir).unwrap_or(0);
 
         // The newest `keep_runs` runs by time, ties kept in list order (newest first).
-        let mut ranked: Vec<(usize, f64)> = runs.iter().enumerate().map(|(at, run)| (at, run_timestamp(run))).collect();
-        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-        let newest: HashSet<&str> = ranked.iter().take(usize::try_from(keep_runs).unwrap_or(0)).map(|(at, _)| runs[*at].id.as_str()).collect();
-        let plan: Vec<Run> = runs
-            .iter()
-            .filter(|run| !run.id.is_empty() && !protected.contains(&run.id) && !newest.contains(run.id.as_str()) && run_timestamp(run) < cutoff_at)
-            .cloned()
-            .collect();
+        let mut ranked: Vec<&Run> = state.runs().iter().collect();
+        ranked.sort_by(|a, b| run_timestamp(b).total_cmp(&run_timestamp(a)));
+        let newest: HashSet<&str> = ranked.iter().take(usize::try_from(keep_runs).unwrap_or(0)).map(|run| run.id.as_str()).collect();
+        let goes = |run: &&Run| !run.id.is_empty() && !protected.contains(&run.id) && !newest.contains(run.id.as_str()) && run_timestamp(run) < cutoff_at;
+        let plan: HashSet<String> = state.runs().iter().filter(goes).map(|run| run.id.clone()).collect();
         self.at(Phase::Planned);
 
         let stamp = archive_stamp(now);
@@ -690,7 +699,7 @@ impl Pruner {
         let writing = !dry_run && !plan.is_empty();
         let header = json!({"version": 1, "createdAt": now, "mode": mode.name(), "keepDays": keep_days, "keepRuns": keep_runs, "cutoff": cutoff});
         let archive = writing.then(|| (archive_dir.clone(), stamp.clone(), js::stringify(&header)));
-        let scanned = spawn_blocking(move || scan(plan, mode, archive)).await.map_err(|error| bk_base::Error::new(error.to_string()))??;
+        let scanned = spawn_blocking(move || scan(&state, &plan, mode, archive)).await.map_err(|error| bk_base::Error::new(error.to_string()))??;
         let (outcome, archive_path) = scanned;
         let affected = outcome.entries.len();
 
@@ -712,18 +721,22 @@ impl Pruner {
         }
         let archive_path = archive_path.filter(|_| outcome.archived > 0);
 
-        // One mutation. Runs that started or changed while the archive was written are kept as they
-        // are now: only the runs planned above are replaced or removed, by id.
+        // Runs that started or changed while the archive was written are kept as they are now: only
+        // the runs planned above are replaced or removed, by id.
         if idle_only && !workspace_idle(&self.ws) {
             if let Some(path) = &archive_path {
                 let _ = fs::remove_file(path);
             }
             return Ok(None);
         }
-        let (trimmed, deleted) = {
-            let _held = stall::holding("workspace");
-            tracked("prune.apply", || self.apply(&outcome, mode, cutoff_at))
-        };
+        let mut changed = HashSet::new();
+        for some in outcome.entries.chunks(AT_ONCE) {
+            {
+                let _held = stall::holding("workspace");
+                changed.extend(tracked("prune.apply", || self.apply(some, mode, cutoff_at)));
+            }
+            tokio::task::yield_now().await;
+        }
         self.at(Phase::Applied);
         tracked_flush(self.ws.store()).await?;
         self.at(Phase::Saved);
@@ -733,10 +746,12 @@ impl Pruner {
                 let store = self.ws.store().clone();
                 let removed = spawn_blocking(move || {
                     tracked("prune.cacheWindows", || {
-                        store.execute(
-                            "DELETE FROM cache_windows WHERE rowid IN (SELECT rowid FROM cache_windows WHERE at < ?1 ORDER BY at LIMIT ?2)",
-                            &[Value::from(cutoff), Value::from(CACHE_BATCH)],
-                        )
+                        store.with_long(|connection| {
+                            connection.execute(
+                                "DELETE FROM cache_windows WHERE rowid IN (SELECT rowid FROM cache_windows WHERE at < ?1 ORDER BY at LIMIT ?2)",
+                                (cutoff, CACHE_BATCH),
+                            )
+                        })
                     })
                 })
                 .await
@@ -752,45 +767,47 @@ impl Pruner {
         self.at(Phase::Compacted);
         // When the file was not compacted, the freed pages stay in it for new writes to reuse: report
         // the space freed inside the store (as the dry run does), not the unchanged file size.
-        let applied: i64 = outcome.entries.iter().filter(|entry| trimmed.contains(&entry.id) || deleted.contains(&entry.id)).map(|entry| entry.bytes).sum();
+        let applied: i64 = outcome.entries.iter().filter(|entry| changed.contains(&entry.id)).map(|entry| entry.bytes).sum();
         let estimate = (before - applied).max(0);
         let on_disk = vacuum.as_ref().filter(|vacuum| vacuum.at("freedBytes").as_i64().unwrap_or(0) > 0).and_then(|_| store_bytes(&dir));
         let after = match on_disk {
             Some(bytes) if bytes < before => bytes,
             _ => estimate,
         };
-        Ok(Some(summary(&options, before, after, trimmed.len(), deleted.len(), archive_path.as_deref(), vacuum)))
+        let of = |which: Mode| if which == mode { changed.len() } else { 0 };
+        Ok(Some(summary(&options, before, after, of(Mode::Trim), of(Mode::Delete), archive_path.as_deref(), vacuum)))
     }
 
-    /// Replaces the planned runs that are still as they were and not protected now. Gives the ids
-    /// that were trimmed and those that were deleted.
-    fn apply(&self, outcome: &Outcome, mode: Mode, cutoff: f64) -> (Vec<String>, Vec<String>) {
+    /// Replaces or removes those of the planned runs that are still as they were and not protected now. Gives their ids.
+    /// Everyone waits for it, so it is asked for a few runs at a time.
+    fn apply(&self, planned: &[Entry], mode: Mode, cutoff: f64) -> Vec<String> {
         let mut state = self.ws.write();
         let still = protected_run_ids(&self.ws, &state, &*self.keeps).ids;
-        let planned: HashMap<&str, &Entry> = outcome.entries.iter().map(|entry| (entry.id.as_str(), entry)).collect();
-        let fits: Vec<String> = state
+        let planned: HashMap<&str, &Entry> = planned.iter().map(|entry| (entry.id.as_str(), entry)).collect();
+        let fits: HashSet<String> = state
             .runs()
             .iter()
             .filter(|run| {
-                planned.get(run.id.as_str()).is_some_and(|entry| entry.fingerprint == fingerprint(&whole_run(run)))
-                    && !still.contains(&run.id)
-                    && run_timestamp(run) < cutoff
+                planned.get(run.id.as_str()).is_some_and(|entry| entry.print == Print::of(run)) && !still.contains(&run.id) && run_timestamp(run) < cutoff
             })
             .map(|run| run.id.clone())
             .collect();
+        if fits.is_empty() {
+            return Vec::new();
+        }
         if mode == Mode::Delete {
-            let gone: HashSet<&str> = fits.iter().map(String::as_str).collect();
-            state.retain_runs(|run| !gone.contains(run.id.as_str()));
-            return (Vec::new(), fits);
+            state.retain_runs(|run| !fits.contains(&run.id));
+        } else {
+            state.change_runs(
+                |run| fits.contains(&run.id),
+                |run| {
+                    if let Some(replacement) = planned.get(run.id.as_str()).and_then(|entry| entry.replacement.as_ref()) {
+                        *run = replacement.clone();
+                    }
+                },
+            );
         }
-        for id in &fits {
-            if let (Some(run), Some(entry)) = (state.run_mut(id), planned.get(id.as_str()))
-                && let Some(replacement) = &entry.replacement
-            {
-                *run = replacement.clone();
-            }
-        }
-        (fits, Vec::new())
+        fits.into_iter().collect()
     }
 }
 
@@ -830,7 +847,7 @@ fn summary(options: &Options, before: i64, after: i64, trimmed: usize, deleted: 
 
 /// Works out what each planned run comes to and, unless it is a dry run, writes the archive.
 /// Returns the outcome and where the archive is.
-fn scan(plan: Vec<Run>, mode: Mode, archive: Option<(PathBuf, String, String)>) -> Result<(Outcome, Option<PathBuf>)> {
+fn scan(state: &State, plan: &HashSet<String>, mode: Mode, archive: Option<(PathBuf, String, String)>) -> Result<(Outcome, Option<PathBuf>)> {
     let mut outcome = Outcome::default();
     let mut writer = None;
     let mut path = None;
@@ -852,9 +869,10 @@ fn scan(plan: Vec<Run>, mode: Mode, archive: Option<(PathBuf, String, String)>) 
         path = Some(target);
     }
     let made = (|| -> Result<()> {
-        for run in plan {
+        // A copy of each, so that its steps are in memory no longer than it takes.
+        for run in state.runs().iter().filter(|run| plan.contains(&run.id)).cloned() {
+            let print = Print::of(&run);
             let full = whole_run(&run);
-            let print = fingerprint(&full);
             let (value, bytes, replacement) = match mode {
                 Mode::Delete => {
                     let bytes = json_bytes(&full);
@@ -877,7 +895,7 @@ fn scan(plan: Vec<Run>, mode: Mode, archive: Option<(PathBuf, String, String)>) 
             }
             outcome.archived += 1;
             outcome.removed_bytes += bytes;
-            outcome.entries.push(Entry { id: run.id.clone(), fingerprint: print, bytes, replacement });
+            outcome.entries.push(Entry { id: run.id.clone(), print, bytes, replacement });
         }
         if let Some(mut gzip) = writer.take() {
             gzip.write_all(format!("],\"count\":{}}}", outcome.archived).as_bytes())?;
@@ -912,7 +930,7 @@ pub async fn compact_store(store: &Arc<Store>, mode: Compact, ws: &Workspace) ->
     let ask = |sql: &'static str| {
         let store = store.clone();
         async move {
-            spawn_blocking(move || store.with(|connection| connection.query_row(sql, [], |row| row.get::<_, i64>(0))))
+            spawn_blocking(move || store.with_long(|connection| connection.query_row(sql, [], |row| row.get::<_, i64>(0))))
                 .await
                 .map_err(blocked)
                 .and_then(|read| read)
@@ -935,7 +953,7 @@ pub async fn compact_store(store: &Arc<Store>, mode: Compact, ws: &Workspace) ->
                 let store = store.clone();
                 spawn_blocking(move || {
                     tracked("prune.incremental_vacuum", || {
-                        store.with(|connection| connection.execute_batch(&format!("PRAGMA incremental_vacuum({INCREMENTAL_VACUUM_PAGES});")))
+                        store.with_long(|connection| connection.execute_batch(&format!("PRAGMA incremental_vacuum({INCREMENTAL_VACUUM_PAGES});")))
                     })
                 })
                 .await
@@ -952,9 +970,10 @@ pub async fn compact_store(store: &Arc<Store>, mode: Compact, ws: &Workspace) ->
         }
         if !ws.is_closing() {
             let store = store.clone();
-            let _ =
-                spawn_blocking(move || tracked("prune.checkpoint", || store.with(|connection| connection.execute_batch("PRAGMA wal_checkpoint(PASSIVE);"))))
-                    .await;
+            let _ = spawn_blocking(move || {
+                tracked("prune.checkpoint", || store.with_long(|connection| connection.execute_batch("PRAGMA wal_checkpoint(PASSIVE);")))
+            })
+            .await;
         }
         return Some(json!({"kind": "incremental", "freedBytes": (free - left) * page}));
     }
@@ -965,7 +984,7 @@ pub async fn compact_store(store: &Arc<Store>, mode: Compact, ws: &Workspace) ->
     let store = store.clone();
     let vacuumed = spawn_blocking(move || {
         tracked("prune.vacuum", || {
-            store.with(|connection| {
+            store.with_long(|connection| {
                 connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA auto_vacuum = INCREMENTAL; VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
             })
         })

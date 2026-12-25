@@ -220,7 +220,7 @@ pub trait Driver: Send + Sync {
     }
     /// Ends the driver process now. The next call starts a new one.
     fn stop(&self) {}
-    /// Waits until every process that was stopped is gone.
+    /// Waits until every process that was stopped is gone. One that runs is not waited for: nobody asked it to end.
     fn drain(&self) -> BoxFuture<()> {
         Box::pin(async {})
     }
@@ -331,7 +331,8 @@ pub struct StdioDriver {
     session: tokio::sync::Mutex<Option<Arc<Session>>>,
     /// The session that answers calls now, for the ones that must not wait for a start.
     current: Mutex<Option<Arc<Session>>>,
-    exits: Mutex<Vec<JoinHandle<()>>>,
+    /// What to wait for until the process of a session is gone.
+    exits: Mutex<Vec<(Arc<Session>, JoinHandle<()>)>>,
     closed: AtomicBool,
 }
 
@@ -405,7 +406,7 @@ impl StdioDriver {
         let me = self.me.clone();
         let watched = session.clone();
         let monitor = tokio::spawn(async move { monitor(child, watched, me).await });
-        self.exits.lock().push(monitor);
+        self.exits.lock().push((session.clone(), monitor));
         *self.current.lock() = Some(session.clone());
         let mut starting = Starting { driver: self, session: session.clone(), done: false };
         self.request(
@@ -633,9 +634,14 @@ impl Driver for StdioDriver {
     }
 
     fn drain(&self) -> BoxFuture<()> {
-        let exits: Vec<JoinHandle<()>> = std::mem::take(&mut *self.exits.lock());
+        let stopped = {
+            let mut exits = self.exits.lock();
+            let (running, stopped): (Vec<_>, Vec<_>) = std::mem::take(&mut *exits).into_iter().partition(|(session, _)| session.live.load(Ordering::SeqCst));
+            *exits = running;
+            stopped
+        };
         Box::pin(async move {
-            for exit in exits {
+            for (_, exit) in stopped {
                 let _ = exit.await;
             }
         })

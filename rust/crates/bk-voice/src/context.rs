@@ -17,7 +17,7 @@ use std::{
 };
 
 use bk_base::{Error, Json, Map, Result, Value, js, json::json, time};
-use bk_core::{Ask, BoxFuture, Workspace};
+use bk_core::{Ask, BoxFuture, Workspace, aside};
 use bk_learning::text::{cheap_model, scrub};
 use parking_lot::Mutex;
 use tokio::{runtime::Handle, sync::watch, task::AbortHandle};
@@ -367,6 +367,11 @@ impl VoiceContext {
     /// The sources a bot has now, their hashes, and their text without what must not be said.
     pub fn collect_sources(&self, bot_id: &str) -> Result<Collected> {
         assert_bot_id(bot_id)?;
+        // Every line of files that can be long is held against the words that must not go into a voice.
+        aside(|| self.read_sources(bot_id))
+    }
+
+    fn read_sources(&self, bot_id: &str) -> Result<Collected> {
         let sources = self.sources.lock().clone();
         let mut collected = Collected::default();
         for source in sources {

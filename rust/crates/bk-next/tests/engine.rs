@@ -2,6 +2,7 @@
 
 mod support;
 
+use bk_next::workspace::testing::Seen;
 use bk_proto::session::call;
 use serde_json::json;
 use support::*;
@@ -235,6 +236,80 @@ async fn a_steer_is_delivered_and_its_answer_ends_the_turn() {
     assert_eq!(prompts.len(), 2);
     assert_eq!(prompts[1].body["delivery"], "steer");
     assert!(prompts[1].body["text"].as_str().unwrap_or_default().contains("do this instead"));
+}
+
+/// What the workspace was told of the bot's words, and where the model got a message that was added.
+fn told_of_the_reply(rig: &Rig) -> Vec<String> {
+    let told = rig.workspace.log().into_iter().filter_map(|seen| if let Seen::Event(told) = seen { Some(told) } else { None });
+    let mut parts: Vec<String> = vec![String::new()];
+    for told in told {
+        match (told.kind.as_str(), told.data["delivery"].as_str()) {
+            ("assistant.message_delta", _) => parts.last_mut().expect("a part").push_str(told.data["deltaContent"].as_str().unwrap_or_default()),
+            ("user.message", Some("steering")) => {
+                parts.push(format!("cut off: {}", told.data["interrupted"]));
+                parts.push(String::new());
+            }
+            _ => {}
+        }
+    }
+    parts
+}
+
+/// The engine answers the interruption first. The last words of the old reply come after that, and then the new one.
+#[tokio::test]
+async fn the_workspace_is_told_where_a_steer_ends_the_reply_before_it() {
+    let rig = Rig::new().await;
+    rig.open("chat-9").await;
+    let says = |text: &'static str| Step::Event("session.text.delta", json!({"delta": text}));
+    let mut steps = vec![Step::Event("session.text.started", json!({})), says("Considering ")];
+    rig.fake.script(after_reply({
+        steps.push(Step::Gate("never"));
+        steps
+    }));
+    rig.gateway.asking.store(true, std::sync::atomic::Ordering::SeqCst);
+    rig.fake.on_interrupt(vec![
+        Step::Sleep(100),
+        says("red "),
+        Step::Event("session.text.ended", json!({"text": "Considering red or"})),
+        Step::Event("session.step.failed", json!({"error": {"type": "aborted", "message": "Step interrupted"}})),
+        Step::Event("session.execution.interrupted", json!({"reason": "user"})),
+        Step::Event("session.execution.started", json!({})),
+        Step::Event("session.inbox.delivered", json!({"inboxID": "ibx_3"})),
+        Step::Event("session.text.started", json!({})),
+        says("Green."),
+        Step::Event("session.text.ended", json!({"text": "Green."})),
+        Step::Event("session.execution.succeeded", json!({})),
+    ]);
+    let sending = spawn_send(&rig, "chat-9", "start");
+    eventually("the reply has begun", || !rig.workspace.events("assistant.message_delta").is_empty()).await;
+    let taken = rig.call(call::STEER, json!({"sessionId": "chat-9", "message": {"prompt": "do this instead"}})).await.expect("steered");
+    assert_eq!(taken, json!(true));
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(5), sending).await.expect("ended in time").expect("joined").expect("a reply");
+    assert_eq!(ended["text"], "Green.");
+    assert_eq!(told_of_the_reply(&rig), ["Considering red or", "cut off: true", "Green."]);
+    let added: Vec<_> = rig.workspace.events("user.message").iter().map(|told| (told.id.clone(), told.data.clone())).collect();
+    assert_eq!(added[0], (Some("ibx_2".to_owned()), json!({})), "the turn's own message");
+    assert_eq!(added[1].0.as_deref(), Some("ibx_3"));
+}
+
+/// Where nothing could be cut off, the reply goes on to its end, and the answer to the steer comes behind it.
+#[tokio::test]
+async fn a_steer_that_ends_no_reply_says_so() {
+    let rig = Rig::new().await;
+    rig.open("chat-9").await;
+    let mut steps = text("The old one.");
+    steps.push(Step::Gate("never"));
+    rig.fake.script(after_reply(steps));
+    let mut steered = vec![Step::Sleep(50), Step::Delivered];
+    steered.extend(text("The new one."));
+    steered.push(Step::Event("session.execution.succeeded", json!({})));
+    rig.fake.on_steer(steered);
+    let sending = spawn_send(&rig, "chat-9", "start");
+    eventually("the reply is there", || !rig.workspace.events("assistant.message_delta").is_empty()).await;
+    rig.call(call::STEER, json!({"sessionId": "chat-9", "message": {"prompt": "and this"}})).await.expect("steered");
+    tokio::time::timeout(std::time::Duration::from_secs(5), sending).await.expect("ended in time").expect("joined").expect("a reply");
+    assert!(rig.fake.requests_to("POST", "/interrupt").is_empty());
+    assert_eq!(told_of_the_reply(&rig), ["The old one.", "cut off: false", "\n\nThe new one."]);
 }
 
 /// What the engine keeps of a session: `busy` is its last start and `idle` its last end. A steer's

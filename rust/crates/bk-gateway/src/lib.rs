@@ -16,6 +16,8 @@ pub mod context;
 pub mod copilot;
 /// Fits a request: older images left out, and nothing else.
 pub mod fit;
+/// The start of a compacted conversation, and the request for its summary.
+pub mod history;
 mod http_client;
 /// The most images one model request carries.
 pub mod images;
@@ -152,6 +154,8 @@ pub struct ModelEntry {
     pub id: String,
     pub name: String,
     pub context_window: Option<u64>,
+    /// The most one prompt may hold, where the provider says less than the window.
+    pub max_prompt: Option<u64>,
     pub max_output: Option<u64>,
     /// Thinking levels, lowest first; empty when the model takes none.
     pub efforts: Vec<String>,

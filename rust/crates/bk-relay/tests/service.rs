@@ -254,3 +254,22 @@ fn sorted(value: &Value) -> Value {
         other => other.clone(),
     }
 }
+
+/// The service looks through the open chats whenever something changed, and whoever wants to tell it something waits for that look.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn others_are_answered_while_it_looks() {
+    let relay = Arc::new(Relay { script: Mutex::default(), posts: Mutex::default() });
+    let service = PushService::new(Push::new(Host(Arc::default())), relay);
+    let (begins, mut began) = tokio::sync::mpsc::unbounded_channel();
+    let (answered, answers) = std::sync::mpsc::channel();
+    let looks = tokio::spawn(async move {
+        service.with(|_| {
+            let _ = begins.send(());
+            answers.recv_timeout(std::time::Duration::from_secs(5)).is_ok()
+        })
+    });
+    began.recv().await.unwrap();
+    // A single thread answers, and it is the one that looks.
+    let _ = tokio::spawn(async move { answered.send(()) }).await;
+    assert!(looks.await.unwrap(), "nobody was answered");
+}

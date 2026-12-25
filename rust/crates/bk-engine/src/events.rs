@@ -327,6 +327,11 @@ impl TurnEngine {
             "user.message" if own => {
                 self.preview_cache(ws, turn);
                 let steering = data.text("delivery") == Some("steering");
+                if steering {
+                    self.steer_read(ws, turn, data.yes("interrupted"));
+                } else {
+                    crate::steer::nothing_added(turn);
+                }
                 turn.change_run(&mut ws.write(), |run| {
                     // The first one of a turn is where a fork of the chat can begin.
                     if !run.extra.has("eventId") {

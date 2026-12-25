@@ -178,9 +178,10 @@ impl Proactively {
         let Some(run) = about.filled("runId") else { return };
         // What the check decided stays in memory: only the wake that was reserved is on the run.
         let check = self.agent.running.lock().remove(run).or_else(|| about.get("proactiveCheck").filter(|check| check.is_object()).cloned().map(Check::new));
-        let mut guard = ws.write();
-        let state: &mut State = &mut guard;
-        self.agent.finished(ws, state, run, check.as_ref());
+        let trace = self.agent.finished(ws, &mut ws.write(), run, check.as_ref());
+        if let Some(trace) = trace {
+            self.agent.keep_trace(ws, &trace);
+        }
     }
 
     /// A thumb on a message: the recipient's own vote teaches their own check.
@@ -223,7 +224,7 @@ impl Proactively {
 
     fn trace_query(&self, bot: &str, query: &Value) -> Result<Vec<Value>> {
         let ws = self.workspace()?;
-        let state = ws.read();
+        let state = ws.snapshot();
         if state.bot(bot).is_none() {
             return Err(Error::new("Unknown bot"));
         }
@@ -329,12 +330,9 @@ impl Proactively {
         let mut proposals: Option<Value> = None;
         if may_propose(&check) {
             check.v.put("live", json!([]));
-            {
-                let mut state = ws.write();
-                agent.refresh_evidence(&ws, &mut state, &bot, &mut check);
-            }
+            agent.refresh(&ws, &bot, &mut check);
             let first = {
-                let state = ws.read();
+                let state = ws.snapshot();
                 agent.prompt(&ws, &state, &bot, &mut check)
             };
             let mut found = self.propose(&ws, &turn, &ask, &mut check, first).await?;
@@ -452,7 +450,7 @@ impl Proactive for Proactively {
     /// their bot's profile, synthesis and memory, and a member's is told none of them.
     fn briefing(&self, ws: &Arc<Workspace>, turn: &Arc<Turn>, window: Option<f64>) -> Option<Briefing> {
         const SUGGEST: &str = "Generate evidence-grounded suggestions for this person's Botkins agent. Use the supplied evidence and available tools. Follow profile guidance on interests and exclusions. The host delivers the result: do not post, render cards or take the proposed action. Return only the requested JSON.\n\n";
-        let state = ws.read();
+        let state = ws.snapshot();
         let saved = turn.run(&state, |run| run.extra.at("recovery").at("proactiveCheck").clone()).filter(Value::is_object)?;
         if Check::new(saved).person() != OWNER {
             return Some(Briefing { instructions: SUGGEST.into(), context: String::new() });

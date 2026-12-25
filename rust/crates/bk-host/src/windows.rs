@@ -191,7 +191,8 @@ impl Around for OwnComputer {
 
     fn inbox_actions(&self, state: &State, chat: &Chat) -> Option<Vec<Value>> {
         let waiting = self.waiting.lock();
-        Some(waiting.inbox.rows(state, chat, &waiting.turns)).filter(|rows| !rows.is_empty())
+        let runs = waiting.turns.with_cards(state, &HashSet::from([chat.id.clone()])).remove(&chat.id).unwrap_or_default();
+        Some(waiting.inbox.rows(chat, &runs, &waiting.turns)).filter(|rows| !rows.is_empty())
     }
 
     fn external(&self, ws: &Workspace, request: &Value) -> bool {

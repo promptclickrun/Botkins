@@ -57,6 +57,7 @@ const UNSHARED: &str = "Not shared with Botkins. Share more vaults to use this c
 const EXPIRED: &str = "Proton Pass access has expired. Sign in again.";
 const SIGN_IN: &str = "Sign in with Proton to link credentials.";
 const CANCELED: &str = "Proton Pass setup was canceled.";
+const FAILED: &str = "Something went wrong with Proton Pass. Try again.";
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -112,7 +113,7 @@ fn failure(error: &Failure, password_attempts: u32) -> Failure {
     if password_attempts > 0 && regex(r"(?i)extra password|attempts", &PASSWORD).is_match(detail) {
         return setup_error("unknown", "Proton didn't accept the extra password. Sign in again.");
     }
-    setup_error("unknown", if error.is_plain() { "Something went wrong with Proton Pass. Try again." } else { error.message() })
+    setup_error("unknown", if error.is_plain() { FAILED } else { error.message() })
 }
 
 /// The vaults a Proton Pass tool listed, as `{ id, name }` (and `vaultId` with `verify_identity`).
@@ -208,6 +209,32 @@ impl Job {
 
     fn state(&self) -> MutexGuard<'_, JobState> {
         lock(&self.state)
+    }
+}
+
+/// Ends a job however its work ended. A panic neither keeps the next setup waiting for its place nor lets anyone wait for this one.
+struct Ending {
+    setup: Arc<ProtonSetup>,
+    job: Arc<Job>,
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        {
+            let mut state = self.job.state();
+            if !state.done {
+                state.error = Some(FAILED.to_owned());
+                state.done = true;
+            }
+        }
+        {
+            let mut held = lock(&self.setup.state);
+            if held.active.as_ref().is_some_and(|active| Arc::ptr_eq(active, &self.job)) {
+                held.active = None;
+            }
+        }
+        // Not `send`, which keeps nothing while nobody listens: who cancels a job that is over would wait forever.
+        self.job.finished.send_replace(true);
     }
 }
 
@@ -548,7 +575,9 @@ impl ProtonSetup {
         (self.hooks.changed)();
         let this = self.clone();
         let running = job.clone();
+        let ending = Ending { setup: self.clone(), job: job.clone() };
         tokio::spawn(async move {
+            let _ending = ending;
             let ran = this
                 .gate
                 .run(NAME, async {
@@ -585,7 +614,6 @@ impl ProtonSetup {
                     Some(_) => "failed",
                 },
             );
-            let _ = running.finished.send(true);
         });
         Ok(json!({ "session": job.session }))
     }

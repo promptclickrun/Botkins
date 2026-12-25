@@ -15,6 +15,7 @@ use crate::{Call, Sender, Turn, Workspace, tools::ToolSource};
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 type Handler = Arc<dyn Fn(Call) -> BoxFuture<Result<Value>> + Send + Sync>;
 type Shows = Arc<dyn Fn(&Arc<Workspace>, &State) -> Value + Send + Sync>;
+type Readies = Arc<dyn Fn(&Arc<Workspace>) + Send + Sync>;
 type Says = Arc<dyn Fn(&Prompting) -> String + Send + Sync>;
 type Adds = Arc<dyn Fn(&Sending) -> String + Send + Sync>;
 
@@ -62,6 +63,8 @@ pub struct Shown {
     /// What it is made of: names of collections and keys of the state, or marks a feature makes.
     pub from: &'static [&'static str],
     pub make: Shows,
+    /// Called before it is made for the first time, while the state is free.
+    pub ready: Option<Readies>,
 }
 
 /// Filled once, when the host starts.
@@ -110,7 +113,14 @@ impl Registry {
     /// Shows a field to the apps, made again when something in `from` changes.
     pub fn show(&mut self, name: &'static str, from: &'static [&'static str], make: impl Fn(&Arc<Workspace>, &State) -> Value + Send + Sync + 'static) {
         self.shown.retain(|shown| shown.name != name);
-        self.shown.push(Shown { name, from, make: Arc::new(make) });
+        self.shown.push(Shown { name, from, make: Arc::new(make), ready: None });
+    }
+
+    /// Reads what a field needs of the disk before the state is held to make it for the first time: everyone waits meanwhile.
+    pub fn ready(&mut self, name: &'static str, read: impl Fn(&Arc<Workspace>) + Send + Sync + 'static) {
+        if let Some(shown) = self.shown.iter_mut().find(|shown| shown.name == name) {
+            shown.ready = Some(Arc::new(read));
+        }
     }
 
     /// Says a part of what a bot is told at the start of a conversation, by its name in

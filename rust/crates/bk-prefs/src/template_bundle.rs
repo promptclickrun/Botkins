@@ -151,7 +151,7 @@ pub fn template_bundle(input: Option<&Value>, active: bool) -> Result<Option<Val
 }
 
 /// Only the portable setup of a template's own routines travels with a copy of the bot.
-pub fn current_bot_bundle(bot: &bk_state::Bot, chats: &[bk_state::Chat], person: &str) -> Result<Option<Value>> {
+pub fn current_bot_bundle(bot: &bk_state::Bot, chats: &bk_state::List<bk_state::Chat>, person: &str) -> Result<Option<Value>> {
     let Some(held) = bot.extra.get("bundle").filter(|held| bk_base::json::truthy(held)) else { return Ok(None) };
     let mut routines = Vec::new();
     for chat in chats.iter().filter(|chat| chat.bot_id == bot.id) {

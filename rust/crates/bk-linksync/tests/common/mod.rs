@@ -99,15 +99,19 @@ pub struct Link {
 
 pub fn link(host: Host) -> Link {
     let desk = Arc::new(Desk::default());
-    let inbox = Inbox::load(host.ws.store()).unwrap();
-    let sync = LinkSync::new(host.ws.clone(), host.engine.clone(), desk.clone(), "e".into(), inbox);
+    let sync = LinkSync::new(host.ws.clone(), host.engine.clone(), desk.clone(), "e".into(), inbox(&host.ws));
     tokio::spawn(sync.clone().run());
     Link { host, desk, sync }
 }
 
+/// The cards of all messages, read on a thread that may wait.
+pub fn inbox(ws: &bk_core::Workspace) -> Inbox {
+    std::thread::scope(|threads| threads.spawn(|| Inbox::load(ws.store())).join()).expect("no panic").unwrap()
+}
+
 /// All parts as they are made from nothing.
 pub fn fresh(host: &Host, desk: &Desk, watching: &[&str]) -> Parts {
-    let mut parts = Parts::new("fresh".into(), Inbox::load(host.ws.store()).unwrap());
+    let mut parts = Parts::new("fresh".into(), inbox(&host.ws));
     build(&mut parts, host, desk, Marks::default(), watching);
     parts
 }

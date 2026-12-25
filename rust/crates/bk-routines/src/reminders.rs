@@ -10,7 +10,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use bk_base::{Json, JsonMut, Map, Value, js, json};
 use bk_core::{Event, OWNER, Workspace};
-use bk_state::{Run, State};
+use bk_state::{List, Run, State};
 use parking_lot::Mutex;
 
 use crate::{
@@ -50,7 +50,7 @@ pub fn open_steps(run: &Run) -> i64 {
 }
 
 /// The newest run of each chat, by chat id: a turn that stopped is only worth raising while nothing came after it.
-pub fn latest_runs(runs: &[Run]) -> HashMap<&str, &Run> {
+pub fn latest_runs(runs: &List<Run>) -> HashMap<&str, &Run> {
     let mut latest: HashMap<&str, &Run> = HashMap::new();
     for run in runs {
         let at = run.finished.unwrap_or(run.time);
@@ -251,7 +251,7 @@ impl Reminders {
         let mut plans = Vec::new();
         for person in Self::people(ws) {
             let due = {
-                let state = ws.read();
+                let state = ws.snapshot();
                 let scope = proactive.scope(ws, &state, &person);
                 waiting(&state, &requests, now, &scope)
             };
@@ -347,7 +347,7 @@ impl Reminders {
                 }
             }
         }
-        let state = ws.read();
+        let state = ws.snapshot();
         if !Self::on(&state) {
             return None;
         }

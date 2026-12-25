@@ -118,6 +118,8 @@ pub(crate) struct Timers {
     /// `pass:scope` to what to run.
     pub debounced: HashMap<String, Debounced>,
     pub last_tick: i64,
+    /// `pass:scope` to when a cadence pass was asked and had nothing to do.
+    pub not_due: HashMap<String, i64>,
 }
 
 /// The runner.

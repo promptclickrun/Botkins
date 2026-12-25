@@ -174,6 +174,7 @@ impl CodexCli for FixtureCodex {
                 id: MODEL.into(),
                 name: "Cache Fixture".into(),
                 context_window: Some(128_000),
+                max_prompt: None,
                 max_output: None,
                 efforts: Vec::new(),
                 default_effort: None,

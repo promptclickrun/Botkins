@@ -13,7 +13,7 @@ use bk_core::{
     chat_model::{self, Inputs, Source},
     work::Work,
 };
-use bk_state::{Chat, Doc, Run, State};
+use bk_state::{Chat, Doc, Rows, Run, State, Step};
 use bk_talk::{activity::is_reaction_step, silent_reply};
 
 use crate::{TurnEngine, options, plans::supports_goal, send::hidden, steer};
@@ -21,10 +21,16 @@ use crate::{TurnEngine, options, plans::supports_goal, send::hidden, steer};
 /// What only the host has of a chat.
 const PRIVATE: [&str; 6] = ["savedForks", "compacted", "forkContext", "sessions", "pendingReactions", "turnModel"];
 
+/// What the host has alone of any chat.
+const NEVER_SHOWN: [&str; 4] = ["sessions", "savedForks", "pendingReactions", "turnModel"];
+
 /// A turn that did nothing but react to a message: nobody is told of it.
 fn is_ambient(run: &Run, turn: Option<&Turn>) -> bool {
-    // What the run itself says comes first. Its steps are on disk: a workspace has thousands of runs, and all of them are
-    // asked this when the first device comes.
+    hangs_on_steps(run, turn) && run.steps.known(only_reacted)
+}
+
+/// Whether the steps of the turn say if it is ambient. What the run itself says comes first.
+fn hangs_on_steps(run: &Run, turn: Option<&Turn>) -> bool {
     let quiet = if run.status == "Completed" {
         run.extra.truthy("silent") || run.extra.truthy("noOutput")
     } else {
@@ -35,11 +41,18 @@ fn is_ambient(run: &Run, turn: Option<&Turn>) -> bool {
             })
     };
     let shows = || ["cards", "a2uiSurfaces", "teamwork", "agents"].iter().any(|key| !run.extra.list(key).is_empty());
-    if !quiet || shows() || run.steps.is_empty() {
-        return false;
-    }
-    // Looked at a few at a time, and not kept in memory for it.
-    (0..run.steps.len()).step_by(STEPS_AT_ONCE).all(|at| run.steps.read_window(at, at + STEPS_AT_ONCE).iter().all(|step| is_reaction_step(step)))
+    quiet && !shows() && !run.steps.is_empty()
+}
+
+/// Looked at a few at a time, and not kept in memory for it.
+fn only_reacted(steps: &Rows<Step>) -> bool {
+    (0..steps.len()).step_by(STEPS_AT_ONCE).all(|at| steps.read_window(at, at + STEPS_AT_ONCE).iter().all(|step| is_reaction_step(step)))
+}
+
+/// Reads what [`is_shown`] needs of the steps of finished turns, as far as they are on disk alone. A workspace has thousands of
+/// quiet turns, and who asks about all of them has the state. `which` says which ones will be asked about.
+pub fn ready_to_show(ws: &Workspace, which: impl Fn(&Run) -> bool) {
+    ws.store().learn_of_steps(|run| which(run) && hangs_on_steps(run, None), |steps| _ = steps.known(only_reacted));
 }
 
 /// A turn that only reacted has a step or two.
@@ -122,13 +135,18 @@ impl TurnEngine {
     /// A chat as the apps have it, without its messages. Which request of an outside agent it works
     /// on (`externalTaskRequestId`) is for the caller to add: [`bk_core::Tasks::external_requests`].
     pub fn chat_shown(&self, ws: &Workspace, state: &State, chat: &Chat) -> Map {
+        Self::chat_shown_with(ws, chat, self.kept_model(state, chat))
+    }
+
+    /// The same from a [`Self::chat_taken`] and its [`Self::kept_model`], when the state is free again.
+    pub fn chat_shown_with(ws: &Workspace, chat: &Chat, kept: Option<Value>) -> Map {
         // The transcripts of forks that are not looked at, and what the sessions keep, stay here.
         // Another chat than a bot's main one says of itself that it was summarized.
-        let mut shown = chat.to_map_without(if chat.is_main() { &PRIVATE } else { &["sessions", "savedForks", "pendingReactions", "turnModel"] });
+        let mut shown = chat.to_map_without(if chat.is_main() { &PRIVATE } else { &NEVER_SHOWN });
         if supports_goal(chat) {
             shown.put("canGoal", true);
         }
-        if let Some(kept) = self.kept_model(state, chat) {
+        if let Some(kept) = kept {
             shown.put("model", kept);
             shown.put("modelKept", true);
         }
@@ -137,6 +155,11 @@ impl TurnEngine {
             shown.object_mut("context").put("cache", preview.at("cache").clone());
         }
         shown
+    }
+
+    /// A copy of a chat without what no app is shown: its forks can be whole conversations.
+    pub fn chat_taken(chat: &Chat) -> Chat {
+        chat.without(&NEVER_SHOWN)
     }
 
     /// The model of a chat that keeps the one its bot had: the chat shows it, and says that nobody

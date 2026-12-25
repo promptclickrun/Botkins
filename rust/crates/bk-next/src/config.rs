@@ -175,10 +175,15 @@ fn engine_model(model: &ModelFacts) -> Value {
     if model.reasoning {
         capabilities["reasoning"] = json!({"supported": true, "effort": EFFORTS});
     }
+    let mut limit = json!({"context": model.context_window.unwrap_or(128_000), "output": model.max_tokens.unwrap_or(16_384)});
+    // The engine compacts by what one prompt may hold.
+    if let Some(prompt) = model.max_prompt.filter(|prompt| *prompt > 0) {
+        limit["input"] = prompt.into();
+    }
     json!({
         "name": model.name.clone().unwrap_or_else(|| model.id.clone()),
         "capabilities": capabilities,
-        "limit": {"context": model.context_window.unwrap_or(128_000), "output": model.max_tokens.unwrap_or(16_384)},
+        "limit": limit,
         // The gateway's plan or key pays.
         "cost": {"input": 0, "output": 0}
     })
@@ -236,7 +241,7 @@ pub fn engine_model_ref(model: &Map<String, Value>) -> Outcome<Value> {
     Ok(chosen)
 }
 
-/// What the engine keeps verbatim when it compacts a model's window, in tokens
+/// What a chat keeps verbatim when a model's window is compacted, in tokens
 /// (`compactionSettingsForWindow(...).keepRecentTokens` of `micro-compaction.mjs`). A percentage
 /// that isn't a finite number is the default (50 to compact, 20 to keep).
 pub fn keep_recent_tokens(window: f64, trigger_percent: f64, keep_percent: f64) -> u64 {
@@ -249,41 +254,18 @@ pub fn keep_recent_tokens(window: f64, trigger_percent: f64, keep_percent: f64) 
     4_000.0_f64.max((desired_trigger - 4_000.0).min((window * keep / 100.0).floor())) as u64
 }
 
-/// Botkins' compaction setting as the engine's: compact when the window is `triggerPercent` full
-/// (the engine keeps the rest free, as `buffer`), on by default. With the window known
-/// (`contextWindow`), the recent conversation kept verbatim is `keepPercent` of it, in tokens.
+/// Botkins' compaction setting as the engine's: compact when the window is `triggerPercent` full (the
+/// engine keeps the rest free, as `buffer`), on by default. The engine has one `keep` for all its chats,
+/// whatever their windows, so it gets the least there is: each chat writes what it keeps itself
+/// ([`crate::kept`]).
 pub fn engine_compaction(compaction: &Value) -> Value {
-    let number = |key: &str| js::to_number(compaction.at(key));
-    let (trigger, window) = (number("triggerPercent"), number("contextWindow"));
-    let mut out = Map::new();
-    out.insert("auto".into(), Value::Bool(true));
-    let percent = |key: &str| compaction.at(key).as_f64().unwrap_or(f64::NAN);
-    let keep = (window.is_finite() && window > 0.0).then(|| keep_recent_tokens(window, percent("triggerPercent"), percent("keepPercent")));
+    let mut out = json!({"auto": true, "keep": {"tokens": 0}});
+    let trigger = js::to_number(compaction.at("triggerPercent"));
     if trigger.is_finite() && trigger > 0.0 {
         let free = js::round(100.0 - trigger).clamp(1.0, 99.0);
-        out.insert("buffer".into(), Value::String(format!("{}%", js::number(free))));
+        out["buffer"] = Value::String(format!("{}%", js::number(free)));
     }
-    if let Some(tokens) = keep {
-        out.insert("keep".into(), json!({"tokens": tokens}));
-    }
-    Value::Object(out)
-}
-
-/// The one compaction setting the engine gets for all its live sessions (each one's
-/// [`engine_compaction`], newest last). The engine has a single keep, so it is kept only when every
-/// session's is the same: otherwise a chat would compact with another chat's budget. None with no
-/// session.
-pub fn shared_compaction(list: &[Value]) -> Option<Value> {
-    let latest = list.last()?;
-    let tokens = latest.pointer("/keep/tokens");
-    if tokens.is_some() && list.iter().all(|each| each.pointer("/keep/tokens") == tokens) {
-        return Some(latest.clone());
-    }
-    let mut rest = latest.clone();
-    if let Some(fields) = rest.as_object_mut() {
-        fields.shift_remove("keep");
-    }
-    Some(rest)
+    out
 }
 
 /// The engine's config: Botkins' connections, normal and planning agents, and compaction.
@@ -355,6 +337,7 @@ mod tests {
                 reasoning: true,
                 max_tokens: None,
                 context_window: Some(200_000),
+                max_prompt: None,
             }],
         }
     }
@@ -392,17 +375,14 @@ mod tests {
 
     #[test]
     fn compaction_follows_the_percentages_and_the_window() {
-        assert_eq!(engine_compaction(&json!({"triggerPercent": 60})), json!({"auto": true, "buffer": "40%"}));
-        assert_eq!(engine_compaction(&json!({})), json!({"auto": true}));
-        assert_eq!(
-            engine_compaction(&json!({"triggerPercent": 50, "keepPercent": 20, "contextWindow": 200000})),
-            json!({"auto": true, "buffer": "50%", "keep": {"tokens": 40000}})
-        );
-        let same = engine_compaction(&json!({"contextWindow": 100000}));
-        let other = engine_compaction(&json!({"contextWindow": 400000}));
-        assert_eq!(shared_compaction(&[same.clone(), same.clone()]), Some(same.clone()));
-        assert_eq!(shared_compaction(&[same, other]), Some(json!({"auto": true})));
-        assert_eq!(shared_compaction(&[]), None);
+        // Every chat keeps its own share itself: the engine is told of none.
+        let least = json!({"tokens": 0});
+        assert_eq!(engine_compaction(&json!({"triggerPercent": 60, "keepPercent": 20})), json!({"auto": true, "buffer": "40%", "keep": least}));
+        assert_eq!(engine_compaction(&json!({})), json!({"auto": true, "keep": least}));
+        let model = |max_prompt| ModelFacts { id: "m".into(), context_window: Some(400_000), max_prompt, ..ModelFacts::default() };
+        assert_eq!(engine_model(&model(Some(272_000)))["limit"], json!({"context": 400_000, "output": 16_384, "input": 272_000}));
+        assert_eq!(engine_model(&model(None))["limit"], json!({"context": 400_000, "output": 16_384}));
+        assert_eq!((model(Some(272_000)).room(), model(None).room(), model(Some(500_000)).room()), (Some(272_000), Some(400_000), Some(400_000)));
     }
 
     #[test]

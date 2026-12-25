@@ -14,8 +14,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, time};
-use bk_core::Workspace;
 use bk_core::people::person_name;
+use bk_core::{Workspace, aside};
 use bk_memory::ground::{Alone as NoNeighbours, Neighbours};
 use bk_memory::live::{Effect, Effects, Live};
 use bk_memory::preferences::{DEFAULT_PREFERENCES, PREFERENCES_FILE, TELL, merge_tell_me, section_text, set_section, upgrade_preferences};
@@ -29,6 +29,7 @@ use crate::learning::learning_view;
 use crate::outside::{Alone, Around};
 use crate::settings::{bot_proactive_field, default_bot_proactive, migrate_proactive};
 use crate::signals::Scope;
+use crate::traces::{Store, append_trace};
 use crate::util::num;
 use crate::verifier::Upkeep;
 
@@ -50,6 +51,26 @@ pub const ACTIONS: [&str; 3] = ["take", "alternative", "later"];
 pub const SEEN_DAYS: i64 = 14;
 pub(crate) const LOG_SIZE: usize = 50;
 pub(crate) const ALERTS_KEPT: usize = 30;
+
+/// What the owner may read of one check, not written yet.
+pub struct Trace {
+    pub(crate) bot: String,
+    pub(crate) input: Value,
+    pub(crate) at: i64,
+    /// Why a wake was skipped, when it was.
+    pub(crate) skipped: Option<String>,
+}
+
+/// Takes the traces away again that were written while their bot was deleted with all its files.
+fn clear_deleted(ws: &Workspace, bot: &str) {
+    // Held, so that no bot of that id comes meanwhile.
+    let state = ws.read();
+    if state.bot(bot).is_none() && crate::traces::is_bot_id(bot) {
+        let _ = Store { dir: ws.dir(), known: &|_| true }.clear(bot);
+        // Only when it is empty.
+        let _ = std::fs::remove_dir(ws.dir().join("memory").join(bot));
+    }
+}
 
 /// The cron line of a check every `minutes`.
 pub fn cron_every(minutes: i64) -> String {
@@ -959,24 +980,48 @@ impl Agent {
     }
 
     /// Skips a wake and says why in the owner's trace once, never again for the same reason: the trace file belongs to the owner.
-    /// A failed diagnostics write must never wake the bot.
-    #[allow(clippy::too_many_arguments)] // The arguments of `skipWake(botId, person, trigger, at, reason)` plus the host.
-    pub fn skip_wake(&self, ws: &Workspace, state: &State, bot: &str, person: &str, trigger: &str, now: i64, reason: &str) {
-        if person != OWNER {
-            return;
+    /// The state must not be held.
+    pub fn skip_wake(&self, ws: &Workspace, bot: &str, person: &str, trigger: &str, now: i64, reason: &str) {
+        if let Some(trace) = self.skipped(bot, person, trigger, now, reason) {
+            self.keep_trace(ws, &trace);
         }
-        let first = {
-            let blocks = self.wake_blocks.lock();
-            if blocks.get(bot).is_some_and(|held| held.as_deref() == Some(reason)) {
-                return;
-            }
-            !blocks.contains_key(bot)
-        };
-        let known = |id: &str| state.bot(id).is_some();
-        let store = crate::traces::Store { dir: ws.dir(), known: &known };
+    }
+
+    /// The trace of a wake that is skipped, for who has the state: [`Agent::keep_trace`] writes it when the state is free.
+    pub(crate) fn skipped(&self, bot: &str, person: &str, trigger: &str, now: i64, reason: &str) -> Option<Box<Trace>> {
+        if person != OWNER {
+            return None;
+        }
+        let mut blocks = self.wake_blocks.lock();
+        if blocks.get(bot).is_some_and(|held| held.as_deref() == Some(reason)) {
+            return None;
+        }
+        let first = blocks.insert(bot.to_owned(), Some(reason.to_owned())).is_none();
         let input = json!({"at": now, "person": person, "firstSkip": first, "wakeReason": trigger, "outcome": "deferred", "filters": [{"name": reason, "result": "defer"}]});
-        if crate::traces::append_trace(&store, bot, &input, now).is_ok() {
-            self.wake_blocks.lock().insert(bot.to_owned(), Some(reason.to_owned()));
+        Some(Box::new(Trace { bot: bot.to_owned(), input, at: now, skipped: Some(reason.to_owned()) }))
+    }
+
+    /// Writes a trace in the bot's file. That takes a while for a bot with many, so the state must not be held, and another thread
+    /// answers meanwhile. Best effort: a trace that cannot be written must neither wake the bot nor disrupt a delivery.
+    pub(crate) fn keep_trace(&self, ws: &Workspace, trace: &Trace) {
+        let Trace { bot, input, at, skipped } = trace;
+        let kept = aside(|| {
+            let state = ws.snapshot();
+            let known = |id: &str| state.bot(id).is_some();
+            let kept = append_trace(&Store { dir: ws.dir(), known: &known }, bot, input, *at);
+            clear_deleted(ws, bot);
+            kept
+        });
+        let Err(error) = kept else { return };
+        tracing::debug!("Proactive trace: {error}");
+        let mut blocks = self.wake_blocks.lock();
+        if skipped.is_some() && blocks.get(bot) == Some(skipped) {
+            // The next one with this reason is written then.
+            if input.yes("firstSkip") {
+                blocks.remove(bot)
+            } else {
+                blocks.insert(bot.clone(), None)
+            };
         }
     }
 

@@ -30,7 +30,7 @@ const FAST: Line = { wait: 20, rate: Infinity };
 /** What CarSession shows first, before and after the main bot is known. */
 const CONNECTING = "connecting";
 
-async function world(t: TestContext, { count = 2, main = count - 1 } = {}) {
+async function world(t: TestContext, { count = 2 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "botkins-car-"));
   const lives: string[] = [];
   /** How many times the line breaks for a moment as the computer answers a call's first request. */
@@ -117,14 +117,14 @@ async function world(t: TestContext, { count = 2, main = count - 1 } = {}) {
     await link.boot();
     await advance(1_000);
     assert.equal(useApp.getState().link, "online");
-    const wanted = computers[main]!.id;
-    const bot = useApp.getState().parts.bots!.find((one) => (one.hostId ?? computers[0]!.id) === wanted)!;
+    // The app keeps the first bot of the computer in use (features/bots/primary.ts), which is "one" here.
+    const bot = useApp.getState().parts.bots!.find((one) => (one.hostId ?? computers[0]!.id) === computers[0]!.id)!;
     phonePrimary({ link, useApp }).savePrimary(bot);
     await link.flushBootCache();
     change(app.currentState = "background");
     await advance(3_100);
   }
-  /** From now on the computers are behind these lines. */
+  /** From now on the computers are behind these lines, the main bot's first. */
   const lines = (...next: Line[]) => { since = Date.now(); next.forEach((line, i) => { computers[i]!.line = line; }); };
   const phonePrimary = ({ link, useApp }: Pick<ReturnType<typeof launch>, "link" | "useApp">) => phoneModule("../src/features/bots/primary", {
     "@/state/hooks": {}, "@/state/link": link, "@/state/prefs": load("../src/state/prefs"), "@/state/store": { useApp },
@@ -197,11 +197,11 @@ for (const [name, lines, state] of [
   ["one computer", [FAST], "active"],
   ["one computer, a slow line", [{ wait: 1_500, rate: 20_000 }], "active"],
   ["one computer, no connection for the first 16 seconds", [{ ...FAST, fails: 16_000 }], "active"],
-  ["two computers, a slow line to the main bot's", [FAST, { wait: 1_500, rate: 20_000 }], "active"],
-  ["two computers, the main bot's can't be reached for 3 seconds", [FAST, { ...FAST, fails: 3_000 }], "active"],
-  ["two computers, the main bot's says nothing for 5 seconds", [FAST, { ...FAST, hangs: 5_000 }], "active"],
-  ["two computers, both slow, the main bot's most", [{ wait: 800, rate: 100_000 }, { wait: 600, rate: 6_000 }], "active"],
-  ["two computers, the iPhone locked", [FAST, { ...FAST, fails: 3_000 }], "background"],
+  ["two computers, a slow line to the main bot's", [{ wait: 1_500, rate: 20_000 }, FAST], "active"],
+  ["two computers, the main bot's can't be reached for 3 seconds", [{ ...FAST, fails: 3_000 }, FAST], "active"],
+  ["two computers, the main bot's says nothing for 5 seconds", [{ ...FAST, hangs: 5_000 }, FAST], "active"],
+  ["two computers, both slow, the main bot's most", [{ wait: 600, rate: 3_000 }, { wait: 800, rate: 100_000 }], "active"],
+  ["two computers, the iPhone locked", [{ ...FAST, fails: 3_000 }, FAST], "background"],
 ] as const) test("a cold start in the car, " + name + ": the first call waits for its computer and starts", async (t) => {
   const w = await world(t, { count: lines.length });
   w.lines(...lines);
@@ -209,7 +209,7 @@ for (const [name, lines, state] of [
   car.send(opened);
   const took = await car.settled();
   quiet(car);
-  assert.deepEqual(w.lives, [lines.length > 1 ? "two" : "one"]);
+  assert.deepEqual(w.lives, ["one"]);
   assert.ok(took < 20_000, String(took));
 });
 
@@ -220,17 +220,17 @@ for (const count of [1, 2]) test(`an app that slept, ${count} computer(s): a pat
   await w.advance(1_000);
   w.become("background");
   await w.advance(60_000);
-  w.lines(...(count > 1 ? [FAST] : []), { ...FAST, hangs: 3_000 });
+  w.lines({ ...FAST, hangs: 3_000 });
   w.become("active");
   car.send(opened);
   await car.settled();
   quiet(car);
-  assert.deepEqual(w.lives, [count > 1 ? "two" : "one"]);
+  assert.deepEqual(w.lives, ["one"]);
 });
 
 for (const count of [1, 2]) test(`a computer that is off is said after 20 seconds, ${count === 1 ? "alone" : "also while another one answers"}`, async (t) => {
   const w = await world(t, { count });
-  w.lines(...(count > 1 ? [FAST] : []), { ...FAST, hangs: Infinity });
+  w.lines({ ...FAST, hangs: Infinity });
   const car = w.car();
   car.send(opened);
   await car.settled(19_000);
@@ -248,7 +248,7 @@ test("a line that drops as the call starts is tried again once, quietly; a secon
   car.send(opened);
   await car.settled();
   quiet(car);
-  assert.deepEqual(w.lives, ["two", "two"]);
+  assert.deepEqual(w.lives, ["one", "one"]);
   car.send({ type: "end" });
   w.drops.left = 5;
   car.send(opened);
@@ -260,7 +260,7 @@ test("a line that drops as the call starts is tried again once, quietly; a secon
 
 test("End while it still connects: no call starts when the computer comes back", async (t) => {
   const w = await world(t);
-  w.lines(FAST, { ...FAST, fails: 3_000 });
+  w.lines({ ...FAST, fails: 3_000 });
   const car = w.car();
   car.send(opened);
   await w.advance(1_000);

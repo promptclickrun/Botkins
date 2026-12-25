@@ -945,6 +945,9 @@ pub struct Known {
 }
 
 pub trait Personal: Send + Sync {
+    /// Does what takes long and is done once, such as reading the patterns a memory is checked against. Called when nobody waits,
+    /// before the state is held for [`Self::context`].
+    fn ready(&self) {}
     fn context(&self, _prompting: &Prompting) -> Known {
         Known::default()
     }

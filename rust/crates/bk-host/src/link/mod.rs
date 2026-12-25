@@ -331,7 +331,9 @@ pub fn install(uses: Uses<'_>, registry: &mut Registry, slot: &OnceLock<Arc<Cred
     let shown = side::Shown::new(&around, &host, credentials.clone(), frames, browse);
     // New on every start, so that a device never takes a version of before for one of now.
     let epoch = bk_link::crypto::b64u(&bk_base::random_bytes::<6>());
-    let sync = LinkSync::new(ws.clone(), engine.clone(), shown.clone(), epoch, Inbox::load(ws.store())?);
+    // It goes through all messages. Nobody is answered yet, so this thread may wait for the one that does it.
+    let inbox = std::thread::scope(|threads| threads.spawn(|| Inbox::load(ws.store())).join()).map_err(|_| Error::system("the cards could not be read"))??;
+    let sync = LinkSync::new(ws.clone(), engine.clone(), shown.clone(), epoch, inbox);
     let _ = around.sync.set(Arc::downgrade(&sync));
     let dispatch = Dispatch::new(ws.clone(), engine.clone(), sync.clone(), shown);
     let announce = announce.unwrap_or(!trial || on("BOTKINS_NEARBY"));

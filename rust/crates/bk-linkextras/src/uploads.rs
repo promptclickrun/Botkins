@@ -210,8 +210,33 @@ impl WorkspaceReferences {
     }
 }
 
-/// How many messages are read at once; the work yields to the others between slices.
+/// How many messages are read at once; others have the connection between slices.
 pub const REFERENCE_SLICE: usize = 64;
+
+/// What is still looked for, and what was found.
+struct Wanted {
+    /// By a path as it appears inside a message's JSON, so a match there is a match on the path itself.
+    left: IndexMap<String, String>,
+    found: HashSet<String>,
+}
+
+impl Wanted {
+    fn new(paths: Vec<String>) -> Self {
+        let left = paths.into_iter().map(|path| (js::stringify(&Value::String(path.clone())).trim_matches('"').to_owned(), path)).collect();
+        Self { left, found: HashSet::new() }
+    }
+
+    fn look(&mut self, text: &str) {
+        let found = &mut self.found;
+        self.left.retain(|needle, path| {
+            let hit = text.contains(needle.as_str());
+            if hit {
+                found.insert(path.clone());
+            }
+            !hit
+        });
+    }
+}
 
 impl References for WorkspaceReferences {
     /// Reads the tasks' attachments, then the saved messages 64 rows at a time (after what is waiting to
@@ -219,19 +244,6 @@ impl References for WorkspaceReferences {
     fn named(&self, paths: Vec<String>) -> BoxFuture<Result<HashSet<String>>> {
         let ws = self.ws.clone();
         Box::pin(async move {
-            // A path as it appears inside a message's JSON, so a match there is a match on the path itself.
-            let mut wanted: IndexMap<String, String> =
-                paths.into_iter().map(|path| (js::stringify(&Value::String(path.clone())).trim_matches('"').to_owned(), path)).collect();
-            let mut found = HashSet::new();
-            let mut look = |text: &str, wanted: &mut IndexMap<String, String>| {
-                wanted.retain(|needle, path| {
-                    let hit = text.contains(needle.as_str());
-                    if hit {
-                        found.insert(path.clone());
-                    }
-                    !hit
-                });
-            };
             let attached: Vec<String> = ws
                 .read()
                 .docs(Docs::Tasks)
@@ -239,32 +251,32 @@ impl References for WorkspaceReferences {
                 .filter(|task| !task.list("attachments").is_empty())
                 .map(|task| js::stringify(task.at("attachments")))
                 .collect();
+            let mut wanted = Wanted::new(paths);
             for slice in attached.chunks(REFERENCE_SLICE) {
-                if wanted.is_empty() {
+                if wanted.left.is_empty() {
                     break;
                 }
-                slice.iter().for_each(|text| look(text, &mut wanted));
+                slice.iter().for_each(|text| wanted.look(text));
                 tokio::task::yield_now().await;
             }
-            if wanted.is_empty() {
-                return Ok(found);
+            if wanted.left.is_empty() {
+                return Ok(wanted.found);
             }
             ws.store().flush().await?;
-            let mut after = 0i64;
-            while !wanted.is_empty() {
-                let rows = ws
-                    .store()
-                    .query("SELECT rowid AS id, data FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ?", &[after.into(), REFERENCE_SLICE.into()])?;
-                for row in &rows {
-                    if let Some(data) = row.get(1).and_then(Value::as_str) {
-                        look(data, &mut wanted);
-                    }
+            // All messages may be read for it, and who tidies up can have the connection for a minute.
+            let looked = tokio::task::spawn_blocking(move || -> Result<HashSet<String>> {
+                let mut after = 0i64;
+                while !wanted.left.is_empty() {
+                    let rows = ws
+                        .store()
+                        .query_long("SELECT rowid AS id, data FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ?", &[after.into(), REFERENCE_SLICE.into()])?;
+                    rows.iter().filter_map(|row| row.get(1).and_then(Value::as_str)).for_each(|data| wanted.look(data));
+                    let Some(last) = rows.last().filter(|_| rows.len() >= REFERENCE_SLICE) else { break };
+                    after = last.first().and_then(Value::as_i64).unwrap_or(after);
                 }
-                let Some(last) = rows.last().filter(|_| rows.len() >= REFERENCE_SLICE) else { break };
-                after = last.first().and_then(Value::as_i64).unwrap_or(after);
-                tokio::task::yield_now().await;
-            }
-            Ok(found)
+                Ok(wanted.found)
+            });
+            looked.await.map_err(|_| Error::system("the messages could not be looked through"))?
         })
     }
 }

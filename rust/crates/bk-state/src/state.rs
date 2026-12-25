@@ -3,11 +3,17 @@
 //! Reading is free. Whatever is taken to be changed is noted ([`Changes`]), so nobody has to say
 //! afterwards what to save or which parts to show again.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use bk_base::{Json, Map, Value, json::by_id};
 
-use crate::model::{Bot, Chat, Run};
+use crate::{
+    list::{Keys, List},
+    model::{Bot, Chat, Run},
+};
 
 /// The collections kept as plain JSON documents, each with an `id`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -70,13 +76,14 @@ impl Changes {
     }
 }
 
-#[derive(Debug, Default)]
+/// A copy ([`crate::Store::snapshot`]) has the same documents. One that is changed while a copy is looked at is copied then.
+#[derive(Clone, Debug, Default)]
 pub struct State {
-    bots: Vec<Bot>,
-    chats: Vec<Chat>,
-    runs: Vec<Run>,
-    docs: BTreeMap<Docs, Vec<Value>>,
-    keys: Map,
+    bots: Arc<Vec<Bot>>,
+    chats: List<Chat>,
+    runs: List<Run>,
+    docs: BTreeMap<Docs, Arc<Vec<Value>>>,
+    keys: Keys,
     changes: Changes,
 }
 
@@ -84,7 +91,16 @@ static NONE: Value = Value::Null;
 
 impl State {
     pub(crate) fn new(bots: Vec<Bot>, chats: Vec<Chat>, runs: Vec<Run>, docs: BTreeMap<Docs, Vec<Value>>, keys: Map) -> Self {
-        Self { bots, chats, runs, docs, keys, changes: Changes::default() }
+        let docs = docs.into_iter().map(|(kind, all)| (kind, Arc::new(all))).collect();
+        Self { bots: Arc::new(bots), chats: chats.into(), runs: runs.into(), docs, keys: keys.into(), changes: Changes::default() }
+    }
+
+    /// The same without the ways a chat took before, and with these fields of a turn alone, for [`crate::Store::copy`]. What was
+    /// said is read as in the state itself, and stays with the copy.
+    pub(crate) fn reduced(&self, of_a_run: &[&str]) -> Self {
+        let chats: Vec<Chat> = self.chats.iter().map(|chat| chat.without(&["savedForks", "compacted"])).collect();
+        let runs: Vec<Run> = self.runs.iter().map(|run| run.only(of_a_run)).collect();
+        Self { chats: chats.into(), runs: runs.into(), ..self.clone() }
     }
 
     // ── bots ────────────────────────────────────────────────────────────────────────────────────
@@ -98,20 +114,20 @@ impl State {
     }
 
     pub fn bot_mut(&mut self, id: &str) -> Option<&mut Bot> {
-        let bot = self.bots.iter_mut().find(|bot| bot.id == id)?;
+        let at = self.bots.iter().position(|bot| bot.id == id)?;
         self.changes.bots.insert(id.to_owned());
-        Some(bot)
+        Arc::make_mut(&mut self.bots).get_mut(at)
     }
 
     /// The bots, to add, remove or put in another order.
     pub fn bots_mut(&mut self) -> &mut Vec<Bot> {
         self.changes.all_bots = true;
-        &mut self.bots
+        Arc::make_mut(&mut self.bots)
     }
 
     // ── chats ───────────────────────────────────────────────────────────────────────────────────
 
-    pub fn chats(&self) -> &[Chat] {
+    pub fn chats(&self) -> &List<Chat> {
         &self.chats
     }
 
@@ -120,7 +136,7 @@ impl State {
     }
 
     pub fn chat_mut(&mut self, id: &str) -> Option<&mut Chat> {
-        let chat = self.chats.iter_mut().find(|chat| chat.id == id)?;
+        let chat = self.chats.find_mut(|chat| chat.id == id)?;
         self.changes.chats.insert(id.to_owned());
         Some(chat)
     }
@@ -150,7 +166,7 @@ impl State {
 
     /// Changes every chat that fits.
     pub fn change_chats(&mut self, fits: impl Fn(&Chat) -> bool, mut change: impl FnMut(&mut Chat)) {
-        for chat in self.chats.iter_mut().filter(|chat| fits(chat)) {
+        for chat in self.chats.each_mut(fits) {
             self.changes.chats.insert(chat.id.clone());
             change(chat);
         }
@@ -159,7 +175,7 @@ impl State {
     // ── runs ────────────────────────────────────────────────────────────────────────────────────
 
     /// The runs, newest first.
-    pub fn runs(&self) -> &[Run] {
+    pub fn runs(&self) -> &List<Run> {
         &self.runs
     }
 
@@ -168,15 +184,15 @@ impl State {
     }
 
     pub fn run_mut(&mut self, id: &str) -> Option<&mut Run> {
-        let run = self.runs.iter_mut().find(|run| run.id == id)?;
+        let run = self.runs.find_mut(|run| run.id == id)?;
         self.changes.runs.insert(id.to_owned());
         Some(run)
     }
 
     /// A chat and one of its runs, to change together.
     pub fn chat_and_run_mut(&mut self, chat: &str, run: &str) -> Option<(&mut Chat, &mut Run)> {
-        let chat = self.chats.iter_mut().find(|held| held.id == chat)?;
-        let run = self.runs.iter_mut().find(|held| held.id == run)?;
+        let chat = self.chats.find_mut(|held| held.id == chat)?;
+        let run = self.runs.find_mut(|held| held.id == run)?;
         self.changes.chats.insert(chat.id.clone());
         self.changes.runs.insert(run.id.clone());
         Some((chat, run))
@@ -198,7 +214,7 @@ impl State {
 
     /// Changes every run that fits.
     pub fn change_runs(&mut self, fits: impl Fn(&Run) -> bool, mut change: impl FnMut(&mut Run)) {
-        for run in self.runs.iter_mut().filter(|run| fits(run)) {
+        for run in self.runs.each_mut(fits) {
             self.changes.runs.insert(run.id.clone());
             change(run);
         }
@@ -207,7 +223,7 @@ impl State {
     // ── other documents ─────────────────────────────────────────────────────────────────────────
 
     pub fn docs(&self, docs: Docs) -> &[Value] {
-        self.docs.get(&docs).map_or(&[], Vec::as_slice)
+        self.docs.get(&docs).map_or(&[], |all| all.as_slice())
     }
 
     pub fn doc(&self, docs: Docs, id: &str) -> Option<&Value> {
@@ -216,7 +232,7 @@ impl State {
 
     pub fn docs_mut(&mut self, docs: Docs) -> &mut Vec<Value> {
         self.changes.docs.insert(docs);
-        self.docs.entry(docs).or_default()
+        Arc::make_mut(self.docs.entry(docs).or_default())
     }
 
     pub fn doc_mut(&mut self, docs: Docs, id: &str) -> Option<&mut Value> {
@@ -231,18 +247,18 @@ impl State {
         self.keys.get(key).unwrap_or(&NONE)
     }
 
-    pub fn keys(&self) -> &Map {
+    pub fn keys(&self) -> &Keys {
         &self.keys
     }
 
     /// A key to change. It is null when it wasn't there.
     pub fn key_mut(&mut self, key: &str) -> &mut Value {
         self.changes.keys.insert(key.to_owned());
-        self.keys.entry(key).or_insert(Value::Null)
+        self.keys.entry(key)
     }
 
     pub fn remove_key(&mut self, key: &str) -> Option<Value> {
-        let removed = self.keys.shift_remove(key);
+        let removed = self.keys.remove(key);
         if removed.is_some() {
             self.changes.keys.insert(key.to_owned());
         }
@@ -269,14 +285,19 @@ impl State {
 
     /// A chat for the store alone: looking after its rows is no change.
     pub(crate) fn chat_rows(&mut self, id: &str) -> Option<&mut Chat> {
-        self.chats.iter_mut().find(|chat| chat.id == id)
+        self.chats.find_mut(|chat| chat.id == id)
     }
 
     pub(crate) fn run_rows(&mut self, id: &str) -> Option<&mut Run> {
-        self.runs.iter_mut().find(|run| run.id == id)
+        self.runs.find_mut(|run| run.id == id)
     }
 
-    pub(crate) fn all_rows(&mut self) -> (&mut [Chat], &mut [Run]) {
-        (&mut self.chats, &mut self.runs)
+    /// The chats that fit, for the store alone.
+    pub(crate) fn chats_rows(&mut self, fits: impl Fn(&Chat) -> bool) -> impl Iterator<Item = &mut Chat> {
+        self.chats.each_mut(fits)
+    }
+
+    pub(crate) fn runs_rows(&mut self, fits: impl Fn(&Run) -> bool) -> impl Iterator<Item = &mut Run> {
+        self.runs.each_mut(fits)
     }
 }

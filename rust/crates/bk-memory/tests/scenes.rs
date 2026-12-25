@@ -72,9 +72,9 @@ fn memory_ops(rig: &mut Rig, op: &str, args: &[Value]) -> Answer {
             let restarted = restart_sessions(&mut rig.state, &erased.affected_bots);
             Some(Ok(erased.to_value(restarted)))
         }
-        "memory.search" => Some(memory.search(&text(args, 0), &opts(args, 1))),
-        "memory.explain" => Some(memory.explain(&text(args, 0), &opts(args, 1))),
-        "memory.history" => Some(memory.history(&text(args, 0), &opts(args, 1))),
+        "memory.search" => Some(ready(&memory, &text(args, 0)).and_then(|()| memory.search(&text(args, 0), &opts(args, 1), || ()))),
+        "memory.explain" => Some(ready(&memory, &text(args, 0)).and_then(|()| memory.explain(&text(args, 0), &opts(args, 1)))),
+        "memory.history" => Some(ready(&memory, &text(args, 0)).and_then(|()| memory.history(&text(args, 0), &opts(args, 1)))),
         "memory.migrateAll" => {
             let done = memory.migrate_all(now(&options));
             let mut out = bk_base::Map::new();
@@ -86,6 +86,12 @@ fn memory_ops(rig: &mut Rig, op: &str, args: &[Value]) -> Answer {
         "memory.migrateBot" => Some(memory.migrate_bot(&text(args, 0), now(&options)).map(|result| result.to_value())),
         _ => None,
     }
+}
+
+/// What the host does before anybody looks through a bot's memory (`bring_over`).
+fn ready(memory: &Memory, bot: &str) -> Result<(), String> {
+    memory.check_bot(bot)?;
+    memory.ensure_migrated(bot)
 }
 
 const LATER: i64 = 1_700_000_000_000 + 20 * 60_000;

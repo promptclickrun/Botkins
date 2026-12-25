@@ -50,7 +50,7 @@ impl Pass for SkillsReview {
             let hill = &ctx.upkeep.links.hill;
             let (signals, ledger) = (hill.signals(bot_id), hill.ledger(bot_id));
             let turns = Some(hill.turns(bot_id)).filter(|turns| !turns.is_null()).unwrap_or_else(|| json!({}));
-            let ran = crate::memory::with_env(&ctx.upkeep, |env| review_run(Some(env.ground), bot_id, &skills, &signals, &turns, &ledger, ctx.now))?;
+            let ran = crate::memory::with_copy(&ctx.upkeep, |env| review_run(Some(env.ground), bot_id, &skills, &signals, &turns, &ledger, ctx.now))?;
             if ran.operations.is_empty() {
                 return Ok(None);
             }

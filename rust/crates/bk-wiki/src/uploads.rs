@@ -1,13 +1,13 @@
 //! Which of a phone's old uploads a chat still names, so the link's clean-up never removes a file
 //! a message attached. Follows desktop/desktop/upload-references.mjs.
 //!
-//! Messages are read from the database 64 rows at a time, with a pause between slices so a large
+//! Messages are read from the database 64 rows at a time, on a thread of their own, so a large
 //! history doesn't hold up the host. Any error reading them is given back, and the clean-up then
 //! removes nothing.
 
 use std::collections::{HashMap, HashSet};
 
-use bk_base::{Json, Result, Value, js};
+use bk_base::{Error, Json, Result, Value, js};
 use bk_core::Workspace;
 use bk_state::Docs;
 
@@ -56,17 +56,21 @@ pub async fn upload_references(ws: &Workspace, paths: &[String]) -> Result<HashS
         return Ok(wanted.found);
     }
     ws.store().flush().await?;
-    let mut after = 0i64;
-    while !wanted.left.is_empty() {
-        let rows = ws.store().with(|conn| {
-            let mut next = conn.prepare_cached("SELECT rowid AS id, data FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ?")?;
-            let rows = next.query_map((after, REFERENCE_SLICE as i64), |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
-            rows.collect::<rusqlite::Result<Vec<(i64, String)>>>()
-        })?;
-        rows.iter().for_each(|(_, data)| wanted.look(data));
-        let Some(last) = rows.last().filter(|_| rows.len() >= REFERENCE_SLICE) else { break };
-        after = last.0;
-        tokio::task::yield_now().await;
-    }
-    Ok(wanted.found)
+    let store = ws.store().clone();
+    // All messages may be read for it, and who tidies up can have the connection for a minute.
+    let looked = tokio::task::spawn_blocking(move || -> Result<HashSet<String>> {
+        let mut after = 0i64;
+        while !wanted.left.is_empty() {
+            let rows = store.with_long(|conn| {
+                let mut next = conn.prepare_cached("SELECT rowid AS id, data FROM messages WHERE rowid > ? ORDER BY rowid LIMIT ?")?;
+                let rows = next.query_map((after, REFERENCE_SLICE as i64), |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
+                rows.collect::<rusqlite::Result<Vec<(i64, String)>>>()
+            })?;
+            rows.iter().for_each(|(_, data)| wanted.look(data));
+            let Some(last) = rows.last().filter(|_| rows.len() >= REFERENCE_SLICE) else { break };
+            after = last.0;
+        }
+        Ok(wanted.found)
+    });
+    looked.await.map_err(|_| Error::system("the messages could not be looked through"))?
 }

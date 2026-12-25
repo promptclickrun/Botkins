@@ -144,7 +144,7 @@ impl Lab {
     /// The state as a case's answer says it, in the order of [`STATE_KEYS`].
     fn snapshot(&self) -> Value {
         let state = self.ws.read();
-        Value::Object(STATE_KEYS.iter().filter(|key| state.keys().contains_key(**key)).map(|key| ((*key).to_owned(), state.key(key).clone())).collect())
+        Value::Object(STATE_KEYS.iter().filter(|key| state.keys().contains_key(key)).map(|key| ((*key).to_owned(), state.key(key).clone())).collect())
     }
 
     /// Runs `op` on the state `given` and answers with its value and the state it left.

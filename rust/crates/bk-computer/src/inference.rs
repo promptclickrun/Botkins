@@ -91,7 +91,11 @@ async fn resolve(neighbours: &Neighbours, selection: &Value, vision: bool, signa
     if vision && entry.at("vision") == &Value::Bool(false) {
         return Err(model_error("The selected computer-use model cannot read images."));
     }
-    let api = neighbours.gateway.api(&choice, entry, &status).await.map_err(|_| unavailable())?;
+    let api = async { neighbours.gateway.api(&choice, entry, &status).await.map_err(|_| unavailable()) };
+    let api = match signal {
+        Some(signal) => signal.race(api).await?,
+        None => api.await?,
+    };
     if path(&api).is_none() || enabled(neighbours, &choice)? != id {
         return Err(unavailable());
     }

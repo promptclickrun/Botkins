@@ -352,7 +352,7 @@ impl Proactive for Checks {
     }
 
     fn skip_wake(&self, ws: &Arc<Workspace>, bot: &str, person: &str, trigger: &str, now: i64, why: &str) {
-        self.owner.agent.skip_wake(ws, &ws.read(), bot, person, trigger, now, why);
+        self.owner.agent.skip_wake(ws, bot, person, trigger, now, why);
     }
 
     fn schedule_opening(&self, ws: &Arc<Workspace>, bot: &str, chat: &str, now: i64) {

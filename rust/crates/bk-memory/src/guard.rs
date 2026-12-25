@@ -101,6 +101,11 @@ static CHILD_RELATION: LazyLock<Regex> = LazyLock::new(|| {
         "i",
     )
 });
+/// Has the largest of the patterns here ready ([`crate::patterns::ready`]).
+pub(crate) fn ready() {
+    LazyLock::force(&HIDDEN);
+}
+
 static HIDDEN: LazyLock<Plain> = LazyLock::new(|| Plain::new(r"[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]").expect("a fixed pattern"));
 static ENTRY_ID: LazyLock<Plain> = LazyLock::new(|| Plain::new(r"^(?:mem|day|ppl|grp|rep|gol|card|skl|trc)_[A-Za-z0-9_-]{4,64}$").expect("a fixed pattern"));
 static BY: LazyLock<Plain> = LazyLock::new(|| Plain::new(r"^(?:owner|bot|import|migration|upkeep:[a-z0-9][a-z0-9-]{0,63})$").expect("a fixed pattern"));

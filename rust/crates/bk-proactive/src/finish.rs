@@ -12,10 +12,9 @@ use bk_memory::preferences::{NEVER, PREFERENCES_FILE, TELL, learn_rule};
 use bk_memory::profile_files::read_profile;
 use bk_state::State;
 
-use crate::agent::{ACTIONS, ALERTS_KEPT, Agent, LOG_SIZE, OWNER, SNOOZE, config, gate_at, gate_mut, gates, held};
+use crate::agent::{ACTIONS, ALERTS_KEPT, Agent, LOG_SIZE, OWNER, SNOOZE, Trace, config, gate_at, gate_mut, gates, held};
 use crate::check::Check;
 use crate::learning::{digest, rate_suggestion, remember_suggestion};
-use crate::traces::{Store, append_trace};
 use crate::util::first_line;
 
 impl Agent {
@@ -122,23 +121,23 @@ impl Agent {
         }
     }
 
-    /// A check's run ended: what it did goes in the person's log, the owner's trace and the gate's memory of what was raised.
-    pub fn finished(&self, ws: &Arc<Workspace>, state: &mut State, run_id: &str, check: Option<&Check>) {
-        let Some(run) = state.run(run_id) else { return };
+    /// A check's run ended: what it did goes in the person's log and the gate's memory of what was raised. Gives the owner's trace of
+    /// it, to be written when the state is free ([`Agent::keep_trace`]).
+    pub fn finished(&self, ws: &Arc<Workspace>, state: &mut State, run_id: &str, check: Option<&Check>) -> Option<Trace> {
+        let run = state.run(run_id)?;
         if run.is_working() {
-            return;
+            return None;
         }
         let (status, detail, time_of, finished_at, chat_id) = (run.status.clone(), run.detail.clone(), run.time, run.finished, run.chat_id.clone());
         let delivery = run.extra.at("delivery").clone();
         let silent_run = run.extra.truthy("noOutput") || run.extra.truthy("silent");
         let cost = self.around.run_api_cost(run);
-        let Some(chat) = state.chat(&chat_id) else { return };
-        let Some((bot, person)) = self.owns(state, chat) else { return };
+        let (bot, person) = self.owns(state, state.chat(&chat_id)?)?;
         if check.is_some_and(|check| check.person() != person) {
-            return;
+            return None;
         }
         if gate_at(state, &bot, &person).list("log").iter().any(|entry| entry.text("runId") == Some(run_id)) {
-            return;
+            return None;
         }
         let v = check.map_or(&Value::Null, |check| &check.v);
         // Usage is cumulative. Older recovery checkpoints may have recorded a partial cost already.
@@ -314,84 +313,12 @@ impl Agent {
         let log = gate.list_mut("log");
         log.insert(0, entry);
         log.truncate(LOG_SIZE);
-        if person == OWNER {
-            self.write_trace(ws, state, run_id, &bot, &person, check, outcome, completed, &delivery, time_of);
-        }
-    }
-
-    /// The owner's trace of a check: what it saw, what it weighed and why it came out as it did. Best-effort: a trace that cannot
-    /// be written must not disrupt delivery or the save of the state.
-    #[allow(clippy::too_many_arguments)]
-    fn write_trace(
-        &self,
-        ws: &Workspace,
-        state: &State,
-        run_id: &str,
-        bot: &str,
-        person: &str,
-        check: Option<&Check>,
-        outcome: &str,
-        completed: bool,
-        delivery: &Value,
-        time_of: i64,
-    ) {
-        let v = check.map_or(&Value::Null, |check| &check.v);
-        let local = v.list("evidence").iter().map(|e| json!({"tool": format!("local:{}", e.text("kind").unwrap_or_default()), "evidenceId": e.at("id")}));
-        let live = v.list("traceSources").iter().map(|s| {
-            let mut out = json!({"tool": s.at("tool"), "evidenceId": s.at("evidenceId")});
-            if let Some(url) = s.filled("url") {
-                out.put("url", url);
-            }
-            out
-        });
-        let mut filters: Vec<Value> = v.at("trace").list("filters").to_vec();
-        if outcome == "failed" {
-            filters.push(json!({"name": "run", "result": "drop", "reason": "run_failed"}));
-        }
-        // Trace retention is bounded. Keep the cited rows even after a large discovery batch or a wake with a full personal evidence packet.
-        let cited: HashSet<String> = v
-            .at("trace")
-            .list("candidates")
-            .iter()
-            .flat_map(|c| c.list("refs").iter().filter_map(|id| id.as_str().map(str::to_owned)).collect::<Vec<_>>())
-            .collect();
-        let mut sources: Vec<Value> = local.chain(live).collect();
-        sources.sort_by_key(|source| !cited.contains(source.text("evidenceId").unwrap_or_default()));
-        let candidates: Vec<Value> = if completed {
-            v.at("trace").list("candidates").to_vec()
-        } else {
-            v.at("trace")
-                .list("candidates")
-                .iter()
-                .map(|c| {
-                    let mut c = c.clone();
-                    c.drop_field("title");
-                    c.drop_field("body");
-                    c
-                })
-                .collect()
-        };
-        let mut input = json!({
-            "runId": run_id, "at": v.whole("at").unwrap_or(time_of), "person": person, "wakeReason": v.text("reason").unwrap_or("check"), "sweep": v.truthy("sweep"),
-            "sources": sources, "candidates": candidates, "filters": filters, "outcome": outcome,
-        });
-        if bk_base::json::truthy(delivery) {
-            let mut to = json!({});
-            if let Some(chat) = delivery.filled("chatId") {
-                to.put("to", "chat");
-                to.put("chatId", chat);
-            }
-            if let Some(item) = delivery.filled("itemId") {
-                to.put("to", "feed");
-                to.put("itemId", item);
-            }
-            input.put("delivery", to);
-        }
-        let known = |id: &str| state.bot(id).is_some();
-        let store = Store { dir: ws.dir(), known: &known };
-        if let Err(error) = append_trace(&store, bot, &input, time::now_ms()) {
-            tracing::debug!("Proactive trace: {error}");
-        }
+        (person == OWNER).then(|| Trace {
+            input: trace_of(run_id, &person, check, outcome, completed, &delivery, time_of),
+            bot,
+            at: time::now_ms(),
+            skipped: None,
+        })
     }
 
     /// The runs of what was learnt that may still teach, among those of this person's gate (and one more that is just being kept).
@@ -601,4 +528,61 @@ impl Agent {
 fn learnt_row<'a>(state: &'a mut State, bot: &str, person: &str, run_id: &str) -> Option<&'a mut Value> {
     let learning = gate_mut(state, bot, person).get_mut("learning")?;
     learning.list_mut("history").iter_mut().find(|row| row.text("runId") == Some(run_id))
+}
+
+/// The owner's trace of a check: what it saw, what it weighed and why it came out as it did.
+fn trace_of(run_id: &str, person: &str, check: Option<&Check>, outcome: &str, completed: bool, delivery: &Value, time_of: i64) -> Value {
+    let v = check.map_or(&Value::Null, |check| &check.v);
+    let local = v.list("evidence").iter().map(|e| json!({"tool": format!("local:{}", e.text("kind").unwrap_or_default()), "evidenceId": e.at("id")}));
+    let live = v.list("traceSources").iter().map(|s| {
+        let mut out = json!({"tool": s.at("tool"), "evidenceId": s.at("evidenceId")});
+        if let Some(url) = s.filled("url") {
+            out.put("url", url);
+        }
+        out
+    });
+    let mut filters: Vec<Value> = v.at("trace").list("filters").to_vec();
+    if outcome == "failed" {
+        filters.push(json!({"name": "run", "result": "drop", "reason": "run_failed"}));
+    }
+    // Trace retention is bounded. Keep the cited rows even after a large discovery batch or a wake with a full personal evidence packet.
+    let cited: HashSet<String> = v
+        .at("trace")
+        .list("candidates")
+        .iter()
+        .flat_map(|c| c.list("refs").iter().filter_map(|id| id.as_str().map(str::to_owned)).collect::<Vec<_>>())
+        .collect();
+    let mut sources: Vec<Value> = local.chain(live).collect();
+    sources.sort_by_key(|source| !cited.contains(source.text("evidenceId").unwrap_or_default()));
+    let candidates: Vec<Value> = if completed {
+        v.at("trace").list("candidates").to_vec()
+    } else {
+        v.at("trace")
+            .list("candidates")
+            .iter()
+            .map(|c| {
+                let mut c = c.clone();
+                c.drop_field("title");
+                c.drop_field("body");
+                c
+            })
+            .collect()
+    };
+    let mut input = json!({
+        "runId": run_id, "at": v.whole("at").unwrap_or(time_of), "person": person, "wakeReason": v.text("reason").unwrap_or("check"), "sweep": v.truthy("sweep"),
+        "sources": sources, "candidates": candidates, "filters": filters, "outcome": outcome,
+    });
+    if bk_base::json::truthy(delivery) {
+        let mut to = json!({});
+        if let Some(chat) = delivery.filled("chatId") {
+            to.put("to", "chat");
+            to.put("chatId", chat);
+        }
+        if let Some(item) = delivery.filled("itemId") {
+            to.put("to", "feed");
+            to.put("itemId", item);
+        }
+        input.put("delivery", to);
+    }
+    input
 }

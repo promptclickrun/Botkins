@@ -12,11 +12,15 @@
 //! title holds a word, a word has under three letters, it is being worked in, or it has forks. That
 //! reading is done from a copy of its rows, with the state let go.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use bk_base::{Error, Json, Map, Result, Value, js, json, json::whole, now_ms, refuse, time};
-use bk_core::{Answer, Tool, ToolSource, Turn, Use, Workspace, rules};
-use bk_state::{Bot, Chat, Docs, Message, Rows, State};
+use bk_core::{Answer, Tool, ToolSource, Turn, Use, Workspace, people::People, rules};
+use bk_state::{Bot, Chat, Docs, Message, Rows, State, Store};
+use tokio::task::spawn_blocking;
 
 use crate::{
     rx::pattern,
@@ -150,40 +154,48 @@ fn bots_of(chat: &Chat) -> Vec<&str> {
 }
 
 /// Chat ids of tasks created by `bot` (it reviews that work, so it may search and read those chats).
-fn delegated(state: &State, bot: &Bot) -> Vec<String> {
-    state.docs(Docs::Tasks).iter().filter(|task| task.text("createdBy") == Some(&bot.id)).filter_map(|task| task.filled("chatId").map(str::to_owned)).collect()
+fn delegated<'a>(state: &'a State, bot: &Bot) -> HashSet<&'a str> {
+    state.docs(Docs::Tasks).iter().filter(|task| task.text("createdBy") == Some(&bot.id)).filter_map(|task| task.filled("chatId")).collect()
 }
 
-/// Whether one chat may be searched or read.
-pub fn can_search_chat(ws: &Workspace, state: &State, chat: &Chat, scope: &Scope, delegated_ids: Option<&[String]>) -> bool {
-    if chat.extra.truthy("temporary") || chat.extra.truthy("hostDispatch") || chat.extra.truthy("helper") {
-        return false;
+/// Whether chats may be searched or read. What it knows of all of them is looked up once: a search asks about every chat, while
+/// the state is held.
+struct Allowed<'a> {
+    state: &'a State,
+    scope: &'a Scope,
+    delegated: HashSet<&'a str>,
+    people: Option<People<'a>>,
+}
+
+impl<'a> Allowed<'a> {
+    fn of(ws: &Workspace, state: &'a State, scope: &'a Scope) -> Self {
+        let people = (!scope.people.is_empty()).then(|| ws.people(state));
+        Self { state, scope, delegated: scope.bot.as_ref().map(|bot| delegated(state, bot)).unwrap_or_default(), people }
     }
-    if let Some(channel) = &scope.channel
-        && chat.id != channel.id
-        && channel.project_id.as_ref().is_none_or(|project| chat.project_id.as_ref() != Some(project))
-    {
-        return false;
-    }
-    if let Some(bot) = &scope.bot {
-        let own = delegated(state, bot);
-        let ids = delegated_ids.unwrap_or(&own);
-        if !bots_of(chat).contains(&bot.id.as_str()) && !ids.contains(&chat.id) {
+
+    fn allows(&self, chat: &Chat) -> bool {
+        let (state, scope) = (self.state, self.scope);
+        if chat.extra.truthy("temporary") || chat.extra.truthy("hostDispatch") || chat.extra.truthy("helper") {
             return false;
         }
-        if let Some(project) = chat.project_id.as_deref().filter(|id| !id.is_empty())
-            && !state.doc(Docs::Projects, project).is_some_and(|project| rules::can_use_project(state, bot, project))
+        if let Some(channel) = &scope.channel
+            && chat.id != channel.id
+            && channel.project_id.as_ref().is_none_or(|project| chat.project_id.as_ref() != Some(project))
         {
             return false;
         }
-    }
-    if !scope.people.is_empty() {
-        let people = ws.people(state);
-        if !scope.people.iter().all(|person| people.in_chat(&chat.id, person)) {
-            return false;
+        if let Some(bot) = &scope.bot {
+            if !bots_of(chat).contains(&bot.id.as_str()) && !self.delegated.contains(chat.id.as_str()) {
+                return false;
+            }
+            if let Some(project) = chat.project_id.as_deref().filter(|id| !id.is_empty())
+                && !state.doc(Docs::Projects, project).is_some_and(|project| rules::can_use_project(state, bot, project))
+            {
+                return false;
+            }
         }
+        self.people.as_ref().is_none_or(|people| scope.people.iter().all(|person| people.has(chat, person)))
     }
-    true
 }
 
 /// What a search asks for, checked.
@@ -228,10 +240,10 @@ struct Hit {
 /// Copies from the state what a search goes through, so the state can be let go.
 fn plan(ws: &Workspace, state: &State, asked: &Asked, scope: &Scope) -> Plan {
     let bot_names = state.bots().iter().map(|bot| (bot.id.clone(), bot.name.clone())).collect();
-    let delegated_ids = scope.bot.as_ref().map(|bot| delegated(state, bot));
+    let allowed = Allowed::of(ws, state, scope);
     let chats: Vec<&Chat> = match &asked.chat_id {
-        Some(id) => state.chat(id).filter(|chat| can_search_chat(ws, state, chat, scope, None)).into_iter().collect(),
-        None => state.chats().iter().filter(|chat| can_search_chat(ws, state, chat, scope, delegated_ids.as_deref())).collect(),
+        Some(id) => state.chat(id).filter(|chat| allowed.allows(chat)).into_iter().collect(),
+        None => state.chats().iter().filter(|chat| allowed.allows(chat)).collect(),
     };
     let indexed: Vec<&String> = asked.words.iter().filter(|word| !word.contains('\0') && word.chars().count() >= 3).collect();
     let mut candidates = Vec::new();
@@ -264,11 +276,17 @@ fn plan(ws: &Workspace, state: &State, asked: &Asked, scope: &Scope) -> Plan {
     Plan { chats: candidates, bot_names }
 }
 
-/// The saved forks of a chat as `(activeFork, messages)`.
+/// What [`said_of`] reads of a message.
+const READ_OF_A_MESSAGE: [&str; 4] = ["role", "text", "time", "from"];
+
+/// The saved forks of a chat as `(activeFork, messages)`. The state is held, and a fork can be a whole conversation with all
+/// that was done in it: only what the search reads is copied.
 fn forks_of(chat: &Chat) -> Vec<(Value, Vec<Value>)> {
+    let read =
+        |message: &Value| -> Value { READ_OF_A_MESSAGE.iter().filter_map(|key| Some(((*key).to_owned(), message.get(*key)?.clone()))).collect::<Map>().into() };
     chat.extra
         .object("savedForks")
-        .map(|forks| forks.values().map(|fork| (fork.at("activeFork").clone(), fork.list("messages").to_vec())).collect())
+        .map(|forks| forks.values().map(|fork| (fork.at("activeFork").clone(), fork.list("messages").iter().map(read).collect())).collect())
         .unwrap_or_default()
 }
 
@@ -396,15 +414,14 @@ fn said_of(message: &Value) -> Said<'_> {
 /// one long chat can't fill the list. `options` is `{ limit, since, before, chatId, role,
 /// includeThisChat }`; `skip` is the chat the search is made from.
 ///
-/// The state is held only while the chats are picked. The words of a chat that can be looked up
-/// are found by the index. Whatever is written in the last moments isn't in the index yet: call
+/// The state isn't held for it. The words of a chat that can be looked up are found by the index. Whatever is written in the last moments isn't in the index yet: call
 /// [`Workspace::store`]'s `flush` first when that matters.
+///
+/// It takes seconds in a large workspace, so it is for a thread that may wait: `spawn_blocking` in async code.
 pub fn search(ws: &Workspace, query: &Value, scope: &Scope, options: &Value, skip: Option<&str>, now: i64) -> Result<Value> {
+    Store::takes_long();
     let asked = Asked::of(query, options, skip)?;
-    let planned = {
-        let state = ws.read();
-        plan(ws, &state, &asked, scope)
-    };
+    let planned = plan(ws, &ws.snapshot(), &asked, scope);
     let mut run = Run { asked: &asked, bot_names: &planned.bot_names, hits: Vec::new(), matched: Vec::new() };
     let mut by_index: Vec<&Candidate> = Vec::new();
     let mut partly: Vec<(&Candidate, &Vec<String>)> = Vec::new();
@@ -467,13 +484,14 @@ pub fn search(ws: &Workspace, query: &Value, scope: &Scope, options: &Value, ski
 }
 
 /// Some messages of one chat around a message index (from `session_search`), or its newest ones.
-/// `options` is `{ around, count }`.
+/// `options` is `{ around, count }`. For a thread that may wait, as [`search`] is.
 pub fn read(ws: &Workspace, chat_id: &Value, scope: &Scope, options: &Value) -> Result<Value> {
+    Store::takes_long();
     let chat = {
-        let state = ws.read();
+        let state = ws.snapshot();
         let id = chat_id.as_str().filter(|id| !id.is_empty());
         id.and_then(|id| state.chat(id))
-            .filter(|chat| can_search_chat(ws, &state, chat, scope, None))
+            .filter(|chat| Allowed::of(ws, &state, scope).allows(chat))
             .map(|chat| (chat.id.clone(), chat.title.clone().unwrap_or_default(), chat.messages.clone()))
     };
     let Some((id, title, list)) = chat else {
@@ -545,7 +563,9 @@ impl ToolSource for SearchTools {
                         // What was saved a moment ago is in the index.
                         let _ = used.ws.store().flush().await;
                         let args = if used.args.is_null() { json!({}) } else { used.args.clone() };
-                        Ok(Answer::Text(js::stringify(&work(&used, scope, &scene, args)?)))
+                        // Few threads answer everything, and a search takes seconds.
+                        let found = spawn_blocking(move || work(&used, scope, &scene, args)).await;
+                        Ok(Answer::Text(js::stringify(&found.map_err(|_| Error::system("a search ended without an answer"))??)))
                     },
                 )
                 .family("sessions")
