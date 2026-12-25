@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chatUpdates, isTucked, needsPerson, tucksUpdates, updateOf, updatesLabel, waitingHere } from "../src/shared/chatUpdates.ts";
-import { waitingCount } from "../src/shared/faceAttention.ts";
+import { chatUpdates, isTucked, needsPerson, panelUpdates, tucksUpdates, updateOf, updatesLabel } from "../src/shared/chatUpdates.ts";
+import { buildAttention, elsewhere, waitingCount } from "../src/shared/faceAttention.ts";
 
 const mine = { role: "user", text: "Ship it", time: 10 };
 const reply = { role: "assistant", text: "On it. The task update says it passed.", time: 11, runId: "r" };
@@ -46,10 +46,10 @@ test("which chats keep updates out: the person's, not a routine's log or two bot
 test("none, one, many, and the pill's words", () => {
   assert.deepEqual(chatUpdates([mine, reply], 0, undefined).unseen, []);
   const one = chatUpdates([mine, reply, fromBot], 0, undefined);
-  assert.deepEqual(updatesLabel(one.unseen, one.waiting.length), { text: "1 update", spoken: "1 update from Alfie" });
+  assert.deepEqual(updatesLabel(one.unseen, 0), { text: "1 update", spoken: "1 update from Alfie" });
   const many = chatUpdates([mine, fromBot, result, routine, approval], 0, undefined);
   assert.deepEqual(many.unseen.map((u) => u.index), [3, 2, 1], "newest first, without the approval");
-  assert.deepEqual(updatesLabel(many.unseen, many.waiting.length), { text: "1 needs you · 3 updates", spoken: "1 needs you, 3 updates from Morning brief, Glory and Alfie" });
+  assert.deepEqual(updatesLabel(many.unseen, 1), { text: "1 needs you · 3 updates", spoken: "1 needs you, 3 updates from Morning brief, Glory and Alfie" });
 });
 
 test("what was seen is one time, so a reload and a second device agree; old chats open with no pile", () => {
@@ -60,9 +60,6 @@ test("what was seen is one time, so a reload and a second device agree; old chat
   assert.equal(first.unseen.length, 3);
   const after = chatUpdates(chat, 0, first.latest);
   assert.deepEqual([after.unseen.length, after.all.length], [0, 3], "seen, and still there to open");
-  // Seeing one that needs you answers nothing: it waits until the person writes again.
-  assert.equal(chatUpdates([mine, approval], 0, approval.time).needsYou, true);
-  assert.equal(chatUpdates([mine, approval, { ...mine, time: 30 }], 0, undefined).needsYou, false);
   // One arrives while the panel is open.
   const next = chatUpdates([...chat, { ...fromBot, time: 40 }], 0, first.latest);
   assert.deepEqual([next.unseen.length, next.latest], [1, 40]);
@@ -73,13 +70,60 @@ test("what was seen is one time, so a reload and a second device agree; old chat
 test("the pill also counts what waits outside the chat: requests, questions, tasks, other threads and other bots", () => {
   const items = [{ group: "decision", title: "Publish?" }, { group: "decision", title: "Which photo?" }, { group: "failure", title: "Fix login", task: {} }, { group: "answer", title: "Island" }, { group: "update", title: "News" }];
   const count = waitingCount(items, [{ count: 2 }]);
-  assert.deepEqual(count, { needs: 5, news: 2, tasks: ["Fix login"] });
+  assert.deepEqual(count, { needs: 5, news: 2 });
   assert.deepEqual(updatesLabel([], count.needs, count.news), { text: "5 need you · 2 updates", spoken: "5 need you, 2 updates" });
   assert.equal(updatesLabel([], 1).text, "1 needs you");
   assert.equal(updatesLabel([], 0, 1).text, "1 update");
-  // A blocked task is listed itself, so its notice in the chat isn't a second one.
-  const blocked = { ...result, taskResult: { ...result.taskResult, status: "blocked" } };
-  const { waiting } = chatUpdates([mine, blocked, approval], 0, undefined);
-  assert.equal(waiting.length, 2);
-  assert.deepEqual(waitingHere(waiting, count.tasks).map((one) => one.update.title), ["Approve deploy"]);
+});
+
+const at = (list) => list.map((one) => one.index);
+const button = [{ surfaceId: "s", components: [{ id: "go", component: "Button" }] }];
+const chosen = { ...offer, alert: { ...offer.alert, chosen: "later" } };
+
+test("a message is in the chat or in the pill, never both", () => {
+  const turnHere = (id) => id === "here";
+  const chat = [mine, routine, { ...routine, runId: "here" }, { ...routine, runId: "gone" }, { ...routine, a2uiSurfaces: button }, offer, approval, chosen,
+    { role: "assistant", time: 30, runId: "here", projectCard: { kind: "task", state: "done", title: "Ship login" } }, { ...fromBot, runId: "here" }];
+  const { all } = chatUpdates(chat, 0, 0, { turnHere });
+  // Text only, a turn this app doesn't hold, an answered alert, and notices only filed under a turn.
+  assert.deepEqual(at(all), [9, 8, 7, 3, 1]);
+  assert.deepEqual(chat.flatMap((message, index) => (isTucked(message, index, turnHere) ? index : [])), at(all).toReversed(), "what the chat leaves out is what the pill has");
+});
+
+test("an alert is in the chat until it is answered, and then it is not news", () => {
+  assert.deepEqual(chatUpdates([mine, offer], 0, 0).all, []);
+  const after = chatUpdates([mine, chosen, fromBot], 0, 0);
+  assert.deepEqual([at(after.all), at(after.unseen)], [[2, 1], [2]]);
+  assert.deepEqual(at(panelUpdates(after.all, after.since).earlier), [1], "still there to read");
+  assert.deepEqual(chatUpdates([mine, { ...approval, actionCard: { ...approval.actionCard, state: "dispatched" } }], 0, 0).unseen, [], "an approval too");
+});
+
+test("with Routines off, a routine's messages are under Earlier and count for nothing", () => {
+  const chat = [mine, routine, { ...routine, a2uiSurfaces: button }, fromBot];
+  assert.deepEqual(at(chatUpdates(chat, 0, 0).unseen), [3, 1]);
+  const off = chatUpdates(chat, 0, 0, { routines: false });
+  assert.deepEqual(at(off.unseen), [3]);
+  assert.deepEqual([at(panelUpdates(off.all, 0).fresh), at(panelUpdates(off.all, 0).earlier)], [[3], [1]], "the one that asks stays in the chat");
+  assert.deepEqual(chatUpdates([mine, routine], 0, 0, { routines: false }).unseen, [], "no pill");
+});
+
+test("a routine's card posted in a chat is counted once, on two computers, and its other news follows Routines", () => {
+  const now = Date.now();
+  const action = { key: "vote", kind: "form", time: now, optional: true };
+  const bots = [{ id: "a", hostId: "one" }, { id: "b", hostId: "two" }];
+  const chats = bots.flatMap(({ id: botId, hostId }) => {
+    const own = { botId, hostId, time: now };
+    const flow = (id, deliver, actions = [action]) => ({ ...own, id: id + botId, title: "Morning brief", schedules: [{ routine: true, ...(deliver && { deliver }) }], inboxActions: actions });
+    return [{ ...own, id: "main-" + botId, title: "Main", main: true, inboxActions: [action] }, flow("posts-", { to: "chat" }), flow("keeps-"),
+      flow("app-", { to: "chat" }, [{ key: "gmail", kind: "connection", time: now }])];
+  });
+  const board = bots.map(({ id: botId, hostId }) => ({ id: "feed-" + botId, botId, hostId, kind: "feed", status: "open", read: false, title: "News", createdAt: now, ...(botId === "b" && { source: "Morning brief" }) }));
+  const access = (_, { hostId }) => ({ hostId, live: true, personId: "owner", chat: true, work: true, useSpace: true, useWorkflow: true, review: true });
+  const { attentionFor } = buildAttention({ bots, chats, board }, access, now);
+  for (const [id, off] of [["a", 1], ["b", 0]]) {
+    const items = elsewhere(attentionFor(id), "main-" + id);
+    assert.deepEqual(items.map((item) => item.itemId === "feed-" + id ? "feed" : item.chatId).toSorted(), ["app-" + id, "feed", "keeps-" + id], "not the original of the card Main shows");
+    assert.deepEqual(waitingCount(items, []), { needs: 1, news: 2 });
+    assert.deepEqual(waitingCount(items, [], false), { needs: 1, news: off }, "an app to reconnect still counts");
+  }
 });

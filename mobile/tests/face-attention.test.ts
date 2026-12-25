@@ -313,17 +313,20 @@ test("the pill counts what Main's panel lists, and the panel lists all of it", a
   const { FaceAttention, waits } = load({
     requests: [ask("first", "permission", { time: now - 9000 }), ask("q"), ask("f", "form"), ask("s", "secure"), ask("own", "question", { chatId: "main-b" })],
     chats: [chat("main-b", { main: true }), chat("t1"), chat("new", { unread: true })],
+    board: [{ id: "feed", kind: "feed", status: "open", read: false, botId: "b", title: "News", createdAt: now, source: "Morning brief" }],
   });
   let count: unknown;
-  function Pill() { count = waits("b", "main-b"); return null; }
-  const pill = await mount(el(Pill));
+  function Pill({ routines }: { routines: boolean }) { count = waits("b", "main-b", routines); return null; }
+  const pill = await mount(el(Pill, { routines: true }));
   t.after(pill.unmount);
-  assert.deepEqual(count, { needs: 4, news: 1, tasks: [] }, "not Main's own question, which is in the chat");
+  assert.deepEqual(count, { needs: 4, news: 2 }, "not Main's own question, which is in the chat");
+  await act(async () => pill.root.update(el(Pill, { routines: false })));
+  assert.deepEqual(count, { needs: 4, news: 1 }, "a routine's feed entry is listed but not counted with Routines off");
   let left = 0;
   const { root, unmount } = await mount(el(FaceAttention, { bot: bots[1], mainId: "main-b", room: 500, leave: (open: () => void) => { left++; open(); } }));
   t.after(unmount);
   assert.equal(find(root.root, "RequestPanel")[0]!.props.maxHeight, 500);
-  assert.equal(rows(root.root).length, 4, "no Show more");
+  assert.equal(rows(root.root).length, 5, "no Show more");
   rows(root.root)[0]!.props.onPress();
   assert.equal(left, 1, "the panel closes before something opens");
 });

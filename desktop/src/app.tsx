@@ -1632,7 +1632,7 @@ function App() {
         mark: <>{canChat && !c.hostDispatch && teamCan(state, "chats", "voice") && <CallButton chatId={c.id} botName={b.name} />}{faceMark(c, b)}</>,
         profile: (from) => inChannel(c) ? openChannel(c.id) : setFaceProfile({ botId: b.id, from: "chat", trigger: from }),
         waiting: c.main ? {
-          count: waitingCount(elsewhere(attention?.attentionFor(b.id) ?? [], c.id), waitingBots((id) => attention?.attentionFor(id) ?? [], roster, b.id)),
+          count: waitingCount(elsewhere(attention?.attentionFor(b.id) ?? [], c.id), waitingBots((id) => attention?.attentionFor(id) ?? [], roster, b.id), state.settings.notifications?.routines !== false),
           list: (close) => faceWaiting(b, c.id, close), asked: attentionTarget?.n,
         } : undefined,
       }}

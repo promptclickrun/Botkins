@@ -150,7 +150,7 @@ import { openPdf, pdfHost, pdfStore } from "./pdfSession";
 import { filesOffered } from "./FilesPanel";
 import WorkPane, { paneAction, usePaneAsk, type Inspect, type InspectWorker } from "./SidePane";
 import { UpdateList, UpdatesPanel } from "./ChatUpdates";
-import { CHAT_UPDATES_CAP, chatUpdates, tucksUpdates, updatesLabel, waitingHere } from "./shared/chatUpdates";
+import { CHAT_UPDATES_CAP, chatUpdates, panelUpdates, tucksUpdates, updatesLabel } from "./shared/chatUpdates";
 import { NOTHING_WAITS, type WaitingCount } from "./shared/faceAttention";
 import { AGENTS_LIST, showsWorkers } from "./ChildWork";
 import { foregroundRequests, workersOf } from "./shared/childWork";
@@ -958,15 +958,16 @@ function ChatViewBody({
   const [seenHere, setSeenHere] = useState<{ id: string; at: number }>();
   const here = seenHere?.id === chat.id ? seenHere.at : undefined;
   const seenAt = chat.updatesSeenAt === undefined && here === undefined ? undefined : Math.max(chat.updatesSeenAt ?? 0, here ?? 0);
+  const routineNews = state.settings.notifications?.routines !== false;
   const found = useMemo(
-    () => (tucks ? chatUpdates(chat.messages, loadedFrom, seenAt, (id) => state.bots.find((b) => b.id === (id ?? chat.botId))?.name) : undefined),
-    [tucks, chat.messages, loadedFrom, seenAt, state.bots, chat.botId],
+    () => (tucks ? chatUpdates(chat.messages, loadedFrom, seenAt, { nameOf: (id) => state.bots.find((b) => b.id === (id ?? chat.botId))?.name, turnHere: (id) => runs.has(id), routines: routineNews }) : undefined),
+    [tucks, chat.messages, loadedFrom, seenAt, state.bots, chat.botId, runs, routineNews],
   );
-  // The one a search or a link goes to stays in the chat, and so does a reply of a turn here.
+  // The one a search or a link goes to stays in the chat.
   const [landed, setLanded] = useState(messageTarget);
   if (messageTarget && messageTarget !== landed) setLanded(messageTarget);
   const tuckedKey = found?.all
-    .filter((one) => !(landed?.chatId === chat.id && landed.index === one.index) && !(one.message.role === "assistant" && one.message.runId && runs.has(one.message.runId)))
+    .filter((one) => !(landed?.chatId === chat.id && landed.index === one.index))
     .map((one) => one.index - loadedFrom).join() ?? "";
   const tucked = useMemo(() => new Set(tuckedKey ? tuckedKey.split(",").map(Number) : []), [tuckedKey]);
   const [updatesOpen, setUpdatesOpen] = useState<{ chatId: string; since: number }>();
@@ -990,11 +991,9 @@ function ChatViewBody({
     setSeenHere({ id: chat.id, at: found.latest });
     void window.botkins.setChatFlags(chat.id, { updatesSeenAt: found.latest }).catch(() => {});
   }, [updatesPanel, found, seenAt, chat.id]);
-  const freshUpdates = !found ? [] : updatesPanel ? found.all.filter((one) => (one.message.time ?? 0) > updatesPanel.since) : found.unseen;
-  const { needs, news, tasks } = outside?.count ?? NOTHING_WAITS;
-  const waitsHere = waitingHere(found?.waiting ?? [], tasks);
-  const allNeeds = needs + waitsHere.length;
-  const updatesPill = freshUpdates.length || needs || news ? updatesLabel(freshUpdates, allNeeds, news) : undefined;
+  const { fresh: freshUpdates, earlier: earlierUpdates } = panelUpdates(found?.all ?? [], updatesPanel?.since ?? found?.since ?? 0);
+  const { needs, news } = outside?.count ?? NOTHING_WAITS;
+  const updatesPill = freshUpdates.length || needs || news ? updatesLabel(freshUpdates, needs, news) : undefined;
   const displayEntries = useMemo(
     () => {
       const page = canvasPage(chat.messages, loadedFrom, before);
@@ -2483,7 +2482,7 @@ function ChatViewBody({
           ) : head;
         })()}
         {faceHead && (updatesPill || updatesPanel) && (
-          <button type="button" className="face-updates" data-needs={allNeeds > 0 || undefined} aria-haspopup="dialog" aria-expanded={!!updatesPanel} aria-label={updatesPill?.spoken ?? "Updates"}
+          <button type="button" className="face-updates" data-needs={needs > 0 || undefined} aria-haspopup="dialog" aria-expanded={!!updatesPanel} aria-label={updatesPill?.spoken ?? "Updates"}
             onClick={() => setUpdatesOpen(updatesPanel ? undefined : { chatId: chat.id, since: found?.since ?? 0 })}>
             {updatesPill?.text ?? "Updates"}
           </button>
@@ -2597,8 +2596,7 @@ function ChatViewBody({
       </div>
       <div className="messages-wrap">
         {(updatesPanel || (outside && panelKept === chat.id)) && (
-          <UpdatesPanel key={chat.id} open={!!updatesPanel} list={outside?.list(closeUpdates)} items={freshUpdates} waiting={waitsHere} bots={state.bots} card={updateCard} close={closeUpdates}
-            jump={(index) => document.getElementById(`message-${chat.id}-${index}`)?.scrollIntoView({ block: "center" })} />
+          <UpdatesPanel key={chat.id} open={!!updatesPanel} list={outside?.list(closeUpdates)} items={freshUpdates} earlier={earlierUpdates} bots={state.bots} card={updateCard} close={closeUpdates} />
         )}
         {contextOpen && context && context.limit > 0 && (
           <ContextDetails

@@ -2,7 +2,7 @@
 // face counts the unseen ones (FaceChatHeader); a tap or a pull opens them here, newest first, each
 // opening to the card the chat would draw. Opening them marks them seen. The chat's Activity lists
 // every one.
-import { ArrowDownRight, Bell, ChevronDown, ChevronUp, ListChecks, type LucideIcon, MessageSquare, Repeat, Workflow, X } from "lucide-react-native";
+import { Bell, ChevronDown, ChevronUp, ListChecks, type LucideIcon, MessageSquare, Repeat, Workflow, X } from "lucide-react-native";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { I18nManager, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
@@ -12,18 +12,19 @@ import { useMainWaiting } from "@/features/face/useFaceAttention";
 import type { Bot, Message } from "@/link/types";
 import { useBots, useCapability, useChat } from "@/state/hooks";
 import { api } from "@/state/link";
+import { useRoutineNews } from "@/state/push";
 import { type ChatView, useApp } from "@/state/store";
 import { ago } from "@/state/time";
 import { BotAvatar, Glass, IconButton, IconTile, space, T, Tap, tint, useTheme } from "@/ui";
 import type { PullPanel } from "@/ui/PullPanel";
-import { CHAT_UPDATES_CAP, type ChatUpdates, chatUpdates, type Listed, tucksUpdates, type UpdateKind, waitingHere } from "../../../../desktop/src/shared/chatUpdates";
+import { CHAT_UPDATES_CAP, type ChatUpdates, chatUpdates, type Listed, panelUpdates, tucksUpdates, type UpdateKind } from "../../../../desktop/src/shared/chatUpdates";
 
 /** What this phone has shown, before the computer says so, by chat. */
 const useSeenHere = create<Record<string, number>>(() => ({}));
 /** The chat whose panel is open: a panel a finger is still pulling hasn't shown anything yet. */
 const useOpenPanel = create<{ chatId?: string }>(() => ({}));
 
-const NONE: ChatUpdates<Message> = { all: [], unseen: [], waiting: [], needsYou: false, since: 0, latest: 0 };
+const NONE: ChatUpdates<Message> = { all: [], unseen: [], since: 0, latest: 0 };
 
 export function markSeen(chatId: string, at: number) {
   if (!at || (useSeenHere.getState()[chatId] ?? 0) >= at) return;
@@ -43,34 +44,39 @@ export function useChatUpdates(chatId: string, view: ChatView | undefined): Chat
   const seenAt = saved === undefined && here === undefined ? undefined : Math.max(saved ?? 0, here ?? 0);
   const messages = view?.messages;
   const from = view?.from ?? 0;
+  const runs = view?.runs;
+  const running = useApp((state) => state.running[chatId]?.id);
   const own = chat?.botId;
+  const routines = useRoutineNews();
   const found = useMemo(
-    () => (on && messages ? chatUpdates(messages, from, seenAt, (id) => bots.find((bot) => bot.id === (id ?? own))?.name) : NONE),
-    [on, messages, from, seenAt, bots, own],
+    () => (on && messages ? chatUpdates(messages, from, seenAt, {
+      nameOf: (id) => bots.find((bot) => bot.id === (id ?? own))?.name, turnHere: (id) => id === running || !!runs?.[id], routines,
+    }) : NONE),
+    [on, messages, from, seenAt, bots, own, runs, running, routines],
   );
   return useMemo(() => ({ ...found, on }), [found, on]);
 }
 
 const ICONS: Record<UpdateKind, LucideIcon> = { bot: MessageSquare, agent: MessageSquare, task: ListChecks, flow: Workflow, routine: Repeat, alert: Bell };
 
-function UpdateRow({ one, bot, open, waiting, onPress }: { one: Listed<Message>; bot?: Bot; open?: boolean; /** It needs the person: it is in the chat, and this goes to it. */ waiting?: boolean; onPress: () => void }) {
+function UpdateRow({ one, bot, open, onPress }: { one: Listed<Message>; bot?: Bot; open: boolean; onPress: () => void }) {
   const { colors } = useTheme();
   const { kind, who, title, line } = one.update;
   const when = ago(one.message.time);
-  const meta = [who, when, waiting && "Needs you"].filter(Boolean).join(" · ");
-  const Mark = waiting ? ArrowDownRight : open ? ChevronUp : ChevronDown;
+  const meta = [who, when].filter(Boolean).join(" · ");
+  const Mark = open ? ChevronUp : ChevronDown;
   return (
-    <Tap feel="select" sink={0.98} testID="update-row" onPress={onPress} accessibilityRole="button" accessibilityState={waiting ? undefined : { expanded: !!open }}
-      accessibilityLabel={[who, when, title, line !== title && line, waiting && "needs you"].filter(Boolean).join(", ")}
-      accessibilityHint={waiting ? "Goes to it in the chat" : open ? "Closes it" : "Opens it"}
+    <Tap feel="select" sink={0.98} testID="update-row" onPress={onPress} accessibilityRole="button" accessibilityState={{ expanded: open }}
+      accessibilityLabel={[who, when, title, line !== title && line].filter(Boolean).join(", ")}
+      accessibilityHint={open ? "Closes it" : "Opens it"}
       style={{ flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 56, paddingVertical: space.sm }}>
       {bot ? <BotAvatar bot={bot} size={32} still animated={false} /> : <IconTile icon={ICONS[kind]} size={32} />}
       <View style={{ flex: 1, minWidth: 0 }}>
         <T weight="600" numberOfLines={1}>{title}</T>
-        <T variant="footnote" color={waiting ? "warning" : "muted"} numberOfLines={1}>{meta}</T>
+        <T variant="footnote" color="muted" numberOfLines={1}>{meta}</T>
         {!!line && line !== title && <T variant="footnote" color="ink2" numberOfLines={1}>{line}</T>}
       </View>
-      <Mark size={18} color={waiting ? colors.warning : colors.muted} />
+      <Mark size={18} color={colors.muted} />
     </Tap>
   );
 }
@@ -102,8 +108,6 @@ export type UpdatesPanelProps = {
   /** A card as the chat draws it, and what it needs around it. `close` runs what it opens once the panel is gone. */
   card: (one: Listed<Message>, close: Close) => ReactNode;
   wrap: (children: ReactNode, close: Close) => ReactNode;
-  /** Goes to a message in the chat, by its place in it. */
-  jump: (index: number) => void;
 };
 
 type Close = (then?: () => void) => void;
@@ -119,15 +123,13 @@ export function updatesPanel(at: UpdatesAnchor, props: UpdatesPanelProps): PullP
   };
 }
 
-function Panel({ chatId, mainOf, outside, since, card, wrap, jump, at, close }: UpdatesPanelProps & { at: UpdatesAnchor; close: Close }) {
+function Panel({ chatId, mainOf, outside, since, card, wrap, at, close }: UpdatesPanelProps & { at: UpdatesAnchor; close: Close }) {
   const { colors } = useTheme();
-  const bots = useBots();
   const box = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const view = useApp((state) => state.chats[chatId]);
   const updates = useChatUpdates(chatId, view);
-  const { needs, news, tasks } = useMainWaiting(mainOf, mainOf && chatId);
-  const waiting = waitingHere(updates.waiting, tasks);
+  const { needs, news } = useMainWaiting(mainOf, mainOf && chatId, useRoutineNews());
   // A question can be answered here, so the panel ends above the keyboard.
   const keyboard = useKeyboardState((state) => (state.isVisible ? state.height : 0));
   const open = useOpenPanel((state) => state.chatId === chatId);
@@ -135,7 +137,7 @@ function Panel({ chatId, mainOf, outside, since, card, wrap, jump, at, close }: 
   useEffect(() => {
     if (open) markSeen(chatId, updates.latest);
   }, [open, chatId, updates.latest]);
-  const fresh = updates.all.filter((one) => (one.message.time ?? 0) > since);
+  const { fresh, earlier } = panelUpdates(updates.all, since);
   // Centered under the pill, which is in the middle of the chat (one page of an open Duo), inside the screen.
   const width = Math.min(440, box.width - insets.left - insets.right - 24);
   const maxHeight = Math.max(160, box.height - at.top - Math.max(insets.bottom, keyboard) - 24);
@@ -150,9 +152,11 @@ function Panel({ chatId, mainOf, outside, since, card, wrap, jump, at, close }: 
         {wrap(
           <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: space.md }} keyboardShouldPersistTaps="handled">
             {outside?.(Math.max(160, maxHeight - 72), close)}
-            {waiting.map((one) => <UpdateRow key={one.index} one={one} bot={bots.find((bot) => bot.id === one.update.botId)} waiting onPress={() => close(() => jump(one.index))} />)}
             <UpdateList items={fresh} card={(one) => card(one, close)} />
-            {!fresh.length && !waiting.length && !needs && !news && <T variant="footnote" color="muted" style={{ paddingVertical: space.md }}>Nothing new. Earlier updates are in Activity.</T>}
+            {/* Not counted: answered in the chat, or a routine's with their notifications off. */}
+            {earlier.length > 0 && <T variant="footnote" weight="600" color="muted" accessibilityRole="header" style={{ paddingTop: space.md }}>Earlier</T>}
+            <UpdateList items={earlier} card={(one) => card(one, close)} />
+            {!fresh.length && !earlier.length && !needs && !news && <T variant="footnote" color="muted" style={{ paddingVertical: space.md }}>Nothing new. Earlier updates are in Activity.</T>}
           </ScrollView>,
           close,
         )}

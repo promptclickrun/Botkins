@@ -39,6 +39,14 @@ try {
     const send = () => { for (const f of subs) f(structuredClone(state)); };
     window.flags = [];
     window.arrive = () => { messages.push({ role: "user", text: "One more: the build is green.", time: at(50), from: { kind: "bot", botId: "two", name: "Alfie" } }); send(); };
+    window.quiet = () => {
+      state.settings.notifications = { ...state.settings.notifications, routines: false };
+      messages.push({ role: "assistant", text: "Two parcels arrive today.", time: at(52), fromRoutine: { id: "2", name: "Parcels" } },
+        { role: "user", text: "Docs are up.", time: at(53), from: { kind: "bot", botId: "two", name: "Alfie" } },
+        { role: "assistant", text: "Renew the domain?", time: at(54), proactiveRunId: "p", alert: { runId: "p", offer: "Renew it" } });
+      send();
+    };
+    window.answer = () => { messages[messages.length - 1] = { ...messages.at(-1), alert: { runId: "p", offer: "Renew it", chosen: "later" } }; send(); };
     window.botkins = new Proxy({
       snapshot: async () => structuredClone(state), subscribe(cb) { subs.add(cb); return () => subs.delete(cb); },
       setChatFlags: async (id, flags) => { window.flags.push(flags); Object.assign(chat, flags); send(); },
@@ -54,18 +62,18 @@ try {
   await expect(column).toContainText("Approve the deploy");
   for (const tucked of ["Tests passed on the branch", "Merged the fix", "Three meetings today"]) await expect(column).not.toContainText(tucked);
   const pill = page.locator(".face-updates");
-  await expect(pill).toHaveText("1 needs you · 3 updates");
-  await expect(pill).toHaveAccessibleName("1 needs you, 3 updates from Morning brief, Proof and Alfie");
+  // The approval is in the chat, so the pill doesn't count it as well.
+  await expect(pill).toHaveText("3 updates");
+  await expect(pill).toHaveAccessibleName("3 updates from Morning brief, Proof and Alfie");
   if (shots) await page.screenshot({ path: shots + "/pill.png" });
   await pill.click();
   const panel = page.getByRole("dialog", { name: "Updates" });
   const rows = panel.locator(".update-row");
-  await expect(rows).toHaveCount(4);
-  await expect(rows.first()).toContainText("Needs you");
+  await expect(rows).toHaveCount(3);
   await expect.poll(() => page.evaluate(() => window.flags.map((f) => Object.keys(f).join()))).toContain("updatesSeenAt");
   // One arrives while it is open: listed and seen.
   await page.evaluate(() => window.arrive());
-  await expect(rows).toHaveCount(5);
+  await expect(rows).toHaveCount(4);
   await rows.filter({ hasText: "Fix login" }).click();
   await expect(panel.locator(".update-card")).toContainText("Merged the fix");
   if (shots) await page.screenshot({ path: shots + "/panel.png" });
@@ -83,6 +91,19 @@ try {
   await activity.locator(".update-row").filter({ hasText: "Three meetings" }).click();
   await expect(activity.locator(".update-card")).toContainText("Three meetings today.");
   if (shots) await page.screenshot({ path: shots + "/activity.png" });
+  // With Routines off its message adds nothing to the pill, and is under Earlier in the panel. An answered alert too.
+  await page.evaluate(() => { window.flags.length = 0; window.quiet(); });
+  await expect(column).toContainText("Renew the domain?");
+  await expect(pill).toHaveText("1 update");
+  await page.evaluate(() => window.answer());
+  await expect(column).not.toContainText("Renew the domain?");
+  await expect(pill).toHaveText("1 update");
+  if (shots) await page.screenshot({ path: shots + "/routines-off.png" });
+  await pill.click();
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toContainText("Docs are up");
+  await expect(panel.locator("h4 + .update-list .update-row")).toHaveCount(2);
+  if (shots) await page.screenshot({ path: shots + "/routines-off-panel.png" });
   expect(errors).toEqual([]);
   console.log("updates-chatview: ok");
 } finally {

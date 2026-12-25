@@ -18,11 +18,10 @@ export function visibleTaskRows<T extends { kind: string; index?: number }>(item
 }
 /**
  * The rows without the updates the pill under the face holds (chatUpdates.ts). The one a search or a
- * link goes to stays (`keep`), and so does one carrying its turn's work or cards.
+ * link goes to stays (`keep`).
  */
 export function withoutUpdates(items: readonly Item[], keep: number | undefined): readonly Item[] {
-  const shown = items.filter((item) => item.kind !== "message" || item.index === keep || !!item.fold ||
-    (item.end && !!(item.run?.a2uiSurfaces?.length || item.run?.connects?.length)) || !isTucked(item.message, item.index));
+  const shown = items.filter((item) => item.kind !== "message" || item.index === keep || !isTucked(item.message, item.index, () => !!item.run));
   return shown.length === items.length ? items : shown;
 }
 import type { Message, Run } from "@/link/types";

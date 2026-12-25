@@ -1,6 +1,6 @@
 // Updates kept out of the conversation (shared/chatUpdates.ts): the panel the pill under the face
 // opens, and the same list in the chat's Activity. Each row opens to the card the chat would draw.
-import { ArrowDownRight, Bell, ChevronDown, ChevronUp, ListChecks, type LucideIcon, MessageSquare, Repeat, Workflow, X } from "lucide-react";
+import { Bell, ChevronDown, ChevronUp, ListChecks, type LucideIcon, MessageSquare, Repeat, Workflow, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { BotAvatar } from "./Avatar";
 import { ago } from "./shared/askCard";
@@ -10,17 +10,17 @@ import "./chatUpdates.css";
 
 const ICONS: Record<UpdateKind, LucideIcon> = { bot: MessageSquare, agent: MessageSquare, task: ListChecks, flow: Workflow, routine: Repeat, alert: Bell };
 
-function UpdateRow({ one, bots, open, waiting, onClick }: { one: Listed<Message>; bots: readonly Bot[]; open?: boolean; /** It needs the person: it is in the chat, and this goes to it. */ waiting?: boolean; onClick: () => void }) {
+function UpdateRow({ one, bots, open, onClick }: { one: Listed<Message>; bots: readonly Bot[]; open: boolean; onClick: () => void }) {
   const { kind, who, botId, title, line } = one.update;
   const bot = bots.find((b) => b.id === botId);
   const Icon = ICONS[kind];
-  const Mark = waiting ? ArrowDownRight : open ? ChevronUp : ChevronDown;
+  const Mark = open ? ChevronUp : ChevronDown;
   return (
-    <button type="button" className="update-row" aria-expanded={waiting ? undefined : !!open} data-waiting={waiting || undefined} onClick={onClick}>
+    <button type="button" className="update-row" aria-expanded={open} onClick={onClick}>
       {bot ? <BotAvatar bot={bot} size={28} /> : <span className="update-mark" aria-hidden="true"><Icon size={15} /></span>}
       <span className="update-text">
         <strong>{title}</strong>
-        <small>{[who, one.message.time ? ago(one.message.time) : "", waiting && "Needs you"].filter(Boolean).join(" · ")}</small>
+        <small>{[who, one.message.time ? ago(one.message.time) : ""].filter(Boolean).join(" · ")}</small>
         {!!line && line !== title && <span>{line}</span>}
       </span>
       <Mark size={16} aria-hidden="true" />
@@ -43,17 +43,16 @@ export function UpdateList({ items, bots, card }: { items: readonly Listed<Messa
   );
 }
 
-export function UpdatesPanel({ open, list, items, waiting, bots, card, jump, close }: {
+export function UpdatesPanel({ open, list, items, earlier, bots, card, close }: {
   /** Closed it stays in the page, out of sight, so a half-written answer is still there. */
   open: boolean;
   /** What waits outside this chat (face/FaceAttention.tsx), answered or opened from here. */
   list?: ReactNode;
   items: readonly Listed<Message>[];
-  waiting: readonly Listed<Message>[];
+  /** What came too, but isn't counted: answered in the chat, or a routine's with their notifications off. */
+  earlier: readonly Listed<Message>[];
   bots: readonly Bot[];
   card: (one: Listed<Message>) => ReactNode;
-  /** Goes to a message in the chat, by its place in it. */
-  jump: (index: number) => void;
   close: () => void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -90,9 +89,10 @@ export function UpdatesPanel({ open, list, items, waiting, bots, card, jump, clo
       </header>
       <div className="updates-scroll">
         {list}
-        {waiting.map((one) => <UpdateRow key={one.index} one={one} bots={bots} waiting onClick={() => { close(); jump(one.index); }} />)}
         <UpdateList items={items} bots={bots} card={card} />
-        {!list && !items.length && !waiting.length && <p className="updates-none">Nothing new. Earlier updates are in Activity.</p>}
+        {earlier.length > 0 && <h4>Earlier</h4>}
+        <UpdateList items={earlier} bots={bots} card={card} />
+        {!list && !items.length && !earlier.length && <p className="updates-none">Nothing new. Earlier updates are in Activity.</p>}
       </div>
     </div>
   );
