@@ -24,8 +24,9 @@ export default function FaceConnecting() {
     <FacePage title="Home" back={false} scroll={false}>
       {/* The bots' own colors may have set the clock's color on this screen before. */}
       <Stack.Screen options={{ statusBarStyle: dark ? "light" : "dark" }} />
-      {/* The state, with Retry. Its spinner rests: the loader under it already moves. */}
-      <View style={sides}><LinkBanner animate={false} /></View>
+      {/* The state, with Retry. Its spinner rests: the loader under it already moves. A retry connects for about
+          as long as the grace period, so waiting it out here would leave only the loader. */}
+      <View style={sides}><LinkBanner animate={false} atOnce /></View>
       <ScrollView style={{ flex: 1 }} contentInsetAdjustmentBehavior="never" alwaysBounceVertical={false}
         contentContainerStyle={{ ...sides, flexGrow: 1, justifyContent: "center", paddingTop: space.lg, paddingBottom }}>
         {removed || away ? (
