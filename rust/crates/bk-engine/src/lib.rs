@@ -69,7 +69,7 @@ pub use models::Switches;
 pub use plans::leave_plan;
 pub use prompts::SAID;
 pub use send::Inside;
-pub use shown::{Beside, intent_of, is_shown, step_detail};
+pub use shown::{Beside, intent_of, is_shown, ready_to_show, step_detail};
 pub use voice::Line;
 
 /// The turns of a workspace.
@@ -156,6 +156,14 @@ impl TurnEngine {
             held_back: Mutex::default(),
             ended_unseen: Mutex::default(),
         })
+    }
+
+    /// What each session was told. Work on it reads and writes files, sometimes all of them, so nobody asks for it with the state
+    /// held: everyone would wait for that.
+    #[track_caller]
+    pub(crate) fn records(&self) -> parking_lot::MutexGuard<'_, SessionPrompts> {
+        debug_assert!(!bk_state::Store::is_held(), "what a session was told is a file: let the state go first");
+        self.prompts.lock()
     }
 
     pub(crate) fn me(&self) -> Arc<Self> {

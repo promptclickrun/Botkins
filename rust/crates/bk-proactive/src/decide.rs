@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agent::{Agent, OWNER, SILENCE_TIMEOUT, config, gate_at, gates, held};
 use crate::check::{Check, SILENT};
-use crate::context::{Decision, Sources, decision_context, decision_profile};
+use crate::context::{Decision, FOR_A_CHECK, READ_OF_A_RUN, Sources, current_context, decision_context, decision_profile, read_ahead};
 use crate::hours::pause_reason;
 use crate::learning::{Evaluate, digest, evaluate_suggestions, review_from, same_suggestion};
 use crate::traces::trace_preview;
@@ -42,7 +42,8 @@ impl Agent {
     }
 
     /// [`Agent::refresh_evidence`] with the state held for a moment.
-    fn refresh(&self, ws: &Workspace, bot: &str, check: &mut Check) -> bool {
+    pub(crate) fn refresh(&self, ws: &Workspace, bot: &str, check: &mut Check) -> bool {
+        read_ahead(ws, &*self.around, bot, check.person(), FOR_A_CHECK);
         let mut state = ws.write();
         self.refresh_evidence(ws, &mut state, bot, check)
     }
@@ -143,7 +144,7 @@ impl Agent {
             let state = ws.read();
             state.chat(chat_id).is_some_and(|chat| self.current(ws, &state, chat, &person, time::now_ms()))
         };
-        let rules_same = |ws: &Workspace, check: &Check| check.v.text("rules") == Some(self.rules_key(ws, &ws.read(), &bot, &person).as_str());
+        let rules_same = |ws: &Workspace, check: &Check| check.v.text("rules") == Some(self.rules_key(ws, &ws.snapshot(), &bot, &person).as_str());
         if !self.allowed(ws, &bot, check, time::now_ms()) || !current(ws) {
             return Ok(SILENT.into());
         }
@@ -172,8 +173,15 @@ impl Agent {
             None => check.v.drop_field("nextReview"),
         }
         let candidates = proposals.at("candidates").clone();
+        let deciding = candidates.as_array().is_some_and(|list| !list.is_empty());
+        // It goes through every conversation the person has with the bot, so nobody waits for it.
+        let personal = deciding.then(|| {
+            let state = ws.store().copy(&READ_OF_A_RUN);
+            let watches = config(&state, &bot).is_some_and(|config| config.texts("watch").contains(&"context"));
+            watches.then(|| current_context(&Sources { ws, state: &state, around: &*self.around }, &bot, &person, now))
+        });
         let (recent, learning, gate, mut context, zone, policy, training, routine_chat, watches_context, instructions, brief) = {
-            let state = ws.read();
+            let state = ws.snapshot();
             let gate = gate_at(&state, &bot, &person).clone();
             let recent = self.recent_suggestions(&state, &person, now);
             let learning = self.learning_for(&state, &bot, &check.v, Some(&gate));
@@ -188,11 +196,12 @@ impl Agent {
                     bot_id: &bot,
                     check: &check.v,
                     gate: &gate,
-                    deciding: candidates.as_array().is_some_and(|list| !list.is_empty()),
+                    deciding,
                     learning: learning.as_ref(),
                     policy,
                     training,
                     watches_context: config.texts("watch").contains(&"context"),
+                    personal: personal.flatten(),
                     routine_chat: routine_chat.as_deref(),
                     recall: &check.recall,
                     now,
@@ -219,7 +228,7 @@ impl Agent {
         // The audit also sees unrelated active chats, feedback and memory. Changes to that background are not a revocation of the
         // agent's actual evidence or rules.
         let profile_changed = |ws: &Workspace| {
-            context.text("profile").is_some_and(|held| held != decision_profile(&Sources { ws, state: &ws.read(), around: &*self.around }, &bot))
+            context.text("profile").is_some_and(|held| held != decision_profile(&Sources { ws, state: &ws.snapshot(), around: &*self.around }, &bot))
         };
         let stale_training = |ws: &Workspace, check: &Check| {
             policy && training && {
@@ -436,10 +445,7 @@ impl Agent {
     /// "model"). An error, a time-out or an answer that can't be read drops it (stage "error"). With nothing under "Never tell me
     /// about" no model is asked.
     pub async fn silence(&self, ws: &Arc<Workspace>, bot: &str, candidate: &Value, cancel: &CancellationToken) -> Option<Value> {
-        let items = {
-            let state = ws.read();
-            read_profile(&Live::new(ws, &state), bot, PREFERENCES_FILE).map(|text| never_items(&text))
-        };
+        let items = read_profile(&Live::new(ws, &ws.snapshot()), bot, PREFERENCES_FILE).map(|text| never_items(&text));
         let items = match items {
             Ok(items) => items,
             Err(_) => return Some(json!({"stage": "error", "error": "The bot's silence rules couldn't be read."})),

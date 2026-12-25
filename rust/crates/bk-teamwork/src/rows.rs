@@ -188,6 +188,10 @@ struct Glance {
 }
 
 impl Glances {
+    fn has(&self, run: &Run) -> bool {
+        self.0.lock().get(&run.id).is_some_and(|held| held.version == run.steps.version())
+    }
+
     fn of(&self, run: &Run) -> Arc<Vec<Step>> {
         let version = run.steps.version();
         if let Some(held) = self.0.lock().get(&run.id).filter(|held| held.version == version) {
@@ -259,6 +263,8 @@ struct Context<'a> {
     runs: OnceCell<Runs<'a>>,
     /// The runs whose steps a row was made of.
     glanced: Mutex<HashSet<String>>,
+    /// Where the runs go whose steps aren't read yet, when only they are wanted and not the rows.
+    unread: Option<Mutex<Vec<Run>>>,
 }
 
 /// The runs by id, and the newest of each chat: a workspace has thousands, and hundreds of tasks ask for theirs.
@@ -274,7 +280,7 @@ impl<'a> Context<'a> {
         for chat in state.chats() {
             chats.entry(chat.id.as_str()).or_insert(chat);
         }
-        Self { hub, ws, state, scrub, chats, runs: OnceCell::new(), glanced: Mutex::default() }
+        Self { hub, ws, state, scrub, chats, runs: OnceCell::new(), glanced: Mutex::default(), unread: None }
     }
 
     fn runs(&self) -> &Runs<'a> {
@@ -289,6 +295,12 @@ impl<'a> Context<'a> {
     }
 
     fn steps(&self, run: &Run) -> Arc<Vec<Step>> {
+        if let Some(unread) = &self.unread {
+            if !self.hub.glances.has(run) {
+                unread.lock().push(Run { id: run.id.clone(), steps: run.steps.clone(), ..Run::default() });
+            }
+            return Arc::default();
+        }
         self.glanced.lock().insert(run.id.clone());
         self.hub.glances.of(run)
     }
@@ -686,6 +698,27 @@ impl Hub {
     pub fn child_work_list(&self, ws: &Workspace, state: &State, now: i64) -> Vec<Value> {
         let scrub = self.ports.scrub.clone();
         let cx = Context::new(self, ws, state, &*scrub);
+        let rows = self.child_work_rows(&cx, now);
+        self.glances.keep(&cx.glanced.lock());
+        rows
+    }
+
+    /// Reads the steps the list is made of, as far as they are on disk alone. The state is held for a look at which ones
+    /// they are, and free while they are read.
+    pub fn child_work_ready(&self, ws: &Workspace, now: i64) {
+        let unread = {
+            let state = ws.snapshot();
+            let cx = Context { unread: Some(Mutex::default()), ..Context::new(self, ws, &state, &|_| String::new()) };
+            self.child_work_rows(&cx, now);
+            cx.unread.map(Mutex::into_inner).unwrap_or_default()
+        };
+        for run in unread {
+            self.glances.of(&run);
+        }
+    }
+
+    fn child_work_rows<'a>(&self, cx: &Context<'a>, now: i64) -> Vec<Value> {
+        let (ws, state) = (cx.ws, cx.state);
         let live_runs: HashSet<String> = self.children.runs().into_iter().collect();
         let cutoff = now - CHILD_WORK_KEEP_MS;
         let mut lines: Vec<Line> = Vec::new();
@@ -711,13 +744,13 @@ impl Hub {
             let old = run.finished.unwrap_or(run.time) < cutoff && run.status != "Working" && !live_runs.contains(&run.id);
             // A task handed to another bot outlives the turn that made it: its row stays while the task works or waits on you.
             for handoff in handoffs {
-                lines.extend(handoff_row(&cx, run, handoff).filter(|line| !old || line.is_open()));
+                lines.extend(handoff_row(cx, run, handoff).filter(|line| !old || line.is_open()));
             }
             if old {
                 continue;
             }
             for call in calls {
-                lines.push(call_row(&cx, run, call));
+                lines.push(call_row(cx, run, call));
             }
             if !agents.is_empty() {
                 let ids: HashSet<&str> = agents.iter().filter_map(|agent| agent.text("id")).collect();
@@ -734,7 +767,7 @@ impl Hub {
                             continue;
                         }
                     }
-                    lines.push(child_row(&cx, run, agent));
+                    lines.push(child_row(cx, run, agent));
                 }
             }
         }
@@ -744,9 +777,7 @@ impl Hub {
         running.sort_by_key(|line| std::cmp::Reverse(line.started.unwrap_or(0)));
         finished.sort_by_key(|line| std::cmp::Reverse(ended(line)));
         finished.truncate(CHILD_WORK_KEEP);
-        let rows = running.into_iter().chain(finished).map(Line::fill).collect();
-        self.glances.keep(&cx.glanced.lock());
-        rows
+        running.into_iter().chain(finished).map(Line::fill).collect()
     }
 
     /// One child in full, for its Open view: the task it was given, every step (without tool text:

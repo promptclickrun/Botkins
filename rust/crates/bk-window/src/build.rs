@@ -14,11 +14,13 @@ use std::{
 
 use bk_base::{Json, JsonMut, Map, Value, json};
 use bk_core::{Marks, Workspace};
-use bk_engine::{TurnEngine, is_shown};
-use bk_state::{Doc, Docs, State};
+use bk_engine::{TurnEngine, is_shown, ready_to_show};
+use bk_state::{Doc, Docs, List, State};
 
 use crate::{around::Around, held::Held, seams::Fleet};
 
+/// The steps of so many turns that changed are read while the state is held: most are in memory.
+const FEW: usize = 4;
 /// What the Link keeps for itself: the window has its own fields by these names.
 const OF_LINK: [&str; 7] = ["meta", "team", "phones", "host", "asks", "credentials", "voice"];
 /// The fields that the window makes itself: the Link's own view of the spaces, and no mentions of other people.
@@ -95,15 +97,32 @@ impl Local {
         let admin_changed = self.held_admin != Some(c.admin);
         self.held_admin = Some(c.admin);
         let cuts = c.around.has_admin_mode() && !c.admin;
-        let state = c.ws.read();
+        // Whether a quiet turn is shown is in its steps, which are on disk for all but the last ones.
+        let changed = &marks.state.runs;
+        if self.first || changed.len() > FEW {
+            ready_to_show(c.ws, |run| self.first || changed.contains(&run.id));
+        }
         let mut cut_dirty = self.first || admin_changed || link_changed;
         let mut touched: Vec<String> = Vec::new();
 
-        self.fields(c, &state, marks, held, &mut cut_dirty, cuts);
-        let chats_changed = self.chats(c, &state, marks, link_changed || self.first, held, &mut touched, &mut cut_dirty);
-        let tail_changed = self.viewing.as_ref().map_or(!self.detailed.is_empty(), |id| touched.contains(id));
-        let runs_changed = self.runs(c, &state, marks, tail_changed);
-        drop(state);
+        // Nobody waits for the fields, nor for thousands of chats the first time. What changes meanwhile is among the marks of
+        // the next build.
+        let before = c.ws.snapshot();
+        self.fields(c, &before, marks, held, &mut cut_dirty, cuts, false);
+        let first = self.first;
+        let mut chats_and_runs = |state: &State| {
+            self.fields(c, state, marks, held, &mut cut_dirty, cuts, true);
+            let chats_changed = self.chats(c, state, marks, link_changed || self.first, held, &mut touched, &mut cut_dirty);
+            let tail_changed = self.viewing.as_ref().map_or(!self.detailed.is_empty(), |id| touched.contains(id));
+            (chats_changed, self.runs(c, state, marks, tail_changed))
+        };
+        let (chats_changed, runs_changed) = if first {
+            chats_and_runs(&before)
+        } else {
+            // What a bot writes is in the window either as it is written or in the message it became, so both are taken at once.
+            drop(before);
+            chats_and_runs(&c.ws.read())
+        };
 
         self.owner_view(c, held, cuts, cut_dirty, &touched, runs_changed || admin_changed, chats_changed || admin_changed);
         self.about(c, held, marks, link_changed);
@@ -137,11 +156,13 @@ impl Local {
         }
     }
 
-    /// The fields that features show and the state's own keys.
-    fn fields(&mut self, c: &Ctx<'_>, state: &State, marks: &Marks, held: &mut Held, cut_dirty: &mut bool, cuts: bool) {
+    /// The fields that features show and the state's own keys: those that change with every word of a turn, or all others.
+    #[allow(clippy::too_many_arguments)]
+    fn fields(&mut self, c: &Ctx<'_>, state: &State, marks: &Marks, held: &mut Held, cut_dirty: &mut bool, cuts: bool, live: bool) {
         let shown = c.ws.registry().shown();
         let typing = c.around.typing();
-        for field in shown.iter().filter(|field| !(OF_LINK.contains(&field.name) || OWN.contains(&field.name) || field.name == "typing" && typing.is_some())) {
+        let mine = shown.iter().filter(|field| field.from.iter().any(|from| bk_linksync::parts::LIVE.contains(from)) == live);
+        for field in mine.filter(|field| !(OF_LINK.contains(&field.name) || OWN.contains(&field.name) || field.name == "typing" && typing.is_some())) {
             if self.first
                 || field.from.iter().any(|from| marks.has(from))
                 || (!CUT.contains(&field.name) && !LIVE.contains(&field.name) && held.field(field.name).is_none())
@@ -150,12 +171,15 @@ impl Local {
                 self.put_field(held, cut_dirty, cuts, field.name, made);
             }
         }
+        if live {
+            return;
+        }
         if let Some(typing) = typing {
             self.put_field(held, cut_dirty, cuts, "typing", typing);
         }
         let mut names: Vec<&str> = vec!["bots", "settings"];
         names.extend(Docs::ALL.iter().map(|docs| docs.key()).filter(|name| !OWN.contains(name)));
-        names.extend(state.keys().keys().map(String::as_str).filter(|name| !HIDDEN_KEYS.contains(name) && !OF_LINK.contains(name) && !OWN.contains(name)));
+        names.extend(state.keys().iter().map(|(name, _)| name).filter(|name| !HIDDEN_KEYS.contains(name) && !OF_LINK.contains(name) && !OWN.contains(name)));
         for name in names.into_iter().filter(|name| !shown.iter().any(|field| field.name == *name)) {
             if self.first || marks.has(name) || (held.field(name).is_none() && !self.raw.contains_key(name)) {
                 self.put_field(held, cut_dirty, cuts, name, plain(state, name));
@@ -484,7 +508,7 @@ impl Local {
 /// Whether a list is not the one its places (`at`) were noted from, as far as these items go. The changes are taken before the
 /// state is looked at, so something can have come or gone in between that they don't tell of: then every place after it is
 /// another item's.
-fn is_ahead<T>(list: &[T], at: &HashMap<String, usize>, wanted: &HashSet<String>, id: impl Fn(&T) -> &String) -> bool {
+fn is_ahead<T>(list: &List<T>, at: &HashMap<String, usize>, wanted: &HashSet<String>, id: impl Fn(&T) -> &String) -> bool {
     list.len() != at.len() || wanted.iter().any(|name| at.get(name).is_some_and(|at| list.get(*at).is_none_or(|item| id(item) != name)))
 }
 

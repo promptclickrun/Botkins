@@ -47,7 +47,7 @@ fn cards_answer_as_the_javascript_does() {
             "sealedLength" => ok(cards::sealed_length(&arg(0)).into()),
             "taskTitleOf" => ok(cards::task_title_of(&arg(0), &arg(1), Some(&arg(2))).into()),
             "cardRows" => {
-                let state = arg(0);
+                let state = common::taken(&arg(0));
                 let options = arg(2);
                 let hidden: Vec<Value> = options.list("hidden").to_vec();
                 let visible = |chat: &Value| !hidden.contains(chat.at("id"));
@@ -84,7 +84,7 @@ fn cards_answer_as_the_javascript_does() {
                 ok(json!({"rows": rows, "next": next.map_or(Value::Null, bk_base::json::number)}))
             }
             "botCard" => {
-                let state = arg(0);
+                let state = common::taken(&arg(0));
                 let options = arg(2);
                 let hidden: Vec<Value> = options.list("hidden").to_vec();
                 let visible = |chat: &Value| !hidden.contains(chat.at("id"));

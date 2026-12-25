@@ -569,17 +569,17 @@ impl Notes {
 
     /// The note with this id, or the sentence that says there is none.
     pub fn get(&self, ws: &Workspace, id: &Value) -> Result<Value> {
-        ws.store().with(|conn| find(conn, id))?.ok_or_else(|| Error::new(NO_NOTE))
+        ws.store().look(|conn| find(conn, id))?.ok_or_else(|| Error::new(NO_NOTE))
     }
 
     /// The note with this id, when there is one.
     pub fn find(&self, ws: &Workspace, id: &str) -> Result<Option<Value>> {
-        ws.store().with(|conn| find(conn, &Value::from(id)))
+        ws.store().look(|conn| find(conn, &Value::from(id)))
     }
 
     /// Every note, oldest first (`list`).
     pub fn all(&self, ws: &Workspace, facts: &Facts) -> Result<Vec<Value>> {
-        ws.store().with(|conn| collect(conn, facts, &Filter { ascending: true, ..Filter::default() }, usize::MAX))
+        ws.store().look(|conn| collect(conn, facts, &Filter { ascending: true, ..Filter::default() }, usize::MAX))
     }
 
     /// The notes of these tasks, oldest first.
@@ -587,7 +587,7 @@ impl Notes {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        ws.store().with(|conn| collect(conn, facts, &Filter { task_ids: ids.to_vec(), ascending: true, ..Filter::default() }, usize::MAX))
+        ws.store().look(|conn| collect(conn, facts, &Filter { task_ids: ids.to_vec(), ascending: true, ..Filter::default() }, usize::MAX))
     }
 
     // ── writing ──
@@ -866,7 +866,7 @@ impl Notes {
     /// task's title. A task that moves keeps its standalone notes.
     pub fn remove_task(&self, ws: &Workspace, task: &Value, moving: bool) -> Result<bool> {
         let id = task.text("id").unwrap_or_default().to_owned();
-        let found = ws.store().with(|conn| {
+        let found = ws.store().look(|conn| {
             let mut notes = Vec::new();
             rows(conn, &Filter { task_ids: vec![id.clone()], ..Filter::default() }, |_, note| {
                 notes.push(note);
@@ -902,7 +902,7 @@ impl Notes {
 
     /// A removed project's notes stay only on their tasks.
     pub fn remove_project(&self, ws: &Workspace, facts: &Facts, project_id: &str) -> Result<bool> {
-        let notes = ws.store().with(|conn| collect(conn, facts, &Filter { project_id: Some(project_id.to_owned()), ..Filter::default() }, usize::MAX))?;
+        let notes = ws.store().look(|conn| collect(conn, facts, &Filter { project_id: Some(project_id.to_owned()), ..Filter::default() }, usize::MAX))?;
         self.write(ws, |conn| {
             for note in &notes {
                 let sql = |error: rusqlite::Error| Error::new(error.to_string());
@@ -923,7 +923,7 @@ impl Notes {
 
     /// Both the owner and note_list use this query, after checking the project and task scope.
     pub fn page(&self, ws: &Workspace, facts: &Facts, scope: &Filter, options: &Value, allowed: &dyn Fn(&Value) -> bool) -> Result<Value> {
-        ws.store().with(|conn| Ok(page(conn, facts, scope, options, allowed)))?
+        ws.store().look(|conn| Ok(page(conn, facts, scope, options, allowed)))?
     }
 
     /// A project's notebook: its working notes in one view, or the history of one.
@@ -961,7 +961,7 @@ impl Notes {
     /// Reads revisions on demand, independent of the filtered pages already open in the client.
     pub fn history(&self, ws: &Workspace, facts: &Facts, project_id: &str, id: &Value, cursor: &Value) -> Result<Value> {
         let sql = |error: rusqlite::Error| Error::new(error.to_string());
-        ws.store().with(|conn| {
+        ws.store().look(|conn| {
             let read = |key: &Value| -> Result<Value> {
                 match find(conn, key).map_err(sql)? {
                     Some(note) if note.text("projectId") == Some(project_id) => Ok(note),
@@ -1036,7 +1036,7 @@ impl Notes {
         let Some(task) = task else { return Ok(String::new()) };
         let project = facts.project(task.at("projectId"));
         let in_project = project.filter(|project| bot.is_some() && facts.can_use(project));
-        let recent = |filter: Filter| ws.store().with(|conn| collect(conn, facts, &Filter { open: true, ..filter }, BRIEF_NOTES + 1));
+        let recent = |filter: Filter| ws.store().look(|conn| collect(conn, facts, &Filter { open: true, ..filter }, BRIEF_NOTES + 1));
         let task_id = task.text("id").unwrap_or_default().to_owned();
         let mine = recent(Filter { task_ids: vec![task_id.clone()], ..Filter::default() })?;
         let depends: Vec<String> = task.texts("dependsOn").into_iter().map(str::to_owned).collect();

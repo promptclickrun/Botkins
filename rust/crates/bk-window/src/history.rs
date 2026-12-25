@@ -1,6 +1,7 @@
 //! The transcript belongs to the workspace. The shell only holds the visible end of one.
 use crate::Windows;
 use bk_base::{Error, Json, JsonMut, Result, Value, json};
+use bk_engine::TurnEngine;
 use bk_state::{Chat, Doc, Run};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
@@ -117,24 +118,27 @@ impl Windows {
     /// A page is a new read, not a grant inherited from an old snapshot. A permission
     /// prompt for another person's chat does not give access to their history.
     pub(crate) fn local_page(&self, id: &str, at: usize, options: &Value) -> Result<Value> {
-        let state = self.ws.read();
-        let chat = state.chat(id).ok_or_else(gone)?;
-        if options.has("fork") && options.text("fork").unwrap_or_default() != chat.extra.text("activeFork").unwrap_or_default() {
-            return Err(gone());
-        }
-        let core = Value::Object(self.parts.engine.chat_shown(&self.ws, &state, chat));
+        // A page can be anywhere in a long chat, on disk, and everyone waits while the state is held: only what the page is made
+        // of is taken with it.
+        let (chat, kept, runs) = {
+            let state = self.ws.read();
+            let chat = state.chat(id).ok_or_else(gone)?;
+            if options.has("fork") && options.text("fork").unwrap_or_default() != chat.extra.text("activeFork").unwrap_or_default() {
+                return Err(gone());
+            }
+            let asked = options.list("runs").iter().filter_map(Value::as_str).take(TAIL);
+            let runs: Vec<Run> = asked.filter_map(|key| state.run(key)).filter(|run| run.chat_id == id).cloned().collect();
+            (TurnEngine::chat_taken(chat), self.parts.engine.kept_model(&state, chat), runs)
+        };
+        let chat = &chat;
+        let core = Value::Object(TurnEngine::chat_shown_with(&self.ws, chat, kept));
         let result = if let Some(query) = options.text("search") {
             search(chat, options, query)?
         } else if let Some(kind) = options.text("select") {
             selection(chat, options, kind)?
         } else if options.has("runs") {
-            let mut runs = Vec::new();
-            for key in options.list("runs").iter().filter_map(Value::as_str).take(TAIL) {
-                if let Some(run) = state.run(key).filter(|run| run.chat_id == id && bk_engine::is_shown(&self.ws, run)) {
-                    runs.push(self.parts.engine.run_shown(&self.ws, run));
-                }
-            }
-            json!({"runs": runs})
+            let shown = runs.iter().filter(|run| bk_engine::is_shown(&self.ws, run));
+            json!({"runs": shown.map(|run| self.parts.engine.run_shown(&self.ws, run)).collect::<Vec<_>>()})
         } else {
             let total = chat.messages.len();
             let end = options.at("before").as_u64().map(|n| n as usize).unwrap_or_else(|| at.saturating_add(11)).min(total);
@@ -181,7 +185,6 @@ impl Windows {
                 .collect();
             json!({"from":from, "total":total, "messages":messages})
         };
-        drop(state);
         if self.parts.around.has_admin_mode() && !self.admin_mode() {
             let cut = self.parts.around.cut(&json!({"chats":[core], "runs":[], "live":{"requests":[]}}))?;
             if !cut.list("chats").iter().any(|row| row.text("id") == Some(id)) {

@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, atomic::Ordering};
 
-use bk_base::{Result, Value, json};
+use bk_base::{Json, Result, Value, json};
 use bk_memory::{
     guard::{OWNER_SCOPE, is_owner_only_chat},
     live::Live,
@@ -18,6 +18,10 @@ use crate::{
 };
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
+
+/// A cadence pass that has nothing to do is asked again this much later. It counts as due all the
+/// while, and to answer it can read all that was ever said: once a minute that is work all day.
+const NOTHING_TO_DO_MS: i64 = HOUR_MS;
 
 // The monotonic clock may pause during system sleep. Even without a shell
 // wake notification, recheck wall time within fifteen minutes of resuming.
@@ -57,9 +61,10 @@ impl Upkeep {
     /// When a cadence pass for this bot is due: now, or the time it will be.
     fn cadence_due(&self, pass: &dyn Pass, scope: &str, now: i64, zone: &str) -> Option<i64> {
         let key = pass_key(pass.id(), scope);
+        let asked = self.timers.lock().not_due.get(&key).copied().filter(|at| *at <= now);
         let saved = self.saved.lock();
         let last = saved.last_run(&key);
-        match pass.cadence() {
+        let due = match pass.cadence() {
             Cadence::Hourly => Some(if last == 0 { now } else { last + HOUR_MS }),
             Cadence::Daily => Some(if last == 0 { now } else { last + DAY_MS }),
             Cadence::Nightly => {
@@ -68,7 +73,8 @@ impl Upkeep {
                 if !ran && nightly.elapsed_ms <= NIGHTLY_MISSED_WINDOW_MS { Some(now) } else { Some(nightly.scheduled_at + DAY_MS) }
             }
             _ => None,
-        }
+        };
+        due.map(|due| due.max(asked.map_or(due, |at| at + NOTHING_TO_DO_MS)))
     }
 
     /// The soonest time anything needs the runner, or nothing when it is switched off or has nothing to wait for.
@@ -127,6 +133,9 @@ impl Upkeep {
                     return Ok(results);
                 }
                 let scope = bot.as_deref().unwrap_or(OWNER_SCOPE);
+                if self.cadence_due(pass.as_ref(), scope, now, &zone).is_some_and(|due| due > now) {
+                    continue;
+                }
                 let key = pass_key(pass.id(), scope);
                 let last = self.saved.lock().last_run(&key);
                 let window = match cadence {
@@ -146,6 +155,12 @@ impl Upkeep {
                         RunOptions { bot_id: bot.clone(), window: Some(window), trigger: Some(cadence.name().to_owned()), ..RunOptions::default() },
                     )
                     .await?;
+                // Only this waits. A bot that is busy, or upkeep that is held back, is looked at again a minute later.
+                if answer.text("skipped") == Some("not-due") {
+                    self.timers.lock().not_due.insert(key, now);
+                } else {
+                    self.timers.lock().not_due.remove(&key);
+                }
                 let mut row = json!({"passId": pass.id(), "botId": bot});
                 for (key, value) in answer.as_object().into_iter().flatten() {
                     bk_base::JsonMut::put(&mut row, key, value.clone());
@@ -336,6 +351,7 @@ impl Upkeep {
             let mut timers = self.timers.lock();
             timers.quiet.retain(|id, _| known.contains(id) && !bot_chats.contains(id));
             timers.debounced.retain(|key, _| !key.ends_with(&suffix));
+            timers.not_due.retain(|key, _| !key.ends_with(&suffix));
         }
         self.remember(|saved| {
             saved.pass_last_run.retain(|key, _| !key.ends_with(&suffix));

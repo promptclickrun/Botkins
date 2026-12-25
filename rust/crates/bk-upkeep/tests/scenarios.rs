@@ -190,6 +190,76 @@ async fn people_passes_match_the_javascript() {
     replay("people").await;
 }
 
+/// A bot that is used every day has tens of thousands of messages, and everyone waits while the state is held: which posts were
+/// talked about, what was said yesterday and whom the owner spoke of is looked for when it is free. In a debug build a pass that
+/// asks for the files of memory with the state held fails at once.
+#[cfg(debug_assertions)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_past_is_looked_through_while_the_state_is_free() {
+    const NOW: i64 = 1_800_000_000_000;
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let opening =
+        Opening { dir: dir.path().join("data"), version: "test".into(), host: Arc::new(Headless::default()), scrub: None, closing: CancellationToken::new() };
+    let ws = Workspace::open(opening).expect("a workspace");
+    let engine = Arc::new(Scripted::default());
+    *engine.reply.lock() = json!({"dream": [], "synthesis": [], "stateItems": [], "closedRepairs": []}).to_string();
+    ws.put_engine(engine.clone());
+    {
+        let mut state = ws.write();
+        state.bots_mut().push(Bot { id: "pip".into(), name: "Pip".into(), ..Bot::default() });
+        state.settings_mut().put("timezones", json!({"home": "UTC"}));
+        state.settings_mut().put("upkeepModel", json!({"id": "scripted-model", "provider": "scripted"}));
+        let idea = |id: &str, title: &str| json!({"id": id, "botId": "pip", "kind": "idea", "status": "open", "title": title, "category": "Garden"});
+        *state.key_mut("board") = json!([idea("idea-77", "Raised garden beds"), idea("idea-78", "A rain barrel")]);
+        // One message an hour, six weeks long. One of the ideas was talked about at the beginning.
+        let messages: Vec<Value> = (0..1000)
+            .map(|at| {
+                let text = if at == 3 {
+                    "Tell me about idea-77.".to_owned()
+                } else if at == 5 {
+                    "My sister Rosa lives in Lisbon.".to_owned()
+                } else if at == 7 {
+                    "I always prefer tea in the morning.".to_owned()
+                } else {
+                    format!("The seedlings need water, number {at}.")
+                };
+                json!({"role": if at % 2 == 0 { "assistant" } else { "user" }, "text": text, "time": NOW - (1000 - at) * 3_600_000, "runId": format!("r{at}")})
+            })
+            .collect();
+        let (chat, runs) = chat_of(&json!({"id": "old", "messages": messages}));
+        state.add_chat(chat);
+        for run in runs {
+            state.add_run(run);
+        }
+    }
+    let options = Options { now: Some(Arc::new(|| NOW)), battery: Some(Arc::new(|| false)), timer: false, ..Options::default() };
+    let upkeep = Upkeep::new(&ws, Links::default(), options);
+    for pass in [Arc::new(Dream) as Arc<dyn Pass>].into_iter().chain(feed::passes()).chain(memory::passes()).chain(people::passes()) {
+        upkeep.register_pass(pass).expect("registered");
+    }
+    let store = ws.store();
+    for pass in ["feed-taste", "dream", "people", "consolidate"] {
+        store.flush().await.expect("written");
+        store.rest(&std::collections::HashSet::new());
+        let (held, all) = (store.message_page_reads_held(), store.message_page_reads());
+        let bot_id = (pass != "people").then(|| "pip".to_owned());
+        let options = RunOptions { bot_id, trigger: Some("nightly".into()), ..RunOptions::default() };
+        let answer = upkeep.run_pass(pass, options).await.expect("ran");
+        assert_eq!(answer.text("skipped"), None, "{pass}: {answer}");
+        assert!(store.message_page_reads() - all >= 8, "{pass}: it looks through the whole chat");
+        assert_eq!(store.message_page_reads_held(), held, "{pass}: everyone waited while old messages were read");
+    }
+    let taste = fs::read_to_string(dir.path().join("data/memory/pip/feed-taste.md")).expect("the summary");
+    assert!(taste.contains("1 discussed"), "{taste}");
+    let people = fs::read_to_string(dir.path().join("data/memory/@owner/people/index.json")).expect("the people");
+    assert!(people.contains("Rosa"), "{people}");
+    let notes = bk_memory::files::read_bot_daily_entries(&dir.path().join("data"), "pip", None, None);
+    assert!(notes.iter().any(|note| note.text("text") == Some("I always prefer tea in the morning.")), "{notes:?}");
+    let asked = engine.asked.lock().last().expect("a question").1.clone();
+    let day = |at: usize| asked.contains(&format!("number {at}."));
+    assert_eq!([day(967), day(968), day(991), day(992)], [false, true, true, false], "the dream is of the whole day before: {asked}");
+}
+
 async fn replay(name: &str) {
     let read = |path: String| fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
     let scenario: Value = serde_json::from_str(&read(format!("{}/tests/scenarios/{name}.json", env!("CARGO_MANIFEST_DIR")))).expect("JSON");

@@ -379,3 +379,46 @@ async fn a_session_opens_after_its_tools_sources_are_ready() {
     let names: Vec<&str> = opened[0].at("spec").list("tools").iter().filter_map(|tool| tool.text("name")).collect();
     assert!(names.contains(&"found_out"), "{names:?}");
 }
+
+/// What a bot remembers, of which something is removed at the moment a session reads it.
+struct Forgetful {
+    engine: std::sync::Weak<bk_engine::TurnEngine>,
+    /// The patterns were made ready, with the state free.
+    ready: std::sync::atomic::AtomicBool,
+    reads: std::sync::atomic::AtomicUsize,
+}
+
+impl bk_core::Personal for Forgetful {
+    fn ready(&self) {
+        assert!(!bk_state::Store::is_held(), "everyone waits for the patterns");
+        self.ready.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn context(&self, _prompting: &bk_core::Prompting) -> bk_core::Known {
+        assert!(self.ready.load(std::sync::atomic::Ordering::SeqCst), "it was asked before the patterns were there");
+        assert!(!bk_state::Store::is_held(), "everyone waits while files are read");
+        let first = self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+        if first {
+            // The person removes it now, in another thread. What sessions were told is no part of the state, so that goes at once.
+            let engine = self.engine.upgrade().expect("the engine");
+            std::thread::spawn(move || engine.forget_told(None)).join().expect("forgotten");
+        }
+        let remembered = if first { "Remembers: the old address." } else { "Remembers nothing." };
+        bk_core::Known { profile: remembered.into(), ..bk_core::Known::default() }
+    }
+}
+
+/// What a session is told is read from the state as it is then, and from files, and nobody waits for it. Memory that is removed
+/// before it is written down must be in neither the prompt nor the file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn memory_removed_while_a_session_begins_is_not_told_to_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = start(folder.path(), &["c"], |_, _| says("done"));
+    host.ws.put_personal(Arc::new(Forgetful { engine: Arc::downgrade(&host.engine), ready: false.into(), reads: 0.into() }));
+    host.send("c", "Hello").finished().await.unwrap();
+    let opened = host.harness.called(call::OPEN)[0].to_string();
+    assert!(opened.contains("Remembers nothing.") && !opened.contains("the old address"), "{opened}");
+    let kept: Vec<String> =
+        std::fs::read_dir(folder.path().join("session-prompts")).unwrap().flatten().map(|file| std::fs::read_to_string(file.path()).unwrap()).collect();
+    assert!(!kept.is_empty() && kept.iter().all(|record| !record.contains("the old address")), "{kept:?}");
+}

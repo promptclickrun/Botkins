@@ -5,6 +5,7 @@
 //! out at once and written by a thread of its own, so a turn never waits for the disk.
 
 mod doc;
+mod list;
 mod model;
 pub mod older;
 mod rows;
@@ -15,6 +16,7 @@ mod waiting;
 mod writer;
 
 pub use doc::{Doc, Field};
+pub use list::{Each, Keys, List};
 pub use model::{Bot, Chat, Message, Run, Step};
 pub use rows::{Iter, Rows, Source};
 pub use state::{Changes, Docs, State};

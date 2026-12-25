@@ -383,7 +383,7 @@ impl TurnEngine {
             self.forget_reaction(id);
             remove_plans(ws, id);
         }
-        self.prompts.lock().forget(&|record| {
+        self.records().forget(&|record| {
             let of = |key: &str, id: &str| record.text(key) == Some(id);
             ids.iter().any(|id| of("chatId", id)) || bot.is_some_and(|bot| of("botId", bot))
         });
@@ -435,7 +435,7 @@ impl Feature for TurnEngine {
                 () = tokio::time::sleep(SWEEP_AFTER) => {
                     // Only the list is made with the records held: a turn that wants its own would wait for the whole sweep.
                     let sweep = move || {
-                        let files = engine.prompts.lock().files();
+                        let files = engine.records().files();
                         bk_talk::session_prompts::SessionPrompts::sweep_files(files, RECORD_DAYS, now_ms())
                     };
                     let _ = tokio::task::spawn_blocking(sweep).await;

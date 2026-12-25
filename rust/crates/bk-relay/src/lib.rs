@@ -14,6 +14,7 @@ pub mod notify;
 pub mod push;
 pub mod relay;
 pub mod space;
+pub mod taken;
 pub mod text;
 
 /// What JavaScript's `\s` stands for in a character class, written out: Rust's differs (U+0085 is in it, U+FEFF is not).

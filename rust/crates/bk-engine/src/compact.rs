@@ -279,7 +279,7 @@ impl TurnEngine {
         let session = within(TIMEOUT, self.open_session(ws, turn, opening)).await?;
         let summed = if ws.is_closing() { Err(Error::new("Botkins is closing").into()) } else { within(TIMEOUT, session.compact()).await };
         if summed.is_ok() {
-            self.prompts.lock().stale(&session.key);
+            self.records().stale(&session.key);
             self.stale_prompts(ws, &turn.chat_id);
             let mut state = ws.write();
             let read = state.chat(&turn.chat_id).map_or(0, |chat| chat.messages.len());
@@ -413,7 +413,7 @@ impl TurnEngine {
                 None => chat.session_provider.iter().map(|harness| format!("{harness}:{own}")).collect(),
             }
         };
-        let mut prompts = self.prompts.lock();
+        let mut prompts = self.records();
         for key in keys {
             prompts.stale(&key);
         }

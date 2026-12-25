@@ -1,5 +1,5 @@
 //! A feature that breaks while it answers a phone's call: the phone is told in a plain sentence, and
-//! the calls that go on beside it are answered as if nothing happened.
+//! the calls that go on beside it are answered as if nothing happened. And a call that has to read a lot holds up nobody else.
 
 mod common;
 
@@ -10,7 +10,6 @@ use bk_core::{BoxFuture, Headless, Opening, Registry, Workspace};
 use bk_engine::install;
 use bk_linksync::{
     dispatch::{Came, Desk as LinkDesk, Dispatch, Filled, Folders},
-    inbox::Inbox,
     side::{Principal, Side},
     sync::{LinkSync, Via},
 };
@@ -76,6 +75,7 @@ impl bk_engine::Harness for Idle {
 
 struct Phone {
     _folder: tempfile::TempDir,
+    ws: Arc<Workspace>,
     sync: Arc<LinkSync>,
     dispatch: Arc<Dispatch>,
 }
@@ -98,11 +98,11 @@ fn phone() -> Phone {
     registry.answer("link.upload", |_| panic!("a transfer broke"));
     ws.set_registry(registry);
     let desk = Arc::new(Table(Desk::default()));
-    let inbox = Inbox::load(ws.store()).unwrap();
+    let inbox = common::inbox(&ws);
     let sync = LinkSync::new(ws.clone(), engine.clone(), desk.clone(), "e".into(), inbox);
     tokio::spawn(sync.clone().run());
-    let dispatch = Dispatch::new(ws, engine, sync.clone(), desk);
-    Phone { _folder: folder, sync, dispatch }
+    let dispatch = Dispatch::new(ws.clone(), engine, sync.clone(), desk);
+    Phone { _folder: folder, ws, sync, dispatch }
 }
 
 impl Phone {
@@ -154,4 +154,52 @@ async fn a_large_transfer_that_panics_leaves_the_way_as_free_as_it_was() {
     assert_eq!(phone.call("link.upload", vec![]).await["e"]["message"], bk_base::error::SYSTEM_ERROR);
     assert_eq!(phone.sync.load(Via::Direct).to_bits(), 0.0f64.to_bits(), "no transfer is counted as on its way any more");
     assert_eq!(phone.sync.load(Via::Relay).to_bits(), 0.0f64.to_bits());
+}
+
+/// Who goes back through a long chat asks for one page after another. The messages, the steps of their turns and whether a
+/// quiet turn is shown at all are on disk.
+#[cfg(debug_assertions)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nobody_waits_while_an_older_page_is_read() {
+    let phone = phone();
+    let store = phone.ws.store();
+    {
+        let mut state = phone.ws.write();
+        let mut chat: bk_state::Chat = serde_json::from_value(json!({"id": "long", "botId": "ada", "time": 1})).unwrap();
+        for at in 0..900 {
+            let turn = at / 2;
+            let line = json!({"role": if at % 2 == 0 { "user" } else { "assistant" }, "text": format!("Line {at}"), "time": at, "runId": format!("r{turn}")});
+            chat.messages.push(serde_json::from_value(line).unwrap());
+        }
+        state.add_chat(chat);
+        for turn in 0..450 {
+            // Every third did nothing but react to a message: no app is told of it.
+            let step = if turn % 3 == 0 {
+                json!({"id": "s", "name": "react", "status": "Done"})
+            } else {
+                json!({"id": "s", "name": "shell", "status": "Done", "output": "x"})
+            };
+            let run = json!({"id": format!("r{turn}"), "chatId": "long", "time": turn, "finished": turn, "status": "Completed", "silent": true});
+            let mut run: bk_state::Run = serde_json::from_value(run).unwrap();
+            run.steps = vec![serde_json::from_value(step).unwrap()].into();
+            state.add_run(run);
+        }
+    }
+    store.flush().await.unwrap();
+    assert!(!store.rest(&std::collections::HashSet::new()), "the chat is on disk");
+
+    let reads = || (store.message_page_reads(), store.step_page_reads());
+    let held = || (store.message_page_reads_held(), store.step_page_reads_held());
+    let (before, held_before) = (reads(), held());
+    let answer = phone.call("link.messages", vec![json!("long"), json!(300), json!(60)]).await;
+    let page = &answer["r"];
+    assert_eq!((page["from"].as_u64(), page["total"].as_u64(), page["messages"].as_array().map(Vec::len)), (Some(240), Some(900), Some(60)), "{answer}");
+    let texts = (page["messages"][0]["text"].as_str(), page["messages"][59]["text"].as_str());
+    assert_eq!(texts, (Some("Line 240"), Some("Line 299")));
+    // Turns 120 to 149, newest first, without every third.
+    let runs: Vec<&str> = page["runs"].as_array().unwrap().iter().filter_map(|run| run["id"].as_str()).collect();
+    assert_eq!((runs.len(), runs.first(), runs.last()), (20, Some(&"r149"), Some(&"r121")));
+    let after = reads();
+    assert!(after.0 > before.0 && after.1 > before.1, "the page came from disk: {before:?} {after:?}");
+    assert_eq!(held(), held_before, "everyone waited while the page was read");
 }

@@ -13,10 +13,7 @@ use std::{
 
 use bk_base::json;
 use bk_core::BoxFuture;
-use bk_linksync::{
-    inbox::Inbox,
-    sync::{Asking, LinkSync, Push, Via},
-};
+use bk_linksync::sync::{Asking, LinkSync, Push, Via};
 use common::{
     Desk,
     host::{Host, says, start},
@@ -89,7 +86,7 @@ struct Rig {
 fn rig() -> Rig {
     let folder = tempfile::tempdir().unwrap();
     let host = start(folder.path(), &["a"], |_, _| says("Fine."));
-    let inbox = Inbox::load(host.ws.store()).unwrap();
+    let inbox = common::inbox(&host.ws);
     let sync = LinkSync::new(host.ws.clone(), host.engine.clone(), Arc::new(Desk::default()), "e".into(), inbox);
     tokio::spawn(sync.clone().run());
     Rig { host, sync, _folder: folder }

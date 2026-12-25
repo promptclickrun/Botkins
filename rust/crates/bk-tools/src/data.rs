@@ -100,21 +100,28 @@ impl Data {
         Self { store }
     }
 
+    #[track_caller]
     fn run<T>(&self, work: impl FnOnce(&mut Connection) -> rusqlite::Result<T>) -> Result<T> {
         self.store.with(work)
+    }
+
+    /// For what only reads: a turn's tools are chosen while the state is held.
+    #[track_caller]
+    fn look<T>(&self, work: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T> {
+        self.store.look(work)
     }
 
     // ── catalog ─────────────────────────────────────────────────────────────────────────────────
 
     /// Whether full-text search over the catalog is there.
     pub fn has_fts(&self) -> bool {
-        self.run(|db| db.query_row("SELECT 1 FROM sqlite_master WHERE name = 'tool_catalog_fts'", [], |_| Ok(())).optional().map(|row| row.is_some()))
+        self.look(|db| db.query_row("SELECT 1 FROM sqlite_master WHERE name = 'tool_catalog_fts'", [], |_| Ok(())).optional().map(|row| row.is_some()))
             .unwrap_or(false)
     }
 
     /// The version the catalog was last built for.
     pub fn catalog_version(&self) -> Option<String> {
-        self.run(|db| db.query_row("SELECT value FROM kv WHERE key = '__tool_catalog_version'", [], |row| row.get::<_, String>(0)).optional()).ok().flatten()
+        self.look(|db| db.query_row("SELECT value FROM kv WHERE key = '__tool_catalog_version'", [], |row| row.get::<_, String>(0)).optional()).ok().flatten()
     }
 
     fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CatalogRow> {
@@ -130,7 +137,7 @@ impl Data {
 
     /// Every catalog row, by family and name.
     pub fn catalog(&self) -> Vec<CatalogRow> {
-        self.run(|db| {
+        self.look(|db| {
             let mut statement =
                 db.prepare_cached("SELECT name, family, short_description, full_definition_json, hash, updated_at FROM tool_catalog ORDER BY family, name")?;
             statement.query_map([], Self::row)?.collect()
@@ -143,7 +150,7 @@ impl Data {
         if name.is_empty() {
             return None;
         }
-        self.run(|db| {
+        self.look(|db| {
             db.query_row("SELECT name, family, short_description, full_definition_json, hash, updated_at FROM tool_catalog WHERE name = ?", [name], Self::row)
                 .optional()
         })
@@ -262,7 +269,7 @@ impl Data {
         }
         let fts_query = tokens.iter().map(|token| format!("\"{}\"*", token.replace('"', ""))).collect::<Vec<_>>().join(" OR ");
         let cap = limit.clamp(1, 200);
-        self.run(|db| {
+        self.look(|db| {
             let mut statement = db.prepare_cached(
                 "SELECT name, family, short_description, bm25(tool_catalog_fts, 4.0, 2.0, 2.0, 1.0) AS score
                  FROM tool_catalog_fts
@@ -290,7 +297,7 @@ impl Data {
     // ── bot policy ──────────────────────────────────────────────────────────────────────────────
 
     fn policy_rows(&self, bot: Option<&str>) -> Vec<(String, String, String, String)> {
-        self.run(|db| {
+        self.look(|db| {
             let (sql, args): (&str, Vec<&str>) = match bot {
                 Some(bot) => ("SELECT bot_id, scope, target, setting FROM bot_tool_policy WHERE bot_id = ? ORDER BY scope, target", vec![bot]),
                 None => ("SELECT bot_id, scope, target, setting FROM bot_tool_policy ORDER BY bot_id, scope, target", Vec::new()),
@@ -392,7 +399,7 @@ impl Data {
             return Value::Object(out);
         }
         let rows: Vec<(String, String, i64)> = self
-            .run(|db| {
+            .look(|db| {
                 let mut statement =
                     db.prepare_cached("SELECT target, level, updated_at FROM scope_tool_policy WHERE scope_kind = ? AND scope_id = ? ORDER BY target")?;
                 statement
@@ -409,7 +416,7 @@ impl Data {
     /// Every routine's and every Space's scopes: `(routines, spaces)`, each by id.
     pub fn all_scope_policies(&self) -> (Map, Map) {
         let rows: Vec<(String, String, String, String, i64)> = self
-            .run(|db| {
+            .look(|db| {
                 let mut statement =
                     db.prepare_cached("SELECT scope_kind, scope_id, target, level, updated_at FROM scope_tool_policy ORDER BY scope_kind, scope_id, target")?;
                 statement
@@ -488,7 +495,7 @@ impl Data {
             return Value::Object(out);
         }
         let rows: Vec<(String, i64, i64)> = self
-            .run(|db| {
+            .look(|db| {
                 let mut statement = db.prepare_cached("SELECT tool, count, last_used FROM tool_usage WHERE bot_id = ? ORDER BY count DESC, tool ASC")?;
                 statement
                     .query_map([bot], |row| Ok((row.get(0)?, row.get::<_, Option<i64>>(1)?.unwrap_or(0), row.get::<_, Option<i64>>(2)?.unwrap_or(0))))
@@ -504,7 +511,7 @@ impl Data {
     /// Every bot's usage, by bot.
     pub fn all_usage(&self) -> Map {
         let rows: Vec<(String, String, i64, i64)> = self
-            .run(|db| {
+            .look(|db| {
                 let mut statement = db.prepare_cached("SELECT bot_id, tool, count, last_used FROM tool_usage ORDER BY bot_id, count DESC, tool ASC")?;
                 statement
                     .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, Option<i64>>(2)?.unwrap_or(0), row.get::<_, Option<i64>>(3)?.unwrap_or(0))))

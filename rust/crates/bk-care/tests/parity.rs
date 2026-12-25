@@ -37,6 +37,11 @@ fn hash(run: &Value) -> Value {
     json!([run.at("id"), digest.iter().take(6).map(|byte| format!("{byte:02x}")).collect::<String>()])
 }
 
+/// As a thread that may wait does it.
+fn stats(ws: &bk_core::Workspace) -> Value {
+    std::thread::scope(|threads| threads.spawn(|| compute_workspace_stats(ws)).join()).expect("no panic")
+}
+
 fn read_archive(path: &str) -> Value {
     let mut text = String::new();
     GzDecoder::new(fs::File::open(path).expect("an archive")).read_to_string(&mut text).expect("gzip");
@@ -68,7 +73,7 @@ async fn a_workspace_is_pruned_as_the_javascript_prunes_it() {
             }
         }
         world.put(fixture.list("runs").to_vec()).await;
-        let before = quick(&compute_workspace_stats(&world.ws));
+        let before = quick(&stats(&world.ws));
         assert_eq!(before, *case.at("stats").at("before"), "{case}");
 
         let pruner = Pruner::new(&world.ws, Arc::new(NoKeeps));
@@ -103,7 +108,7 @@ async fn a_workspace_is_pruned_as_the_javascript_prunes_it() {
             assert_eq!(found, want, "a run after {case}: {}", whole_run(world.ws.read().run(want.as_array().unwrap()[0].as_str().unwrap()).unwrap()));
         }
         assert_eq!(after.len(), want.len(), "{case}");
-        assert_eq!(quick(&compute_workspace_stats(&world.ws)), *case.at("stats").at("after"), "{case}");
+        assert_eq!(quick(&stats(&world.ws)), *case.at("stats").at("after"), "{case}");
     }
     assert!(archives >= 6 && dry >= 3, "{archives} archives, {dry} dry runs");
 }

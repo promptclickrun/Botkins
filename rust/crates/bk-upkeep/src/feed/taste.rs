@@ -8,6 +8,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     path::Path,
+    sync::Arc,
 };
 
 use bk_base::{Json, Result, Value, js, json, time};
@@ -15,7 +16,7 @@ use bk_memory::{
     files::is_safe_path,
     guard::{is_bot_id, is_owner_only_chat, is_sensitive_text, scrub_text, truncate_utf8_bytes},
 };
-use bk_state::{Docs, State};
+use bk_state::{Docs, Message, Rows, State};
 use bk_tools::summary::locale_compare;
 use fancy_regex::Regex;
 use sha2::{Digest, Sha256};
@@ -24,7 +25,7 @@ use std::sync::LazyLock;
 use crate::{
     jsre::re,
     links::FeedVotes,
-    memory::{Env, with_env},
+    memory::{Env, with_copy, with_env},
     passes::{Cadence, Ctx, DueCtx, Fut, Pass},
     runner::Upkeep,
 };
@@ -199,46 +200,74 @@ impl Counts {
     }
 }
 
-/// The ids of the cards the owner talked about in chats only they read.
-fn discussed_items(env: &Env, bot_id: &str, ids: &HashSet<String>) -> HashSet<String> {
-    let mut discussed = HashSet::new();
-    if ids.is_empty() {
-        return discussed;
+/// The owner's own chats with a bot, and the posts that may be talked about in them.
+#[derive(Default)]
+struct Talk {
+    items: HashSet<String>,
+    chats: Vec<Rows<Message>>,
+}
+
+impl Talk {
+    /// The posts of a bot that were talked about.
+    fn look(upkeep: &Arc<Upkeep>, bot_id: &str) -> Result<HashSet<String>> {
+        Ok(with_env(upkeep, |env| Ok(Self::of(env, bot_id)))?.discussed())
     }
-    for chat in env.state.chats() {
-        if chat.bot_id != bot_id || chat.bot_ids.is_some() || !is_owner_only_chat(env.ground, chat) {
-            continue;
+
+    fn of(env: &Env, bot_id: &str) -> Self {
+        // With a policy only votes count.
+        if env.policy_on() {
+            return Self::default();
         }
-        // The daily due check also runs after a restart. Never put the history
-        // into the live cache to answer it, and stop once every id is known.
-        for (_, message) in chat.messages.scan_from(0) {
-            if let Some(mentions) = message.field("mentions").as_array() {
-                for mention in mentions {
-                    if mention.text("kind") == Some("board")
-                        && let Some(id) = mention.text("id").filter(|id| ids.contains(*id))
-                    {
-                        discussed.insert(id.to_owned());
+        let board = env.state.key("board").as_array().map(Vec::as_slice).unwrap_or_default();
+        let items: HashSet<String> = board
+            .iter()
+            .filter(|item| item.text("botId") == Some(bot_id) && is_owner_board_item(env, item))
+            .filter_map(|item| item.text("id"))
+            .map(str::to_owned)
+            .collect();
+        if items.is_empty() {
+            return Self::default();
+        }
+        let chats = env.state.chats().iter().filter(|chat| chat.bot_id == bot_id && chat.bot_ids.is_none() && is_owner_only_chat(env.ground, chat));
+        Self { items, chats: chats.map(|chat| chat.messages.clone()).collect() }
+    }
+
+    /// The ids of the posts the owner talked about in chats only they read. It goes through all that was ever said in these chats,
+    /// so the state must not be held.
+    fn discussed(&self) -> HashSet<String> {
+        let mut discussed = HashSet::new();
+        for messages in &self.chats {
+            // The daily due check also runs after a restart. Never put the history
+            // into the live cache to answer it, and stop once every id is known.
+            for (_, message) in messages.scan_from(0) {
+                if let Some(mentions) = message.field("mentions").as_array() {
+                    for mention in mentions {
+                        if mention.text("kind") == Some("board")
+                            && let Some(id) = mention.text("id").filter(|id| self.items.contains(*id))
+                        {
+                            discussed.insert(id.to_owned());
+                        }
                     }
                 }
-            }
-            if let Some(text) = message.text.as_deref().filter(|text| !text.is_empty()) {
-                for id in ids {
-                    if text.contains(id.as_str()) {
-                        discussed.insert(id.clone());
+                if let Some(text) = message.text.as_deref().filter(|text| !text.is_empty()) {
+                    for id in &self.items {
+                        if text.contains(id.as_str()) {
+                            discussed.insert(id.clone());
+                        }
                     }
                 }
-            }
-            if discussed.len() == ids.len() {
-                return discussed;
+                if discussed.len() == self.items.len() {
+                    return discussed;
+                }
             }
         }
+        discussed
     }
-    discussed
 }
 
 /// A summary of the owner's taste of at most 1 KiB, from their votes and what they talked about. No line of a chat is kept
 /// and nothing sensitive stays (`buildFeedTasteSummary`).
-fn build_feed_taste_summary(env: &Env, bot_id: &str, now: i64) -> String {
+fn build_feed_taste_summary(env: &Env, bot_id: &str, now: i64, discussed: &HashSet<String>) -> String {
     let strict = env.policy_on();
     if strict && !env.links.policy.allows(env.state, bot_id) {
         return String::new();
@@ -257,8 +286,8 @@ fn build_feed_taste_summary(env: &Env, bot_id: &str, now: i64) -> String {
                 && if strict { private_board_item(env.links, env.state, item) && keys.contains(&vote_key(item)) } else { is_owner_board_item(env, item) }
         })
         .collect();
-    let item_ids: HashSet<String> = items.iter().filter_map(|item| item.text("id")).map(str::to_owned).collect();
-    let discussed = if strict { HashSet::new() } else { discussed_items(env, bot_id, &item_ids) };
+    // One can be gone from the board since.
+    let discussed: HashSet<&str> = items.iter().filter_map(|item| item.text("id")).filter(|id| discussed.contains(*id)).collect();
 
     let (mut up_count, mut down_count, mut acted_count) = (0usize, 0usize, 0usize);
     let (mut up_topics, mut down_topics, mut up_categories, mut down_categories, mut down_reasons) =
@@ -380,7 +409,8 @@ fn build_feed_taste_summary(env: &Env, bot_id: &str, now: i64) -> String {
 
 /// [`build_feed_taste_summary`] for a host that holds no state.
 pub fn feed_taste_summary(upkeep: &std::sync::Arc<Upkeep>, bot_id: &str, now: i64) -> Result<String> {
-    with_env(upkeep, |env| Ok(build_feed_taste_summary(env, bot_id, now)))
+    let discussed = Talk::look(upkeep, bot_id)?;
+    with_copy(upkeep, |env| Ok(build_feed_taste_summary(env, bot_id, now, &discussed)))
 }
 
 // ── ideas-retire ──────────────────────────────────────────────────────────────────────────────────
@@ -488,10 +518,13 @@ fn same_taste(summary: &str, existing: &str) -> bool {
 pub struct FeedTaste;
 
 impl FeedTaste {
-    fn change(env: &Env, bot_id: &str, now: i64) -> Option<String> {
-        let summary = build_feed_taste_summary(env, bot_id, now);
-        let existing = read_feed_taste(&env.dir(), bot_id);
-        if (summary.is_empty() && existing.is_empty()) || same_taste(&summary, &existing) { None } else { Some(summary) }
+    fn change(upkeep: &Arc<Upkeep>, bot_id: &str, now: i64) -> Result<Option<String>> {
+        let discussed = Talk::look(upkeep, bot_id)?;
+        with_copy(upkeep, |env| {
+            let summary = build_feed_taste_summary(env, bot_id, now, &discussed);
+            let existing = read_feed_taste(&env.dir(), bot_id);
+            Ok(if (summary.is_empty() && existing.is_empty()) || same_taste(&summary, &existing) { None } else { Some(summary) })
+        })
     }
 }
 
@@ -515,22 +548,20 @@ impl Pass for FeedTaste {
     fn due<'a>(&'a self, due: &'a DueCtx<'a>) -> Fut<'a, Result<bool>> {
         Box::pin(async move {
             let Some(bot_id) = due.bot_id.filter(|id| is_bot_id(id)) else { return Ok(false) };
-            with_env(due.upkeep, |env| Ok(Self::change(env, bot_id, due.now).is_some()))
+            Ok(Self::change(due.upkeep, bot_id, due.now)?.is_some())
         })
     }
 
     fn run<'a>(&'a self, ctx: &'a Ctx) -> Fut<'a, Result<Option<Value>>> {
         Box::pin(async move {
             let Some(bot_id) = ctx.bot_id.as_deref().filter(|id| is_bot_id(id)) else { return Ok(None) };
-            with_env(&ctx.upkeep, |env| {
-                let Some(summary) = Self::change(env, bot_id, ctx.now) else { return Ok(None) };
-                let content = if summary.is_empty() { String::new() } else { format!("{}\n", js::trim_end(&summary)) };
-                let said = format!("Updated {FEED_TASTE_FILE} ({} B)", content.len());
-                Ok(Some(json!({
-                    "summary": said.clone(),
-                    "targets": [{"path": format!("memory/{bot_id}/{FEED_TASTE_FILE}"), "op": "replace", "content": content, "summary": said}],
-                })))
-            })
+            let Some(summary) = Self::change(&ctx.upkeep, bot_id, ctx.now)? else { return Ok(None) };
+            let content = if summary.is_empty() { String::new() } else { format!("{}\n", js::trim_end(&summary)) };
+            let said = format!("Updated {FEED_TASTE_FILE} ({} B)", content.len());
+            Ok(Some(json!({
+                "summary": said.clone(),
+                "targets": [{"path": format!("memory/{bot_id}/{FEED_TASTE_FILE}"), "op": "replace", "content": content, "summary": said}],
+            })))
         })
     }
 }

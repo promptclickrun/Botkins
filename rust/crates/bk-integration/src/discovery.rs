@@ -10,7 +10,7 @@ use bk_core::{
 };
 use bk_proactive::{
     Proactively,
-    context::{Sources, current_context, personal_evidence},
+    context::{Sources, personal_evidence, read_ahead, said_lately},
     outside::Around,
 };
 use bk_routines::{notify::in_quiet_hours, outside::Spaces as SpaceRules};
@@ -18,7 +18,7 @@ use bk_spaces::{Spaces, board::PostOpts};
 use bk_state::{Chat, Docs, State};
 use bk_team::space_rules::space_share;
 use bk_upkeep::{
-    feed::{Config, Gate, Reading},
+    feed::{Config, DECISIONS, Gate, Reading},
     passes::Fut,
 };
 use tokio_util::sync::CancellationToken;
@@ -189,11 +189,14 @@ impl Reading for FeedReading {
     fn decisions(&self, state: &State, bot_id: &str, person: &str) -> Vec<String> {
         let (Some((ws, _)), Some(around)) = (self.parts(), self.around.upgrade()) else { return Vec::new() };
         let from = Sources { ws: &ws, state, around: &*around };
-        current_context(&from, bot_id, person, now_ms())
-            .iter()
-            .filter(|fact| fact.text("kind") == Some("chat"))
-            .filter_map(|fact| fact.text("text").map(str::to_owned))
-            .collect()
+        said_lately(&from, bot_id, person, now_ms(), DECISIONS)
+    }
+
+    fn ahead(&self, bot_id: &str, person: &str) {
+        if let (Some((ws, _)), Some(around)) = (self.parts(), self.around.upgrade()) {
+            // Not every conversation has something the person said themselves.
+            read_ahead(&ws, &*around, bot_id, person, 2 * DECISIONS);
+        }
     }
 
     fn sees_bot(&self, _state: &State, person: &str, bot_id: &str) -> bool {
@@ -253,7 +256,7 @@ mod tests {
 
     use bk_core::{Ask, BoxFuture, Engine, Headless, Opening, Registry, Reply};
     use bk_proactive::Links;
-    use bk_state::{Bot, Doc};
+    use bk_state::{Bot, Doc, Message, Run};
     use bk_upkeep::{
         feed::{FeedDiscovery, FetchHeadlines, Story},
         links::Links as UpkeepLinks,
@@ -443,6 +446,37 @@ mod tests {
         assert!(w.reading.received(&w.ws.read(), "owner", &keys));
         w.discovery.refresh(&w.chat, "brief").await;
         assert_eq!(w.titles().len(), 1, "what was told is not posted twice");
+    }
+
+    /// Everyone waits while the state is held, and a person can have thousands of conversations with a bot.
+    #[cfg(debug_assertions)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_the_person_said_is_read_while_the_state_is_free() {
+        let w = World::new();
+        {
+            let mut state = w.ws.write();
+            for chat in 0..60 {
+                let messages: Vec<Message> = (0..200)
+                    .map(|at| {
+                        let (role, text) = if at % 2 == 0 { ("user", format!("The moon in talk {chat}, {at}")) } else { ("assistant", "Yes.".to_owned()) };
+                        Message { run_id: Some(format!("r{chat}-{}", at / 2)), ..Message::new(role, text, now_ms() - (chat + 1) * HOUR) }
+                    })
+                    .collect();
+                state.push_chat(Chat { id: format!("talk-{chat}"), bot_id: "pip".into(), messages: messages.into(), ..Chat::default() });
+                (0..100).for_each(|at| {
+                    state.add_run(Run { id: format!("r{chat}-{at}"), chat_id: format!("talk-{chat}"), status: "Completed".into(), ..Run::default() });
+                });
+            }
+        }
+        w.ws.store().flush().await.expect("written");
+        w.ws.store().rest(&std::collections::HashSet::new());
+        let (all, held) = (w.ws.store().message_page_reads(), w.ws.store().message_page_reads_held());
+        w.discovery.refresh(&w.chat, "sweep").await;
+        assert_eq!(w.titles(), ["Lunar mission launches"]);
+        assert!(w.ws.store().message_page_reads() - all >= DECISIONS as u64 / 2, "what was said came from disk");
+        assert_eq!(w.ws.store().message_page_reads_held(), held, "everyone waited while it was read");
+        let said = w.reading.decisions(&w.ws.read(), "pip", "owner");
+        assert_eq!((said.len(), &*said[1]), (DECISIONS, "Person: The moon in talk 0, 198 / Earlier bot reply: Yes."));
     }
 
     #[tokio::test]

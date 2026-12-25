@@ -577,7 +577,7 @@ impl TurnEngine {
         }
         let given = turn.parts.get::<Given>().unwrap_or_default();
         let (told, attachments) = {
-            let state = ws.read();
+            let state = ws.snapshot();
             let chat = rules::chat(&state, &turn.chat_id)?;
             let speaker = rules::bot(&state, bot)?;
             if wakes && !ws.projects().matches_wake(&state, chat, bot, turn.sender.agent()) {

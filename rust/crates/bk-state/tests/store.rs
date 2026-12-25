@@ -10,8 +10,8 @@ use std::{
     },
 };
 
-use bk_base::{Json, Value, json};
-use bk_state::{Chat, Doc, Docs, Message, Options, Run, State, Step, Store};
+use bk_base::{Json, Map, Value, json};
+use bk_state::{Bot, Chat, Doc, Docs, Message, Options, Run, State, Step, Store};
 
 /// Node with its own SQLite. Tests that need it say so and pass when it isn't there.
 fn node(arguments: &[&str]) -> Option<Vec<u8>> {
@@ -35,7 +35,7 @@ fn javascript_workspace(folder: &Path) -> Option<Value> {
 
 /// The state as the JavaScript host has it.
 fn whole(state: &State) -> Value {
-    let mut all = state.keys().clone();
+    let mut all: Map = state.keys().iter().map(|(key, value)| (key.to_owned(), value.clone())).collect();
     all.insert("bots".into(), serde_json::to_value(state.bots()).unwrap());
     all.insert("chats".into(), state.chats().iter().map(Chat::whole).collect());
     all.insert("runs".into(), state.runs().iter().map(Run::whole).collect());
@@ -227,8 +227,38 @@ async fn long_histories_stay_on_disk_until_they_are_read() {
     );
 }
 
-/// A search, or the sum of what is stored, takes seconds on a large workspace. A history is read back while the state is held, so
-/// everyone would wait for them.
+/// A search, or the sum of what is stored, takes seconds on a large workspace. A bot's tool settings are looked up while the state is
+/// held, so everyone would wait for them.
+#[tokio::test]
+async fn a_table_is_read_while_somebody_goes_through_the_whole_database() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = open(folder.path());
+    let (begun, begins) = std::sync::mpsc::channel();
+    let (end, ends) = std::sync::mpsc::channel::<()>();
+    let long = {
+        let store = store.clone();
+        std::thread::spawn(move || {
+            store.with_long(|_| {
+                begun.send(()).unwrap();
+                let _ = ends.recv();
+                Ok(())
+            })
+        })
+    };
+    begins.recv().unwrap();
+    let (said, says) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let _state = store.read();
+        said.send(store.query("SELECT 1", &[]).unwrap()).unwrap();
+    });
+    let first = says.recv_timeout(std::time::Duration::from_secs(5));
+    end.send(()).unwrap();
+    long.join().unwrap().unwrap();
+    reader.join().unwrap();
+    assert_eq!(first, Ok(vec![vec![json!(1)]]), "it waited for the other work, and everyone for it");
+}
+
+/// A history is read back while the state is held too, and that waits for nobody either.
 #[tokio::test]
 async fn a_history_is_read_back_while_somebody_works_on_the_tables() {
     let folder = tempfile::tempdir().unwrap();
@@ -260,6 +290,59 @@ async fn a_history_is_read_back_while_somebody_works_on_the_tables() {
     long.join().unwrap().unwrap();
     reader.join().unwrap();
     assert_eq!(first.as_deref(), Ok("message 3"), "it waited for the other work, and everyone for it");
+}
+
+/// The sum of what is stored takes a minute on a large workspace, and a bot that searches meanwhile isn't kept waiting for it.
+#[tokio::test]
+async fn messages_are_searched_while_somebody_goes_through_the_whole_database() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = open(folder.path());
+    let mut chat = Chat { id: "a".into(), ..Chat::default() };
+    chat.messages.push(Message::new("user", "the launch codes are tea", 1));
+    store.write().add_chat(chat);
+    store.flush().await.unwrap();
+    let (begun, begins) = std::sync::mpsc::channel();
+    let (end, ends) = std::sync::mpsc::channel::<()>();
+    let long = {
+        let store = store.clone();
+        std::thread::spawn(move || {
+            store.with_long(|_| {
+                begun.send(()).unwrap();
+                let _ = ends.recv();
+                Ok(())
+            })
+        })
+    };
+    begins.recv().unwrap();
+    let (said, says) = std::sync::mpsc::channel();
+    let searches = std::thread::spawn(move || said.send(store.search_messages(&["launch"], None)).unwrap());
+    let first = says.recv_timeout(std::time::Duration::from_secs(5));
+    end.send(()).unwrap();
+    long.join().unwrap().unwrap();
+    searches.join().unwrap();
+    assert_eq!(first, Ok(Some(vec![("a".to_owned(), 0)])), "it waited for the other work");
+}
+
+/// A few threads answer everything: one that waits for a search is missing for everybody.
+#[cfg(debug_assertions)]
+#[tokio::test(flavor = "multi_thread")]
+async fn what_takes_long_is_refused_on_a_thread_that_answers_and_by_who_has_the_state() {
+    let folder = tempfile::tempdir().unwrap();
+    let store = open(folder.path());
+    let count = |store: &Store| store.query_long("SELECT 1", &[]).map(|rows| rows.len());
+    let here = store.clone();
+    assert!(tokio::spawn(async move { count(&here) }).await.is_err(), "a thread that answers waited");
+    let here = store.clone();
+    assert!(tokio::spawn(async move { here.search_messages(&["words"], None) }).await.is_err(), "a thread that answers searched");
+    let here = store.clone();
+    let held = tokio::task::spawn_blocking(move || {
+        let _state = here.read();
+        count(&here)
+    });
+    assert!(held.await.is_err(), "everyone waited for it");
+    let here = store.clone();
+    assert_eq!(tokio::task::spawn_blocking(move || count(&here)).await.unwrap().unwrap(), 1);
+    assert_eq!(std::thread::spawn(move || count(&store)).join().unwrap().unwrap(), 1);
 }
 
 #[tokio::test]
@@ -424,7 +507,8 @@ async fn a_refused_message_keeps_its_run_and_its_queue_back_and_is_saved_once_la
     assert_eq!((words("a"), words("b"), state.runs().len()), (vec!["bad words".to_owned()], vec!["fine".to_owned()], 1));
     assert_eq!(state.key("pendingMessages"), &json!({}));
     drop(state);
-    assert_eq!(store.search_messages(&["bad words"], None).unwrap(), [("a".to_owned(), 0)]);
+    let found = std::thread::spawn(move || store.search_messages(&["bad words"], None));
+    assert_eq!(found.join().unwrap().unwrap(), [("a".to_owned(), 0)]);
 }
 
 #[tokio::test]
@@ -546,4 +630,195 @@ fn a_document_leaves_out_the_fields_it_is_told_to() {
     less.shift_remove("savedForks");
     assert_eq!(chat.to_map_without(&["title", "sessions", "savedForks", "nothing"]), less);
     assert_eq!(less.get("folder"), Some(&json!("Home")));
+}
+
+/// Whoever is about to look at old messages has them read before the state is held.
+#[cfg(debug_assertions)]
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_read_ahead_is_there_when_the_state_is_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path(), Options::default()).unwrap();
+    {
+        let mut state = store.write();
+        for chat in ["a", "b", "c"] {
+            let messages: Vec<Message> = (0..1000).map(|at| Message::new("user", format!("{chat}{at}"), at)).collect();
+            state.push_chat(Chat { id: chat.into(), messages: messages.into(), ..Chat::default() });
+        }
+    }
+    store.flush().await.unwrap();
+    assert!(!store.rest(&HashSet::new()), "all of it is on disk");
+    let reads = || (store.message_page_reads(), store.message_page_reads_held());
+
+    store.read_ahead(|_| vec![("a".into(), 300..500), ("b".into(), 990..1000), ("gone".into(), 0..9), ("a".into(), 5..6)]);
+    // Two pages of the first and the one at its beginning, and the one before the end of the second.
+    assert_eq!(reads(), (4, 0));
+    {
+        let state = store.read();
+        let texts = |chat: &str, from, to| -> Vec<String> { state.chat(chat).unwrap().messages.range(from, to).filter_map(|m| m.text.clone()).collect() };
+        assert_eq!(texts("a", 300, 500), (300..500).map(|at| format!("a{at}")).collect::<Vec<_>>());
+        assert_eq!(texts("b", 990, 1000), (990..1000).map(|at| format!("b{at}")).collect::<Vec<_>>());
+        assert_eq!(texts("a", 5, 6), ["a5"]);
+    }
+    assert_eq!(reads(), (4, 0), "it was read again, and everyone waited");
+    // What is there already isn't read twice, and none of it stays when nobody needs it.
+    store.read_ahead(|_| vec![("a".into(), 300..500)]);
+    assert_eq!(reads(), (4, 0));
+    assert!(store.keeps_history());
+    assert!(!store.rest(&HashSet::new()));
+    assert_eq!(store.read().chat("a").unwrap().messages.in_memory(), 6);
+}
+
+/// A pass that reads files or a whole history works on a copy, and nobody waits for it.
+#[cfg(debug_assertions)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_is_looked_through_while_the_state_is_free() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path(), Options::default()).unwrap();
+    {
+        let mut state = store.write();
+        let chat = json!({"id": "a", "botId": "ada", "title": "Tea", "savedForks": {"f": {"messages": ["long"]}}, "folder": "Home"});
+        let messages: Vec<Message> = (0..1000).map(|at| Message::new("user", format!("a{at}"), at)).collect();
+        state.push_chat(Chat { messages: messages.into(), ..Chat::from_map(chat.as_object().cloned().unwrap()) });
+        let run = json!({"id": "r", "chatId": "a", "status": "Completed", "scheduleId": "s", "thoughts": "long", "steps": [{"id": "s1", "name": "shell"}]});
+        state.add_run(Run::from_map(run.as_object().cloned().unwrap()));
+        state.settings_mut()["theme"] = "dark".into();
+        *state.docs_mut(Docs::Spaces) = vec![json!({"id": "home"})];
+    }
+    store.flush().await.unwrap();
+    assert!(!store.rest(&HashSet::new()), "all of it is on disk");
+
+    let copy = store.copy(&["id", "chatId", "scheduleId"]);
+    assert!(!Store::is_held());
+    // Somebody changes it meanwhile, and has to wait for nobody.
+    store.write().chat_mut("a").unwrap().title = Some("Coffee".into());
+    let chat = copy.chat("a").unwrap();
+    assert_eq!(Value::Object(chat.to_map_without(&["messages"])), json!({"id": "a", "botId": "ada", "title": "Tea", "time": 0, "folder": "Home"}));
+    assert_eq!(Value::Object(copy.run("r").unwrap().to_map()), json!({"id": "r", "chatId": "a", "time": 0, "scheduleId": "s"}));
+    assert_eq!((copy.settings().text("theme"), copy.docs(Docs::Spaces).len()), (Some("dark"), 1));
+    assert_eq!(chat.messages.iter().filter_map(|message| message.text.clone()).count(), 1000);
+    assert_eq!((store.message_page_reads() >= 8, store.message_page_reads_held()), (true, 0));
+    assert_eq!(store.read().chat("a").unwrap().messages.in_memory(), 6, "what was read is the copy's alone");
+    let held = store.read();
+    assert!(Store::is_held());
+    drop(held);
+}
+
+/// Turns are added and removed while the others are copied, and nobody waits for it: a copy has every turn that was there at one
+/// moment, once and in its place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_has_every_turn_although_others_come_and_go() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct Done<'a>(&'a AtomicBool);
+    impl Drop for Done<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path(), Options::default()).unwrap();
+    let run = |id: String| Run { id, chat_id: "a".into(), ..Run::default() };
+    {
+        let mut state = store.write();
+        (0..5000).for_each(|at| state.add_run(run(format!("{}-{at}", if at % 7 == 0 { "goes" } else { "stays" }))));
+    }
+    let named =
+        |state: &bk_state::State, name: &str| -> Vec<String> { state.runs().iter().filter(|run| run.id.starts_with(name)).map(|run| run.id.clone()).collect() };
+    let before = store.copy(&["id"]);
+    let (stay, go) = (named(&before, "stays"), named(&before, "goes").len());
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        // Also when a check fails, or the other thread would go on for ever.
+        let _done = Done(&done);
+        scope.spawn(|| {
+            // With every fifth new turn the oldest of those that go is removed.
+            for at in 1.. {
+                if done.load(Ordering::Relaxed) {
+                    break;
+                }
+                let mut state = store.write();
+                state.add_run(run(format!("new-{at}")));
+                if at % 5 == 0 {
+                    let gone = state.runs().iter().rev().find(|run| run.id.starts_with("goes")).map(|run| run.id.clone());
+                    state.retain_runs(|run| Some(&run.id) != gone.as_ref());
+                }
+            }
+        });
+        for _ in 0..40 {
+            let copy = store.copy(&["id"]);
+            assert_eq!(named(&copy, "stays"), stay);
+            let ids: HashSet<&str> = copy.runs().iter().map(|run| &*run.id).collect();
+            assert_eq!(ids.len(), copy.runs().len(), "a turn is in it twice");
+            let newest = named(&copy, "new").first().map_or(0, |id| id["new-".len()..].parse::<usize>().unwrap());
+            assert_eq!(named(&copy, "goes").len(), go.saturating_sub(newest / 5), "not all of it is from the same moment");
+        }
+    });
+}
+
+/// Who looks through everything works on the state as it was then, and nobody waits: it has the same documents, and one that is
+/// changed meanwhile is copied for it alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_snapshot_stays_as_it_was_while_everything_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path(), Options::default()).unwrap();
+    let step = |name: &str| Step { id: name.into(), name: Some(name.into()), ..Step::default() };
+    {
+        let mut state = store.write();
+        for id in ["a", "b", "c"] {
+            let messages: Vec<Message> = (0..500).map(|at| Message::new("user", format!("{id}{at}"), at)).collect();
+            state.push_chat(Chat { id: id.into(), title: Some(id.to_uppercase()), messages: messages.into(), ..Chat::default() });
+            state.add_run(Run { id: format!("r{id}"), chat_id: id.into(), steps: vec![step("one")].into(), ..Run::default() });
+        }
+        state.bots_mut().push(Bot { id: "ada".into(), name: "Ada".into(), ..Bot::default() });
+        state.settings_mut()["theme"] = "dark".into();
+        *state.docs_mut(Docs::Spaces) = vec![json!({"id": "home", "name": "Home"})];
+    }
+    store.flush().await.unwrap();
+    assert!(!store.rest(&HashSet::new()), "all of it is on disk");
+
+    let then = store.snapshot();
+    assert!(!Store::is_held());
+    let was = whole(&then);
+    // The rows were read for the snapshot, and are there for everybody. They go again, although somebody still looks at them.
+    assert!(store.keeps_history());
+    assert!(!store.rest(&HashSet::new()));
+    assert_eq!(store.read().chat("a").unwrap().messages.in_memory(), 6);
+    {
+        let mut state = store.write();
+        state.chat_mut("a").unwrap().title = Some("Coffee".into());
+        state.chat_mut("a").unwrap().messages.get_mut(3).unwrap().text = Some("changed".into());
+        state.chat_mut("b").unwrap().messages.truncate(2);
+        state.remove_chat("c");
+        state.add_chat(Chat { id: "d".into(), ..Chat::default() });
+        state.run_mut("ra").unwrap().steps.push(step("two"));
+        state.run_mut("ra").unwrap().steps.get_mut(0).unwrap().status = Some("Done".into());
+        state.retain_runs(|run| run.id != "rc");
+        state.bot_mut("ada").unwrap().name = "Bo".into();
+        state.settings_mut()["theme"] = "light".into();
+        state.doc_mut(Docs::Spaces, "home").unwrap()["name"] = "Office".into();
+    }
+    assert_eq!(whole(&then), was);
+    let now = whole(&store.read());
+    assert_ne!(now, was);
+    store.stop().await.unwrap();
+    assert_eq!(whole(&Store::open(dir.path(), Options::default()).unwrap().read()), now, "what is saved is what changed");
+}
+
+/// A snapshot copies nothing, and a change copies what it changes alone, and only while somebody looks at one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_copies_what_it_changes_and_only_for_a_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path(), Options::default()).unwrap();
+    store.write().push_chat(Chat { id: "a".into(), ..Chat::default() });
+    store.write().push_chat(Chat { id: "b".into(), ..Chat::default() });
+    let place_of = |id: &str| std::ptr::from_ref(store.read().chat(id).unwrap()) as usize;
+    let place = || place_of("a");
+    let (first, beside) = (place(), place_of("b"));
+    store.write().chat_mut("a").unwrap().title = Some("Tea".into());
+    assert_eq!(place(), first, "it was copied");
+    let (one, other) = (store.snapshot(), store.snapshot());
+    assert!(Arc::ptr_eq(&one, &other), "each is a copy of its own");
+    store.write().chat_mut("a").unwrap().title = Some("Coffee".into());
+    assert_ne!(place(), first);
+    assert_eq!(place_of("b"), beside, "a chat that nobody changed was copied");
+    assert_eq!(one.chat("a").unwrap().title.as_deref(), Some("Tea"));
 }

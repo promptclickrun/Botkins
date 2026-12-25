@@ -40,6 +40,10 @@ pub trait Edge: Send + Sync {
     fn status(&self) -> EdgeStatus {
         EdgeStatus::default()
     }
+    /// When each device last called: [`EdgeStatus::live`] alone, without asking the system for the addresses.
+    fn live(&self) -> Map {
+        self.status().live
+    }
 }
 
 /// An edge that isn't there.
@@ -311,7 +315,7 @@ impl LinkHost {
     /// Whether a device has a session that was used in the last minute and a half.
     pub fn is_live(&self, device: &str) -> bool {
         const LIVE_MS: i64 = 90_000;
-        self.edge().status().live.whole(device).is_some_and(|heard| now_ms() - heard < LIVE_MS)
+        self.edge().live().whole(device).is_some_and(|heard| now_ms() - heard < LIVE_MS)
     }
 
     /// Forgets a device: its sessions end, and what it set up goes with it.

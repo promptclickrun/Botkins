@@ -249,7 +249,7 @@ impl McpCatalog {
         let mut held = Held::default();
         if let Some(store) = &self.store {
             let tools = store
-                .with(|db| {
+                .look(|db| {
                     let mut statement = db.prepare_cached(
                         "SELECT server_id, server_key, server_name, tool_name, proxy_name, family, short_description, definition_json, hash, listed_at FROM mcp_tool_catalog ORDER BY server_id, tool_name",
                     )?;
@@ -268,7 +268,7 @@ impl McpCatalog {
                 entry.listed_at = entry.listed_at.max(listed_at);
             }
             let states = store
-                .with(|db| {
+                .look(|db| {
                     let mut statement = db.prepare_cached(
                         "SELECT server_id, server_key, last_list_at, last_ok_at, last_error, last_error_code, last_error_at, failures, next_retry_at, fail_key FROM mcp_server_state ORDER BY server_id",
                     )?;

@@ -20,9 +20,9 @@ use parking_lot::Mutex;
 
 use crate::{
     context::{Build, build_personal_context, compose_personal_context},
-    files::bot_memory_dir,
+    files::{Failure, bot_memory_dir},
     ground::{Alone, Ground, Neighbours},
-    live::{Effects, Kept, Live},
+    live::{Effects, Kept, Live, bring_over},
     memory::{Memory, restart_sessions},
     people::rebuild_derived,
     people_ops::{
@@ -136,6 +136,22 @@ fn fail(message: String) -> Error {
 impl Remembers {
     fn workspace(&self) -> Option<Arc<Workspace>> {
         self.ws.upgrade()
+    }
+
+    /// Does `work`, which only looks, with the state as it is now: nobody waits while it reads its files. Then it does what
+    /// `work` asked of the neighbours.
+    pub fn looking<R>(&self, ws: &Workspace, work: impl FnOnce(&Live, &Effects) -> R) -> R {
+        let fx = Effects::new(&*self.links.neighbours);
+        let out = work(&Live::new(ws, &ws.snapshot()), &fx);
+        fx.replay();
+        out
+    }
+
+    /// [`Remembers::looking`] for who looks through all that a bot remembers. `work` is also given what waits until nobody is in the middle
+    /// of changing the memories.
+    pub fn searching<R>(&self, ws: &Workspace, bot: &str, work: impl FnOnce(&Memory, &dyn Fn()) -> std::result::Result<R, Failure>) -> Result<R> {
+        bring_over(ws, bot).map_err(fail)?;
+        self.looking(ws, |live, fx| work(&Memory::new(live, fx), &|| drop(ws.read()))).map_err(fail)
     }
 
     /// Does `work` with the state held for reading, then lets it go and does what `work` asked of the neighbours.
@@ -253,7 +269,7 @@ impl Remembers {
         let me = self.clone();
         registry.work("botMemory", move |call| {
             owner_only(call)?;
-            me.reading(&call.ws, |live, fx| Memory::new(live, fx).read(&call.args.string(0)).map(Value::from).map_err(fail))
+            me.looking(&call.ws, |live, fx| Memory::new(live, fx).read(&call.args.string(0)).map(Value::from).map_err(fail))
         });
         let me = self.clone();
         registry.work("setBotMemory", move |call| {
@@ -266,19 +282,22 @@ impl Remembers {
         let me = self.clone();
         registry.work("botMemoryHistory", move |call| {
             owner_only(call)?;
-            me.reading(&call.ws, |live, fx| Memory::new(live, fx).history(&call.args.string(0), &Value::Object(options_of(call.args.at(1)))).map_err(fail))
+            let bot = call.args.string(0);
+            me.searching(&call.ws, &bot, |memory, _| memory.history(&bot, &Value::Object(options_of(call.args.at(1)))))
         });
         let me = self.clone();
         registry.work("botMemorySearch", move |call| {
             owner_only(call)?;
-            me.reading(&call.ws, |live, fx| Memory::new(live, fx).search(&call.args.string(0), &Value::Object(options_of(call.args.at(1)))).map_err(fail))
+            let bot = call.args.string(0);
+            me.searching(&call.ws, &bot, |memory, settled| memory.search(&bot, &Value::Object(options_of(call.args.at(1))), settled))
         });
         let me = self.clone();
         registry.work("botMemoryExplain", move |call| {
             owner_only(call)?;
             let mut opts = options_of(call.args.at(1));
             opts.put("caller", "owner");
-            me.reading(&call.ws, |live, fx| Memory::new(live, fx).explain(&call.args.string(0), &Value::Object(opts)).map_err(fail))
+            let bot = call.args.string(0);
+            me.searching(&call.ws, &bot, |memory, _| memory.explain(&bot, &Value::Object(opts)))
         });
         let me = self.clone();
         registry.work("botMemoryForget", move |call| {
@@ -478,6 +497,8 @@ impl Remembers {
 impl Feature for Remembers {
     fn start(&self, _ws: &Arc<Workspace>) {
         let Some(ws) = self.workspace() else { return };
+        // The first turn, or whatever checks a text first, then finds the patterns there.
+        std::thread::spawn(crate::patterns::ready);
         // Brings the memory of an earlier version into the tiered store, before the first turn reads it.
         let done = self.reading(&ws, |live, fx| Memory::new(live, fx).migrate_all(None));
         for (bot, outcome) in done {
@@ -496,6 +517,10 @@ impl Feature for Remembers {
 }
 
 impl Personal for Remembers {
+    fn ready(&self) {
+        crate::patterns::ready();
+    }
+
     fn context(&self, prompting: &Prompting) -> Known {
         let live = Live::new(prompting.ws, prompting.state);
         let build = Build { owner_only: prompting.owner_only, light: prompting.light, window: prompting.window.map(|window| window as f64), parts: None };

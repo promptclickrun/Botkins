@@ -186,3 +186,29 @@ async fn a_step_edited_while_the_archive_is_written_is_neither_trimmed_nor_delet
         assert_eq!(outputs, Some(vec!["EDITED AFTER THE ARCHIVE".to_owned()]), "{mode}: after a reopen");
     }
 }
+
+/// Everyone waits while the state is held, and a workspace has tens of thousands of turns with hundreds of thousands of steps, of
+/// which nearly all are on disk alone.
+#[cfg(debug_assertions)]
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_waits_while_the_steps_of_the_old_turns_are_read() {
+    const OLD: i64 = 200;
+    for mode in ["trim", "delete"] {
+        let world = World::new();
+        world.put((0..=OLD).map(|at| run(&format!("r{at}"), "c1", if at == 0 { NOW - DAY } else { NOW - (60 + at) * DAY }, "Done")).collect()).await;
+        let store = world.ws.store();
+        assert!(!store.rest(&std::collections::HashSet::new()), "the steps are on disk");
+        let pruner = Pruner::new(&world.ws, Arc::new(NoKeeps));
+        let (all, held) = (store.step_page_reads(), store.step_page_reads_held());
+        for dry in [true, false] {
+            let out = pruner.prune(Some(&json!({"keepRuns": 1, "mode": mode, "dryRun": dry})), asked(NOW)).await.unwrap().unwrap();
+            assert_eq!(out.at("affectedCount"), &json!(OLD), "{mode} {dry}");
+        }
+        assert!(store.step_page_reads() >= all + OLD as u64, "they came from disk");
+        assert_eq!(store.step_page_reads_held(), held, "{mode}: everyone waited while steps were read");
+        // It is done in pieces, and all of it is done.
+        let left = if mode == "delete" { 1 } else { OLD as usize + 1 };
+        assert_eq!(world.ws.read().runs().len(), left);
+        assert!(mode == "delete" || (1..=OLD).all(|at| steps_of(&world, &format!("r{at}")).iter().all(|step| step.at("input").is_null())));
+    }
+}
