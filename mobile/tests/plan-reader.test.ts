@@ -29,7 +29,7 @@ async function open(t: TestContext, read = async () => reply(), recovery?: strin
       useTheme: () => ({ colors: {}, type: { body: { fontSize: 16 } } }) },
   });
   const screen = await mount(el(PlanReaderHost, { chatId: "c", serverId: "h", scope: "s", owner: true, online: true, available: 500 },
-    el(PlanReview, { chatId: "c", surfaceId: "p", plan: { status: "draft", revision: 1, title: "Draft", sections: [] } })));
+    el(PlanReview, { chatId: "c", surface: { surfaceId: "p" }, plan: { status: "draft", revision: 1, title: "Draft", sections: [] } })));
   t.after(screen.unmount);
   const tree = screen.root.root;
   const press = (props: object) => act(async () => tree.findByProps(props).props.onPress());

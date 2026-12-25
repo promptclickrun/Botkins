@@ -46,8 +46,9 @@ try {
     const send = () => { for (const f of subs) f(structuredClone(state)); };
     window.stopped = [];
     window.runs = (...ids) => { state.childWork = [...[serve, test, reader].filter((one) => ids.includes(one.id)), ...others]; send(); };
+    window.fill = () => { messages.unshift(...Array.from({ length: 12 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", text: (i ? `Step ${i}. ` : "Here is the plan for the release. ") + "Check the notes, then go on. ".repeat(8), time: at(60 - i) }))); send(); };
     window.waits = () => { state.childWork = [{ ...reader, status: "waiting", detail: "Wants to run a command" }, serve, ...others]; send(); };
-    window.tuck = () => { messages.push({ role: "user", text: "The build is green.", time: now, from: { kind: "bot", botId: "two", name: "Alfie" } }); send(); };
+    window.tuck = () => { messages.push({ role: "user", text: "The build is green.", time: Date.now(), from: { kind: "bot", botId: "two", name: "Alfie" } }); send(); };
     window.botkins = new Proxy({
       snapshot: async () => structuredClone(state), subscribe(cb) { subs.add(cb); return () => subs.delete(cb); },
       stopHelper: async (chat, id) => {
@@ -115,6 +116,55 @@ try {
   await page.evaluate(() => window.runs());
   await expect(panel).toHaveCount(0);
   await expect(pill).toHaveCount(0);
+
+  // The room at the top follows the header with its pills. Only a chat at its top moves with it.
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await page.evaluate(() => window.fill());
+  const list = page.locator(".messages");
+  const first = page.locator(".messages article").first();
+  await expect(first).toContainText("Here is the plan");
+  const look = () => page.evaluate(() => {
+    const list = document.querySelector(".messages"), pills = document.querySelector(".face-pills");
+    const rows = [...list.querySelectorAll("[data-mid]")].map((row) => [row.dataset.mid, Math.round(row.getBoundingClientRect().top)]);
+    return { rows: Object.fromEntries(rows), top: rows[0][1], pills: pills?.getBoundingClientRect().bottom ?? 0, end: Math.round(list.scrollHeight - list.clientHeight - list.scrollTop), room: parseFloat(getComputedStyle(list).paddingTop) };
+  });
+  const settled = async () => { await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 60))))); return look(); };
+  const go = async (top) => { await list.hover(); await list.dispatchEvent("wheel"); await list.evaluate((el, at) => { el.scrollTop = at; }, top); return settled(); };
+  const both = () => page.evaluate(() => { window.runs("serve", "test"); });
+  const pill1 = () => page.evaluate(() => { window.runs(); });
+  for (const width of [1100, 420, 300]) {
+    await page.setViewportSize({ width, height: 760 });
+    // Beside a count of updates, the two wrap in the narrowest window.
+    if (width === 300) await page.evaluate(() => window.tuck());
+    await pill1();
+    // At its top: the first message rests clear of the pills, on one line or two.
+    await go(0);
+    await both();
+    await expect(pill).toHaveCount(1);
+    const top = await settled();
+    expect(top.top, `${width}: the first message is under the pills`).toBeGreaterThanOrEqual(top.pills + 8);
+    if (shots) await page.screenshot({ path: `${shots}/desktop-top-${width}.png` });
+    if (shots) {
+      const old = await page.addStyleTag({ content: ".chat-main { --head-room: 96px !important; }" });
+      await page.screenshot({ path: `${shots}/desktop-top-${width}-before.png` });
+      await old.evaluate((node) => node.remove());
+    }
+    // Reading: the rows stay where they are when a pill comes and when it goes.
+    const read = await go(300);
+    await pill1();
+    const gone = await settled();
+    expect(gone.rows, `${width}: a reader's rows moved when a pill went`).toEqual(read.rows);
+    await both();
+    expect((await settled()).rows, `${width}: a reader's rows moved when a pill came`).toEqual(read.rows);
+    // Following the latest: it stays at the end.
+    await go(1e6);
+    const rests = await look();
+    expect(rests.end).toBeLessThanOrEqual(1);
+    await pill1();
+    const latest = await settled();
+    expect([latest.end <= 1, latest.rows], `${width}: the newest moved`).toEqual([true, rests.rows]);
+    if (width === 300) expect(rests.room, "two lines of pills need more room than one").toBeGreaterThan(130);
+  }
   expect(errors).toEqual([]);
   console.log("background-chatview: ok");
 } finally {

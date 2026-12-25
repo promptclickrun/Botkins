@@ -455,7 +455,23 @@ impl TurnEngine {
         let chat = rules::chat(&state, id)?.clone();
         let found = locate(&chat, surface_id);
         let known = ["read", "save", "accept", "change"].contains(&button) && action.text("name") == Some(&format!("plan_{button}"));
-        let Some((at, surface)) = found.filter(|_| actor == bk_core::OWNER && known) else { refuse!("Choose a plan from your own chat.") };
+        // Not now, the apps' control on every card that waits (`bk_cards::dismiss`).
+        let dismiss = action.text("name") == Some("dismiss");
+        let Some((at, surface)) = found.filter(|_| actor == bk_core::OWNER && (known || dismiss)) else { refuse!("Choose a plan from your own chat.") };
+        if dismiss {
+            let draft = surface.at("hostPlan").text("status") == Some("draft") && chat.extra.text("planning") == Some(surface_id);
+            let mut left = surface;
+            if draft && let Some(chat) = state.chat_mut(id) {
+                leave_plan(chat);
+                if chat.mode.as_deref() == Some("plan") {
+                    chat.mode = Some("default".into());
+                }
+                left = locate(chat, surface_id).map(|(_, surface)| surface).unwrap_or(left);
+                left.put("state", "dismissed");
+                replace(chat, at, surface_id, left.clone());
+            }
+            return Ok((json!({"ok": true, "route": "plan", "actionId": action.at("actionId"), "idempotent": !draft, "surface": left}), None));
+        }
         self.assert_plans(ws, &state, &chat)?;
         let accepted_plan = chat.extra.at("acceptedPlan");
         let accepted = accepted_plan.text("surfaceId") == Some(surface_id) && accepted_plan.at("revision") == context.at("revision");

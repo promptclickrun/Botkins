@@ -370,9 +370,12 @@ for (const state of ["dismissed", "dispatched"])
     assert.ok(await btn("Conflict").isDisabled());
     await btn("Conflict").evaluate((b) => b.click());
     assert.equal(await p.evaluate(() => window.events.length), 0);
-    await btn("Continue").click();
-    assert.deepEqual(await p.evaluate(() => window.events.map((a) => a.name)), ["continue"]);
-    hist.push({ state, fallback, blocked: event, accepted: "continue" });
+    // A closed card is only read again. A dispatched one still takes its other answers.
+    if (state === "dismissed") assert.ok(await btn("Continue").isDisabled());
+    else await btn("Continue").click();
+    const accepted = await p.evaluate(() => window.events.map((a) => a.name));
+    assert.deepEqual(accepted, state === "dismissed" ? [] : ["continue"]);
+    hist.push({ state, fallback, blocked: event, accepted: accepted[0] });
   }
 save(dir + "/history.json", JSON.stringify(hist, null, 2));
 

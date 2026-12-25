@@ -83,6 +83,7 @@ pub fn install_with(ws: &Arc<Workspace>, registry: &mut Registry, seams: Seams) 
     ws.put_surfaces(a2ui);
     ws.add_feature(me.clone());
     registry.tools(Arc::new(CardTools { cards: me.clone() }));
+    registry.adds("dismissedCards", |sending| crate::dismiss::told(sending.ws, sending.bot, &sending.turn.chat_id));
     me.register(registry);
     Ok(me)
 }

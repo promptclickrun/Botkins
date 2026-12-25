@@ -7,6 +7,7 @@ pub mod apps;
 pub mod artifact_events;
 pub mod artifact_files;
 pub mod artifacts;
+pub mod dismiss;
 pub mod frame_look;
 pub mod frames;
 pub mod fsx;

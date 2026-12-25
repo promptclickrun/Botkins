@@ -44,7 +44,7 @@ Botkins creates the plan review card when a private chat finishes `/plan`. It sh
 
 **Accept** starts work on the saved revision and leaves normal tool approvals in place. While work is active or paused, the calendar button below the chat menu reopens that revision. The button disappears when work finishes. Use **Read Plan** on the original card to reopen the plan at any time.
 
-While the bot works, you can read and download the plan. After the turn ends, **Save draft** creates a separate card. Use `/plan off` to set a draft aside and edit the accepted version again. Only the host can create or change a plan review. `update_plan` still tracks steps within a turn.
+While the bot works, you can read and download the plan. After the turn ends, **Save draft** creates a separate card. Use **Not now** or `/plan off` to set a draft aside and edit the accepted version again. Only the host can create or change a plan review. `update_plan` still tracks steps within a turn.
 
 Use a status card for a notification. Add a link if there is somewhere useful to go. Omit the button row when there is nothing to do. A `dismiss` button is optional and stays on the card. Do not send a one-option `QuestionCard` to acknowledge a report.
 
@@ -54,6 +54,15 @@ Use a status card for a notification. Add a link if there is somewhere useful to
 | Optional tool, picker, tracker, preference or shortcut | Use the control directly. Its own confirmation still applies. | No decision just for having controls. |
 | Unanswered question, approval, checkout review, explicit choice or form with a submit action | A response sheet collects the decision. Opening a link does not submit it. | The host projects an outstanding action for eligible people. Opening the request takes you to its original controls. |
 | Completed, dismissed or dispatched card | History, with the available receipt or destination. | No pending action. |
+
+### Closing a card
+
+The app adds one control to every card that waits and has no way out of its own. A bot adds nothing.
+
+- **Decline** is for an approval without a reject action. It counts as no. **Not now** is for every other card, including a picker with something to send and a plan draft. A card that only shows something gets neither. `a2uiWayOut` in `link-host/a2ui.mjs` is the rule for both apps.
+- A card has its own way out when it has `rejectAction`, `allowDismiss`, a `dismiss` event, or an alternative that means no, such as Cancel. A checkout has its own Cancel.
+- Closing sends no answer and nothing the person typed, and it starts no turn. A workflow that waits for the card takes its `rejected` branch, or stops. The bot is told once, with its next turn. `render_ui` on a closed card returns its ID in `dismissed`, and the card stays closed.
+- The first of an answer and a dismissal counts. A closed card is one line on every device. **Show** opens it to read.
 
 Prefer `ApprovalCard` or `QuestionCard` for a decision. Use `ActionRow` for explicit alternatives and a named submit event for forms. The host evaluates the rendered tree, dynamic status and row-specific receipts. Clearing a suggestion never submits it. Protected checkout requires its own explicit approval.
 
@@ -186,7 +195,7 @@ Mark custom URL properties in the catalog with `x-a2ui-url-context`. Supported v
 
 ## Security & Access Control
 
-- **Action & Function Trigger ACL:** By default, only the host owner's tap on a bot surface can trigger a follow-up bot turn. Surfaces can explicitly opt shared chat members in via `allowMembers: true` (member triggers are rate-limited per surface). Built-in `dispatch` and `dismiss` actions are always strictly owner-only.
+- **Action & Function Trigger ACL:** By default, only the host owner's tap on a bot surface can trigger a follow-up bot turn. Surfaces can explicitly opt shared chat members in via `allowMembers: true` (member triggers are rate-limited per surface). Built-in `dispatch` and `dismiss` actions are strictly owner-only. The app's own **Not now** or **Decline** also works for a member on a card with `allowMembers: true`, if members may answer everything it asks.
 - **Idempotency:** Actions are deduplicated per `(surfaceId, actionId)` and function calls per `functionCallId`.
 - **Untrusted Input Framing:** Action payloads and `callAgentFunction` arguments sent into bot turns are framed explicitly as untrusted user data, never system instructions.
 - **Rich-Cards-Off Fallback:** When rich cards are turned off (or an unknown catalog is encountered), surfaces render a plain-text summary with interactive action buttons.

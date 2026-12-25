@@ -21,8 +21,13 @@ const PROTOCOL: u32 = 1;
 const EXTRAS: [&str; 4] = ["screenAssist", "adoptMcpSignIn", "startMcpSignIn", "finishMcpSignIn"];
 
 /// What else the app says it can do, and the calls that need to be there for it.
-const APP: &[(&str, &[&str])] =
-    &[("telemetry-v1", &[]), ("host-resources-v1", &[]), ("screen-tab-v1", &["link.screen.tab"]), ("screen-tab-recovery-v1", &["link.screen.tab"])];
+const APP: &[(&str, &[&str])] = &[
+    ("telemetry-v1", &[]),
+    ("host-resources-v1", &[]),
+    ("screen-tab-v1", &["link.screen.tab"]),
+    ("screen-tab-recovery-v1", &["link.screen.tab"]),
+    ("card-dismiss-v1", &["chat.a2uiAction"]),
+];
 
 /// What the Link itself can do, in the order it says it.
 const LINK: &[(&str, &[&str])] = &[
@@ -207,8 +212,10 @@ mod tests {
         let theirs: Vec<&str> = theirs.iter().map(String::as_str).filter(|name| !name.starts_with("pi-packages")).collect();
         // Nor does the JavaScript host know a call from a car, or keep a page's versions.
         assert!(ours.windows(2).any(|pair| pair == ["voice-call-v1", "voice-place-v1"]));
-        assert!(ours.contains(&"page-preview-v1"));
-        let ours: Vec<&str> = ours.into_iter().filter(|name| !["voice-place-v1", "page-preview-v1"].contains(name)).collect();
+        // Nor a way out of every card that waits.
+        let only = ["voice-place-v1", "page-preview-v1", "card-dismiss-v1"];
+        assert!(only.iter().all(|name| ours.contains(name)));
+        let ours: Vec<&str> = ours.into_iter().filter(|name| !only.contains(name)).collect();
         assert_eq!(ours, theirs);
     }
 

@@ -25,6 +25,7 @@ const MEANT = {
   "\\.dock$": "the dock came after the JavaScript host was frozen",
   "capabilities\\[voice-place-v1\\]$": "only the Rust host takes a call from a car",
   "capabilities\\[page-preview-v1\\]$": "only the Rust host keeps a page's versions",
+  "capabilities\\[card-dismiss-v1\\]$": "only the Rust host closes every card that waits",
 };
 /** What JavaScript says about several harnesses, and what the Rust host says there. */
 const WORDS = [

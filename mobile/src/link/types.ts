@@ -584,6 +584,8 @@ export type A2uiSurface = {
     prompt: string;
   };
   state?: "open" | "dispatched" | "dismissed";
+  /** With "dismissed": closing the card said no to what it asked. */
+  declined?: boolean;
   dispatchedChatId?: string;
   dispatchedBotId?: string;
   dispatchedBotName?: string;
@@ -2649,6 +2651,7 @@ export type UsageExportRequest = { days: number; harness?: string; botId?: strin
 
 /**
  * `capabilities` names what this computer's link can do beyond the basics: "credentials-v1",
+ * "card-dismiss-v1" (every card that waits for an answer can be closed with `chat.a2uiAction`),
  * "computer-use-model-v1" (owner-only computer-use model and live toggle on the selected computer),
  * "avatar-generation-v2" (owner-only Avatar generation model, `setModel("avatar")`, and refining a finished preview; with "generated-avatars-v1"),
  * "wallet-profile-v1" (the owner's contact details and addresses, independent of Stripe Link),

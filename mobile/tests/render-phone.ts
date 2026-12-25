@@ -50,6 +50,13 @@ const SHARED: Record<string, (imports: Record<string, unknown>) => unknown> = {
   "./Reveal": () => ({ Reveal: ({ children }: { children?: unknown }) => children }),
   // A chat's updates in its Activity have their own test (tests/chat-updates.test.ts).
   "./ActivityUpdates": () => ({ ActivityUpdates: () => null }),
+  // The way out of a card is the real one. A computer has it when the test's own hooks say so (tests/card-dismiss.test.ts).
+  "./CardDismiss": (imports) => phoneModule("../src/features/chat/CardDismiss", {
+    "react-native": imports["react-native"], "@/ui": imports["@/ui"],
+    "@/state/hooks": { useHostCapability: () => false, useHostMember: () => false, useOnline: () => true, ...imports["@/state/hooks"] as object },
+    "@/state/link": { attempt: (call: Promise<unknown>) => call, ...imports["@/state/link"] as object },
+    "@/state/unified": { parseScopedId: () => null, ...imports["@/state/unified"] as object },
+  }),
   // Text as it comes. tests/reply-reveal.test.ts has the pace.
   "./replyReveal": () => ({ usePacedReply: (_chat: string, text: string) => ({ text }), useLandedReply: () => ({}), partRelease() {} }),
   "@/state/dismissals": dismissalsOf, "@/features/face/Dismissed": dismissed, "./Dismissed": dismissed,

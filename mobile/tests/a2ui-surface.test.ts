@@ -58,6 +58,8 @@ type UrlBlockedIssue = { code: "URL_BLOCKED"; severity: "warning" | "error"; con
 let windowSize = { width: 390, height: 844 };
 /** What every bot is doing now. */
 let botActivity = "idle";
+/** Who looks at a card, and whether its computer can close one. */
+let cardPerson = { closes: false, member: false, online: true };
 
 function loadSurface(
   calls: Calls,
@@ -132,6 +134,9 @@ function loadSurface(
         { id: "bot-gordie", name: "Gordie", role: "Household" },
       ],
       usePart: (key: string) => (key === "spaces" ? mockSpaces : undefined),
+      useHostCapability: (name: string) => name === "card-dismiss-v1" && cardPerson.closes,
+      useHostMember: () => cardPerson.member,
+      useOnline: () => cardPerson.online,
     },
     "@/state/link": {
       walletActions: () => wallet?.send,
@@ -1282,9 +1287,15 @@ test("history presses respect receipts and incompatible built-ins without blocki
       const screen = await mount(draw(surface));
       t.after(screen.unmount);
       const tree = screen.root.root;
-      if (state === "dismissed") await act(async () => tree.findByProps({ accessibilityLabel: "Show surface" }).props.onPress());
       const button = (label: string) => tree.findByProps({ accessibilityLabel: label }).props;
       const start = calls.actions.length;
+      if (state === "dismissed") {
+        // A closed card is only read again: nothing in it sends an answer.
+        await act(async () => tree.find(node => /^Show, /.test(node.props.accessibilityLabel)).props.onPress());
+        for (const label of ["Continue", "Other"]) await act(async () => button(label).onPress());
+        assert.equal(calls.actions.length, start);
+        return;
+      }
       await act(async () => button("Continue").onPress());
       assert.equal(calls.actions.length, start + 1);
       const payload = calls.actions[start][1] as { name: string; actionId: string };
@@ -1331,9 +1342,72 @@ test("Mobile A2uiSurface renders dispatched Open chat jump button and dismissed 
   const s2 = await mount(el(A2uiSurface, { chatId: "chat-1", surface: dismissed, rich: true }));
   t.after(s2.unmount);
 
-  const badges = s2.root.root.findAllByType("Badge" as never);
-  assert.equal(badges.length, 1);
-  assert.equal(badges[0].props.label, "Dismissed");
+  assert.equal(s2.root.root.findAllByType("Badge" as never).length, 0, "a closed card is one quiet line");
+  assert.equal(s2.root.root.findAllByType("Button" as never).length, 0);
+});
+
+test("one control closes every card that waits, and a closed card is one quiet line", async t => {
+  const calls = makeCalls();
+  const { A2uiSurface } = loadSurface(calls);
+  t.after(() => { cardPerson = { closes: false, member: false, online: true }; });
+  const event = (name: string) => ({ event: { name } });
+  const label = { id: "label", component: "Text", text: "Send" };
+  const cards: Record<string, { say: string | null; components: A2uiSurfaceData["components"]; title: string }> = {
+    question: { say: "Not now", title: "Which color?", components: [{ id: "root", component: "QuestionCard", questions: [{ id: "q", prompt: "Which color?", options: [{ id: "r", label: "Red" }, { id: "b", label: "Blue" }] }] }] },
+    form: { say: "Not now", title: "Your details", components: [{ id: "root", component: "Column", children: ["title", "name", "send"] }, { id: "title", component: "Text", variant: "h3", text: "Your details" },
+      { id: "name", component: "TextField", label: "Name", value: { "@path": "/name" } }, { id: "send", component: "Button", child: "label", variant: "primary", action: event("send_details") }, label] },
+    approval: { say: "Decline", title: "Send the invoice", components: [{ id: "root", component: "ApprovalCard", title: "Send the invoice", approveAction: event("approve") }] },
+    choice: { say: "Not now", title: "Move the call?", components: [{ id: "root", component: "ActionRow", title: "Move the call?", actions: [{ id: "move", label: "Move it", action: event("move_call") }] }] },
+    slots: { say: "Not now", title: "Pick a time", components: [{ id: "root", component: "SlotGrid", title: "Pick a time", days: [{ label: "Mon", slots: [{ id: "s", label: "9:00" }] }], action: event("book_slot") }] },
+    options: { say: "Not now", title: "Pick a plan", components: [{ id: "root", component: "OptionList", presentation: "sheet", title: "Pick a plan", options: [{ id: "a", title: "A" }], action: event("pick_plan") }] },
+    rejectable: { say: null, title: "", components: [{ id: "root", component: "ApprovalCard", title: "Send the invoice", approveAction: event("approve"), rejectAction: event("reject") }] },
+    shown: { say: null, title: "", components: [{ id: "root", component: "Metric", label: "Tests", value: "12" }] },
+  };
+  for (const [name, card] of Object.entries(cards)) await t.test(name, async t => {
+    cardPerson = { closes: true, member: false, online: true };
+    const surface: A2uiSurfaceData = { ...makeSurface({ components: card.components }), surfaceId: name, catalogId: "https://botkins.app/a2ui/catalog/v1.json", sendDataModel: true, dataModel: { name: "typed" } };
+    const draw = (more: Partial<A2uiSurfaceData> = {}) => el(A2uiSurface, { chatId: "c", inChat: true, rich: true, surface: { ...surface, ...more } });
+    const screen = await mount(draw());
+    t.after(screen.unmount);
+    const root = screen.root.root;
+    const exits = () => root.findAll(node => String(node.type) === "Button" && ["Not now", "Decline"].includes(node.props.title));
+    const open = async () => {
+      const respond = root.findAll(node => String(node.type) === "Tap" && /^Respond: /.test(node.props.accessibilityLabel ?? ""))[0];
+      if (respond && !exits().length) await act(async () => respond.props.onPress({ nativeEvent: {} }));
+    };
+    await open();
+    assert.deepEqual(exits().map(button => button.props.title), card.say ? [card.say] : []);
+    if (!card.say) return;
+    calls.actions.length = 0;
+    await act(async () => exits()[0].props.onPress());
+    // What was typed isn't sent.
+    assert.deepEqual(calls.actions, [["c", { version: "1.0", surfaceId: name, sourceComponentId: "botkins:dismiss", name: "dismiss" }]]);
+
+    // Offline it waits. A member has it only on a card members may answer, and an older computer never has it.
+    cardPerson = { closes: true, member: false, online: false };
+    await act(async () => screen.root.update(draw()));
+    assert.equal(exits()[0].props.disabled, true);
+    cardPerson = { closes: true, member: true, online: true };
+    await act(async () => screen.root.update(draw()));
+    assert.equal(exits().length, 0);
+    await act(async () => screen.root.update(draw({ allowMembers: true })));
+    assert.equal(exits().length, 1);
+    cardPerson = { closes: false, member: false, online: true };
+    await act(async () => screen.root.update(draw()));
+    assert.equal(exits().length, 0);
+
+    // Closed here or on another device: one line, and Show only reads it again.
+    cardPerson = { closes: true, member: false, online: true };
+    await act(async () => screen.root.update(draw({ state: "dismissed", ...(card.say === "Decline" && { declined: true }) })));
+    const said = root.findAll(node => String(node.type) === "T" && node.props.accessibilityLiveRegion === "polite")[0];
+    assert.equal([said.props.children].flat(3).map(part => typeof part === "string" ? part : part.props.children).join(""), `${card.title} ${card.say === "Decline" ? "Declined." : "Dismissed."}`);
+    calls.actions.length = 0;
+    calls.patches.length = 0;
+    await act(async () => root.findByProps({ accessibilityLabel: `Show, ${card.title}` }).props.onPress());
+    for (const node of root.findAll(node => ["Tap", "Button"].includes(String(node.type)) && typeof node.props.onPress === "function" && !/^Hide, /.test(node.props.accessibilityLabel ?? "")))
+      if (!node.props.disabled) await act(async () => { await node.props.onPress({ nativeEvent: {} }); });
+    assert.deepEqual([calls.actions, calls.patches], [[], []], "nothing in a closed card can be answered");
+  });
 });
 
 test("Mobile A2uiSurface renders Botkins Catalog (Chart, Table, ApprovalCard, Metric, Progress), inline audio/video, and unknown catalog fallback", async (t) => {
@@ -1436,9 +1510,8 @@ test("Mobile A2uiSurface renders Botkins Catalog (Chart, Table, ApprovalCard, Me
   await act(async () => jump.props.onPress());
   assert.deepEqual(calls.openedChats, ["destination"]);
   await act(async () => sUnk.root.update(history("dismissed")));
-  assert.ok(sUnk.root.root.findAllByType("Badge" as never).some(b => b.props.label === "Dismissed"));
   assert.equal(sUnk.root.root.findAllByType("Button" as never).length, 0);
-  const show = sUnk.root.root.findAllByType("Tap" as never).find(b => b.props.accessibilityLabel === "Show surface");
+  const show = sUnk.root.root.findAllByType("Tap" as never).find(b => /^Show, /.test(b.props.accessibilityLabel));
   assert.ok(show);
   await act(async () => show.props.onPress());
   assert.ok(sUnk.root.root.findAllByType("Button" as never).some(b => b.props.title === "Continue"));

@@ -300,6 +300,7 @@ async function createFullAppSession({
           "composio.cardCheck": (chatId, cardId) => invoke("composio.cardCheck", chatId, cardId),
           "composio.cardDismiss": (chatId, cardId) => invoke("composio.cardDismiss", chatId, cardId),
           "chat.cardAction": (chatId, cardId, action) => invoke("chat.cardAction", chatId, cardId, action),
+          "chat.a2uiAction": (chatId, action) => invoke("chat.a2uiAction", chatId, action),
           openLink: (url) => invoke("openLink", url),
         },
         {
@@ -1896,7 +1897,7 @@ try {
       await dialog.getByRole("button", { name: "Not now", exact: true }).click();
       await dialog.waitFor({ state: "hidden" });
       await expect(connLauncher).toHaveCount(0);
-      const closed = p.locator(".connect-closed");
+      const closed = p.locator(".card-closed");
       await expect(closed.getByRole("status")).toHaveText("GitHub Dismissed");
       await expect(closed.getByRole("button")).toHaveCount(1);
       await shot("connect-dismissed");
@@ -1932,6 +1933,74 @@ try {
       await expect(wacCard).toHaveCount(0);
       assert.deepEqual(r.calls.find((c) => c.method === "chat.cardAction")?.args, ["cards-chat", "wac-1", "dispatch"]);
       r.wacDispatched = true;
+      r.cleared = true;
+    },
+  );
+
+  // 15. CardDismiss.tsx: the app's own way out of a form, an approval and a question that have none
+  await runCase(
+    () => {
+      const now = Date.now();
+      const card = (surfaceId, components) => ({ surfaceId, version: "1.0", catalogId: "https://botkins.app/a2ui/catalog/v1.json", dataModel: {}, sendDataModel: true, createdAt: now, updatedAt: now, components });
+      const event = (name) => ({ event: { name } });
+      const surfaces = [
+        card("form", [
+          { id: "root", component: "Column", children: ["title", "name", "people", "send"] },
+          { id: "title", component: "Text", variant: "h3", text: "Launch dinner details" },
+          { id: "name", component: "TextField", label: "Name for the booking", value: { "@path": "/name" } },
+          { id: "people", component: "TextField", label: "How many people?", value: { "@path": "/people" } },
+          { id: "send", component: "Button", child: "word", variant: "primary", action: event("submit_details") },
+          { id: "word", component: "Text", text: "Send details" },
+        ]),
+        card("approval", [{ id: "root", component: "ApprovalCard", title: "Send the launch email", summary: "Goes to 214 people on the early access list.", approveLabel: "Send it", approveAction: event("approve") }]),
+        card("question", [{ id: "root", component: "QuestionCard", questions: [{ id: "q", prompt: "Which cover should the launch page use?", options: [{ id: "a", label: "Harbor at dawn" }, { id: "b", label: "Paper boats" }, { id: "c", label: "Plain blue" }] }] }]),
+      ];
+      const chat = makeBaseChat("closable-chat", {
+        main: false,
+        title: "Launch dinner",
+        messages: [
+          { role: "user", text: "Get the launch ready", time: now - 5000 },
+          { role: "assistant", text: "Three things need you.", time: now - 4000, a2uiSurfaces: surfaces },
+        ],
+      });
+      return createFullAppSession({
+        id: "chat-card-dismiss",
+        hostName: "CardDismiss.tsx (A2uiSurface.tsx in ChatView.tsx)",
+        initialState: { chats: [chat] },
+        handlers: {
+          "chat.a2uiAction": async ([chatId, action], state) => {
+            const message = state.chats.find((x) => x.id === chatId).messages.find((m) => m.a2uiSurfaces);
+            message.a2uiSurfaces = message.a2uiSurfaces.map((surface) => surface.surfaceId === action.surfaceId
+              ? { ...surface, state: "dismissed", ...(surface.surfaceId === "approval" && { declined: true }) } : surface);
+            return { state, result: { ok: true, route: "builtin" } };
+          },
+        },
+      });
+    },
+    async ({ p, r, shot }) => {
+      await p.goto("http://localhost/index.html");
+      await goTo(p, "Launch dinner");
+      await p.locator(".chat-main").first().waitFor();
+      const dialog = p.locator("dialog.frost-sheet[open]");
+      const lines = [];
+      for (const [id, title, say, said] of [
+        ["form", "Launch dinner details", "Not now", "Dismissed."],
+        ["approval", "Send the launch email", "Decline", "Declined."],
+        ["question", "Which cover should the launch page use?", "Not now", "Dismissed."],
+      ]) {
+        await p.locator(`[data-response-id="surface:${id}"]`).click();
+        const dialogState = await checkDialog(p, r);
+        r.dialog ??= dialogState.dialog;
+        await expect(dialog.locator(".card-dismiss button")).toHaveText(say);
+        await shot(`${id}-open`);
+        await dialog.getByRole("button", { name: say, exact: true }).click();
+        await dialog.waitFor({ state: "hidden" });
+        lines.push(`${title} ${said}`);
+        await expect(p.locator(".card-closed [role=status]")).toHaveText(lines);
+        await shot(`${id}-closed`);
+      }
+      assert.deepEqual(r.calls.filter((c) => c.method === "chat.a2uiAction").map((c) => c.args), ["form", "approval", "question"].map((id) =>
+        ["closable-chat", { version: "1.0", surfaceId: id, sourceComponentId: "botkins:dismiss", name: "dismiss" }]));
       r.cleared = true;
     },
   );

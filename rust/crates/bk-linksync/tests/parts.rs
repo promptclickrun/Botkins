@@ -386,6 +386,35 @@ async fn a_closed_connect_card_waits_for_nobody() {
     }
 }
 
+/// A card that asks something waits in Inbox until it is answered or closed. Every device is sent that it was closed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_card_that_was_closed_waits_for_nobody() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = start(folder.path(), &["a"], |_, _| says("Hello."));
+    let desk = Desk::default();
+    let mut message = bk_state::Message { role: "assistant".into(), text: Some("May I?".into()), time: Some(6), ..Default::default() };
+    message.extra.insert("a2uiSurfaces".into(), json!([card("s")]));
+    host.ws.write().chat_mut("a").unwrap().messages.push(message);
+    let mut following = host.ws.notices.follow();
+    let mut kept = fresh(&host, &desk, &["a"]);
+    let mut shown = |kept: &mut Parts| {
+        build(kept, &host, &desk, host.ws.notices.take_all(&mut following), &["a"]);
+        let chats: Value = serde_json::from_str(&kept.held["chats"].json).unwrap();
+        let waits = chats.as_array().unwrap().iter().find(|chat| chat.text("id") == Some("a")).unwrap().list("inboxActions").len();
+        let page: Value = serde_json::from_str(&kept.held["chat:a"].json).unwrap();
+        let card = page.list("messages").iter().find_map(|message| message.list("a2uiSurfaces").first().cloned()).unwrap();
+        (waits, card.at("state").clone(), card.at("declined").clone())
+    };
+    assert_eq!(shown(&mut kept), (1, Value::Null, Value::Null));
+    if let Some(message) = host.ws.write().chat_mut("a").unwrap().messages.get_mut(0) {
+        let mut closed = card("s");
+        closed["state"] = json!("dismissed");
+        closed["declined"] = json!(true);
+        message.extra.insert("a2uiSurfaces".into(), json!([closed]));
+    }
+    assert_eq!(shown(&mut kept), (0, json!("dismissed"), json!(true)));
+}
+
 /// A chat that is looked at shows up to sixty messages with all steps of their turns, and a turn can have a thousand.
 #[cfg(debug_assertions)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

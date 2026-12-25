@@ -528,6 +528,8 @@ export type A2uiSurface = {
   functionResults?: Record<string, { functionCallId: string; value?: unknown; error?: { code: string; message: string }; status?: string; updatedAt?: number }>;
   actedBy?: string;
   actedAt?: number;
+  /** With "dismissed": closing the card said no to what it asked. */
+  declined?: boolean;
   deleted?: boolean;
   createdAt?: number;
   updatedAt?: number;
