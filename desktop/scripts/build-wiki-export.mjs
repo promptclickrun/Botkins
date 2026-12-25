@@ -37,6 +37,8 @@ const result = await build({
   define: { "window.botkins": "undefined", "process.env.NODE_ENV": '"production"' },
   // Packages written for `require` ask for Node's own modules that way.
   banner: { js: 'import { createRequire as __createRequire } from "node:module";\nconst require = __createRequire(import.meta.url);' },
+  // A page's card is drawn only in a chat. Left in, it would bring the frame's code and the themes with it.
+  plugins: [{ name: "no-chat-cards", setup: (b) => b.onLoad({ filter: /[\\/]src[\\/]PageCard\.tsx$/ }, () => ({ contents: "export const PageCard = () => null;", loader: "js" })) }],
   metafile: true,
   write: false,
   legalComments: "none",

@@ -93,6 +93,13 @@ The bot card (`src/ChatSide.tsx`) shows the bot's name, role and status. Use **T
 
 Open **Artifacts** from the chat's menu or the pane's title to see files the bot wrote, uploads to the chat, `MEDIA:` attachments it sent and exports. Select **This chat** or **All of this bot’s chats** and filter by **All**, **Files** or **Media**. Files includes folders. Media includes images, video and audio. Select an item to see it over the list. **Open** or a double-click opens the file in its viewer. **Show in folder** reveals it, and **Go to message** selects the source conversation and message when known.
 
+An HTML file a bot sends is a card in the chat with a picture of the page. The computer makes the picture when it can. Otherwise the card draws the page, up to 2 MB, only while it is on screen. A page's path on a line of its own gets the same card. Press the card to open the page to the edges of the pane (`src/PageView.tsx`).
+
+- **Phone**, **Tablet** and **Full** set the size it is drawn at: 393 or 834 wide, or the pane. In a narrow pane they are one button. Changing the size, opening **Code** or dragging the divider doesn't load the page again.
+- **Versions** lists what the computer kept, newest first, when it has `page-preview-v1` and more than one. An older version says so above the page, with the way back. **Share** and **Options** act on the file as it is now.
+- When the bot changes the file, the new page takes the old one's place once it is read.
+- Pages up to 16 MB are drawn. A larger one shows the start of its code.
+
 Markdown files open in the Plan reader from chat, Files, Artifacts and projects. **Save** updates the original on its computer. If the file changed elsewhere, keep your edits with **Download** before reopening it. Download includes unsaved edits and opens the share sheet on iOS. Files over 2 MB are download-only.
 
 PDFs up to 128 MB open in Botkins from chat, Files, Artifacts and projects. Opening something else in the pane keeps the PDF and your edits open beside the chat. Outside a chat, the PDF opens in a sheet. Fill the form fields, or choose **Text**, **Check**, **Date** or **Sign** and select a spot on the page. Draw or type a signature. This adds a visible mark, not a certificate. Previously signed or unsupported forms may open read-only. Open password-protected files in another app.

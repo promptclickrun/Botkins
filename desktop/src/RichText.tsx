@@ -210,7 +210,7 @@ const components: Components = {
   },
   span: ({ node, children, ...props }) => {
     const marker = node?.properties?.["data-chat-file"] ?? node?.properties?.dataChatFile;
-    if (marker != null) return <FileLink index={Number(marker)}>{children}</FileLink>;
+    if (marker != null) return <FileLink index={Number(marker)} card={node?.properties?.["data-chat-page"] === true}>{children}</FileLink>;
     const media = node?.properties?.["data-chat-media"] ?? node?.properties?.dataChatMedia;
     if (media != null) return <ChatMedia index={Number(media)} />;
     const mention = node?.properties?.["data-mention"] ?? node?.properties?.dataMention;

@@ -19,7 +19,8 @@ const PATIENCE = 10000;
 // An older main process says nothing, and then no view may save.
 const gates = new Map<string, ReturnType<typeof saveGate>>();
 const gateOf = (frame: string) => gates.get(frame) ?? gates.set(frame, saveGate()).get(frame)!;
-api.onFrameGesture?.(({ frame }) => gateOf(frame).gesture());
+// (A test that draws a reply's text has no window.botkins, and reaches this file through a page's card.)
+api?.onFrameGesture?.(({ frame }) => gateOf(frame).gesture());
 
 const clamp = (n: unknown, fallback: number) => {
   const value = typeof n === "number" && Number.isFinite(n) ? n : fallback;

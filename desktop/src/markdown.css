@@ -337,6 +337,90 @@
   color: var(--muted);
 }
 
+/* A page a bot sent (src/PageCard.tsx): its top, its name and its version. All of it opens the page. */
+.page-card {
+  position: relative;
+  display: block;
+  width: min(100%, 340px);
+  margin: 6px 0;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  overflow: hidden;
+  background: var(--canvas);
+}
+.page-card-picture {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 196px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line);
+  background: var(--sunken);
+  color: var(--muted);
+  pointer-events: none;
+}
+.page-card-picture img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+/* The page itself, about a phone's size, drawn to the card's width: what it keeps at its bottom stays out of the picture. */
+.page-card-picture .html-frame {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 125%;
+  height: 852px;
+  transform: scale(0.8);
+  transform-origin: 0 0;
+  background: var(--canvas);
+  --frame-cap: none;
+}
+.page-card-picture .html-frame iframe {
+  height: 100% !important;
+  max-height: none;
+}
+.page-card-open {
+  display: block;
+  width: 100%;
+  padding: 11px 14px;
+  text-align: left;
+  color: var(--ink);
+}
+/* The press is the whole card's. */
+.page-card-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 21px;
+}
+.page-card-open:focus-visible {
+  outline: none;
+}
+.page-card-open:focus-visible::after {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+.page-card:hover .page-card-open {
+  background: var(--hover);
+}
+.page-card-open :is(strong, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-card-open strong {
+  font: 700 calc(16px * var(--text-scale, 1)) / 1.3 var(--face-display);
+}
+.page-card-open small {
+  color: var(--muted);
+  font-size: calc(12.5px * var(--text-scale, 1));
+}
+
 /* Inline native video player & poster card */
 .chat-media-video-shell {
   position: relative;

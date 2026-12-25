@@ -8,7 +8,8 @@ import { isGif } from "./shared/chatGif";
 import { loadPictureUrl, loadThumbnailUrl, mediaKey } from "./artifactUrls";
 import { GifPlayer } from "./GifPlayer";
 import { ChatFileContext, type ChatFiles, type MediaGalleryItem } from "./ChatFileLink";
-import { isMarkdownFile, isPdfFile } from "./shared/htmlFile";
+import { isHtmlFile, isMarkdownFile, isPdfFile } from "./shared/htmlFile";
+import { PageCard } from "./PageCard";
 import { isPicture, isVisualMedia, readsWhole, visualMediaFromFound } from "./mediaParts";
 import type { Artifact, Message } from "./types";
 
@@ -578,6 +579,7 @@ export function ChatMedia({ index }: { index: number }) {
   };
   if (isPicture(item)) return <PictureIn item={item} host={files.hostId ?? ""} open={open} />;
   if (item.kind === "video") return <VideoIn item={item} host={files.hostId ?? ""} remote={files.remote} open={open} />;
+  if (isHtmlFile(item)) return <PageCard item={item} host={files.hostId ?? ""} open={open} />;
   return <Chip item={item} open={open} />;
 }
 

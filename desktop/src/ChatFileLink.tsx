@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { findPathSpans } from "../desktop/path-detector.mjs";
 import type { Artifact } from "./types";
 import { mediaPlaces } from "./mediaParts";
+import { PageCard } from "./PageCard";
 import { placeMenu } from "./menuPlacement";
 import { isHtmlFile, isMarkdownFile, isPdfFile } from "./shared/htmlFile";
 
@@ -28,10 +29,11 @@ export const ChatFileContext = createContext<{ files?: ChatFiles; found: Found[]
 
 export function useChatFiles(text: string, files?: ChatFiles) {
   const candidates = useMemo(() => files ? findPathSpans(text) : [], [text, !!files]);
-  const [checked, setChecked] = useState<{ key: string; found: Found[] }>();
-  // Only a reply that writes MEDIA: waits on the index: other paths are links that don't depend on it.
-  const media = candidates.some((span) => span.media);
-  const key = JSON.stringify([text, files?.chatId, files?.botId, files?.hostId, files?.remote, media ? files?.revision : 0]);
+  const [checked, setChecked] = useState<{ base: string; found: Found[] }>();
+  // Only a reply that writes MEDIA: or names a page waits on the index: other paths are links that don't depend on it.
+  const media = candidates.some((span) => span.media || isHtmlFile(span));
+  const base = JSON.stringify([text, files?.chatId, files?.botId, files?.hostId, files?.remote]);
+  const key = base + (media ? files?.revision : 0);
   useEffect(() => {
     if (!files || !candidates.length) return;
     let current = true;
@@ -50,29 +52,32 @@ export function useChatFiles(text: string, files?: ChatFiles) {
       // A MEDIA: attachment is drawn only when the computer knows the file as the chat's own.
       // On this computer a path's link asks only whether the file is there, so that is asked apart.
       const known = new Map<string, Artifact>();
-      const sent = [...new Set(candidates.filter((span) => span.media).map((span) => span.path))];
+      const sent = [...new Set(candidates.filter((span) => span.media || isHtmlFile(span)).map((span) => span.path))];
       if (scope.remote) for (const path of sent) { const item = valid.get(path); if (item) known.set(path, item); }
       else for (let i = 0; i < sent.length && current; i += 20) {
         const batch = sent.slice(i, i + 20);
         const items = await window.botkins["artifacts.resolve"]({ chatId: scope.chatId, paths: batch }).then((reply) => reply.items, () => []);
         items.forEach((item, index) => { if (item) known.set(batch[index], item); });
       }
+      // A page the index knows is shown as its artifact, with its versions.
+      for (const [path, item] of known) if (isHtmlFile(item) && valid.has(path)) valid.set(path, item);
       const places = mediaPlaces(candidates, known);
-      if (current) setChecked({ key, found: candidates.flatMap((span, index) => {
+      if (current) setChecked({ base, found: candidates.flatMap((span, index) => {
         const { media: _sent, ...place } = span;
         const item = valid.get(span.path) ?? places[index]?.media;
         return item ? [{ ...place, item, ...places[index] }] : [];
       }) });
     }
     const handle = window.setTimeout(() => {
-      void check(files).catch(() => { if (current) setChecked({ key, found: [] }); });
+      void check(files).catch(() => { if (current) setChecked({ base, found: [] }); });
     }, 75);
     return () => { current = false; window.clearTimeout(handle); };
   }, [key, candidates]);
-  return useMemo(() => checked?.key === key ? checked.found : [], [checked, key]);
+  // When only the index moved, what was found stays until the new answer: its pictures and pages aren't drawn again.
+  return useMemo(() => checked?.base === base ? checked.found : [], [checked, base]);
 }
 
-export function FileLink({ index, children }: { index: number; children: ReactNode }) {
+export function FileLink({ index, card, children }: { index: number; /** A page on a line of its own: its card stands there. */ card?: boolean; children: ReactNode }) {
   const { files, found } = useContext(ChatFileContext);
   const [menu, setMenu] = useState<{ x: number; y: number }>();
   const [error, setError] = useState("");
@@ -115,14 +120,15 @@ export function FileLink({ index, children }: { index: number; children: ReactNo
   function showMenu(x: number, y: number) {
     setMenu({ x, y });
   }
+  const page = card && isHtmlFile(target.item);
   return <>
-    <a href="#" title={target.item.path} onClick={(e) => {
+    {page ? <PageCard item={target.item} host={scope.hostId ?? ""} local={target.item.id === target.item.path} open={() => void act("open")} /> : <a href="#" title={target.item.path} onClick={(e) => {
       e.preventDefault(); e.stopPropagation();
       if (e.ctrlKey || e.metaKey) showMenu(e.clientX, e.clientY);
       else void act("open");
     }} onContextMenu={(e) => {
       e.preventDefault(); e.stopPropagation(); showMenu(e.clientX, e.clientY);
-    }}>{children}</a>
+    }}>{children}</a>}
     {error && <small role="alert">{error}</small>}
     {menu && createPortal(<div className="chat-file-menu" ref={menuRef} role="menu" style={pos ?? { left: menu.x, top: menu.y }}>
       {!scope.remote && <button type="button" role="menuitem" onClick={() => void act("reveal")}>{revealWord()}</button>}
