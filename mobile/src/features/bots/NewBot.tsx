@@ -118,6 +118,8 @@ export default function NewBot() {
   const [initialLook, setInitialLook] = useState(look);
   // A look left in Bot Studio without Save, until Undo takes it back.
   const [restored, restore] = useState<Draft<BotkinLook>>();
+  // The Studio reads `restored` only as it mounts, so taking a look back mounts it anew.
+  const [studioRun, setStudioRun] = useState(0);
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
   const [summary, setSummary] = useState("");
@@ -484,11 +486,15 @@ export default function NewBot() {
         </Group>
         {!!included && !bundlesSupported && <T variant="footnote" color="muted">Update the app on your computer to include these items when creating this bot.</T>}
       </KeyboardAwareScrollView>
-      {picker === "look" && <Studio key={hostId} modal hostId={hostId ?? null} saved={look} restored={restored} options={options} close={close} save={value => {
+      {picker === "look" && <Studio key={hostId + ":" + studioRun} modal hostId={hostId ?? null} saved={look} restored={restored} options={options} close={close} save={value => {
         selection.current++;
         setLook(value);
         close();
-      }} discard={draft => showToast("Changes discarded", "info", { label: "Undo", run: () => { restore(draft); setPicker("look"); } })} />}
+      }} discard={draft => {
+        // Kept at once: a dropped connection closes the Studio, and it comes back with this look.
+        restore(draft);
+        showToast("Changes discarded", "info", { label: "Undo", run: () => { restore(draft); setStudioRun(run => run + 1); setPicker("look"); } });
+      }} />}
     </Sheet>
   );
 }

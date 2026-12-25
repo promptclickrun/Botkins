@@ -244,6 +244,88 @@ test("an older computer is offered characters and ready-made colors only", async
   assert.equal(page.root.findAllByProps({ accessibilityLabel: "Midnight" }).length, 0, "templates need looks-v2");
 });
 
+/** The Bot Studio screen around a stand-in Studio: what it does with a Save. */
+async function screen(t: TestContext) {
+  let finish!: (ok: boolean) => void;
+  let focused = true;
+  let backs = 0;
+  const surroundings = {
+    ...native(),
+    "expo-router": { router: { back: () => backs++ }, useLocalSearchParams: () => ({ id: "bot-1" }), useNavigation: () => ({ isFocused: () => focused }) },
+    "@/data/botLook": looks,
+    "@/state/hooks": { useBot: () => ({ id: "bot-1", name: "Mira" }), usePart: () => undefined },
+    "@/state/link": { api: { "link.setLook": () => new Promise<void>((resolve, reject) => (finish = (ok) => (ok ? resolve() : reject(Error("offline"))))) }, attempt: async (work: Promise<unknown>) => work.catch(() => undefined) },
+  };
+  const module = phoneModule("../src/features/bots/BotStudio", {
+    ...surroundings,
+    "./GenerateAvatar": { useGenerateAvatar: () => ({ shown: false }), generatedArt: () => null },
+    "@/state/avatarGenerator": { useAvatarGenerator: () => ({ yours: [] }) },
+    "./StudioPanel": { StudioPanel: "StudioPanel", TARGET: 44 },
+    "./partMasks": {},
+  });
+  const page = await mount(el(module.default));
+  t.after(() => page.unmount());
+  const root = page.root.root;
+  const button = (title: string) => root.findByProps({ title });
+  return {
+    button,
+    press: (title: string) => act(async () => button(title).props.onPress()),
+    answer: (ok: boolean) => act(async () => finish(ok)),
+    blur: () => (focused = false),
+    backs: () => backs,
+  };
+}
+
+test("nothing leaves during a Save, and a failed one keeps the look", async (t) => {
+  const s = await screen(t);
+  await s.press("Shuffle");
+  await s.press("Save");
+  assert.equal(s.button("Cancel").props.disabled, true);
+  await s.press("Cancel");
+  assert.equal(s.backs(), 0);
+  await s.answer(false);
+  assert.equal(s.button("Cancel").props.disabled, false);
+  assert.equal(s.button("Save").props.disabled, false, "the look is still there to save");
+  await s.press("Save");
+  await s.answer(true);
+  assert.equal(s.backs(), 1);
+});
+
+test("a Save that ends behind another page doesn't close that page", async (t) => {
+  const s = await screen(t);
+  await s.press("Shuffle");
+  await s.press("Save");
+  s.blur();
+  await s.answer(true);
+  assert.equal(s.backs(), 0);
+});
+
+test("only an edited color code counts, a new color drops it, and Save takes a valid one", async (t) => {
+  const s = studio(t);
+  const page = await s.mountIt();
+  await page.tap(50, 60);
+  const code = () => page.root.findByType("TextInput" as never).props;
+  const type = (text: string) => act(async () => code().onChangeText(text));
+  const save = () => page.root.findByProps({ title: "Save" });
+  // Focus, pick a swatch, Done: the old color doesn't come back.
+  await act(async () => code().onFocus?.());
+  await page.press({ accessibilityLabel: "Body color D9463E" });
+  await act(async () => code().onEndEditing());
+  assert.equal(page.look().colors[0], "#d9463e");
+  await type("#123456");
+  await page.press({ accessibilityLabel: "Body color E8743B" });
+  assert.equal(code().value, "#E8743B", "what was typed over the old color is gone");
+  await act(async () => code().onEndEditing());
+  assert.equal(page.look().colors[0], "#e8743b");
+  await type("#12");
+  await act(async () => save().props.onPress());
+  assert.equal((s.saves.at(-1) as { colors: string[] }).colors[0], "#e8743b", "half a code changes nothing");
+  await type("#ABCDEF");
+  await act(async () => save().props.onPress());
+  assert.equal((s.saves.at(-1) as { colors: string[] }).colors[0], "#abcdef");
+  assert.equal(page.look().colors[0], "#abcdef");
+});
+
 // From the fix for a color drag closing the sheet: the bubble color keeps the picker in a sheet.
 test("a color drag holds the bubble sheet still without rebuilding it, which would end the drag", async t => {
   const Bubble = phoneModule("../src/features/bots/BotBubbleColor", {

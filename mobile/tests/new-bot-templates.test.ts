@@ -287,3 +287,20 @@ test("an unsupported creator cannot preload using a different computer's capabil
   assert.deepEqual(calls, [["b", detail, "sample", 2]]);
   assert.equal(name(), "");
 });
+
+test("a look left in Bot Studio comes back with Undo, also after a dropped connection closed it", async t => {
+  const { tree, press } = await editor(t);
+  const toast = () => useApp.getState().toast!;
+  const studio = () => tree.findByType("Studio");
+  const draft = { look: { head: "drip", palette: "mint" }, past: [{ head: "orbit", palette: "original" }] };
+  await press({ accessibilityLabel: "Open Bot Studio" });
+  const first = studio();
+  // The Studio hands its draft over as it goes, which can be before anyone asks for it back.
+  await act(async () => first.props.discard(draft));
+  await act(async () => toast().action!.run());
+  assert.notEqual(studio()._fiber, first._fiber, "it mounts anew, so it reads the draft");
+  assert.equal(studio().props.restored, draft);
+  await press({ accessibilityLabel: "Open Bot Studio" });
+  assert.equal(studio().props.restored, undefined, "opening it normally starts from the look shown");
+});
+

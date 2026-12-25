@@ -2,13 +2,13 @@
 // a panel within thumb reach: Character, Eyes and Colors. A tap on a part of the bot opens its color.
 // An unfolded iPhone Duo, a tablet or a phone on its side puts the bot beside the controls.
 // Leaving without Save, by Cancel, Back or a link elsewhere, offers the look back.
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { Shuffle, Sparkles, Undo2 } from "lucide-react-native";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type GestureResponderEvent, type LayoutChangeEvent, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
-import Animated, { ReduceMotion, useAnimatedStyle, useSharedValue, withSequence, withTiming } from "react-native-reanimated";
+import Animated, { ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withTiming } from "react-native-reanimated";
 import { type BotkinLook, cleanLook, colorsOf, CUSTOM, headName, hostLook, layersOf, type LookOptions, lookOf, randomLook, resolveLook, sameLook } from "@/data/botLook";
 import type { FourColors } from "@/data/lookTemplates";
 import { maskAlpha } from "@/data/pngAlpha";
@@ -40,6 +40,7 @@ export default function BotStudio() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const bot = useBot(id);
   const options = useLookOptions();
+  const navigation = useNavigation();
   const [busy, setBusy] = useState(false);
   const [restored] = useState(() => {
     const draft = left.get(id);
@@ -55,7 +56,8 @@ export default function BotStudio() {
     setBusy(true);
     const done = await attempt(api["link.setLook"](bot.id, hostLook(cleanLook(look), options.capabilities)).then(() => true));
     setBusy(false);
-    if (done) router.back();
+    // A link may have opened a page over the Studio meanwhile; going back would close that one.
+    if (done && navigation.isFocused()) router.back();
     return !!done;
   };
   const discard = (draft: Draft<BotkinLook>) =>
@@ -91,6 +93,7 @@ export function Studio({ saved, restored, options, busy, save, close, discard, h
   modal?: boolean;
 }) {
   const { colors } = useTheme();
+  const reduceMotion = useReducedMotion();
   const [draft, setDraft] = useState(() => restored ?? startDraft(saved));
   const [tab, setTab] = useState<StudioTab>("colors");
   const [part, setPart] = useState(-1);
@@ -98,7 +101,20 @@ export function Studio({ saved, restored, options, busy, save, close, discard, h
   const [market, setMarket] = useState(false);
   const look = draft.look;
   const avatars = useAvatarGenerator(hostId);
-  const change = (next: (from: BotkinLook) => BotkinLook) => setDraft((from) => editDraft(from, next(from.look), sameLook));
+  // Set when Save took the look, so leaving doesn't offer it back. Another edit clears it.
+  const kept = useRef(false);
+  const change = (next: (from: BotkinLook) => BotkinLook) => {
+    kept.current = false;
+    setDraft((from) => editDraft(from, next(from.look), sameLook));
+  };
+  const withColor = (from: BotkinLook, hex: string): BotkinLook => {
+    const four = [...colorsOf(from)] as FourColors;
+    four[part] = hex;
+    return { ...from, palette: CUSTOM, colors: four };
+  };
+  // A valid color code still in its field, which Save takes.
+  const [typedColor, setTypedColor] = useState<string>();
+  const next = typedColor ? withColor(look, typedColor) : look;
   // A face used here reaches the bot only with the Studio's own Save.
   const flow = useGenerateAvatar({
     available: avatars.available, canRefine: avatars.canRefine, scope: avatars.hostId, generate: avatars.generate, save: avatars.save,
@@ -108,25 +124,40 @@ export function Studio({ saved, restored, options, busy, save, close, discard, h
       showToast("Saved to your characters", "success");
     },
   });
-  const changed = !sameLook(look, saved);
-  const back = flow.shown ? flow.close : close;
+  const changed = !sameLook(next, saved);
+  // While it saves, nothing leaves: a save that fails has to find the look still here.
+  const back = () => {
+    if (flow.shown) flow.close();
+    else if (!busy) close();
+  };
   useBackLayer("sheet", () => {
-    flow.close();
+    if (flow.shown) flow.close();
     return true;
-  }, flow.shown);
+  }, flow.shown || !!busy);
 
-  const kept = useRef(false);
+  const gone = useRef(false);
   const latest = useRef({ draft, saved, discard });
   useLayoutEffect(() => {
     latest.current = { draft, saved, discard };
   });
-  useEffect(() => () => {
+  const offerBack = () => {
     const { draft, saved, discard } = latest.current;
     if (!kept.current && draft.past.length && !sameLook(draft.look, saved)) discard?.(draft);
+  };
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      offerBack();
+    };
   }, []);
   const commit = async () => {
+    setDraft((from) => editDraft(from, next, sameLook));
     kept.current = true;
-    if ((await save(look)) === false) kept.current = false;
+    if ((await save(next)) !== false) return;
+    kept.current = false;
+    // A link took the Studio away while it was saving.
+    if (gone.current) offerBack();
   };
 
   const scale = useSharedValue(1);
@@ -140,17 +171,15 @@ export function Studio({ saved, restored, options, busy, save, close, discard, h
     bounce();
   };
 
-  const withColor = (from: BotkinLook, hex: string): BotkinLook => {
-    const four = [...colorsOf(from)] as FourColors;
-    four[part] = hex;
-    return { ...from, palette: CUSTOM, colors: four };
-  };
   const dragFrom = useRef<BotkinLook | null>(null);
   const drag = {
     onDragStart: () => {
       dragFrom.current ??= latest.current.draft.look;
     },
-    onDrag: (hex: string) => setDraft((from) => ({ ...from, look: withColor(from.look, hex) })),
+    onDrag: (hex: string) => {
+      kept.current = false;
+      setDraft((from) => ({ ...from, look: withColor(from.look, hex) }));
+    },
     onDragEnd: (hex: string) => {
       const start = dragFrom.current;
       dragFrom.current = null;
@@ -214,8 +243,8 @@ export function Studio({ saved, restored, options, busy, save, close, discard, h
   const name = drawing ? "Drawing…" : made ? made.name : headName(look.head);
   const hint = !flow.shown ? (options.advanced ? "Tap a part of your bot to color it" : "") : flow.stage === "working" ? (flow.state.refining ? "Refining…" : "") : made ? "" : "Current look";
 
-  const cancel = <Button title="Cancel" variant="secondary" onPress={back} />;
-  const undo = <IconButton icon={Undo2} label="Undo" variant="soft" size={TARGET} disabled={!draft.past.length || flow.shown} onPress={() => { setDraft(undoDraft); bounce(); }} />;
+  const cancel = <Button title="Cancel" variant="secondary" disabled={busy && !flow.shown} onPress={back} />;
+  const undo = <IconButton icon={Undo2} label="Undo" variant="soft" size={TARGET} disabled={!draft.past.length || flow.shown} onPress={() => { kept.current = false; setDraft(undoDraft); bounce(); }} />;
   const keep = <Button title="Save" disabled={!changed || flow.shown} loading={busy} onPress={() => void commit()} />;
   const tabs = !flow.shown && (
     <Segmented
@@ -244,6 +273,7 @@ export function Studio({ saved, restored, options, busy, save, close, discard, h
         pick(withColor(look, hex));
       }}
       {...drag}
+      onTyped={setTypedColor}
       onGenerate={avatars.available && !busy ? flow.begin : undefined}
       onMore={() => setMarket(true)}
     />
@@ -327,7 +357,7 @@ export function Studio({ saved, restored, options, busy, save, close, discard, h
 
   if (!modal) return page;
   return (
-    <Modal visible animationType="slide" presentationStyle="fullScreen" supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]} onRequestClose={back}>
+    <Modal visible animationType={reduceMotion ? "fade" : "slide"} presentationStyle="fullScreen" supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]} onRequestClose={back}>
       <GestureHandlerRootView style={{ flex: 1 }}>{page}</GestureHandlerRootView>
     </Modal>
   );

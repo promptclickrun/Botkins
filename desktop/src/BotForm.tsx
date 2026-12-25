@@ -69,6 +69,11 @@ export default function BotForm({
   const [studio, setStudio] = useState(false);
   // A look left in Bot Studio without Save.
   const [left, setLeft] = useState<Draft<BotLook>>();
+  // Opening it anew starts from the look shown; only Undo takes the left one back.
+  const openStudio = () => {
+    setLeft(undefined);
+    setStudio(true);
+  };
   const [expanded, setExpanded] = useState(false);
   const [showIncluded, setShowIncluded] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -173,11 +178,11 @@ export default function BotForm({
         <div className="botform-body">
           <div className="botform-side">
             <div className="botform-face">
-              <button type="button" className="botform-avatar" aria-label="Open Bot Studio" onClick={() => setStudio(true)}>
+              <button type="button" className="botform-avatar" aria-label="Open Bot Studio" onClick={openStudio}>
                 <BotAvatar look={look} size={120} />
               </button>
               <div className="botform-look-actions">
-                <button type="button" className="set-button" onClick={() => setStudio(true)}><Pencil size={15} /> Customize</button>
+                <button type="button" className="set-button" onClick={openStudio}><Pencil size={15} /> Customize</button>
                 <button type="button" className="set-button" aria-label="Shuffle look" title="Shuffle look" onClick={shuffle}><Shuffle size={16} /></button>
               </div>
               {left && !studio && <StudioLeft undo={() => setStudio(true)} />}

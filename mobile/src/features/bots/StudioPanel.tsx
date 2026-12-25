@@ -3,7 +3,7 @@
 // scroll sideways. `options.advanced` is a computer with "looks-v2": only then are eyes, parts and
 // colors of the person's own on offer, because an older computer refuses to save them.
 import { Plus, Sparkles } from "lucide-react-native";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Platform, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
 import { availableHeads, type BotkinLook, colorsOf, CUSTOM, EYES, KIT_PALETTES, layersOf, type LookOptions, resolveLook } from "@/data/botLook";
 import { useFaces } from "@/data/downloadedFaces";
@@ -36,6 +36,8 @@ export type StudioPanelProps = {
   onDragStart: () => void;
   onDrag: (hex: string) => void;
   onDragEnd: (hex: string) => void;
+  /** The valid color code being typed, or nothing. */
+  onTyped: (hex?: string) => void;
   onGenerate?: () => void;
   onMore: () => void;
 };
@@ -134,7 +136,7 @@ function Eyes({ look, width, height, side, onPick }: StudioPanelProps) {
 }
 
 function Colors(props: StudioPanelProps) {
-  const { look, options, part, onPart, recent, width, height, side, short, onPick, onColor } = props;
+  const { look, options, part, onPart, recent, width, height, side, short, onPick, onColor, onTyped } = props;
   const { colors } = useTheme();
   const four = colorsOf(look);
   const has = partsOf(resolveLook(look).head.id);
@@ -201,7 +203,7 @@ function Colors(props: StudioPanelProps) {
         </View>
       ) : (
         <Body side={side}>
-          <Swatches key={"swatches" + open} name={PARTS[open]} value={four[open]} swatches={swatchesFor(open, recent)} side={side} onColor={onColor} />
+          <Swatches key={"swatches" + open} name={PARTS[open]} value={four[open]} swatches={swatchesFor(open, recent)} side={side} onColor={onColor} onTyped={onTyped} />
           <ColorSliders key={"sliders" + open} label={PARTS[open]} value={four[open]} short={short} onStart={props.onDragStart} onChange={props.onDrag} onEnd={props.onDragEnd} />
         </Body>
       )}
@@ -219,7 +221,7 @@ function Body({ side, children }: { side: boolean; children: ReactNode }) {
   );
 }
 
-function Swatches({ name, value, swatches, side, onColor }: { name: string; value: string; swatches: readonly string[]; side: boolean; onColor: (hex: string) => void }) {
+function Swatches({ name, value, swatches, side, onColor, onTyped }: { name: string; value: string; swatches: readonly string[]; side: boolean; onColor: (hex: string) => void; onTyped: (hex?: string) => void }) {
   const { colors } = useTheme();
   const items = (
     <>
@@ -242,7 +244,7 @@ function Swatches({ name, value, swatches, side, onColor }: { name: string; valu
           </Tap>
         );
       })}
-      <ColorCode name={name} value={value} onEnter={onColor} />
+      <ColorCode name={name} value={value} onEnter={onColor} onTyped={onTyped} />
     </>
   );
   if (side) return <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", paddingHorizontal: 10, paddingVertical: 4 }}>{items}</View>;
@@ -253,17 +255,26 @@ function Swatches({ name, value, swatches, side, onColor }: { name: string; valu
   );
 }
 
-/** The color code at the end of the swatches. It takes effect once the person is done with it. */
-function ColorCode({ name, value, onEnter }: { name: string; value: string; onEnter: (hex: string) => void }) {
+/** The color code at the end of the swatches. Only an edited one counts: Done applies it, and Save takes it. */
+function ColorCode({ name, value, onEnter, onTyped }: { name: string; value: string; onEnter: (hex: string) => void; onTyped: (hex?: string) => void }) {
   const { colors, dark, type } = useTheme();
   const [typed, setTyped] = useState<string>();
+  const [over, setOver] = useState(value);
+  // Another color arrived (a swatch, a slider, Undo): what was typed over the old one goes.
+  if (over !== value) {
+    setOver(value);
+    setTyped(undefined);
+  }
+  const hex = typed === undefined ? null : parseHex(typed);
+  useEffect(() => {
+    onTyped(hex ?? undefined);
+    return () => onTyped(undefined);
+  }, [hex, onTyped]);
   return (
     <TextInput
       value={typed ?? value.toUpperCase()}
-      onFocus={() => setTyped(value.toUpperCase())}
       onChangeText={setTyped}
       onEndEditing={() => {
-        const hex = typed === undefined ? null : parseHex(typed);
         setTyped(undefined);
         if (hex && hex !== value) onEnter(hex);
       }}

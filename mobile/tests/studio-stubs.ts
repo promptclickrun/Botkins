@@ -23,7 +23,7 @@ export const native = (toasts: unknown[][] = []) => ({
   "react-native-gesture-handler": { GestureHandlerRootView: "GestureRoot", GestureDetector: ({ children }: { children: ReactNode }) => children, usePanGesture: () => ({}) },
   "react-native-reanimated": {
     __esModule: true, default: { View: "AnimatedView" }, FadeIn: chain, ReduceMotion: { System: "system" },
-    useSharedValue: (value: number) => ({ value }), useAnimatedStyle: () => ({}), withTiming: (value: number) => value, withSequence: (value: number) => value,
+    useSharedValue: (value: number) => ({ value }), useAnimatedStyle: () => ({}), useReducedMotion: () => false, withTiming: (value: number) => value, withSequence: (value: number) => value,
   },
   "react-native-worklets": { scheduleOnRN: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args) },
   "expo-linear-gradient": { LinearGradient: "LinearGradient" },
@@ -37,6 +37,6 @@ export const native = (toasts: unknown[][] = []) => ({
   "@/state/hooks": { useBot: () => undefined, usePart: () => undefined },
   "@/state/link": { api: {}, attempt: async (work: unknown) => work },
   "@/state/store": { showToast: (...args: unknown[]) => toasts.push(args) },
-  "expo-router": { router: {}, useLocalSearchParams: () => ({}) },
+  "expo-router": { router: {}, useLocalSearchParams: () => ({}), useNavigation: () => ({ isFocused: () => true }) },
   "./FaceMarket": { FaceMarket: "FaceMarket" },
 });

@@ -299,7 +299,7 @@ function BotFields({ state, bot, part, fail }: { state: State; bot: Bot; part: k
     >
       {part === "look" && (
         <>
-          <button type="button" className="bot-look" aria-haspopup="dialog" aria-label="Change character and palette" onClick={() => setStudio(true)}>
+          <button type="button" className="bot-look" aria-haspopup="dialog" aria-label="Change character and palette" onClick={() => { setLeft(undefined); setStudio(true); }}>
             <BotAvatar look={lookOf(bot)} size={132} />
             <span>Change</span>
           </button>

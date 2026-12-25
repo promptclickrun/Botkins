@@ -185,6 +185,23 @@ try {
   await expect(studio).toHaveCount(0);
   await dialog.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(parts.getByRole("radio", { name: "Body color, #3e4f86", exact: true })).toBeVisible();
+  // After Cancel and Shuffle, Customize starts from the look shown, not the one left.
+  await studio.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialog.getByRole("button", { name: "Shuffle look", exact: true }).click();
+  await dialog.getByRole("button", { name: "Customize", exact: true }).click();
+  await expect(studio.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
+  await studio.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialog.getByRole("button", { name: "Customize", exact: true }).click();
+  await tab("Character");
+  await characters.getByRole("radio", { name: "Wisp", exact: true }).click();
+  await tab("Colors");
+  await palettes.getByRole("radio", { name: "Fern", exact: true }).click();
+  await tab("Eyes");
+  await eyes.getByRole("radio", { name: "Wink", exact: true }).click();
+  await tab("Colors");
+  await parts.getByRole("radio", { name: /^Body color/ }).click();
+  await code.fill("#3e4f86");
+  await code.press("Enter");
   await studio.getByRole("button", { name: "Save", exact: true }).click();
   await expect(studio).toHaveCount(0);
   await dialog.getByLabel("Name", { exact: true }).fill("Ranger");
