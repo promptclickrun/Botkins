@@ -2,14 +2,16 @@
 // the work pane. The computer draws the picture; where it can't, the card draws the page itself, small
 // and not to be pressed, and only while the card is on screen (ENERGY.md): off screen, or covered by
 // the pane, its frame is gone and nothing of it runs.
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { FileCode } from "lucide-react";
 import { loadThumbnailUrl, mediaKey } from "./artifactUrls";
-import HtmlFrame from "./HtmlFrame";
 import { readWholePage } from "./shared/htmlFile";
 import { pageLine, pageTitle } from "./shared/pagePreview";
 import type { Artifact } from "./types";
 import { observeVisibleAnimation } from "./visibleAnimation";
+
+// Loaded only to draw a card: everything that shows a reply's text imports this file.
+const HtmlFrame = lazy(() => import("./HtmlFrame"));
 
 /** A larger page isn't read only to draw its card. */
 const LIVE_LIMIT = 2 * 1024 * 1024;
@@ -69,5 +71,5 @@ function LivePicture({ item, local }: { item: Artifact; local: boolean }) {
     }).catch(() => { if (current) setFrame(null); });
     return () => { current = false; drop(); };
   }, []);
-  return frame ? <HtmlFrame frame={frame} height={260} title={pageTitle(item.name)} /> : frame === null ? <FileCode size={30} /> : null;
+  return frame ? <Suspense><HtmlFrame frame={frame} height={260} title={pageTitle(item.name)} /></Suspense> : frame === null ? <FileCode size={30} /> : null;
 }
