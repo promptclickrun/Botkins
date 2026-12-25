@@ -10,7 +10,7 @@ import { pageButtons } from "../src/features/chat/duoActions";
 import { faceLayout } from "../src/features/face/layout/geometry";
 import type { Artifact } from "../src/link/types";
 import type { WindowBox } from "../src/ui/duoLayout";
-import { frameInsets, framePage, frameScript, readFrameMessage } from "../src/ui/frame";
+import { FRAME_GUARD, frameInsets, framePage, frameScript, readFrameMessage } from "../src/ui/frame";
 import { type NativeFoldState, shapeOf } from "../src/ui/shape";
 import { mount, phoneModule } from "./render-phone";
 
@@ -109,20 +109,44 @@ test("the link cuts page calls to their shape", () => {
   assert.throws(() => screenArgs("artifacts.read", ["a", { screen: { ...screen, width: 9 } }]));
 });
 
-test("HtmlFrame keeps its document when the room at its edges changes, and after a late error", async (t) => {
-  const told: string[] = [];
+// The real HtmlFrame, on a web view that records what it is told.
+function htmlFrame(os: "ios" | "android", told: string[] = []) {
   const WebView = forwardRef((props: object, ref) => {
     useImperativeHandle(ref, () => ({ injectJavaScript: (script: string) => told.push(script) }));
     return el("WebView", props);
   });
   globalThis.requestAnimationFrame ??= ((run: (time: number) => void) => setTimeout(() => run(0), 0)) as never;
   globalThis.cancelAnimationFrame ??= ((id: number) => clearTimeout(id)) as never;
-  const { HtmlFrame } = phoneModule("../src/ui/HtmlFrame.tsx", {
-    "expo-router": { router: {} }, "@/features/chat/navigate": {}, "lucide-react-native": { TriangleAlert: "Icon" }, "react-native": { View: "View", Alert: {}, Linking: {} },
+  return phoneModule("../src/ui/HtmlFrame.tsx", {
+    "expo-router": { router: {} }, "@/features/chat/navigate": {}, "lucide-react-native": { TriangleAlert: "Icon" }, "react-native": { View: "View", Alert: {}, Linking: {}, Platform: { OS: os } },
     "react-native-webview": { WebView }, "@/state/hooks": { usePart: () => undefined }, "@/state/link": {}, "@/state/store": {},
     "./faceMotion": { useSeen: () => true }, "./frameCache": {}, "./LoadingGrid": { LoadingGrid: "Grid" }, "./Tap": { Tap: "Tap" }, "./Text": { T: "T" },
     "./theme": { radius: {}, space: {}, slopFor: () => 0, useTheme: () => theme },
-  });
+  }, os).HtmlFrame;
+}
+
+// Android may inject a script after the page's own has run (#1427), so there the guard is part of the page.
+test("Android has the frame's guard in the page's head, and iPhone has it injected", async (t) => {
+  const draw = async (os: "ios" | "android") => {
+    const screen = await mount(el(htmlFrame(os), { frame: "file:g", page: { html: "<script>theirs()</script>", data: null }, height: 480, fill: true, inset: false }));
+    t.after(screen.unmount);
+    await act(async () => { await new Promise((done) => setTimeout(done, 30)); });
+    return screen.root.root.findByType("WebView" as never).props;
+  };
+  const ios = await draw("ios");
+  assert.equal(ios.injectedJavaScriptBeforeContentLoaded, FRAME_GUARD);
+  assert.ok(!ios.source.html.includes(FRAME_GUARD), "iPhone's page is as it was");
+  const android = await draw("android");
+  assert.equal(android.injectedJavaScriptBeforeContentLoaded, undefined);
+  const html: string = android.source.html;
+  assert.ok(html.indexOf("Content-Security-Policy") < html.indexOf(FRAME_GUARD), "after the policy");
+  assert.ok(html.indexOf(FRAME_GUARD) === html.indexOf("<script>") + "<script>".length, "the first script of all");
+  assert.ok(html.indexOf(FRAME_GUARD) < html.indexOf("theirs()"), "before anything of the bot's");
+});
+
+test("HtmlFrame keeps its document when the room at its edges changes, and after a late error", async (t) => {
+  const told: string[] = [];
+  const HtmlFrame = htmlFrame("ios", told);
   const page = { html: "<p>x</p>", data: null };
   let settled = 0;
   const draw = (top: number, bottom: number) => el(HtmlFrame, { frame: "file:a", page, height: 480, fill: true, inset: false, top, bottom, onSettled: () => settled++ });

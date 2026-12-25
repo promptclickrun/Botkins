@@ -6,7 +6,7 @@ import { router } from "expo-router";
 import { openChat } from "@/features/chat/navigate";
 import { AppWindow, Maximize2, RefreshCw, TriangleAlert } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Linking, View, type ViewInstance } from "react-native";
+import { Alert, Linking, Platform, View, type ViewInstance } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { usePart } from "@/state/hooks";
 import { api } from "@/state/link";
@@ -167,10 +167,13 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
     return () => clearTimeout(timer);
   }, [phase, page]);
 
+  // Android injects a script from `onPageStarted`, which can come after the page's own has run (#1427):
+  // there the guard is in the page's head.
+  const inHead = Platform.OS === "android";
   // The document is built once for a page: a change of theme, or of the room at its edges (a fold, a
   // turn), is told to the page, which stays as it is with what the person did in it.
   const built = useRef<{ page: LoadedFrame; fill: boolean; html: string } | null>(null);
-  if (page && (built.current?.page !== page || built.current.fill !== !!fill)) built.current = { page, fill: !!fill, html: framePage(page.html, page.data, theme, { fill, top, bottom }) };
+  if (page && (built.current?.page !== page || built.current.fill !== !!fill)) built.current = { page, fill: !!fill, html: framePage(page.html, page.data, theme, { fill, top, bottom, guard: inHead }) };
   useEffect(() => {
     if (phase === "ready") web.current?.injectJavaScript(frameScript({ type: "theme", ...theme }));
   }, [theme, phase]);
@@ -332,7 +335,7 @@ export function HtmlFrame({ frame, height, title, onAnswer, fill, inset = true, 
           onShouldStartLoadWithRequest={(request) => allowsLoad(request.url, request.isTopFrame !== false)}
           onOpenWindow={() => {}}
           // In every frame, not only the page's own: see FRAME_GUARD.
-          injectedJavaScriptBeforeContentLoaded={FRAME_GUARD}
+          injectedJavaScriptBeforeContentLoaded={inHead ? undefined : FRAME_GUARD}
           injectedJavaScriptBeforeContentLoadedForMainFrameOnly={false}
           onMessage={onMessage}
           onError={(event) => {

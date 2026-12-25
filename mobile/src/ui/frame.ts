@@ -31,7 +31,8 @@ export const FRAME_CSP = [
 /**
  * Runs at the start of every frame of a view, before any of the page's code: the policy above has no
  * word for peer-to-peer connections (WebRTC), so the ways to open one are removed, here and in any
- * frame the page makes (a blank frame would otherwise have its own).
+ * frame the page makes (a blank frame would otherwise have its own). iPhone injects it. Android may
+ * inject a script after the page's own has run, so there `framePage` puts it in the page's head.
  */
 export const FRAME_GUARD = String.raw`(() => {
   for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCSessionDescription", "RTCIceCandidate", "WebSocket", "EventSource", "WebTransport", "Worker", "SharedWorker"]) {
@@ -494,7 +495,7 @@ export function fillBridge(template: string, values: Record<string, string>): st
   return template.replace(/__([A-Z]+)__/g, (marker, name: string) => (Object.hasOwn(values, name) ? values[name]! : marker));
 }
 
-export function framePage(html: string, data: unknown, theme: FrameTheme, options: { fill?: boolean; top?: number; bottom?: number } = {}): string {
+export function framePage(html: string, data: unknown, theme: FrameTheme, options: { fill?: boolean; top?: number; bottom?: number; guard?: boolean } = {}): string {
   const look: FrameLook = frameLook(html);
   const vars = Object.entries(theme.colors)
     .filter(([name, value]) => /^--[a-z-]+$/.test(name) && /^[#(),.%\sa-zA-Z0-9-]*$/.test(value))
@@ -507,6 +508,9 @@ export function framePage(html: string, data: unknown, theme: FrameTheme, option
     schemeMeta(html) +
     "<style>:root{" + vars + "}" + BASE_STYLE + lookStyle(look, theme.mode) + (options.fill ? ":where(html[data-bk-ground]){background:transparent}" : "html{overflow:hidden}") + "</style>" +
     (options.fill ? '<style id="botkins-insets">' + frameInsets(options.top, options.bottom) + "</style>" : "") +
+    // Where the web view can't be relied on to inject FRAME_GUARD before the page's own code, it is part
+    // of the page (Android, #1427).
+    (options.guard ? "<script>" + FRAME_GUARD + "</script>" : "") +
     // The guard runs in a script of its own, so nothing in the bridge's script can stop it.
     "<script>" + NESTED_FRAME_GUARD + "</script>" +
     "<script>" + fillBridge(BRIDGE, { DATA: inlineJson(data), MODE: JSON.stringify(theme.mode), LOOK: JSON.stringify(look) }) + "</script>";
