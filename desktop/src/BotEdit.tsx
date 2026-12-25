@@ -230,7 +230,7 @@ export function BotEditDetail({ state, bot, actions, detail, proactiveSetup, rou
         </>
       )}
       {detail === "voice" && <BotVoiceCard bot={bot} showVoiceContext={may.voiceContext} />}
-      {(detail === "look" || detail === "identity" || detail === "instructions") && <BotFields key={detail} state={state} bot={bot} part={detail} fail={actions.fail} />}
+      {(detail === "look" || detail === "identity" || detail === "instructions") && <BotFields key={bot.id + detail} state={state} bot={bot} part={detail} fail={actions.fail} />}
       {detail === "vault" && <BotCredentials bot={bot} />}
       {detail === "memory" && <section className="profile-card"><BotMemory bot={bot} state={state} /></section>}
       {(detail === "files" || detail === "personality") && (

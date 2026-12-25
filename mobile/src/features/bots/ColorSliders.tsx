@@ -1,6 +1,7 @@
 // A color in three horizontal sliders: Color, Strength and Brightness. A drag runs on the UI
 // thread: the thumb follows the finger every frame, and `onChange` hears about it at most every
 // CHANGE_MS (and once more when the finger lifts), so the big bot's repaint never slows the drag.
+// A touch on a slider is the slider's until it lifts.
 import { LinearGradient } from "expo-linear-gradient";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
@@ -119,7 +120,6 @@ function Row({ part, name, label, step, shared, at, thumb, colors, height, emit,
   };
   const pan = usePanGesture({
     minDistance: 0,
-    failOffsetY: [-14, 14],
     onBegin: (event) => {
       "worklet";
       scheduleOnRN(start);
