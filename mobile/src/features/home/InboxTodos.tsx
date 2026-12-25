@@ -5,14 +5,14 @@ import { Alert, StyleSheet, View } from "react-native";
 import { settingsOnline, settingsTarget } from "@/features/settings/SettingsGate";
 import { useHostView } from "@/features/settings/useFleet";
 import type { InboxTodo, InboxTodoRequest, InboxTodoView } from "@/link/types";
-import { callHost, hostView } from "@/state/link";
+import { callHost, hostView, wakeShortcutHost } from "@/state/link";
 import { useApp } from "@/state/store";
 import { can } from "@/state/team";
 import { useAppActive } from "@/state/useAppActive";
 import { Button, Field, Segmented, Sheet, space, T, Tap, useOnShow, useTheme } from "@/ui";
 import { Modal } from "@/ui/Modal";
 import {
-  ACCESS_LINES, TITLE_MAX, accessOf, assignWords, completeRequest, createLatest, draftOf, previewItems,
+  ACCESS_LINES, LIST_RETRY_MS, TITLE_MAX, UNREACHABLE, accessOf, assignWords, completeRequest, createLatest, draftOf, isUnreachable, previewItems,
   removedSharing, saveRequest, todoError, todoGate, type Access, type Reminder, type TodoDraft, type TodoGate,
 } from "./inboxTodoLogic";
 
@@ -77,22 +77,25 @@ export function InboxTodos({ newItem = 0, consumed: page }: { newItem?: number; 
     <T style={{ flex: 1 }} accessibilityLiveRegion="polite">Connecting to {name}…</T>
     <Button title="Cancel" variant="secondary" onPress={cancel} />
   </View> : null;
-  return <List key={JSON.stringify([gate.key, host.pairing?.deviceId])} scope={gate} name={name} online={online} newItem={newItem} consumed={consumed} />;
+  return <List key={JSON.stringify([gate.key, host.pairing?.deviceId])} scope={gate} name={name} online={online} away={host.link === "offline"} newItem={newItem} consumed={consumed} />;
 }
 
 type Editor = { item?: InboxTodo; draft: TodoDraft; now: number };
 const date = (at: number) => new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const line = { flexDirection: "row", alignItems: "center", gap: space.sm } as const;
 
-function List({ scope, name, online, newItem, consumed }: {
-  scope: Extract<TodoGate, { kind: "ready" }>; name: string; online: boolean; newItem: number; consumed: { current: number };
+function List({ scope, name, online, away, newItem, consumed }: {
+  scope: Extract<TodoGate, { kind: "ready" }>; name: string; online: boolean; away: boolean; newItem: number; consumed: { current: number };
 }) {
   const { colors } = useTheme();
   const { hostId, key } = scope;
   const visible = useAppActive(useOnShow());
   const [view, setView] = useState<InboxTodoView>();
   const [editor, edit] = useState<Editor>();
-  const [error, setError] = useState("");
+  const [failure, setError] = useState("");
+  // List calls in a row that didn't reach the computer. A short failure isn't shown: the list is read again first.
+  const [misses, setMisses] = useState(0);
+  const error = failure || (misses > LIST_RETRY_MS.length || (misses && away) ? UNREACHABLE : "");
   const [busy, setBusy] = useState(false);
   const [undo, setUndo] = useState<InboxTodo>();
   const [latest] = useState(createLatest);
@@ -102,19 +105,22 @@ function List({ scope, name, online, newItem, consumed }: {
     if (!live.current || writing.current || key !== currentKey()) return;
     const apply = latest.start(key);
     const write = request.op !== "list";
-    if (write) { writing.current = true; setBusy(true); }
+    if (write) { writing.current = true; setBusy(true); setMisses(0); }
     try {
       const result = await callHost<InboxTodoView>(hostId, "inboxTodos", request);
       if (!apply(currentKey())) return;
       setView(result);
       setError("");
+      setMisses(0);
       if (write) {
         edit(undefined);
         setUndo(request.op === "complete" && request.done ? result.items.find(item => item.id === request.id) : undefined);
       }
     } catch (e) {
       if (!apply(currentKey())) return;
+      if (!write && isUnreachable(e)) { setMisses(n => n + 1); return; }
       const problem = todoError(e);
+      setMisses(0);
       setError(problem.text);
       if (problem.stale) setUndo(undefined);
     } finally {
@@ -126,7 +132,13 @@ function List({ scope, name, online, newItem, consumed }: {
     live.current = true;
     return () => { live.current = false; latest.reset(); };
   }, [latest]);
-  useEffect(() => { if (visible && online) refresh(); }, [visible, online, refresh]);
+  useEffect(() => { if (visible && online) { setMisses(0); refresh(); } }, [visible, online, refresh]);
+  useEffect(() => {
+    const wait = LIST_RETRY_MS[misses - 1];
+    if (!wait || !visible || !online) return;
+    const timer = setTimeout(refresh, wait);
+    return () => clearTimeout(timer);
+  }, [misses, visible, online, refresh]);
   useEffect(() => {
     if (!undo) return;
     const timer = setTimeout(() => setUndo(undefined), 8000);
@@ -141,12 +153,12 @@ function List({ scope, name, online, newItem, consumed }: {
     open();
   }, [consumed, newItem, open]);
   const close = () => { if (!writing.current) { edit(undefined); if (error) refresh(); } };
-  const rows = online ? view?.items ?? [] : [];
+  const rows = away ? [] : view?.items ?? [];
   const bots = view?.bots ?? [];
   const toggle = (item: InboxTodo) => void call(completeRequest(item, !item.done));
   const retry = <View style={line}><T accessibilityRole="alert" color="danger" style={{ flex: 1 }}>{error}</T>
-    <Button title="Refresh" variant="secondary" onPress={() => { close(); if (!editor) refresh(); }} /></View>;
-  if (!rows.length && !error && !editor) return online && view ? <T color="muted">No to-dos yet.</T> : null;
+    <Button title="Refresh" variant="secondary" onPress={() => { if (away) wakeShortcutHost(hostId); close(); if (!editor) refresh(); }} /></View>;
+  if (!rows.length && !error && !editor) return !away && view ? <T color="muted">No to-dos yet.</T> : null;
   const item = editor?.item;
   const draft = editor?.draft;
   const update = (patch: Partial<TodoDraft>) => { if (editor && !busy) edit({ ...editor, draft: { ...editor.draft, ...patch } }); };
@@ -176,7 +188,7 @@ function List({ scope, name, online, newItem, consumed }: {
       const Check = row.done ? CheckCircle2 : Circle;
       const detail = access.label + (row.remindAt && !row.done ? " · " + date(row.remindAt) : "");
       return <View key={row.id} style={[line, { borderBottomColor: colors.line, borderBottomWidth: StyleSheet.hairlineWidth }]}>
-        <Tap accessibilityRole="checkbox" accessibilityState={{ checked: row.done }} accessibilityLabel={row.title} hitSlop={0} disabled={busy}
+        <Tap accessibilityRole="checkbox" accessibilityState={{ checked: row.done }} accessibilityLabel={row.title} hitSlop={0} disabled={busy || !online}
           style={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }} onPress={() => toggle(row)}>
           <Check size={24} color={row.done ? colors.accent : colors.muted} />
         </Tap>
