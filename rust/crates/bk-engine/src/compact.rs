@@ -439,14 +439,18 @@ impl TurnEngine {
         let summary = self.ask_model(ws, ask).await.map(|reply| js::head(js::trim(&reply.text), SUMMARY_CHARS).to_owned()).unwrap_or_default();
         if !summary.is_empty() && turn.is_live() && !ws.is_closing() {
             let taken = self.hand_over(ws, turn, &summary).await;
-            if let Some(chat) = ws.write().chat_mut(&turn.chat_id) {
+            // Stopped meanwhile: the chat stays as it was, with its session.
+            let goes_on = turn.is_live() && !ws.is_closing();
+            if let Some(chat) = ws.write().chat_mut(&turn.chat_id).filter(|_| goes_on) {
                 chat.extra.put("compacted", json!({"text": summary, "through": through}));
                 if !taken {
                     chat.extra.put("restartSession", true);
                 }
                 chat.extra.shift_remove("context");
             }
-            self.stale_prompts(ws, &turn.chat_id);
+            if goes_on {
+                self.stale_prompts(ws, &turn.chat_id);
+            }
         }
         let mut held = turn.state();
         if held.intent == INTENT {
@@ -469,7 +473,10 @@ impl TurnEngine {
         }
         let opening = Opening { bot: turn.bot_id.clone(), holder: Holder::Chat, speaks: true, compacts: false, hears: Hears::Context, apart: false };
         let Ok(session) = within(TIMEOUT, self.open_session(ws, turn, opening)).await else { return false };
-        let taken = within(RESUME_TIMEOUT, session.compact(Some(summary))).await;
+        // The engine and the tool servers may still have to start, as they would for the turn itself.
+        let _ = tokio::time::timeout(TIMEOUT, session.get_ready(turn.cancel.clone())).await;
+        let taken =
+            if turn.is_live() && !ws.is_closing() { within(RESUME_TIMEOUT, session.compact(Some(summary))).await } else { Err(Error::new("Stopped.").into()) };
         if taken.is_err() {
             session.abort().await;
         }

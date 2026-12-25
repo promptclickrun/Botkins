@@ -109,13 +109,15 @@ fn checkpoint(body: &mut Value, api: Api) -> Option<(Vec<Step>, usize)> {
 fn text_of(item: &Value) -> String {
     match item.at("content") {
         Value::String(text) => text.clone(),
-        content => content.as_array().into_iter().flatten().filter_map(|part| part.text("text")).collect(),
+        content => content.as_array().into_iter().flatten().filter_map(|part| part.text("text")).collect::<Vec<_>>().join("\n"),
     }
 }
 
 /// Whether a request asks for a summary, and the newest thing it holds before that.
 fn summary_of(body: &Value, api: Api) -> Option<Option<Covers>> {
-    let mut items = body.list(list(api));
+    // What the engine says in between is no part of the conversation.
+    let items: Vec<&Value> = body.list(list(api)).iter().filter(|item| !is_system(item)).collect();
+    let mut items = items.as_slice();
     let mut take = |starts: &[&str]| {
         let (last, rest) = items.split_last()?;
         let found = last.text("role") == Some("user") && starts.iter().any(|start| text_of(last).starts_with(start));
@@ -123,7 +125,7 @@ fn summary_of(body: &Value, api: Api) -> Option<Option<Covers>> {
     };
     take(&[SUMMARY_NUDGE]);
     take(&SUMMARY_PROMPTS)?;
-    let newest = items.last().unwrap_or(&Value::Null);
+    let newest = items.last().copied().unwrap_or(&Value::Null);
     let call = match api {
         Api::Chat => newest.text("tool_call_id"),
         Api::Responses => newest.text("call_id").filter(|_| newest.text("type") == Some("function_call_output")),
@@ -261,6 +263,8 @@ mod tests {
         assert_eq!(covers(messages, Api::Messages).await, Some(Some(Covers::Call("c3".into()))));
         let words = json!({"messages": [{"role": "assistant", "content": "Done."}, {"role": "user", "content": prompt}]});
         assert_eq!(covers(words, Api::Chat).await, Some(Some(Covers::Text("Done.".into()))));
+        let told = json!({"messages": [{"role": "user", "content": [{"type": "text", "text": "ok"}, {"type": "text", "text": "<system-update>"}]}, {"role": "system", "content": "x"}, {"role": "user", "content": prompt}, {"role": "system", "content": "y"}]});
+        assert_eq!(covers(told, Api::Messages).await, Some(Some(Covers::Text("ok\n<system-update>".into()))));
         assert_eq!(covers(json!({"messages": [{"role": "user", "content": "Please summarize"}]}), Api::Chat).await, None);
     }
 

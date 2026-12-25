@@ -49,8 +49,9 @@ struct Seen {
     files: Vec<usize>,
     /// It starts with a summary of what came before.
     compacted: bool,
-    /// What it has of the conversation beside that summary, as text.
+    /// What it has of the conversation beside that summary, as text, and in tokens.
     kept: String,
+    kept_tokens: usize,
 }
 
 impl std::fmt::Debug for Seen {
@@ -59,12 +60,7 @@ impl std::fmt::Debug for Seen {
         write!(
             f,
             "{} {kind} {} tokens, compacted {}, kept {}, refused {}, files {:?}",
-            self.model,
-            self.tokens,
-            self.compacted,
-            self.kept.len() / 4,
-            self.refused,
-            self.files
+            self.model, self.tokens, self.compacted, self.kept_tokens, self.refused, self.files
         )
     }
 }
@@ -78,11 +74,12 @@ fn text_of(message: &Value) -> String {
     }
 }
 
-/// A model of the tests: its window, and the most one prompt may hold when that is less.
+/// A model of the tests: its window, the most one prompt may hold when that is less, and the bytes it counts a token for.
 #[derive(Clone, Copy)]
 struct Model {
     window: usize,
     prompt: Option<usize>,
+    bytes: usize,
 }
 
 impl Model {
@@ -92,7 +89,7 @@ impl Model {
 }
 
 fn plain(window: usize) -> Model {
-    Model { window, prompt: None }
+    Model { window, prompt: None, bytes: 4 }
 }
 
 /// A model that only talks, in another format than chat completions.
@@ -102,7 +99,8 @@ fn talks(log: &Log, api: Api, request: &Value) -> Response {
     let kept = whole.split_once("<recent-context>").filter(|_| compacted).map_or("", |(_, kept)| kept).to_owned();
     let summary = whole.contains("MUST use this format");
     let tokens = whole.len() / 4;
-    log.lock().expect("the log").push(Seen { model: format!("{api:?}"), tokens, summary, refused: false, files: Vec::new(), compacted, kept });
+    let (model, kept_tokens) = (format!("{api:?}"), kept.len() / 4);
+    log.lock().expect("the log").push(Seen { model, tokens, summary, refused: false, files: Vec::new(), compacted, kept, kept_tokens });
     let reply = said(api, "m", if summary { SUMMARY } else { "Done." });
     Response::builder().header("content-type", "text/event-stream").body(Body::from(reply)).expect("a response")
 }
@@ -146,12 +144,12 @@ async fn serve(models: Vec<Model>, files: usize, log: Log) -> String {
         async move {
             let request: Value = serde_json::from_slice(&body).unwrap_or_default();
             let model = request["model"].as_str().unwrap_or_default().to_owned();
-            let window = models.iter().find(|each| each.id() == model).map_or(0, |each| each.prompt.unwrap_or(each.window));
+            let (window, bytes) = models.iter().find(|each| each.id() == model).map_or((0, 4), |each| (each.prompt.unwrap_or(each.window), each.bytes));
             if request["input"].is_array() {
                 return talks(&log, Api::Responses, &request);
             }
             let messages = request["messages"].as_array().cloned().unwrap_or_default();
-            let tokens = (request["messages"].to_string().len() + request["tools"].to_string().len()) / 4;
+            let tokens = (request["messages"].to_string().len() + request["tools"].to_string().len()) / bytes;
             let last = messages.last().cloned().unwrap_or_default();
             let said = text_of(&last);
             let whole = messages.iter().map(text_of).collect::<Vec<_>>().join("\n");
@@ -167,6 +165,7 @@ async fn serve(models: Vec<Model>, files: usize, log: Log) -> String {
                 files: (0..files).filter(|at| whole.contains(&format!("start-{at}.")) && whole.contains(&format!("end-{at}."))).collect(),
                 compacted: !start.is_empty(),
                 kept: kept.to_owned(),
+                kept_tokens: kept.len() / bytes,
             });
             if refused {
                 let error =
@@ -316,7 +315,7 @@ async fn chat(dir: &Path, window: usize, trigger: u64, files: usize, size: usize
 fn assert_kept(seen: &[Seen], window: usize, percent: usize, file: usize, what: &str) {
     assert!(seen.iter().all(|seen| !seen.refused), "{what}: a request was too large");
     let first = seen.iter().position(|seen| seen.compacted).unwrap_or_else(|| panic!("{what}: never compacted"));
-    let (tokens, most) = (seen[first].kept.len() / 4, window * percent / 100);
+    let (tokens, most) = (seen[first].kept_tokens, window * percent / 100);
     println!("{what}: kept {tokens} of {most} tokens");
     assert!(tokens <= most * 105 / 100 && tokens + file * 5 / 4 >= most * 90 / 100, "{what}: kept {tokens} tokens, and the setting says {most}");
     let files = &seen[first].files;
@@ -480,7 +479,7 @@ async fn a_summary_that_is_there_already_keeps_the_same_share() {
 async fn the_settings_count_from_what_a_prompt_may_hold() {
     let _turn = ONE_AT_A_TIME.lock().await;
     let dir = tempfile::tempdir().expect("a folder");
-    let model = Model { window: 400_000, prompt: Some(200_000) };
+    let model = Model { window: 400_000, prompt: Some(200_000), bytes: 4 };
     let rig = rig(dir.path(), &[model], 50, 40, 16_000).await;
     rig.open(model).await;
     for turn in 0..8 {
@@ -511,7 +510,79 @@ async fn a_summary_is_taken_in_every_format() {
         let seen = rig.log.lock().expect("the log").clone();
         assert!(seen.iter().all(|seen| !seen.summary), "{api:?}: no model is asked for it");
         let last = seen.last().expect("a request");
-        let tokens = last.kept.len() / 4;
+        let tokens = last.kept_tokens;
         assert!(last.compacted && tokens > 34_000 && tokens < 42_000, "{api:?}: kept {tokens} tokens");
+    }
+}
+
+/// A message of the person that is larger than the share, and is already in the summary when it is sent: the model has
+/// it whole.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the engine, which it downloads"]
+async fn a_message_larger_than_the_share_is_there_for_its_answer() {
+    let _turn = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().expect("a folder");
+    let model = plain(64_000);
+    let (rig, log) = chat(dir.path(), model.window, 50, 10, 8_000).await;
+    for turn in 0..3 {
+        rig.say(model, turn, &format!("read {} to {}", turn * 2, turn * 2 + 1)).await;
+    }
+    let long = format!("Begins here. {}Ends here.", "word ".repeat(15_000));
+    rig.say(model, 3, &long).await;
+    println!("{}", shown(&log));
+    let last = log.lock().expect("the log").iter().rfind(|seen| !seen.summary).expect("a request").clone();
+    assert!(last.compacted && !last.refused && last.kept.contains(&long), "kept {} tokens", last.kept_tokens);
+}
+
+/// One result larger than the share, and a turn whose results are more than it: what was asked and the newest result
+/// are there, and the chat goes on.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the engine, which it downloads"]
+async fn what_a_turn_was_asked_stays_when_its_results_fill_the_share() {
+    let _turn = ONE_AT_A_TIME.lock().await;
+    for (window, size, before, asked) in [(32_000, 40_000, "read 0 to 0", "read 1 to 1"), (64_000, 16_000, "read 0 to 0", "read 1 to 9")] {
+        let dir = tempfile::tempdir().expect("a folder");
+        let model = plain(window);
+        let (rig, log) = chat(dir.path(), window, 50, 10, size).await;
+        rig.say(model, 0, before).await;
+        rig.say(model, 1, asked).await;
+        println!("{window}\n{}", shown(&log));
+        let last = log.lock().expect("the log").iter().rfind(|seen| !seen.summary).expect("a request").clone();
+        let (share, newest) = (window / 5, asked.rsplit(' ').next().expect("a file"));
+        assert!(last.compacted && !last.refused, "{window}: {last:?}");
+        assert!(last.kept.contains(&format!("[User]: {asked}")), "{window}: what was asked is there");
+        assert!(last.kept.contains(&format!("start-{newest}.")), "{window}: the newest result is there");
+        assert!(last.kept_tokens <= share * 105 / 100 && last.kept_tokens >= share / 2, "{window}: kept {} of {share}", last.kept_tokens);
+    }
+}
+
+/// Text of which a token is two bytes, near the end of the window: the share is counted as the model counts, also
+/// after a restart, and nothing is too large.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the engine, which it downloads"]
+async fn dense_text_is_counted_as_the_model_counts_it() {
+    let _turn = ONE_AT_A_TIME.lock().await;
+    for keep in [20, 80] {
+        let dir = tempfile::tempdir().expect("a folder");
+        let model = Model { bytes: 2, ..plain(200_000) };
+        let mut one = rig(dir.path(), &[model], 95, 70, 8_000).await;
+        one.keep = keep;
+        one.open(model).await;
+        // Up to about 70 percent, then a restart, and on past the set point.
+        for turn in 0..30 {
+            one.say(model, turn, &format!("read {turn} to {turn}")).await;
+        }
+        let mut seen = one.turns(model);
+        one.host.shutdown().await;
+        drop(one);
+        let mut two = rig(dir.path(), &[model], 95, 70, 8_000).await;
+        two.keep = keep;
+        two.open(model).await;
+        for turn in 30..60 {
+            two.say(model, turn, &format!("read {turn} to {turn}")).await;
+        }
+        println!("{}", shown(&two.log));
+        seen.extend(two.turns(model));
+        assert_kept(&seen, model.window, keep as usize, 4_000, &format!("dense, {keep}%"));
     }
 }

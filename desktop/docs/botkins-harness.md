@@ -217,7 +217,8 @@ regular tool list. Restricted sources-only turns, Botkins legacy and other harne
     all its chats and cuts each kept result to 1,250 characters, so the host in Rust sets that to 0 and
     writes the kept part itself (`rust/crates/bk-next/src/kept.rs`): as a request passes the gateway, the
     checkpoint gets the chat's newest messages from the engine, results whole, up to `keepPercent` of what
-    its own model takes in one prompt. How much that was is kept with the chat, so every later request
+    its own model takes in one prompt. The person's latest message and the newest piece
+    always stay, with results cut to fit. How much that was is kept with the chat, so every later request
     starts with the same text. After a rest, the summary goes to the engine's `/compact`, and the same
     session goes on. A model's prompt limit, where it is less than the window, is the engine's
     `limit.input`.

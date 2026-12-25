@@ -566,11 +566,11 @@ impl GatewayPort for Plans {
         state.lock().unwrap_or_else(PoisonError::into_inner).kept.clone()
     }
 
-    fn note_kept(&self, bridge: &str, kept: Value) {
+    fn note_kept(&self, bridge: &str, kept: Value, now: bool) {
         let Some(gateway) = self.running() else { return };
         if let Some(state) = gateway.contexts().state(bridge) {
             state.lock().unwrap_or_else(PoisonError::into_inner).kept = Some(kept);
-            gateway.contexts().keep(bridge, true);
+            gateway.contexts().keep(bridge, now);
         }
     }
 

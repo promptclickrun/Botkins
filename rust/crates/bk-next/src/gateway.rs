@@ -96,11 +96,11 @@ pub trait GatewayPort: Send + Sync + 'static {
     /// keeps exactly that line even on a later turn when the meter is switched off.
     fn context(&self, _bridge: &str, _settings: Value) {}
     fn delete_context(&self, _bridge: &str) {}
-    /// How much of a chat its last compaction kept, as the session noted it. Kept with the chat's context.
+    /// What the session noted of its compactions. Kept with the chat's context: written now, or soon.
     fn kept(&self, _bridge: &str) -> Option<Value> {
         None
     }
-    fn note_kept(&self, _bridge: &str, _kept: Value) {}
+    fn note_kept(&self, _bridge: &str, _kept: Value, _now: bool) {}
     fn meter_line(&self, _bridge: &str, _id: &str, line: Option<String>) -> Option<String> {
         line
     }

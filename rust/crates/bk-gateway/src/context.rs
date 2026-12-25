@@ -52,8 +52,8 @@ pub struct ContextState {
     pub meter: IndexMap<String, String>,
     /// `{ compaction, contextWindow, temporary }`, set when the session opens.
     pub settings: Option<Value>,
-    /// How much of the conversation its last compaction kept, in the session's own terms: every request
-    /// from then on starts the same, also after a restart.
+    /// How much of the conversation its last compaction kept and how large its last request was, in the
+    /// session's own terms: every request from then on starts the same, also after a restart.
     pub kept: Option<Value>,
     /// When it last reached the model, in ms; 0 for never.
     pub last_at: i64,

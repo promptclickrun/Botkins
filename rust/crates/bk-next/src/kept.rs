@@ -11,7 +11,7 @@
 
 use std::{collections::VecDeque, sync::Arc};
 
-use bk_base::{Json, json::truthy};
+use bk_base::Json;
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -33,15 +33,21 @@ const CLOSES: &str = "\n</conversation-checkpoint>";
 /// What the engine leaves of a result, in characters. Only one that has to stay and doesn't fit is cut here.
 const SHORT: usize = 1_250;
 const CUT: &str = "\n[truncated]";
+/// Stands between the person's message and the newest part of a long turn.
+const GAP: &str = "[Botkins: steps in between are left out here.]";
 /// The window the engine is told of a model that names none.
 const UNKNOWN_WINDOW: u64 = 128_000;
-/// Bytes of a request for one token: what English and code come to, until the chat's last request has
-/// told what its own text comes to, and how far from that it can be.
+/// Bytes of text for one token: what English and code come to, and dense text, until the chat's last request
+/// has told what its own text comes to.
 const BYTES_PER_TOKEN: f64 = 3.5;
-const DENSITIES: std::ops::RangeInclusive<f64> = 2.5..=4.5;
-/// A chat has at least this share of its window to go on with, in percent, before it is compacted again:
-/// what the settings leave between the two of them.
-const HEADWAY: f64 = 10.0;
+const DENSE: f64 = 2.0;
+/// What a measurement can say. One below that isn't about the text.
+const MEASURED: std::ops::RangeInclusive<f64> = 1.0..=4.5;
+/// What one step of a turn adds, in tokens. A chat that starts closer than that to its set point is
+/// compacted again at once.
+const STEP: f64 = 4_000.0;
+/// The share of the window's room that is used when something has to stay: text isn't equally dense everywhere.
+const SURE: f64 = 0.9;
 /// The least that is kept, in tokens, as in the setting's own sum (`config::keep_recent_tokens`).
 const LEAST: f64 = 4_000.0;
 /// How many messages are asked for at once; fewer when so many are too large for one answer.
@@ -70,6 +76,16 @@ struct Piece {
 impl Piece {
     fn len(&self) -> usize {
         self.text.len() + self.result.as_ref().map_or(0, |(_, texts)| texts.iter().map(|text| text.len() + 1).sum()) + 2
+    }
+
+    /// Leaves the two ends of a piece that is larger than the window's room.
+    fn shorten(&mut self, most: usize) {
+        if self.len() <= most {
+            return;
+        }
+        let whole = written(std::slice::from_ref(self));
+        let half = most.saturating_sub(CUT.len() + 3) / 2;
+        (self.text, self.result) = (format!("{}{CUT}\n{}", head(&whole, half), tail(&whole, half)), None);
     }
 }
 
@@ -148,6 +164,10 @@ fn pieces(message: &Value) -> Vec<Piece> {
     }
 }
 
+fn by_person(message: &Value) -> bool {
+    message.text("type") == Some("user")
+}
+
 /// The messages of an engine session, the newest first, from a place in it.
 struct Walk {
     api: Arc<EngineApi>,
@@ -172,6 +192,16 @@ impl Walk {
             }
         }
         last
+    }
+
+    /// The next message of the person.
+    async fn person(&mut self) -> Result<Option<Value>, ApiError> {
+        if let Some(found) = self.held.iter().find(|message| by_person(message)) {
+            return Ok(Some(found.clone()));
+        }
+        let Some(cursor) = &self.cursor else { return Ok(None) };
+        let page = self.api.get(&format!("{}?type=user&limit=1&cursor={}", self.path, segment(cursor)), None, CALL).await?;
+        Ok(page.list("data").first().cloned())
     }
 
     async fn next(&mut self) -> Result<Option<Value>, ApiError> {
@@ -236,18 +266,22 @@ fn head(text: &str, most: usize) -> &str {
 struct Choice {
     /// The engine's id of the compaction.
     id: String,
-    /// How much is kept, in bytes of text, and the window that was reckoned with.
+    /// How much is kept, in bytes of text, how much could be, and the window that was reckoned with.
     bytes: usize,
+    most: usize,
     window: u64,
     /// How many of the newest pieces aren't in the summary: they stay, whatever they take.
     apart: usize,
     /// The chat was compacted after a rest, when it held more than is kept: a short one is kept whole.
     whole: bool,
+    /// The bytes of a token it was reckoned with, at the least.
+    density: f64,
 }
 
 impl Choice {
     fn to_value(&self) -> Value {
-        json!({"id": self.id, "bytes": self.bytes, "window": self.window, "apart": self.apart, "whole": self.whole})
+        json!({"id": self.id, "bytes": self.bytes, "most": self.most, "window": self.window, "apart": self.apart, "whole": self.whole,
+            "density": self.density})
     }
 
     fn of(value: &Value) -> Option<Self> {
@@ -255,9 +289,11 @@ impl Choice {
         Some(Self {
             id: value.text("id")?.to_owned(),
             bytes: count("bytes")?,
+            most: count("most")?,
             window: value.at("window").as_u64()?,
             apart: count("apart")?,
             whole: value.yes("whole"),
+            density: value.at("density").as_f64()?,
         })
     }
 }
@@ -280,32 +316,76 @@ pub struct Compacting {
     pub(crate) kept: Option<Kept>,
     /// How far the last summary that was asked for reaches.
     covers: Option<Covers>,
-    /// The bytes of the last request of the conversation itself.
-    sent: usize,
     /// A summary that is there already, for the next request that asks for one.
     pub(crate) handed: Option<String>,
     /// The summary of the compaction after a rest.
     pub(crate) rested: Option<String>,
 }
 
-/// How much of a chat is kept, in tokens. `rest` is what a request has besides.
-fn tokens_kept(window: f64, trigger: f64, keep: f64, rest: f64, reply: f64) -> f64 {
-    let asked = config::keep_recent_tokens(window, trigger, keep) as f64;
-    let trigger = if trigger.is_finite() { trigger.clamp(25.0, 95.0) } else { 50.0 };
-    // A chat whose instructions and tools fill the window up to the set point would be compacted over
-    // and over: what it keeps leaves room to go on.
-    let room = window * (trigger - HEADWAY) / 100.0 - rest;
-    asked.min(room.max(LEAST)).min((window - reply - rest).max(0.0))
+/// The bytes of text for one token of a chat: what is likely, and what is safe to reckon a limit with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Density {
+    likely: f64,
+    safe: f64,
 }
 
-/// The pieces that stay whole, and those that have to stay, the newest first.
+/// How much of a chat is kept, and how much could be at the most, in bytes. `rest` is what a request has besides.
+fn bytes_kept(window: f64, trigger: f64, keep: f64, rest: usize, reply: f64, density: Density) -> (usize, usize) {
+    let asked = config::keep_recent_tokens(window, trigger, keep) as f64 * density.likely;
+    let trigger = if trigger.is_finite() { trigger.clamp(25.0, 95.0) } else { 50.0 };
+    let rest = rest as f64 / density.safe;
+    // Less than the setting only where the chat would be compacted again at once.
+    let below = (window * trigger / 100.0 - rest - STEP).max(LEAST) * density.safe;
+    let most = ((window - reply) * SURE - rest).max(0.0) * density.safe;
+    (asked.min(below).min(most) as usize, most as usize)
+}
+
+/// The pieces that are kept, the newest first.
+#[derive(Default)]
 struct Taking {
     pieces: Vec<Piece>,
+    /// How many of them the summary doesn't have.
     apart: usize,
+    /// Which one is the person's latest message.
+    person: Option<usize>,
     /// Something older was left out.
     cut_off: bool,
+    /// Something between the person's message and the rest was left out.
+    gap: bool,
     /// Where the engine's own part begins, counted from the newest.
     engine: usize,
+}
+
+impl Taking {
+    fn len(&self) -> usize {
+        self.pieces.iter().map(Piece::len).sum()
+    }
+
+    /// Leaves out the oldest piece that isn't the person's message or among the `stay` newest.
+    fn drop_oldest(&mut self, stay: usize) -> bool {
+        let Some(at) = (stay..self.pieces.len()).rev().find(|at| Some(*at) != self.person) else { return false };
+        self.pieces.remove(at);
+        if let Some(person) = self.person.as_mut().filter(|person| **person > at) {
+            *person -= 1;
+            self.gap = true;
+        }
+        true
+    }
+
+    /// Makes it `bytes` large, as far as what has to stay allows, and never more than `most`.
+    fn fit(&mut self, bytes: usize, most: usize) {
+        let stay = self.apart.max(1);
+        while self.len() > bytes && self.drop_oldest(stay) {}
+        squeeze(&mut self.pieces, bytes);
+        while self.len() > most && self.drop_oldest(1) {}
+        if self.len() > most {
+            let each = most / self.pieces.len();
+            self.pieces.iter_mut().for_each(|piece| piece.shorten(each));
+        }
+        if let Some(person) = self.person.filter(|_| self.gap) {
+            self.pieces.insert(person, Piece { message: String::new(), text: GAP.to_owned(), result: None, said: None });
+        }
+    }
 }
 
 /// Cuts the results that have to stay until they fit, the oldest first, and none below what the engine leaves.
@@ -358,14 +438,22 @@ impl Session {
             None => None,
         };
         let mut state = self.lock();
-        let compacting = &mut state.compacting;
         if !ask.summary {
             let grown = checkpoint.as_ref().map_or(0, String::len).saturating_sub(ask.checkpoint.as_ref().map_or(0, String::len));
-            compacting.sent = ask.bytes + grown;
+            drop(state);
+            self.note("sent", (ask.bytes + grown).into(), false);
             return HistoryAnswer { checkpoint, summary: None };
         }
-        compacting.covers = ask.covers;
-        HistoryAnswer { checkpoint, summary: compacting.handed.clone() }
+        state.compacting.covers = ask.covers;
+        HistoryAnswer { checkpoint, summary: state.compacting.handed.clone() }
+    }
+
+    /// Keeps something with the chat: what was settled for its last compaction, and how large its last request was.
+    fn note(&self, key: &str, value: Value, now: bool) {
+        let Ok(host) = self.host() else { return };
+        let mut noted = host.gateway.kept(&self.bridge).filter(Value::is_object).unwrap_or_else(|| json!({}));
+        noted[key] = value;
+        host.gateway.note_kept(&self.bridge, noted, now);
     }
 
     /// The first message with what the setting keeps, or nothing when it is to stay as it is.
@@ -403,7 +491,7 @@ impl Session {
     /// the oldest of it is left out there, which an earlier summary has.
     fn for_summary<'a>(&self, kept: &'a Kept, block: &str, ask: &HistoryAsk, window: u64) -> &'a str {
         let rest = ask.bytes.saturating_sub(block.len()) + kept.summary.len();
-        let room = (window.saturating_sub(ask.reply) as f64 * (*DENSITIES.start() + BYTES_PER_TOKEN) / 2.0) as usize;
+        let room = (window.saturating_sub(ask.reply) as f64 * SURE * kept.choice.density) as usize;
         tail(&kept.text, room.saturating_sub(rest))
     }
 
@@ -421,25 +509,25 @@ impl Session {
     ) -> Outcome<Kept> {
         let id = compaction.text("id").unwrap_or_default().to_owned();
         let keep_from = compaction.at("metadata").filled("keepID").map(str::to_owned);
-        let settled = host.gateway.kept(&self.bridge).as_ref().and_then(Choice::of).filter(|choice| choice.id == id);
+        let noted = host.gateway.kept(&self.bridge).unwrap_or_default();
+        let settled = Choice::of(noted.at("choice")).filter(|choice| choice.id == id);
         // A chat that went on to a smaller model starts smaller there.
         let known = settled.clone().filter(|choice| choice.window <= window);
         walk.load().await?;
         let mut choice = match known {
             Some(choice) => choice,
             None => {
-                let (setting, sent, rested) = {
+                let (setting, rested) = {
                     let state = self.lock();
-                    let compacting = &state.compacting;
                     let setting = state.spec.as_ref().map(|spec| spec.compaction.clone()).unwrap_or_default();
-                    (setting, compacting.sent, compacting.rested.as_deref().is_some_and(|rested| rested == summary))
+                    (setting, state.compacting.rested.as_deref().is_some_and(|rested| rested == summary))
                 };
-                let density = density(sent, walk.held.iter());
-                let rest = (ask.bytes.saturating_sub(block.len()) + summary.len()) as f64 / density;
+                let density = density(noted.at("sent").as_f64().unwrap_or(0.0), walk.held.iter());
+                let rest = ask.bytes.saturating_sub(block.len()) + summary.len();
                 let percent = |key: &str| setting.at(key).as_f64().unwrap_or(f64::NAN);
-                let tokens = tokens_kept(window as f64, percent("triggerPercent"), percent("keepPercent"), rest, ask.reply as f64);
+                let (bytes, most) = bytes_kept(window as f64, percent("triggerPercent"), percent("keepPercent"), rest, ask.reply as f64, density);
                 let whole = rested || settled.as_ref().is_some_and(|choice| choice.whole);
-                Choice { id, bytes: (tokens * density) as usize, window, apart: usize::MAX, whole }
+                Choice { id, bytes, most, window, apart: usize::MAX, whole, density: density.safe }
             }
         };
         let covers = self.lock().compacting.covers.clone();
@@ -449,18 +537,19 @@ impl Session {
         if !taking.cut_off && !choice.whole {
             // The whole conversation is smaller than what may stay: the engine's own choice, its newest
             // exchange, so that it does become smaller.
-            taking.pieces.truncate(taking.engine);
+            taking.pieces.truncate(taking.engine.max(taking.person.map_or(1, |person| person + 1)));
         }
-        squeeze(&mut taking.pieces, choice.bytes);
+        taking.fit(choice.bytes, choice.most);
         let kept = Kept { text: self.scrub(&written(&taking.pieces)), choice, summary, engine: block.to_owned(), beside: keep_from.is_some() };
-        host.gateway.note_kept(&self.bridge, kept.choice.to_value());
+        self.note("choice", kept.choice.to_value(), true);
         self.lock().compacting.kept = Some(kept.clone());
         Ok(kept)
     }
 
-    /// The newest pieces that fit `bytes`, and all that the summary doesn't have.
+    /// The newest pieces that fit `bytes`. Whatever they take, the newest one is there, all that the summary
+    /// doesn't have, and the person's latest message: that is what the chat is at work on.
     async fn take(self: &Arc<Self>, walk: &mut Walk, keep_from: Option<&str>, covers: Option<&Covers>, apart: Option<usize>, bytes: usize) -> Outcome<Taking> {
-        let mut taking = Taking { pieces: Vec::new(), apart: 0, cut_off: false, engine: 0 };
+        let mut taking = Taking::default();
         // Whether the walk is still among what the engine kept, and among what the summary lacks.
         let (mut engines, mut lacks) = (keep_from.is_some(), keep_from.is_some());
         let mut used = 0;
@@ -474,19 +563,28 @@ impl Session {
                     None => lacks && !covers.is_some_and(|covers| reaches(covers, &piece)),
                 };
                 self.check(&mut piece).await;
-                let size = piece.len();
-                if !lacks && used + size > bytes {
-                    taking.cut_off = true;
+                used += piece.len();
+                let latest = by_person(&message) && taking.person.is_none();
+                taking.cut_off = !lacks && !taking.pieces.is_empty() && used > bytes;
+                if !taking.cut_off || latest {
+                    taking.person = taking.person.or(latest.then_some(taking.pieces.len()));
+                    taking.pieces.push(piece);
+                    taking.apart += usize::from(lacks);
+                    taking.engine += usize::from(engines);
+                }
+                if taking.cut_off {
                     break 'messages;
                 }
-                used += size;
-                taking.pieces.push(piece);
-                taking.apart += usize::from(lacks);
-                taking.engine += usize::from(engines);
             }
             if keep_from.is_some() && message.text("id") == keep_from {
                 (engines, lacks) = (false, false);
             }
+        }
+        if taking.person.is_none()
+            && let Some(message) = walk.person().await?
+        {
+            (taking.person, taking.gap) = (Some(taking.pieces.len()), true);
+            taking.pieces.extend(pieces(&message));
         }
         Ok(taking)
     }
@@ -528,22 +626,34 @@ impl Session {
 fn reaches(covers: &Covers, piece: &Piece) -> bool {
     match covers {
         Covers::Call(id) => piece.result.as_ref().is_some_and(|(call, _)| call.id == *id),
-        // The engine can add a notice of its own to a message.
-        Covers::Text(text) => piece.said.as_deref().is_some_and(|said| !said.trim().is_empty() && text.trim().starts_with(said.trim())),
+        // The engine can add a notice of its own to a message, on a new line.
+        Covers::Text(text) => piece
+            .said
+            .as_deref()
+            .map(str::trim)
+            .filter(|said| !said.is_empty())
+            .is_some_and(|said| text.trim().strip_prefix(said).is_some_and(|more| more.is_empty() || more.starts_with(['\n', '\r']))),
     }
 }
 
-/// How many bytes a token of this chat's text has: its last request, by what the provider counted in it.
-fn density<'a>(sent: usize, mut newest: impl Iterator<Item = &'a Value>) -> f64 {
+/// How many bytes a token of this chat's text has: its last request, by what the provider counted in it. A last
+/// request that has no count, because it was stopped or refused as too large, tells nothing.
+fn density<'a>(sent: f64, mut newest: impl Iterator<Item = &'a Value>) -> Density {
     let count = |tokens: &Map<String, Value>| {
         let cache = tokens.get("cache").unwrap_or(&Value::Null);
         tokens.at("input").as_f64().unwrap_or(0.0) + cache.at("read").as_f64().unwrap_or(0.0) + cache.at("write").as_f64().unwrap_or(0.0)
     };
     let counted = newest
-        .find(|message| message.text("type") == Some("assistant") && truthy(message.at("tokens")) && message.at("error").is_null())
+        .find(|message| message.text("type") == Some("assistant"))
+        .filter(|message| message.at("error").is_null())
         .and_then(|message| message.object("tokens"))
         .map_or(0.0, count);
-    if sent == 0 || counted < 1_000.0 { BYTES_PER_TOKEN } else { (sent as f64 / counted).clamp(*DENSITIES.start(), *DENSITIES.end()) }
+    let measured = sent / counted.max(1.0);
+    if counted < 1_000.0 || measured < *MEASURED.start() {
+        return Density { likely: BYTES_PER_TOKEN, safe: DENSE };
+    }
+    let measured = measured.min(*MEASURED.end());
+    Density { likely: measured, safe: measured }
 }
 
 #[cfg(test)]
@@ -594,13 +704,75 @@ mod tests {
 
     #[test]
     fn the_setting_counts_from_the_chats_own_window() {
-        for (window, tokens) in [(1_000_000.0, 200_000.0), (200_000.0, 40_000.0), (64_000.0, 12_800.0)] {
-            assert_eq!(tokens_kept(window, 50.0, 20.0, 5_000.0, 4_000.0), tokens);
+        let one = Density { likely: 1.0, safe: 1.0 };
+        let kept = |window: f64, trigger: f64, keep: f64, rest: usize| bytes_kept(window, trigger, keep, rest, 4_000.0, one).0;
+        // What a request has besides doesn't lower it, up to where the chat would be compacted again at once.
+        for (window, rest, tokens) in [(1_000_000.0, 290_000, 200_000), (200_000.0, 56_000, 40_000), (64_000.0, 15_000, 12_800)] {
+            assert_eq!(kept(window, 50.0, 20.0, rest), tokens);
         }
-        // Instructions and tools that take most of a small window: the chat still gets on.
-        assert_eq!(tokens_kept(64_000.0, 50.0, 20.0, 18_000.0, 4_000.0), 7_600.0);
-        assert_eq!(tokens_kept(64_000.0, 50.0, 20.0, 40_000.0, 4_000.0), LEAST);
-        assert_eq!(tokens_kept(64_000.0, 95.0, 50.0, 62_000.0, 4_000.0), 0.0);
+        assert_eq!(kept(64_000.0, 50.0, 20.0, 18_000), 10_000);
+        assert_eq!(kept(64_000.0, 50.0, 20.0, 40_000), LEAST as usize);
+        assert_eq!(kept(64_000.0, 95.0, 50.0, 62_000), 0);
+    }
+
+    #[test]
+    fn text_that_was_not_measured_is_taken_for_dense_at_every_limit() {
+        let unknown = density(0.0, [].iter());
+        assert_eq!(unknown, Density { likely: BYTES_PER_TOKEN, safe: DENSE });
+        for (window, trigger, keep) in [(200_000.0, 95.0, 85.0), (64_000.0, 95.0, 85.0), (200_000.0, 50.0, 40.0)] {
+            let (bytes, most) = bytes_kept(window, trigger, keep, 20_000, 4_000.0, unknown);
+            let tokens = (bytes + 20_000) as f64 / DENSE;
+            assert!(tokens < window * trigger / 100.0 && tokens + 4_000.0 < window && bytes <= most, "{tokens} of {window}");
+        }
+    }
+
+    /// Pieces from the newest on: a letter and a size, `P` for the person's message, `r` for a result.
+    fn taking(sizes: &[(char, usize)], apart: usize) -> Taking {
+        let piece = |(letter, size): &(char, usize)| {
+            let text = letter.to_string().repeat(*size);
+            let call = Call { id: "c".into(), name: "read".into(), input: Value::Null };
+            let (text, result) = if *letter == 'r' { ("[Assistant tool call]: read".to_owned(), Some((call, vec![text]))) } else { (text, None) };
+            Piece { message: letter.to_string(), text, result, said: None }
+        };
+        let person = sizes.iter().position(|(letter, _)| *letter == 'P');
+        Taking { pieces: sizes.iter().map(piece).collect(), apart, person, ..Taking::default() }
+    }
+
+    #[test]
+    fn the_persons_message_and_the_newest_piece_stay() {
+        // A message larger than the share stays whole, and the result after it gives way.
+        let mut large = taking(&[('r', 9_000), ('P', 20_000)], 0);
+        large.fit(12_000, 100_000);
+        assert_eq!(large.pieces[1].text.len(), 20_000);
+        assert_eq!(large.pieces[0].result.as_ref().unwrap().1[0].len(), SHORT + CUT.len());
+        // Results that fill the share make room for what was asked, and the place is marked.
+        let mut long = taking(&[('r', 5_000), ('r', 5_000), ('r', 5_000), ('P', 3_000)], 0);
+        long.fit(15_200, 100_000);
+        assert!(long.len() <= 15_200 + GAP.len() + 2);
+        assert_eq!(long.pieces.iter().map(|piece| piece.len() > 4_000).collect::<Vec<_>>(), [true, true, false, false]);
+        assert!(long.pieces[2].text == GAP && long.pieces[3].text.starts_with('P'));
+        // One result larger than the share is cut to it.
+        let mut one = taking(&[('r', 40_000), ('P', 100)], 0);
+        one.fit(12_000, 100_000);
+        assert!(one.len() <= 12_000 && one.len() > 11_900);
+        // What the summary doesn't have stays above the share, and not above the window.
+        let mut apart = taking(&[('a', 5_000), ('b', 5_000), ('c', 5_000), ('P', 5_000)], 3);
+        apart.fit(6_000, 100_000);
+        assert_eq!(apart.pieces.len(), 4);
+        apart.fit(6_000, 11_000);
+        assert_eq!(apart.pieces.iter().map(|piece| &piece.text[..1]).collect::<Vec<_>>(), ["a", "[", "P"]);
+        // Nothing passes the window: the two ends of what is too large are left.
+        let mut most = taking(&[('é', 20_000), ('P', 90_000)], 0);
+        most.fit(6_000, 30_000);
+        assert!(most.len() <= 30_000 && most.pieces.len() == 2 && most.pieces[1].text.ends_with('P'), "{}", most.len());
+    }
+
+    #[test]
+    fn a_summary_reaches_to_the_same_text_and_not_to_one_that_begins_like_it() {
+        let said = |text: &str| pieces(&json!({"id": "m", "type": "user", "text": text})).remove(0);
+        let covers = |text: &str| Covers::Text(text.to_owned());
+        assert!(reaches(&covers("ok"), &said("ok")) && reaches(&covers("ok\n<system-update>\nx"), &said("ok")));
+        assert!(!reaches(&covers("ok, do X"), &said("ok")) && !reaches(&covers("okay"), &said("ok")) && !reaches(&covers("ok"), &said("")));
     }
 
     #[test]
@@ -614,15 +786,22 @@ mod tests {
 
     #[test]
     fn text_is_reckoned_by_what_the_last_request_came_to() {
-        let answered = [json!({"type": "user"}), json!({"type": "assistant", "tokens": {"input": 1000, "cache": {"read": 8000, "write": 1000}}})];
-        assert_eq!(density(30_000, answered.iter()), 3.0);
-        assert_eq!(density(0, answered.iter()), BYTES_PER_TOKEN);
-        assert_eq!(density(900_000, answered.iter()), *DENSITIES.end());
+        let answer = |tokens: Value| json!({"type": "assistant", "tokens": tokens});
+        let answered = [json!({"type": "user"}), answer(json!({"input": 1000, "cache": {"read": 8000, "write": 1000}}))];
+        let likely = |sent: f64, newest: &[Value]| density(sent, newest.iter()).likely;
+        assert_eq!((likely(30_000.0, &answered), likely(20_000.0, &answered)), (3.0, 2.0));
+        assert_eq!(density(20_000.0, answered.iter()).safe, 2.0);
+        assert_eq!(likely(900_000.0, &answered), *MEASURED.end());
+        // One that was refused or stopped has no count, and an older one belongs to a smaller request.
+        let refused = [json!({"type": "assistant", "error": {"message": "too long"}}), answered[1].clone()];
+        for (sent, newest) in [(0.0, &answered), (30_000.0, &refused)] {
+            assert_eq!(density(sent, newest.iter()), Density { likely: BYTES_PER_TOKEN, safe: DENSE });
+        }
     }
 
     #[test]
     fn what_was_settled_is_read_back() {
-        let choice = Choice { id: "msg_1".into(), bytes: 10, window: 20, apart: 3, whole: true };
+        let choice = Choice { id: "msg_1".into(), bytes: 10, most: 15, window: 20, apart: 3, whole: true, density: 2.5 };
         assert_eq!(Choice::of(&choice.to_value()), Some(choice));
         assert_eq!(Choice::of(&json!({"id": "x"})), None);
     }
