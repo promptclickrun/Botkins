@@ -15,7 +15,7 @@ use bk_team::spaces::SpacesHost;
 use crate::{
     board::{PostOpts, get_feed_brief, person_of},
     goal_workspaces as goals,
-    hooks::{Alone, Hooks},
+    hooks::{Alone, Hooks, Returning},
     spaces::{OWNER, Spaces, ensure, migrate_spaces},
     tools::BoardTools,
 };
@@ -123,6 +123,18 @@ fn share_learned(spaces: &Spaces, ws: &Arc<Workspace>, id: &str, person: &str) -
     }
 }
 
+/// A retired idea that is opened again: what takes long of it is done before the state is taken.
+fn returning(spaces: &Spaces, ws: &Workspace, id: &str, person: &str) -> Result<Option<Box<dyn Returning>>> {
+    let state = ws.snapshot();
+    let item = crate::board::item(&state, id)?;
+    let space = bk_routines::outside::Spaces::of(&*spaces.rules, &state, &item);
+    spaces.rules.need(&space, person, "change")?;
+    if item.text("status") != Some("retired") {
+        return Ok(None);
+    }
+    spaces.hooks.returning(&state, id, now_ms(), Some(person)).map(Some)
+}
+
 fn register(me: &Arc<Spaces>, registry: &mut Registry) {
     // ── the board ──
     let spaces = me.clone();
@@ -131,10 +143,16 @@ fn register(me: &Arc<Spaces>, registry: &mut Registry) {
         if call.args.string(1) == "yes" {
             share_learned(&spaces, &call.ws, &id, person(call))?;
         }
+        let mut returning = if call.args.string(1) == "reopen" { returning(&spaces, &call.ws, &id, person(call))? } else { None };
         let mut state = call.ws.write();
         let item = crate::board::item(&state, &id)?;
         let space = bk_routines::outside::Spaces::of(&*spaces.rules, &state, &item);
         spaces.rules.need(&space, person(call), "change")?;
+        if let Some(returning) = &mut returning
+            && returning.make(&mut state)?
+        {
+            return Ok(Value::Null);
+        }
         let made = spaces.act(&call.ws, &mut state, &id, &call.args.string(1), call.args.at(2), Some(person(call)))?;
         Ok(made.map_or(Value::Null, Value::from))
     });

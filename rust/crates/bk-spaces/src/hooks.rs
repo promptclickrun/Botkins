@@ -85,10 +85,29 @@ pub trait Hooks: Send + Sync {
     fn promote(&self, _ws: &Arc<Workspace>, _skill: &Value) -> Result<()> {
         Ok(())
     }
-    /// Brings a retired idea back (`undoRetiredIdea` of `feed-upkeep.mjs`). The default does what is done without a ledger
-    /// of upkeep: [`undo_retired_idea`].
-    fn undo_retired_idea(&self, state: &mut State, id: &str, now: i64, by: Option<&str>) -> Result<()> {
-        undo_retired_idea(state, id, now, by)
+    /// Brings a retired idea back (`undoRetiredIdea` of `feed-upkeep.mjs`), in two steps. This one does what takes long: call it
+    /// with a copy of the state, while the state is free. Then [`Returning::make`] does the rest. The default does what is done
+    /// without a ledger of upkeep: [`undo_retired_idea`].
+    fn returning(&self, _state: &State, id: &str, now: i64, by: Option<&str>) -> Result<Box<dyn Returning>> {
+        Ok(Box::new(Plain { id: id.to_owned(), now, by: by.map(str::to_owned) }))
+    }
+}
+
+/// A retired idea on its way back. Let it go when the state is free again.
+pub trait Returning {
+    /// Opens the idea. False when it isn't retired: nothing has changed then.
+    fn make(&mut self, state: &mut State) -> Result<bool>;
+}
+
+struct Plain {
+    id: String,
+    now: i64,
+    by: Option<String>,
+}
+
+impl Returning for Plain {
+    fn make(&mut self, state: &mut State) -> Result<bool> {
+        undo_retired_idea(state, &self.id, self.now, self.by.as_deref())
     }
 }
 
@@ -96,14 +115,14 @@ pub trait Hooks: Send + Sync {
 pub const IDEA_DEFAULT_TTL_MS: i64 = 14 * 24 * 60 * 60 * 1000;
 
 /// The change a retired idea goes through when it is brought back, without the ledger of upkeep that would hold the exact
-/// inverse of the retirement: it is open again, and not retired again at once. The space is touched.
-pub fn undo_retired_idea(state: &mut State, id: &str, now: i64, by: Option<&str>) -> Result<()> {
+/// inverse of the retirement: it is open again, and not retired again at once. The space is touched. False when it isn't retired.
+pub fn undo_retired_idea(state: &mut State, id: &str, now: i64, by: Option<&str>) -> Result<bool> {
     let board = state.key_mut("board").as_array_mut();
     let Some(item) = board.and_then(|items| items.iter_mut().find(|item| item.get("id").and_then(Value::as_str) == Some(id))) else {
         return Err(Error::new("Unknown board item."));
     };
     if item.get("status").and_then(Value::as_str) != Some("retired") {
-        return Ok(());
+        return Ok(false);
     }
     let reason = item.get("retiredReason").and_then(Value::as_str).map(str::to_owned);
     item.put("status", "open");
@@ -125,5 +144,5 @@ pub fn undo_retired_idea(state: &mut State, id: &str, now: i64, by: Option<&str>
     if let Some(space) = space {
         crate::spaces::touch(state, &space, now);
     }
-    Ok(())
+    Ok(true)
 }

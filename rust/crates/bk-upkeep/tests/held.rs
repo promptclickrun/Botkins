@@ -13,9 +13,12 @@ use std::{
 use bk_base::{Json, JsonMut, Value, json};
 use bk_core::{Headless, Opening, Workspace};
 use bk_memory::{erase::erase_tiered_entry, live::Live};
+use bk_spaces::hooks::{Hooks, Returning};
 use bk_state::Bot;
 use bk_upkeep::{
+    feed::FeedHooks,
     links::{Links, Policy},
+    runner::{Options, Upkeep},
     staging::{
         Cx, Gate,
         ledger::{append_ledger_row, read_ledger},
@@ -438,4 +441,143 @@ fn a_full_ledger_moves_aside() {
     };
     assert_eq!(world.promote(&run("old-0"), &never).expect("known").status, "duplicate");
     assert_eq!(world.promote(&run("new"), &never).expect("promoted").status, "promoted");
+}
+
+/// An idea that upkeep retired, and the bot's ledger that says so.
+fn with_an_idea(ledger: usize) -> (World, FeedHooks) {
+    let world = World::new(ledger);
+    let op = json!({"kind": "board-retire", "id": "idea_1", "promotedUpdatedAt": 9, "inverse": {"status": "open", "retiredAt": null, "retiredReason": null}});
+    append_ledger_row(world.ws.dir(), BOT, &json!({"promoteId": "prm_idea", "runId": "ideas-1", "status": "promoted", "workspaceOps": [op]})).expect("a row");
+    let idea = json!({"id": "idea_1", "kind": "idea", "botId": BOT, "title": "Plant a tree", "status": "retired", "retiredReason": "task_done", "retiredAt": 9, "updatedAt": 9});
+    *world.ws.write().key_mut("board") = json!([idea]);
+    let hooks = FeedHooks { upkeep: Upkeep::new(&world.ws, Links::default(), Options { timer: false, ..Options::default() }) };
+    (world, hooks)
+}
+
+fn back(world: &World, hooks: &FeedHooks) -> Box<dyn Returning> {
+    hooks.returning(&world.ws.snapshot(), "idea_1", 5_000, Some("owner")).expect("ready")
+}
+
+fn idea(world: &World) -> Value {
+    world.ws.read().key("board").as_array().expect("a board")[0].clone()
+}
+
+/// The person opens a retired idea: the ledger is read and written, but not while everyone waits.
+#[tokio::test]
+async fn a_retired_idea_comes_back_with_a_row_in_the_ledger() {
+    let (world, hooks) = with_an_idea(900_000);
+    let old = world.old_rows(BOT);
+    let mut returning = back(&world, &hooks);
+    #[cfg(debug_assertions)]
+    let before = bk_upkeep::staging::paths::slow_while_held();
+    assert!(returning.make(&mut world.ws.write()).expect("made"));
+    #[cfg(debug_assertions)]
+    assert_eq!(bk_upkeep::staging::paths::slow_while_held() - before, 0);
+    drop(returning);
+    let open = json!({"id": "idea_1", "kind": "idea", "botId": BOT, "title": "Plant a tree", "status": "open", "updatedAt": 5_000, "autoRetirePaused": true, "by": "owner"});
+    assert_eq!(idea(&world), open);
+    let rows = read_ledger(world.ws.dir(), BOT, 2, false).expect("a ledger");
+    assert_eq!((rows[0].text("status"), rows[0].text("runId"), rows[0].text("reason")), (Some("undone"), Some("ideas-1"), Some("undid prm_idea")));
+    assert_eq!(rows[0].list("workspaceOps")[0].at("inverse"), &json!({"status": "retired", "retiredAt": 9, "retiredReason": "task_done"}));
+    assert_eq!((world.new_rows(BOT).len(), world.old_rows(BOT)), (2, old));
+    world.nothing_is_left();
+    // It is open now, and stays as it is.
+    assert!(!back(&world, &hooks).make(&mut world.ws.write()).expect("nothing to do"));
+    assert_eq!((idea(&world), world.new_rows(BOT).len()), (open, 2));
+}
+
+#[tokio::test]
+async fn what_changes_before_an_idea_comes_back_counts() {
+    // Another row in the ledger: both are kept.
+    let (world, hooks) = with_an_idea(10_000);
+    let mut returning = back(&world, &hooks);
+    append_ledger_row(world.ws.dir(), BOT, &json!({"promoteId": "prm_other", "runId": "other", "status": "rejected"})).expect("a row");
+    assert!(returning.make(&mut world.ws.write()).expect("made"));
+    drop(returning);
+    assert_eq!(world.new_rows(BOT), ["undone", "rejected", "promoted"]);
+    world.nothing_is_left();
+
+    // It was opened and retired again: the newer retirement counts.
+    let (world, hooks) = with_an_idea(10_000);
+    let mut returning = back(&world, &hooks);
+    let op = json!({"kind": "board-retire", "id": "idea_1", "promotedUpdatedAt": 20, "inverse": {"status": "open", "retiredAt": null, "retiredReason": null}});
+    append_ledger_row(world.ws.dir(), BOT, &json!({"promoteId": "prm_again", "runId": "ideas-2", "status": "promoted", "workspaceOps": [op]})).expect("a row");
+    world.ws.write().key_mut("board").as_array_mut().expect("a board")[0].put("updatedAt", 20);
+    assert!(returning.make(&mut world.ws.write()).expect("made"));
+    drop(returning);
+    assert_eq!(read_ledger(world.ws.dir(), BOT, 1, false).expect("a ledger")[0].text("reason"), Some("undid prm_again"));
+
+    // Another change of the idea is refused, and a ledger that can't be written to leaves the idea as it was.
+    for (later, said) in [(true, "A later change touched this item."), (false, "")] {
+        let (world, hooks) = with_an_idea(10_000);
+        let mut returning = back(&world, &hooks);
+        let ledger = format!("memory/{BOT}/upkeep.jsonl");
+        let before = world.read(&ledger);
+        if later {
+            world.ws.write().key_mut("board").as_array_mut().expect("a board")[0].put("updatedAt", 10);
+        } else {
+            fs::remove_file(world.ws.dir().join(&ledger)).expect("removed");
+            fs::create_dir(world.ws.dir().join(&ledger)).expect("a folder in its place");
+        }
+        let was = idea(&world);
+        let error = returning.make(&mut world.ws.write()).expect_err("refused").to_string();
+        drop(returning);
+        assert!(error.contains(said), "{error}");
+        assert_eq!(idea(&world), was);
+        assert!(!later || world.read(&ledger) == before);
+        world.nothing_is_left();
+    }
+}
+
+/// A host that dies leaves the ledger and the idea whole, and the idea can still be opened.
+#[tokio::test]
+async fn a_crash_while_an_idea_comes_back_leaves_it_whole() {
+    let (world, hooks) = with_an_idea(10_000);
+    let ledger = format!("memory/{BOT}/upkeep.jsonl");
+    let (was, before) = (idea(&world), world.read(&ledger));
+    // It dies when the longer ledger is written beside its place: nothing is cleaned up.
+    std::mem::forget(back(&world, &hooks));
+    let mut ready = Vec::new();
+    files_in(&world.ws.dir().join("upkeep/staging/ready"), &mut ready);
+    assert_eq!(ready.len(), 1, "{ready:?}");
+    recover_staging(&world.cx(), &Locks::new(), 6_000).await.expect("recovered");
+    assert_eq!((idea(&world), world.read(&ledger)), (was.clone(), before));
+    world.nothing_is_left();
+
+    // It dies when the row is there and the idea isn't saved yet: the idea is retired still.
+    assert!(back(&world, &hooks).make(&mut world.ws.write()).expect("made"));
+    *world.ws.write().key_mut("board") = json!([was]);
+    recover_staging(&world.cx(), &Locks::new(), 6_000).await.expect("recovered");
+    assert_eq!(idea(&world).text("status"), Some("retired"));
+    assert!(back(&world, &hooks).make(&mut world.ws.write()).expect("made"));
+    assert_eq!((idea(&world).text("status"), world.new_rows(BOT)), (Some("open"), vec!["undone".to_owned(), "undone".into(), "promoted".into()]));
+    world.nothing_is_left();
+}
+
+/// A text that is erased in between stays erased, and a file that was touched isn't used.
+#[tokio::test]
+async fn an_erase_while_an_idea_comes_back_is_complete() {
+    let (world, hooks) = with_an_idea(10_000);
+    let ledger = format!("memory/{BOT}/upkeep.jsonl");
+    // A row with a text of its own, as an erase looks for in every copy.
+    append_ledger_row(world.ws.dir(), BOT, &json!({"promoteId": "prm_tea", "runId": "tea", "status": "rejected", "text": "Likes green tea"})).expect("a row");
+    world.put(&memory(), AFTER);
+    let mut returning = back(&world, &hooks);
+    {
+        let state = world.ws.read();
+        let file = |bot: &str| world.ws.dir().join(format!("memory/{bot}/MEMORY.md"));
+        erase_tiered_entry(&Live::new(&world.ws, &state), &file, &json!({"text": "Likes green tea"}), 4_000).expect("erased");
+    }
+    let before = world.read(&ledger);
+    let mut ready = Vec::new();
+    files_in(&world.ws.dir().join("upkeep/staging/ready"), &mut ready);
+    assert!(ready.len() == 1 && !fs::read_to_string(&ready[0]).expect("the copy").contains("green tea"), "it is erased from the copy too");
+    assert!(returning.make(&mut world.ws.write()).expect("made"));
+    drop(returning);
+    assert!(!world.read(&memory()).contains("green tea"));
+    // The ledger itself is as the erase left it, with one row more.
+    let after = world.read(&ledger);
+    assert!(after.starts_with(&before), "the copy that was touched took its place");
+    assert_eq!(after.lines().count(), before.lines().count() + 1);
+    world.nothing_is_left();
 }

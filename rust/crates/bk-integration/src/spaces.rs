@@ -6,7 +6,7 @@ use bk_core::{BoxFuture, Workspace};
 use bk_engine::TurnEngine;
 use bk_learning::climber::Climber;
 use bk_proactive::agent::Agent;
-use bk_spaces::hooks::{Alone, Hooks};
+use bk_spaces::hooks::{Alone, Hooks, Returning};
 use bk_state::State;
 use bk_tools::tools::Tools;
 use bk_upkeep::{feed::FeedHooks, runner::Upkeep};
@@ -141,7 +141,7 @@ impl Hooks for SpaceHooks {
         }
     }
 
-    fn undo_retired_idea(&self, state: &mut State, id: &str, now: i64, by: Option<&str>) -> Result<()> {
-        self.feed().ok_or_else(|| Error::new("Upkeep isn't available."))?.undo_retired_idea(state, id, now, by)
+    fn returning(&self, state: &State, id: &str, now: i64, by: Option<&str>) -> Result<Box<dyn Returning>> {
+        self.feed().ok_or_else(|| Error::new("Upkeep isn't available."))?.returning(state, id, now, by)
     }
 }

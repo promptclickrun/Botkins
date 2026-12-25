@@ -33,8 +33,8 @@ struct Row {
 }
 
 /// The files that were made ready. What wasn't used is removed at the end; after a crash the sweep of the staging folder does it.
-pub(super) struct Ready<'a> {
-    dir: &'a Path,
+pub(crate) struct Ready {
+    dir: PathBuf,
     /// `<data>/upkeep/staging/ready/<id>`.
     folder: PathBuf,
     count: usize,
@@ -44,11 +44,11 @@ pub(super) struct Ready<'a> {
     moved: BTreeSet<PathBuf>,
 }
 
-impl<'a> Ready<'a> {
+impl Ready {
     /// `id` is of the change alone.
-    pub fn new(dir: &'a Path, id: &str) -> Self {
+    pub fn new(dir: &Path, id: &str) -> Self {
         let folder = dir.join("upkeep").join("staging").join("ready").join(id);
-        Self { dir, folder, count: 0, files: Vec::new(), rows: HashMap::new(), moved: BTreeSet::new() }
+        Self { dir: dir.to_owned(), folder, count: 0, files: Vec::new(), rows: HashMap::new(), moved: BTreeSet::new() }
     }
 
     /// Writes a file beside its place. When that fails, [`Self::write`] writes it, and says what is wrong.
@@ -57,7 +57,7 @@ impl<'a> Ready<'a> {
         let name = place.file_name().unwrap_or_default().to_string_lossy();
         let file = self.folder.join(format!("{}-{name}", self.count));
         self.count += 1;
-        if safe_write(self.dir, &file, data).is_ok()
+        if safe_write(&self.dir, &file, data).is_ok()
             && let Some(stamp) = Stamp::of(&file)
         {
             self.files.push(Made { place: place.to_owned(), file, stamp, data: data.to_owned() });
@@ -66,9 +66,9 @@ impl<'a> Ready<'a> {
 
     /// Writes a scope's ledger with this row beside its place.
     pub fn make_row(&mut self, scope: &str, row: &Value) {
-        let Ok(file) = ledger_file(self.dir, scope, false) else { return };
+        let Ok(file) = ledger_file(&self.dir, scope, false) else { return };
         let ledger = Stamp::of(&file);
-        if let Ok(Some(longer)) = with_row(self.dir, scope, row) {
+        if let Ok(Some(longer)) = with_row(&self.dir, scope, row) {
             self.make(&file, &longer.text);
             self.rows.insert(scope.to_owned(), Row { ledger, row: js::stringify(row), longer });
         }
@@ -78,24 +78,24 @@ impl<'a> Ready<'a> {
     pub fn write(&mut self, place: &Path, data: &[u8]) -> Result<()> {
         if let Some(at) = self.files.iter().position(|made| made.place == place && made.data == data) {
             let made = self.files.swap_remove(at);
-            if Stamp::of(&made.file) == Some(made.stamp) && safe_rename(self.dir, &made.file, place).is_ok() {
+            if Stamp::of(&made.file) == Some(made.stamp) && safe_rename(&self.dir, &made.file, place).is_ok() {
                 self.moved.extend(place.parent().map(Path::to_owned));
                 return Ok(());
             }
         }
-        safe_write(self.dir, place, data).map(drop)
+        safe_write(&self.dir, place, data).map(drop)
     }
 
     /// Adds a row to a scope's ledger as [`append_ledger_row`] does. When the row was made ready and nobody wrote the ledger since,
     /// the longer one is moved.
     pub fn append(&mut self, scope: &str, row: &Value) -> Result<()> {
         let Some(made) = self.rows.remove(scope).filter(|made| made.row == js::stringify(row)) else {
-            return append_ledger_row(self.dir, scope, row).map(drop);
+            return append_ledger_row(&self.dir, scope, row).map(drop);
         };
-        if Stamp::of(&ledger_file(self.dir, scope, false)?) != made.ledger {
-            return append_ledger_row(self.dir, scope, row).map(drop);
+        if Stamp::of(&ledger_file(&self.dir, scope, false)?) != made.ledger {
+            return append_ledger_row(&self.dir, scope, row).map(drop);
         }
-        put_longer(self.dir, scope, &made.longer, &mut |file, text| self.write(file, text))
+        put_longer(&self.dir.clone(), scope, &made.longer, &mut |file, text| self.write(file, text))
     }
 
     /// Has the disk keep the moves. Call it when the state is free again: whoever is told that a change is made can rely on it
@@ -110,14 +110,14 @@ impl<'a> Ready<'a> {
     }
 }
 
-impl Drop for Ready<'_> {
+impl Drop for Ready {
     fn drop(&mut self) {
         if self.count == 0 {
             return;
         }
-        let _ = safe_rm(self.dir, &self.folder);
+        let _ = safe_rm(&self.dir, &self.folder);
         // When this was the only one.
-        if let Some(parent) = self.folder.parent().and_then(|parent| assert_no_symlinks(self.dir, parent).ok()) {
+        if let Some(parent) = self.folder.parent().and_then(|parent| assert_no_symlinks(&self.dir, parent).ok()) {
             let _ = fs::remove_dir(parent);
         }
     }
