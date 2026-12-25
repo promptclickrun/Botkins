@@ -344,7 +344,7 @@ function Page({ saved, restored, options, busy, save, close, discard, hostId, ba
                   importantForAccessibility={flow.shown ? "no-hide-descendants" : "auto"}
                   style={{ flexDirection: row ? "column" : "row", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: row ? 6 : space.sm, marginTop: row || low ? 6 : 10, marginBottom: space.sm, opacity: flow.shown ? 0 : 1 }}
                 >
-                  {avatars.available && <Button title="Generate avatar" icon={Sparkles} variant="secondary" disabled={busy} onPress={flow.begin} style={{ alignSelf: "center" }} />}
+                  {avatars.available && <Button title={row && fontScale > 1.3 ? "Generate" : "Generate avatar"} accessibilityLabel="Generate avatar" icon={Sparkles} variant="secondary" disabled={busy} onPress={flow.begin} style={{ alignSelf: "center" }} />}
                   <Button title="Shuffle" icon={Shuffle} variant="secondary" disabled={busy} onPress={shuffle} accessibilityLabel="Shuffle look" style={{ alignSelf: "center" }} />
                 </View>
               </View>
