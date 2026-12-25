@@ -43,6 +43,8 @@ struct Shown {
     unfocused: bool,
     /// Another field has the focus when a key arrives.
     strays: Option<usize>,
+    /// The page shows one more control once this key arrives, before all its others.
+    grows_at: Option<&'static str>,
     /// A key arrives only after this many more reads.
     late: usize,
     on_its_way: Option<(usize, usize)>,
@@ -143,8 +145,15 @@ impl Mac {
             if shown.unfocused {
                 return Err(Error::new("the addressed element did not acquire keyboard focus; no key was dispatched"));
             }
+            let grows = shown.grows_at.is_some() && shown.grows_at == args.text("key");
+            // The token stands for the field, wherever it is by now.
+            let at = shown.fields.iter().position(|one| one.name == "Web password" && args.text("element_token").is_some()).unwrap_or(at);
             if args.text("key") == Some("delete") {
-                shown.on_its_way = Some((shown.late, shown.strays.unwrap_or(at)));
+                let to = shown.strays.unwrap_or(at);
+                if shown.late == 0 { shown.delete(to) } else { shown.on_its_way = Some((shown.late, to)) }
+            }
+            if grows {
+                shown.fields.insert(2, field("Show password", true, false));
             }
             return Ok(json!({"effect": "unverifiable", "route": "synthetic_events"}));
         }
@@ -199,6 +208,7 @@ fn world(fields: Vec<Field>) -> World {
         page_from: 0,
         unfocused: false,
         strays: None,
+        grows_at: None,
         late: 0,
         on_its_way: None,
         puts_back: false,
@@ -344,8 +354,8 @@ async fn what_the_page_may_not_have_heard_is_not_called_filled() {
     assert_eq!((done.at("applied"), w.holds("Web password").as_str(), w.holds("Web user").as_str()), (&json!("unproven"), SECRET, "robi"));
     assert_eq!(w.sent(), set_after(&["end", "delete"]));
 
-    // The page keeps its old value, also one that is as long as the value and a letter more.
-    for old in ["old secret".to_owned(), "o".repeat(SECRET.len() + 1)] {
+    // The page keeps its old value, also one that is as long as the value, with or without a letter more.
+    for old in ["old secret".to_owned(), "o".repeat(SECRET.len()), "o".repeat(SECRET.len() + 1)] {
         let w = window();
         {
             let mut shown = w.mac.0.lock();
@@ -353,9 +363,40 @@ async fn what_the_page_may_not_have_heard_is_not_called_filled() {
             shown.fields[3].holds = old.clone();
         }
         let done = w.fill(&World::target(&w.look().await, "\"Web password\""), SECRET).await.expect("sent");
-        assert_eq!((done.at("applied"), w.holds("Web password")), (&json!("unproven"), old));
-        assert!(w.sent().iter().all(|sent| sent == "set_value"));
+        assert_eq!(done.at("applied"), &json!("unproven"));
+        assert!(old.starts_with(&w.holds("Web password")));
     }
+    // A field drops a line break, which would pass for the letter that goes.
+    let w = window();
+    let done = w.fill(&World::target(&w.look().await, "\"Web password\""), "horse\nbattery").await.expect("sent");
+    assert_eq!((done.at("applied"), w.sent()), (&json!("unproven"), vec!["set_value".to_owned()]));
+}
+
+#[tokio::test]
+async fn a_page_that_shows_more_once_it_heard_has_the_value_and_no_letter_more() {
+    for key in ["end", "delete"] {
+        let w = window();
+        w.mac.0.lock().grows_at = Some(key);
+        let done = w.fill(&World::target(&w.look().await, "\"Web password\""), SECRET).await.expect("filled");
+        assert_eq!((done.at("applied"), w.holds("Web password").as_str()), (&json!(true), SECRET), "{key}");
+        assert_eq!((w.sent(), w.mac.0.lock().told.as_slice()), (TOLD.map(str::to_owned).to_vec(), [SECRET.to_owned()].as_slice()));
+    }
+}
+
+#[tokio::test]
+async fn a_plain_field_that_is_called_password_gets_no_saved_one_and_isnt_typed_into() {
+    let w = world(vec![field("Password", false, false), field("Password", true, false)]);
+    let seen = w.look().await;
+    let own = World::target(&seen, "[1] ");
+    for target in [&own, &World::target(&seen, "[3] ")] {
+        w.computer.resolve_secure_target(target).await.expect_err("it can be read there");
+        assert_eq!(w.fill(target, SECRET).await.expect_err("it can be read there").code(), Some("native_target_mismatch"));
+    }
+    let mut typed = own;
+    typed.put("action", "type_text");
+    typed.put("text", "hunter2");
+    w.computer.preflight_act(&typed, None, false).await.map(|_| ()).expect_err("as before");
+    assert!(w.sent().is_empty());
 }
 
 #[tokio::test]
@@ -420,6 +461,17 @@ async fn an_approval_is_for_one_field_and_no_other_gets_the_value() {
         change(&mut w.mac.0.lock());
         let refused = w.fill(&target, SECRET).await.expect_err(what);
         assert_eq!((refused.code(), w.sent().len()), (Some("native_target_mismatch"), 0), "{what}");
+    }
+    // The page puts another form in the place of the first, with a field of the same name elsewhere. Only the app's own name for a
+    // field lets one in a page be found where it is now.
+    for (id, filled) in [("", false), ("password", true)] {
+        let w = window();
+        w.mac.0.lock().fields[3].id = id;
+        let target = World::target(&w.look().await, "\"Web password\"");
+        w.computer.resolve_secure_target(&target).await.expect("may be asked");
+        w.mac.0.lock().fields.insert(2, field("Code", true, false));
+        assert_eq!(w.computer.resolve_secure_target(&target).await.is_ok(), filled);
+        assert_eq!((w.fill(&target, SECRET).await.is_ok(), w.sent().is_empty()), (filled, !filled));
     }
     // The same page a step on is the same page.
     let w = twins();
