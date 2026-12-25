@@ -1,5 +1,5 @@
 // Mounted gesture tests proving EDGE_SWIPE_ZONE beats custom pans (SwipeActionRow, Slider,
-// ThinkingSlider, LiquidSlider, IPadThreadsDrawer, Canvas, ColorPicker) while interior touches
+// ThinkingSlider, LiquidSlider, IPadThreadsDrawer, Canvas) while interior touches
 // still activate custom pans, vertical scrolls fail horizontal pans, and EdgeSwipeHost/Drawer
 // handle leading, trailing, forward, RTL, cancel-midway, and Android interior-only rules.
 import assert from "node:assert/strict";
@@ -566,7 +566,7 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
 });
 
 test("SwipeAway: a sheet with no swipe of its own is dragged away by its header or its leading edge", async () => {
-  const run = async (props: { leaves?: boolean } = {}) => {
+  const run = async (props: { leaves?: boolean; held?: boolean } = {}) => {
     const h = makeGestureHarness();
     let closed = 0;
     const { SwipeAway } = phoneModuleForPlatform("../src/ui/SwipeAway", "ios", {
@@ -574,7 +574,7 @@ test("SwipeAway: a sheet with no swipe of its own is dragged away by its header 
       "react-native-gesture-handler": h.gestureHandler,
       "react-native-reanimated": h.reanimated,
       "react-native-worklets": h.worklets,
-    }) as { SwipeAway: React.ComponentType<{ close: () => void; leaves?: boolean; children?: unknown }> };
+    }) as { SwipeAway: React.ComponentType<{ close: () => void; leaves?: boolean; held?: boolean; children?: unknown }> };
     const mounted = await mount(el(SwipeAway, { close: () => closed++, ...props }, el("View")));
     const [side, down] = h.pans.slice(-2);
     return { side: side!, down: down!, closed: () => closed, unmount: mounted.unmount };
@@ -600,6 +600,12 @@ test("SwipeAway: a sheet with no swipe of its own is dragged away by its header 
   await act(async () => sheet.side.onDeactivate?.(end(-200, 0)));
   assert.equal(sheet.closed(), 3, "the other way does nothing");
   await sheet.unmount();
+
+  // Bot Studio is held: nothing drags it down. The sideways swipe is Back.
+  const held = await run({ held: true });
+  assert.equal(held.down.enabled, false);
+  assert.notEqual(held.side.enabled, false);
+  await held.unmount();
 
   // A work page closes once it has slid off.
   const page = await run({ leaves: true });

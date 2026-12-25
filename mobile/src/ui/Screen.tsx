@@ -256,6 +256,8 @@ export type SheetProps = {
   /** Called instead of going back when the sheet is closed with the X. */
   onClose?: () => void;
   scroll?: boolean;
+  /** Holds a scrolling sheet still, during a drag on it. `scroll` changes the tree, which ends the drag. */
+  scrollEnabled?: boolean;
   contentStyle?: StyleProp<ViewStyle>;
   footer?: ReactNode;
 };
@@ -264,7 +266,7 @@ export type SheetProps = {
 export const WorkPage = createContext<(() => void) | undefined>(undefined);
 
 /** A screen shown as a sheet: a title, a way out, and one action. */
-export function Sheet({ title, children, action, onAction, actionDisabled, actionLoading, onClose, scroll = true, contentStyle, footer }: SheetProps) {
+export function Sheet({ title, children, action, onAction, actionDisabled, actionLoading, onClose, scroll = true, scrollEnabled, contentStyle, footer }: SheetProps) {
   const { colors, control, type } = useTheme();
   const { fontScale, width: windowWidth } = useWindowDimensions();
   const page = useContext(WorkPage);
@@ -326,7 +328,7 @@ export function Sheet({ title, children, action, onAction, actionDisabled, actio
       {stacked && !scroll && <T variant="title3" numberOfLines={1} style={[{ paddingHorizontal: space.xl, paddingBottom: space.sm }, face]} accessibilityRole="header">{title}</T>}
       {scroll ? (
         <FaceViewport frame={scroller}>{(seen) => (
-          <KeyboardAwareScrollView ref={scroller as unknown as RefObject<never>} style={{ flex: 1, minHeight: 0, backgroundColor: "transparent" }} contentContainerStyle={[padding, contentStyle]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false} bottomOffset={24}
+          <KeyboardAwareScrollView ref={scroller as unknown as RefObject<never>} scrollEnabled={scrollEnabled} style={{ flex: 1, minHeight: 0, backgroundColor: "transparent" }} contentContainerStyle={[padding, contentStyle]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" showsVerticalScrollIndicator={false} bottomOffset={24}
             onScrollEndDrag={seen.onScroll} onMomentumScrollEnd={seen.onScroll} onContentSizeChange={seen.onContentSizeChange} onLayout={seen.onLayout}>
             {stacked && <T variant="title3" style={face} accessibilityRole="header">{title}</T>}
             {children}

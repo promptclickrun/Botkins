@@ -1,6 +1,6 @@
-import { router, useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { Shuffle, Sparkles } from "lucide-react-native";
-import { useState } from "react";
+import { type Ref, useImperativeHandle, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { type BotkinLook, type LookOptions, cleanLook, hostLook, lookOf, randomLook, sameLook } from "@/data/botLook";
@@ -8,6 +8,7 @@ import { useAvatarGenerator } from "@/state/avatarGenerator";
 import { useBot } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { Button, EmptyState, Sheet, space, useBackLayer } from "@/ui";
+import { confirmDiscard, useDraftExit } from "@/ui/useDraftExit";
 import { GeneratedCaption, generatedArt, GeneratePanel, useGenerateAvatar } from "./GenerateAvatar";
 import { LookEditor, useLookOptions } from "./LookEditor";
 import { LookStage } from "./LookStage";
@@ -29,19 +30,25 @@ export default function BotStudio() {
     setBusy(true);
     const done = await attempt(api["link.setLook"](bot.id, hostLook(cleanLook(look), options.capabilities)).then(() => true));
     setBusy(false);
-    if (done) router.back();
+    return !!done;
   };
   return <Studio key={bot.id} saved={lookOf(bot)} options={options} busy={busy} save={save} hostId={bot.hostId} />;
 }
 
-/** `hostId` is the computer the bot is on, which draws and keeps generated faces. */
-export function Studio({ saved, options, busy, save, close, hostId }: {
+/** How New bot leaves the Studio it shows: a changed look asks first. */
+export type StudioExit = { leave: () => void };
+
+/** `hostId` is the computer the bot is on, which draws and keeps generated faces.
+ * `close` is for a Studio that is not a screen of its own (New bot). */
+export function Studio({ saved, options, busy, save, close, hostId, ref }: {
   saved: BotkinLook;
   options: LookOptions;
   busy?: boolean;
-  save: (look: BotkinLook) => void;
+  /** True once the look is stored, which leaves the Studio's screen. */
+  save: (look: BotkinLook) => void | Promise<boolean>;
   close?: () => void;
   hostId?: string | null;
+  ref?: Ref<StudioExit>;
 }) {
   const insets = useSafeAreaInsets();
   const [look, setLook] = useState(saved);
@@ -51,6 +58,10 @@ export function Studio({ saved, options, busy, save, close, hostId }: {
   // A saved face is chosen here and reaches the bot only with the Studio's own Save.
   const flow = useGenerateAvatar({ available: avatars.available, canRefine: avatars.canRefine, scope: avatars.hostId, generate: avatars.generate, save: avatars.save, onSaved: (head) => setLook({ head, palette: "original" }) });
   const changed = !sameLook(look, saved);
+  // As a screen of its own, Close and Back go through navigation, which this guards.
+  const { finish } = useDraftExit(changed && !close, true);
+  const leave = close && (() => (changed ? confirmDiscard(close) : close()));
+  useImperativeHandle(ref, () => ({ leave: () => leave?.() }));
   useBackLayer("sheet", () => {
     flow.close();
     return true;
@@ -60,8 +71,10 @@ export function Studio({ saved, options, busy, save, close, hostId }: {
     <Sheet
       title="Bot Studio"
       action="Save"
-      onAction={() => save(look)}
-      onClose={flow.shown ? flow.close : close}
+      onAction={async () => {
+        if (await save(look)) finish();
+      }}
+      onClose={flow.shown ? flow.close : leave}
       actionDisabled={!changed || flow.shown}
       actionLoading={busy}
       scroll={false}

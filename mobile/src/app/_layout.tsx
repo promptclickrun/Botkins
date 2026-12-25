@@ -246,7 +246,7 @@ export default function RootLayout() {
   const faceWindow = useFaceWindow();
   const facePages = faceLayout(faceWindow, undefined, I18nManager.isRTL);
   const duoSheet = sheetPlace(faceWindow, facePages);
-  const screenLayout = (props: Parameters<typeof settingsLayout>[0] & { navigation: { isFocused: () => boolean; canGoBack: () => boolean; goBack: () => void; getState: () => { routes: readonly { key: string; name: string }[] } }; route: { key: string } }) => {
+  const screenLayout = (props: Parameters<typeof settingsLayout>[0] & { options: { gestureEnabled?: boolean }; navigation: { isFocused: () => boolean; canGoBack: () => boolean; goBack: () => void; getState: () => { routes: readonly { key: string; name: string }[] } }; route: { key: string } }) => {
     const gated = settingsLayout(props);
     const screen = isIOS && !duoSheets && !isSheet(props.route.name) ? <BelowStatusBar on={inSheet(props.navigation.getState().routes, props.route.key)}>{gated}</BelowStatusBar> : gated;
     // Each screen has one layer for its pulled panels (ui/PullPanel.tsx).
@@ -259,7 +259,7 @@ export default function RootLayout() {
       <View accessibilityViewIsModal style={{ flex: 1 }}>
         <Pressable accessibilityRole="button" accessibilityLabel="Dismiss sheet" onPress={close}
           style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim }]} />
-        <SwipeAway close={close} style={{ ...place(duoSheet, faceWindow.width, I18nManager.isRTL),
+        <SwipeAway close={close} held={props.options.gestureEnabled === false} style={{ ...place(duoSheet, faceWindow.width, I18nManager.isRTL),
           borderRadius: duoSheet.floats ? 28 : 0, borderTopLeftRadius: 28, borderTopRightRadius: 28, overflow: "hidden", backgroundColor: screenBg }}>
           <PullHost>{screen}</PullHost>
         </SwipeAway>
@@ -358,7 +358,8 @@ export default function RootLayout() {
               <Stack.Screen name="bot/takeover" options={tall} />
               <Stack.Screen name="bot/[id]/index" options={destination} />
               <Stack.Screen name="bot/[id]/edit" options={tall} />
-              <Stack.Screen name="bot/[id]/look" options={tall} />
+              {/* Held shut: a swipe in the Studio must not drop the look. Close, Save and Back leave it. */}
+              <Stack.Screen name="bot/[id]/look" options={{ ...tall, gestureEnabled: false }} />
               <Stack.Screen name="bot/[id]/bubble" options={tall} />
               <Stack.Screen name="bot/[id]/instructions" options={tall} />
               <Stack.Screen name="bot/[id]/memory" options={tall} />
