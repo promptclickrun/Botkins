@@ -341,7 +341,7 @@ impl TurnEngine {
 
     /// The session summarized its own conversation: its next turn begins from the current prompt.
     pub(crate) fn compacted(&self, ws: &Workspace, turn: &Turn, open: &crate::harness::Open) {
-        self.prompts.lock().stale(&format!("{HARNESS}:{}", open.id));
+        self.records().stale(&format!("{HARNESS}:{}", open.id));
         self.note_cache_break(ws, turn, "compaction");
     }
 

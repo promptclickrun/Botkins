@@ -9,7 +9,7 @@ mod taste;
 mod undo;
 mod xml;
 
-pub use discovery::{Config, FeedDiscovery, FetchHeadlines, Gate, Reading};
+pub use discovery::{Config, DECISIONS, FeedDiscovery, FetchHeadlines, Gate, Reading};
 pub use headlines::{Fetch, Head, Http, Options, PublicFeed, Response, Story, body_wanted, clean_title, fetch_headlines, parse_feed, public_feeds, public_url};
 
 pub use taste::{

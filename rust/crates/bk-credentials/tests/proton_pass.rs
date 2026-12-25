@@ -286,6 +286,34 @@ async fn cancel_kills_login_removes_its_directory_and_attempts_both_forms_of_log
     assert!(!left.iter().any(|name| name.starts_with(".login-")), "{left:?}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_gives_back_when_the_setup_is_over_already() {
+    let Some(f) = fixture("", None) else { return };
+    let session = session_of(&f.setup().start(&json!({})).expect("starts"));
+    until(f.setup(), &session, |view| has_event(view, "choose-vaults")).await;
+    f.setup().input(&json!({ "session": session, "vaultIds": ["shared"] })).expect("answers");
+    until(f.setup(), &session, |view| view.yes("done")).await;
+    // Nobody listened when it ended, and what it said then still counts.
+    for _ in 0..2 {
+        let input = json!({ "session": session });
+        let canceled = tokio::time::timeout(Duration::from_secs(5), f.setup().cancel(&input)).await;
+        canceled.expect("cancel waits for a setup that is over").expect("cancels");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_setup_that_panics_is_over_and_leaves_room_for_the_next() {
+    let timer: Timer = Arc::new(|_, _| panic!("a setup that panics"));
+    let Some(f) = fixture("", Some(timer)) else { return };
+    let session = session_of(&f.setup().start(&json!({})).expect("starts"));
+    let done = until(f.setup(), &session, |view| view.yes("done")).await;
+    assert_eq!(done.text("error"), Some("Something went wrong with Proton Pass. Try again."));
+    let input = json!({ "session": session });
+    let canceled = tokio::time::timeout(Duration::from_secs(5), f.setup().cancel(&input)).await;
+    canceled.expect("cancel waits for a setup that is gone").expect("cancels");
+    f.setup().start(&json!({})).expect("the next one starts");
+}
+
 /// The delay a test timer was asked for, and the callback it was to run.
 type Deadline = (Duration, Box<dyn FnOnce() + Send>);
 

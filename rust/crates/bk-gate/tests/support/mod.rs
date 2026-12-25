@@ -116,7 +116,8 @@ pub fn world_saying(chats: &[&str], script: impl Fn(&str, &str) -> host::Play + 
     let host = host::start(folder.path(), chats, script);
     let link = LinkHost::new(&host.ws, LinkStore::open(&folder.path().join("link"), None));
     let desk = Arc::new(Table { link: link.clone(), changes: watch::channel(1).0 });
-    let sync = LinkSync::new(host.ws.clone(), host.engine.clone(), desk.clone(), "e".into(), Inbox::load(host.ws.store()).unwrap());
+    let inbox = std::thread::scope(|threads| threads.spawn(|| Inbox::load(host.ws.store())).join()).expect("no panic").unwrap();
+    let sync = LinkSync::new(host.ws.clone(), host.engine.clone(), desk.clone(), "e".into(), inbox);
     tokio::spawn(sync.clone().run());
     let dispatch = Dispatch::new(host.ws.clone(), host.engine.clone(), sync.clone(), desk);
     // Nothing listens: the edge that the tests put in has no socket either.

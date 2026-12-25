@@ -109,9 +109,29 @@ pub fn is_child_person_meta(meta: Option<&Value>) -> bool {
     meta.is_some_and(|meta| is_child_relation(str_at(meta, "relation"), meta.get("isChild") == Some(&Value::Bool(true))))
 }
 
-/// The index made again from every live entry on disk.
+/// The index made again from every live entry on disk. Whoever could forget or erase one meanwhile waits: the state is held.
 pub fn rebuild_memory_fts_index(ws: &dyn Ground) -> bool {
+    ws.index().is_some_and(|index| index.rebuild(&index_docs(ws)))
+}
+
+/// The same while everyone else goes on. Whoever erases a memory takes it out of the index at once, and what was read before would
+/// bring it back: the index is made until the files say the same as before it was. `settled` returns when nobody is in the middle
+/// of changing them.
+pub fn rebuild_memory_fts_index_beside(ws: &dyn Ground, settled: impl Fn()) -> bool {
     let Some(index) = ws.index() else { return false };
+    let mut docs = index_docs(ws);
+    loop {
+        let made = index.rebuild(&docs);
+        settled();
+        let now = index_docs(ws);
+        if now == docs {
+            return made;
+        }
+        docs = now;
+    }
+}
+
+fn index_docs(ws: &dyn Ground) -> Vec<FtsDoc> {
     let all_bank = read_all_bank_entries(ws.dir());
     let mut docs: Vec<FtsDoc> = Vec::new();
     for entry in &all_bank {
@@ -151,7 +171,7 @@ pub fn rebuild_memory_fts_index(ws: &dyn Ground) -> bool {
             docs.push(doc);
         }
     }
-    index.rebuild(&docs)
+    docs
 }
 
 // ── Search ──
@@ -207,8 +227,9 @@ fn text_option(opts: &Value, key: &str) -> String {
 }
 
 /// Searches what a bot may see: the bank, its own log, and the people and groups pages. The full-text
-/// index answers when it can, a scan otherwise. `opts`: `query`, `kind`, `since`, `until`, `limit`.
-pub fn search_tiered_memory(ws: &dyn Ground, bot_id: &str, opts: &Value) -> Result<Value, Failure> {
+/// index answers when it can, a scan otherwise. `opts`: `query`, `kind`, `since`, `until`, `limit`. An empty index is made first, and
+/// nobody waits for that: `settled` is the one of [`rebuild_memory_fts_index_beside`].
+pub fn search_tiered_memory(ws: &dyn Ground, bot_id: &str, opts: &Value, settled: impl Fn()) -> Result<Value, Failure> {
     let id = safe_bot_id(bot_id)?;
     let cap = limit_of(opts, 20.0, 50.0);
     let query = text_option(opts, "query");
@@ -254,7 +275,7 @@ pub fn search_tiered_memory(ws: &dyn Ground, bot_id: &str, opts: &Value) -> Resu
         && let Some(index) = ws.index()
     {
         if index.count() == 0 && !items.list.is_empty() {
-            rebuild_memory_fts_index(ws);
+            rebuild_memory_fts_index_beside(ws, settled);
         }
         if let Some(rows) = index.search(&query, 200).filter(|rows| !rows.is_empty()) {
             used_fts = true;

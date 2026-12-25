@@ -21,6 +21,7 @@ use crate::{
     duplex::{TextRequest, check_realtime_model, open_computer_duplex, realtime_computer_text, supports_computer_duplex},
     inference::{InlineImage, ModelRequest, check_computer_model, stream_computer_model},
     models::{computer_protocol, require_computer_use_decision_model, resolve_computer_use_model},
+    neighbours::Corrector,
     sequence::{STEP_VERSION, sequence_parameters_v1},
     standard::{Ask, Check, Planner, StandardLimits, StandardRun, StandardTool, run_standard_computer},
     stream::{Deltas, Judging, LineRequest, StreamRun, incremental_computer_channel, run_computer_stream},
@@ -145,6 +146,8 @@ struct Running {
     live: bool,
     providers: Mutex<HashSet<String>>,
     state: Mutex<Steering>,
+    /// The display a live session holds, from when it is open until the session has closed it.
+    display: Mutex<Option<Arc<dyn LiveDisplay>>>,
     done: watch::Sender<bool>,
 }
 
@@ -159,7 +162,49 @@ struct Steering {
 /// One task at a time, with the configured computer model.
 #[derive(Default)]
 pub struct ComputerTasks {
-    current: Mutex<Option<Arc<Running>>>,
+    current: Arc<Mutex<Option<Arc<Running>>>>,
+}
+
+/// Says that a task is over when it goes: another one may run, and a take-over gives back.
+struct Over {
+    current: Arc<Mutex<Option<Arc<Running>>>>,
+    corrects: Corrector,
+    owner: Arc<Running>,
+}
+
+impl Drop for Over {
+    fn drop(&mut self) {
+        {
+            let mut current = self.current.lock();
+            if current.as_ref().is_some_and(|held| Arc::ptr_eq(held, &self.owner)) {
+                *current = None;
+            }
+        }
+        (self.corrects)(&self.owner.turn, None);
+        // Not `send`, which keeps nothing while nobody listens: a take-over that starts to wait only now would wait forever.
+        self.owner.done.send_replace(true);
+    }
+}
+
+/// The place of the task that runs. It is given back however the task ends: also when it panics, and when its caller goes away.
+struct Place {
+    owner: Arc<Running>,
+    over: Option<Over>,
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.owner.abort.abort(Error::new("The operation was aborted."));
+        // A live session that ended has closed its display. When it was cut off, input it had posted may still be on its way: the
+        // person has the screen when that has settled, as after any other end.
+        let display = self.owner.display.lock().take();
+        if let (Some(display), Some(over), Ok(runtime)) = (display, self.over.take(), tokio::runtime::Handle::try_current()) {
+            runtime.spawn(async move {
+                let _over = over;
+                display.close().await;
+            });
+        }
+    }
 }
 
 static STOP_WORDS: LazyLock<Regex> =
@@ -332,6 +377,7 @@ impl ComputerTasks {
                 configured.into_iter().chain(live.then(|| settings.at("decisionModel").text("provider").map(str::to_owned)).flatten()).collect(),
             ),
             state: Mutex::new(Steering::default()),
+            display: Mutex::default(),
             done,
         });
         {
@@ -341,18 +387,12 @@ impl ComputerTasks {
             }
             *current = Some(owner.clone());
         }
+        let over = Over { current: self.current.clone(), corrects: computer.neighbours.corrects.clone(), owner: owner.clone() };
+        let place = Place { owner: owner.clone(), over: Some(over) };
         let parent = Signal::any(&[&Signal::of(&turn.cancel), &abort.signal()]);
         let outcome = self.drive(computer, ws, turn, &owner, remote, &goal, display, name, live, pin, parent, chat_model).await;
-        abort.abort(Error::new("The operation was aborted."));
-        {
-            let mut current = self.current.lock();
-            if current.as_ref().is_some_and(|held| Arc::ptr_eq(held, &owner)) {
-                *current = None;
-            }
-        }
-        (computer.neighbours.corrects)(turn, None);
-        // Not `send`, which keeps nothing while nobody listens: a take-over that starts to wait only now would wait forever.
-        owner.done.send_replace(true);
+        owner.display.lock().take();
+        drop(place);
         outcome
     }
 
@@ -425,7 +465,7 @@ impl ComputerTasks {
                         check(tool)
                     })
                 };
-                let selection = resolve_computer_use_model(&ws, &neighbours, Some(&chat_model)).await?;
+                let selection = signal.race(resolve_computer_use_model(&ws, &neighbours, Some(&chat_model))).await?;
                 if let Some(provider) = selection.text("provider") {
                     owner.providers.lock().insert(provider.to_owned());
                 }
@@ -453,7 +493,8 @@ impl ComputerTasks {
                 if duplex {
                     check_realtime_model(&ws, &neighbours, &selection, &signal).await?;
                 } else {
-                    check_computer_model(&neighbours, &selection, live, Some(&signal)).await?;
+                    // Who stopped it is what the bot hears, not that the model is unavailable.
+                    check_computer_model(&neighbours, &selection, live, Some(&signal)).await.map_err(|error| signal.reason().unwrap_or(error))?;
                 }
                 let bot_id = turn.speaking();
                 let chat_id = turn.chat_id.clone();
@@ -606,6 +647,7 @@ impl ComputerTasks {
                             Arc::new(Controlled { device: Arc::new(device), neighbours: neighbours.clone(), active: active.clone(), epoch })
                         }
                     };
+                    *owner.display.lock() = Some(device.clone());
                     let (open_ws, open_neighbours, open_selection, open_active) = (ws.clone(), neighbours.clone(), selection.clone(), active.clone());
                     let (chat_id_open, bot_id_open) = (chat_id.clone(), bot_id.clone());
                     let open = Box::new(move |opening: crate::stream::Opening| -> BoxFuture<Result<Arc<dyn crate::stream::LiveChannel>>> {
@@ -894,6 +936,16 @@ impl Deltas for Refused {
     }
 }
 
+/// Waits for a place to use the screen, or for the stop: the browser may keep the place for as long as its own work takes, and a
+/// take-over must not wait for that.
+async fn entered(neighbours: &Neighbours, name: &str, epoch: Option<u64>, signal: Option<&Signal>) -> Result<Box<dyn Send>> {
+    let place = neighbours.tab.enter(name, epoch);
+    match signal {
+        Some(signal) => signal.race(place).await,
+        None => place.await,
+    }
+}
+
 /// The local display, with the working tab held while it is looked at or given input, and the task checked first.
 struct Controlled {
     device: Arc<dyn LiveDisplay>,
@@ -919,7 +971,7 @@ impl LiveDisplay for Controlled {
         let (device, neighbours, active, epoch) = (self.device.clone(), self.neighbours.clone(), self.active.clone(), self.epoch);
         Box::pin(async move {
             let epoch = epoch.or_else(|| neighbours.tab.epoch());
-            let _held = neighbours.tab.enter("screen.capture", epoch).await?;
+            let _held = entered(&neighbours, "screen.capture", epoch, signal.as_ref()).await?;
             active(None)?;
             let captured = device.capture(signal).await?;
             active(None)?;
@@ -931,7 +983,7 @@ impl LiveDisplay for Controlled {
     fn send(&self, events: Vec<Value>, signal: Option<Signal>, validate: Option<Validate>) -> BoxFuture<Result<()>> {
         let (device, neighbours, active, epoch) = (self.device.clone(), self.neighbours.clone(), self.active.clone(), self.epoch);
         Box::pin(async move {
-            let _held = neighbours.tab.enter("screen.input", epoch).await?;
+            let _held = entered(&neighbours, "screen.input", epoch, signal.as_ref()).await?;
             active(None)?;
             if let Some(validate) = &validate {
                 validate()?;

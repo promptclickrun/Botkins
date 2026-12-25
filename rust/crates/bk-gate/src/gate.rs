@@ -905,7 +905,11 @@ impl Edge for Gate {
             hosts,
             relay_connected: relay.is_some_and(|relay| relay.is_connected()),
             relay_problem: relay.and_then(|relay| relay.problem()),
-            live: self.sessions.lock().live(),
+            live: self.live(),
         }
+    }
+
+    fn live(&self) -> Map {
+        self.sessions.lock().live()
     }
 }

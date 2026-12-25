@@ -61,6 +61,8 @@ pub struct Steers {
     pub early: HashMap<String, usize>,
     pub endings: usize,
     pub ended_meanwhile: bool,
+    /// The answer under way was ended for a steer that the model doesn't have yet.
+    pub cut: bool,
     /// Ends once the engine has answered the one that is on its way.
     pub posting: Option<oneshot::Receiver<()>>,
 }
@@ -328,9 +330,14 @@ impl Live {
         self.flush(ctx, |_| true);
     }
 
-    /// The engine took a steer: the reply before it has ended, so what was held back is shown.
-    pub fn steer_delivered(&mut self, ctx: &Ctx) {
+    /// The engine gave the model a steer: the reply before it has ended, so what was held back is shown. The workspace is
+    /// told where that reply ends and the next one begins.
+    pub fn steer_delivered(&mut self, ctx: &Ctx, inbox: &str) {
         self.flush(ctx, |held| held.tool_call.is_none());
+        // Before the turn's own message is with the engine there is no reply to end.
+        let Some(turn) = self.turn.as_mut().filter(|turn| turn.posted) else { return };
+        let cut = std::mem::take(&mut turn.steers.cut);
+        self.emit(ctx, "user.message", json!({"delivery": "steering", "interrupted": cut}), Some(inbox.to_owned()), None);
     }
 
     fn retrying(&mut self, ctx: &Ctx, said: Option<&str>) {
@@ -531,7 +538,7 @@ impl Live {
                 }
                 if delivered_steer {
                     after.push(After::Delivered);
-                    self.steer_delivered(ctx);
+                    self.steer_delivered(ctx, text("inboxID"));
                 }
             }
             "session.status" if !child && data.pointer("/status/type").and_then(Value::as_str) == Some("retry") => {

@@ -9,7 +9,7 @@ use bk_base::{Json, Value, json};
 use bk_engine::Switches;
 use bk_proto::{RpcError, session::call};
 use bk_state::Message;
-use common::{Host, Play, Scripted, furnish, open_with, pairs, says};
+use common::{Host, Play, Scripted, furnish, open_with, pairs, says, start};
 use tokio::sync::Semaphore;
 
 const TOOK: &str = "They asked about apples.";
@@ -177,4 +177,56 @@ async fn a_model_that_compacts_itself_is_asked_to() {
     host.send("c", "/compact").finished().await.unwrap();
 
     assert_eq!((host.harness.called(call::COMPACT).len(), host.harness.prompts().len()), (1, asked));
+}
+
+/// A chat that rested for long, and is large enough to be compacted before its next turn.
+fn rested(dir: &std::path::Path) -> Host {
+    let host = start(dir, &["c"], |_, prompt| says(if prompt.contains("Hello again") { "Hi." } else { "They took notes." }));
+    {
+        let mut state = host.ws.write();
+        let chat = state.chat_mut("c").unwrap();
+        let said = |at: usize| Message::new(if at % 2 == 0 { "user" } else { "assistant" }, "note ".repeat(4_000), 1);
+        chat.messages = (0..20).map(said).collect::<Vec<_>>().into();
+        chat.established = Some(true);
+        chat.session_provider = Some("botkins".into());
+        chat.extra.insert("sessions".into(), json!({"botkins": {"accountPerson": "owner", "through": 20}}));
+    }
+    host
+}
+
+/// What may be slow to start has its own time: the few seconds are for the compaction alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_rested_chat_is_ready_before_its_session_takes_the_summary() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = rested(folder.path());
+    let ready = Arc::new(Semaphore::new(0));
+    host.harness.waits.lock().insert(call::GET_READY, ready.clone());
+    let sent = host.send("c", "Hello again");
+    host.until("it gets ready", |host| !host.harness.called(call::GET_READY).is_empty()).await;
+    assert!(host.harness.called(call::COMPACT).is_empty(), "not before it is ready");
+    ready.add_permits(1);
+    sent.finished().await.unwrap();
+    let told = host.harness.called(call::COMPACT);
+    assert_eq!(told.iter().map(|params| params.text("summary")).collect::<Vec<_>>(), [Some("They took notes.")]);
+    let state = host.ws.read();
+    let chat = state.chat("c").unwrap();
+    assert!(!chat.extra.truthy("restartSession") && chat.extra["compacted"]["text"] == "They took notes.", "its session goes on");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_while_a_rested_chat_is_compacted_leaves_it_as_it_was() {
+    for method in [call::GET_READY, call::COMPACT] {
+        let folder = tempfile::tempdir().unwrap();
+        let host = rested(folder.path());
+        let gate = Arc::new(Semaphore::new(0));
+        host.harness.waits.lock().insert(method, gate.clone());
+        host.send("c", "Hello again");
+        host.until("it is at it", |host| !host.harness.called(method).is_empty()).await;
+        host.ws.engine().stop(&host.ws, "c", bk_base::Map::new()).await.unwrap();
+        gate.add_permits(8);
+        host.quiet().await;
+        let state = host.ws.read();
+        let chat = state.chat("c").unwrap();
+        assert!(!chat.extra.truthy("restartSession") && !chat.extra.contains_key("compacted"), "{method}: {:?}", chat.extra);
+    }
 }

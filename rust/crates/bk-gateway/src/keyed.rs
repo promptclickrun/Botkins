@@ -471,6 +471,7 @@ impl KeyedModel {
             id: self.id.clone(),
             name: self.name.clone(),
             context_window: self.context_window,
+            max_prompt: None,
             max_output: self.max_output,
             efforts: self.efforts.clone(),
             default_effort: None,

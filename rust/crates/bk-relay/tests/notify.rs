@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bk_base::{Json, Value, json};
@@ -47,7 +48,7 @@ fn the_rules_say_what_the_javascript_ones_say() {
                     state: options.has("state").then(|| options.at("state")).filter(|state| !state.is_null()),
                 };
                 decided += 1;
-                decide(args.at("event"), &inputs).unwrap_or(Value::Null)
+                decide(&common::taken(args.at("event")), &inputs).unwrap_or(Value::Null)
             }
             other => panic!("unknown function {other}"),
         };
@@ -63,11 +64,20 @@ struct Fixture {
     now: i64,
     resolved: Option<Routing>,
     shown: Mutex<Vec<Value>>,
+    /// How often all of the state was asked for: a copy of every task and card.
+    asked: AtomicUsize,
 }
 
 impl Desk for Fixture {
     fn state(&self) -> Value {
+        self.asked.fetch_add(1, Ordering::Relaxed);
         self.state.clone()
+    }
+    fn bot(&self, id: &Value) -> Option<Value> {
+        self.state.list("bots").iter().find(|bot| bot.at("id") == id).cloned()
+    }
+    fn board_item(&self, id: &Value) -> Option<Value> {
+        self.state.list("board").iter().find(|item| item.at("id") == id).cloned()
     }
     fn focused(&self) -> bool {
         self.focused
@@ -149,6 +159,7 @@ fn the_notifier_shows_what_the_javascript_one_shows() {
             now: input.whole("now").unwrap_or(0),
             resolved: (!input.at("resolved").is_null()).then(|| routing(input.at("resolved"))),
             shown: Mutex::default(),
+            asked: AtomicUsize::default(),
         });
         let notifier = Notifier::new(desk.clone());
         for (index, step) in input.list("steps").iter().enumerate() {
@@ -163,6 +174,7 @@ fn the_notifier_shows_what_the_javascript_one_shows() {
                 "goal.letter" => notifier.goal_letter(payload),
                 other => panic!("unknown event {other}"),
             }
+            assert!(desk.asked.swap(0, Ordering::Relaxed) <= 1, "all of the state was copied more than once for one event");
             let got: Vec<Value> = desk.shown.lock().unwrap_or_else(PoisonError::into_inner).iter().map(seen).collect();
             let expected = case.list("out")[index].at("notes");
             notes += got.len();

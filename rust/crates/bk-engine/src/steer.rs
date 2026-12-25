@@ -196,6 +196,9 @@ impl TurnEngine {
             let prompt = [clock.as_str(), if clock.is_empty() { "" } else { "\n\n" }, &quoted, &refs.context].concat();
             (refs, files, zone, prompt)
         };
+        if !display {
+            turn.parts.get_or_put(Added::default).0.lock().ahead = false;
+        }
         let accepted = if display {
             match display_of(turn) {
                 Some(correct) => correct(text.to_owned()).await?,
@@ -242,7 +245,7 @@ impl TurnEngine {
             if !ws.active.is(turn) || !queued(&state, id).iter().any(|held| held.at("id") == item.at("id")) {
                 return Ok(false);
             }
-            let said = self.settle_live(&mut state, turn);
+            let said = if display { turn.commit_interim_in(&mut state) } else { settle_live(&mut state, turn) };
             let owners = state.chat(id).is_some_and(|chat| ws.people(&state).is_owner_only(chat));
             if let (Some(zone), true) = (zone, owners)
                 && let Some(run) = state.run_mut(&turn.run_id)
@@ -284,14 +287,32 @@ impl TurnEngine {
         }
     }
 
-    /// What the bot wrote so far stays as an update before the message that is added. A draft the
-    /// router still judges is kept aside.
-    fn settle_live(&self, state: &mut State, turn: &Turn) -> Option<Event> {
-        if turn.state().more.truthy("routerHold") {
-            hold_interim(turn);
-            return None;
+    /// The model has a message that was added to the turn: what it said before belongs to the reply before that, and
+    /// what comes now is the answer. `cut_off`: that reply was ended for the message, in the middle of its words.
+    pub(crate) fn steer_read(&self, ws: &Arc<Workspace>, turn: &Turn, cut_off: bool) {
+        let said = {
+            let mut state = ws.write();
+            let added = turn.parts.get_or_put(Added::default);
+            let mut added = added.0.lock();
+            let cut = added.cut.take();
+            if added.unread > 0 {
+                added.unread -= 1;
+            } else {
+                added.ahead = true;
+            }
+            if turn.state().more.truthy("routerHold") {
+                hold_interim(turn);
+                None
+            } else if cut.filter(|_| cut_off).is_some_and(|(at, begun)| turn.complete_interim_in(&mut state, at, &begun)) {
+                None
+            } else {
+                turn.commit_interim_in(&mut state)
+            }
+        };
+        if let Some(said) = said {
+            ws.tell(said);
         }
-        turn.commit_interim_in(state)
+        ws.mark("live");
     }
 
     /// Adds an update to a task, or a teammate's word, to the reply a chat is writing.
@@ -338,6 +359,7 @@ impl TurnEngine {
     async fn steer_text(self: &Arc<Self>, ws: &Arc<Workspace>, id: &str, turn: &Arc<Turn>, text: &str, options: &Map) -> Result<Option<&'static str>> {
         let steer = turn.state().steer.clone();
         let Some(steer) = steer.filter(|_| ws.active.is(turn) && turn.is_live()) else { return Ok(Some("ended")) };
+        turn.parts.get_or_put(Added::default).0.lock().ahead = false;
         let from = options.object("from");
         let board = options.filled("board");
         let prompt = match (board, from) {
@@ -360,7 +382,7 @@ impl TurnEngine {
         if !ws.active.is(turn) {
             return Ok(Some("ended"));
         }
-        let said = self.settle_live(&mut state, turn);
+        let said = settle_live(&mut state, turn);
         if let Some(board) = board {
             ws.tasks().live_updated(&mut state, board, text, from);
         }
@@ -461,6 +483,54 @@ impl TurnEngine {
 /// Messages and updates are added to a turn one after another.
 #[derive(Default)]
 struct Steering(tokio::sync::Mutex<()>);
+
+/// Where the reply stands beside the messages that were added to it.
+///
+/// The harness takes a message in answer to a call. What the model says comes with its events, and those also say when it
+/// has the message (`steer_read`). Either can be first: the last words of the reply before the message can come behind the
+/// message, and the answer to it can begin before the message is in the chat.
+#[derive(Default)]
+struct Added(parking_lot::Mutex<Place>);
+
+#[derive(Default)]
+struct Place {
+    /// How many messages are in the chat that the model doesn't have yet.
+    unread: usize,
+    /// The update before the last message: where it is in the chat, and its text as it was streamed.
+    cut: Option<(usize, String)>,
+    /// The model has the message that is still being added: what is streamed now is its answer.
+    ahead: bool,
+}
+
+/// What the bot wrote so far stays as an update before the message that is added. A draft the
+/// router still judges is kept aside.
+fn settle_live(state: &mut State, turn: &Turn) -> Option<Event> {
+    let added = turn.parts.get_or_put(Added::default);
+    let mut added = added.0.lock();
+    if std::mem::take(&mut added.ahead) {
+        return None;
+    }
+    added.unread += 1;
+    if turn.state().more.truthy("routerHold") {
+        hold_interim(turn);
+        return None;
+    }
+    let begun = turn.state().live.stream.clone();
+    let said = turn.commit_interim_in(state);
+    if said.is_some()
+        && let Some(chat) = state.chat(&turn.chat_id)
+    {
+        added.cut = Some((chat.messages.len() - 1, begun));
+    }
+    said
+}
+
+/// The turn's own message is with the model: nothing is left of what was added before it.
+pub(crate) fn nothing_added(turn: &Turn) {
+    if let Some(added) = turn.parts.get::<Added>() {
+        *added.0.lock() = Place::default();
+    }
+}
 
 /// Text the router may still turn down, kept where nobody sees it.
 #[derive(Default)]

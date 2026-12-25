@@ -81,7 +81,9 @@ async fn search(req: Req) -> Result<Value> {
     }
     req.ws.store().flush().await?;
     let scope = bk_wiki::search::Scope { bot: author, ..Default::default() };
-    bk_wiki::search::search(&req.ws, &json!(words), &scope, &Value::Object(asked), None, now_ms()).map_err(|error| bad(error.message()))
+    let ws = req.ws.clone();
+    let found = tokio::task::spawn_blocking(move || bk_wiki::search::search(&ws, &json!(words), &scope, &Value::Object(asked), None, now_ms())).await;
+    found.map_err(|_| Error::system("a search ended without an answer"))?.map_err(|error| bad(error.message()))
 }
 
 /// The steps and tools of a turn that did something, by name, each once.

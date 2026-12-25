@@ -108,7 +108,7 @@ pub async fn check_realtime_model(ws: &Arc<Workspace>, neighbours: &Neighbours, 
     };
     let mut options = Map::new();
     options.insert("computerUse".into(), true.into());
-    let catalog = ws.engine().models(ws, options).await?;
+    let catalog = signal.race(ws.engine().models(ws, options)).await?;
     signal.check()?;
     let fits: Vec<Value> = catalog
         .into_iter()
@@ -680,7 +680,7 @@ pub fn realtime_computer_text(ws: &Arc<Workspace>, neighbours: &Neighbours, choi
         if computer_protocol(&neighbours, Some(&choice)).is_none() {
             let mut options = Map::new();
             options.insert("computerUse".into(), true.into());
-            ws.engine().models(&ws, options).await?;
+            request.signal.race(ws.engine().models(&ws, options)).await?;
         }
         check_realtime_model(&ws, &neighbours, &choice, &request.signal).await?;
         if computer_protocol(&neighbours, Some(&choice)) == Some("gemini-live") {

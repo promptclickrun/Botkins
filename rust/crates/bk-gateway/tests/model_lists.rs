@@ -75,6 +75,7 @@ impl CodexCli for Codex {
                 id: id.to_owned(),
                 name: id.to_owned(),
                 context_window: None,
+                max_prompt: None,
                 max_output: None,
                 efforts: Vec::new(),
                 default_effort: None,

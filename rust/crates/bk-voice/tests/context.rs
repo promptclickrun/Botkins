@@ -544,3 +544,28 @@ async fn memory_calls_schedule_and_remove() {
     let _: Value = context.view("bot-1").unwrap();
     context.close();
 }
+
+/// The files of a bot can be long, and every line is looked at. That is done at the start, for every bot, when everything else asks as well.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn others_are_answered_while_the_sources_are_read() {
+    let setup = Setup::new();
+    let context = setup.context(5);
+    let (begins, mut began) = tokio::sync::mpsc::unbounded_channel();
+    let (answered, answers) = std::sync::mpsc::channel();
+    let answers = Mutex::new(answers);
+    let read = Arc::new(move |_: &dyn Home, _: &str| {
+        let _ = begins.send(());
+        Some(if answers.lock().recv_timeout(Duration::from_secs(5)).is_ok() { "Somebody was answered." } else { "Nobody was." }.to_owned())
+    });
+    context.register_source(Source { key: "custom/SLOW.md".to_owned(), label: "Slow".to_owned(), read }).unwrap();
+    let reading = tokio::spawn({
+        let context = context.clone();
+        async move { context.collect_sources("bot-1").unwrap() }
+    });
+    began.recv().await.unwrap();
+    // A single thread answers, and it is the one the files are read on.
+    tokio::spawn(async move { answered.send(()) }).await.unwrap().unwrap();
+    let read = reading.await.unwrap().filtered.into_iter().find(|source| source.key == "custom/SLOW.md").unwrap();
+    assert_eq!(read.filtered.trim(), "Somebody was answered.");
+    context.close();
+}

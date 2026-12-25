@@ -176,13 +176,16 @@ impl Browser for Reach {
 }
 
 impl Computer for Reach {
-    fn resolve_cached_secure_target(&self, target: Option<&Map>) -> Result<Map> {
-        let Some(computer) = self.computer() else { refuse!("Native secure fill is unavailable on this computer.") };
+    fn resolve_secure_target(&self, target: Option<&Map>) -> BoxFuture<Result<Map>> {
+        let computer = self.computer();
         let target = target.map_or(Value::Null, |target| Value::Object(target.clone()));
-        match computer.computer().resolve_cached_secure_target(&target)? {
-            Value::Object(found) => Ok(found),
-            _ => refuse!("Invalid native secure field target."),
-        }
+        Box::pin(async move {
+            let Some(computer) = computer else { refuse!("Native secure fill is unavailable on this computer.") };
+            match computer.computer().resolve_secure_target(&target).await? {
+                Value::Object(found) => Ok(found),
+                _ => refuse!("Invalid native secure field target."),
+            }
+        })
     }
 
     fn enabled(&self) -> bool {

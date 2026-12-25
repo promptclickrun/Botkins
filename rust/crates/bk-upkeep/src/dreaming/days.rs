@@ -1,22 +1,28 @@
 //! Which day a bot dreams of and what the owner did that day (`pickDreamTargetDate`, `collectOwnerDayActivity`,
 //! `findQuietClosableRepairs`, `pruneOldDreams` of `dreaming.mjs`).
 
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
-use bk_base::{Json, Value, js, json, time};
+use bk_base::{Json, Result, Value, js, json, time};
 use bk_learning::text::{fold, repair_label, scrub};
 use bk_memory::{
     files::is_safe_path,
     guard::{continuity_text_hash, is_bot_id, is_owner_only_chat},
 };
 use bk_models::usage::day_key;
-use bk_state::Chat;
+use bk_state::{Chat, Message, Rows};
 
 use super::{
     DREAM_MAX_NIGHTS, REPAIR_QUIET_CLOSE_MS,
     files::{daily_records, erased_hashes, safe_read},
 };
-use crate::{memory::Env, runner::bot_written};
+use crate::{
+    memory::{Env, with_env},
+    runner::{Upkeep, bot_written},
+};
 
 /// `YYYY-MM-DD` of a moment in a time zone; UTC when the zone is not one.
 pub fn local_date_string(ts: i64, zone: &str) -> String {
@@ -115,31 +121,93 @@ pub struct DayChat {
 /// Every zone's midnight falls on one of these.
 const QUARTER_MS: i64 = 15 * 60 * 1000;
 
-fn owner_chat_turns(env: &Env, bot_id: &str, day: &str, zone: &str, erased: &HashSet<String>, host_key: &str) -> (Vec<DayChat>, Vec<Value>) {
-    let (mut turns, mut refs) = (Vec::new(), Vec::new());
-    let reviewable = env.links.hill.review_filter(env.state, bot_id);
-    // Messages close together are of one day, and naming the day of a moment is the most of the work here.
-    let mut quarter: Option<(i64, bool)> = None;
-    let mut is_that_day = |time: i64| {
+/// Tells of moments whether they are on one of these days.
+struct OnDays<'a> {
+    days: Vec<&'a str>,
+    zone: &'a str,
+    /// Messages close together are of one day, and naming the day of a moment is the most of the work here.
+    quarter: Option<(i64, bool)>,
+}
+
+impl<'a> OnDays<'a> {
+    fn new(days: Vec<&'a str>, zone: &'a str) -> Self {
+        Self { days, zone, quarter: None }
+    }
+
+    fn has(&mut self, time: i64) -> bool {
         let at = time.div_euclid(QUARTER_MS);
-        match quarter {
+        match self.quarter {
             Some((held, same)) if held == at => same,
             _ => {
-                let same = local_date_string(time, zone) == day;
-                quarter = Some((at, same));
+                let same = self.days.contains(&local_date_string(time, self.zone).as_str());
+                self.quarter = Some((at, same));
                 same
             }
         }
-    };
+    }
+}
+
+/// The messages of yesterday and today in the owner's own chats with a bot, found among all that was ever said in them.
+#[derive(Default)]
+pub(crate) struct Lately(HashMap<String, Lines>);
+
+/// The rows of a chat, and which of them to look at: each with what the dream shows of it, when that is made already.
+#[derive(Clone)]
+struct Lines {
+    rows: Rows<Message>,
+    at: Vec<(usize, Option<String>)>,
+}
+
+/// What the dream shows of a message: without secrets, and cut.
+fn shown_text(message: &Message) -> String {
+    let text = scrub(js::trim(message.text.as_deref().unwrap_or_default()));
+    js::head(&text, if message.role == "user" { 600 } else { 500 }).to_owned()
+}
+
+impl Lately {
+    /// Looks for them. The state must not be held: it is only for the moment it takes to say which chats there are.
+    pub(crate) fn look(upkeep: &Arc<Upkeep>, bot_id: &str, now: i64, zone: &str) -> Result<Self> {
+        let chats: Vec<(String, Rows<Message>)> = with_env(upkeep, |env| {
+            let own = env.ground.chats().iter().filter(|chat| is_personal_owner_chat(env, chat, bot_id));
+            Ok(own.map(|chat| (chat.id.clone(), chat.messages.clone())).collect())
+        })?;
+        let today = local_date_string(now, zone);
+        let yesterday = previous_date_string(&today);
+        let mut days = OnDays::new(vec![&today, &yesterday], zone);
+        let mut found = HashMap::new();
+        for (id, rows) in chats {
+            let lines: Vec<usize> = rows.scan_from(0).filter(|(_, message)| message.time.is_some_and(|time| days.has(time))).map(|(at, _)| at).collect();
+            // From now on they are in memory with these rows.
+            let at = lines.into_iter().map(|at| (at, rows.get(at).map(shown_text))).collect();
+            found.insert(id, Lines { rows, at });
+        }
+        Ok(Self(found))
+    }
+
+    /// What to look at in a chat. When something in it changed since, that is all of it.
+    fn of(&self, chat: &Chat) -> Lines {
+        match self.0.get(&chat.id) {
+            Some(lines) if lines.rows.version() == chat.messages.version() => lines.clone(),
+            _ => Lines { rows: chat.messages.clone(), at: (0..chat.messages.len()).map(|at| (at, None)).collect() },
+        }
+    }
+}
+
+fn owner_chat_turns(env: &Env, bot_id: &str, day: &str, zone: &str, erased: &HashSet<String>, host_key: &str, lately: &Lately) -> (Vec<DayChat>, Vec<Value>) {
+    let (mut turns, mut refs) = (Vec::new(), Vec::new());
+    let reviewable = env.links.hill.review_filter(env.state, bot_id);
+    let mut that_day = OnDays::new(vec![day], zone);
+    let runs = std::cell::OnceCell::new();
     for chat in env.ground.chats() {
         if !is_personal_owner_chat(env, chat, bot_id) {
             continue;
         }
         let (mut owner_refs, mut messages) = (Vec::new(), Vec::new());
-        let rows = chat.messages.clone();
-        for (index, message) in rows.iter().enumerate() {
+        let Lines { rows, at } = lately.of(chat);
+        for (index, shown) in at {
+            let Some(message) = rows.get(index) else { continue };
             let Some(time) = message.time else { continue };
-            if !is_that_day(time) || !reviewable(chat, message) {
+            if !that_day.has(time) || !reviewable(chat, message) {
                 continue;
             }
             let text = js::trim(message.text.as_deref().unwrap_or_default());
@@ -150,19 +218,19 @@ fn owner_chat_turns(env: &Env, bot_id: &str, day: &str, zone: &str, erased: &Has
                 let run = message
                     .run_id
                     .as_deref()
-                    .and_then(|id| env.ground.run(id))
-                    .cloned()
+                    .and_then(|id| runs.get_or_init(|| env.state.runs().iter().rev().map(|run| (run.id.as_str(), run)).collect::<HashMap<_, _>>()).get(id))
+                    .map(|run| (*run).clone())
                     .unwrap_or_else(|| bk_state::Run { id: message.run_id.clone().unwrap_or_else(|| "archived".into()), ..bk_state::Run::default() });
                 if bot_written(chat, &run, message, false).is_some() {
                     continue;
                 }
                 owner_refs.push(json!({"type": "chat", "chatId": chat.id.as_str(), "message": index, "messageTime": time, "botId": bot_id}));
-                messages.push(DayMessage { owner: true, index, time, text: js::head(&scrub(text), 600).to_owned() });
+                messages.push(DayMessage { owner: true, index, time, text: shown.unwrap_or_else(|| shown_text(message)) });
             } else if message.role == "assistant" {
                 if message.bot_id.as_deref().is_some_and(|id| !id.is_empty() && id != bot_id) {
                     continue;
                 }
-                messages.push(DayMessage { owner: false, index, time, text: js::head(&scrub(text), 500).to_owned() });
+                messages.push(DayMessage { owner: false, index, time, text: shown.unwrap_or_else(|| shown_text(message)) });
             }
         }
         if !owner_refs.is_empty() {
@@ -179,7 +247,7 @@ fn owner_chat_turns(env: &Env, bot_id: &str, day: &str, zone: &str, erased: &Has
 }
 
 /// Whether the owner did anything with this bot on a day.
-pub(crate) fn has_owner_activity(env: &Env, bot_id: &str, day: &str, zone: &str, host_key: &str) -> bool {
+pub(crate) fn has_owner_activity(env: &Env, bot_id: &str, day: &str, zone: &str, host_key: &str, lately: &Lately) -> bool {
     if !is_bot_id(bot_id) || day.is_empty() {
         return false;
     }
@@ -187,24 +255,34 @@ pub(crate) fn has_owner_activity(env: &Env, bot_id: &str, day: &str, zone: &str,
     if !live_daily(env, bot_id, day, &erased, host_key).is_empty() {
         return true;
     }
-    !owner_chat_turns(env, bot_id, day, zone, &erased, host_key).1.is_empty()
+    !owner_chat_turns(env, bot_id, day, zone, &erased, host_key, lately).1.is_empty()
 }
 
 /// The day to dream of: yesterday when it has not been, else today for a late night or a direct run.
-pub(crate) fn pick_target_date(env: &Env, bot_id: &str, now: i64, zone: &str, allow_existing: bool, host_key: &str, trigger: &str) -> Option<String> {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn pick_target_date(
+    env: &Env,
+    bot_id: &str,
+    now: i64,
+    zone: &str,
+    allow_existing: bool,
+    host_key: &str,
+    trigger: &str,
+    lately: &Lately,
+) -> Option<String> {
     let today = local_date_string(now, zone);
     let yesterday = previous_date_string(&today);
     let dreamt = |day: &str| safe_read(&env.dir(), &dream_rel_path(bot_id, day)).is_some();
     let allow_today = trigger != "nightly" || local_hour(now, zone) < 6;
     let candidates: Vec<&String> = if allow_today { vec![&yesterday, &today] } else { vec![&yesterday] };
     for day in candidates {
-        if !day.is_empty() && !dreamt(day) && has_owner_activity(env, bot_id, day, zone, host_key) {
+        if !day.is_empty() && !dreamt(day) && has_owner_activity(env, bot_id, day, zone, host_key, lately) {
             return Some(day.clone());
         }
     }
     if allow_existing {
         for day in [&today, &yesterday] {
-            if !day.is_empty() && has_owner_activity(env, bot_id, day, zone, host_key) {
+            if !day.is_empty() && has_owner_activity(env, bot_id, day, zone, host_key, lately) {
                 return Some(day.clone());
             }
         }
@@ -223,10 +301,10 @@ pub struct DayActivity {
     pub erased: HashSet<String>,
 }
 
-pub(crate) fn owner_day_activity(env: &Env, bot_id: &str, day: &str, zone: &str, host_key: &str) -> DayActivity {
+pub(crate) fn owner_day_activity(env: &Env, bot_id: &str, day: &str, zone: &str, host_key: &str, lately: &Lately) -> DayActivity {
     let erased = erased_hashes(&env.dir(), host_key);
     let daily_entries = live_daily(env, bot_id, day, &erased, host_key);
-    let (turns, owner_refs) = owner_chat_turns(env, bot_id, day, zone, &erased, host_key);
+    let (turns, owner_refs) = owner_chat_turns(env, bot_id, day, zone, &erased, host_key, lately);
     let owner_chats: HashSet<&str> = env.ground.chats().iter().filter(|chat| is_personal_owner_chat(env, chat, bot_id)).map(|chat| chat.id.as_str()).collect();
     let signals = env
         .links

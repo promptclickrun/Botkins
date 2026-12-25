@@ -12,8 +12,8 @@ use bk_core::Workspace;
 use bk_memory::guard::FEED_BRIEF_MAX;
 use bk_state::State;
 
-use crate::agent::{Agent, OWNER, SEEN_DAYS, config, exited_quiet_hours, gate_at, gate_mut, gates, held};
-use crate::context::{Decision, Sources, decision_context, fact, personal_evidence};
+use crate::agent::{Agent, OWNER, SEEN_DAYS, Trace, config, exited_quiet_hours, gate_at, gate_mut, gates, held};
+use crate::context::{Decision, FOR_A_CHECK, Sources, decision_context, fact, personal_evidence, read_ahead};
 use crate::hours::{active_day, pause_reason};
 use crate::learning::{digest, private_learning, proposal_refs, signal_pointer};
 use crate::signals::{RUN_WINDOW, signals};
@@ -284,26 +284,41 @@ impl Agent {
     /// Decides, with no model, whether this tick wakes the bot for its person: the check, or nothing. The state is held for a
     /// moment, so nothing else may hold it.
     pub fn wake(&self, ws: &Arc<Workspace>, bot: &str, trigger: &str, now: i64, person: &str, extra: &Value) -> Option<Value> {
-        let mut guard = ws.write();
-        let state: &mut State = &mut guard;
-        let skip = |state: &State, reason: &str| {
-            self.skip_wake(ws, state, bot, person, trigger, now, reason);
-            None
-        };
+        read_ahead(ws, &*self.around, bot, person, FOR_A_CHECK);
+        let decided = self.decide_wake(ws, &mut ws.write(), bot, trigger, now, person, extra);
+        if let Err(Some(skipped)) = &decided {
+            self.keep_trace(ws, skipped);
+        }
+        decided.ok()
+    }
+
+    /// The check, or the trace of why there is none.
+    #[allow(clippy::too_many_arguments)]
+    fn decide_wake(
+        &self,
+        ws: &Arc<Workspace>,
+        state: &mut State,
+        bot: &str,
+        trigger: &str,
+        now: i64,
+        person: &str,
+        extra: &Value,
+    ) -> std::result::Result<Value, Option<Box<Trace>>> {
+        let skip = |reason: &str| Err(self.skipped(bot, person, trigger, now, reason));
         if ws.is_closing() {
-            return skip(state, "closing");
+            return skip("closing");
         }
         let chat = self.routine(state, bot, person).map(|(chat, _)| chat.clone());
         let config = config(state, bot).cloned().unwrap_or(Value::Null);
-        let Some(chat) = chat.filter(|_| self.active(ws, state, bot, person)) else { return skip(state, "inactive") };
+        let Some(chat) = chat.filter(|_| self.active(ws, state, bot, person)) else { return skip("inactive") };
         if ws.active.has(&chat.id) {
-            return skip(state, "busy");
+            return skip("busy");
         }
         if !self.in_hours(state, bot, now) {
-            return skip(state, "active_hours");
+            return skip("active_hours");
         }
         if !self.current(ws, state, &chat, person, now) {
-            return skip(state, "inactive");
+            return skip("inactive");
         }
         let zone = self.zone(state);
         // Preserve spend accounting for extra checks. The count never routes or mutes an alert.
@@ -311,7 +326,7 @@ impl Agent {
         let quiet = state.settings().at("notifications").at("quietHours").clone();
         let quiet_in = quiet.is_object().then_some(&quiet);
         if trigger != "manual" && pause_reason(None, quiet_in, now, &zone).is_some() {
-            return skip(state, "quiet_hours");
+            return skip("quiet_hours");
         }
         // Older hosts held references when the Feed was shared. Recheck once on upgrade.
         let retry = {
@@ -384,7 +399,7 @@ impl Agent {
         let watches_context = watch.contains(&"context");
         let idle = trigger != "manual" && trigger != "brief" && fresh.is_empty() && !sweep;
         if idle && !watches_context && !gate.truthy("review") {
-            return skip(state, "no_changes");
+            return skip("no_changes");
         }
         let personal: Vec<Value> = if watches_context {
             let from = Sources { ws, state, around: &*self.around };
@@ -424,7 +439,7 @@ impl Agent {
             }
         }
         if idle && !changed && review.is_none() {
-            return skip(state, "no_changes");
+            return skip("no_changes");
         }
         if person == OWNER {
             self.wake_went_ahead(bot);
@@ -477,7 +492,7 @@ impl Agent {
         if let Some(review) = review {
             check.put("review", review);
         }
-        Some(check)
+        Ok(check)
     }
 
     /// Rechecks local evidence at the decision boundary so an erased memory or inaccessible conversation cannot ground a new
@@ -634,7 +649,7 @@ impl Agent {
 
     /// Whether this is still the person's check as it was started: their routine, their hours and their rules.
     pub fn still_current(&self, ws: &Workspace, chat_id: &str, check: &Check) -> bool {
-        let state = ws.read();
+        let state = ws.snapshot();
         let Some(chat) = state.chat(chat_id) else { return false };
         self.current(ws, &state, chat, check.person(), time::now_ms())
             && check.v.text("rules") == Some(self.rules_key(ws, &state, &chat.bot_id, check.person()).as_str())
@@ -669,6 +684,7 @@ impl Agent {
                 policy,
                 training: !policy || self.training_allowed(state, bot_id, &check.v),
                 watches_context: config.texts("watch").contains(&"context"),
+                personal: None,
                 routine_chat: routine_chat.as_deref(),
                 recall: &check.recall,
                 now: check.at(),

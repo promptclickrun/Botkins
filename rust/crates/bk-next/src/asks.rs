@@ -647,6 +647,25 @@ impl Session {
     /// tools the plugins' post-tool hooks run. Botkins' bridge tools ran their hooks already, so they are
     /// only scrubbed. A result is checked once; the model's later requests carry it again unchanged.
     pub async fn filter_result(self: &Arc<Self>, result: crate::registry::ResultCall) -> crate::failure::Outcome<String> {
+        let (id, last) = (result.id.clone(), result.last);
+        let out = self.checked_result(result).await;
+        // Replay a tool's first line verbatim. The gateway keeps it with the session even
+        // after a restart, so neither a new price table nor elapsed time changes its prefix.
+        if let Some(id) = id.as_deref().filter(|id| !id.is_empty()) {
+            let line = if last {
+                self.lock().live.turn.as_ref().and_then(|turn| turn.meter.as_ref()).and_then(|meter| meter.line(bk_base::now_ms().max(0) as u64))
+            } else {
+                None
+            };
+            if let Some(line) = self.host()?.gateway.meter_line(&self.bridge, id, line) {
+                return Ok(format!("{out}\n\n{line}"));
+            }
+        }
+        Ok(out)
+    }
+
+    /// A result as the model may read it, without the meter's line.
+    pub(crate) async fn checked_result(self: &Arc<Self>, result: crate::registry::ResultCall) -> String {
         let id = result.id.clone();
         let key_id = id.clone().unwrap_or_else(|| "undefined".into());
         let known = id.as_ref().and_then(|id| self.lock().live.calls.get(id).map(|call| (call.name.clone(), call.input.clone(), call.failed)));
@@ -661,7 +680,7 @@ impl Session {
         }
         let key = format!("{key_id}\0{text}");
         let cached = self.lock().filtered.get(&key).cloned();
-        let out = if let Some(cached) = cached {
+        if let Some(cached) = cached {
             self.scrub(&cached)
         } else {
             let name = known.as_ref().map(|(name, _, _)| name.clone());
@@ -691,20 +710,7 @@ impl Session {
                 state.filtered_order.push_back(key);
             }
             out
-        };
-        // Replay a tool's first line verbatim. The gateway keeps it with the session even
-        // after a restart, so neither a new price table nor elapsed time changes its prefix.
-        if let Some(id) = id.as_deref().filter(|id| !id.is_empty()) {
-            let line = if result.last {
-                self.lock().live.turn.as_ref().and_then(|turn| turn.meter.as_ref()).and_then(|meter| meter.line(bk_base::now_ms().max(0) as u64))
-            } else {
-                None
-            };
-            if let Some(line) = self.host()?.gateway.meter_line(&self.bridge, id, line) {
-                return Ok(format!("{out}\n\n{line}"));
-            }
         }
-        Ok(out)
     }
 
     // ── Botkins' own tools ──────────────────────────────────────────────────────────────────────

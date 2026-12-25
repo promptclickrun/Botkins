@@ -141,10 +141,7 @@ pub fn open(path: &Path) -> Result<Connection> {
     if connection.query_row("PRAGMA page_count", [], |row| row.get::<_, i64>(0))? == 0 {
         connection.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;")?;
     }
-    connection.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
-    connection.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
-    connection.busy_timeout(Duration::from_secs(5))?;
-    connection.set_prepared_statement_cache_capacity(64);
+    settle(&connection)?;
     connection.execute_batch(TABLES)?;
     for (table, column, kind) in COLUMNS {
         let has = connection.prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name = ?1"))?.exists([column])?;
@@ -164,6 +161,22 @@ pub fn open(path: &Path) -> Result<Connection> {
     fill_message_index(&connection)?;
     private(path);
     Ok(connection)
+}
+
+/// One more connection to a database that [`open`] just made ready.
+pub fn join(path: &Path) -> Result<Connection> {
+    let connection = Connection::open(path)?;
+    settle(&connection)?;
+    Ok(connection)
+}
+
+/// How every connection works.
+fn settle(connection: &Connection) -> Result<()> {
+    connection.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
+    connection.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
+    connection.busy_timeout(Duration::from_secs(5))?;
+    connection.set_prepared_statement_cache_capacity(64);
+    Ok(())
 }
 
 /// A workspace from before the message index gets one, once.

@@ -130,7 +130,7 @@ impl<'a> Memory<'a> {
         results
     }
 
-    /// Migrates a bot that was not migrated yet.
+    /// Migrates a bot that was not migrated yet. It writes files that others read and write too, so the state must be held.
     pub fn ensure_migrated(&self, bot_id: &str) -> Result<(), Failure> {
         if migrated_marker_path(self.ws.dir(), bot_id)?.exists() {
             return Ok(());
@@ -511,24 +511,24 @@ impl<'a> Memory<'a> {
         Ok(erased)
     }
 
-    /// Searches tiered memory.
-    pub fn search(&self, bot_id: &str, opts: &Value) -> Result<Value, Failure> {
+    /// Searches tiered memory. The state need not be held: `settled` returns when nobody is in the middle of changing the memories.
+    ///
+    /// This, [`Memory::explain`] and [`Memory::history`] write no file, so what an earlier version left has to be brought over before
+    /// ([`bring_over`](crate::live::bring_over)).
+    pub fn search(&self, bot_id: &str, opts: &Value, settled: impl Fn()) -> Result<Value, Failure> {
         self.known(bot_id)?;
-        self.ensure_migrated(bot_id)?;
-        search_tiered_memory(self.ws, bot_id, opts)
+        search_tiered_memory(self.ws, bot_id, opts, settled)
     }
 
     /// Why a bot believes something.
     pub fn explain(&self, bot_id: &str, opts: &Value) -> Result<Value, Failure> {
         self.known(bot_id)?;
-        self.ensure_migrated(bot_id)?;
         explain_tiered_memory(self.ws, bot_id, opts)
     }
 
     /// What the apps show of a bot's memory.
     pub fn history(&self, bot_id: &str, opts: &Value) -> Result<Value, Failure> {
         self.known(bot_id)?;
-        self.ensure_migrated(bot_id)?;
         list_memory_history(self.ws, bot_id, opts, bk_base::time::now_ms())
     }
 

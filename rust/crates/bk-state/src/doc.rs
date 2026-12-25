@@ -178,6 +178,33 @@ macro_rules! document {
                     _ => self.extra.get(key).cloned().unwrap_or_default(),
                 }
             }
+
+            /// A copy with these fields alone, and without its rows. The others aren't copied first.
+            pub fn only(&self, keys: &[&str]) -> Self {
+                Self {
+                    $($field: if keys.contains(&$key) { self.$field.clone() } else { <$Type>::default() },)*
+                    extra: keys.iter().filter_map(|key| Some(((*key).to_owned(), self.extra.get(*key)?.clone()))).collect(),
+                    $($rows: <$Rows>::default(),)*
+                }
+            }
+
+            /// A copy without these fields. They aren't copied first.
+            pub fn without(&self, keys: &[&str]) -> Self {
+                Self {
+                    $($field: if keys.contains(&$key) { <$Type>::default() } else { self.$field.clone() },)*
+                    extra: self.extra.iter().filter(|(key, _)| !keys.contains(&key.as_str())).map(|(key, value)| (key.clone(), value.clone())).collect(),
+                    $($rows: self.$rows.clone(),)*
+                }
+            }
+
+            /// These fields alone, as JSON. The others aren't copied first.
+            pub fn pick(&self, keys: &[&str]) -> bk_base::Map {
+                let there = |key: &str| match key {
+                    $($key if $crate::doc::Field::present(&self.$field) => true,)*
+                    _ => self.extra.contains_key(key),
+                };
+                keys.iter().filter(|key| there(key)).map(|key| ((*key).to_owned(), self.field(key))).collect()
+            }
         }
     };
 }

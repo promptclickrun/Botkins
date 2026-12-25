@@ -12,7 +12,7 @@
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use bk_base::{Json, JsonMut, Map, Result, Value, json, refuse, uuid};
-use bk_core::{BoxFuture, Briefing, Loading, PluginSession, PreparedTools, ServersReady, Tool, ToolSource, Turn, Workspace, rules};
+use bk_core::{BoxFuture, Briefing, Loading, PluginSession, PreparedTools, ServersReady, Tool, ToolSource, Turn, Workspace, aside, rules};
 use bk_proto::session::{Opened, Sent, Spec, ToolCard, call};
 use bk_state::{Chat, State};
 use bk_talk::session_prompts::{Slot, ToolsLoading, ToolsTold, digest, stable_tools, tool_changes};
@@ -227,7 +227,7 @@ impl TurnEngine {
         }
         let origin = origin.flatten();
         let (folder, coding, access, person, channel, temporary, helper) = {
-            let state = ws.read();
+            let state = ws.snapshot();
             let people = ws.people(&state);
             let run = state.run(&turn.run_id);
             turn.see(&state, |chat| -> Result<_> {
@@ -297,15 +297,16 @@ impl TurnEngine {
         let may = |allowed: bool| allowed && !channel && !planning;
         let plugins = if may(access.plugins) { ws.plugins().session(ws, turn, bot_id, true).await? } else { PluginSession::default() };
         let routes =
-            self.prompts.lock().get(&format!("{HARNESS}:{session_id}")).map(|record| record.object("routes").cloned().unwrap_or_default()).unwrap_or_default();
+            self.records().get(&format!("{HARNESS}:{session_id}")).map(|record| record.object("routes").cloned().unwrap_or_default()).unwrap_or_default();
         let servers = if may(access.mcp) { ws.servers().for_turn(ws, turn, bot_id, &routes, &plugins).await? } else { ServersReady::default() };
         self.mark_time(turn, "mcp");
 
         for found in ws.registry().tool_sources().iter().filter_map(|source| source.ready(ws, turn)) {
             found.await;
         }
-        let candidates = self.candidates(ws, turn, &servers);
-        let mut prepared = ws.policy().prepare(ws, turn, bot_id, candidates.clone(), &servers, None);
+        // Every tool is described, held against the bot's settings and copied, and the prompt reads files: not on a thread that answers.
+        let candidates = aside(|| self.candidates(ws, turn, &servers));
+        let mut prepared = aside(|| ws.policy().prepare(ws, turn, bot_id, candidates.clone(), &servers, None));
         if widget {
             // Narrow the already authorised tools, including deferred reads. The generic
             // search/call bridge must never let a refresh reach another tool.
@@ -318,13 +319,13 @@ impl TurnEngine {
             prepared = PreparedTools { mode: "all", always: exposed.clone(), deferred: Vec::new(), exposed, deferred_line: String::new() };
         }
         let light = self.is_light(ws, turn, run_id);
-        let prompt = self.prompt(ws, turn, &opening, &model, &session_id, &bookkeeping, &prepared.deferred_line, light, access.agent)?;
+        let prompt = aside(|| self.prompt(ws, turn, &opening, &model, &session_id, &bookkeeping, &prepared.deferred_line, light, access.agent))?;
         self.keep_routes(&prompt.key, &servers);
 
         // A session that already began sends each tool the way it first did.
         let (loading, again, seen) = self.loading(&prompt.key, &prepared);
         if again && !widget {
-            prepared = ws.policy().prepare(ws, turn, bot_id, candidates, &servers, Some(&loading));
+            prepared = aside(|| ws.policy().prepare(ws, turn, bot_id, candidates, &servers, Some(&loading)));
         }
         let (tools, tells) = self.settle_tools(&prompt, &prepared, &loading, seen, &servers, may(access.mcp));
 
@@ -473,79 +474,92 @@ impl TurnEngine {
         light: bool,
         external: bool,
     ) -> Result<Prompt> {
-        let state = ws.read();
-        let bot = rules::bot(&state, &opening.bot)?;
         let window = self.known_window(model);
-        turn.see(&state, |chat| {
-            let asked = prompts::Asked { ws, state: &state, chat, bot, turn, deferred_line, light, external, window };
-            let parts = prompts::parts(&asked);
-            let key = format!("{HARNESS}:{session}");
-            let temporary = chat.extra.truthy("temporary");
-            let settings = state.settings();
-            let people = ws.people(&state);
-            let tool_loading = ws.policy().loading(&state);
-            let mut rest = vec![json!(HARNESS), model.at("model").clone(), json!(source_of(model)), json!(tool_loading)];
-            // Other people see other panels of a space: another prompt.
-            rest.push(match chat.space_id {
-                Some(_) => {
-                    let mut people = people.turn(chat, &turn.sender).people;
-                    people.sort();
-                    json!(people)
-                }
-                None => Value::Null,
-            });
-            rest.push(if chat.extra.truthy("channel") { json!(ws.channels().tool_profile(chat)) } else { Value::Null });
-            rest.extend(light.then(|| json!("light")));
-            rest.extend((!people.is_owner_only(chat)).then(|| json!("shared-chat")));
-            rest.extend((settings.text("continuityParts") == Some("off")).then(|| json!("continuity-off")));
-            // The line that names what is found on demand follows the turn's tools. It isn't part of
-            // what makes a prompt another one: the session keeps the line it began with.
-            let basis = |line: &str| {
-                let mut fixed = parts.fixed.clone();
-                fixed.insert("deferredTools".into(), line.into());
-                digest(&Value::Array([Value::Object(fixed)].into_iter().chain(rest.iter().cloned()).collect()))
+        ws.personal().ready();
+        // Everyone waits while the state is held, and what a session was told is a file: it is read and written when the state is
+        // free again. When something of it went out of date in between, it is decided again.
+        let mut outdated = self.records().outdated();
+        let (parts, temporary, tool_loading, rest, mut held) = loop {
+            let (parts, temporary, tool_loading, rest) = {
+                let state = ws.snapshot();
+                let bot = rules::bot(&state, &opening.bot)?;
+                turn.see(&state, |chat| {
+                    let asked = prompts::Asked { ws, state: &state, chat, bot, turn, deferred_line, light, external, window };
+                    let parts = prompts::parts(&asked);
+                    let settings = state.settings();
+                    let people = ws.people(&state);
+                    let tool_loading = ws.policy().loading(&state);
+                    let mut rest = vec![json!(HARNESS), model.at("model").clone(), json!(source_of(model)), json!(tool_loading)];
+                    // Other people see other panels of a space: another prompt.
+                    rest.push(match chat.space_id {
+                        Some(_) => {
+                            let mut people = people.turn(chat, &turn.sender).people;
+                            people.sort();
+                            json!(people)
+                        }
+                        None => Value::Null,
+                    });
+                    rest.push(if chat.extra.truthy("channel") { json!(ws.channels().tool_profile(chat)) } else { Value::Null });
+                    rest.extend(light.then(|| json!("light")));
+                    rest.extend((!people.is_owner_only(chat)).then(|| json!("shared-chat")));
+                    rest.extend((settings.text("continuityParts") == Some("off")).then(|| json!("continuity-off")));
+                    (parts, chat.extra.truthy("temporary"), tool_loading, rest)
+                })
             };
-            let now = basis("");
-            let line = parts.fixed.text("deferredTools").unwrap_or_default().to_owned();
-            let mut held = self.prompts.lock();
-            let mut record = held.get(&key).cloned();
-            let begins = if temporary { record.is_none() } else { !kept.established };
-            if let Some(old) = record.as_mut().filter(|old| !old.has("deferredTools")) {
-                let was = if old.text("basis") == Some(&now) { Some(String::new()) } else { (old.text("basis") == Some(&basis(&line))).then(|| line.clone()) };
-                if let Some(was) = was {
-                    old.put("basis", now.clone());
-                    old.put("deferredTools", was);
-                    held.set(&key, old.clone(), temporary);
-                }
+            let held = self.records();
+            if held.outdated() == outdated {
+                break (parts, temporary, tool_loading, rest, held);
             }
-            let goes_on = record.as_ref().is_some_and(|old| !begins && !old.truthy("stale") && old.text("basis") == Some(&now));
-            if goes_on {
-                held.used(&key);
-            } else {
-                let fresh = json!({
-                    "chatId": turn.chat_id, "botId": opening.bot, "basis": now, "deferredTools": line, "parts": parts.live, "told": parts.live, "tools": [], "routes": {},
-                });
-                record = Some(held.set(&key, fresh.as_object().cloned().unwrap_or_default(), temporary).clone());
-            }
-            let record = record.unwrap_or_default();
+            outdated = held.outdated();
+        };
+        let key = format!("{HARNESS}:{session}");
+        // The line that names what is found on demand follows the turn's tools. It isn't part of
+        // what makes a prompt another one: the session keeps the line it began with.
+        let basis = |line: &str| {
             let mut fixed = parts.fixed.clone();
-            fixed.insert("deferredTools".into(), record.text("deferredTools").unwrap_or(&line).into());
-            let began = record.object("parts").cloned().unwrap_or_default();
-            Ok(Prompt {
-                tool_loading,
-                instructions: prompts::compose(&fixed, &began),
-                note: bk_talk::session_prompts::context_note(record.at("told"), &Value::Object(parts.live.clone())),
-                routes: record.object("routes").cloned().unwrap_or_default(),
-                parts: began,
-                live: parts.live,
-                key,
-            })
+            fixed.insert("deferredTools".into(), line.into());
+            digest(&Value::Array([Value::Object(fixed)].into_iter().chain(rest.iter().cloned()).collect()))
+        };
+        let now = basis("");
+        let line = parts.fixed.text("deferredTools").unwrap_or_default().to_owned();
+        let mut record = held.get(&key).cloned();
+        let begins = if temporary { record.is_none() } else { !kept.established };
+        if let Some(old) = record.as_mut().filter(|old| !old.has("deferredTools")) {
+            let was = if old.text("basis") == Some(&now) { Some(String::new()) } else { (old.text("basis") == Some(&basis(&line))).then(|| line.clone()) };
+            if let Some(was) = was {
+                old.put("basis", now.clone());
+                old.put("deferredTools", was);
+                held.set(&key, old.clone(), temporary);
+            }
+        }
+        let goes_on = record.as_ref().is_some_and(|old| !begins && !old.truthy("stale") && old.text("basis") == Some(&now));
+        if goes_on {
+            held.used(&key);
+        } else {
+            let fresh = json!({
+                "chatId": turn.chat_id, "botId": opening.bot, "basis": now, "deferredTools": line, "parts": parts.live, "told": parts.live, "tools": [], "routes": {},
+            });
+            record = Some(held.set(&key, fresh.as_object().cloned().unwrap_or_default(), temporary).clone());
+        }
+        drop(held);
+        let record = record.unwrap_or_default();
+        let mut fixed = parts.fixed.clone();
+        fixed.insert("deferredTools".into(), record.text("deferredTools").unwrap_or(&line).into());
+        let began = record.object("parts").cloned().unwrap_or_default();
+        Ok(Prompt {
+            tool_loading,
+            instructions: prompts::compose(&fixed, &began),
+            note: bk_talk::session_prompts::context_note(record.at("told"), &Value::Object(parts.live.clone())),
+            routes: record.object("routes").cloned().unwrap_or_default(),
+            parts: began,
+            live: parts.live,
+            key,
         })
     }
 
     /// A server that Botkins runs for a session stays Botkins', so its tools keep their names.
     fn keep_routes(&self, key: &str, servers: &ServersReady) {
-        let mut held = self.prompts.lock();
+        let mut held = self.records();
         let Some(record) = held.get(key) else { return };
         let routes = record.object_mut("routes");
         let before = routes.len();
@@ -569,7 +583,7 @@ impl TurnEngine {
         for tool in &prepared.deferred {
             natural.put(&tool.name, if prepared.mode == "all" { "always" } else { "deferred" });
         }
-        let mut held = self.prompts.lock();
+        let mut held = self.records();
         let record = held.get(key).cloned().unwrap_or_default();
         let listed: Vec<String> = record.list("tools").iter().filter_map(|tool| tool.text("name")).map(str::to_owned).collect();
         if listed.is_empty() {
@@ -611,7 +625,7 @@ impl TurnEngine {
         servers: &ServersReady,
         uses_servers: bool,
     ) -> (Vec<Tool>, Tells) {
-        let mut held = self.prompts.lock();
+        let mut held = self.records();
         let Some(record) = held.get(&prompt.key) else { return (prepared.exposed.clone(), Tells::default()) };
         // Tools found on demand before this turn count as the session's when a turn lacks them.
         let deferred: Vec<String> =
@@ -931,7 +945,7 @@ impl TurnEngine {
                 opening.holder.keep(&mut state, &turn.chat_id, |held| *held = settled.kept);
             }
             if settled.stale {
-                self.prompts.lock().stale_where(&|record| record.text("chatId") == Some(&turn.chat_id) && record.text("botId") == Some(&opening.bot));
+                self.records().stale_where(&|record| record.text("chatId") == Some(&turn.chat_id) && record.text("botId") == Some(&opening.bot));
             }
             if let Some(id) = settled.delete {
                 // A missing one is fine.
@@ -1118,7 +1132,7 @@ impl Session {
 
     fn told(&self, ws: &Arc<Workspace>, tells: &Tells) {
         if !tells.context.is_empty() || !tells.tools.is_empty() {
-            let mut held = self.engine.prompts.lock();
+            let mut held = self.engine.records();
             if let Some(record) = held.get(&self.key) {
                 if !tells.context.is_empty() {
                     record.put("told", Value::Object(tells.live.clone()));
@@ -1145,8 +1159,10 @@ impl Session {
         let _ = self.call(call::ABORT, json!({}), CancellationToken::new()).await;
     }
 
-    pub(crate) async fn compact(&self) -> std::result::Result<(), Failure> {
-        self.call(call::COMPACT, json!({}), self.open.turn.cancel.clone()).await.map(drop)
+    /// Has the conversation summarized, or takes `summary` for it when there is one already.
+    pub(crate) async fn compact(&self, summary: Option<&str>) -> std::result::Result<(), Failure> {
+        let params = summary.map_or_else(|| json!({}), |summary| json!({"summary": summary}));
+        self.call(call::COMPACT, params, self.open.turn.cancel.clone()).await.map(drop)
     }
 
     pub(crate) async fn set_mode(&self, mode: &str, plan_model: &Value) -> bool {

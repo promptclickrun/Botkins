@@ -66,6 +66,8 @@ struct Running {
     stop: CancellationToken,
     codex: Option<String>,
     own: Vec<Own>,
+    /// Messages added to the turn that the model doesn't have yet.
+    added: usize,
 }
 
 #[derive(Default)]
@@ -99,6 +101,8 @@ pub(crate) struct Session {
 /// What a turn has heard so far.
 #[derive(Default)]
 struct Progress {
+    /// Codex has said that the turn's own message is with the model.
+    asked: bool,
     text: Vec<(String, String)>,
     items: HashMap<String, Value>,
     /// Calls that may change something and have no result yet, in the order they began.
@@ -628,6 +632,21 @@ impl Session {
             }
             progress.text.push((id.clone(), String::new()));
         }
+        if item["type"] == "userMessage" {
+            // The first is the turn's own. With each one after it the model has a message that was added, and what it
+            // said before belongs to the reply before that.
+            let own = !std::mem::replace(&mut progress.asked, true);
+            let added = !own
+                && self.state.lock().running.as_mut().is_some_and(|running| {
+                    let waits = running.added > 0;
+                    running.added = running.added.saturating_sub(1);
+                    waits
+                });
+            if added {
+                self.emit(run, "user.message", json!({"delivery": "steering"}), Some(id));
+            }
+            return;
+        }
         let Some(step) = wire::step(item) else { return };
         let mut start = json!({"toolCallId": id, "toolName": step.name, "arguments": step.arguments});
         if let Some(server) = &step.server {
@@ -931,7 +950,7 @@ impl AgentSession for Session {
         {
             let mut state = self.state.lock();
             state.last_turn.clone_from(&params.turn);
-            state.running = Some(Running { turn: params.turn.clone(), stop: stop.clone(), codex: None, own: Vec::new() });
+            state.running = Some(Running { turn: params.turn.clone(), stop: stop.clone(), codex: None, own: Vec::new(), added: 0 });
         }
         let _working = Working(self, &params.turn);
         self.turn(&params, &stop).await
@@ -939,14 +958,24 @@ impl AgentSession for Session {
 
     async fn steer(&self, message: Message) -> Outcome<bool> {
         let (thread, turn) = {
-            let state = self.state.lock();
-            let turn = state.running.as_ref().filter(|running| !running.stop.is_cancelled()).and_then(|running| running.codex.clone());
-            (state.thread.clone(), turn)
+            let mut state = self.state.lock();
+            let thread = state.thread.clone();
+            let running = state.running.as_mut().filter(|running| !running.stop.is_cancelled());
+            let turn = running.filter(|_| thread.is_some()).and_then(|running| {
+                // Counted before it goes out: the model can have it before the answer is here.
+                running.added += usize::from(running.codex.is_some());
+                running.codex.clone()
+            });
+            (thread, turn)
         };
         let (Some(thread), Some(turn)) = (thread, turn) else { return Ok(false) };
         let body = json!({"threadId": thread.id, "expectedTurnId": turn, "input": wire::input(&message.prompt, &message)});
         // One that Codex didn't take waits for the next turn.
-        Ok(thread.link.request("turn/steer", body, Duration::from_secs(10)).await.is_ok())
+        let taken = thread.link.request("turn/steer", body, Duration::from_secs(10)).await.is_ok();
+        if !taken && let Some(running) = self.state.lock().running.as_mut().filter(|running| running.codex.as_ref() == Some(&turn)) {
+            running.added = running.added.saturating_sub(1);
+        }
+        Ok(taken)
     }
 
     fn abort(&self) {

@@ -21,6 +21,9 @@ use bk_computer::{
 use bk_core::{Answer, Begin, BoxFuture, Headless, Opening, Responder, Tool, ToolSource, Turn, Use, Workspace};
 use bk_state::{Bot, Chat, Run};
 
+#[cfg(unix)]
+use bk_computer::driver::{Bundled, Launch, StdioDriver};
+
 mod common;
 use common::Fake;
 use tempfile::TempDir;
@@ -236,6 +239,41 @@ async fn takeover_withdraws_a_pending_permission_drains_work_in_flight_and_inval
     let fresh = w.call(&tools["computer_sequence"], args).await.err().unwrap_or_else(|| panic!("old handles are gone"));
     assert!(fresh.message().contains("Observe the window first"), "{}", fresh.message());
     assert!(w.driver.calls("click").is_empty(), "no input after the takeover");
+}
+
+/// A Mac without a window asks the driver what is allowed, also while the person has the screen. That driver keeps running, so
+/// going on must not wait for its end. The one a pause stops is waited for.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn going_on_does_not_wait_for_a_driver_that_a_look_at_the_settings_started() {
+    const HELPER: &str = r#"
+echo $$ >> "$1/pids"
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  [ -n "$id" ] && printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"accessibility\\":true,\\"screen_recording\\":true}"}]}}\n' "$id"
+done
+"#;
+    let w = world(true);
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let folder = dir.path().to_string_lossy().into_owned();
+    let launch = Launch { command: Some("sh".into()), args: Some(vec!["-c".into(), HELPER.into(), "helper".into(), folder.clone()]), ..Launch::default() };
+    let driver = StdioDriver::new(|| None, launch);
+    let bundled = move || Some(Bundled { path: folder.clone().into(), source: "env", version: None });
+    let computer = ComputerUse::new(&w.ws, Neighbours::default(), driver.clone(), bundled, Some("darwin"), Some(HashMap::new()));
+
+    computer.pause_and_drain().await;
+    let status = computer.status().await;
+    assert_eq!(status.text("checkedWith"), Some("cua-driver"), "{status}");
+    assert!(driver.is_running());
+    let resumed = tokio::time::timeout(Duration::from_secs(5), computer.resume()).await;
+    assert!(resumed.is_ok(), "going on waits for a driver that nobody stopped");
+    assert!(!computer.controlling(), "the gate is open again");
+
+    tokio::time::timeout(Duration::from_secs(5), computer.pause_and_drain()).await.expect("the pause ends");
+    let pids = std::fs::read_to_string(dir.path().join("pids")).expect("the helper ran");
+    let pid = pids.trim();
+    let alive = std::process::Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().is_ok_and(|status| status.success());
+    assert!(!alive, "the pause gives back when the driver {pid} is gone");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

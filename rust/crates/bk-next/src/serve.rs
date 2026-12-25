@@ -444,7 +444,11 @@ async fn answer(host: &Arc<Host>, method: &str, params: Value, cancel: Cancellat
         }
         call::FORK => Ok(host.fork_session(&ids.session_id, ids.to_event_id.as_deref()).await?.map_or(Value::Null, Value::String)),
         call::COMPACT => {
-            known(&ids.session_id)?.compact().await?;
+            let session = known(&ids.session_id)?;
+            match params.get("summary").and_then(Value::as_str) {
+                Some(summary) => session.compact_with(summary).await?,
+                None => session.compact().await?,
+            }
             Ok(Value::Null)
         }
         call::SWITCH_MODEL => {
@@ -525,6 +529,8 @@ async fn agent_answer(host: &Arc<Host>, method: &str, params: &Value, ids: &Ids,
             host.agents.close(&ids.session_id, ids.discard).await;
             Ok(Value::Null)
         }
+        // An agent of its own writes its summaries itself.
+        call::COMPACT if params.get("summary").is_some() => Err(Failure::new("This model provider can't take a summary.")),
         call::COMPACT => nothing(session.compact().await),
         call::SWITCH_MODEL => nothing(session.switch_model(ids.model.clone()).await),
         call::SET_MODE => session.set_mode(&ids.mode).await.map(|set| json!(set)),

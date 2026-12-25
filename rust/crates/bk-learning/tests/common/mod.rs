@@ -6,12 +6,12 @@ use std::{collections::HashMap, path::PathBuf};
 use bk_base::{Json, Map, Value};
 use bk_core::people::ChatPeople;
 use bk_memory::ground::Ground;
-use bk_state::{Bot, Chat, Doc, Message, Run};
+use bk_state::{Bot, Chat, Doc, List, Message, Run};
 
 /// A workspace for memory made of JSON.
 pub struct World {
     pub dir: PathBuf,
-    pub chats: Vec<Chat>,
+    pub chats: List<Chat>,
     pub runs: Vec<Run>,
     pub bots: Vec<Bot>,
     pub settings: Value,
@@ -55,7 +55,7 @@ impl Ground for World {
     fn chat(&self, id: &str) -> Option<&Chat> {
         self.chats.iter().find(|chat| chat.id == id)
     }
-    fn chats(&self) -> &[Chat] {
+    fn chats(&self) -> &List<Chat> {
         &self.chats
     }
     fn run(&self, id: &str) -> Option<&Run> {

@@ -35,6 +35,7 @@ use crate::{
     context::BotkinsContexts,
     copilot::{self, CopilotApi, copilot_body, copilot_endpoint, copilot_headers, copilot_url},
     fit::fit_botkins_request,
+    history::{said, settle_history},
     http_client::{Redirects, collect_bytes},
     keyed::{self, KEY_PATHS, KeyedModels},
     names::{EngineNamer, bridge_route, to_model_names},
@@ -146,8 +147,20 @@ pub(crate) async fn handle(State(shared): State<Arc<Shared>>, request: Request<B
         }
     }
     let anthropic = path.starts_with("/claude") || path == "/copilot/v1/messages";
-    let mut work =
-        Work { shared: shared.clone(), anthropic, botkins, bridge, session, connection, engine_id, path, long_cache: false, timing: None, post: None };
+    let mut work = Work {
+        shared: shared.clone(),
+        anthropic,
+        botkins,
+        bridge,
+        session,
+        connection,
+        engine_id,
+        path,
+        long_cache: false,
+        timing: None,
+        post: None,
+        said: None,
+    };
     let result = work.run(&parts.headers, parts.method.as_str(), body, &cancel).await;
     let (answer, failed) = match result {
         Ok(answer) => (answer, false),
@@ -177,6 +190,8 @@ struct Work {
     long_cache: bool,
     timing: Option<TimingHook>,
     post: Option<Post>,
+    /// The answer to a request that goes to no model.
+    said: Option<Answer>,
 }
 
 fn plan(status: u16, kind: &str, message: &str) -> Failure {
@@ -224,6 +239,9 @@ impl Work {
             raw.as_deref().and_then(|text| serde_json::from_str(text).ok()).ok_or_else(|| plan(400, "invalid_request_error", "The request isn't JSON."))?;
         if self.botkins {
             self.prepare(&mut body, headers).await?;
+            if let Some(answer) = self.said.take() {
+                return Ok(answer);
+            }
             // The original bytes are stale. Plan routes use the object directly, so only serialize
             // when a route actually forwards JSON text.
             raw = None;
@@ -328,6 +346,14 @@ impl Work {
         if filter_results(body, api, filter.as_ref()).await.is_err() {
             shared.log("gateway: refused a Botkins harness request: tool results with no session to check them.");
             return Err(plan(400, "invalid_request_error", UNCHECKED_MESSAGE));
+        }
+        // What a compacted conversation starts with is the session's to say, and so is a summary it has already.
+        if let Some(history) = self.session.as_ref().and_then(|session| session.route.history.clone())
+            && let Some(summary) = settle_history(body, api, &*history.0).await
+        {
+            let reply = said(api, body.text("model").unwrap_or_default(), &summary);
+            self.said = Some(Answer::Whole { status: 200, headers: vec![("content-type".into(), "text/event-stream".into())], body: reply.into_bytes() });
+            return Ok(());
         }
         // Only the newest images are sent, per session and in batches so the cached prefix holds.
         let retention = self.bridge.as_deref().and_then(|bridge| shared.timings.get_retention(bridge));

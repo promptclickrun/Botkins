@@ -204,22 +204,22 @@ fn with_scene<R>(env: &Env, live: &Live, look: impl FnOnce(&Chat, Option<&Run>) 
 }
 
 fn memory_read(env: &Env, _: &Value) -> Result<Value> {
-    env.me.reading(&env.ws, |live, fx| Ok(json!({"memory": Memory::new(live, fx).read(&env.bot).map_err(fail)?})))
+    env.me.looking(&env.ws, |live, fx| Ok(json!({"memory": Memory::new(live, fx).read(&env.bot).map_err(fail)?})))
 }
 
 fn memory_search(env: &Env, args: &Value) -> Result<Value> {
-    env.me.reading(&env.ws, |live, fx| Memory::new(live, fx).search(&env.bot, args).map_err(fail))
+    env.me.searching(&env.ws, &env.bot, |memory, settled| memory.search(&env.bot, args, settled))
 }
 
 fn memory_explain(env: &Env, args: &Value) -> Result<Value> {
     let mut asked = args.as_object().cloned().unwrap_or_default();
     asked.put("caller", "bot");
-    env.me.reading(&env.ws, |live, fx| Memory::new(live, fx).explain(&env.bot, &Value::Object(asked)).map_err(fail))
+    env.me.searching(&env.ws, &env.bot, |memory, _| memory.explain(&env.bot, &Value::Object(asked)))
 }
 
 fn profile_read(env: &Env, args: &Value) -> Result<Value> {
     let file = js::string(args.at("file"));
-    env.me.reading(&env.ws, |live, _| Ok(json!({"text": read_profile(live, &env.bot, &file).map_err(fail)?})))
+    env.me.looking(&env.ws, |live, _| Ok(json!({"text": read_profile(live, &env.bot, &file).map_err(fail)?})))
 }
 
 fn profile_write_work(env: &Env, args: &Value) -> Result<Value> {
@@ -270,7 +270,7 @@ fn people_read(env: &Env, args: &Value) -> Result<Value> {
         return Err(Error::new("Give a person or group name, alias, or slug."));
     }
     let (query, slug) = (text_of(args.at("query")), text_of(args.at("slug")));
-    env.me.reading(&env.ws, |live, _| {
+    env.me.looking(&env.ws, |live, _| {
         let read = ReadOpts { bot_id: Some(&env.bot), caller: "bot", slug: &slug, query: &query, kind: args.at("kind"), now: now_ms() };
         read_person_page(live, &read).map_err(fail)
     })
@@ -278,7 +278,7 @@ fn people_read(env: &Env, args: &Value) -> Result<Value> {
 
 fn people_search(env: &Env, args: &Value) -> Result<Value> {
     let query = text_of(args.at("query"));
-    env.me.reading(&env.ws, |live, _| {
+    env.me.looking(&env.ws, |live, _| {
         let search = SearchOpts { bot_id: Some(&env.bot), caller: "bot", query: &query, kind: args.at("kind"), limit: args.at("limit"), now: now_ms() };
         search_people_graph(live, &search).map_err(fail)
     })

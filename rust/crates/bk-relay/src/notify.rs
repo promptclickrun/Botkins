@@ -393,8 +393,16 @@ fn turn(event: &Value, inputs: &Inputs, prefs: &Value, bot_name: &str) -> Option
 
 /// What the notifier asks of the app around it.
 pub trait Desk: Send + Sync {
-    /// The app's state, as far as notifications read it: `settings`, `bots`, `tasks`, and what a delivered alert is found in.
+    /// The app's state, as far as notifications read it: `settings`, `bots`, `tasks`, and the `board` a delivered alert is found in.
     fn state(&self) -> Value;
+    /// One bot of it. Most of what is told asks for no more.
+    fn bot(&self, id: &Value) -> Option<Value> {
+        self.state().list("bots").iter().find(|bot| bot.at("id") == id).cloned()
+    }
+    /// One item of its `board`.
+    fn board_item(&self, id: &Value) -> Option<Value> {
+        self.state().list("board").iter().find(|item| item.at("id") == id).cloned()
+    }
     /// Whether the window is in front.
     fn focused(&self) -> bool;
     /// Whether the notification is for this computer's owner: a chat's alerts go to its people only.
@@ -443,7 +451,7 @@ impl<D: Desk> Notifier<D> {
     }
 
     fn bot(&self, id: &Value) -> Value {
-        self.desk.state().list("bots").iter().find(|bot| bot.at("id") == id).cloned().unwrap_or(Value::Null)
+        self.desk.bot(id).unwrap_or(Value::Null)
     }
 
     /// A turn ended: `chat` and `run` as documents.
@@ -471,7 +479,7 @@ impl<D: Desk> Notifier<D> {
             let chat = self.desk.chat(delivery.text("chatId")?)?;
             chat.list("messages").iter().find(|message| message.get("proactiveRunId") == run.get("id")).cloned()
         } else {
-            self.desk.state().at("board").as_array().and_then(|board| board.iter().find(|item| item.at("id") == delivery.at("itemId")).cloned())
+            self.desk.board_item(delivery.at("itemId"))
         };
         held.map(|held| held.at("alert").clone()).filter(|alert| !alert.is_null())
     }
@@ -557,17 +565,16 @@ impl<D: Desk> Notifier<D> {
         };
         let mine = from_remote || chat_id.is_none_or(|id| !truthy(id)) || chat_id.and_then(Value::as_str).is_none_or(|id| self.desk.notifies_owner(id));
         let resolved = (!from_remote && event.text("type") == Some("turn")).then(|| self.desk.routine_targets(event.at("chat"), run)).flatten();
-        let state = (!from_remote).then(|| self.desk.state());
+        let state = self.desk.state();
         let zone = self.desk.time_zone();
-        let settings = self.desk.state();
         let inputs = Inputs {
-            settings: Some(settings.at("settings")),
+            settings: Some(state.at("settings")),
             focused: self.desk.focused(),
             now_ms: self.desk.now(),
             time_zone: zone.as_deref(),
             mine,
             resolved,
-            state: state.as_ref(),
+            state: (!from_remote).then_some(&state),
         };
         if let Some(note) = decide(&event, &inputs) {
             self.show(&note);

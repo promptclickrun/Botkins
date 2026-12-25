@@ -18,7 +18,7 @@ use bk_memory::{
 
 use super::extract::{Candidate, Input, Lookup, Pages, can_see, daily_inputs, extract_candidates, known_lookup, load, owner_page, split_sentences};
 use crate::{
-    memory::{Env, with_env},
+    memory::{Env, Past, with_copy},
     passes::{Cadence, Ctx, DueCtx, Fut, Pass},
     staging::promote::Outcome,
 };
@@ -53,7 +53,7 @@ impl Pass for People {
         Box::pin(async move {
             let since = if ctx.force { 0 } else { ctx.last_run_at };
             let review = Review::new(&ctx.upkeep, since)?;
-            with_env(&ctx.upkeep, |env| plan(env, &review, ctx.now))
+            with_copy(&ctx.upkeep, |env| plan(env, &review, ctx.now))
         })
     }
 
@@ -64,8 +64,10 @@ impl Pass for People {
                 return Ok(());
             }
             ctx.upkeep.links.neighbours.rebuild_people_derived(&[]);
-            let _ = with_env(&ctx.upkeep, |env| {
-                bk_memory::recall::rebuild_memory_fts_index(env.ground);
+            let _ = with_copy(&ctx.upkeep, |env| {
+                // Erasing holds the state from its first file to its last.
+                let ws = ctx.upkeep.workspace()?;
+                bk_memory::recall::rebuild_memory_fts_index_beside(env.ground, || drop(ws.read()));
                 Ok(())
             });
             ctx.upkeep.links.neighbours.stale_all();
@@ -102,19 +104,20 @@ impl Review {
     }
 }
 
-/// This check only needs one match. Release the state between pages and do
-/// the sentence matching outside it. The actual pass checks access again.
+/// This check only needs one match. It looks at a copy, as the pass itself
+/// does, and the actual pass checks access again.
 async fn is_due(upkeep: &std::sync::Arc<crate::runner::Upkeep>, since: i64) -> Result<bool> {
-    let ws = upkeep.workspace()?;
     let review = Review::new(upkeep, since)?;
-    let chats: Vec<_> = ws.read().chats().iter().map(|chat| (chat.id.clone(), review.range(chat))).collect();
-    let people = read_entity_index(ws.dir(), "person");
-    let groups = read_entity_index(ws.dir(), "group");
+    let past = Past::of(upkeep)?;
+    let (chats, people, groups) = past.env(upkeep, |env| {
+        let chats: Vec<_> = env.state.chats().iter().map(|chat| (chat.id.clone(), review.range(chat))).collect();
+        (chats, read_entity_index(&env.dir(), "person"), read_entity_index(&env.dir(), "group"))
+    });
     let mut pages = Pages::new();
     let mut by_bot: HashMap<String, Lookup> = HashMap::new();
     let mut mentions = |bot: &str, text: &str| -> Result<bool> {
         if !by_bot.contains_key(bot) {
-            let known = with_env(upkeep, |env| known_lookup(env, &mut pages, bot, &people, &groups))?;
+            let known = past.env(upkeep, |env| known_lookup(env, &mut pages, bot, &people, &groups))?;
             by_bot.insert(bot.to_owned(), known);
         }
         Ok(!extract_candidates(text, &by_bot[bot]).is_empty())
@@ -125,14 +128,11 @@ async fn is_due(upkeep: &std::sync::Arc<crate::runner::Upkeep>, since: i64) -> R
                 return Ok(false);
             }
             let mut words = Vec::new();
-            let Some((bot, next)) = with_env(upkeep, |env| {
-                let Some(chat) = env.state.chat(&id) else {
-                    return Ok(None);
-                };
+            let Some((bot, next)) = past.env(upkeep, |env| {
+                let chat = env.state.chat(&id)?;
                 let next = owner_page(env, chat, range.clone(), since, |_, _, text| words.push(text.to_owned()));
-                Ok(Some((chat.bot_id.clone(), next)))
-            })?
-            else {
+                Some((chat.bot_id.clone(), next))
+            }) else {
                 break;
             };
             for text in words {
@@ -144,7 +144,7 @@ async fn is_due(upkeep: &std::sync::Arc<crate::runner::Upkeep>, since: i64) -> R
             tokio::task::yield_now().await;
         }
     }
-    for input in with_env(upkeep, |env| Ok(daily_inputs(env, since)))? {
+    for input in past.env(upkeep, |env| daily_inputs(env, since)) {
         if mentions(&input.bot_id, &input.text)? {
             return Ok(true);
         }
@@ -581,9 +581,9 @@ fn plan(env: &Env, review: &Review, now: i64) -> Result<Option<Value>> {
     if order.is_empty() {
         return Ok(None);
     }
-    let host_key = read_erase_key_if_present(env.ground.dir());
+    let host_key = read_erase_key_if_present(&env.dir());
     let fallback_key = env.ground.host_id().to_owned();
-    let erased = collect_erased_hashes(env.ground.dir(), &host_key, &fallback_key);
+    let erased = collect_erased_hashes(&env.dir(), &host_key, &fallback_key);
     let read = |kind: &str| read_entity_index(&env.dir(), kind);
     let mut plan = Plan {
         env,

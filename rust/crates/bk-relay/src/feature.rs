@@ -8,7 +8,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use bk_base::{Error, Result, Value, json};
 use bk_core::{Call, Event, Registry, Workspace};
-use bk_state::{Chat, Run};
 use bk_team::relay_key::RelayKey;
 
 use crate::net::Net;
@@ -17,6 +16,7 @@ use crate::push::service::PushService;
 use crate::push::{Push, PushHost};
 use crate::relay::{Hooks, Options, RelayHost, Serve, clean_relay_url};
 use crate::space::AlertsDriver;
+use crate::taken::{TakenChat, TakenRun};
 
 /// What only the rest of the host can answer.
 pub trait Seams: Send + Sync + 'static {
@@ -132,10 +132,10 @@ fn heard<H: PushHost + 'static, D: Desk + 'static>(ws: &Arc<Workspace>, event: &
         Event::Turn { chat, run } => {
             let (chat, run) = {
                 let state = ws.read();
-                (state.chat(chat).map(chat_value), state.run(run).map(run_value))
+                (state.chat(chat).map(TakenChat::of), state.run(run).map(TakenRun::of))
             };
             if let (Some(chat), Some(run)) = (chat, run) {
-                notifier.turn(chat, run);
+                notifier.turn(chat.made(), run.made());
             }
         }
         Event::Request { view } => notifier.request((**view).clone()),
@@ -148,19 +148,6 @@ fn heard<H: PushHost + 'static, D: Desk + 'static>(ws: &Arc<Workspace>, event: &
         }
         _ => {}
     }
-}
-
-/// The chat as the notifier reads it: its fields and the messages at its end.
-fn chat_value(chat: &Chat) -> Value {
-    let mut value = serde_json::to_value(chat).unwrap_or(Value::Null);
-    let messages: Vec<Value> =
-        chat.messages.iter().rev().take(60).filter_map(|message| serde_json::to_value(message).ok()).collect::<Vec<_>>().into_iter().rev().collect();
-    value["messages"] = Value::Array(messages);
-    value
-}
-
-fn run_value(run: &Run) -> Value {
-    serde_json::to_value(run).unwrap_or(Value::Null)
 }
 
 /// Puts the link in the host. It [starts](Link::start) with the host.

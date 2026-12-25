@@ -9,11 +9,13 @@ use std::path::Path;
 
 use bk_base::Value;
 use bk_core::{Workspace, people::ChatPeople};
-use bk_state::{Bot, Chat, Run, State};
+use bk_state::{Bot, Chat, List, Run, State};
 use parking_lot::Mutex;
 
 use crate::{
-    ground::{Ground, Index, Neighbours},
+    files::{Failure, migrated_marker_path},
+    ground::{Alone, Ground, Index, Neighbours},
+    memory::Memory,
     sqlite::StoreIndex,
 };
 
@@ -40,7 +42,7 @@ impl Ground for Live<'_> {
         self.state.chat(id)
     }
 
-    fn chats(&self) -> &[Chat] {
+    fn chats(&self) -> &List<Chat> {
         self.state.chats()
     }
 
@@ -69,18 +71,34 @@ impl Ground for Live<'_> {
     }
 }
 
+/// Brings what an earlier version left of a bot's memory into the tiered store, the first time somebody looks through it. That reads and
+/// writes the files of all memories, so nobody else has the state meanwhile: two at once would both bring it over, and a memory that is
+/// erased at that moment would be back.
+#[track_caller]
+pub fn bring_over(ws: &Workspace, bot_id: &str) -> Result<(), Failure> {
+    if migrated_marker_path(ws.dir(), bot_id).is_ok_and(|marker| marker.exists()) {
+        return Ok(());
+    }
+    let state = ws.write();
+    let live = Live::new(ws, &state);
+    let memory = Memory::new(&live, &Alone);
+    memory.check_bot(bot_id)?;
+    memory.ensure_migrated(bot_id)
+}
+
 /// What the views of bots need of the state: the bots and the settings, copied, so that the state can be let go while the views are made.
 /// It has no chats, so it is no ground for a guard that looks up a source.
 pub struct Kept {
     dir: std::path::PathBuf,
     bots: Vec<Bot>,
     settings: Value,
+    none: List<Chat>,
 }
 
 impl Kept {
     pub fn new(ws: &Workspace) -> Self {
         let state = ws.read();
-        Self { dir: ws.dir().to_owned(), bots: state.bots().to_vec(), settings: state.settings().clone() }
+        Self { dir: ws.dir().to_owned(), bots: state.bots().to_vec(), settings: state.settings().clone(), none: List::default() }
     }
 }
 
@@ -93,8 +111,8 @@ impl Ground for Kept {
         None
     }
 
-    fn chats(&self) -> &[Chat] {
-        &[]
+    fn chats(&self) -> &List<Chat> {
+        &self.none
     }
 
     fn run(&self, _id: &str) -> Option<&Run> {

@@ -13,12 +13,12 @@ use sha2::{Digest, Sha256};
 use super::{
     DREAM_MAX_NIGHTS,
     build::{build_alignment_state, build_dream_markdown, build_synthesis_markdown, dream_prompt, drop_first_hidden, read_alignment_state},
-    days::{DayActivity, dream_rel_path, owner_day_activity, pick_target_date, prune_old_dreams, quiet_closable_repairs},
+    days::{DayActivity, Lately, dream_rel_path, owner_day_activity, pick_target_date, prune_old_dreams, quiet_closable_repairs},
     files::safe_read,
 };
 use crate::{
     jsre::{re, test},
-    memory::{Env, with_env},
+    memory::{Env, with_copy},
     passes::{Cadence, Ctx, DueCtx, Fut, Pass},
     runner::ModelAsk,
     staging::promote::Outcome,
@@ -50,12 +50,12 @@ struct Prepared {
     prompt: String,
 }
 
-fn prepare(env: &Env, ctx: &Ctx, bot_id: &str) -> Option<Prepared> {
+fn prepare(env: &Env, ctx: &Ctx, bot_id: &str, lately: &Lately) -> Option<Prepared> {
     let bot = env.ground.bot(bot_id)?;
     let zone = zone_of(&ctx.time_zone);
     let host_key = env.ground.host_id();
-    let target = pick_target_date(env, bot_id, ctx.now, zone, ctx.force, host_key, &ctx.trigger)?;
-    let activity = owner_day_activity(env, bot_id, &target, zone, host_key);
+    let target = pick_target_date(env, bot_id, ctx.now, zone, ctx.force, host_key, &ctx.trigger, lately)?;
+    let activity = owner_day_activity(env, bot_id, &target, zone, host_key, lately);
     if activity.daily_entries.is_empty() && activity.owner_refs.is_empty() {
         return None;
     }
@@ -91,14 +91,17 @@ impl Pass for Dream {
     fn due<'a>(&'a self, due: &'a DueCtx<'a>) -> Fut<'a, Result<bool>> {
         Box::pin(async move {
             let Some(bot_id) = due.bot_id.filter(|id| is_bot_id(id)) else { return Ok(false) };
-            with_env(due.upkeep, |env| Ok(pick_target_date(env, bot_id, due.now, zone_of(due.time_zone), false, env.ground.host_id(), due.trigger).is_some()))
+            let zone = zone_of(due.time_zone);
+            let lately = Lately::look(due.upkeep, bot_id, due.now, zone)?;
+            with_copy(due.upkeep, |env| Ok(pick_target_date(env, bot_id, due.now, zone, false, env.ground.host_id(), due.trigger, &lately).is_some()))
         })
     }
 
     fn run<'a>(&'a self, ctx: &'a Ctx) -> Fut<'a, Result<Option<Value>>> {
         Box::pin(async move {
             let Some(bot_id) = ctx.bot_id.as_deref().filter(|id| is_bot_id(id)) else { return Ok(None) };
-            let Some(prep) = with_env(&ctx.upkeep, |env| Ok(prepare(env, ctx, bot_id)))? else { return Ok(None) };
+            let lately = Lately::look(&ctx.upkeep, bot_id, ctx.now, zone_of(&ctx.time_zone))?;
+            let Some(prep) = with_copy(&ctx.upkeep, |env| Ok(prepare(env, ctx, bot_id, &lately)))? else { return Ok(None) };
             let completion = ctx
                 .ask_model(ModelAsk {
                     instructions: "Return strict JSON only. No prose outside JSON.".into(),
@@ -109,14 +112,14 @@ impl Pass for Dream {
                 .await?;
             let Some(parsed) = parse_model_json(&completion.text, None) else { return Ok(None) };
             let cost = completion.api_cost;
-            with_env(&ctx.upkeep, |env| Ok(assemble(env, ctx, bot_id, &prep, &parsed, cost)))
+            with_copy(&ctx.upkeep, |env| Ok(assemble(env, ctx, bot_id, &prep, &parsed, cost)))
         })
     }
 
     fn on_promoted<'a>(&'a self, ctx: &'a Ctx, _promoted: &'a Outcome, _change_set: &'a Value) -> Fut<'a, Result<()>> {
         Box::pin(async move {
             if let Some(bot_id) = ctx.bot_id.as_deref() {
-                with_env(&ctx.upkeep, |env| Ok(prune_old_dreams(env, bot_id, DREAM_MAX_NIGHTS)))?;
+                with_copy(&ctx.upkeep, |env| Ok(prune_old_dreams(env, bot_id, DREAM_MAX_NIGHTS)))?;
             }
             Ok(())
         })

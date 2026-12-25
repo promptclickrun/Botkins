@@ -14,9 +14,9 @@ use std::{
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, json};
 use bk_computer::{
-    Neighbours, Signal,
+    Neighbours, Screen, Signal,
     computer::ComputerUse,
-    neighbours::{Gateway, Providers, Streamed, Target},
+    neighbours::{Decisions, Gateway, Injection, Injector, Providers, Shot, Streamed, Target, WorkingTab},
     tools::ComputerTools,
 };
 use bk_core::{Answer, Begin, BoxFuture, Engine, Headless, Opening, Responder, Sent, Tool, ToolSource, Turn, Use, Workspace};
@@ -39,13 +39,38 @@ fn say(tool: &str, args: Option<Value>, reason: &str) -> String {
 }
 
 /// The model: the nth request is answered with the nth reply of the script.
+#[derive(Default)]
 struct Model {
     script: Mutex<Vec<String>>,
     asked: AtomicUsize,
     prompts: Mutex<Vec<Value>>,
+    /// The model that is looked up at this look, counted from 1, is never found out about; zero is none.
+    stuck_look: AtomicUsize,
+    looks: AtomicUsize,
+    /// Nobody ever says which API the model is asked through.
+    stuck_api: AtomicBool,
+    /// It can be spoken to live.
+    duplex: AtomicBool,
+    /// Something is waited for that never comes.
+    waiting: AtomicBool,
 }
 
-struct Catalog;
+impl Model {
+    fn rows(&self) -> Vec<Value> {
+        let duplex = self.duplex.load(Ordering::SeqCst);
+        vec![json!({"id": "vision", "provider": "fake", "name": "Vision", "available": true, "vision": true, "tools": true, "computerDuplex": duplex})]
+    }
+
+    async fn forever(&self) {
+        self.waiting.store(true, Ordering::SeqCst);
+        std::future::pending::<()>().await;
+    }
+}
+
+/// A reply of the script that makes the task panic.
+const PANIC: &str = "panic";
+
+struct Catalog(Arc<Model>);
 
 impl Engine for Catalog {
     fn submit(&self, _: &Arc<Workspace>, _: &str, _: &str, _: Map) -> Result<Sent> {
@@ -58,7 +83,13 @@ impl Engine for Catalog {
         Err(Error::new("no turns"))
     }
     fn models(&self, _: &Arc<Workspace>, _: Map) -> BoxFuture<Result<Vec<Value>>> {
-        Box::pin(async { Ok(vec![json!({"id": "vision", "provider": "fake", "name": "Vision", "available": true, "vision": true, "tools": true})]) })
+        let model = self.0.clone();
+        Box::pin(async move {
+            if model.looks.fetch_add(1, Ordering::SeqCst) + 1 == model.stuck_look.load(Ordering::SeqCst) {
+                model.forever().await;
+            }
+            Ok(model.rows())
+        })
     }
 }
 
@@ -68,17 +99,27 @@ impl Providers for Fakes {
     fn is_enabled(&self, id: &str) -> bool {
         id == "fake"
     }
+    fn computer_models(&self, _id: &str) -> Vec<Value> {
+        self.0.rows()
+    }
     fn status(&self, _id: &str) -> BoxFuture<Option<Value>> {
         Box::pin(async { Some(json!({"connected": true})) })
     }
     fn catalog(&self) -> BoxFuture<Result<Vec<Value>>> {
-        Box::pin(async { Ok(vec![json!({"id": "vision", "provider": "fake", "name": "Vision", "available": true, "vision": true, "tools": true})]) })
+        let rows = self.0.rows();
+        Box::pin(async { Ok(rows) })
     }
 }
 
 impl Gateway for Fakes {
     fn api(&self, _: &Value, _: &Value, _: &Value) -> BoxFuture<Result<String>> {
-        Box::pin(async { Ok("completions".to_owned()) })
+        let model = self.0.clone();
+        Box::pin(async move {
+            if model.stuck_api.load(Ordering::SeqCst) {
+                model.forever().await;
+            }
+            Ok("completions".to_owned())
+        })
     }
     fn send(&self, _target: &Target, body: Value, _signal: Signal) -> BoxFuture<Result<Streamed>> {
         let model = self.0.clone();
@@ -90,9 +131,13 @@ impl Gateway for Fakes {
                 .map(str::to_owned)
                 .or_else(|| content.as_array().and_then(|parts| parts.first()).and_then(|part| part.text("text")).map(str::to_owned))
                 .unwrap_or_default();
-            model.prompts.lock().push(serde_json::from_str(&prompt).unwrap_or(Value::Null));
+            let prompt: Value = serde_json::from_str(&prompt).unwrap_or(Value::Null);
+            let frame = prompt.at("frame").to_string();
+            model.prompts.lock().push(prompt);
             let index = model.asked.fetch_add(1, Ordering::SeqCst);
             let reply = model.script.lock().get(index).cloned().unwrap_or_else(|| say("pause", None, "The script ran out"));
+            assert_ne!(reply, PANIC, "a task that panics");
+            let reply = reply.replace("\"FRAME\"", &frame);
             let (send, body) = mpsc::channel(4);
             let chunk = format!("data: {}\n\ndata: [DONE]\n\n", json!({"choices": [{"delta": {"content": reply}}]}));
             send.send(Ok(chunk.into_bytes())).await.map_err(|_| Error::new("gone"))?;
@@ -111,6 +156,10 @@ struct World {
 }
 
 fn world(script: Vec<String>) -> World {
+    world_with(script, |_| {})
+}
+
+fn world_with(script: Vec<String>, change: impl FnOnce(&mut Neighbours)) -> World {
     let dir = tempfile::tempdir().expect("a temporary folder");
     let ws = Workspace::open(Opening {
         dir: dir.path().join("data"),
@@ -120,7 +169,8 @@ fn world(script: Vec<String>) -> World {
         closing: CancellationToken::new(),
     })
     .expect("a workspace");
-    ws.put_engine(Arc::new(Catalog));
+    let model = Arc::new(Model { script: Mutex::new(script), ..Model::default() });
+    ws.put_engine(Arc::new(Catalog(model.clone())));
     {
         let mut state = ws.write();
         state.bots_mut().push(Bot { id: "pip".into(), name: "Pip".into(), ..Bot::default() });
@@ -135,11 +185,13 @@ fn world(script: Vec<String>) -> World {
         let mut state = ws.write();
         assert!(ws.active.begin(&mut state, &turn));
     }
-    let model = Arc::new(Model { script: Mutex::new(script), asked: AtomicUsize::new(0), prompts: Mutex::default() });
     let fakes = Arc::new(Fakes(model.clone()));
-    let neighbours = Neighbours { providers: fakes.clone(), gateway: fakes, ..Neighbours::default() };
+    let mut neighbours = Neighbours { providers: fakes.clone(), gateway: fakes, ..Neighbours::default() };
+    change(&mut neighbours);
     let driver = Arc::new(Fake::default());
-    let computer = ComputerUse::new(&ws, neighbours, driver.clone(), || None, Some("linux"), Some(HashMap::new()));
+    // On Linux input needs the X display of this very process, so a world with a screen is a Mac.
+    let platform = if neighbours.screen.is_some() { "darwin" } else { "linux" };
+    let computer = ComputerUse::new(&ws, neighbours, driver.clone(), || None, Some(platform), Some(HashMap::new()));
     World { ws, computer, driver, model, turn, _dir: dir }
 }
 
@@ -179,6 +231,37 @@ impl World {
                 }
             }
         }
+    }
+
+    fn approve(&self, card: &Value) {
+        self.ws.asks.respond(&self.ws, card.text("id").expect("an id"), json!({"action": "approve"}), &Self::owner()).expect("answered");
+    }
+
+    /// Approves every card until `ready`, while the task runs.
+    async fn approve_until(&self, task: &mut tokio::task::JoinHandle<Result<Answer>>, ready: impl Fn() -> bool) {
+        for _ in 0..3000 {
+            if ready() {
+                return;
+            }
+            if task.is_finished() {
+                panic!("the task ended before: {:?}", task.await.expect("the task").map(|_| ()));
+            }
+            if let Some(card) = self.ws.asks.views().into_iter().next() {
+                self.approve(&card);
+            }
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        panic!("the task never got there");
+    }
+
+    /// The person takes the screen: that never waits long, and the task is over then.
+    async fn taken_over(&self, task: tokio::task::JoinHandle<Result<Answer>>, what: &str) {
+        let over = tokio::time::timeout(Duration::from_secs(5), self.computer.sessions.take_over()).await;
+        assert!(over.is_ok(), "the take-over waits: {what}");
+        assert!(!self.computer.sessions.is_running(), "{what}");
+        let ended = tokio::time::timeout(Duration::from_secs(5), task).await.expect("the task ends").expect("task");
+        let said = ended.err().unwrap_or_else(|| panic!("the task went on: {what}"));
+        assert!(said.message().contains("took control"), "{what}: {}", said.message());
     }
 
     async fn card(&self) -> Value {
@@ -333,5 +416,167 @@ async fn stopping_the_turn_while_the_model_is_asked_ends_the_task_with_no_input(
     w.turn.cancel.cancel();
     let _ = tokio::time::timeout(Duration::from_secs(5), task).await.expect("the task ends");
     assert!(w.driver.calls("click").is_empty());
+    assert!(!w.computer.sessions.is_running());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_task_that_panics_gives_its_place_back() {
+    let w = world(vec![PANIC.into(), say("done", None, "Nothing to do")]);
+    let task = w.run(json!({"goal": "Press Sign In"}));
+    w.approve(&w.card().await);
+    let ended = tokio::time::timeout(Duration::from_secs(5), task).await.expect("the task ends");
+    assert!(ended.err().is_some_and(|error| error.is_panic()));
+    let over = tokio::time::timeout(Duration::from_secs(5), w.computer.sessions.take_over()).await;
+    assert!(over.is_ok(), "the take-over waits for a task that is gone");
+    // The next one is not told that another is still running.
+    let (_, next) = w.approve_all(w.run(json!({"goal": "Press Sign In"}))).await;
+    next.expect("the next task runs");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_take_over_does_not_wait_for_what_is_asked_about_the_model() {
+    // Which model it is, whether a live one is there, and how it is asked.
+    for (what, look, duplex) in [("the model", 1, false), ("the live model", 2, true), ("its API", 0, false)] {
+        let w = world(vec![say("done", None, "Nothing to do")]);
+        w.model.stuck_look.store(look, Ordering::SeqCst);
+        w.model.duplex.store(duplex, Ordering::SeqCst);
+        w.model.stuck_api.store(look == 0, Ordering::SeqCst);
+        let mut task = w.run(json!({"goal": "Press Sign In"}));
+        w.approve_until(&mut task, || w.model.waiting.load(Ordering::SeqCst)).await;
+        w.taken_over(task, what).await;
+        assert_eq!(w.model.asked.load(Ordering::SeqCst), 0, "nothing was asked of the model");
+    }
+}
+
+/// A screen with one display. Input is posted when it is allowed to be, and counted when it is there.
+#[derive(Default)]
+struct Glass {
+    posting: AtomicBool,
+    posted: AtomicUsize,
+    holds: AtomicBool,
+    release: tokio::sync::Notify,
+}
+
+struct Shown(Arc<Glass>);
+
+impl Screen for Shown {
+    fn platform(&self) -> String {
+        "darwin".into()
+    }
+    fn permissions(&self) -> Option<BoxFuture<Result<Value>>> {
+        Some(Box::pin(async { Ok(json!({"screenRecording": true, "accessibility": true})) }))
+    }
+    fn displays(&self) -> BoxFuture<Result<Vec<Value>>> {
+        Box::pin(async { Ok(vec![json!({"id": "1", "width": 1440, "height": 900, "primary": true})]) })
+    }
+    fn capture(&self, _: &str, _: u32, _: u8) -> BoxFuture<Result<Shot>> {
+        Box::pin(async { Ok(Shot { jpeg: vec![0xff, 0xd8, 0xff, 0xd9], width: Some(1440.0), height: Some(900.0) }) })
+    }
+    fn injector(&self) -> std::result::Result<Arc<dyn Injector>, String> {
+        Ok(Arc::new(Hand(self.0.clone())))
+    }
+}
+
+struct Hand(Arc<Glass>);
+
+impl Injector for Hand {
+    fn inject(&self, _: Injection) -> BoxFuture<Result<()>> {
+        let glass = self.0.clone();
+        Box::pin(async move {
+            glass.posting.store(true, Ordering::SeqCst);
+            if glass.holds.load(Ordering::SeqCst) {
+                glass.release.notified().await;
+            }
+            glass.posted.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+    }
+}
+
+/// The Decision model agrees with everything.
+struct Agrees;
+
+impl Decisions for Agrees {
+    fn endpoint(&self, _: &Value) -> bool {
+        true
+    }
+    fn check(&self, choice: &Value) -> Result<Value> {
+        Ok(choice.clone())
+    }
+    fn probability(&self, _: &Value, _: &str, _: Value, _: Value, _: Signal) -> BoxFuture<Result<f64>> {
+        Box::pin(async { Ok(0.9) })
+    }
+}
+
+/// The browser has the screen from the nth time on that a place is asked for this.
+struct Busy {
+    name: &'static str,
+    from: usize,
+    asked: AtomicUsize,
+    waiting: AtomicBool,
+}
+
+impl WorkingTab for Busy {
+    fn enter(&self, name: &str, _: Option<u64>) -> BoxFuture<Result<Box<dyn Send>>> {
+        let busy = name == self.name && self.asked.fetch_add(1, Ordering::SeqCst) + 1 >= self.from;
+        if busy {
+            self.waiting.store(true, Ordering::SeqCst);
+        }
+        Box::pin(async move {
+            if busy {
+                std::future::pending::<()>().await;
+            }
+            Ok(Box::new(()) as Box<dyn Send>)
+        })
+    }
+}
+
+/// A world whose task sees the display live, with a model that wants one click.
+fn live(glass: &Arc<Glass>, tab: Option<Arc<Busy>>) -> World {
+    let click = json!({"frame": "FRAME", "action": "click", "x": 0.5, "y": 0.5, "reason": "Press Sign In"}).to_string();
+    let w = world_with(vec![click], |neighbours| {
+        neighbours.screen = Some(Arc::new(Shown(glass.clone())));
+        neighbours.decisions = Arc::new(Agrees);
+        if let Some(tab) = tab {
+            neighbours.tab = tab;
+        }
+    });
+    let mut state = w.ws.write();
+    state.settings_mut().put("realtimeComputerUse", true);
+    state.settings_mut().put("decisionModel", json!({"provider": "fake", "model": "judge"}));
+    drop(state);
+    w
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_take_over_does_not_wait_for_the_browser_to_let_go_of_the_screen() {
+    for (what, name, from) in
+        [("the first picture", "screen.capture", 1), ("a later picture", "screen.capture", 2), ("the input that was approved", "screen.input", 1)]
+    {
+        let glass = Arc::new(Glass::default());
+        let tab = Arc::new(Busy { name, from, asked: AtomicUsize::new(0), waiting: AtomicBool::new(false) });
+        let w = live(&glass, Some(tab.clone()));
+        let mut task = w.run(json!({"goal": "Press Sign In"}));
+        w.approve_until(&mut task, || tab.waiting.load(Ordering::SeqCst)).await;
+        w.taken_over(task, what).await;
+        assert!(!glass.posting.load(Ordering::SeqCst), "no click after the take-over: {what}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_live_task_that_is_cut_off_holds_its_place_until_its_last_input_is_there() {
+    let glass = Arc::new(Glass::default());
+    glass.holds.store(true, Ordering::SeqCst);
+    let w = live(&glass, None);
+    let mut task = w.run(json!({"goal": "Press Sign In"}));
+    w.approve_until(&mut task, || glass.posting.load(Ordering::SeqCst)).await;
+    // Whoever waited for the task goes away while its click is on the way.
+    task.abort();
+    assert!(task.await.err().is_some_and(|error| error.is_cancelled()));
+    let mut over = Box::pin(w.computer.sessions.take_over());
+    assert!(tokio::time::timeout(Duration::from_millis(100), &mut over).await.is_err(), "a click of the task could follow the take-over");
+    glass.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), over).await.expect("the take-over gives back when the click is there");
+    assert_eq!(glass.posted.load(Ordering::SeqCst), 1);
     assert!(!w.computer.sessions.is_running());
 }

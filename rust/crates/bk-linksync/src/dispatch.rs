@@ -6,10 +6,10 @@
 //!
 //! Follows `rpc`, `dispatch` and `dispatchChecked` in desktop/desktop/link/server.mjs.
 
-use std::{panic::AssertUnwindSafe, sync::Arc};
+use std::{collections::HashMap, panic::AssertUnwindSafe, sync::Arc};
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, now_ms, refuse};
-use bk_core::{BoxFuture, Call, Caller, Device, OWNER, Workspace, ai_sharing};
+use bk_core::{BoxFuture, Call, Caller, Device, OWNER, Workspace, ai_sharing, aside};
 use bk_engine::TurnEngine;
 use bk_methods::{
     context::{Context, Uploads},
@@ -268,7 +268,7 @@ impl Dispatch {
             };
         }
         match method {
-            "link.messages" => return self.messages(&came.session, &principal, &args),
+            "link.messages" => return aside(|| self.messages(&came.session, &principal, &args)),
             "link.step" => {
                 // The same as the window's own.
                 let answer = self.make(&principal, &device, kind, "stepDetail", args, &came.gone).await?;
@@ -433,12 +433,16 @@ impl Dispatch {
         let limit = number(2).filter(|limit| *limit != 0.0).unwrap_or(CHAT_PAGE as f64).clamp(1.0, 200.0) as usize;
         let before = number(1).map(|before| before.max(0.0) as usize);
         let member = principal.member().is_some();
-        let state = self.ws.read();
-        let chat = state.chat(&id).map(|chat| Value::Object(chat.to_map()));
-        if member && chat.as_ref().is_some_and(is_geofence_routine_chat) {
-            refuse!("Only the owner can view a geofence routine chat.");
-        }
-        let mut page = Looks { engine: &self.engine, ws: &self.ws, state: &state }.page(&id, before, limit, member);
+        let (chat, page) = {
+            // A phone goes back through a chat page by page, and everyone would wait for each of them.
+            let state = self.ws.snapshot();
+            let chat = state.chat(&id).map(|chat| Value::Object(chat.to_map()));
+            if member && chat.as_ref().is_some_and(is_geofence_routine_chat) {
+                refuse!("Only the owner can view a geofence routine chat.");
+            }
+            (chat, Looks { ws: &self.ws, state: &state }.page(&id, before, limit, member, HashMap::new()))
+        };
+        let mut page = page.map_or(Value::Null, |page| page.made(&self.engine, &self.ws));
         // An owner without admin mode reads no alerts in the chats of others.
         let hides = principal.is_owner() && !principal.is_admin();
         if let Some(chat) = chat.filter(|chat| hides && !bk_team::views::in_chat(&self.desk.team(), chat, OWNER)) {

@@ -545,10 +545,13 @@ impl<'a> People<'a> {
 
     /// Whether a person is one of a chat's people. A chat that is gone has none.
     pub fn in_chat(&self, id: &str, person: &str) -> bool {
-        self.state.chat(id).is_some_and(|chat| {
-            let people = self.of(chat);
-            people.created_by == person || people.invited.iter().any(|id| id == person)
-        })
+        self.state.chat(id).is_some_and(|chat| self.has(chat, person))
+    }
+
+    /// The same of a chat that was found already: who asks about all of them doesn't look each one up.
+    pub fn has(&self, chat: &Chat, person: &str) -> bool {
+        let people = self.of(chat);
+        people.created_by == person || people.invited.iter().any(|id| id == person)
     }
 
     /// Whether a chat's alerts are for the owner: they started it, or were invited.

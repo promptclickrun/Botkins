@@ -100,9 +100,7 @@ impl TurnEngine {
             (left, sessions)
         };
         if !left.is_empty() {
-            self.prompts
-                .lock()
-                .forget(&|record| record.text("chatId") == Some(id) && record.text("botId").is_some_and(|bot| left.iter().any(|left| left == bot)));
+            self.records().forget(&|record| record.text("chatId") == Some(id) && record.text("botId").is_some_and(|bot| left.iter().any(|left| left == bot)));
             for feature in ws.every_feature() {
                 feature.access_changed(ws);
             }
@@ -118,9 +116,7 @@ impl TurnEngine {
         for (record, own) in records {
             held_sessions(record, own, &mut sessions);
         }
-        self.prompts
-            .lock()
-            .forget(&|record| record.text("chatId") == Some(chat) && record.text("botId").is_some_and(|bot| bots.iter().any(|left| left == bot)));
+        self.records().forget(&|record| record.text("chatId") == Some(chat) && record.text("botId").is_some_and(|bot| bots.iter().any(|left| left == bot)));
         self.delete_sessions(sessions);
     }
 }

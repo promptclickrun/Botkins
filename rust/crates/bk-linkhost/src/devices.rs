@@ -49,7 +49,7 @@ impl LinkHost {
 
     /// The devices that have a session that was used in the last minute and a half.
     pub fn live_devices(&self) -> HashSet<String> {
-        self.edge().status().live.iter().filter(|(_, heard)| is_live(heard)).map(|(id, _)| id.clone()).collect()
+        self.edge().live().iter().filter(|(_, heard)| is_live(heard)).map(|(id, _)| id.clone()).collect()
     }
 
     /// Whether a device may be told on its phone: it is not a gadget or a browser and asked for routines.

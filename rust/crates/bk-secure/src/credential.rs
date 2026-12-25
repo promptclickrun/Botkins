@@ -440,7 +440,8 @@ pub(crate) async fn use_credential(ctx: Ctx, args: Value) -> Result<Answer> {
         if !computer.enabled() {
             refuse!("Computer use is off on this computer. Turn it on in Settings › Bot access.");
         }
-        let target = computer.resolve_cached_secure_target(parsed.as_ref())?;
+        let target = computer.resolve_secure_target(parsed.as_ref()).await?;
+        ctx.active()?;
         let destination_norm =
             normalize_destination(&Value::from("native_fill"), &json!({"app": target.at("app"), "pid": target.at("pid")}), hub.allow_local_http)?;
         pinned = destination_norm.key;

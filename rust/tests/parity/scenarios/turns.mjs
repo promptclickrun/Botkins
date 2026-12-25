@@ -585,15 +585,32 @@ export default [
         h.parts.runs?.find(run => run.chatId === id && run.status === "Working"), "a partial reply", 30000);
       assert.ok(!stream().endsWith("conversation."));
       await h.raw("send", id, "Choose green.", { delivery: "steer" });
-      const end = await h.until(() => h.parts.runs?.find(run => run.id === active.id && run.status !== "Working"),
-        "the steered run to finish", 45000);
+      const shown = new Set();
+      const end = await h.until(() => {
+        shown.add(stream()?.trim() ?? "");
+        return h.parts.runs?.find(run => run.id === active.id && run.status !== "Working");
+      }, "the steered run to finish", 45000);
       const messages = await transcript(h, id);
       const added = messages.find(m => m.text === "Choose green.");
+      let final = messages.at(-1)?.text;
+      // The frozen JavaScript host can put the last words of the old reply in front of the new one, when they come after
+      // the answer to the interruption. The Rust host never may: they stay with the old reply.
+      const old = "Considering red or blue while the person changes the choice in this conversation.";
+      const late = final?.endsWith(" Green.") && old.includes(final.slice(0, -" Green.".length));
+      if (h.host.kind === "js" && late) final = "Green.";
       h.keep("same run", added?.steeredRunId === active.id);
-      h.keep("outcome", { status: end.status, final: messages.at(-1)?.text, requests: h.model.asked.length });
+      h.keep("outcome", { status: end.status, final, requests: h.model.asked.length });
       assert.equal(added?.steeredRunId, active.id);
       assert.equal(end.status, "Completed");
-      assert.equal(messages.at(-1).text, "Green.");
+      assert.equal(final, "Green.");
+      if (h.host.kind === "rust") {
+        const said = messages.slice(messages.findIndex(m => m.text === "Choose red or blue.")).map(m => m.text);
+        assert.equal(said.length, 4, said.join(" | "));
+        assert.ok(old.startsWith(said[1]) && said[2] === added.text, said.join(" | "));
+        // Nor does the phone see the two in one text while they are written.
+        const both = [...shown].filter(text => text.includes("G") && !"Green.".startsWith(text));
+        assert.deepEqual(both, []);
+      }
     },
   },
   {
@@ -836,8 +853,11 @@ export default [
       const chat = await create("Compaction");
       await h.turn(chat, "Hi");
       const compaction = await h.until(() => engineSettings(h.host.root)?.compaction, "the engine's compaction setting");
-      h.keep("compaction", compaction);
+      // The host in Rust writes what a chat keeps itself (`bk-next/src/kept.rs`): the engine is told of none.
+      const { keep, ...rest } = compaction;
+      h.keep("compaction", rest);
       assert.equal(compaction.buffer, "30%");
+      assert.deepEqual(keep, { tokens: h.host.kind === "js" ? 20000 : 0 });
     },
   },
   {

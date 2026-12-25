@@ -220,7 +220,7 @@ impl Policy for ToolPolicy {
     ) -> PreparedTools {
         // On a new computer the catalog was made before there was a bot to ask the features with.
         self.tools.ensure_probed(ws);
-        let state = ws.read();
+        let state = ws.snapshot();
         let task = Task::of(turn);
         let listing =
             with_scene(ws, &state, turn, &task, |scene| crate::decide::listing_policies(scene, &Reads { data: self.tools.data(), state: &state }, bot));

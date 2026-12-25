@@ -16,7 +16,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bk_a2ui::{decisions::pending_a2ui_decisions, prompt::a2ui_prompt_kind};
 use bk_base::{Json, JsonMut, Result, Value, js, json};
 use bk_core::{OWNER, rules};
-use bk_state::{Chat, Doc, Message, State, Store};
+use bk_state::{Chat, Doc, Message, Run, Store};
 use sha2::{Digest, Sha256};
 
 use crate::turns::Turns;
@@ -24,6 +24,9 @@ use crate::turns::Turns;
 /// A prompt of the person's is looked for this far back. One that is older leaves the cards before
 /// it to the past all the same.
 const PROMPT_REACH: usize = 2_000;
+
+/// What [`Inbox::rows`] reads of a turn.
+pub const READ_OF_A_RUN: [&str; 7] = ["id", "chatId", "time", "status", "forkId", "a2uiSurfaces", "connects"];
 
 /// What a card asks.
 #[derive(Clone, Debug, PartialEq)]
@@ -119,7 +122,7 @@ impl Inbox {
     pub fn load(store: &Store) -> Result<Self> {
         const WITH_CARDS: &str = "SELECT chat_id, seq, data FROM messages WHERE data LIKE '%\"actionCard\"%' OR data LIKE '%\"a2uiSurfaces\"%'";
         let mut inbox = Self::default();
-        for row in store.query(WITH_CARDS, &[])? {
+        for row in store.query_long(WITH_CARDS, &[])? {
             let [chat, seq, data] = &row[..] else { continue };
             let (Some(chat), Some(seq), Some(data)) = (chat.as_str(), seq.as_i64(), data.as_str()) else { continue };
             let Some(cards) = serde_json::from_str(data).ok().map(<Message as Doc>::from_map).as_ref().and_then(cards_of) else { continue };
@@ -159,12 +162,12 @@ impl Inbox {
         }
     }
 
-    /// The rows of a chat, newest message first, then its turns.
-    pub fn rows(&self, state: &State, chat: &Chat, turns: &Turns) -> Vec<Value> {
+    /// The rows of a chat, newest message first, then its turns. `runs` are the ones with cards of their own ([`Turns::with_cards`]).
+    /// It can read far back in the messages, so it is given a copy of the chat when the state is free.
+    pub fn rows(&self, chat: &Chat, runs: &[Run], turns: &Turns) -> Vec<Value> {
         let hosted = chat.panel_id.as_deref().is_some_and(|id| !id.is_empty()) || chat.extra.truthy("helper") || chat.extra.truthy("hostDispatch");
         let held = self.0.get(&chat.id);
-        let mut runs = turns.with_cards(state, &chat.id).peekable();
-        if hosted || (held.is_none() && runs.peek().is_none()) {
+        if hosted || (held.is_none() && runs.is_empty()) {
             return Vec::new();
         }
         let mut rows =
