@@ -419,6 +419,12 @@ const MAX_WIKI_PATHS = 2000;
 const MAX_DAYS = 3660;
 const WIKI_FORMATS = ["zip", "html", "pdf"];
 const WIKI_SCOPES = ["all", "project", "page"];
+/** The box a device draws an HTML page in ("page-preview-v1", desktop/src/shared/pagePreview.ts), cut to its shape. */
+function pageScreenArg(value) {
+  const top = value?.top ?? 0;
+  if (typeof value?.label !== "string" || value.label.length > 40 || !whole(value.width, 200, 4000) || !whole(value.height, 200, 4000) || !whole(top, 0, 400)) refuse("That screen isn't one a page can be shown on.");
+  return { label: value.label, width: value.width, height: value.height, top };
+}
 /** An artifact is read in pieces of at most this many bytes. */
 export const MAX_ARTIFACT_CHUNK = 512 * 1024;
 export const MAX_MARKDOWN_BYTES = 2 * 1024 * 1024;
@@ -705,7 +711,10 @@ function fileArgs(method, args) {
       const options = args[1] !== null && typeof args[1] === "object" && !Array.isArray(args[1]) ? args[1] : {};
       if (options.offset !== undefined && !whole(options.offset, 0, Number.MAX_SAFE_INTEGER)) refuse("That file can't be opened.");
       if (options.length !== undefined && !whole(options.length, 1, MAX_ARTIFACT_CHUNK)) refuse("That file can't be opened.");
-      return [first, { ...(options.offset !== undefined && { offset: options.offset }), ...(options.length !== undefined && { length: options.length }) }];
+      // An HTML page ("page-preview-v1"): its saved versions, one of them, or the box it is drawn in.
+      if (options.versions === true) return [first, { versions: true }];
+      if (options.at !== undefined && !whole(options.at, 1, Number.MAX_SAFE_INTEGER)) refuse("That version isn't kept any more.");
+      return [first, { ...(options.offset !== undefined && { offset: options.offset }), ...(options.length !== undefined && { length: options.length }), ...(options.at !== undefined && { at: options.at }), ...(options.screen !== undefined && { screen: pageScreenArg(options.screen) }) }];
     }
     case "artifacts.saveMarkdown": {
       const options = args[1];
@@ -717,9 +726,9 @@ function fileArgs(method, args) {
     }
     case "artifacts.thumbnail": {
       if (!artifactRef(first)) refuse("That file can't be opened.");
-      const size = args[1] !== null && typeof args[1] === "object" ? args[1].size : undefined;
+      const { size, screen } = args[1] !== null && typeof args[1] === "object" ? args[1] : {};
       if (size !== undefined && !whole(size, 16, MAX_THUMBNAIL)) refuse("That picture can't be shown at that size.");
-      return [first, size === undefined ? {} : { size }];
+      return [first, { ...(size !== undefined && { size }), ...(screen !== undefined && { screen: pageScreenArg(screen) }) }];
     }
     case "artifacts.resolve": {
       const paths = object.paths;
