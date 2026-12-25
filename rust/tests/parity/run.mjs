@@ -24,6 +24,7 @@ const MEANT = {
   "capabilities\\[pi-packages(-remove)?-v1\\]$": "the packages of Pi went with that harness",
   "\\.dock$": "the dock came after the JavaScript host was frozen",
   "capabilities\\[voice-place-v1\\]$": "only the Rust host takes a call from a car",
+  "capabilities\\[page-preview-v1\\]$": "only the Rust host keeps a page's versions",
 };
 /** What JavaScript says about several harnesses, and what the Rust host says there. */
 const WORDS = [

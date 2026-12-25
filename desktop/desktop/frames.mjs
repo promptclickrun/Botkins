@@ -263,7 +263,7 @@ export function guardedFramePage(html, data) {
 }
 
 /** The largest HTML file the window renders as a page (a bigger one shows its source). */
-export const MAX_FILE_PAGE = 2 * 1024 * 1024;
+export const MAX_FILE_PAGE = 16 * 1024 * 1024;
 
 /**
  * HTML files the window shows rendered (an artifact's preview). Each is kept in memory under a
