@@ -20,6 +20,7 @@ export default function BubbleColor() {
   const { dark } = useTheme();
   const bubble = isAgent ? appearance?.agentBubble : appearance?.bubble;
   const [hex, setHex] = useState<string>();
+  const [dragging, setDragging] = useState(false);
   const title = isAgent ? "Default bubble color" : "Bubble color";
   if (!appearance || bubble === undefined)
     return (
@@ -32,13 +33,14 @@ export default function BubbleColor() {
   const theme = computerColors(appearance, dark);
   const shown = hex ?? (isHexColor(bubble) ? bubble : isAgent ? theme.surface : theme.bubble);
   return (
-    <Sheet title={title} action="Done" onAction={() => router.back()} scroll={false}>
+    <Sheet title={title} action="Done" onAction={() => router.back()} scrollEnabled={!dragging}>
       <View style={{ gap: space.lg }}>
         <ColorPicker
           label={title}
           value={shown}
           swatches={swatches}
           swatchLimit={swatches.length}
+          onDragging={setDragging}
           onChange={setHex}
           onCommit={(next) =>
             next.toLowerCase() !== bubble.toLowerCase() &&

@@ -489,7 +489,7 @@ export default function RootLayout() {
               <Stack.Screen name="settings/permissions/[section]" />
               <Stack.Screen name="settings/permissions/scope" />
               <Stack.Screen name="settings/window" />
-              <Stack.Screen name="settings/bubble" options={half} />
+              <Stack.Screen name="settings/bubble" options={tall} />
               <Stack.Screen name="settings/team/index" />
               <Stack.Screen name="settings/team/role" options={tall} />
               <Stack.Screen name="settings/team/external" />

@@ -50,6 +50,10 @@ test("a theme's color, the default and a theme change show the same in the field
   };
 
   assert.equal(shown(), "#F5DDBD");
+  await act(async () => tree.findByType(ColorPicker).props.onDragging(true));
+  const sheet = tree.find(node => String(node.type) === "Sheet").props;
+  assert.equal(sheet.scrollEnabled, false, "a color drag holds the sheet's scroll");
+  assert.equal(sheet.scroll, undefined, "without rebuilding the sheet, which would end the drag");
   const bubbles = [...new Set(THEMES.flatMap(theme => [theme.light.bubble, theme.dark.bubble]).map(hex => hex.slice(1).toUpperCase()))];
   const offered = (root: typeof tree) => root.findAll(node => String(node.type) === "Tap").map(node => node.props.accessibilityLabel as string);
   assert.deepEqual(offered(tree), bubbles.map(hex => "Color " + hex), "every theme's light and dark bubble");
