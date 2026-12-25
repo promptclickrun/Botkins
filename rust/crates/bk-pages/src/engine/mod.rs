@@ -151,7 +151,7 @@ async fn download(dir: &Path) -> Result<()> {
 
 /// Streams the archive to disk from the first mirror that answers, and checks it.
 async fn fetch(path: &str, to: &Path, sha256: &str) -> Result<()> {
-    let client = reqwest::Client::builder()
+    let client = bk_trust::client()
         .connect_timeout(Duration::from_secs(30))
         .read_timeout(Duration::from_secs(120))
         .build()

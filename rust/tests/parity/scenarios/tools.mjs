@@ -39,7 +39,10 @@ const seen = (h) => {
       return [FAMILIES[at], text];
     }
   });
-  return { given: (body.tools ?? []).map((tool) => [nameOf(tool), tool.function.description, tool.function.parameters]), found };
+  // "page_check" came after the JavaScript host was frozen: it is taken out of what was found and counted.
+  const drawn = found.some(([, results]) => Array.isArray(results) && results.some(([name]) => name === "page_check"));
+  const asThere = ([family, results, total]) => [family, results?.filter(([name]) => name !== "page_check"), total && total - 1];
+  return { given: (body.tools ?? []).map((tool) => [nameOf(tool), tool.function.description, tool.function.parameters]), found: drawn ? found.map((one) => (one.length === 3 ? asThere(one) : one)) : found };
 };
 
 const robin = async (h, more = {}) => {
@@ -55,7 +58,10 @@ const opened = async (h, made) => {
 export default [
   {
     name: "a new computer's list of tools is whole after its first reply",
-    ignore: { "tools\\.(check|install)_app_update$": "the JavaScript test host has no desktop updater and words its two tools for a host without one" },
+    ignore: {
+      "tools\\.(check|install)_app_update$": "the JavaScript test host has no desktop updater and words its two tools for a host without one",
+      "tools\\.page_check$": "only the Rust host draws a page",
+    },
     model: () => "Hello.",
     async run(h) {
       const bot = await robin(h);
