@@ -198,8 +198,6 @@ const config: ExpoConfig = {
     "./plugins/withScreenStackFix.js",
     // Android: a full-height sheet opens below the clock (plugins/withSheetRoomFix.js).
     "./plugins/withSheetRoomFix.js",
-    // Android: a sheet with gestureEnabled off can't be dragged or tapped away (plugins/withSheetHoldFix.js).
-    "./plugins/withSheetHoldFix.js",
     // Android release signing with the Play upload key (plugins/withAndroidRelease.js).
     "./plugins/withAndroidRelease.js",
   ],
