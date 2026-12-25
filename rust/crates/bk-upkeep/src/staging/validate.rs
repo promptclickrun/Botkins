@@ -19,15 +19,13 @@ use fancy_regex::Regex;
 
 use super::{
     Cx,
-    jsonl::{
-        Replay, add_text_hashes, apply_ops, erase_keys, parse_jsonl, row_is_erased_text, same, serialize_jsonl, text_matches_erased, validate_ops_structure,
-    },
+    jsonl::{Replay, add_text_hashes, apply_ops, parse_jsonl, row_is_erased_text, same, serialize_jsonl, text_matches_erased, validate_ops_structure},
     ops::{MAX_ACTIVE_SKILLS, OpOpts, View, active_skills, derive_inverse, is_owner_board_space, is_retired_skill, validate_fields, validate_op},
     paths::{
-        Class, Scopes, assert_no_symlinks, assert_pass_id, assert_safe_id, assert_valid_scope, classify_target, read_bytes, resolve_data_path, safe_write,
-        sha256,
+        Class, Scopes, Stamp, assert_no_symlinks, assert_pass_id, assert_safe_id, assert_valid_scope, classify_target, read_bytes, resolve_data_path, sha256,
+        slow,
     },
-    scan::{can_bank_curate_demote, collect_all_erased_hashes, collect_live_entry_ids, read_owner_bank_entries, strip_bullet},
+    scan::{Stores, can_bank_curate_demote, strip_bullet},
 };
 use crate::{
     dreaming::validate as dream,
@@ -123,22 +121,86 @@ fn lines_of(text: &str) -> HashSet<&str> {
     text.split('\n').map(js::trim).filter(|line| !line.is_empty()).collect()
 }
 
-/// Validates and (for JSONL operations on a base that changed) rebases a staged run, under the lock.
-pub fn validate_and_rebase(cx: &Cx, state: &bk_state::State, run_dir: &Path, options: &Options) -> Validation {
+/// What a validation needs that isn't in the state. Read it while the state is free, and [`Self::refresh`] it with the state.
+pub struct Reading {
+    run_dir: PathBuf,
+    own: Own,
+    stores: Stores,
+}
+
+/// The files of the run itself. The person can have a text erased while it waits, and it is taken out of them too.
+struct Own {
+    /// `changeset.json`, or why there is none to go by.
+    manifest: Result<Value, &'static str>,
+    /// The staged files with their hashes, by the path of their target.
+    staged: HashMap<String, (Vec<u8>, String)>,
+    /// How the files were when they were read.
+    seen: Vec<(PathBuf, Option<Stamp>)>,
+}
+
+impl Own {
+    fn read(dir: &Path, run_dir: &Path) -> Self {
+        slow();
+        let changes = run_dir.join("changeset.json");
+        let mut seen = vec![(changes.clone(), Stamp::of(&changes))];
+        let manifest = read_manifest(dir, run_dir);
+        let mut staged = HashMap::new();
+        for path in manifest.iter().flat_map(|manifest| manifest.list("targets")).filter_map(|target| target.text("path")) {
+            let Ok(file) = assert_no_symlinks(dir, &run_dir.join("files").join(path)) else { continue };
+            let stamp = Stamp::of(&file);
+            if let Some(bytes) = read_bytes(&file, Some(dir)) {
+                let hash = sha256(&bytes);
+                staged.insert(path.to_owned(), (bytes, hash));
+            }
+            seen.push((file, stamp));
+        }
+        Self { manifest, staged, seen }
+    }
+}
+
+impl Reading {
+    pub fn of(cx: &Cx, run_dir: &Path) -> Self {
+        let dir = cx.ws.dir();
+        let own = Own::read(dir, run_dir);
+        let curates = own.manifest.as_ref().is_ok_and(|manifest| manifest.text("passId") == Some("bank-curate"));
+        Self { run_dir: run_dir.to_owned(), own, stores: Stores::read(dir, cx.host_key, curates) }
+    }
+
+    /// Reads again what somebody wrote since.
+    pub fn refresh(&mut self, cx: &Cx) {
+        if self.own.seen.iter().any(|(file, stamp)| Stamp::of(file) != *stamp) {
+            self.own = Own::read(cx.ws.dir(), &self.run_dir);
+        }
+        self.stores.refresh();
+    }
+}
+
+fn read_manifest(dir: &Path, run_dir: &Path) -> Result<Value, &'static str> {
+    let safe_run = assert_no_symlinks(dir, run_dir).map_err(|_| "unsafe-staging-path")?;
+    let path = safe_run.join("changeset.json");
+    if !path.exists() {
+        return Err("missing-changeset");
+    }
+    assert_no_symlinks(dir, &path).map_err(|_| "unsafe-staging-path")?;
+    if dir_bytes(&safe_run).map_err(|()| "unsafe-staging-path")? > caps::STAGING_RUN_BYTES as u64 {
+        return Err("staging-run-over-4mib");
+    }
+    fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str(&text).ok()).ok_or("corrupt-changeset")
+}
+
+/// Validates and (for JSONL operations on a base that changed) rebases a staged run. What it says holds as long as the state and the
+/// stores stay as they are. `write` writes a staged file that came out different.
+pub fn validate_and_rebase(
+    cx: &Cx,
+    state: &bk_state::State,
+    run: &Reading,
+    options: &Options,
+    write: &mut dyn FnMut(&Path, &[u8]) -> bk_base::Result<()>,
+) -> Validation {
     let dir = cx.ws.dir();
-    let Ok(safe_run) = assert_no_symlinks(dir, run_dir) else { return rejected("unsafe-staging-path") };
-    let manifest_path = safe_run.join("changeset.json");
-    if !manifest_path.exists() {
-        return rejected("missing-changeset");
-    }
-    let sized = assert_no_symlinks(dir, &manifest_path).ok().and_then(|_| dir_bytes(&safe_run).ok());
-    match sized {
-        None => return rejected("unsafe-staging-path"),
-        Some(bytes) if bytes > caps::STAGING_RUN_BYTES as u64 => return rejected("staging-run-over-4mib"),
-        Some(_) => {}
-    }
-    let Some(manifest) = fs::read_to_string(&manifest_path).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) else {
-        return rejected("corrupt-changeset");
+    let manifest = match &run.own.manifest {
+        Ok(manifest) => manifest.clone(),
+        Err(reason) => return rejected(*reason),
     };
 
     let identified = assert_pass_id(manifest.at("passId")).is_ok() && assert_safe_id(manifest.at("runId"), "runId").is_ok();
@@ -172,10 +234,10 @@ pub fn validate_and_rebase(cx: &Cx, state: &bk_state::State, run_dir: &Path, opt
 
     let live = Live::new(cx.ws, state);
     let ground: &dyn Ground = &live;
-    let mut bank = if pass_id == "bank-curate" { read_owner_bank_entries(dir) } else { Vec::new() };
-    let mut known_ids = collect_live_entry_ids(dir, bot_id);
-    let keys = erase_keys(dir, cx.host_key);
-    let mut erased = collect_all_erased_hashes(dir, cx.host_key);
+    let mut bank = if pass_id == "bank-curate" { run.stores.bank() } else { Vec::new() };
+    let mut known_ids = run.stores.live_ids(bot_id);
+    let keys = &run.stores.keys;
+    let mut erased = run.stores.erased();
 
     let mut prepared: Vec<Prepared> = Vec::new();
     let mut dropped_targets: Vec<Value> = Vec::new();
@@ -202,9 +264,9 @@ pub fn validate_and_rebase(cx: &Cx, state: &bk_state::State, run_dir: &Path, opt
             }
         }
         let Ok(live_path) = resolve_data_path(dir, &Value::from(path)).map(|resolved| resolved.full) else { return rejected("unsafe-target-path") };
-        let Ok(staged_file) = assert_no_symlinks(dir, &safe_run.join("files").join(path)) else { return rejected("unsafe-staged-file") };
-        let Some(staged) = read_bytes(&staged_file, Some(dir)) else { return rejected("missing-staged-file") };
-        if Some(sha256(&staged).as_str()) != target.text("newHash") {
+        let Ok(staged_file) = assert_no_symlinks(dir, &run.run_dir.join("files").join(path)) else { return rejected("unsafe-staged-file") };
+        let Some((staged, staged_hash)) = run.own.staged.get(path) else { return rejected("missing-staged-file") };
+        if Some(staged_hash.as_str()) != target.text("newHash") {
             return rejected("staged-hash-mismatch");
         }
         let live_buf = read_bytes(&live_path, Some(dir));
@@ -212,7 +274,7 @@ pub fn validate_and_rebase(cx: &Cx, state: &bk_state::State, run_dir: &Path, opt
         let created = truthy(target.at("created"));
         let fresh = if created { live_buf.is_none() } else { live_buf.is_some() && live_hash.as_deref() == target.at("baseHash").as_str() };
 
-        let mut final_buf = staged;
+        let mut final_buf = staged.clone();
         let mut touched = None;
         let mut added_ids = Vec::new();
         let mut patched_undo = Vec::new();
@@ -240,7 +302,7 @@ pub fn validate_and_rebase(cx: &Cx, state: &bk_state::State, run_dir: &Path, opt
                 Some(Ok(records)) => records,
                 Some(Err(_)) => return rejected("live-jsonl-corrupt"),
             };
-            let applied = match apply_ops(&records, target.at("ops"), &Replay { keys: &keys, erased: Some(&erased), rebase: !fresh }) {
+            let applied = match apply_ops(&records, target.at("ops"), &Replay { keys, erased: Some(&erased), rebase: !fresh }) {
                 Ok(applied) => applied,
                 Err(reason) => return rejected(reason),
             };
@@ -259,7 +321,9 @@ pub fn validate_and_rebase(cx: &Cx, state: &bk_state::State, run_dir: &Path, opt
             target.put("created", live_buf.is_none());
             target.put("baseHash", live_hash.clone().map_or(Value::Null, Value::from));
             target.put("newHash", next_hash);
-            if let Err(error) = safe_write(dir, &staged_file, &final_buf) {
+            if final_buf != *staged
+                && let Err(error) = write(&staged_file, &final_buf)
+            {
                 tracing::warn!("upkeep could not rewrite a staged file: {error}");
                 return rejected("unsafe-staged-file");
             }
@@ -283,7 +347,7 @@ pub fn validate_and_rebase(cx: &Cx, state: &bk_state::State, run_dir: &Path, opt
                     if let Some(hash) = row.filled("textHash") {
                         erased.insert(hash.to_owned());
                     }
-                    add_text_hashes(&mut erased, row.at("text"), &keys);
+                    add_text_hashes(&mut erased, row.at("text"), keys);
                 }
             }
             if pass_id == "bank-curate" && meta.store_id == "S3" {
@@ -368,7 +432,7 @@ pub fn validate_and_rebase(cx: &Cx, state: &bk_state::State, run_dir: &Path, opt
 
     let mut notes: HashMap<String, i64> = HashMap::new();
     for item in &prepared {
-        if let Some(reason) = check_target(cx, state, ground, item, &pass_id, &known_ids, &erased, &keys, &bank, &mut notes, options) {
+        if let Some(reason) = check_target(cx, state, ground, item, &pass_id, &known_ids, &erased, keys, &bank, &mut notes, options) {
             return rejected(reason);
         }
     }

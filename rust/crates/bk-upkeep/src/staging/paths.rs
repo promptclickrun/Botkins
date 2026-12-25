@@ -5,6 +5,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::LazyLock,
+    time::SystemTime,
 };
 
 use bk_base::{Error, Result, Value, json};
@@ -231,6 +232,7 @@ pub use bk_credentials::atomic::write_atomic;
 
 /// Writes a file inside the data folder, making its folder first.
 pub fn safe_write(dir: &Path, path: &Path, data: &[u8]) -> Result<PathBuf> {
+    slow();
     let safe = assert_no_symlinks(dir, path)?;
     if let Some(parent) = safe.parent() {
         safe_mkdir(dir, parent)?;
@@ -263,6 +265,47 @@ pub fn safe_rename(dir: &Path, from: &Path, to: &Path) -> Result<()> {
     }
     fs::rename(safe_from, safe_to)?;
     Ok(())
+}
+
+/// How a regular file is on disk. When it is the same again, nobody wrote the file in between.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    bytes: u64,
+    written: Option<SystemTime>,
+    /// A file that is replaced has another number, also when its size and its time are the same.
+    number: u64,
+}
+
+impl Stamp {
+    /// None when there is no regular file at the path.
+    pub fn of(path: &Path) -> Option<Self> {
+        let meta = fs::symlink_metadata(path).ok().filter(fs::Metadata::is_file)?;
+        #[cfg(unix)]
+        let number = std::os::unix::fs::MetadataExt::ino(&meta);
+        #[cfg(not(unix))]
+        let number = 0;
+        Some(Self { bytes: meta.len(), written: meta.modified().ok(), number })
+    }
+}
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static SLOW: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Notes work that takes as long as a file is large or a disk is busy. The tests ask with [`slow_while_held`] how much of it
+/// there was while everyone waited for the state.
+pub(super) fn slow() {
+    #[cfg(debug_assertions)]
+    if bk_state::Store::is_held() {
+        SLOW.set(SLOW.get() + 1);
+    }
+}
+
+/// How often this thread synced a file, or read a whole store or ledger, while it had the state. Counted in debug builds.
+#[cfg(debug_assertions)]
+pub fn slow_while_held() -> usize {
+    SLOW.get()
 }
 
 /// The bytes of a regular file, or nothing when there is none or it can't be read. With `dir` the path is checked first.

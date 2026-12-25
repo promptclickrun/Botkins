@@ -15,6 +15,7 @@ pub mod ops;
 pub mod paths;
 pub mod promote;
 pub mod prune;
+mod ready;
 pub mod recover;
 pub mod scan;
 pub mod stage;
