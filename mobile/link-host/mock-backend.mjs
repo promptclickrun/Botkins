@@ -36,7 +36,7 @@ import { activeHoursField, defaultActiveHours, normalizeRecordTypes, PROACTIVE_H
 import { findMainChat, makeMainChat, migrateMainChats, changeMainContext, changeCanvas, visibleChat } from "./main-chat.mjs";
 import { Failure } from "./tools.mjs";
 import { chatExport, exportOptions } from "./chat-export.mjs";
-import { setDataAtPointer, validateA2uiPatchDataPayload } from "./a2ui.mjs";
+import { pendingA2uiDecisions, setDataAtPointer, validateA2uiPatchDataPayload } from "./a2ui.mjs";
 import { RecipeDraftReviews } from "./recipe-drafts.mjs";
 import { chatGoalChange, RECIPE_DRAFT_METHODS, SHOP_WALLET_METHODS, WALLET_PROFILE_METHODS } from "./methods.mjs";
 import { byFolderThenName, firstAfter, rankFound, WORKSPACE_FILES } from "./workspace-paths.mjs";
@@ -1776,7 +1776,7 @@ export class MockBackend {
     });
     // Each person's own picture ("people-avatars-v1"): `setMyAvatar`, kept on the team's people.
     this.capabilities.push("people-avatars-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "permissions-v1", "native-browser-v1", "payments-v1", "external-agents-v1");
-    this.capabilities.push("wallet-profile-v1", "shop-wallet-v1", COMPUTER_USE_MODEL_CAP);
+    this.capabilities.push("wallet-profile-v1", "shop-wallet-v1", COMPUTER_USE_MODEL_CAP, "card-dismiss-v1");
     // Demo shop checkout: no store, no approval link, no money. Amounts are minor units.
     this.demoShopWallet = { connected: false, permissions: [], orders: [] };
     this.demoWalletProfile = { revision: 0, contact: { name: "", email: "", phone: "" }, addresses: [], defaultAddressId: null };
@@ -4771,6 +4771,13 @@ export class MockBackend {
       const acted = surface.acted || {};
       if (Object.hasOwn(acted, actionId)) {
         return { ok: true, idempotent: true, actionId, surface, ...acted[actionId] };
+      }
+      if (payload.name === "dismiss") {
+        const declined = pendingA2uiDecisions(surface).some((decision) => decision.kind === "approval");
+        const closed = { ...surface, state: "dismissed", ...(declined && { declined }), updatedAt: Date.now() };
+        ownerMessage.a2uiSurfaces = ownerMessage.a2uiSurfaces.map((s) => (s === surface ? closed : s));
+        this.emit?.();
+        return { ok: true, idempotent: false, actionId, surface: closed, route: "builtin", state: "dismissed" };
       }
       const next = {
         ...surface,

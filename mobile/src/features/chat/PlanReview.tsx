@@ -13,6 +13,8 @@ import { planAction, type AcceptedPlan, type PlanReview as Review } from "../../
 import { pdfFileSlug } from "../../../../desktop/src/shared/messageExport";
 import Document, { type DocumentHandle } from "./PlanDocument.dom";
 import { goalColor } from "./ChatGoalSheet";
+import { CardDismiss, useWayOut } from "./CardDismiss";
+import type { A2uiSurface } from "@/link/types";
 
 type Target = Pick<AcceptedPlan, "surfaceId" | "revision"> & { section?: number };
 type Controls = { open: (target: Target) => void; available: number; online: boolean; scope: string; serverId: string; reveal: (top: number, bottom: number) => void };
@@ -44,14 +46,16 @@ export function PlanButton({ plan, top }: { plan: AcceptedPlan; top: number }) {
   </View>;
 }
 
-type CardProps = { chatId: string; surfaceId: string; plan: Review };
+type CardProps = { chatId: string; surface: A2uiSurface; plan: Review };
 
 export function PlanReview(props: CardProps) {
   const reader = useContext(Reader);
-  return reader && <PlanBody key={`${reader.scope}:${props.surfaceId}:${props.plan.revision}`} {...props} reader={reader} />;
+  return reader && <PlanBody key={`${reader.scope}:${props.surface.surfaceId}:${props.plan.revision}`} {...props} reader={reader} />;
 }
 
-function PlanBody({ chatId, surfaceId, plan, reader }: CardProps & { reader: Controls }) {
+function PlanBody({ chatId, surface, plan, reader }: CardProps & { reader: Controls }) {
+  const { surfaceId } = surface;
+  const wayOut = useWayOut(chatId, surface);
   const { colors, type } = useTheme();
   const [changing, setChanging] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -151,6 +155,8 @@ function PlanBody({ chatId, surfaceId, plan, reader }: CardProps & { reader: Con
         }, false, !reader.online)}
       </>)}
     </View>
+    {draft && !changing && wayOut && <CardDismiss label={wayOut} chatId={chatId} surface={surface} disabled={busy}
+      send={(id, action) => chatPlanAction(reader.serverId, id, action)} />}
   </InlineCard>;
 }
 

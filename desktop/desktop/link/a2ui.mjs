@@ -3143,18 +3143,63 @@ function stepResolved(step, completed, model, ctx) {
 }
 
 export function pendingA2uiDecisions(surface, data = surface.dataModel) {
-  if (surface.deleted || (surface.state && surface.state !== "open")) return [];
-  if (surface.hostPlan && surface.hostPlan.status !== "draft") return [];
+  return waitingParts(surface, data).decisions;
+}
+
+const declineEvent = /^(?:(?:reject|deny|decline|dismiss)(?:$|[._:-])|(?:cancel|no|not[._-]now|no[._-]thanks)$)/i;
+const declineLabel = /^(?:reject|deny|decline|dismiss|cancel|no|no,? thanks|not now)[.!\s]*$/i;
+
+/**
+ * The words of the app's own way out of a card, or null when it needs none: it waits for nothing, or the
+ * bot gave each open decision a no. One rule and one control for every card, on phone and desktop. The
+ * host ends what waits (`bk-cards/src/dismiss.rs`). A member gets it only on a card a member may answer.
+ */
+export function a2uiWayOut(surface, data = surface.dataModel, member = false) {
+  // A Link review has its own Cancel, which also releases the payment.
+  if (surface.surfaceId.startsWith("payment_approval_")) return null;
+  const { decisions, declinable, picker } = waitingParts(surface, data);
+  if (member && (surface.allowMembers !== true || decisions.some(d => !d.shared || d.dispatch))) return null;
+  const open = decisions.filter(d => !declinable.has(d));
+  if (!open.length) return picker && !decisions.length ? "Not now" : null;
+  return open.some(d => d.kind === "approval") ? "Decline" : "Not now";
+}
+
+/** The action that the way out sends. No component of a bot can have this id. */
+export const a2uiWayOutAction = surface => ({ version: "1.0", surfaceId: surface.surfaceId, sourceComponentId: "botkins:dismiss", name: "dismiss" });
+
+/** What a card is called on the one line that is left of it: its own title or question, without the choices. */
+export function a2uiCardTitle(surface, data = surface.dataModel) {
+  const components = new Map((surface.components ?? []).map(c => [c.id, c]));
+  let root = components.get("root");
+  for (let depth = 0; root?.component === "Card" && depth < 10; depth++) root = components.get(root.child);
+  const questions = root?.component === "QuestionCard" ? resolveDynamicValue(root.questions, data) : undefined;
+  const own = resolveDynamicString(Array.isArray(questions) ? questions[0]?.prompt : root?.title, data).trim();
+  return own || summarizeA2uiSurface({ ...surface, dataModel: data }).lines[0] || "Interactive card";
+}
+
+const pickers = new Set(["OptionList", "CompareCards", "SlotGrid", "ChoicePicker"]);
+
+/**
+ * What a card waits for: its decisions, which of them the bot already gave a no, and whether it has a
+ * picker with something to send. A picker alone asks for no response sheet or Inbox row.
+ */
+function waitingParts(surface, data) {
+  const none = { decisions: [], declinable: new Set(), picker: false };
+  if (surface.deleted || (surface.state && surface.state !== "open")) return none;
+  if (surface.hostPlan && surface.hostPlan.status !== "draft") return none;
   const components = new Map(surface.components?.map(c => [c.id, c]));
   const checkout = surface.surfaceId.startsWith("payment_approval_");
-  if (checkout && surface.hostPayment === false) return [];
+  if (checkout && surface.hostPayment === false) return none;
   // A newer catalog can force the renderer into its summary view. In that case only
   // actions actually exposed by the summary may open a sheet. A link is not a submit.
   const fallback = surface.catalogId && hasUnsupportedA2uiComponent(surface)
     ? summarizeA2uiSurface({ ...surface, dataModel: data }).actions : null;
   const decisions = [];
+  const declinable = new Set();
+  let picker = false;
+  let dismissable = false;
   const scopes = new Map();
-  const pending = (ctx, kind, id, choices) => {
+  const pending = (ctx, kind, id, choices, declines) => {
     let actionable = false;
     let shared = false;
     let dispatch = false;
@@ -3168,7 +3213,9 @@ export function pendingA2uiDecisions(surface, data = surface.dataModel) {
       else if (surface.allowMembers === true && !checkout) shared = true;
       actionable = true;
     }
-    if (actionable) decisions.push({ kind, id, scopePath: ctx.scopePath, shared, dispatch });
+    if (!actionable) return;
+    decisions.push({ kind, id, scopePath: ctx.scopePath, shared, dispatch });
+    if (declines) declinable.add(decisions[decisions.length - 1]);
   };
 
   // Walk rendered references, not the flat component catalog. An update can leave
@@ -3178,20 +3225,27 @@ export function pendingA2uiDecisions(surface, data = surface.dataModel) {
     if (!c || depth > 24) return;
     let scope = scopes.get(ctx.scopePath);
     if (!scope) {
-      scope = { ctx, seen: new Set(), buttons: [], form: false, preference: false };
+      scope = { ctx, seen: new Set(), buttons: [], form: false, preference: false, declines: false, pickers: [] };
       scopes.set(ctx.scopePath, scope);
     }
     if (scope.seen.has(id)) return;
     scope.seen.add(id);
     const child = childId => visit(childId, ctx, depth + 1);
     const label = value => resolveDynamicString(value, data, ctx).trim();
+    const wordsOf = control => control.labelTemplate !== undefined ? interpolateA2uiTemplate(label(control.labelTemplate), data, ctx)
+      : label(control.label ?? components.get(control.child)?.text);
+    const declines = control => {
+      const name = control.action?.event?.name?.trim().toLowerCase() ?? "";
+      if (name === "dismiss") dismissable = true;
+      // A choice that is only kept in the card's data leaves a workflow waiting.
+      return (control.nextStatus === "dismissed" && (!!name || !workflowAction(surface))) || (!!name && name !== "noop" && (declineEvent.test(name) || declineLabel.test(wordsOf(control))));
+    };
     const optional = control => {
       const name = control.action?.event?.name?.trim().toLowerCase();
       if (!name || name === "noop" || name === "dismiss" || name === "open_frame" || name === "goal_letter_mark_read") return true;
       if (workflowAction(surface) || name === "dispatch" || approvalEvent.test(name) || answerEvent.test(name) ||
           isDestructiveA2uiAction(control)) return false;
-      const text = control.labelTemplate !== undefined ? interpolateA2uiTemplate(label(control.labelTemplate), data, ctx)
-        : label(control.label ?? components.get(control.child)?.text);
+      const text = wordsOf(control);
       return utilityEvent.test(name) || acknowledgement(text) || acknowledgement(name) || /^(?:ack|acknowledged?|dismiss|got_it)[._:-]/.test(name);
     };
     if (c.component === "CardDeck" && c.steps?.length) {
@@ -3203,6 +3257,7 @@ export function pendingA2uiDecisions(surface, data = surface.dataModel) {
       }
       return;
     }
+    if (pickers.has(c.component)) scope.pickers.push(c);
     // A modal or sheet trigger is local navigation, not a request to open a second sheet.
     if (c.component === "Modal" || (c.component === "OptionList" && c.presentation === "sheet")) return;
     if (c.component === "ApprovalCard" || c.component === "ActionRow") {
@@ -3229,22 +3284,28 @@ export function pendingA2uiDecisions(surface, data = surface.dataModel) {
     }
     if (answerInputs.has(c.component)) scope.form = true;
     if (c.component === "CheckBox" || c.component === "Slider") scope.preference = true;
+    if (c.component === "Button" && declines(c)) scope.declines = true;
     if (c.component === "Button" && !optional(c)) scope.buttons.push(c);
-    if (c.component === "ApprovalCard") pending(ctx, "approval", id, [[`${id}:approve`, c.approveAction], [`${id}:reject`, c.rejectAction]]);
+    if (c.component === "ApprovalCard") pending(ctx, "approval", id, [[`${id}:approve`, c.approveAction], [`${id}:reject`, c.rejectAction]], !!c.rejectAction);
     if (c.component === "QuestionCard") {
       if (resolveQuestionCardState(surface, c, data, ctx).status !== "pending") return;
       const questions = resolveDynamicValue(c.questions, data, ctx);
       if (!Array.isArray(questions)) return;
       const visible = questions.slice(0, 12).some(q => label(q?.prompt) && Array.isArray(q.options) && q.options.slice(0, 9).some(o => label(o?.label)));
       if (!visible || isA2uiAcknowledgement(surface, c, data, ctx)) return;
-      pending(ctx, "question", id, [[id, c.submitAction ?? { event: { name: "question_card.submit" } }]]);
+      pending(ctx, "question", id, [[id, c.submitAction ?? { event: { name: "question_card.submit" } }]],
+        resolveDynamicBoolean(c.allowDismiss, data, ctx));
     }
     if (c.component === "ActionRow" && Array.isArray(c.actions)) {
-      pending(ctx, "action", id, c.actions.flatMap((a, i) => !a || optional(a) ? [] : [[`${id}:${a.id ?? i}`, a.action]]));
+      pending(ctx, "action", id, c.actions.flatMap((a, i) => !a || optional(a) ? [] : [[`${id}:${a.id ?? i}`, a.action]]),
+        c.actions.some(a => a && declines(a)));
     }
   }
   visit("root", { scopePath: "" }, 0);
-  for (const { ctx, form, preference, buttons } of scopes.values()) {
+  for (const { ctx, form, preference, buttons, declines, pickers } of scopes.values()) {
+    // A picker's receipt names the choice after the component.
+    const sends = pickers.length && !declines ? [...pickers, ...buttons].filter(c => c.action?.event?.name && c.action.event.name !== "noop") : [];
+    if (sends.length && !Object.keys(surface.acted ?? {}).some(key => sends.some(c => key.startsWith(`${surface.surfaceId}:${c.id}:`)))) picker = true;
     if (!buttons.length) continue;
     // Standalone shortcuts remain usable inline. Only submission and decision controls
     // should interrupt the conversation. Group alternative buttons as one answer.
@@ -3258,9 +3319,11 @@ export function pendingA2uiDecisions(surface, data = surface.dataModel) {
     // A "request changes" alternative settles the same form as Approve or Deny.
     // Navigation, dismissal and refresh actions were excluded before grouping.
     const choices = form ? buttons : answers;
-    pending(ctx, approval ? "approval" : form || preference ? "form" : "action", "root", choices.map(c => [c.id, c.action]));
+    pending(ctx, approval ? "approval" : form || preference ? "form" : "action", "root", choices.map(c => [c.id, c.action]), declines);
   }
-  return decisions;
+  // A Dismiss button closes the whole card.
+  if (dismissable) decisions.forEach(d => declinable.add(d));
+  return { decisions, declinable, picker: picker && !dismissable };
 }
 
 // ── Surface State Application & Integrity Checks ───────────────────────────

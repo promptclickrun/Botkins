@@ -233,10 +233,10 @@ test("WorkflowActionCard shows Dispatched state with Open chat link and collapse
 
   const xTree = dismissedScreen.root.root;
   assert.equal(xTree.findAllByType("Button" as never).length, 0);
-  assert.equal(xTree.findAllByType("Badge" as never)[0].props.label, "Dismissed");
+  assert.equal(xTree.findAllByType("Badge" as never).length, 0);
 
   // Expanding a dismissed card reveals its Blocks
-  const toggle = xTree.findByProps({ accessibilityLabel: "Show surface" });
+  const toggle = xTree.find(node => /^Show, /.test(node.props.accessibilityLabel));
   await act(async () => {
     toggle.props.onPress();
   });

@@ -181,3 +181,35 @@ async fn what_waits_for_an_answer_happens_once_it_is_sent_and_never_when_it_is_l
     host.engine.after_response("call", add(1000));
     assert_eq!(done.load(Ordering::SeqCst), 1101);
 }
+
+/// Not now on a plan that waits to be accepted: the draft stays readable, plan mode ends, and nothing starts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_plan_can_be_closed_without_accepting_or_changing_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = start(folder.path(), &["c"], |_, _| says("# Paint the fence\n\n## Buy paint\n\nGreen.\n"));
+    let sent = host.send("c", "/plan Paint the fence");
+    host.quiet().await;
+    // The cards' feature moves a turn's cards onto its reply. It isn't in this host.
+    let drawn = host.run(&sent).extra.at("a2uiSurfaces").clone();
+    host.ws.write().chat_mut("c").unwrap().messages.last_mut().unwrap().extra.insert("a2uiSurfaces".into(), drawn);
+    let card = || host.ws.read().chat("c").unwrap().messages.iter().rev().find_map(|message| message.extra.list("a2uiSurfaces").first().cloned()).unwrap();
+    let drawn = card();
+    assert_eq!((drawn.at("hostPlan").text("status"), host.chat("c").at("planning")), (Some("draft"), drawn.at("surfaceId")));
+    let close = json!({"surfaceId": drawn.at("surfaceId"), "sourceComponentId": "botkins:dismiss", "name": "dismiss", "actionId": "x"});
+    assert!(host.engine.plan_action(&host.ws, "c", &close, "member:mia").is_err());
+    let (answer, sent) = host.engine.plan_action(&host.ws, "c", &close, "owner").unwrap();
+    assert!(sent.is_none() && answer.at("idempotent") == &json!(false));
+    let closed = card();
+    assert_eq!((closed.text("state"), closed.at("hostPlan").text("status")), (Some("dismissed"), Some("superseded")));
+    assert!(host.chat("c").at("planning").is_null() && host.chat("c").text("mode") != Some("plan"));
+    let (again, _) = host.engine.plan_action(&host.ws, "c", &close, "owner").unwrap();
+    assert_eq!(again.at("idempotent"), &json!(true));
+    let read = json!({"surfaceId": drawn.at("surfaceId"), "sourceComponentId": "read", "name": "plan_read", "context": {"revision": 1}});
+    assert!(host.engine.plan_action(&host.ws, "c", &read, "owner").unwrap().0.at("planDocument").text("markdown").unwrap().contains("Green."));
+    let accept = json!({"surfaceId": drawn.at("surfaceId"), "sourceComponentId": "accept", "name": "plan_accept", "context": {"revision": 1}});
+    assert!(host.engine.plan_action(&host.ws, "c", &accept, "owner").is_err(), "a closed plan isn't accepted by a late press");
+    // The next message is an ordinary one, not feedback on the plan.
+    let sent = host.send("c", "Never mind. What's the weather?");
+    host.quiet().await;
+    assert!(host.run(&sent).extra.at("planTurn").is_null());
+}

@@ -22,6 +22,7 @@ use bk_state::Run;
 use parking_lot::Mutex;
 
 use crate::a2ui_calls::{Direction, Pending};
+use crate::dismiss;
 use crate::seams::Seams;
 use crate::surfaces::{self, Found, Place};
 
@@ -411,6 +412,20 @@ impl A2ui {
         out.insert("created".into(), json!(result.created_ids));
         out.insert("updated".into(), json!(result.updated_ids));
         out.insert("deleted".into(), json!(result.deleted_ids));
+        let closed: Vec<&String> = result
+            .touched_ids
+            .iter()
+            .filter(|id| result_surface(id).is_some_and(|next| next.text("state") == Some("dismissed") && !next.truthy("deleted")))
+            .collect();
+        if !closed.is_empty() {
+            out.insert("dismissed".into(), json!(closed));
+            out.insert(
+                "note".into(),
+                Value::from(
+                    "The person closed the dismissed cards, and a change doesn't open them again. If they bring it up, make a card with a new surfaceId.",
+                ),
+            );
+        }
         if !queued.is_empty() {
             out.insert("rendererFunctionCalls".into(), Value::Array(queued));
         }
@@ -430,7 +445,7 @@ impl A2ui {
     /// Makes `{ ...surface, ... }` the stored receipt of an action: `outcome` is what happened and `fields`
     /// what else the card changes. Gives what the call answers.
     #[allow(clippy::too_many_arguments)]
-    fn record(
+    pub(crate) fn record(
         &self,
         ws: &Workspace,
         chat: &str,
@@ -521,7 +536,20 @@ impl A2ui {
 
         if is_plan_surface(&surface_id) || matches!(name.as_str(), "plan_read" | "plan_save" | "plan_accept" | "plan_change") {
             let (answer, sent) = self.seams.plans().act(ws, chat_id, &surface, &action, actor)?;
+            if dismiss::is_control(&action) && !answer.truthy("idempotent") {
+                dismiss::remember(ws, chat_id, &surface, false);
+            }
             return Ok(Outcome { answer, sent, wait: None });
+        }
+        if !is_payment_surface(&surface_id) {
+            if dismiss::is_control(&action) {
+                return self.dismiss(ws, chat_id, &surface, &action, actor).map(Outcome::plain);
+            }
+            // The first of an answer and a dismissal decides. Reading a goal's letter answers nothing.
+            let known = surface.at("acted").has(&action_id);
+            if surface.text("state") == Some("dismissed") && !known && !matches!(lower.as_str(), "dismiss" | "goal_letter_mark_read") {
+                refuse!("This surface has already been dismissed.");
+            }
         }
         let recipe_source = if surface.truthy("recipe") {
             let state = ws.read();
@@ -583,16 +611,7 @@ impl A2ui {
                 refuse!("Only the host owner can dispatch or dismiss this card.");
             }
             if lower == "dismiss" {
-                if working.text("state") == Some("dispatched") {
-                    refuse!("This surface has already been dispatched.");
-                }
-                let outcome = outcome_of(vec![("route", json!("builtin")), ("state", json!("dismissed"))]);
-                let fields = if working.text("state") == Some("dismissed") {
-                    vec![("state", json!("dismissed"))]
-                } else {
-                    vec![("state", json!("dismissed")), ("actedBy", json!(actor)), ("actedAt", json!(now_ms()))]
-                };
-                return Ok(Outcome::plain(self.record(ws, chat_id, &surface, &working, &action, actor, outcome, fields)));
+                return self.dismiss(ws, chat_id, &surface, &action, actor).map(Outcome::plain);
             }
             return self.dispatch(ws, chat_id, &chat_bot, &surface, &working, &action, actor);
         }

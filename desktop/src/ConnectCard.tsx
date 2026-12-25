@@ -48,7 +48,7 @@ export function ConnectCard({ chatId, card, member }: { chatId: string; card: Ca
   const dismiss = () => run("dismiss", () => api["composio.cardDismiss"](chatId, card.id));
 
   if (state === "dismissed" || state === "withdrawn") return (
-    <section className="connect-closed" aria-label={"Connect " + card.name}>
+    <section className="card-closed" aria-label={"Connect " + card.name}>
       <span role="status"><strong>{view.title}</strong> {view.line}</span>
       {view.button && <button type="button" disabled={!!busy} onClick={() => void connect()}>{view.button}</button>}
       {error && <span role="alert">{error}</span>}

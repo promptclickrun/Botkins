@@ -326,6 +326,9 @@ impl A2ui {
             return Ok(said(true, status, Some(json!({"version": A2UI_VERSION, "agentFunctionResponse": body}))));
         }
 
+        if surface.text("state") == Some("dismissed") {
+            refuse!("This surface has already been dismissed.");
+        }
         let function = parsed.at("callFunction");
         let name = function.text("@call").unwrap_or_default().to_owned();
         let catalog = function.filled("catalogId").or_else(|| surface.filled("catalogId")).unwrap_or(A2UI_BASIC_CATALOG_ID).to_owned();

@@ -56,6 +56,8 @@ export interface A2uiSurfaceState {
   workflow?: { workflowId: string; workflowName?: string; runId?: string; onAction?: "bot" | "resume" | "trigger"; targetWorkflowId?: string };
   dispatch?: { prompt?: string; botId?: string; botName?: string; label?: string; chatTitle?: string };
   state?: "open" | "dispatched" | "dismissed";
+  /** With "dismissed": closing the card said no to what it asked. */
+  declined?: boolean;
   dispatchedChatId?: string;
   dispatchedBotId?: string;
   dispatchedBotName?: string;
@@ -148,6 +150,12 @@ export function pendingA2uiDecisions(surface: A2uiSurfaceState, data?: Record<st
   shared: boolean;
   dispatch: boolean;
 }>;
+/** The words of the app's own way out of a card that waits ("Decline" or "Not now"), or null when it needs none. */
+export function a2uiWayOut(surface: A2uiSurfaceState, data?: Record<string, unknown>, member?: boolean): "Decline" | "Not now" | null;
+/** What a card is called on the one line that is left of it when it is closed. */
+export function a2uiCardTitle(surface: A2uiSurfaceState, data?: Record<string, unknown>): string;
+/** The action that the way out sends with `chat.a2uiAction` ("card-dismiss-v1"). */
+export function a2uiWayOutAction(surface: Pick<A2uiSurfaceState, "surfaceId">): { version: "1.0"; surfaceId: string; sourceComponentId: string; name: "dismiss" };
 export function resolveQuestionCardState(surface: AnswerSurface, comp: Record<string, unknown>, data: unknown, ctx: AnswerContext): {
   stepPath: string; answersPath: string; statusPath: string;
   activeIndex: number; status: string; hasAnswers: boolean;

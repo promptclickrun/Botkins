@@ -31,6 +31,8 @@ test("desktop decision sheets", async (t) => {
       import RequestPanel from './RequestPanel';
       import A2uiQuestionCard from './A2uiQuestionCard';
       import A2uiSurface from './A2uiSurface';
+      import {CardPerson} from './CardDismiss';
+      import './apps.css';
       import {TaskMessageCard} from './TaskMessageCard';
       import WorkflowActionCard from './WorkflowActionCard';
       import {TaskReviewCard} from './TaskReview';
@@ -68,6 +70,7 @@ test("desktop decision sheets", async (t) => {
       window.workflow = state => root.render(<WorkflowActionCard chatId="demo" card={{ id:"photos", title:"Prepare prints", blocks:[], needsYou:true, state, dispatch:{ label:"Send to Scout", prompt:"Print the album" } }} />);
       window.receipt = text => root.render(<A2uiSurface chatId="demo" surface={groupReceipt("mixed", text)} />);
       window.live = (req, surface, online = true) => root.render(<Chat req={req} surface={surface} online={online} />);
+      window.closable = (surface, person) => root.render(surface && <CardPerson.Provider value={person}><A2uiSurface key={surface.surfaceId} inChat chatId="demo" surface={surface} /></CardPerson.Provider>);
       window.quiz = () => root.render(<Quiz />);
       window.review = () => root.render(<TaskReviewCard task={{ id:'photos', title:'Prints', status:'review', reviewRule:'all', reviewers:[{kind:'person',id:'owner'},{kind:'bot',id:'scout'}] }} fail={e => {throw e}} />);
       window.wallet = view => root.render(<WalletPanel view={view} decide={card => window.choice = card} />);
@@ -430,9 +433,56 @@ test("desktop decision sheets", async (t) => {
     await page.locator(".a2ui-approval-card").getByRole("button", { name: "Send to Scout" }).click();
     await page.evaluate(() => window.workflow("dismissed"));
     await page.getByRole("button", { name: "Show", exact: true }).click();
-    await page.getByText("Prepare prints", { exact: true }).waitFor();
+    assert.equal(await page.locator(".closed-card").getByText("Prepare prints", { exact: true }).count(), 2);
     assert.equal(await page.getByRole("button", { name: "Send to Scout" }).count(), 0);
     assert.deepEqual(await page.evaluate(() => window.cardCalls), [["demo", "photos", "dispatch"]]);
+  });
+  await t.test("one control closes every card that waits, and a closed card is one quiet line", async () => {
+    const event = name => ({ event: { name } });
+    const send = [{ id: "send", component: "Button", child: "word", variant: "primary", action: event("submit_details") }, { id: "word", component: "Text", text: "Send" }];
+    const cards = {
+      question: ["Not now", "Which color?", [{ id: "root", component: "QuestionCard", questions: [{ id: "q", prompt: "Which color?", options: [{ id: "r", label: "Red" }, { id: "b", label: "Blue" }] }] }]],
+      form: ["Not now", "Your details", [{ id: "root", component: "Column", children: ["title", "name", "send"] }, { id: "title", component: "Text", variant: "h3", text: "Your details" },
+        { id: "name", component: "TextField", label: "Name", value: { "@path": "/name" } }, ...send]],
+      approval: ["Decline", "Send the invoice", [{ id: "root", component: "ApprovalCard", title: "Send the invoice", approveAction: event("approve") }]],
+      choice: ["Not now", "Move the call?", [{ id: "root", component: "ActionRow", title: "Move the call?", actions: [{ id: "move", label: "Move it", action: event("move_call") }] }]],
+      slots: ["Not now", "Pick a time", [{ id: "root", component: "SlotGrid", title: "Pick a time", days: [{ label: "Mon", slots: [{ id: "s", label: "9:00" }] }], action: event("book_slot") }]],
+      newer: ["Not now", "Your details", [{ id: "root", component: "Column", children: ["title", "deck", "send"] }, { id: "title", component: "Text", text: "Your details" }, { id: "deck", component: "HoloDeck" }, ...send]],
+      rejectable: [null, "", [{ id: "root", component: "ApprovalCard", title: "Send the invoice", approveAction: event("approve"), rejectAction: event("reject") }]],
+      shown: [null, "", [{ id: "root", component: "Metric", label: "Tests", value: "12" }]],
+    };
+    const exit = page.locator(".card-dismiss button");
+    for (const [id, [say, title, components]] of Object.entries(cards)) {
+      const surface = { surfaceId: id, version: "1.0", catalogId: "https://botkins.app/a2ui/catalog/v1.json", sendDataModel: true, dataModel: { name: "typed" }, components };
+      const draw = async (more, person = { member: false }) => page.evaluate(([surface, person]) => window.closable(surface, person), [{ ...surface, ...more }, person]);
+      const count = async (more, person) => { await draw(more, person); return exit.count(); };
+      await page.evaluate(() => {
+        window.actions = [];
+        window.botkins["chat.a2uiAction"] = async (...args) => { window.actions.push(args); if (window.actions.length === 1) throw new Error("Reconnect to the computer."); };
+        window.closable();
+      });
+      await draw();
+      const respond = page.locator(".frost-trigger");
+      if (await respond.count()) await respond.click();
+      assert.deepEqual(await exit.allTextContents(), say ? [say] : [], id);
+      if (!say) { await page.keyboard.press("Escape"); continue; }
+      // A failure is said beside the control, and it can be pressed again. What was typed isn't sent.
+      await exit.click();
+      await page.locator(".card-dismiss").getByRole("alert").getByText("Reconnect to the computer.").waitFor();
+      await exit.click();
+      const action = ["demo", { version: "1.0", surfaceId: id, sourceComponentId: "botkins:dismiss", name: "dismiss" }];
+      assert.deepEqual(await page.evaluate(() => window.actions), [action, action], id);
+      // A member has it only on a card members may answer, and a computer before "card-dismiss-v1" never.
+      assert.deepEqual([await count({}, { member: true }), await count({ allowMembers: true }, { member: true }), await count({}, null)], [0, 1, 0], id);
+      // Closed here or on another device.
+      await draw({ state: "dismissed", ...(say === "Decline" && { declined: true }) });
+      await page.locator("dialog[open]").waitFor({ state: "detached" });
+      assert.equal(await page.locator(".card-closed [role=status]").textContent(), `${title} ${say === "Decline" ? "Declined." : "Dismissed."}`);
+      await button("Show").click();
+      assert.equal(await page.locator(".closed-card .a2ui-surface button:enabled").count(), 0, `${id}: nothing in it can be answered`);
+      await button("Hide").click();
+      assert.equal(await page.locator(".closed-card .a2ui-surface").count(), 0);
+    }
   });
   await t.test("a short question fits with its custom answer; A2UI shortcuts reach all options", async () => {
     await page.evaluate(() => window.show({

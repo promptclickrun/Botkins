@@ -1103,6 +1103,16 @@ A bot's request to connect a Composio app is a card on its run (`run.connects`).
 - Closing a card ends the app's sign-in attempt only when no other card uses it. A sign-in that finishes later leaves the card closed and does not continue its chat.
 - A closed card has no `inboxActions` entry.
 
+## Closing a card that waits (`card-dismiss-v1`)
+
+Any card of a chat that waits for an answer can be closed: questions, forms, approvals, pickers, action rows, workflow cards and plan drafts.
+
+- `a2uiWayOut(surface, dataModel, member)` in `a2ui.mjs` gives the words of the control, `"Decline"` or `"Not now"`, or null when the card needs none. Show it only with this capability. An older computer closes the card for its owner, but leaves a workflow waiting and doesn't tell the bot.
+- Send `a2uiWayOutAction(surface)` with `chat.a2uiAction`: `name: "dismiss"` from `sourceComponentId: "botkins:dismiss"`, without a data model. It is idempotent and never starts a turn. A card that was answered first keeps its answer.
+- The card comes back with `state: "dismissed"`, and `declined: true` when closing it said no. An app without this capability already draws `dismissed` as closed. Later answers are refused with "This surface has already been dismissed."
+- A member may close a card with `allowMembers` if members may answer everything it asks. Every other card is the owner's.
+- A closed card has no `inboxActions` entry.
+
 ## My to-dos (`inbox-todos-v1`)
 
 Use `inboxTodos(request)` on one connected computer with this capability. The host identifies the person from the pairing. Never put the result in state parts, a shared cache or a multi-computer merge. Without the capability, ask the person to update that computer. The CLI cannot open the list or grant access.

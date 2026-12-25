@@ -28,7 +28,7 @@ use crate::{
 };
 
 /// What features add to a request when it is sent (`Registry::adds`), in this order.
-pub const ADDED: [&str; 5] = ["recall", "dismissals", "teamHint", "noteHandoff", "goalLeads"];
+pub const ADDED: [&str; 6] = ["recall", "dismissals", "dismissedCards", "teamHint", "noteHandoff", "goalLeads"];
 
 /// How often a reply under way is saved, for a restart in the middle of it.
 const CHECKPOINT_MS: i64 = 2000;
@@ -246,7 +246,7 @@ impl TurnEngine {
             .into_iter()
             .filter(|name| match *name {
                 "recall" => !recovering && bot == chat.bot_id && !agent,
-                "dismissals" => !recovering && own && !agent,
+                "dismissals" | "dismissedCards" => !recovering && own && !agent,
                 "noteHandoff" => !recovering && !agent,
                 "goalLeads" => !agent,
                 _ => true,

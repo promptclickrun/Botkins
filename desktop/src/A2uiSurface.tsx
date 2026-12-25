@@ -8,6 +8,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, typ
 import { createPortal } from "react-dom";
 import { isLinkReview, linkReviewDestination, reviewWallet, type WalletSheet } from "./shared/paymentReview";
 import { WalletPanel } from "./WalletPanel";
+import { CardDismiss, ClosedCard } from "./CardDismiss";
 import { recipeWorkflowPrompt } from "./shared/recipeDrafts";
 import { cardTagTone } from "./shared/cardTone";
 import {
@@ -80,6 +81,9 @@ import {
   A2UI_BOTKINS_CATALOG_ID,
   a2uiActionReceipt,
   a2uiAnswerField,
+  a2uiCardTitle,
+  a2uiWayOut,
+  a2uiWayOutAction,
   evaluateChecks,
   executeRendererFunctionCall,
   findNextPendingCardDeckIndex,
@@ -463,7 +467,9 @@ export function pendingDecision(surface: A2uiSurfaceData) {
 export default function A2uiSurface(props: Props) {
   const { surface, chatId } = props;
   if (surface.hostPlan && !surface.deleted) {
-    return <PlanReview key={surface.surfaceId} chatId={chatId} surfaceId={surface.surfaceId} plan={surface.hostPlan} readOnly={props.readOnly || props.preview} />;
+    const card = <PlanReview key={surface.surfaceId} chatId={chatId} surfaceId={surface.surfaceId} plan={surface.hostPlan} readOnly={props.readOnly || props.preview}
+      wayOut={busy => <CardDismiss chatId={chatId} label={member => a2uiWayOut(surface, undefined, member)} action={a2uiWayOutAction(surface)} disabled={busy} />} />;
+    return surface.state === "dismissed" ? <ClosedCard title={surface.hostPlan.title}>{card}</ClosedCard> : card;
   }
   return <SurfaceBody {...props} />;
 }
@@ -480,7 +486,7 @@ function SurfaceBody({
   bots,
   author,
   spaces,
-  readOnly = false,
+  readOnly: onlyShown = false,
   preview = false,
   previewResetKey,
   openChat,
@@ -492,6 +498,8 @@ function SurfaceBody({
   urlPolicy,
   onUrlBlocked,
 }: Props) {
+  // A closed card can be read again. Its links work, and nothing in it can be answered.
+  const readOnly = onlyShown || (surface.state === "dismissed" && !preview && !onAction);
   const policy = surface.recipe ? recipeUrlPolicy(urlPolicy) : urlPolicy;
   const urls = createA2uiSurfaceUrls({ surfaceId: surface.surfaceId, urlPolicy: policy, onUrlBlocked });
   const warnings = useRef<Map<string, A2uiUrlIssue> | undefined>(undefined);
@@ -520,7 +528,6 @@ function SurfaceBody({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [previewNotice, setPreviewNotice] = useState("");
-  const [expandedDismissed, setExpandedDismissed] = useState(false);
   const [localSelections, setLocalSelections] = useState<Record<string, string>>({});
   const [localCheckDone, setLocalCheckDone] = useState<Record<string, boolean>>({});
   const [localRowStatus, setLocalRowStatus] = useState<Record<string, { status: string; label?: string; tone?: string }>>({});
@@ -1058,6 +1065,9 @@ function SurfaceBody({
     const row = localRowStatus[key];
     return optimisticApprovals[key]?.syncing !== false && (!row || row.status === "pending");
   });
+  // An answer that is on its way leaves nothing to close.
+  const wayOut = inChat && !preview && !readOnly && (needsResponse || !pendingA2uiDecisions(surface, dataModel).length) &&
+    <CardDismiss chatId={chatId} label={member => a2uiWayOut(surface, dataModel, member)} action={a2uiWayOutAction(surface)} disabled={busyId !== null} />;
   let historyFallback: ReactNode = null;
   if (hasUnsupportedA2uiComponent(surface)) {
     const summary = summarizeA2uiSurface({ ...surface, dataModel }, urls);
@@ -1155,6 +1165,7 @@ function SurfaceBody({
             {error}
           </p>
         )}
+        {wayOut}
       </section>
     );
     if (surface.state === "dismissed" || surface.state === "dispatched") historyFallback = fallback;
@@ -1192,18 +1203,11 @@ function SurfaceBody({
       : undefined;
 
   if (surface.state === "dismissed") {
-    const summary = summarizeA2uiSurface({ ...surface, dataModel });
-    return (
+    return <ClosedCard title={a2uiCardTitle(surface, dataModel)} declined={surface.declined}>
       <section className="a2ui-surface dismissed" aria-label={`Dismissed UI ${surface.surfaceId}`}>
-        <div className="a2ui-status-row" style={{ borderTop: "none", paddingTop: 0 }}>
-          <span>Dismissed · {summary.lines[0] || surface.surfaceId}</span>
-          <button type="button" className="a2ui-btn borderless" onClick={() => setExpandedDismissed((v) => !v)}>
-            {expandedDismissed ? "Hide" : "Show"}
-          </button>
-        </div>
-        {expandedDismissed && (historyFallback ?? renderNode(rootRenderId, { scopePath: "" }, 0))}
+        {historyFallback ?? renderNode(rootRenderId, { scopePath: "" }, 0)}
       </section>
-    );
+    </ClosedCard>;
   }
 
   function decisionContext(kind: string) {
@@ -1608,7 +1612,8 @@ function SurfaceBody({
         const serverStatus = resolveDecisionStatus(surface, comp, dataModel, ctx);
         const compKey = scopedId(comp.id, ctx.scopePath);
         const optimisticApproval = optimisticApprovals[compKey];
-        const status = serverStatus === "pending" && optimisticApproval ? optimisticApproval.decision : serverStatus;
+        const status = serverStatus !== "pending" ? serverStatus
+          : surface.state === "dismissed" ? (surface.declined ? "declined" : "dismissed") : optimisticApproval?.decision ?? serverStatus;
         const isOptimisticPending = serverStatus === "pending" && Boolean(optimisticApproval);
         const risk = typeof comp.risk === "string" ? comp.risk : "";
         const approveLabel = comp.approveLabel !== undefined ? resolveDynamicString(comp.approveLabel, dataModel, ctx) : "Approve";
@@ -4667,6 +4672,7 @@ function SurfaceBody({
           {error}
         </p>
       )}
+      {wayOut}
     </section>
   );
   if (!needsResponse) return withWallet(content);

@@ -18,6 +18,7 @@ import { cacheNeedsTick, cacheTone, formatCacheStatus } from "./shared/cacheWind
 import WorkflowActionCard from "./WorkflowActionCard";
 import A2uiSurface, { pendingDecision } from "./A2uiSurface";
 import { PlanButton, PlanReaderHost } from "./PlanReview";
+import { CardPerson } from "./CardDismiss";
 import { groupReceipt } from "./shared/interactionGroup";
 import { CompactionPill } from "./CompactionPill";
 import { dismissCompaction, triggerCompaction, useCompactionPill } from "./compactionStore";
@@ -3157,7 +3158,12 @@ export default function ChatView(props: Parameters<typeof ChatViewBody>[0]) {
   const guard = useMemo(() => ({ hostId, unified: !!state.remote?.unified, selection: state.remote?.selection ?? 0 }),
     [hostId, state.remote?.unified, state.remote?.selection]);
   const scope = JSON.stringify([workspace, hostId, chat.id, chat.activeFork]);
-  return <PlanReaderHost chatId={chat.id} scope={scope} guard={guard} owner={!(state.team && "me" in state.team) && !host?.member}>
-    <ChatViewBody {...useStableFunctions(props)} />
+  const member = !!(state.team && "me" in state.team) || !!host?.member;
+  const closes = hostId === "local" || !!host?.capabilities?.includes("card-dismiss-v1");
+  const person = useMemo(() => closes ? { member } : null, [closes, member]);
+  return <PlanReaderHost chatId={chat.id} scope={scope} guard={guard} owner={!member}>
+    <CardPerson.Provider value={person}>
+      <ChatViewBody {...useStableFunctions(props)} />
+    </CardPerson.Provider>
   </PlanReaderHost>;
 }

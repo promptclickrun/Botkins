@@ -1112,3 +1112,54 @@ fn a_bot_is_told_why_its_subagent_could_not_start() {
         });
     });
 }
+
+/// The apps' Not now on a card of a flow that waits for it: the flow goes its rejected way, or stops when it has none. The card
+/// stays closed after a restart, and the bot hears of it with its next turn.
+#[test]
+fn a_closed_card_ends_the_flow_that_waits_for_it() {
+    alone("a_closed_card_ends_the_flow_that_waits_for_it", |dir| {
+        runtime().block_on(async {
+            let first = host(dir);
+            add_bot(&first.ws, "pip");
+            let made = call(&first.ws, "createChat", vec![json!("pip")]).await;
+            let chat = made.as_str().or_else(|| made["id"].as_str()).unwrap().to_owned();
+            let told =
+                json!({"id": "n", "kind": "output", "label": "Tell", "config": {"destination": "notification", "title": "Kept", "template": "Not sent"}});
+            let start = json!({"id": "t", "kind": "trigger", "triggerKind": "manual", "label": "Start", "config": {}});
+            let gate = json!({"id": "p", "kind": "approval", "label": "Send it?", "config": {"message": "Send it?"}});
+            let (to_gate, no) = (json!({"id": "a", "from": "t", "to": "p"}), json!({"id": "b", "from": "p", "to": "n", "branch": "rejected"}));
+            let mut runs = Vec::new();
+            for (name, nodes, edges) in [("stops", json!([start, gate]), json!([to_gate])), ("goes", json!([start, gate, told]), json!([to_gate, no]))] {
+                let flow = call(&first.ws, "workflowCreate", vec![json!({"name": name, "description": "", "nodes": nodes, "edges": edges})]).await;
+                let run = call(&first.ws, "workflowRun", vec![flow["id"].clone(), json!({})]).await;
+                let id = run["id"].as_str().unwrap().to_owned();
+                let status = |ws: &Arc<Workspace>| ws.read().doc(bk_state::Docs::WorkflowRuns, &id).unwrap()["status"].as_str().unwrap().to_owned();
+                assert!(soon(|| status(&first.ws) == "waiting_approval").await, "{name}: {}", status(&first.ws));
+                let mut message = Message { role: "assistant".into(), text: Some("May I send it?".into()), time: Some(6), ..Message::default() };
+                message.extra.insert(
+                    "a2uiSurfaces".into(),
+                    json!([{"surfaceId": name, "version": "1.0", "ownerBotId": "pip", "createdAt": 5, "updatedAt": 5, "dataModel": {},
+                        "workflow": {"workflowId": flow["id"], "runId": id, "onAction": "resume"},
+                        "components": [{"id": "root", "component": "ApprovalCard", "title": "Send it?", "approveAction": {"event": {"name": "approve"}}}]}]),
+                );
+                first.ws.write().chat_mut(&chat).unwrap().messages.push(message);
+                let press = json!({"surfaceId": name, "sourceComponentId": bk_cards::dismiss::CONTROL, "name": "dismiss"});
+                call(&first.ws, "chat.a2uiAction", vec![json!(chat), press]).await;
+                assert!(soon(|| !["waiting_approval", "running"].contains(&status(&first.ws).as_str())).await, "{name} waits forever");
+                runs.push((id.clone(), status(&first.ws)));
+            }
+            assert_eq!(runs.iter().map(|(_, status)| status.as_str()).collect::<Vec<_>>(), ["cancelled", "completed"]);
+            assert_eq!(first.ws.read().doc(bk_state::Docs::WorkflowRuns, &runs[1].0).unwrap()["steps"]["n"]["status"], "completed", "the rejected way");
+            first.stop().await.unwrap();
+
+            let again = host(dir);
+            let state = again.ws.read();
+            for message in state.chat(&chat).unwrap().messages.iter() {
+                assert_eq!(message.extra["a2uiSurfaces"][0]["state"], "dismissed");
+            }
+            drop(state);
+            let said = bk_cards::dismiss::told(&again.ws, "pip", &chat);
+            assert_eq!(said.matches("\"declined\"").count(), 2, "{said}");
+        });
+    });
+}

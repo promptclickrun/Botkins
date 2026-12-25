@@ -205,6 +205,7 @@ function createShellHarness(options: {
     api: { respond },
     attempt,
     pooledEntries: () => pool,
+    hostView: () => ({ parts: {} }),
     walletActions: () => undefined,
     chatA2uiAction: (...args: unknown[]) => {
       calls.a2uiAction.push(args);

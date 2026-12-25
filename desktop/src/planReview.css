@@ -119,3 +119,4 @@ dialog.plan-reader[open] {
   .plan-reader header { padding: 8px; }
   .plan-document { padding-inline: 18px; }
 }
+.plan-review > .card-dismiss { flex: none; box-sizing: border-box; padding: 0 15px 15px; }

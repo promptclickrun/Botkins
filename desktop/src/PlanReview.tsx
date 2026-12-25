@@ -41,7 +41,7 @@ export function PlanButton({ plan }: { plan: AcceptedPlan }) {
   </button>;
 }
 
-export function PlanReview({ plan, surfaceId, chatId, readOnly }: { plan: Review; chatId: string; surfaceId: string; readOnly?: boolean }) {
+export function PlanReview({ plan, surfaceId, chatId, readOnly, wayOut }: { plan: Review; chatId: string; surfaceId: string; readOnly?: boolean; wayOut?: (busy: boolean) => ReactNode }) {
   const controls = useContext(Reader);
   const open = controls?.open;
   const [changing, setChanging] = useState(false);
@@ -98,6 +98,7 @@ export function PlanReview({ plan, surfaceId, chatId, readOnly }: { plan: Review
         <button disabled={busy} onClick={() => setChanging(true)}>Change</button>
       </>)}
     </div>}
+    {!readOnly && open && draft && !changing && wayOut?.(busy)}
   </section>;
 }
 

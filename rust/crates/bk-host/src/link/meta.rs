@@ -204,7 +204,9 @@ mod tests {
         let theirs: Vec<&str> = theirs.iter().map(String::as_str).filter(|name| !name.starts_with("pi-packages")).collect();
         // Nor does the JavaScript host know a call from a car.
         assert!(ours.windows(2).any(|pair| pair == ["voice-call-v1", "voice-place-v1"]));
-        let ours: Vec<&str> = ours.into_iter().filter(|name| *name != "voice-place-v1").collect();
+        // Nor a way out of every card that waits.
+        assert!(ours.contains(&"card-dismiss-v1"));
+        let ours: Vec<&str> = ours.into_iter().filter(|name| !["voice-place-v1", "card-dismiss-v1"].contains(name)).collect();
         assert_eq!(ours, theirs);
     }
 
