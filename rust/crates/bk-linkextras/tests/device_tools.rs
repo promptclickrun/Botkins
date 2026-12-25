@@ -21,6 +21,8 @@ struct Host {
     live: Mutex<HashSet<String>>,
     private: AtomicBool,
     present: AtomicBool,
+    /// The phones with the app open, when a test tells them apart.
+    open: Mutex<Option<HashSet<String>>>,
     log: Mutex<Vec<String>>,
 }
 
@@ -37,8 +39,8 @@ impl DeviceHost for Host {
     fn is_live(&self, device: &str) -> bool {
         self.live.lock().contains(device)
     }
-    fn present(&self, _device: &str) -> bool {
-        self.present.load(Ordering::SeqCst)
+    fn present(&self, device: &str) -> bool {
+        self.open.lock().as_ref().map_or_else(|| self.present.load(Ordering::SeqCst), |open| open.contains(device))
     }
     fn wake(&self, device: &str) {
         self.log.lock().push(format!("wake {device}"));
@@ -493,4 +495,43 @@ async fn alarms_are_checked_before_and_after_the_phone() {
     assert_eq!(asks[0].at("args").text("id"), Some(id.as_str()));
     world.link.set_sources("p", &json!({ "alarms": "read" }), &Value::Null).expect("alarms");
     assert_eq!(failure(cancel).await, "Alarm access was withdrawn on this phone.");
+}
+
+/// An old iPhone stays paired, with all it allowed, after its person moved to a new one.
+#[tokio::test]
+async fn a_text_goes_to_the_iphone_in_use_and_an_old_one_is_no_obstacle() {
+    let world = two_iphones();
+    for id in ["one", "two"] {
+        grant(&world, id, json!({ "messages": "interact" }), json!([])).expect("a grant");
+    }
+    let text = || start(&world, "phone_messages_compose", json!({ "body": "Hi" }), ctx());
+
+    // Only the new one is connected.
+    world.host.live.lock().remove("one");
+    let call = text();
+    let asks = asks_after(&world, &call).await;
+    assert_eq!(asks.len(), 1);
+    assert_eq!(asks[0].text("deviceId"), Some("two"));
+    call.abort();
+
+    // Both are: the one with Botkins open, and none when that doesn't tell.
+    let world = two_iphones();
+    for id in ["one", "two"] {
+        grant(&world, id, json!({ "messages": "interact" }), json!([])).expect("a grant");
+    }
+    let text = || start(&world, "phone_messages_compose", json!({ "body": "Hi" }), ctx());
+    *world.host.open.lock() = Some(HashSet::from(["one".to_owned()]));
+    let call = text();
+    assert_eq!(asks_after(&world, &call).await[0].text("deviceId"), Some("one"));
+    call.abort();
+    *world.host.open.lock() = Some(HashSet::from(["one".to_owned(), "two".to_owned()]));
+    assert!(failure(text()).await.starts_with("Several connected iPhones allow Messages."));
+
+    // Neither is connected.
+    world.host.live.lock().clear();
+    assert!(failure(text()).await.starts_with("No iPhone that allows Messages is connected."));
+
+    // Not a chat that someone reads.
+    let call = start(&world, "phone_messages_compose", json!({ "body": "Hi" }), DeviceCall { attended: false, ..ctx() });
+    assert_eq!(failure(call).await, "Use this iPhone tool in a private chat.");
 }
