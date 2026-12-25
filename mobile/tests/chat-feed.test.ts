@@ -25,7 +25,7 @@ const feedItems = phoneModule("../src/features/chat/useFeedItems", {
   "@/state/chatPrefs": prefs,
   "@/state/hooks": { useCapability: () => true, useBots: () => BOTS },
   "@/state/turnMarks": { useTurnMarks: Object.assign(() => ({}), { getState: () => ({}) }) },
-  "./workers": { useChatWorkers: () => useApp(state => state.parts.childWork ?? NO_WORKERS) },
+  "./workers": { useChatWorkers: () => useApp(state => state.parts.childWork ?? NO_WORKERS), useChatWork: () => useApp(state => state.parts.childWork ?? NO_WORKERS) },
 });
 const theme = { colors: new Proxy({}, { get: (_target, key) => String(key) }) as Record<string, string>, type: { footnote: {}, subhead: { lineHeight: 20 } } };
 

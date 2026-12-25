@@ -23,7 +23,8 @@ import { type FoldEntry, foldStory, WORK_LINE } from "./fold";
 import { stepHeadline } from "./activityModel";
 import { commandSheet, helperSheet } from "./HelperRail";
 import { type Item } from "./turn";
-import { openWorker, useChatWorkers } from "./workers";
+import { statusWords } from "./childWork";
+import { openWorker, useChatWork } from "./workers";
 import { mostIcon, StepLine } from "./WorkRows";
 import { workedLine, type WorkRow, workRows } from "./workTrail";
 import type { StoryLine } from "../../../../desktop/src/shared/workStory";
@@ -160,10 +161,9 @@ function RowState({ status }: { status: WorkRow["status"] }) {
       </View>
     );
   }
-  const words = { running: "Running", done: "Done", failed: "Failed", stopped: "Stopped" }[status];
   return (
     <T variant="footnote" color={status === "running" ? "info" : status === "failed" ? "danger" : "muted"} style={{ fontSize: 12 }}>
-      {words}
+      {statusWords[status]}
     </T>
   );
 }
@@ -180,7 +180,7 @@ export function WorkerLine({ chatId, runId, row }: { chatId: string; runId: stri
     if (row.kind === "worker" && row.row) openWorker(row.row);
     else router.push(row.kind === "helper" ? helperSheet(chatId, runId, row.id) : commandSheet(chatId, runId, row.id));
   };
-  const status = { running: "running", waiting: "needs you", done: "done", failed: "failed", stopped: "stopped" }[row.status];
+  const status = row.status === "waiting" ? "needs you" : statusWords[row.status].toLowerCase();
   const kind = row.kind === "command" ? "Background command" : row.depth ? "Started by another helper" : "Helper";
   return (
     <Tap
@@ -281,7 +281,7 @@ export function useAnchoredFold(key: string, byDefault: boolean, hold?: FoldHold
 export function WorkStory({ chatId, item, hold }: { chatId: string; item: Extract<Item, { kind: "fold" }>; hold?: FoldHold }) {
   const { colors } = useTheme();
   const { open, line, whole, toggle } = useAnchoredFold(chatId + ":" + item.run.id, false, hold);
-  const workers = useChatWorkers(chatId);
+  const workers = useChatWork(chatId);
   const rows = useMemo(() => item.hideJobs ? [] : workRows(item.run, workers), [item.run, item.hideJobs, workers]);
   const words = workedLine(item, rows);
   const ended = !!item.ending;

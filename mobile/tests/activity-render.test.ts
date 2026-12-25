@@ -95,7 +95,7 @@ function storyModule(pushed: unknown[] = [], workers: unknown[] = []) {
     "./bits": { workWidth: {} },
     "./WorkRows": { mostIcon: () => "StepIcon", StepLine: "StepLine" },
     "./HelperRail": { helperSheet: (chatId: string, runId: string, helperId: string) => ({ helper: helperId, chatId, runId }), commandSheet: (chatId: string, runId: string, stepId: string) => ({ command: stepId, chatId, runId }) },
-    "./workers": { useChatWorkers: () => workers, openWorker: (row: { id: string }) => pushed.push({ worker: row.id }) },
+    "./workers": { useChatWorkers: () => workers, useChatWork: () => workers, openWorker: (row: { id: string }) => pushed.push({ worker: row.id }) },
   });
 }
 const step = (id: string, seconds: number, more: Record<string, unknown> = {}) => ({ id, name: "bash", label: "Ran " + id, status: "Done", started: seconds * 1000, finished: seconds * 1000 + 1000, ...more });
@@ -286,7 +286,7 @@ test("the phone pins current work separately from newest-first history until the
   const workers = create(() => []);
   const testSpace = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24 };
   const { default: RunActivity } = phoneModule("../src/features/chat/RunActivity", {
-    "./workers": { useChatWorkers: () => workers(), activeWorkersOf: (rows) => rows.filter(row => row.status === "running"), openWorker: row => pushed.push(row) },
+    "./workers": { useChatWorkers: () => workers(), useChatWork: () => workers(), activeWorkersOf: (rows) => rows.filter(row => row.status === "running"), openWorker: row => pushed.push(row) },
     ...common, "@/ui": { ...ui, space: testSpace, Sheet: "Sheet", Badge: "Badge", Label: "Label", Row: "Row", Markdown: "Markdown" },
     "@/state/hooks": { useBots: () => [{ id: "a", name: "Alfie" }], useChat: () => ({ botId: "a" }), useChatActivity: () => "talking", useWatchedChat: () => undefined, useModels: () => [] },
     "@/state/store": { useApp: state }, "@/state/chatPrefs": { useChatPrefs: () => true }, "@/state/link": {}, "@/state/models": {},

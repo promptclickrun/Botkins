@@ -127,6 +127,9 @@ impl TurnEngine {
         if ws.children().stop(ws, id, helper) {
             return Ok(());
         }
+        if let Some(stopped) = self.stop_job(ws, id, helper).await {
+            return stopped;
+        }
         let turn = ws.active.get(id);
         let called = turn.as_ref().and_then(|turn| {
             turn.run(&ws.read(), |run| {

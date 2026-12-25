@@ -41,7 +41,7 @@ const { LiveWork } = phoneModule("../src/features/chat/LiveSegment", {
   "expo-router": { router: { push() {} } },
   "react-native": native, "@/ui": ui,
   "@/state/chatPrefs": { useChatPrefs: (select) => select({ work: "lines", tools: true }) },
-  "./workers": { useChatWorkers: () => [] }, "./FoldRow": { useFoldOpen: () => false },
+  "./workers": { useChatWorkers: () => [], useChatWork: () => [] }, "./FoldRow": { useFoldOpen: () => false },
 });
 
 export function WorkingChat({ chatId }) {

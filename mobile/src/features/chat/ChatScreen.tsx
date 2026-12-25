@@ -91,6 +91,7 @@ import { QueuedHandoff } from "./IncomingAgentMessage";
 import { ChatFeed, type ChatFeedHandle, type FeedPlace, type ChatFeedProps } from "./ChatFeed";
 import { FeedLookContext, useFeedLook } from "./feedLook";
 import { useChatLook } from "./useChatLook";
+import { backgroundPill, useBackground } from "./Background";
 import { updatesPanel, type UpdatesAnchor, useChatUpdates } from "./Updates";
 import { updatesLabel } from "../../../../desktop/src/shared/chatUpdates";
 import { FEED, type FeedRow } from "./feedModel";
@@ -909,6 +910,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   // Updates kept out of the conversation: the pill under the face counts them, and its panel draws
   // their cards with what the chat's own rows have around them.
   const updates = useChatUpdates(chatId, view);
+  const background = useBackground(chatId);
   // What waits outside this Main is in the pill too, never over the messages.
   const mainOf = chat?.main && !sheet ? bot?.id : undefined;
   const waits = useMainWaiting(mainOf, chatId, useRoutineNews());
@@ -921,6 +923,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   useLayoutEffect(() => () => { starting.current = null; }, [chatId, focused]);
   const picker = usePickerHost(chat?.hostId);
   const canChat = sheet?.chat ?? picker.access.chat;
+  const mayStop = useCan("chats", "control");
   const online = useApp(state => state.synced && !state.pendingBaselines?.includes(chat?.hostId ?? state.pairing?.serverId ?? "") && (state.unified && chat?.hostId
     ? state.unifiedHosts.some(host => host.id === chat.hostId && host.included && host.state === "online")
     : state.link === "online"));
@@ -1726,7 +1729,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     }),
   } : undefined;
   const faceHeader = (leading?: ReactNode) => (
-    <FaceChatHeader updates={updatesPill} bot={lead} title={individual ? undefined : chat.title || "Group chat"} onTitle={chat.topicChannel || projectChat ? () => router.push({ pathname: "/projects/[id]", params: { id: chat.id } }) : undefined} about={threadTitle(chat, individual)}
+    <FaceChatHeader updates={updatesPill} background={backgroundPill(chatId, background, mayStop)} bot={lead} title={individual ? undefined : chat.title || "Group chat"} onTitle={chat.topicChannel || projectChat ? () => router.push({ pathname: "/projects/[id]", params: { id: chat.id } }) : undefined} about={threadTitle(chat, individual)}
       state={headerAvatarState} active={chatVisible} docked={docked} onHeight={setPaneBar} leading={leading}
       model={{ family: modelFamily(choice?.model, model.provider), name: model.name, effort: model.effort }} onModel={toggleModel} modelOpen={modelBeside}
       call={call} inBar={placement.native} modelPanel={pulledModel}

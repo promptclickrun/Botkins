@@ -177,6 +177,7 @@ impl TurnEngine {
         let mut shown = bk_talk::activity::visible_activity(run);
         shown.drop_field("recovery");
         shown.drop_field(crate::cut_off::OPEN_CALLS);
+        shown.drop_field(bk_core::BACKGROUND_JOBS);
         if run.is_working()
             && let Some(turn) = ws.active.get(&run.chat_id).filter(|turn| turn.run_id == run.id && turn.is_live())
         {

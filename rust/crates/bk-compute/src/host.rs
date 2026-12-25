@@ -435,6 +435,56 @@ impl Compute {
         self.live().iter().any(|job| job.text("run") == Some(&run) && job.text("tool") == Some(&tool))
     }
 
+    /// The job of the command that a call of a chat started, while it isn't over. The newest, when a provider numbers its
+    /// calls anew in each turn.
+    fn job_of(&self, chat: &str, tool: &str) -> Option<Map> {
+        let (chat, tool) = (key(chat)?, key(tool)?);
+        self.live().into_iter().rev().find(|job| job.text("tool") == Some(&tool) && job.text("chat") == Some(&chat))
+    }
+
+    /// Whether whoever supervises a job is there.
+    async fn is_supervised(job: &Map) -> bool {
+        let Some(supervisor) = job.get("supervisor").and_then(Identity::from_value) else { return false };
+        same_process(Some(&supervisor), system::identity(Some(supervisor.pid)).await.as_ref())
+    }
+
+    /// Whether the command that a call started still runs, also when the engine that started it is gone.
+    pub async fn runs(&self, chat: &str, tool: &str) -> bool {
+        let Some(job) = self.job_of(chat, tool) else { return false };
+        if Self::is_supervised(&job).await {
+            return true;
+        }
+        self.recover().await;
+        self.job_of(chat, tool).is_some()
+    }
+
+    /// Ends the command that a call started, because a person asked for that: also one that was handed off as background work.
+    /// True once it is gone. Without its supervisor its guard is asked, which is known by its birth as well as by its number,
+    /// and which ends its own group and nothing else.
+    pub async fn stop_tool(&self, chat: &str, tool: &str) -> bool {
+        let Some(job) = self.job_of(chat, tool) else { return false };
+        let id = job.text("id").unwrap_or_default().to_owned();
+        self.update(&id, vec![("cancel", Some(json!(true)))]);
+        if !Self::is_supervised(&job).await {
+            let guard = job.get("root").and_then(Identity::from_value);
+            let there = match &guard {
+                Some(guard) => system::identity(Some(guard.pid)).await,
+                None => None,
+            };
+            if let Some(guard) = guard.filter(|guard| same_process(Some(guard), there.as_ref())) {
+                crate::platform::ask_to_end(guard.pid);
+            }
+        }
+        // The supervisor looks once a second.
+        for _ in 0..50 {
+            if !self.runs(chat, tool).await {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        false
+    }
+
     /// Announces a call of the engine's shell, for its command to be told from the others of the session.
     /// One-shot, and opaque: the ledger keeps hashes, even of parallel calls within one session.
     pub fn note(&self, token: &str, tool: &str, command: Option<&str>, background: bool) {

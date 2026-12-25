@@ -205,6 +205,10 @@ function scopeRun<T extends RunSummary | Run>(run: T, hostId: string, primaryId:
     // A tool that ran on a computer ("node:…") is no bot, and one asked on a third computer isn't this one's.
     next[key] = list.map((one) => ({ ...one, botId: one.botId.startsWith("node:") || one.remote ? one.botId : s(one.botId), ...(one.fromBotId && { fromBotId: s(one.fromBotId) }) }));
   }
+  // The card of a handoff finds its task, and that one's chat, in the lists of the one view.
+  if (Array.isArray(next.taskHandoffs)) {
+    next.taskHandoffs = (next.taskHandoffs as NonNullable<Run["taskHandoffs"]>).map((one) => ({ ...one, taskId: s(one.taskId), ...(one.chatId && { chatId: s(one.chatId) }) }));
+  }
   return next as T;
 }
 

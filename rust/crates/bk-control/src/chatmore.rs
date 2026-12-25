@@ -439,7 +439,7 @@ fn worker(req: &Req, reference: &Value) -> Result<Value> {
     Err(coded(
         "NOT_FOUND",
         if matches.is_empty() {
-            "No subagent or teammate worker has that id. `botkins workers list` shows them.".to_owned()
+            "No worker or background command has that id. `botkins workers list` shows them.".to_owned()
         } else {
             format!("More than one worker starts with {}. Give more of its id.", js::stringify(&json!(wanted)))
         },
@@ -1454,8 +1454,20 @@ fn section_calls(api: &mut Api) {
     });
 }
 
+/// A row for people and scripts. The apps get the state beside a `status` that older ones understand; here it is the status.
+fn true_status(mut child: Value) -> Value {
+    let state = child.at("state").clone();
+    if state.is_string() {
+        child.drop_field("state");
+        child.put("status", state);
+    }
+    child
+}
+
 fn worker_calls(api: &mut Api) {
-    // Every subagent and teammate worker that runs now or ended lately, newest first. `chat` keeps one chat's.
+    // Every subagent, teammate, handed over task and background command that works now or ended lately. `chat` keeps one
+    // chat's. Here `status` is the state itself: "running", "waiting" (on the person), "review", "queued", "held" (it waits
+    // for another task), "done", "failed" or "stopped".
     api.add("workers.list", |req| async move {
         let remote = Remote::of(&req)?;
         refuse_focused(&remote, "Listing workers")?;
@@ -1468,13 +1480,13 @@ fn worker_calls(api: &mut Api) {
             }
         };
         let list = req.shown("childWork").and_then(|list| list.as_array().cloned()).unwrap_or_default();
-        Ok(Value::Array(list.into_iter().filter(|child| only.as_ref().is_none_or(|only| child.at("chatId") == only)).collect()))
+        Ok(Value::Array(list.into_iter().filter(|child| only.as_ref().is_none_or(|only| child.at("chatId") == only)).map(true_status).collect()))
     });
     // One worker in full: its task, its steps and its result.
     api.add("workers.show", |req| async move {
         refuse_focused(&Remote::of(&req)?, "Inspecting workers")?;
         let found = worker(&req, req.arg(0))?;
-        req.handler("childWorkDetail", vec![found.at("chatId").clone(), found.at("id").clone()]).await
+        Ok(true_status(req.handler("childWorkDetail", vec![found.at("chatId").clone(), found.at("id").clone()]).await?))
     });
     // Stops one worker that runs. The chat it came from goes on.
     api.add("workers.stop", |req| async move {

@@ -110,7 +110,7 @@ export type UpdatesPanelProps = {
   wrap: (children: ReactNode, close: Close) => ReactNode;
 };
 
-type Close = (then?: () => void) => void;
+export type Close = (then?: () => void) => void;
 
 /** Where the pill is: the panel opens under it. */
 export type UpdatesAnchor = { x: number; top: number };
@@ -123,21 +123,13 @@ export function updatesPanel(at: UpdatesAnchor, props: UpdatesPanelProps): PullP
   };
 }
 
-function Panel({ chatId, mainOf, outside, since, card, wrap, at, close }: UpdatesPanelProps & { at: UpdatesAnchor; close: Close }) {
+/** What a pill under the face opens: a glass panel under it, with its title and Close. */
+export function PillPanel({ title, at, close, wrap = (body) => body, children }: { title: string; at: UpdatesAnchor; close: Close; wrap?: (body: ReactNode) => ReactNode; children: ReactNode | ((maxHeight: number) => ReactNode) }) {
   const { colors } = useTheme();
   const box = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const view = useApp((state) => state.chats[chatId]);
-  const updates = useChatUpdates(chatId, view);
-  const { needs, news } = useMainWaiting(mainOf, mainOf && chatId, useRoutineNews());
-  // A question can be answered here, so the panel ends above the keyboard.
+  // Something can be typed in it, so the panel ends above the keyboard.
   const keyboard = useKeyboardState((state) => (state.isVisible ? state.height : 0));
-  const open = useOpenPanel((state) => state.chatId === chatId);
-  // Also one that arrives while the panel is open.
-  useEffect(() => {
-    if (open) markSeen(chatId, updates.latest);
-  }, [open, chatId, updates.latest]);
-  const { fresh, earlier } = panelUpdates(updates.all, since);
   // Centered under the pill, which is in the middle of the chat (one page of an open Duo), inside the screen.
   const width = Math.min(440, box.width - insets.left - insets.right - 24);
   const maxHeight = Math.max(160, box.height - at.top - Math.max(insets.bottom, keyboard) - 24);
@@ -146,21 +138,41 @@ function Panel({ chatId, mainOf, outside, since, card, wrap, at, close }: Update
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
       <Glass style={{ position: "absolute", top: at.top, start: I18nManager.isRTL ? box.width - left - width : left, width, maxHeight, borderRadius: 28, overflow: "hidden", backgroundColor: tint(colors.surface, 0.96) }}>
         <View style={{ flexDirection: "row", alignItems: "center", paddingStart: space.lg, paddingEnd: space.sm, paddingTop: space.xs }}>
-          <T variant="headline" accessibilityRole="header" style={{ flex: 1 }}>Updates</T>
-          <IconButton icon={X} size={44} label="Close updates" onPress={() => close()} />
+          <T variant="headline" accessibilityRole="header" style={{ flex: 1 }}>{title}</T>
+          <IconButton icon={X} size={44} label={"Close " + title[0]!.toLowerCase() + title.slice(1)} onPress={() => close()} />
         </View>
         {wrap(
           <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: space.md }} keyboardShouldPersistTaps="handled">
-            {outside?.(Math.max(160, maxHeight - 72), close)}
-            <UpdateList items={fresh} card={(one) => card(one, close)} />
-            {/* Not counted: answered in the chat, or a routine's with their notifications off. */}
-            {earlier.length > 0 && <T variant="footnote" weight="600" color="muted" accessibilityRole="header" style={{ paddingTop: space.md }}>Earlier</T>}
-            <UpdateList items={earlier} card={(one) => card(one, close)} />
-            {!fresh.length && !earlier.length && !needs && !news && <T variant="footnote" color="muted" style={{ paddingVertical: space.md }}>Nothing new. Earlier updates are in Activity.</T>}
+            {typeof children === "function" ? children(maxHeight) : children}
           </ScrollView>,
-          close,
         )}
       </Glass>
     </View>
+  );
+}
+
+function Panel({ chatId, mainOf, outside, since, card, wrap, at, close }: UpdatesPanelProps & { at: UpdatesAnchor; close: Close }) {
+  const view = useApp((state) => state.chats[chatId]);
+  const updates = useChatUpdates(chatId, view);
+  const { needs, news } = useMainWaiting(mainOf, mainOf && chatId, useRoutineNews());
+  const open = useOpenPanel((state) => state.chatId === chatId);
+  // Also one that arrives while the panel is open.
+  useEffect(() => {
+    if (open) markSeen(chatId, updates.latest);
+  }, [open, chatId, updates.latest]);
+  const { fresh, earlier } = panelUpdates(updates.all, since);
+  return (
+    <PillPanel title="Updates" at={at} close={close} wrap={(body) => wrap(body, close)}>
+      {(maxHeight) => (
+        <>
+          {outside?.(Math.max(160, maxHeight - 72), close)}
+          <UpdateList items={fresh} card={(one) => card(one, close)} />
+          {/* Not counted: answered in the chat, or a routine's with their notifications off. */}
+          {earlier.length > 0 && <T variant="footnote" weight="600" color="muted" accessibilityRole="header" style={{ paddingTop: space.md }}>Earlier</T>}
+          <UpdateList items={earlier} card={(one) => card(one, close)} />
+          {!fresh.length && !earlier.length && !needs && !news && <T variant="footnote" color="muted" style={{ paddingVertical: space.md }}>Nothing new. Earlier updates are in Activity.</T>}
+        </>
+      )}
+    </PillPanel>
   );
 }

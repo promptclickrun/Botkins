@@ -60,3 +60,26 @@ async fn a_server_that_is_left_running_ends_the_turn() {
     let ended = tokio::time::timeout(Duration::from_secs(10), sending).await.expect("ended in time").expect("joined").expect("a reply");
     assert_eq!(ended["text"], "The dev server is still running at localhost:3000.", "{ended}");
 }
+
+/// The turn is over and the command goes on. Whoever asks after it gets the engine's word, and its end with how it ended.
+#[tokio::test]
+async fn a_command_that_outlives_its_turn_is_asked_after_and_can_be_stopped() {
+    use bk_proto::session::call;
+    let (rig, sending) = start("chat-j", "npm run dev", "The dev server is still running at localhost:3000.").await;
+    tokio::time::timeout(Duration::from_secs(10), sending).await.expect("ended in time").expect("joined").expect("a reply");
+    let ask = || rig.call(call::JOBS, json!({"jobs": [{"sessionId": "chat-j", "id": "call-1"}, {"sessionId": "chat-j", "id": "call-9"}]}));
+    let shell = |more: Value| {
+        let mut data = json!({"id": "one", "status": "running", "time": {"started": 1}});
+        data.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        rig.fake.answer("/api/shell/one", json!({"data": data}));
+    };
+    shell(json!({}));
+    assert_eq!(ask().await.expect("an answer"), json!([{"running": true}, null]));
+    assert_eq!(rig.call(call::STOP_JOB, json!({"sessionId": "chat-j", "id": "call-9"})).await.expect("an answer"), json!(false));
+    assert_eq!(rig.call(call::STOP_JOB, json!({"sessionId": "chat-j", "id": "call-1"})).await.expect("an answer"), json!(true));
+    assert_eq!(rig.fake.requests_to("DELETE", "/api/shell/one").len(), 1);
+    // It ended, and is told once: whoever asks writes it down.
+    shell(json!({"status": "exited", "exit": 3, "time": {"started": 1, "completed": 5}}));
+    assert_eq!(ask().await.expect("an answer"), json!([{"exit": 3, "at": 5}, null]));
+    assert_eq!(ask().await.expect("an answer"), json!([null, null]));
+}

@@ -360,7 +360,7 @@ function crewRun(t) {
       step("crew-read-1", 6, 1, "view", "Read checkout.ts", { input: JSON.stringify({ path: "src/checkout.ts" }) }),
       step(searcher, 8, 60, "task", "Find where discountTotal changes", { input: JSON.stringify({ description: "Find where discountTotal changes", prompt: "Find every place discountTotal is computed or changed. Report the file and line, and whether it runs per item or per cart." }), output: "Two places so far: cart.ts:88 (per cart) and subscription.ts:142 (per item).", status: "Running", finished: undefined, stoppable: true }),
       step(reader, 9, 21, "task", "Read Stripe's coupon docs", { input: JSON.stringify({ description: "Read Stripe's coupon docs", prompt: "Read Stripe's docs on coupons and say whether a coupon applies once per invoice or per line item." }), output: "Stripe applies a coupon once per invoice, not per line item." }),
-      { id: "crew-dev", name: "bash", label: "npm run dev", status: "Running", started: s(12), background: true, stoppable: true, input: JSON.stringify({ command: "npm run dev", description: "Start the dev server" }), progress: "> shop@2.4.0 dev\n> vite --port 3000\n\n  VITE v6.2.1  ready in 412 ms\n\n  ➜  Local:   http://localhost:3000/\n10:42:07 hmr update /src/coupons.ts\n10:42:31 hmr update /src/checkout.ts\n10:43:02 GET /api/cart 500\n10:43:05 GET /api/cart 200" },
+      { id: "crew-dev", name: "bash", label: "npm run dev", intent: "Start the dev server", status: "Running", started: s(12), background: true, stoppable: true, input: JSON.stringify({ command: "npm run dev", description: "Start the dev server" }), progress: "> shop@2.4.0 dev\n> vite --port 3000\n\n  VITE v6.2.1  ready in 412 ms\n\n  ➜  Local:   http://localhost:3000/\n10:42:07 hmr update /src/coupons.ts\n10:42:31 hmr update /src/checkout.ts\n10:43:02 GET /api/cart 500\n10:43:05 GET /api/cart 200" },
       step("crew-s1", 10, 3, "grep", "Searched for discountTotal", { agentId: searcher, input: JSON.stringify({ pattern: "discountTotal" }), output: "6 hits" }),
       step("crew-s2", 14, 3, "view", "Read cart.ts", { agentId: searcher, input: JSON.stringify({ path: "src/cart.ts" }) }),
       step("crew-s3", 18, 2, "view", "Read coupons.ts", { agentId: searcher, input: JSON.stringify({ path: "src/coupons.ts" }) }),
@@ -2206,7 +2206,22 @@ export class MockBackend {
     return this.state.runs.flatMap((run) => {
       const chat = chatById.get(run.chatId);
       if (chat?.main && run.forkId !== chat.activeFork) return [];
-      return (run.agents ?? []).map((agent) => {
+      const commands = (run.steps ?? []).filter((step) => step.background).map((step) => ({
+        id: step.id,
+        kind: "command",
+        label: step.intent ?? step.label,
+        chatId: run.chatId,
+        runId: run.id,
+        ...(run.forkId && { forkId: run.forkId }),
+        botId: chat?.botId,
+        status: status[step.status] ?? "running",
+        started: step.started,
+        ...(step.finished && { finished: step.finished }),
+        intent: step.label,
+        steps: 0,
+        ...(step.stoppable && { stoppable: true }),
+      }));
+      return commands.concat((run.agents ?? []).map((agent) => {
         const steps = (run.steps ?? []).filter((step) => step.agentId === agent.id);
         const last = steps.at(-1);
         const botId = chat?.botId;
@@ -2233,13 +2248,14 @@ export class MockBackend {
           // The demo's subagents take messages ("worker-message-v1").
           messageable: true,
         };
-      });
+      }));
     }).filter((row) => row.status === "running" || (row.finished ?? row.started) > now() - 86_400_000);
   }
   childWorkDetail(chatId, id) {
     const chat = this.state.chats.find((one) => one.id === chatId);
-    const run = this.state.runs.find((one) => one.chatId === chatId && (!chat?.main || one.forkId === chat.activeFork) && one.agents?.some((agent) => agent.id === id));
     const row = this.childWorkRows().find((one) => one.id === id && one.chatId === chatId);
+    if (row?.kind === "command") return { ...row, prompt: row.intent, log: [] };
+    const run = this.state.runs.find((one) => one.chatId === chatId && (!chat?.main || one.forkId === chat.activeFork) && one.agents?.some((agent) => agent.id === id));
     if (!run || !row) return null;
     const agent = run.agents.find((one) => one.id === id);
     return {

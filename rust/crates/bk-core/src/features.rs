@@ -929,6 +929,15 @@ pub trait Compute: Send + Sync {
         false
     }
 
+    /// Whether the command that a call of a chat started still runs. It can outlive its turn, and the engine and the host as well.
+    fn runs(&self, _chat: &str, _tool: &str) -> BoxFuture<bool> {
+        Box::pin(async { false })
+    }
+    /// Ends that command, background work or not. True once it is gone.
+    fn stop_tool(&self, _chat: &str, _tool: &str) -> BoxFuture<bool> {
+        Box::pin(async { false })
+    }
+
     /// Where the commands of a session run, as a session's spec has it, or nothing for here.
     fn execution(&self, _state: &State, _chat: &Chat, _bot: &str, _run: Option<&str>, _interactive: bool) -> Option<Value> {
         None

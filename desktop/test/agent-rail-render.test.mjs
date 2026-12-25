@@ -395,6 +395,10 @@ test("no double rendering: mixed run hides only correlated rail steps and keeps 
   assert.equal(isStepCoveredByRail(steps[2], run), true);
   assert.equal(isStepCoveredByRail(steps[3], run), false, "uncovered self/unassigned task_create stays visible");
   assert.equal(isStepCoveredByRail(steps[4], run), false, "failed ask_teammate stays visible");
+  // An entry with no call id is matched by the task its call made, also when it is another computer's.
+  const made = { ...steps[2], output: JSON.stringify({ id: "t1" }) };
+  const handed = (taskId) => ({ ...run, taskHandoffs: [{ ...run.taskHandoffs[0], toolCallId: undefined, taskId }] });
+  assert.deepEqual(["t1", "rh~studio~t1", "rh~studio~t2"].map((id) => isStepCoveredByRail(made, handed(id))), [true, true, false]);
 
   const kept = storySteps(steps, run);
   assert.deepEqual(kept.map((s) => s.id), ["s1", "s3-self", "s4"]);

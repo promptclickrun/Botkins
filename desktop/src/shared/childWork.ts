@@ -4,6 +4,12 @@
 // matches `ChildWork` in each app's types (desktop/desktop/child-work.mjs makes the rows).
 
 export type ChildWorkStatus = "running" | "waiting" | "done" | "failed" | "stopped";
+/**
+ * What is true of a worker. review: its bot is done, and a bot reviews it. queued: it waits for its
+ * bot. held: it waits for another task. These came after the first five, so `status` says the
+ * nearest of those to an app that doesn't know them.
+ */
+export type ChildWorkState = ChildWorkStatus | "review" | "queued" | "held";
 export type ChildWorkStepView = {
   id: string;
   name?: string;
@@ -28,8 +34,8 @@ export type ChildWorkMessage = {
 };
 export type ChildWorkRow = {
   id: string;
-  /** agent: a bot called to answer a group or project turn. task: a Task Board task handed to another bot. */
-  kind: "subagent" | "teammate" | "helper" | "agent" | "task" | "mcp";
+  /** agent: a bot called to answer a group or project turn. task: a Task Board task handed to another bot. command: one a call left running in the background. */
+  kind: "subagent" | "teammate" | "helper" | "agent" | "task" | "mcp" | "command";
   label: string;
   chatId: string;
   runId: string;
@@ -41,8 +47,13 @@ export type ChildWorkRow = {
   model?: string;
   reasoningEffort?: string;
   status: ChildWorkStatus;
+  /** Set only where `status` can't say it: read it with `stateOf`. */
+  state?: "review" | "queued" | "held";
+  /** Counted back, for a task, by how long its bot worked: the time it waited in between isn't in it. */
   started: number;
   finished?: number;
+  /** What its bot does at this moment, such as the step of its plan. */
+  now?: string;
   intent?: string;
   latest?: ChildWorkStepView;
   steps: number;
@@ -87,19 +98,30 @@ export function foregroundRequests<T extends { id: string; detached?: boolean }>
 /** Whether a worker still works: it runs, or waits on the person. */
 export const isWorking = (row: Pick<ChildWorkRow, "status">) => row.status === "running" || row.status === "waiting";
 
-/** The status in words, sentence case, as a badge says it. */
-export const statusWords: Record<ChildWorkStatus, string> = {
-  running: "Running",
+export const stateOf = (row: Pick<ChildWorkRow, "status" | "state">): ChildWorkState => row.state ?? row.status;
+
+/** Whether nothing more comes of a worker by itself: it ended, however it did. */
+export const isOver = (row: Pick<ChildWorkRow, "status" | "state">) => !isWorking(row) && !row.state;
+
+/** The state in words, sentence case, as a badge says it. */
+export const statusWords: Record<ChildWorkState, string> = {
+  running: "Working",
   waiting: "Waiting on you",
-  done: "Done",
+  review: "Waiting for review",
+  queued: "Queued",
+  held: "Waiting for a task",
+  done: "Finished",
   failed: "Failed",
   stopped: "Stopped",
 };
 
-/** The badge tone of a status (STYLE.md: accent in progress, warning needs attention). */
-export const statusTone: Record<ChildWorkStatus, "accent" | "warning" | "positive" | "negative" | "neutral"> = {
+/** The badge tone of a state (STYLE.md: accent in progress, warning needs attention). */
+export const statusTone: Record<ChildWorkState, "accent" | "warning" | "positive" | "negative" | "neutral"> = {
   running: "accent",
   waiting: "warning",
+  review: "neutral",
+  queued: "neutral",
+  held: "neutral",
   done: "positive",
   failed: "negative",
   stopped: "neutral",
@@ -109,7 +131,7 @@ export const statusTone: Record<ChildWorkStatus, "accent" | "warning" | "positiv
 export const kindWords = (row: Pick<ChildWorkRow, "kind" | "host">) =>
   row.kind === "teammate"
     ? row.host ? "Teammate on " + row.host : "Teammate"
-    : row.kind === "mcp" ? "MCP task" : row.kind === "subagent" ? "Subagent" : row.kind === "agent" ? "Agent" : row.kind === "task" ? "Task" : "Helper";
+    : row.kind === "mcp" ? "MCP task" : row.kind === "subagent" ? "Subagent" : row.kind === "agent" ? "Agent" : row.kind === "task" ? "Task" : row.kind === "command" ? "Background command" : "Helper";
 
 /**
  * The model a worker runs on, short: "gpt-5.2" for "openai/gpt-5.2". A teammate on another
@@ -117,6 +139,7 @@ export const kindWords = (row: Pick<ChildWorkRow, "kind" | "host">) =>
  */
 export function modelWords(row: Pick<ChildWorkRow, "model" | "host"> & Partial<Pick<ChildWorkRow, "kind">>): string {
   if (row.kind === "mcp") return "MCP server";
+  if (row.kind === "command") return "Command";
   if (row.model) return row.model.includes("/") ? row.model.slice(row.model.indexOf("/") + 1) : row.model;
   return row.host ? "Runs on " + row.host : "Model not reported";
 }
@@ -149,20 +172,17 @@ export function workerSpecWords(row: Pick<ChildWorkRow, "model" | "host" | "reas
   return effort ? `${model} · ${effort}` : model;
 }
 
-/** Compact header rollup for the top Workers ledger: "2 running · 1 needs you · 1 done". */
+/** Compact header rollup for the top Workers ledger: "2 working · 1 needs you · 1 finished". */
 export function workersLedgerStats(rows: readonly ChildWorkRow[]): string {
-  const running = rows.filter((r) => r.status === "running").length;
-  const waiting = rows.filter((r) => r.status === "waiting").length;
-  const done = rows.filter((r) => r.status === "done").length;
-  const failed = rows.filter((r) => r.status === "failed").length;
-  const stopped = rows.filter((r) => r.status === "stopped").length;
-  const parts: string[] = [];
-  if (running) parts.push(`${running} running`);
-  if (waiting) parts.push(`${waiting} needs you`);
-  if (done) parts.push(`${done} done`);
-  if (failed) parts.push(`${failed} failed`);
-  if (stopped) parts.push(`${stopped} stopped`);
-  return parts.join(" · ");
+  const words: [string, readonly ChildWorkState[]][] = [
+    ["working", ["running"]], ["needs you", ["waiting"]], ["in review", ["review"]], ["queued", ["queued", "held"]],
+    ["finished", ["done"]], ["failed", ["failed"]], ["stopped", ["stopped"]],
+  ];
+  return words
+    .map(([word, states]) => [rows.filter((row) => states.includes(stateOf(row))).length, word] as const)
+    .filter(([count]) => count)
+    .map(([count, word]) => count + " " + word)
+    .join(" · ");
 }
 
 export type WorkersNotchState = "hidden" | "idle" | "running" | "waiting";
@@ -179,7 +199,7 @@ export function workersNotch(
   const waiting = rows.filter((r) => r.status === "waiting").length;
   if (waiting) return { state: "waiting", count: waiting, label: `Agents, ${waiting} needs you` };
   const running = rows.filter((r) => r.status === "running").length;
-  if (running) return { state: "running", count: running, label: `Agents, ${running} running` };
+  if (running) return { state: "running", count: running, label: `Agents, ${running} working` };
   if (activeRunId && rows.some((r) => r.runId === activeRunId)) return { state: "idle", count: 0, label: "Agents" };
   return { state: "hidden", count: 0, label: "Agents" };
 }
@@ -194,13 +214,18 @@ export function stepDurationWords(step: Pick<ChildWorkStepView, "started" | "fin
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
-/** How long it ran, or has run so far: "45s", "4m 12s", "1h 5m". */
-export function elapsedWords(row: Pick<ChildWorkRow, "started" | "finished">, now = Date.now()): string {
+/** How long it worked, or has so far: "45s", "4m 12s", "1h 5m". Empty for a task its bot hasn't begun. */
+export function elapsedWords(row: Pick<ChildWorkRow, "started" | "finished"> & Partial<Pick<ChildWorkRow, "status" | "state">>, now = Date.now()): string {
+  if ((row.state || row.status === "waiting") && row.finished !== undefined && row.finished <= row.started) return "";
   const seconds = Math.max(0, Math.round(((row.finished ?? now) - row.started) / 1000));
   if (seconds < 60) return seconds + "s";
   if (seconds < 3600) return Math.floor(seconds / 60) + "m " + (seconds % 60) + "s";
   return Math.floor(seconds / 3600) + "h " + Math.floor((seconds % 3600) / 60) + "m";
 }
+
+/** The state and the time: "Working · 4m 12s", or "Queued" alone. */
+export const stateLine = (row: Pick<ChildWorkRow, "started" | "finished" | "status" | "state">, now = Date.now()): string =>
+  [statusWords[stateOf(row)], elapsedWords(row, now)].filter(Boolean).join(" · ");
 
 const GATE_REASON_WORDS: Record<string, string> = {
   bring_in: "Ready to bring in",
@@ -221,16 +246,26 @@ export function waitingReasonWords(row: Pick<ChildWorkRow, "status" | "detail" |
   return key ? GATE_REASON_WORDS[key] ?? key : undefined;
 }
 
-/** The line under a worker's name: its latest step, what it is doing, or why it ended. */
+/** The line under a worker's name: what it is doing, its latest step, or why it ended or waits. */
 export function latestWords(row: ChildWorkRow): string {
-  if (row.kind === "mcp" && row.status === "done") return "Done";
+  if (row.kind === "command") return row.detail ?? row.intent ?? statusWords[stateOf(row)];
+  if (row.state) return row.detail ?? statusWords[row.state];
+  if (row.kind === "mcp" && row.status === "done") return statusWords.done;
   if (row.status === "failed" || row.status === "stopped") return row.detail ?? statusWords[row.status];
   if (row.status === "waiting") return waitingReasonWords(row) ?? row.latest?.label ?? row.intent ?? statusWords.waiting;
-  return row.latest?.label ?? row.intent ?? (isWorking(row) ? "Starting" : row.steps + (row.steps === 1 ? " step" : " steps"));
+  return row.now ?? row.latest?.label ?? row.intent ?? (isWorking(row) ? "Starting" : row.steps + (row.steps === 1 ? " step" : " steps"));
 }
 
+const inChat = (row: ChildWorkRow, chatId: string, chat?: { main?: boolean; activeFork?: string }) =>
+  row.chatId === chatId && (!chat?.main || row.forkId === chat.activeFork);
+
+/** Everything that works for one chat, its background commands too. A turn's own work is made of these. */
+export const workOf = (list: readonly ChildWorkRow[] | undefined, chatId: string, chat?: { main?: boolean; activeFork?: string }): ChildWorkRow[] =>
+  (list ?? []).filter((row) => inChat(row, chatId, chat));
+
 /**
- * One chat's workers, working ones first, each part newest first.
+ * One chat's workers, working ones first, each part newest first. A background command is no worker:
+ * `workOf` and `backgroundOf` have it.
  * When `chat` is a Main chat with `activeFork`, only workers belonging to that fork are returned.
  */
 export function workersOf(
@@ -238,13 +273,68 @@ export function workersOf(
   chatId: string,
   activeFork?: { main?: boolean; activeFork?: string },
 ): ChildWorkRow[] {
-  const mine = (list ?? []).filter((row) => {
-    if (row.chatId !== chatId) return false;
-    if (activeFork?.main) return row.forkId === activeFork.activeFork;
-    return true;
-  });
+  const mine = (list ?? []).filter((row) => row.kind !== "command" && inChat(row, chatId, activeFork));
   const newest = (a: ChildWorkRow, b: ChildWorkRow) => b.started - a.started;
   return [...mine.filter(isWorking).sort(newest), ...mine.filter((row) => !isWorking(row)).sort(newest)];
+}
+
+const STEP_STATUS: Record<ChildWorkStatus, string> = { running: "Running", waiting: "Running", done: "Done", failed: "Failed", stopped: "Stopped" };
+
+/**
+ * A turn whose background commands say how they really do. The step that started one is over as soon
+ * as the command is let go, so on its own it reads as done while the command goes on for hours.
+ */
+export function withCommands<S extends { id: string; status: string; finished?: number; background?: boolean; stoppable?: boolean }, R extends { id: string; steps?: S[] }>(run: R, rows: readonly ChildWorkRow[]): R {
+  const mine = new Map(rows.filter((row) => row.kind === "command" && row.runId === run.id).map((row) => [row.id, row]));
+  if (!mine.size || !run.steps?.some((step) => mine.has(step.id))) return run;
+  return {
+    ...run,
+    steps: run.steps.map((step) => {
+      const row = mine.get(step.id);
+      return row ? { ...step, background: true, status: STEP_STATUS[row.status], finished: row.finished, stoppable: !!row.stoppable } : step;
+    }),
+  };
+}
+
+const NOTHING: readonly ChildWorkRow[] = [];
+
+/**
+ * What runs in the background of a chat for the pill under the face: its commands and subagents, the
+ * newest first, also when the bot's own reply is over. One that waits for the person is listed too,
+ * but it doesn't run. A teammate or a task works in a chat of its own.
+ */
+export function backgroundOf(
+  list: readonly ChildWorkRow[] | undefined,
+  chatId: string,
+  chat?: { main?: boolean; activeFork?: string },
+): readonly ChildWorkRow[] {
+  const mine = list?.filter((row) => (row.kind === "command" || row.kind === "subagent" || row.kind === "helper") && isWorking(row) && inChat(row, chatId, chat));
+  return mine?.length ? mine.sort((a, b) => b.started - a.started) : NOTHING;
+}
+
+/** The pill's words: "1 running in background". Nothing when nothing runs. */
+export function backgroundLabel(rows: readonly ChildWorkRow[]): string | undefined {
+  const running = rows.filter((row) => row.status === "running").length;
+  return running ? running + " running in background" : undefined;
+}
+
+/** Under a row's name in the panel: what kind it is and what it does now. */
+export function backgroundLine(row: ChildWorkRow): string {
+  if (row.status === "waiting") return waitingReasonWords(row) ?? statusWords.waiting;
+  if (row.kind === "command") return plainCommand(row.intent) || kindWords(row);
+  return plainLine(row.now ?? row.latest?.label ?? row.intent ?? "") || kindWords(row);
+}
+
+/** A command as one line. Unlike `plainLine` it keeps every character: marks mean something in it. */
+const plainCommand = (command = "") => command.replace(/\s+/g, " ").trim().slice(0, 200);
+
+/** What stopping one asks first. */
+export function stopWords(row: Pick<ChildWorkRow, "kind" | "host" | "label">, parentName: string): { title: string; body: string; confirm: string } {
+  const title = "Stop " + row.label + "?";
+  if (row.kind === "mcp") return { title, body: "The server may finish before it receives your request. Check Activity for the outcome.", confirm: "Request stop" };
+  // A command goes by what it does ("Start the dev server"), so its name is quoted.
+  if (row.kind === "command") return { title: "Stop “" + row.label + "”?", body: "The process on " + (row.host ?? "your computer") + " ends.", confirm: "Stop process" };
+  return { title, body: "It stops where it is, and " + parentName + " gets what it found so far.", confirm: "Stop helper" };
 }
 
 /**
@@ -266,12 +356,14 @@ export function workersByChat(
   return out;
 }
 
-/** The line under a chat in Threads that has workers: "2 helpers running" or "3 helpers finished". */
+/** The line under a chat in Threads that has workers: "2 helpers working" or "3 helpers finished". */
 export function chatWorkersLine(rows: readonly ChildWorkRow[]): string {
   const working = rows.filter(isWorking).length;
   const waiting = rows.filter((row) => row.status === "waiting").length;
   if (waiting) return waiting === 1 ? "1 helper needs you" : waiting + " helpers need you";
-  if (working) return working === 1 ? "1 helper running" : working + " helpers running";
+  if (working) return working === 1 ? "1 helper working" : working + " helpers working";
+  const parked = rows.filter((row) => row.state).length;
+  if (parked) return parked === 1 ? "1 task waiting" : parked + " tasks waiting";
   return rows.length === 1 ? "1 helper finished" : rows.length + " helpers finished";
 }
 
@@ -425,10 +517,12 @@ export function plainLine(text: string, max = PREVIEW_MAX): string {
  * first line (or latest step, or step count) once done, and why it ended when it failed or stopped.
  */
 export function previewWords(row: ChildWorkRow): string {
-  if (row.kind === "mcp" && row.status === "done") return "Done";
+  if (row.kind === "command") return latestWords(row);
+  if (row.state === "queued" || row.state === "held") return plainLine(row.detail ?? statusWords[row.state]);
+  if (row.kind === "mcp" && row.status === "done") return statusWords.done;
   if (row.status === "failed" || row.status === "stopped") return plainLine(row.detail ?? statusWords[row.status]);
   if (row.status === "waiting") return plainLine(waitingReasonWords(row) ?? row.latest?.label ?? row.intent ?? statusWords.waiting);
-  if (row.status === "running") return plainLine(row.latest?.label ?? row.intent ?? "Starting");
+  if (row.status === "running") return plainLine(row.now ?? row.latest?.label ?? row.intent ?? "Starting");
   const result = row.resultPreview ? plainLine(row.resultPreview) : "";
   return result || plainLine(row.latest?.label ?? row.steps + (row.steps === 1 ? " step" : " steps"));
 }
@@ -441,7 +535,7 @@ export function workerStatusWords(row: ChildWorkRow, now = Date.now()): { status
   if (row.status === "waiting") return { status: "Needs you", elapsed, tone: "attention" };
   if (row.status === "running") return { status: statusWords.running, elapsed, tone: "active" };
   if (row.status === "failed") return { status: statusWords.failed, elapsed, tone: "danger" };
-  return { status: statusWords[row.status], elapsed, tone: "muted" };
+  return { status: statusWords[stateOf(row)], elapsed, tone: "muted" };
 }
 
 /** How long ago: "just now", "3m ago", "2h ago", "3d ago". A time ahead of `now` reads as just now. */
@@ -455,9 +549,9 @@ export function agoWords(at: number, now = Date.now()): string {
   return Math.floor(hours / 24) + "d ago";
 }
 
-/** When a finished worker ended, in words ("Finished 3m ago"); empty while it works. */
+/** When a finished worker ended, in words ("Finished 3m ago"); empty while it works or waits. */
 export function endedWords(row: ChildWorkRow, now = Date.now()): string {
-  if (isWorking(row)) return "";
+  if (!isOver(row)) return "";
   const verb = row.status === "failed" ? "Failed" : row.status === "stopped" ? "Stopped" : "Finished";
   return verb + " " + agoWords(finishedAt(row), now);
 }
@@ -519,7 +613,7 @@ export function workerHistory(detail: ChildWorkDetailView): WorkerHistoryItem[] 
   timed.sort((a, b) => a.at - b.at || a.rank - b.rank || a.index - b.index);
   out.push(...timed.map((entry) => entry.item));
   if (reply) out.push({ kind: "reply", key: "reply", text: reply });
-  if (detail.status === "failed" || detail.status === "stopped") out.push({ kind: "ended", key: "ended", status: detail.status, text: detail.detail?.trim() || statusWords[detail.status] });
+  if (isOver(detail) && (detail.status === "failed" || detail.status === "stopped")) out.push({ kind: "ended", key: "ended", status: detail.status, text: detail.detail?.trim() || statusWords[detail.status] });
   return out;
 }
 

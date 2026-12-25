@@ -53,6 +53,16 @@ impl ComputeTrait for ComputeFeature {
         self.compute.owns(run, tool)
     }
 
+    fn runs(&self, chat: &str, tool: &str) -> BoxFuture<bool> {
+        let (compute, chat, tool) = (self.compute.clone(), chat.to_owned(), tool.to_owned());
+        Box::pin(async move { compute.runs(&chat, &tool).await })
+    }
+
+    fn stop_tool(&self, chat: &str, tool: &str) -> BoxFuture<bool> {
+        let (compute, chat, tool) = (self.compute.clone(), chat.to_owned(), tool.to_owned());
+        Box::pin(async move { compute.stop_tool(&chat, &tool).await })
+    }
+
     fn execution(&self, _state: &State, chat: &Chat, bot: &str, run: Option<&str>, interactive: bool) -> Option<Value> {
         let mut execution = json!({"dir": self.compute.dir().to_string_lossy(), "bot": bot});
         if let Some(run) = run {

@@ -21,7 +21,7 @@ test('Activity and worker details confirm an MCP stop before sending its local I
   const base = { 'react-native': native, '@/state/link': link, '@/state/store': store, '@/ui': ui, './useElapsedClock': clock,
     '@/state/useAppActive': { useAppActive: () => true }, '@/state/hooks': { useBots: () => [], useCan: () => true, useChats: () => [], useChat: () => ({}), useHostCapability: () => true, useWatchedChat: () => {} } };
   const crew = phoneModule('../src/features/chat/CrewCard', { ...base, './crew': {} });
-  const workers = { WorkerMark: 'WorkerMark', useChatWorkers: () => [row], useChildWork: () => [row], DOT: {} };
+  const workers = { WorkerMark: 'WorkerMark', useChatWorkers: () => [row], useChatWork: () => [row], useChildWork: () => [row], DOT: {} };
   const { WorkersList } = phoneModule('../src/features/work/Activity', { ...base, '@/features/chat/CrewCard': crew,
     'expo-router': {}, '@/features/bots/BotActivityItem': {}, '@/features/bots/botSettingsGroups': {}, '@/features/bots/FaceScroll': {}, '@/features/bots/OldLink': {},
     '@/features/chat/navigate': {}, '@/features/chat/ActivityWidgets': {}, '@/features/chat/activityModel': {}, '@/state/time': {},

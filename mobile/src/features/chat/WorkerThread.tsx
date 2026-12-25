@@ -27,7 +27,7 @@ import { hostOfId } from "@/state/unified";
 import { Badge, Button, EmptyState, IconButton, Page, radius, space, T, Tap, useOnShow, useTheme } from "@/ui";
 import { faceColors } from "../../../../desktop/src/shared/face";
 import { sendColors } from "../../../../desktop/src/shared/faceTokens";
-import { elapsedWords, isWorking, kindWords, modelWords, reasoningWords, statusWords, stepDurationWords, WORKER_MESSAGE_CAP, workerChat, type WorkerChatItem } from "./childWork";
+import { isWorking, kindWords, modelWords, reasoningWords, stateLine, stateOf, statusWords, stepDurationWords, WORKER_MESSAGE_CAP, workerChat, type WorkerChatItem } from "./childWork";
 import { confirmStop } from "./CrewCard";
 import { FEED } from "./feedModel";
 import { openChat } from "./navigate";
@@ -266,7 +266,7 @@ export default function WorkerThread() {
     <View style={{ gap: space.md, paddingBottom: space.md }}>
       {/* Model, reasoning effort, status, and elapsed specs */}
       <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.xs + 2 }}>
-        <Badge label={`${statusWords[row.status]} · ${elapsedWords(row, now)}`} tone={DOT[row.status]} />
+        <Badge label={stateLine(row, now)} tone={DOT[stateOf(row)]} />
         <View style={{ backgroundColor: colors.sunken, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 }}>
           <T variant="caption" color="ink2" style={{ fontFamily: MONO, fontSize: 11 }}>
             {modelWords(row)}
@@ -331,7 +331,7 @@ export default function WorkerThread() {
             <MenuView
               title="Parent chat and its agents"
               shouldOpenOnLongPress={false}
-              actions={[{ id: "parent", title: parentTitle, subtitle: "Parent chat" }, ...siblings.map((one) => ({ id: one.id, title: one.label, subtitle: statusWords[one.status], state: one.id === row.id ? ("on" as const) : ("off" as const) }))]}
+              actions={[{ id: "parent", title: parentTitle, subtitle: "Parent chat" }, ...siblings.map((one) => ({ id: one.id, title: one.label, subtitle: statusWords[stateOf(one)], state: one.id === row.id ? ("on" as const) : ("off" as const) }))]}
               onPressAction={({ nativeEvent }) => (nativeEvent.event === "parent" ? back() : router.setParams({ chatId: row.chatId, id: nativeEvent.event }))}
             >
               <View accessible accessibilityRole="button" accessibilityLabel={siblings.length + " agents"} accessibilityHint="Opens the parent chat or another agent" style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: space.sm }}>
@@ -349,7 +349,7 @@ export default function WorkerThread() {
           // The message box rides up with the keyboard, and sits on the keyboard without the home indicator's gap.
           <KeyboardStickyView offset={{ opened: insets.bottom }}>
             <View style={{ paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: insets.bottom + space.sm, gap: space.sm }}>
-              {canStop && <Button title={row.kind === "mcp" ? "Request stop" : "Stop helper"} variant="danger" size="sm" wide onPress={() => confirmStop(row.chatId, row.id, row.label, row.kind === "mcp" ? "mcp" : "helper")} />}
+              {canStop && <Button title={row.kind === "mcp" ? "Request stop" : row.kind === "command" ? "Stop process" : "Stop helper"} variant="danger" size="sm" wide onPress={() => confirmStop(row.chatId, row.id, row.label, row.kind === "mcp" || row.kind === "command" ? row.kind : "helper")} />}
               {canWrite ? (
                 <WorkerMessageBox key={row.id} row={row} working={working} send={send} colors={chatBot && sendColors(faceColors(lookOf(chatBot), colorOf(chatBot)), dark, contrast)} />
               ) : needsUpdate ? (

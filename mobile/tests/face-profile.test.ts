@@ -212,7 +212,7 @@ test("helpers at work say who, what, how it stands and the latest result, and op
   assert.deepEqual(page.labels, ["Helpers"]);
   assert.equal(page.row("Worker 3"), undefined, "a finished one is not at work");
   assert.equal(page.row("Worker 4"), undefined, "another bot's helper is not this one's");
-  assert.match(page.row("Worker 1")!.props.subtitle, /^Check the links\nRead 4 pages\nRunning · \d+s$/);
+  assert.match(page.row("Worker 1")!.props.subtitle, /^Check the links\nRead 4 pages\nWorking · \d+s$/);
   assert.match(page.row("Glory")!.props.subtitle, /^Ship the site\nNeeds approval\nNeeds you/);
   assert.deepEqual(await page.press("Worker 1"), ["back", "worker 1"]);
   assert.deepEqual((await open(t, { workers: [worker("3", "done")] })).labels, []);

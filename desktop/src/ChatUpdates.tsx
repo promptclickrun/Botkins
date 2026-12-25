@@ -43,18 +43,8 @@ export function UpdateList({ items, bots, card }: { items: readonly Listed<Messa
   );
 }
 
-export function UpdatesPanel({ open, list, items, earlier, bots, card, close }: {
-  /** Closed it stays in the page, out of sight, so a half-written answer is still there. */
-  open: boolean;
-  /** What waits outside this chat (face/FaceAttention.tsx), answered or opened from here. */
-  list?: ReactNode;
-  items: readonly Listed<Message>[];
-  /** What came too, but isn't counted: answered in the chat, or a routine's with their notifications off. */
-  earlier: readonly Listed<Message>[];
-  bots: readonly Bot[];
-  card: (one: Listed<Message>) => ReactNode;
-  close: () => void;
-}) {
+/** What a pill under the face opens: one glass panel over the chat, with its title and Close. */
+export function PillPanel({ open, title, close, children }: { open: boolean; title: string; close: () => void; children: ReactNode }) {
   const panel = useRef<HTMLDivElement>(null);
   const leave = useRef(close);
   leave.current = close;
@@ -70,8 +60,8 @@ export function UpdatesPanel({ open, list, items, earlier, bots, card, close }: 
     };
     const press = (event: PointerEvent) => {
       const at = event.target as Element;
-      // The pill closes it itself; a menu or dialog a card opened is part of it.
-      if (!panel.current?.contains(at) && !at.closest?.(".face-updates, dialog, [role='dialog'], [role='menu'], [role='listbox']")) leave.current();
+      // Its pill closes it itself, and another opens its own; a menu or dialog a card opened is part of it.
+      if (!panel.current?.contains(at) && !at.closest?.(".face-pills, dialog, [role='dialog'], [role='menu'], [role='listbox']")) leave.current();
     };
     addEventListener("keydown", key);
     addEventListener("pointerdown", press, true);
@@ -81,19 +71,38 @@ export function UpdatesPanel({ open, list, items, earlier, bots, card, close }: 
       if (from?.isConnected) from.focus();
     };
   }, [open]);
+  const closes = "Close " + title[0]!.toLowerCase() + title.slice(1);
   return (
-    <div ref={panel} className="updates-panel" hidden={!open} role="dialog" aria-label="Updates" tabIndex={-1}>
+    <div ref={panel} className="updates-panel" hidden={!open} role="dialog" aria-label={title} tabIndex={-1}>
       <header>
-        <h3>Updates</h3>
-        <button type="button" aria-label="Close updates" title="Close updates" onClick={close}><X size={16} aria-hidden="true" /></button>
+        <h3>{title}</h3>
+        <button type="button" aria-label={closes} title={closes} onClick={close}><X size={16} aria-hidden="true" /></button>
       </header>
-      <div className="updates-scroll">
-        {list}
-        <UpdateList items={items} bots={bots} card={card} />
-        {earlier.length > 0 && <h4>Earlier</h4>}
-        <UpdateList items={earlier} bots={bots} card={card} />
-        {!list && !items.length && !earlier.length && <p className="updates-none">Nothing new. Earlier updates are in Activity.</p>}
-      </div>
+      <div className="updates-scroll">{children}</div>
     </div>
+  );
+}
+
+/** The updates and what else waits, in the panel their pill opens. */
+export function UpdatesPanel({ open, list, items, earlier, bots, card, close }: {
+  /** Closed it stays in the page, out of sight, so a half-written answer is still there. */
+  open: boolean;
+  /** What waits outside this chat (face/FaceAttention.tsx), answered or opened from here. */
+  list?: ReactNode;
+  items: readonly Listed<Message>[];
+  /** What came too, but isn't counted: answered in the chat, or a routine's with their notifications off. */
+  earlier: readonly Listed<Message>[];
+  bots: readonly Bot[];
+  card: (one: Listed<Message>) => ReactNode;
+  close: () => void;
+}) {
+  return (
+    <PillPanel open={open} title="Updates" close={close}>
+      {list}
+      <UpdateList items={items} bots={bots} card={card} />
+      {earlier.length > 0 && <h4>Earlier</h4>}
+      <UpdateList items={earlier} bots={bots} card={card} />
+      {!list && !items.length && !earlier.length && <p className="updates-none">Nothing new. Earlier updates are in Activity.</p>}
+    </PillPanel>
   );
 }

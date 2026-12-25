@@ -272,7 +272,7 @@ test("mobile RunActivity sheet renders InlineMedia for MEDIA: in interim updates
   let requested: string | undefined = "r1";
   let pending = false;
   const { default: RunActivity } = phoneModule("../src/features/chat/RunActivity", {
-    "./workers": { useChatWorkers: () => [], activeWorkersOf: (rows) => rows },
+    "./workers": { useChatWorkers: () => [], useChatWork: () => [], activeWorkersOf: (rows) => rows },
     "./useElapsedClock": { useElapsedClock: () => 0 },
     "./AgentMessageRail": { AgentMessageRail: "AgentMessageRail" },
     "react-native": { ...native, ScrollView: "ScrollView" },

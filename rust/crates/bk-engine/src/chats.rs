@@ -426,6 +426,7 @@ impl Feature for TurnEngine {
 
     fn start(&self, ws: &Arc<Workspace>) {
         tokio::spawn(self.me().watch(ws.clone()));
+        tokio::spawn(self.me().mind_jobs(ws.clone()));
         tokio::spawn(self.me().warm_up(ws.clone()));
         // A minute after the start, the records of sessions nobody has used for a month go.
         let (engine, closing) = (self.me(), ws.closing().clone());

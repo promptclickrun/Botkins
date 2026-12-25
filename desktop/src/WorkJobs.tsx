@@ -1,19 +1,19 @@
 import { ChevronRight, Terminal, TriangleAlert, Users } from "lucide-react";
 import { parseStepInput } from "./activityModel";
 import { isBackground } from "./activityStory";
-import { statusWords, workerCoverage, type ChildWorkRow, type ChildWorkStatus } from "./shared/childWork";
+import { statusWords, workerCoverage, stateOf, type ChildWorkRow, type ChildWorkState } from "./shared/childWork";
 import type { Run } from "./types";
 
 export type WorkJob = {
   id: string;
   label: string;
-  status: ChildWorkStatus;
+  status: ChildWorkState;
   started: number;
   worker?: ChildWorkRow;
   command?: boolean;
 };
 
-function jobStatus(status: string, finished?: number): ChildWorkStatus {
+function jobStatus(status: string, finished?: number): ChildWorkState {
   if (status === "Running" && finished == null) return "running";
   if (status === "Failed") return "failed";
   if (status === "Stopped") return "stopped";
@@ -27,7 +27,12 @@ export function backgroundWork(run: Run, workers: readonly ChildWorkRow[]): Work
   for (const worker of workers) {
     if (worker.runId !== run.id || worker.chatId !== run.chatId || worker.kind === "agent") continue;
     const { id, label, started, status, finished } = worker;
-    jobs.set(id, { id, label, started, worker, status: status === "running" && finished != null ? "done" : status });
+    // Its call's own step is over once it let the command go. Only this row says how the command does.
+    if (worker.kind === "command") {
+      jobs.set(id, { id, label, command: true, started, status });
+      continue;
+    }
+    jobs.set(id, { id, label, started, worker, status: status === "running" && finished != null ? "done" : stateOf(worker) });
   }
   const covered = workerCoverage(run.agents, new Set(jobs.keys()));
   for (const helper of run.agents ?? []) {

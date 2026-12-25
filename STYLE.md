@@ -85,6 +85,7 @@ Confirm every delete, removal, revocation or unpairing, including actions in men
 
 - **Progress** can read `3 of 5 steps`, `Step 2 of 5 · Write tests` or `2 running · 3 of 5 done`.
 - **Measurements** say what they count. Write `62% of weekly left · resets Mon`, and give both numbers for context. Write **Unknown** or **Not available** for a missing reading, never zero.
+- **Work beside the turn** (subagents, teammates, tasks, background commands) is **Working**, **Waiting on you**, **Waiting for review**, **Waiting for** and the task's name, **Queued**, **Finished**, **Failed** or **Stopped**. Only what works now says Working and counts time.
 - **Endings** are **Completed**, **Stopped** or **Needs attention**. Never call a stopped or failed turn Completed. **Synced** is only for a repository the computer has verified.
 - **Reconnecting** replaces any sign of progress. Offer **Try again** once the run's real state is known.
 - **Loading** can use a skeleton or `Loading computers…`. Reserve `You’re all caught up.` for a live, empty list. When offline, say `Reconnect to check pending requests.`

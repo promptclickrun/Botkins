@@ -64,12 +64,12 @@ test("a chat's workers: working first, each newest first; the Threads line says 
   assert.deepEqual(workersOf(list, "c1").map((r) => r.id), ["wait", "run", "old-done"]);
   assert.deepEqual([...workersByChat(list).keys()].sort(), ["c1", "c2"]);
   assert.equal(chatWorkersLine(workersOf(list, "c1")), "1 helper needs you");
-  assert.equal(chatWorkersLine([row({ id: "x" }), row({ id: "y" })]), "2 helpers running");
+  assert.equal(chatWorkersLine([row({ id: "x" }), row({ id: "y" })]), "2 helpers working");
   assert.equal(chatWorkersLine([row({ id: "x", status: "done" })]), "1 helper finished");
   assert.deepEqual(workersOf(undefined, "c1"), []);
 });
 
-test("Activity groups by bot: a bot with a worker waiting on you first; Running hides finished ones", () => {
+test("Activity groups by bot: a bot with a worker waiting on you first; Working hides finished ones", () => {
   const list = [
     row({ id: "g1", botId: "gordie", started: T0 + 50 }),
     row({ id: "a1", botId: "alfie", status: "waiting", started: T0 + 1 }),
@@ -117,7 +117,7 @@ test("ledger formatting shows model + reasoning effort when reported, omits when
       row({ id: "3", status: "done" }),
       row({ id: "4", status: "failed" }),
     ]),
-    "1 running · 1 needs you · 1 done · 1 failed",
+    "1 working · 1 needs you · 1 finished · 1 failed",
   );
   assert.equal(stepDurationWords({ started: T0, finished: T0 + 180 }), "180ms");
   assert.equal(stepDurationWords({ started: T0, finished: T0 + 2400 }), "2s");

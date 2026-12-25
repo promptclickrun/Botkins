@@ -153,7 +153,7 @@ try {
   await expect(chat).toHaveCount(0);
   await expect(page.locator(".chat-main .chat-column").last()).toContainText("A subagent is running the tests.");
   await openWorker();
-  await expect(chat.locator(".chathead small")).toHaveText("Fix relay reconnect · Subagent of Glory");
+  await expect(chat.locator(".chathead-title small")).toHaveText("Fix relay reconnect · Subagent of Glory");
   await chat.locator(".chathead h2").click();
   await page.keyboard.press("Escape");
   await expect(chat).toHaveCount(0);

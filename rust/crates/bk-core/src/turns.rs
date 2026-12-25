@@ -320,6 +320,10 @@ impl Active {
 /// under `pendingMessages`, so a restart loses none.
 pub const QUEUES: &str = "pendingMessages";
 
+/// Of a run: the commands its calls left running in the background, `[{ id, session, label, command?, agentId?, started, status,
+/// finished?, detail? }]`. `id` is the call's, and the status is as a step has it. They can outlive the turn (`bk-engine`'s `jobs`).
+pub const BACKGROUND_JOBS: &str = "backgroundJobs";
+
 /// The waiting messages of a chat.
 pub fn queued<'a>(state: &'a State, chat: &str) -> &'a [Value] {
     state.key(QUEUES).list(chat)

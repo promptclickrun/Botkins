@@ -6,7 +6,7 @@ import { type WorkEnding, type WorkHeld, workEvents, workLine } from "../../../.
 import type { FoldEntry } from "./fold";
 import { classifyStep, isBridgeWrapperTool, isLookupStep } from "./activityModel";
 import { crewOf, isBackground, storySteps } from "./activityStory";
-import { type ChildWorkRow, type ChildWorkStatus, filterRunForWorkerLedger, previewWords, waitingReasonWords, workerTree } from "./childWork";
+import { type ChildWorkRow, type ChildWorkState, type ChildWorkStatus, filterRunForWorkerLedger, latestWords, previewWords, stateOf, waitingReasonWords, workerTree } from "./childWork";
 import { activeCalls } from "./liveMark";
 
 /** One row for work the turn started beside its own: a worker the computer lists, a helper, or a command it left running. */
@@ -17,7 +17,7 @@ export type WorkRow = {
   label: string;
   /** Why it waits, what it is doing, or what it came back with. */
   detail?: string;
-  status: ChildWorkStatus;
+  status: ChildWorkState;
   /** How many workers above it started it. */
   depth: number;
   started: number;
@@ -58,7 +58,8 @@ export function liveEntries(steps: Step[], reasoning: Run["reasoning"], fallback
  */
 export function workRows(run: Run | undefined, workers: readonly ChildWorkRow[]): WorkRow[] {
   if (!run) return [];
-  const mine = workers.filter((row) => row.runId === run.id && row.kind !== "agent");
+  const own = workers.filter((row) => row.runId === run.id && row.kind !== "agent");
+  const mine = own.filter((row) => row.kind !== "command");
   const ids = new Set(mine.map((row) => row.id));
   const rows: WorkRow[] = workerTree(mine).map(({ row, indent }) => ({
     key: "w:" + row.id,
@@ -66,11 +67,17 @@ export function workRows(run: Run | undefined, workers: readonly ChildWorkRow[])
     id: row.id,
     label: row.label,
     detail: waitingReasonWords(row) ?? previewWords(row),
-    status: row.status === "running" && row.finished != null ? "done" : row.status,
+    status: row.status === "running" && row.finished != null ? "done" : stateOf(row),
     depth: indent,
     started: row.started,
     row,
   }));
+  // A command's own step is over once its call let it go. Only this row says how the command does.
+  for (const row of own) {
+    if (row.kind !== "command") continue;
+    ids.add(row.id);
+    rows.push({ key: "c:" + row.id, kind: "command", id: row.id, label: row.label, detail: latestWords(row), status: row.status, depth: 0, started: row.started });
+  }
   for (const member of crewOf(filterRunForWorkerLedger(run, ids))?.members ?? []) {
     if (ids.has(member.id)) continue;
     ids.add(member.id);

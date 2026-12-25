@@ -351,6 +351,7 @@ const DIFFERENCES = {
   "hosts list --json": "the name of this computer comes from the operating system in one host and from the phone link in the other",
   "simulators list --json": "the simulators feature is not in the Rust assembly yet",
   "cache show --json": "the cache feature is not in the Rust assembly yet",
+  "workers show nothing --json": "background commands are in the same list, which came after the JavaScript host was frozen",
   "workspace stats --json": "the size of the folder, and the automation counts of the computer-use feature, differ",
 };
 

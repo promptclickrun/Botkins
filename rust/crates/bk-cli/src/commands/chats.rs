@@ -15,8 +15,9 @@ use bk_base::{Map, Value, js, json};
 /// The commands of `cli/commands/chats.mjs`.
 pub fn commands() -> Vec<(&'static str, Node)> {
     vec![
-        ("workers", Node::group("See, message and stop subagents, teammates and MCP tasks", vec![
-                ("list", Node::leaf("List the workers that run now or ended lately", "botkins workers list [--chat <chat>]", workers_list)
+        ("workers", Node::group("See, message and stop subagents, teammates, tasks and background commands", vec![
+                ("list", Node::leaf("List the workers and background commands that work now or ended lately", "botkins workers list [--chat <chat>]", workers_list)
+                    .details("STATUS is working, waiting on you, waiting for review, waiting for another task, queued, finished, failed or stopped. TIME is how long it worked. The time a task waited isn't in it.")
                     .options(vec![Opt::text("chat", "chat", "Only the workers of this chat")])),
                 ("show", Node::leaf("Show one worker: its task, its steps and its result", "botkins workers show <id>", workers_show)),
                 ("message", Node::leaf("Write to a subagent", "botkins workers message <id> <text>…", workers_message)
@@ -325,17 +326,24 @@ fn chats_sections_set(context: &mut Context) -> Result<i32> {
 fn worker_state(child: &Value) -> String {
     let status = get(child, "status");
     match status.and_then(Value::as_str) {
-        Some("running") => "running".to_owned(),
+        Some("running") => "working".to_owned(),
         Some("waiting") => "waiting on you".to_owned(),
-        Some("done") => "done".to_owned(),
+        Some("review") => "waiting for review".to_owned(),
+        Some("queued") => "queued".to_owned(),
+        Some("held") => "waiting for a task".to_owned(),
+        Some("done") => "finished".to_owned(),
         Some("failed") => "failed".to_owned(),
         Some("stopped") => "stopped".to_owned(),
         _ => jsv::cell(status),
     }
 }
 
-/// How long a worker works: seconds, minutes or hours.
+/// How long a worker worked: seconds, minutes or hours. Nothing for a task its bot hasn't begun.
 fn elapsed(child: &Value) -> String {
+    let parked = matches!(get(child, "status").and_then(Value::as_str), Some("waiting" | "review" | "queued" | "held"));
+    if parked && jsv::number(get(child, "finished")) <= jsv::number(get(child, "started")) {
+        return "-".to_owned();
+    }
     let finished = match get(child, "finished") {
         None | Some(Value::Null) => bk_base::now_ms() as f64,
         finished => jsv::number(finished),
@@ -388,12 +396,15 @@ fn workers_list(context: &mut Context) -> Result<i32> {
     context.print_with(&list, |list| {
         let children = items(Some(list));
         if children.is_empty() {
-            return "No subagent or teammate worker ran lately.".to_owned();
+            return "Nothing worked in the background lately.".to_owned();
         }
         let rows: Vec<Vec<String>> = children
             .iter()
             .map(|child| {
                 let latest = field(get(child, "latest"), "label");
+                // What it waits for says more than the last step it took.
+                let detail = get(child, "detail").filter(|_| matches!(get(child, "status").and_then(Value::as_str), Some("waiting" | "queued" | "held")));
+                let latest = [detail, get(child, "now"), latest].into_iter().flatten().find(|said| !said.is_null());
                 vec![
                     jsv::cell(get(child, "id")),
                     jsv::cell(get(child, "kind")),

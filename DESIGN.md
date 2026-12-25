@@ -258,6 +258,7 @@ Show it with the bot that asked: on its band, at the top of Main and on its prof
 ### Chat
 
 - **What waits.** One pill under the face counts what needs the person and what is new: requests, questions, failures, answers in side threads, feed entries and tucked updates ("2 need you · 3 updates"). It opens one panel, where each is answered or opened. A message is in the chat or in the pill, never both ([chatUpdates.ts](desktop/src/shared/chatUpdates.ts)): one that waits on an answer stays in the chat and isn't counted. With Routines notifications off, a routine's news is under Earlier in the panel and adds nothing to the pill. Nothing from outside the chat is listed over its messages. A request of the chat's own turn stays in the chat.
+- **What runs.** A second pill under the face counts the background commands and subagents that run in the chat: "1 running in background". It is there for as long as one runs, also after the reply and after a restart, and it goes with the last one. Its dot stands still, because this work can take hours. It opens a panel with what each does, how long it has worked, and **Stop**, which asks first. One panel is open at a time ([childWork.ts](desktop/src/shared/childWork.ts)). The bot's own turn isn't in it: the bubble shows that.
 - **Header.** The menu leads, the living face is centered and a small model-family mark trails. Never add an opaque toolbar, a permanent title, a context meter or a model text pill. Todos and Agents may sit beside the mark where they fit; otherwise they go in Chat options.
 - **Scroll.** Rest on a slight accent wash. As content passes under the controls, diffuse it toward the top edge with a mask or a tonal scrim and no visible seam. Test code blocks, bright images and headings under it.
 - **Column.** On desktop, messages, what waits on the person and the composer share one centered column of about 760 px (`--chat-column`). A narrower pane uses its full width.
@@ -286,7 +287,7 @@ Tapping the face in a chat and holding its band on Home open the same profile. C
 - The bubble is the turn's one live indicator, at the natural end of the open reply. It starts as three dots with an accessible "Working" label.
 - When a call starts, its app icon, search globe or bot face appears to the left of the dots. Swap icons in place and keep the dots' beat and the tap target. Drop an icon when its call ends. Don't flash a call that ends at once.
 - Show up to three sources and +N for the calls they don't cover. This never limits the parallel work itself.
-- Tap to open the run's log in the flow, and tap again to close it. The log has ordered steps, owner, status, timing, retry and a way to interject. Never add a second floating activity pill.
+- Tap to open the run's log in the flow, and tap again to close it. The log has ordered steps, owner, status, timing, retry and a way to interject. Never add another floating pill for the turn. **What runs** is only for work that goes on beside it.
 - While reconnecting, say so. Reconcile the run before offering **Try again**. A retry is a new attempt linked to the old one. Never replay a purchase or a message.
 
 ### Finishing a turn

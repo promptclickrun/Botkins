@@ -54,9 +54,11 @@ fn another_computers_snapshot_gets_scoped_ids_as_the_javascript_does() {
 }
 
 #[test]
-fn every_bot_a_turn_names_is_found_in_the_one_view() {
+fn every_bot_and_task_a_turn_names_is_found_in_the_one_view() {
     let snapshot = json!({
         "bots": [{ "id": "gordie", "name": "Gordie" }, { "id": "alfie", "name": "Alfie" }],
+        "chats": [{ "id": "work", "botId": "alfie" }],
+        "tasks": [{ "id": "t", "botId": "alfie", "chatId": "work", "status": "done", "result": "Out." }],
         "runs": [{
             "id": "r1", "chatId": "c1", "botId": "gordie",
             "speakers": ["gordie", "alfie"],
@@ -69,7 +71,7 @@ fn every_bot_a_turn_names_is_found_in_the_one_view() {
                 { "id": "tool", "botId": "node:exec", "fromBotId": "gordie" },
                 { "id": "elsewhere", "botId": "gus", "fromBotId": "gordie", "remote": { "hostId": "h3", "botName": "Gus" } }
             ],
-            "taskHandoffs": [{ "id": "h", "botId": "alfie", "fromBotId": "gordie", "taskId": "t" }]
+            "taskHandoffs": [{ "id": "h", "botId": "alfie", "fromBotId": "gordie", "taskId": "t", "chatId": "work" }, { "id": "no chat yet", "botId": "alfie", "taskId": "t2" }]
         }]
     });
     let out = scope_remote_snapshot(&snapshot, &RemoteMeta { host_id: "cloud", host_name: "Cloud", ..RemoteMeta::default() });
@@ -85,6 +87,11 @@ fn every_bot_a_turn_names_is_found_in_the_one_view() {
         assert_eq!((run.list(key)[0].text("botId"), run.list(key)[0].text("fromBotId")), (Some(alfie), Some(gordie)), "{key}");
     }
     assert!(run.list("calls")[1].at("fromBotId").is_null());
+    let (task, handed) = (&out.list("tasks")[0], &run.list("taskHandoffs")[0]);
+    assert_eq!((handed.text("taskId"), handed.text("chatId")), (task.text("id"), task.text("chatId")));
+    assert_eq!(handed.text("chatId"), out.list("chats")[0].text("id"));
+    assert_eq!(handed.text("id"), Some("h"), "a handoff keeps its own");
+    assert!(run.list("taskHandoffs")[1].at("chatId").is_null());
     // Neither a tool on a computer nor a bot of a third one is a bot of this one. Who asked still is.
     let asks = run.list("teamwork");
     assert_eq!((asks[1].text("botId"), asks[1].text("fromBotId")), (Some("node:exec"), Some(gordie)));

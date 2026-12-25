@@ -22,7 +22,7 @@ import { teamCan } from "./teamAccess";
 import { UpdateHost } from "./UpdateHost";
 import { observeVisibleAnimation } from "./visibleAnimation";
 import { WorkStory } from "./WorkStory";
-import { elapsedWords, isWorking, kindWords, modelWords, reasoningWords, statusWords, WORKER_MESSAGE_CAP, workerChat, workerComposerWords, workersOf, type ChildWorkRow, type WorkerChatItem } from "./shared/childWork";
+import { elapsedWords, isWorking, kindWords, modelWords, reasoningWords, stateOf, statusWords, WORKER_MESSAGE_CAP, workerChat, workerComposerWords, workersOf, type ChildWorkRow, type WorkerChatItem } from "./shared/childWork";
 import type { Run, State } from "./types";
 
 /** What the person was writing to each worker, kept while the window is open: leaving its chat and coming back loses nothing. */
@@ -79,8 +79,8 @@ function AgentsMenu({ row, rows, parentTitle, back, open }: { row: ChildWorkRow;
         <hr role="separator" />
         {rows.map((other) => (
           <button type="button" role="menuitemradio" aria-checked={other.id === row.id} key={other.id} onClick={pick(() => open(other))}>
-            <i className={"cw-dot " + other.status} aria-hidden="true" />
-            <span>{other.label}<small>{statusWords[other.status]}</small></span>
+            <i className={"cw-dot " + stateOf(other)} aria-hidden="true" />
+            <span>{other.label}<small>{statusWords[stateOf(other)]}</small></span>
           </button>
         ))}
       </Glass>
@@ -111,7 +111,7 @@ export function WorkerChat({ state, row, menu, back, open }: { state: State; row
   const requests = state.requests.filter((request) => row.requests?.includes(request.id));
   const effort = reasoningWords(row.reasoningEffort);
   // The newest row's status and words win over a detail read a moment ago.
-  const items = useMemo(() => (detail ? workerChat({ ...detail, status: row.status, ...(row.detail && { detail: row.detail }) }) : []), [detail, row.status, row.detail]);
+  const items = useMemo(() => (detail ? workerChat({ ...detail, status: row.status, state: row.state, ...(row.detail && { detail: row.detail }) }) : []), [detail, row.status, row.state, row.detail]);
   const toolSteps = (detail?.log ?? []).filter((step) => !!step.name || !!step.more);
 
   // The same Chat settings as the parent: how finished work folds, and whether thinking and tool calls show.

@@ -1659,6 +1659,12 @@ impl Session {
                     tokio::spawn(self.clone().finish_goal());
                 }
                 After::Delivered => {}
+                After::LeftRunning { call, shell } => {
+                    let folder = self.lock().engine.as_ref().map(|engine| engine.folder.clone());
+                    if let (Some(folder), Ok(host)) = (folder, self.host()) {
+                        host.note_left(&self.id, call, shell, folder);
+                    }
+                }
                 After::Release => {
                     let turn = self.lock().live.turn.as_ref().map(|turn| turn.id.clone());
                     if let Some(turn) = turn {

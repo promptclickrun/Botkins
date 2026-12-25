@@ -6,7 +6,7 @@
 // plain logic is shared with the phone (src/shared/childWork.ts, src/shared/contextRail.ts).
 import { createContext, memo, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { AtSign, Ban, Bot as BotIcon, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, GitFork, ListTodo, Square, Users, Wrench, X } from "lucide-react";
+import { AtSign, Ban, Bot as BotIcon, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, GitFork, ListTodo, Square, SquareTerminal, Users, Wrench, X } from "lucide-react";
 import { BotAvatar } from "./Avatar";
 import { StepDetailBody, useNow } from "./ChatActivity";
 import { useAsk } from "./Pages";
@@ -17,6 +17,10 @@ import {
   chatWorkersLine,
   childWorkGroups,
   elapsedWords,
+  isOver,
+  stateLine,
+  stateOf,
+  stopWords,
   endedWords,
   isWorking,
   kindWords,
@@ -58,17 +62,18 @@ export function WorkerMark({ row, bots, size = 20 }: { row: ChildWorkRow; bots: 
   if (bot) return <BotAvatar bot={bot} size={size} />;
   return (
     <span className="cw-glyph" style={{ width: size, height: size }} aria-hidden="true">
-      {row.kind === "mcp" ? "M" : row.kind === "teammate" ? "T" : "S"}
+      {row.kind === "command" ? <SquareTerminal size={Math.round(size * 0.62)} /> : row.kind === "mcp" ? "M" : row.kind === "teammate" ? "T" : "S"}
     </span>
   );
 }
 
 export function StatusBadge({ row }: { row: ChildWorkRow }) {
-  return <span className={"badge cw-badge tone-" + statusTone[row.status] + " " + row.status}>{statusWords[row.status]}</span>;
+  const state = stateOf(row);
+  return <span className={"badge cw-badge tone-" + statusTone[state] + " " + state}>{statusWords[state]}</span>;
 }
 
 /** A still dot in the status color: nothing here moves. */
-const Dot = ({ row }: { row: ChildWorkRow }) => <i className={"cw-dot " + row.status} aria-hidden="true" />;
+const Dot = ({ row }: { row: ChildWorkRow }) => <i className={"cw-dot " + stateOf(row)} aria-hidden="true" />;
 
 /** Stop one worker, after a yes. Answers whether it was asked to stop. */
 export function useStopWorker() {
@@ -76,12 +81,7 @@ export function useStopWorker() {
   const [error, setError] = useState<string>();
   const [stopping, setStopping] = useState<string>();
   const stop = async (row: ChildWorkRow, parentName: string) => {
-    const yes = await ask({
-      title: "Stop " + row.label + "?",
-      body: row.kind === "mcp" ? "The server may finish before it receives your request. Check Activity for the outcome." : "It stops where it is, and " + parentName + " gets what it found so far.",
-      confirm: row.kind === "mcp" ? "Request stop" : "Stop helper",
-      danger: true,
-    });
+    const yes = await ask({ ...stopWords(row, parentName), danger: true });
     if (yes === null) return;
     setError(undefined);
     setStopping(row.id);
@@ -103,10 +103,9 @@ export function useStopWorker() {
  * "N finished" line that opens them.
  */
 export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots, selected, open }: { rows: ChildWorkRow[]; bots: Bot[]; selected?: string; open: (row: ChildWorkRow) => void }) {
-  const working = rows.filter(isWorking);
-  const finished = rows.filter((row) => !isWorking(row));
+  const finished = rows.filter(isOver);
   const [unfolded, setUnfolded] = useState(() => finished.some((row) => row.id === selected));
-  const shown = unfolded ? rows : working;
+  const shown = unfolded ? rows : rows.filter((row) => !isOver(row));
   return (
     <ul className="cw-thread-kids" aria-label={chatWorkersLine(rows)}>
       {shown.map((row) => {
@@ -117,7 +116,7 @@ export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots, selected,
               type="button"
               className={"cw-kid" + (row.id === selected ? " selected" : "")}
               aria-current={row.id === selected ? "true" : undefined}
-              aria-label={[row.label, statusWords[row.status], reason].filter(Boolean).join(", ")}
+              aria-label={[row.label, statusWords[stateOf(row)], reason].filter(Boolean).join(", ")}
               title={reason ? row.label + " · " + reason : undefined}
               onClick={() => open(row)}
             >
@@ -149,7 +148,7 @@ export const AGENTS_LIST = "";
 
 /* ------------------------------------------------------------------ the Agents panel */
 
-const KIND_ICONS = { subagent: BotIcon, teammate: Users, helper: Wrench, mcp: Wrench, agent: AtSign, task: ListTodo } as const;
+const KIND_ICONS = { subagent: BotIcon, teammate: Users, helper: Wrench, mcp: Wrench, agent: AtSign, task: ListTodo, command: SquareTerminal } as const;
 
 /** A row's 24px round mark: the worker bot's own Bloub (bare, as Bloubs are shown), or its kind's icon in a circle. */
 function AgentMark({ row, bots }: { row: ChildWorkRow; bots: Bot[] }) {
@@ -168,7 +167,7 @@ function AgentMark({ row, bots }: { row: ChildWorkRow; bots: Bot[] }) {
  * on screen and the window is visible (visibleAnimation.ts); the tick writes the text node in place,
  * so nothing else renders.
  */
-function Elapsed({ row }: { row: ChildWorkRow }) {
+export function Elapsed({ row }: { row: ChildWorkRow }) {
   const ref = useRef<HTMLSpanElement>(null);
   const live = isWorking(row);
   useEffect(() => {
@@ -217,9 +216,9 @@ function AgentCard({ id, row, place, task, parentName }: { id: string; row: Chil
     [row.kind === "mcp" ? "Runs on" : "Model", modelWords(row)],
     ...(effort ? [["Effort", effort] as [string, string]] : []),
     ["Runs on", row.host ?? "This computer"],
-    ["Status", statusWords[row.status] + " · " + elapsedWords(row)],
+    ["Status", stateLine(row)],
   ];
-  const answer = row.status === "failed" || row.status === "stopped" ? row.detail : row.resultPreview;
+  const answer = isOver(row) && (row.status === "failed" || row.status === "stopped") ? row.detail : row.resultPreview;
   return createPortal(
     <div id={id} role="tooltip" className="cw-agent-card" style={{ top: place.top, left: place.left, width: place.width }}>
       <strong className="cw-agent-card-title">{row.label}</strong>
@@ -301,7 +300,7 @@ function AgentRow({ node, bots, parentName, open, stop, stopping }: { node: Work
         type="button"
         className="cw-agent-open"
         aria-describedby={card ? cardId : undefined}
-        aria-label={row.label + ", " + words.status + ", " + words.elapsed + ". " + previewWords(row)}
+        aria-label={[row.label, words.status, words.elapsed].filter(Boolean).join(", ") + ". " + previewWords(row)}
         onClick={() => {
           hide();
           open(row);
@@ -328,8 +327,7 @@ function AgentRow({ node, bots, parentName, open, stop, stopping }: { node: Work
             )}
             <span className={"cw-agent-status tone-" + words.tone}>
               {words.status}
-              <span aria-hidden="true"> · </span>
-              <Elapsed row={row} />
+              {words.elapsed && <><span aria-hidden="true"> · </span><Elapsed row={row} /></>}
             </span>
           </span>
           <span className="cw-agent-l2">
@@ -597,7 +595,7 @@ function WorkerDetailBody({ state, row, back }: { state: State; row: ChildWorkRo
   const steps = detail?.log ?? [];
   const toolSteps = steps.filter((s) => !!s.name || !!s.more);
   // The newest row's status and words win over a detail read a moment ago.
-  const history = useMemo(() => (detail ? workerHistory({ ...detail, status: row.status, ...(row.detail && { detail: row.detail }) }) : []), [detail, row.status, row.detail]);
+  const history = useMemo(() => (detail ? workerHistory({ ...detail, status: row.status, state: row.state, ...(row.detail && { detail: row.detail }) }) : []), [detail, row.status, row.state, row.detail]);
   const working = isWorking(row);
 
   return (
@@ -649,7 +647,7 @@ function WorkerDetailBody({ state, row, back }: { state: State; row: ChildWorkRo
             ))}
             {detail && working && !requests.length && (
               <li className="cw-ev live" aria-live="polite">
-                <i className={"cw-dot " + row.status} aria-hidden="true" />
+                <i className={"cw-dot " + stateOf(row)} aria-hidden="true" />
                 <span className="cw-ev-text">{previewWords(row)}</span>
               </li>
             )}
@@ -717,7 +715,7 @@ export function WorkersTable({ state, open }: { state: State; open: (row: ChildW
     <section className="page-section cw-table-wrap" aria-label="Agents">
       <div className="chip-row" role="group" aria-label="Which helpers">
         <button type="button" className="chip" aria-pressed={filter === "working"} onClick={() => setFilter("working")}>
-          Running<span className="count">{workingCount(state.childWork)}</span>
+          Working<span className="count">{workingCount(state.childWork)}</span>
         </button>
         <button type="button" className="chip" aria-pressed={filter === "recent"} onClick={() => setFilter("recent")}>
           Last day<span className="count">{recent}</span>
@@ -725,7 +723,7 @@ export function WorkersTable({ state, open }: { state: State; open: (row: ChildW
       </div>
       {error && <p role="alert" className="cw-error">{error}</p>}
       {groups.length === 0 ? (
-        <p className="cw-empty">{filter === "working" ? "No subagent or teammate is working now." : "No subagent or teammate worked in the last day."}</p>
+        <p className="cw-empty">{filter === "working" ? "Nothing works in the background now." : "Nothing worked in the background in the last day."}</p>
       ) : (
         <table className="cw-table">
           <colgroup>
