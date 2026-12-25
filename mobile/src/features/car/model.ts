@@ -114,7 +114,7 @@ export function carProblemLine(problem: unknown): string {
   if (/microphone/.test(text)) return CAR_REASONS.microphone;
   if (/couldn't hear that/.test(text)) return CAR_REASONS.unheard;
   if (/revoked|removed this|pair (again|with this)/.test(text)) return CAR_REASONS.revoked;
-  if (/not connected|no longer connected|can't be reached|didn't reach|offline|network|connection|timed out/.test(text)) return CAR_REASONS.offline;
+  if (/not connected|no longer connected|can't be reached|didn't reach|reply was lost|offline|network|connection|timed out/.test(text)) return CAR_REASONS.offline;
   return CAR_REASONS.failed;
 }
 

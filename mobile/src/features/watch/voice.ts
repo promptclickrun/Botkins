@@ -78,7 +78,8 @@ async function connect(attempt: number, target: WatchVoiceTarget) {
   if (useCarCall.getState().on) throw new Error("A call is already open in your car.");
   // A suspended phone can still show "online" for a dead path. Let a fresh sync reconnect before
   // starting a chat or a voice session, since either write can take effect even if its reply is lost.
-  const synced = await syncForPush(12_000);
+  // The call goes to the computer in use, so another one that answers first doesn't count.
+  const synced = await syncForPush(12_000, { host: () => useApp.getState().pairing?.serverId, wanted: () => generation === attempt });
   if (generation !== attempt) return;
   const state = useApp.getState();
   const computer = state.pairing?.serverId;

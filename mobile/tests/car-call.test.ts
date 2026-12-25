@@ -48,7 +48,7 @@ function world({ reachable = true, provider = "openai" as string | null, kept = 
     "@/features/voice/live/session": { LiveSessionController, phoneLiveKit: () => ({}), selectedLiveProvider: () => provider, voiceQuiet: async () => { log.push("quiet"); } },
     "@/features/voice/liveCall": { useLiveCall, useCarCall, endLiveCall: () => { log.push("end phone call"); useLiveCall.setState({ call: null }); } },
     "@/features/voice/native": { audioModule: () => null },
-    "@/features/voice/state": { isVoiceHostActive: () => reachable, voiceCapability: () => true, voicePartsFor: () => useApp.getState().parts, voiceSupported: () => true },
+    "@/features/voice/state": { isVoiceHostActive: () => true, voiceCapability: () => true, voicePartsFor: () => useApp.getState().parts, voiceSupported: () => true },
     "@/features/voice/talk": { useTalk, endTalk: () => log.push("end talk") },
     "@/features/voice/workingSound": { liveWorkingSound: { start: () => log.push("chime"), stop: async () => {}, onSound: () => () => {} }, phoneWorkingLevel: () => "normal" },
     "@/features/watch/voice": { endWatchVoice: () => log.push("end watch") },
@@ -94,11 +94,7 @@ test("a bot without a thread gets its Main chat", async () => {
 
 test("a computer that can't be reached ends in an alert, with no microphone opened", async () => {
   const w = world({ reachable: false });
-  // The wait for the computer is 15 seconds; the clock jumps past it.
-  const real = Date.now;
-  let ahead = 0;
-  Date.now = () => real() + (ahead += 4_000);
-  try { await w.send({ type: "opened", on: false }); await new Promise((resolve) => setTimeout(resolve, 900)); } finally { Date.now = real; }
+  await w.send({ type: "opened", on: false });
   assert.equal(w.controllers.length, 0);
   assert.equal(w.shown.at(-1)!.kind, "team");
   assert.equal(w.shown.at(-1)!.alert, "Your computer can't be reached.");
@@ -116,6 +112,7 @@ test("a call that starts on the phone takes the voice, and the car lets the phon
 test("access that is taken away during a talk ends it", async () => {
   const w = world();
   await w.send({ type: "opened", on: false });
+  w.controllers[0]!.tell({ status: "listening" });
   w.controllers[0]!.tell({ status: "ended", problem: "The computer is no longer connected." });
   assert.equal(w.controllers[0]!.ended, 1);
   assert.equal(w.shown.at(-1)!.alert, "Your computer can't be reached.");

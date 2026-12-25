@@ -1113,6 +1113,10 @@ export class LinkClient {
     if (this.route === "relay") void this.probeDirect(false);
     else this.scheduleProbe();
   }
+  /** Someone waits for this computer: the pause before the next try ends now. A try that is under way goes on. */
+  hurry() {
+    if (!this.resting) this.wakeUp?.();
+  }
   private finishWake(verified = false) {
     this.wakeCheck?.finish(verified);
     this.wakeCheck = null;
