@@ -40,6 +40,8 @@ async fn begun(events: Vec<(&'static str, Value)>, last: &'static str) -> Reply 
     let host = start(folder.path(), &["c"], play);
     let sent = host.send("c", "Choose red or blue.");
     host.until("it takes messages", |host| host.ws.active.get("c").is_some_and(|turn| turn.state().steer.is_some())).await;
+    // The harness says that it takes messages before the reply's first words, and a test's own events come after those.
+    host.until("the reply has begun", |host| host.shown("streams").text("c").is_some_and(|text| !text.is_empty())).await;
     let turn = host.harness.called(call::SEND)[0].text("turn").unwrap().to_owned();
     Reply { host, gate, sent, turn, _folder: folder }
 }
