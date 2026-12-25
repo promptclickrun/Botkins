@@ -125,8 +125,14 @@ async fn download(dir: &Path) -> Result<()> {
     let Some((_, sha256)) = BUILDS.iter().find(|(known, _)| *known == key) else { refuse!("There is no WebKit build for this system ({key}).") };
     let parent = dir.parent().unwrap_or(dir);
     std::fs::create_dir_all(parent).map_err(io)?;
-    let archive = parent.join(format!("{REVISION}.{}.zip", std::process::id()));
-    let staging = parent.join(format!("{REVISION}.{}.partial", std::process::id()));
+    // What a download that was stopped left behind.
+    for left in std::fs::read_dir(parent).map_err(io)?.flatten().filter(|entry| entry.file_name().to_string_lossy().starts_with(&format!("{REVISION}."))) {
+        let _ = std::fs::remove_file(left.path());
+        let _ = std::fs::remove_dir_all(left.path());
+    }
+    let name = bk_base::uuid();
+    let archive = parent.join(format!("{REVISION}.{name}.zip"));
+    let staging = parent.join(format!("{REVISION}.{name}.partial"));
     let result = async {
         fetch(&format!("builds/webkit/{REVISION}/webkit-{key}.zip"), &archive, sha256).await?;
         let (from, to) = (archive.clone(), staging.clone());
@@ -217,37 +223,42 @@ fn io(error: std::io::Error) -> Error {
 mod libraries {
     use super::*;
 
-    /// Sonames the distributions' own lists leave out.
-    const MORE: [(&str, &str); 12] = [
-        ("libavif.so.15", "libavif15"),
-        ("libenchant-2.so.2", "libenchant-2-2"),
-        ("libevent-2.1.so.7", "libevent-2.1-7"),
-        ("libgav1.so.1", "libgav1-1"),
-        ("libgav1.so.2", "libgav1-2"),
-        ("libharfbuzz-icu.so.0", "libharfbuzz-icu0"),
-        ("libhidapi-hidraw.so.0", "libhidapi-hidraw0"),
-        ("libhyphen.so.0", "libhyphen0"),
-        ("libmanette-0.2.so.0", "libmanette-0.2-0"),
-        ("libwayland-server.so.0", "libwayland-server0"),
+    /// Packages whose name doesn't follow from the library's, and that the distributions' lists leave out.
+    const MORE: [(&str, &str); 8] = [
+        ("libSvtAv1Enc.so.1", "libsvtav1enc1d1"),
+        ("libabsl_synchronization.so.20210324", "libabsl20210324"),
+        ("libabsl_synchronization.so.20220623", "libabsl20220623t64"),
+        ("libabsl_synchronization.so.20220623", "libabsl20220623"),
+        ("libabsl_synchronization.so.20240722", "libabsl20240722"),
+        ("libgstcodecparsers-1.0.so.0", "libgstreamer-plugins-bad1.0-0"),
+        ("libgstsdp-1.0.so.0", "libgstreamer-plugins-base1.0-0"),
         ("libxslt.so.1", "libxslt1.1"),
-        ("libyuv.so.0", "libyuv0"),
     ];
 
-    /// The packages that may hold a missing library on this distribution.
+    /// The name Debian gives the package of `libfoo.so.2`: `libfoo2`, or with `t64` on newer releases.
+    fn named(soname: &str) -> Vec<String> {
+        let Some((stem, version)) = soname.split_once(".so.") else { return Vec::new() };
+        let stem = stem.to_lowercase().replace('_', "-");
+        let join = if stem.ends_with(|last: char| last.is_ascii_digit()) { "-" } else { "" };
+        let name = format!("{stem}{join}{}", version.split('.').next().unwrap_or(version));
+        vec![format!("{name}t64"), name]
+    }
+
+    /// The packages that may hold a missing library on this distribution. A name that isn't there is
+    /// passed over when it is fetched.
     pub(super) fn packages(distribution: &str, missing: &BTreeSet<String>) -> BTreeSet<String> {
         let table: Value = serde_json::from_str(include_str!("linux_libs.json")).unwrap_or(Value::Null);
-        let arm = if cfg!(target_arch = "aarch64") { "-arm64" } else { "" };
-        let key = format!("{}-x64", distribution.replace('-', "").trim_end_matches(arm));
-        missing
-            .iter()
-            .filter_map(|soname| {
-                table
-                    .at(&key)
-                    .text(soname)
-                    .map(str::to_owned)
-                    .or_else(|| MORE.iter().find(|(known, _)| known == soname).map(|(_, package)| (*package).to_owned()))
-            })
-            .collect()
+        let key = format!("{}-x64", distribution.replace('-', ""));
+        let mut out = BTreeSet::new();
+        for soname in missing {
+            if let Some(package) = table.at(&key).text(soname) {
+                out.insert(package.to_owned());
+                continue;
+            }
+            let known: Vec<String> = MORE.iter().filter(|(library, _)| library == soname).map(|(_, package)| (*package).to_owned()).collect();
+            out.extend(if known.is_empty() { named(soname) } else { known });
+        }
+        out
     }
 
     /// The libraries the build asks for that the loader can't find.
@@ -278,15 +289,17 @@ mod libraries {
         let browser = dir.join("minibrowser-wpe");
         let distribution = distribution(&std::fs::read_to_string("/etc/os-release").unwrap_or_default());
         let mut tried = BTreeSet::new();
+        let mut own_lists = false;
         let mut lacking = missing(&browser).await?;
         while !lacking.is_empty() {
             let wanted: Vec<String> = packages(distribution, &lacking).into_iter().filter(|package| tried.insert(package.clone())).collect();
             if wanted.is_empty() {
                 break;
             }
-            fetch_packages(&browser, &wanted).await?;
+            fetch_packages(&browser, &wanted, &mut own_lists).await?;
             lacking = missing(&browser).await?;
         }
+        let _ = std::fs::remove_dir_all(browser.join("apt"));
         if !lacking.is_empty() {
             let names: Vec<String> = lacking.into_iter().collect();
             refuse!("WebKit can't run on this computer. It needs these libraries: {}.", names.join(", "));
@@ -294,14 +307,45 @@ mod libraries {
         Ok(())
     }
 
+    /// `apt-get`, with the computer's package lists or with ones of our own in `lists`.
+    fn apt(lists: Option<&Path>) -> Command {
+        let mut command = Command::new("apt-get");
+        if let Some(dir) = lists {
+            for (option, folder) in [("Dir::State::Lists", "lists"), ("Dir::Cache", "cache")] {
+                command.arg("-o").arg(format!("{option}={}", dir.join(folder).display()));
+            }
+        }
+        command.kill_on_drop(true);
+        command
+    }
+
+    async fn download_one(into: &Path, package: &str, lists: Option<&Path>) -> bool {
+        apt(lists).args(["download", "-q", package]).current_dir(into).output().await.is_ok_and(|done| done.status.success())
+    }
+
+    /// Lists of our own, fetched without root: the computer's are often older than its mirror.
+    async fn refresh(dir: &Path) -> bool {
+        let made = std::fs::create_dir_all(dir.join("lists/partial")).and_then(|()| std::fs::create_dir_all(dir.join("cache/archives/partial")));
+        made.is_ok() && apt(Some(dir)).args(["update", "-q"]).output().await.is_ok_and(|done| done.status.success())
+    }
+
     /// `apt-get download` and `dpkg-deb -x`, then the libraries are copied beside the build's own.
-    async fn fetch_packages(browser: &Path, packages: &[String]) -> Result<()> {
+    async fn fetch_packages(browser: &Path, packages: &[String], own_lists: &mut bool) -> Result<()> {
         let debs = browser.join("debs");
+        let lists = browser.join("apt");
         let _ = std::fs::remove_dir_all(&debs);
         std::fs::create_dir_all(debs.join("root")).map_err(io)?;
+        let mut failed = Vec::new();
         for package in packages {
-            // A package that isn't there (another release's name) is passed over.
-            let _ = Command::new("apt-get").args(["download", "-q", package]).current_dir(&debs).output().await;
+            if !download_one(&debs, package, own_lists.then_some(lists.as_path())).await {
+                failed.push(package);
+            }
+        }
+        if !failed.is_empty() && !*own_lists && refresh(&lists).await {
+            *own_lists = true;
+            for package in failed {
+                download_one(&debs, package, Some(&lists)).await;
+            }
         }
         for entry in std::fs::read_dir(&debs).map_err(io)?.flatten() {
             if entry.path().extension().is_some_and(|end| end == "deb") {
@@ -355,8 +399,10 @@ mod tests {
 
     #[test]
     fn missing_libraries_name_their_packages() {
-        let missing: BTreeSet<String> = ["libxslt.so.1", "libgav1.so.2", "libnothing.so.9"].map(str::to_owned).into();
-        assert_eq!(libraries::packages("ubuntu-26.04", &missing), ["libgav1-2", "libxslt1.1"].map(str::to_owned).into());
+        let missing: BTreeSet<String> =
+            ["libxslt.so.1", "libgstvideo-1.0.so.0", "libgav1.so.0", "libabsl_synchronization.so.20210324"].map(str::to_owned).into();
+        let wanted = ["libabsl20210324", "libgav1-0", "libgav1-0t64", "libgstreamer-plugins-base1.0-0", "libxslt1.1"];
+        assert_eq!(libraries::packages("ubuntu-22.04", &missing), wanted.map(str::to_owned).into());
     }
 
     #[test]
