@@ -25,6 +25,7 @@ export const native = (toasts: unknown[][] = []) => ({
     __esModule: true, default: { View: "AnimatedView" }, FadeIn: chain, ReduceMotion: { System: "system" },
     useSharedValue: (value: number) => ({ value }), useAnimatedStyle: () => ({}), useReducedMotion: () => false, withTiming: (value: number) => value, withSequence: (value: number) => value,
   },
+  "react-native-safe-area-context": { SafeAreaProvider: ({ children }: { children: ReactNode }) => children },
   "react-native-worklets": { scheduleOnRN: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args) },
   "expo-linear-gradient": { LinearGradient: "LinearGradient" },
   "expo-image": { Image: "Image" },

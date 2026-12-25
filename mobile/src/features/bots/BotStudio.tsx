@@ -4,10 +4,11 @@
 // Leaving without Save, by Cancel, Back or a link elsewhere, offers the look back.
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { Shuffle, Sparkles, Undo2 } from "lucide-react-native";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type GestureResponderEvent, type LayoutChangeEvent, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardAvoidingView, useKeyboardState } from "react-native-keyboard-controller";
+import { SafeAreaProvider } from "react-native-safe-area-context";
 import Animated, { ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withTiming } from "react-native-reanimated";
 import { type BotkinLook, cleanLook, colorsOf, CUSTOM, headName, hostLook, layersOf, type LookOptions, lookOf, randomLook, resolveLook, sameLook } from "@/data/botLook";
 import type { FourColors } from "@/data/lookTemplates";
@@ -77,8 +78,7 @@ const sizeOf = (set: (box: Box) => void) => (event: LayoutChangeEvent) => {
   set({ width, height });
 };
 
-/** `hostId` is the computer the bot is on, which draws and keeps generated faces. */
-export function Studio({ saved, restored, options, busy, save, close, discard, hostId, modal }: {
+type StudioProps = {
   saved: BotkinLook;
   /** A look left earlier, taken back with its undo steps. */
   restored?: Draft<BotkinLook>;
@@ -88,12 +88,31 @@ export function Studio({ saved, restored, options, busy, save, close, discard, h
   save: (look: BotkinLook) => unknown;
   close: () => void;
   discard?: (draft: Draft<BotkinLook>) => void;
+  /** The computer the bot is on, which draws and keeps generated faces. */
   hostId?: string | null;
-  /** Over a sheet, as in New bot: the page covers it in a modal of its own. */
-  modal?: boolean;
-}) {
-  const { colors } = useTheme();
+};
+
+/** `modal` is for over a sheet, as in New bot: the page covers it in a modal of its own. */
+export function Studio({ modal, ...props }: StudioProps & { modal?: boolean }) {
   const reduceMotion = useReducedMotion();
+  const back = useRef(() => {});
+  const page = (
+    // A full-screen page takes the view the app's safe area is measured on out of the window, so
+    // after a rotation the app's own numbers are stale here. This one measures the page itself.
+    <SafeAreaProvider>
+      <Page {...props} backRef={back} />
+    </SafeAreaProvider>
+  );
+  if (!modal) return page;
+  return (
+    <Modal visible animationType={reduceMotion ? "fade" : "slide"} presentationStyle="fullScreen" supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]} onRequestClose={() => back.current()}>
+      <GestureHandlerRootView style={{ flex: 1 }}>{page}</GestureHandlerRootView>
+    </Modal>
+  );
+}
+
+function Page({ saved, restored, options, busy, save, close, discard, hostId, backRef }: StudioProps & { backRef: RefObject<() => void> }) {
+  const { colors } = useTheme();
   const [draft, setDraft] = useState(() => restored ?? startDraft(saved));
   const [tab, setTab] = useState<StudioTab>("colors");
   const [part, setPart] = useState(-1);
@@ -134,6 +153,9 @@ export function Studio({ saved, restored, options, busy, save, close, discard, h
     if (flow.shown) flow.close();
     return true;
   }, flow.shown || !!busy);
+  useLayoutEffect(() => {
+    backRef.current = back;
+  });
 
   const gone = useRef(false);
   const latest = useRef({ draft, saved, discard });
@@ -279,13 +301,13 @@ export function Studio({ saved, restored, options, busy, save, close, discard, h
     />
   );
 
-  const page = (
+  return (
     <View
       accessibilityViewIsModal
       onAccessibilityEscape={back}
       style={{ flex: 1, backgroundColor: colors.canvas, paddingTop: safe.y, paddingLeft: safe.x, paddingRight: Math.max(0, window.width - safe.x - safe.width) }}
     >
-      <KeyboardAvoidingView behavior="padding" automaticOffset style={{ flex: 1 }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         {/* Over an open fold each control stays on one page. */}
         <View style={{ flexDirection: "row", paddingTop: space.sm, paddingBottom: 6 }}>
           <View style={[{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.lg }, book ? { width: book.first.width } : { flex: 1 }]}>
@@ -353,12 +375,5 @@ export function Studio({ saved, restored, options, busy, save, close, discard, h
       </KeyboardAvoidingView>
       <FaceMarket open={market} close={() => setMarket(false)} supported={!!options.capabilities?.includes("downloadable-faces-v1")} select={(head) => change((from) => ({ ...from, head }))} />
     </View>
-  );
-
-  if (!modal) return page;
-  return (
-    <Modal visible animationType={reduceMotion ? "fade" : "slide"} presentationStyle="fullScreen" supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]} onRequestClose={back}>
-      <GestureHandlerRootView style={{ flex: 1 }}>{page}</GestureHandlerRootView>
-    </Modal>
   );
 }
