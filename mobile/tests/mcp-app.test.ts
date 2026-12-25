@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import type { McpAppView } from "../src/link/types";
-import { createMcpHost, deliver, inlineFit, MCP_APP_MEASURE, MCP_APP_REST, MCP_APPS_PROTOCOL, mcpAppCsp, mcpAppPage, mcpAppUrl, resultLinks, unusable, VIEW_MAX } from "../src/features/chat/mcpApp";
+import { createMcpHost, deliver, inlineFit, MCP_APP_MEASURE, MCP_APP_REST, MCP_APP_SCRIPTS, MCP_APPS_PROTOCOL, mcpAppCsp, mcpAppPage, mcpAppUrl, resultLinks, unusable, VIEW_MAX } from "../src/features/chat/mcpApp";
 
 const VIEW: McpAppView = {
   id: "card",
@@ -226,6 +226,9 @@ test("the page has the app's policy first, with only the https and wss origins t
   assert.ok(page.includes("<body><!doctype html><html><head><script>/* view */"));
   assert.equal(deliver({ a: "</script>" }), 'window.__botkinsMcp("{\\"a\\":\\"</script>\\"}");true;');
   assert.ok(!/<template shadowrootmode/i.test(mcpAppPage({ ...VIEW, html: '<template shadowrootmode="open"><iframe></iframe></template>' }, "")), "no shadow root from markup hides a frame");
+  const early = mcpAppPage(VIEW, "/* guard */", MCP_APP_SCRIPTS);
+  assert.ok(early.indexOf("/* guard */") < early.indexOf(MCP_APP_SCRIPTS) && early.indexOf(MCP_APP_SCRIPTS) < early.indexOf("<body>"), "the host's scripts are in the head");
+  assert.ok(!/<\/script|<!--/i.test(MCP_APP_SCRIPTS), "nothing in them can end their own tag early");
 });
 
 test("each page has a web address of its own that leads nowhere, so libraries can tell their own files apart", () => {
