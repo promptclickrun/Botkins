@@ -353,7 +353,6 @@ export default function RootLayout() {
               {/* A chat's todos (src/features/chat/TodoSheet.tsx): half height, drags up to see the whole list. */}
               <Stack.Screen name="chat/todos" options={half} />
               <Stack.Screen name="bot/new" options={tall} />
-              <Stack.Screen name="bots" options={destination} />
               <Stack.Screen name="bot/agents" options={tall} />
               <Stack.Screen name="bot/takeover" options={tall} />
               <Stack.Screen name="bot/[id]/index" options={destination} />

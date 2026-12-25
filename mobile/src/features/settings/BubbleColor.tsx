@@ -6,8 +6,8 @@ import { View } from "react-native";
 import { AGENT_BUBBLE_SWATCHES } from "@/features/chat/agentBubble";
 import { useSettings } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { ColorPicker, Loading, Sheet, space, THEMES } from "@/ui";
-import { isHexColor } from "./computer";
+import { ColorPicker, Loading, Sheet, space, THEMES, useTheme } from "@/ui";
+import { computerColors, isHexColor } from "./computer";
 
 // The themes' own bubbles, light and dark, as swatches.
 const SWATCHES = [...new Set(THEMES.flatMap((theme) => [theme.light.bubble, theme.dark.bubble]))];
@@ -17,17 +17,20 @@ export default function BubbleColor() {
   const { target } = useLocalSearchParams<{ target?: string }>();
   const isAgent = target === "agent";
   const appearance = useSettings()?.appearance;
+  const { dark } = useTheme();
   const bubble = isAgent ? appearance?.agentBubble : appearance?.bubble;
   const [hex, setHex] = useState<string>();
   const title = isAgent ? "Default bubble color" : "Bubble color";
-  if (bubble === undefined)
+  if (!appearance || bubble === undefined)
     return (
       <Sheet title={title}>
         <Loading />
       </Sheet>
     );
   const swatches = isAgent ? AGENT_SWATCHES : SWATCHES;
-  const shown = hex ?? (isHexColor(bubble) ? bubble : swatches[0]);
+  // "theme" is not a color: show the one the computer draws, your bubble or a bot's plain surface.
+  const theme = computerColors(appearance, dark);
+  const shown = hex ?? (isHexColor(bubble) ? bubble : isAgent ? theme.surface : theme.bubble);
   return (
     <Sheet title={title} action="Done" onAction={() => router.back()} scroll={false}>
       <View style={{ gap: space.lg }}>

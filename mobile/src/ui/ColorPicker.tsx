@@ -38,9 +38,11 @@ export type ColorPickerProps = {
 
 const percent = (unit: number) => Math.round(unit * 100) + "%";
 
-export function ColorPicker({ value, onChange, onCommit, swatches = [], onDragging, label }: ColorPickerProps) {
+export function ColorPicker({ value: given, onChange, onCommit, swatches = [], onDragging, label }: ColorPickerProps) {
   const { colors, control } = useTheme();
-  const start = hexToHsv(isHex(value) ? value : "#000000");
+  // Themes write their colors in capitals. Read either case, so every part here shows the same color.
+  const value = parseHex(given) ?? "#000000";
+  const start = hexToHsv(value);
   const h = useSharedValue(start.h);
   const s = useSharedValue(start.s);
   const v = useSharedValue(start.v);
@@ -60,7 +62,7 @@ export function ColorPicker({ value, onChange, onCommit, swatches = [], onDraggi
   });
 
   useEffect(() => {
-    if (!isHex(value) || value === said.current) return;
+    if (value === said.current) return;
     said.current = value;
     const next = hexToHsv(value, { h: h.value, s: s.value });
     h.value = next.h;
@@ -159,7 +161,7 @@ export function ColorPicker({ value, onChange, onCommit, swatches = [], onDraggi
     setHeight(squareHeight(event.nativeEvent.layout.width));
   };
 
-  const shown = [...new Set(swatches.filter(isHex))].slice(0, 12);
+  const shown = [...new Set(swatches.map(parseHex).filter(isHex))].slice(0, 12);
 
   return (
     <View style={{ gap: space.lg }}>

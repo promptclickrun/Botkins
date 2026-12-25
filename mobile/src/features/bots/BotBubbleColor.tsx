@@ -10,8 +10,6 @@ import { usePrefs } from "@/state/prefs";
 import { useApp } from "@/state/store";
 import { BotAvatar, ColorPicker, EmptyState, Group, Loading, radius, Row, Sheet, space, T, Tap, useTheme } from "@/ui";
 
-const SWATCH_HEXES = AGENT_BUBBLE_SWATCHES.map((swatch) => swatch.hex);
-
 export default function BotBubbleColor() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const bot = useBot(id);
@@ -34,7 +32,6 @@ export default function BotBubbleColor() {
 
   const selected = isValidHexColor(draft) ? draft.toLowerCase() : null;
   const preview = resolveAgentBubble(selected, defaultBubbleColor, colors.surface, colors.ink);
-  const pickerHex = selected ?? (isValidHexColor(defaultBubbleColor) ? defaultBubbleColor : SWATCH_HEXES[1]);
 
   const save = (next: string | null) => {
     const clean = next && isValidHexColor(next) ? next.toLowerCase() : null;
@@ -114,7 +111,7 @@ export default function BotBubbleColor() {
 
         <ColorPicker
           label="Custom bubble color"
-          value={pickerHex}
+          value={preview.backgroundColor}
           onDragging={setDragging}
           onChange={(next) => setDraft(next)}
           onCommit={(next) => save(next)}

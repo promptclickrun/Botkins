@@ -149,3 +149,12 @@ test("no tab bar, drawer or start screen is left to be stranded in", () => {
   for (const file of files) assert.ok(!/\(tabs\)|\/drawer\.tsx$/.test(file), file);
   assert.doesNotMatch(layout, /NativeTabs|StartPrompt|name="drawer"/);
 });
+
+// A development build stops at launch when the root stack declares a name twice. A release build doesn't.
+test("the root stack names each screen once", () => {
+  const written = [...layout.matchAll(/<Stack\.Screen\s+name="([^"]+)"/g)].map(match => match[1]);
+  const lists = [...layout.matchAll(/\[((?:"[^"]+"(?:, )?)+)\]\.map\(name => <Stack\.Screen /g)];
+  const names = [...written, ...lists.flatMap(match => [...match[1].matchAll(/"([^"]+)"/g)].map(name => name[1]))];
+  assert.equal(written.length + lists.length, layout.split("<Stack.Screen").length - 1, "every declaration is read");
+  assert.deepEqual(names.filter((name, index) => names.indexOf(name) !== index), []);
+});
