@@ -173,7 +173,7 @@ function Colors(props: StudioPanelProps) {
   const chips = [{ index: -1, name: "Sets" }, ...PARTS.map((name, index) => ({ index, name })).filter(({ index }) => has[index])];
   return (
     <View style={{ flex: 1 }}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ flexGrow: 1, gap: 6, paddingHorizontal: 16 }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ flexGrow: 1, gap: 4, paddingHorizontal: 10 }}>
         {chips.map((chip) => {
           const on = chip.index === open;
           return (
@@ -185,7 +185,7 @@ function Colors(props: StudioPanelProps) {
               accessibilityRole="radio"
               accessibilityLabel={chip.index < 0 ? "Color sets" : chip.name + " color, " + four[chip.index].slice(1).toUpperCase()}
               accessibilityState={{ selected: on, checked: on }}
-              style={{ flexGrow: 1, minHeight: TARGET, paddingHorizontal: 10, borderRadius: TARGET / 2, borderWidth: 2, borderColor: on ? colors.ink : colors.line, backgroundColor: on ? colors.sunken : "transparent", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5 }}
+              style={{ flexGrow: 1, minHeight: TARGET, paddingHorizontal: 6, borderRadius: TARGET / 2, borderWidth: 2, borderColor: on ? colors.ink : colors.line, backgroundColor: on ? colors.sunken : "transparent", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4 }}
             >
               {chip.index >= 0 && !side && <View style={{ width: 13, height: 13, borderRadius: 7, backgroundColor: four[chip.index], borderWidth: StyleSheet.hairlineWidth, borderColor: colors.lineStrong }} />}
               <T variant="footnote" weight="700" numberOfLines={1} maxFontSizeMultiplier={1.3}>
