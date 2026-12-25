@@ -1961,7 +1961,7 @@ function ChatViewBody({
     if (m.projectCard || (!card && isAgentMessage(m))) return handoffRow(m, loadedFrom + index, entryIndex);
     return isAnswerReceipt(m, chat.messages[index - 1]) ? (
       <div
-        key={`timeline-message-${index}`}
+        key={`timeline-message-${loadedFrom + index}`}
         id={`message-${chat.id}-${loadedFrom + index}`}
         data-mid={`${chat.id}-${loadedFrom + index}`}
         data-entry-index={entryIndex}
@@ -1977,7 +1977,7 @@ function ChatViewBody({
       data-entry-index={entryIndex}
       data-settled={settledAt(entryIndex)}
       className={card ? "task-message" : messageClass(m, chat.messages, index)}
-      key={`timeline-message-${index}`}
+      key={`timeline-message-${loadedFrom + index}`}
       onContextMenu={e => messageMenu(e, m, loadedFrom + index)}
     >
       {card ? null : m.role === "assistant" ? (
@@ -2062,6 +2062,7 @@ function ChatViewBody({
     for (const { message, index } of related) placed[index] = message;
     const timelineEvents = orderedRunEvents(orderedRun, placed, {
       includeReplies: group,
+      from: loadedFrom,
       includeHelperSteps: false,
       updates: showUpdates,
       thinking: showThinking,
@@ -2085,7 +2086,7 @@ function ChatViewBody({
         kind: "interim-canvas",
         at,
         order: order + 0.5,
-        key: "interim-canvas-" + index,
+        key: "interim-canvas-" + (loadedFrom + index),
         body,
         fold: null,
         details: null,
@@ -2221,7 +2222,7 @@ function ChatViewBody({
         {group ? groupTranscript : !folded ? events.map((event) => <Fragment key={event.key}>{event.body}</Fragment>) : personBody}
         {/* Botkins gave the bot more turns in this run by itself: said just before the reply it kept going for. */}
         {!group && keptLine(run) && <div className="timeline-kept">{keptLine(run)}</div>}
-        {!group && reply.map(({ message, index }) => <Fragment key={index}>{index === lastReplyIndex && fold}{timelineMessage(message, index, undefined, entryIndex)}</Fragment>)}
+        {!group && reply.map(({ message, index }) => <Fragment key={loadedFrom + index}>{index === lastReplyIndex && fold}{timelineMessage(message, index, undefined, entryIndex)}</Fragment>)}
         {lastReplyIndex === undefined && fold}
         {live && hasText && showUpdates && (work !== "off" || streamingAnswer) && (
           <article className="assistant live">

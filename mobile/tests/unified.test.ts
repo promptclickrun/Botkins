@@ -1404,3 +1404,20 @@ test("usageFilterForHost and exportBotIdForHost safely handle scoped botIds on s
   assert.equal(exportBotIdForHost("alfie", { exportHostId: "host-b", primaryId: "host-a" }), "");
   assert.equal(exportBotIdForHost("alfie", { exportHostId: undefined, primaryId: "host-a" }), "alfie");
 });
+
+test("a turn of another computer names its bots by their ids in the one view", () => {
+  const parts = sampleParts("b");
+  const turn = {
+    ...parts.runs![0], botId: "bot-b",
+    teamwork: [
+      { id: "ask", botId: "helper", fromBotId: "bot-b", message: "", status: "answered", started: 1 },
+      { id: "tool", botId: "node:exec", fromBotId: "bot-b", message: "", status: "answered", started: 2 },
+      { id: "elsewhere", botId: "gus", fromBotId: "bot-b", message: "", status: "answered", started: 3, remote: { hostId: "third", hostName: "Third", botName: "Gus" } },
+    ],
+  };
+  const scoped = scopePartsForHost({ ...parts, runs: [turn] }, "second", "Second", "main");
+  const [run] = scoped.runs as { teamwork: { botId: string; fromBotId: string }[] }[];
+  assert.deepEqual(run.teamwork.map((ask) => ask.fromBotId), Array(3).fill(scopeId("second", "bot-b")));
+  // Neither a tool on a computer nor a bot of a third one is a bot of this one.
+  assert.deepEqual(run.teamwork.map((ask) => ask.botId), [scopeId("second", "helper"), "node:exec", "gus"]);
+});

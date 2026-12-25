@@ -57,6 +57,23 @@ fn scope_fields_in(object: &mut Map, key: &str, keys: &[&str], s: Scope) {
     }
 }
 
+/// The bots a turn names besides its own. The window finds each by its id in the one view, and calls one it can't find "A bot".
+fn scope_run_bots(run: &mut Map, s: Scope) {
+    scope_list(run, "speakers", s);
+    for key in ["steps", "reasoning", "failures"] {
+        each_object(run, key, |one| scope_fields(one, &["botId"], s));
+    }
+    for key in ["calls", "teamwork", "taskHandoffs"] {
+        each_object(run, key, |one| {
+            scope_fields(one, &["fromBotId"], s);
+            // A tool that ran on a computer ("node:…") is no bot, and one asked on a third computer isn't this one's.
+            if !one.at("botId").as_str().is_some_and(|id| id.starts_with("node:")) && !json::truthy(one.at("remote")) {
+                scope_fields(one, &["botId"], s);
+            }
+        });
+    }
+}
+
 /// A bot that wrote or changed something in a channel. Goals, people and guests keep their ids: they are named with their channel.
 fn scope_channel_author(author: &mut Value, s: Scope) {
     if let Value::Object(author) = author
@@ -361,6 +378,7 @@ pub fn scope_remote_snapshot(snapshot: &Value, remote: &RemoteMeta) -> Value {
     let mut runs = each_item(snap, "runs");
     for run in &mut runs {
         scope_fields(run, &["id", "chatId", "botId"], s);
+        scope_run_bots(run, s);
         if json::truthy(run.at("delivery").at("chatId")) {
             scope_fields_in(run, "delivery", &["chatId"], s);
         }

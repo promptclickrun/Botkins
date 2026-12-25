@@ -54,6 +54,44 @@ fn another_computers_snapshot_gets_scoped_ids_as_the_javascript_does() {
 }
 
 #[test]
+fn every_bot_a_turn_names_is_found_in_the_one_view() {
+    let snapshot = json!({
+        "bots": [{ "id": "gordie", "name": "Gordie" }, { "id": "alfie", "name": "Alfie" }],
+        "runs": [{
+            "id": "r1", "chatId": "c1", "botId": "gordie",
+            "speakers": ["gordie", "alfie"],
+            "steps": [{ "id": "s1", "botId": "alfie" }, { "id": "s2" }],
+            "reasoning": [{ "id": "t1", "botId": "alfie" }],
+            "failures": [{ "botId": "alfie", "detail": "No." }],
+            "calls": [{ "id": "c", "botId": "alfie", "fromBotId": "gordie" }, { "id": "by a person", "botId": "alfie" }],
+            "teamwork": [
+                { "id": "ask", "botId": "alfie", "fromBotId": "gordie" },
+                { "id": "tool", "botId": "node:exec", "fromBotId": "gordie" },
+                { "id": "elsewhere", "botId": "gus", "fromBotId": "gordie", "remote": { "hostId": "h3", "botName": "Gus" } }
+            ],
+            "taskHandoffs": [{ "id": "h", "botId": "alfie", "fromBotId": "gordie", "taskId": "t" }]
+        }]
+    });
+    let out = scope_remote_snapshot(&snapshot, &RemoteMeta { host_id: "cloud", host_name: "Cloud", ..RemoteMeta::default() });
+    let ids: Vec<&str> = out.list("bots").iter().filter_map(|bot| bot.text("id")).collect();
+    let [gordie, alfie] = ids[..] else { panic!("two bots") };
+    let run = &out.list("runs")[0];
+    assert_eq!(run.at("speakers"), &json!([gordie, alfie]));
+    assert_eq!(run.list("steps")[0].text("botId"), Some(alfie));
+    assert!(run.list("steps")[1].at("botId").is_null());
+    assert_eq!(run.list("reasoning")[0].text("botId"), Some(alfie));
+    assert_eq!(run.list("failures")[0].text("botId"), Some(alfie));
+    for key in ["calls", "teamwork", "taskHandoffs"] {
+        assert_eq!((run.list(key)[0].text("botId"), run.list(key)[0].text("fromBotId")), (Some(alfie), Some(gordie)), "{key}");
+    }
+    assert!(run.list("calls")[1].at("fromBotId").is_null());
+    // Neither a tool on a computer nor a bot of a third one is a bot of this one. Who asked still is.
+    let asks = run.list("teamwork");
+    assert_eq!((asks[1].text("botId"), asks[1].text("fromBotId")), (Some("node:exec"), Some(gordie)));
+    assert_eq!((asks[2].text("botId"), asks[2].text("fromBotId")), (Some("gus"), Some(gordie)));
+}
+
+#[test]
 fn the_unified_state_is_composed_as_the_javascript_does() {
     let golden = load("snapshots");
     for (index, case) in golden.list("compose").iter().enumerate() {
