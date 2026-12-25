@@ -2,7 +2,7 @@
 //! (so a derived source can name them), and the bank for curation (`upkeep-staging.mjs`).
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -15,7 +15,7 @@ use bk_memory::{
 
 use super::{
     jsonl::{add_text_hashes, erase_keys, parse_lines_lenient},
-    paths::{assert_no_symlinks, read_bytes},
+    paths::{Stamp, assert_no_symlinks, read_bytes, slow},
 };
 
 const BANK_FILES: [&str; 5] = ["world.jsonl", "experience.jsonl", "opinion.jsonl", "rule.jsonl", "reflection.jsonl"];
@@ -32,25 +32,6 @@ fn entries(dir: &Path, folder: &Path) -> Vec<(String, PathBuf, fs::FileType)> {
         .collect()
 }
 
-fn each_jsonl_in(dir: &Path, folder: &Path, visit: &mut dyn FnMut(&[u8])) {
-    for (name, path, kind) in entries(dir, folder) {
-        if kind.is_file()
-            && name.ends_with(".jsonl")
-            && let Some(bytes) = read_bytes(&path, None)
-        {
-            visit(&bytes);
-        }
-    }
-}
-
-fn each_jsonl_file(dir: &Path, file: &Path, visit: &mut dyn FnMut(&[u8])) {
-    if let Ok(safe) = assert_no_symlinks(dir, file)
-        && let Some(bytes) = read_bytes(&safe, None)
-    {
-        visit(&bytes);
-    }
-}
-
 /// The bot folders of `memory/`: names that are bot ids, not the owner's.
 fn bot_folders(dir: &Path) -> Vec<(String, PathBuf)> {
     entries(dir, &dir.join("memory"))
@@ -64,128 +45,150 @@ fn goal_folders(dir: &Path) -> Vec<PathBuf> {
     entries(dir, &dir.join("goals")).into_iter().filter(|(_, _, kind)| kind.is_dir()).map(|(_, path, _)| path).collect()
 }
 
-/// Every continuity JSONL store on the host.
-fn for_each_continuity_jsonl(dir: &Path, visit: &mut dyn FnMut(&[u8])) {
-    let owner = dir.join("memory").join(OWNER_SCOPE);
-    each_jsonl_in(dir, &owner.join("bank"), visit);
-    each_jsonl_in(dir, &owner.join("people"), visit);
-    each_jsonl_in(dir, &owner.join("groups"), visit);
-    each_jsonl_file(dir, &owner.join("goal-leads.jsonl"), visit);
-    for (_, bot) in bot_folders(dir) {
-        each_jsonl_in(dir, &bot.join("daily"), visit);
-        each_jsonl_file(dir, &bot.join("alignment").join("repairs.jsonl"), visit);
-        each_jsonl_file(dir, &bot.join("traces.jsonl"), visit);
-        each_jsonl_file(dir, &bot.join("goal-leads.jsonl"), visit);
-    }
-    for goal in goal_folders(dir) {
-        each_jsonl_file(dir, &goal.join("progress.jsonl"), visit);
-    }
+/// Whose a store is.
+#[derive(Clone, Debug, PartialEq)]
+enum Whose {
+    /// The owner's bank.
+    Bank,
+    /// The other stores of the owner.
+    Owner,
+    /// What a bot wrote down on a day.
+    Daily(String),
+    /// The other stores of a bot.
+    Bot(String),
+    /// The progress of a goal.
+    Goal,
 }
 
-/// The hashes of every text that was erased, anywhere (§4.5).
-pub fn collect_all_erased_hashes(dir: &Path, host_key: &str) -> HashSet<String> {
-    let keys = erase_keys(dir, host_key);
-    let mut hashes = HashSet::new();
-    for_each_continuity_jsonl(dir, &mut |bytes| {
-        for row in parse_lines_lenient(&String::from_utf8_lossy(bytes)) {
-            if row.at("tombstone").text("reason") != Some("erased") {
-                continue;
-            }
-            if let Some(hash) = row.filled("textHash") {
-                hashes.insert(hash.to_owned());
-            }
-            add_text_hashes(&mut hashes, row.at("text"), &keys);
-        }
-    });
-    for (_, bot) in bot_folders(dir) {
-        let Some(bytes) = read_bytes(&bot.join("alignment").join("state.json"), Some(dir)) else { continue };
-        let Ok(parsed) = serde_json::from_slice::<Value>(&bytes) else { continue };
-        for row in parsed.list("items") {
-            if row.at("tombstone").text("reason") != Some("erased") {
-                continue;
-            }
-            if let Some(hash) = row.filled("textHash") {
-                hashes.insert(hash.to_owned());
-            }
-            add_text_hashes(&mut hashes, row.at("text"), &keys);
-        }
-    }
-    hashes
-}
-
-/// The ids of every live entry a derived source may name.
-pub fn collect_live_entry_ids(dir: &Path, bot_id: Option<&str>) -> HashSet<String> {
-    let mut ids = HashSet::new();
-    let mut scan = |bytes: &[u8]| {
-        for row in parse_lines_lenient(&String::from_utf8_lossy(bytes)) {
-            if let Some(id) = row.filled("id")
-                && !bk_base::json::truthy(row.at("tombstone"))
-            {
-                ids.insert(id.to_owned());
-            }
+/// Every store of the host that holds entries: the JSONL files, and each bot's `alignment/state.json`.
+fn stores(dir: &Path) -> Vec<(PathBuf, Whose)> {
+    let mut found = Vec::new();
+    let all_in = |found: &mut Vec<(PathBuf, Whose)>, folder: PathBuf, whose: Whose| {
+        let files = entries(dir, &folder).into_iter().filter(|(name, _, kind)| kind.is_file() && name.ends_with(".jsonl"));
+        found.extend(files.map(|(_, path, _)| (path, whose.clone())));
+    };
+    let one = |found: &mut Vec<(PathBuf, Whose)>, file: PathBuf, whose: Whose| {
+        if let Ok(safe) = assert_no_symlinks(dir, &file) {
+            found.push((safe, whose));
         }
     };
     let owner = dir.join("memory").join(OWNER_SCOPE);
-    each_jsonl_in(dir, &owner.join("bank"), &mut scan);
-    each_jsonl_in(dir, &owner.join("people"), &mut scan);
-    each_jsonl_in(dir, &owner.join("groups"), &mut scan);
-    each_jsonl_file(dir, &owner.join("goal-leads.jsonl"), &mut scan);
-    match bot_id.filter(|id| is_bot_id(id)) {
-        Some(bot) => {
-            let folder = dir.join("memory").join(bot);
-            each_jsonl_in(dir, &folder.join("daily"), &mut scan);
-            each_jsonl_file(dir, &folder.join("alignment").join("repairs.jsonl"), &mut scan);
-            each_jsonl_file(dir, &folder.join("traces.jsonl"), &mut scan);
-            each_jsonl_file(dir, &folder.join("goal-leads.jsonl"), &mut scan);
-            let state = read_bytes(&folder.join("alignment").join("state.json"), Some(dir));
-            if let Some(bytes) = state
-                && let Ok(parsed) = serde_json::from_slice::<Value>(&bytes)
-            {
-                for row in parsed.list("items") {
-                    if let Some(id) = row.filled("id")
-                        && !bk_base::json::truthy(row.at("tombstone"))
-                    {
-                        ids.insert(id.to_owned());
-                    }
-                }
-            }
-        }
-        None => {
-            for (_, folder) in bot_folders(dir) {
-                each_jsonl_in(dir, &folder.join("daily"), &mut scan);
-            }
+    all_in(&mut found, owner.join("bank"), Whose::Bank);
+    all_in(&mut found, owner.join("people"), Whose::Owner);
+    all_in(&mut found, owner.join("groups"), Whose::Owner);
+    one(&mut found, owner.join("goal-leads.jsonl"), Whose::Owner);
+    for (id, bot) in bot_folders(dir) {
+        all_in(&mut found, bot.join("daily"), Whose::Daily(id.clone()));
+        for file in ["alignment/repairs.jsonl", "alignment/state.json", "traces.jsonl", "goal-leads.jsonl"] {
+            one(&mut found, bot.join(file), Whose::Bot(id.clone()));
         }
     }
-    let mut goals = Vec::new();
     for goal in goal_folders(dir) {
-        each_jsonl_file(dir, &goal.join("progress.jsonl"), &mut |bytes| goals.push(bytes.to_vec()));
+        one(&mut found, goal.join("progress.jsonl"), Whose::Goal);
     }
-    for bytes in goals {
-        for row in parse_lines_lenient(&String::from_utf8_lossy(&bytes)) {
-            if let Some(id) = row.filled("id")
-                && !bk_base::json::truthy(row.at("tombstone"))
-            {
-                ids.insert(id.to_owned());
-            }
-        }
-    }
-    ids
+    found
 }
 
-/// The owner's bank entries, for the demotion check of the curation pass.
-pub fn read_owner_bank_entries(dir: &Path) -> Vec<Value> {
-    let folder = dir.join("memory").join(OWNER_SCOPE).join("bank");
-    let Ok(safe) = assert_no_symlinks(dir, &folder) else { return Vec::new() };
-    if !safe.exists() {
-        return Vec::new();
+/// What a validation needs of one store.
+struct Store {
+    stamp: Stamp,
+    whose: Whose,
+    /// The hashes of the texts that were erased from it.
+    erased: HashSet<String>,
+    /// The ids of its live entries.
+    live: Vec<String>,
+    /// Its entries, when they were asked for.
+    entries: Vec<Value>,
+}
+
+impl Store {
+    fn read(path: &Path, stamp: Stamp, whose: Whose, keys: &[String], keep: bool) -> Option<Self> {
+        slow();
+        let bytes = read_bytes(path, None)?;
+        let rows = if path.extension().is_some_and(|kind| kind == "json") {
+            serde_json::from_slice::<Value>(&bytes).ok()?.list("items").to_vec()
+        } else {
+            parse_lines_lenient(&String::from_utf8_lossy(&bytes))
+        };
+        let (mut erased, mut live) = (HashSet::new(), Vec::new());
+        for row in &rows {
+            if row.at("tombstone").text("reason") == Some("erased") {
+                erased.extend(row.filled("textHash").map(str::to_owned));
+                add_text_hashes(&mut erased, row.at("text"), keys);
+            }
+            if !bk_base::json::truthy(row.at("tombstone")) {
+                live.extend(row.filled("id").map(str::to_owned));
+            }
+        }
+        Some(Self { stamp, whose, erased, live, entries: if keep { rows } else { Vec::new() } })
     }
-    let mut out = Vec::new();
-    for file in BANK_FILES {
-        if let Some(bytes) = read_bytes(&safe.join(file), Some(dir)) {
-            out.extend(parse_lines_lenient(&String::from_utf8_lossy(&bytes)));
+}
+
+/// What the stores of the whole data folder say. They are many and can be large: read them while the state is free, and
+/// [`Self::refresh`] them with the state, which reads again only the files that somebody wrote in between.
+pub struct Stores {
+    dir: PathBuf,
+    host_key: String,
+    /// Whether the entries of the owner's bank are kept, for [`Self::bank`].
+    keep_bank: bool,
+    /// The keys that erased text is hashed with.
+    pub keys: Vec<String>,
+    held: HashMap<PathBuf, Store>,
+}
+
+impl Stores {
+    pub fn read(dir: &Path, host_key: &str, keep_bank: bool) -> Self {
+        let mut stores = Self { dir: dir.to_owned(), host_key: host_key.to_owned(), keep_bank, keys: Vec::new(), held: HashMap::new() };
+        stores.refresh();
+        stores
+    }
+
+    /// Reads what isn't as it was: a file with another size, time or number, and all of them when the erase key changed.
+    pub fn refresh(&mut self) {
+        let keys = erase_keys(&self.dir, &self.host_key);
+        let mut before = std::mem::take(&mut self.held);
+        if keys != self.keys {
+            before.clear();
+            self.keys = keys;
+        }
+        for (path, whose) in stores(&self.dir) {
+            // Before the file is read, so that a write in the middle of it shows the next time.
+            let Some(stamp) = Stamp::of(&path) else { continue };
+            let store = match before.remove(&path).filter(|store| store.stamp == stamp) {
+                Some(store) => Some(store),
+                None => {
+                    let keep = self.keep_bank && whose == Whose::Bank;
+                    Store::read(&path, stamp, whose, &self.keys, keep)
+                }
+            };
+            if let Some(store) = store {
+                self.held.insert(path, store);
+            }
         }
     }
-    out
+
+    /// The hashes of every text that was erased, anywhere (§4.5).
+    pub fn erased(&self) -> HashSet<String> {
+        self.held.values().flat_map(|store| store.erased.iter().cloned()).collect()
+    }
+
+    /// The ids of every live entry a derived source may name: the owner's, the goals', and those of this bot, or of the days of
+    /// every bot when there is none.
+    pub fn live_ids(&self, bot_id: Option<&str>) -> HashSet<String> {
+        let bot_id = bot_id.filter(|id| is_bot_id(id));
+        let named = |whose: &Whose| match (whose, bot_id) {
+            (Whose::Bank | Whose::Owner | Whose::Goal, _) | (Whose::Daily(_), None) => true,
+            (Whose::Daily(id) | Whose::Bot(id), Some(bot)) => id == bot,
+            (Whose::Bot(_), None) => false,
+        };
+        self.held.values().filter(|store| named(&store.whose)).flat_map(|store| store.live.iter().cloned()).collect()
+    }
+
+    /// The owner's bank entries, for the demotion check of the curation pass.
+    pub fn bank(&self) -> Vec<Value> {
+        let file = |name: &str| self.held.iter().find(|(path, store)| store.whose == Whose::Bank && path.file_name().is_some_and(|file| file == name));
+        BANK_FILES.iter().filter_map(|name| file(name)).flat_map(|(_, store)| store.entries.iter().cloned()).collect()
+    }
 }
 
 /// Whether the curation pass may take a line out of MEMORY.md: only when a live bank entry says the same
