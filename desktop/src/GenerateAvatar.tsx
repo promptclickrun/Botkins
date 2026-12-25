@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, RotateCcw, Sparkles } from "lucide-react";
+import { RotateCcw, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { BotAvatar } from "./Avatar";
@@ -59,9 +59,11 @@ export function useSavedAvatars(hostId?: string) {
 }
 
 /** It takes over Bot Studio's panel; the portrait goes to `stage`, where the big bot stands. */
-export function GenerateAvatar({ host: { id: hostId, canRefine }, look, cancel, saved, stage, escape }: {
+export function GenerateAvatar({ host: { id: hostId, canRefine }, look, name, cancel, saved, stage, escape }: {
   host: AvatarHost;
   look: BotLook;
+  /** The current character's name, under it on the stage. */
+  name?: string;
   cancel: () => void;
   saved: (entry: AvatarEntry) => void;
   stage?: HTMLElement | null;
@@ -161,15 +163,22 @@ export function GenerateAvatar({ host: { id: hostId, canRefine }, look, cancel, 
 
   const portrait = (
     <div className="avatar-portrait" aria-live="polite">
-      {working && !refining ? <div className="avatar-placeholder"><Sparkles size={32} /></div>
+      {working && !refining ? <><div className="avatar-placeholder" /><strong>Drawing…</strong></>
         : result || refining ? <><img src={current.preview} alt={current.name} /><strong>{current.name} <small>New</small></strong></>
-        : <BotAvatar look={look} size={120} animated={false} />}
+        : <><BotAvatar look={look} size={320} animated={false} /><strong>{name}</strong><span>Current look</span></>}
     </div>
   );
   return (
     <>
       {stage ? createPortal(portrait, stage) : portrait}
       <form className="avatar-panel" aria-label="Generate avatar" onSubmit={e => { e.preventDefault(); void (result ? save() : generate()); }}>
+        <footer className="avatar-foot">
+          <button type="button" className="set-button" disabled={saving} onClick={stopOrClose}>{working && current ? "Stop" : "Cancel"}</button>
+          {result && <button type="button" className="set-button" disabled={!text.trim() || saving} onClick={() => void generate()}><RotateCcw size={16} />Try again</button>}
+          <button type="submit" className="set-button primary" disabled={working || saving || (!result && !text.trim())}>
+            {saving ? "Saving…" : result ? "Use this" : refining ? "Refining…" : working ? "Generating…" : phase === "error" ? "Try again" : "Generate"}
+          </button>
+        </footer>
         <div className="avatar-drawing-body">
           <h3>Generate avatar</h3>
           <label className="avatar-description">
@@ -185,23 +194,16 @@ export function GenerateAvatar({ host: { id: hostId, canRefine }, look, cancel, 
             <div>{STEPS.map((label, i) => <i className={i <= step ? "done" : ""} key={label} />)}</div>
           </div>}
           {error && <div role="alert">{phase === "error" && <strong>Couldn't draw that one. </strong>}{error}</div>}
-          {result && <div className="avatar-history">
-            <button type="button" className="set-button" disabled={!text.trim() || saving} onClick={() => void generate()}><RotateCcw size={16} />Try again</button>
+          {result && (tries.length > 1 || canRefine) && <div className="avatar-history">
+            {tries.length > 1 && tries.map((made, i) => (
+              <button type="button" key={made.token} disabled={saving} aria-pressed={i === index} aria-label={`Try ${i + 1} of ${tries.length}, ${made.name}`} onClick={() => { setUnchanged(false); setError(""); setIndex(i); }}>
+                <img src={made.preview} alt="" />
+              </button>
+            ))}
             {canRefine && <button type="button" className="set-button" disabled={saving} onClick={() => void generate(true)}><Sparkles size={16} />Refine</button>}
-            {tries.length > 1 && <>
-              <button type="button" disabled={!index || saving} aria-label="Previous avatar" onClick={() => { setUnchanged(false); setError(""); setIndex(index - 1); }}><ChevronLeft size={18} /></button>
-              <span>{index + 1} of {tries.length}</span>
-              <button type="button" disabled={index === tries.length - 1 || saving} aria-label="Next avatar" onClick={() => { setUnchanged(false); setError(""); setIndex(index + 1); }}><ChevronRight size={18} /></button>
-            </>}
           </div>}
           {!working && !error && <p role="status">{unchanged ? "The model kept this drawing as it is." : result ? "A face you use comes first under Character, here and on paired phones." : "Describe one character. Botkins adds the eyes and expressions."}</p>}
         </div>
-        <footer className="avatar-foot">
-          <button type="button" className="set-button" disabled={saving} onClick={stopOrClose}>{working && current ? "Stop" : "Cancel"}</button>
-          <button type="submit" className="set-button primary" disabled={working || saving || (!result && !text.trim())}>
-            {saving ? "Saving…" : result ? "Use this" : refining ? "Refining…" : working ? "Generating…" : phase === "error" ? "Try again" : "Generate"}
-          </button>
-        </footer>
       </form>
     </>
   );

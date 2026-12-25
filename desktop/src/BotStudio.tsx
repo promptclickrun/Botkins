@@ -37,12 +37,18 @@ function rove(e: KeyboardEvent<HTMLElement>) {
   const items = [...e.currentTarget.querySelectorAll<HTMLElement>("[role=radio], [role=tab]")];
   const at = items.indexOf(document.activeElement as HTMLElement);
   if (at < 0) return;
-  const columns = Math.max(1, items.filter((item) => item.offsetTop === items[0].offsetTop).length);
+  /** The choice nearest below (1) or above (-1). Other cells can share the grid, so rows are measured. */
+  const row = (way: 1 | -1) => {
+    const beyond = items.filter((item) => (item.offsetTop - items[at].offsetTop) * way > 0);
+    const top = beyond.at(way > 0 ? 0 : -1)?.offsetTop;
+    const distance = (item: HTMLElement) => Math.abs(item.offsetLeft - items[at].offsetLeft);
+    return items.indexOf(beyond.filter((item) => item.offsetTop === top).sort((a, b) => distance(a) - distance(b))[0]);
+  };
   const next =
     e.key === "ArrowRight" ? at + 1
     : e.key === "ArrowLeft" ? at - 1
-    : e.key === "ArrowDown" ? at + columns
-    : e.key === "ArrowUp" ? at - columns
+    : e.key === "ArrowDown" ? row(1)
+    : e.key === "ArrowUp" ? row(-1)
     : e.key === "Home" ? 0
     : e.key === "End" ? items.length - 1
     : -1;
@@ -52,11 +58,12 @@ function rove(e: KeyboardEvent<HTMLElement>) {
   items[next].click();
 }
 
-/** A group where one choice is on, moved through with the arrow keys. */
-function Choices<T extends string | number>({ label, className, items, value, onChange }: { label: string; className: string; items: { id: T; name: string; label?: string; art?: ReactNode }[]; value: T | undefined; onChange: (id: T) => void }) {
+/** A group where one choice is on, moved through with the arrow keys. `before` and `after` share its grid. */
+function Choices<T extends string | number>({ label, className, items, value, onChange, before, after }: { label: string; className: string; items: { id: T; name: string; label?: string; art?: ReactNode }[]; value: T | undefined; onChange: (id: T) => void; before?: ReactNode; after?: ReactNode }) {
   const none = !items.some((item) => item.id === value);
-  return (
-    <div className={className} role="radiogroup" aria-label={label} onKeyDown={rove}>
+  const framed = !!(before || after);
+  const group = (
+    <div className={framed ? "bs-group" : className} role="radiogroup" aria-label={label} onKeyDown={rove}>
       {items.map((item, index) => {
         const on = item.id === value;
         return (
@@ -66,6 +73,14 @@ function Choices<T extends string | number>({ label, className, items, value, on
           </button>
         );
       })}
+    </div>
+  );
+  if (!framed) return group;
+  return (
+    <div className={className}>
+      {before}
+      {group}
+      {after}
     </div>
   );
 }
@@ -79,23 +94,22 @@ function ColorCode({ value, onEnter }: { value: string; onEnter: (hex: string) =
     if (hex && hex !== value) onEnter(hex);
   };
   return (
-    <label className="bs-code">
-      <span>Color code</span>
-      <input
-        value={typed ?? value.toUpperCase()}
-        spellCheck={false}
-        autoComplete="off"
-        maxLength={7}
-        aria-invalid={typed !== undefined && !parseHex(typed) ? true : undefined}
-        onChange={(e) => setTyped(e.target.value)}
-        onBlur={done}
-        onKeyDown={(e) => {
-          if (e.key !== "Enter") return;
-          e.preventDefault();
-          done();
-        }}
-      />
-    </label>
+    <input
+      className="bs-code"
+      aria-label="Color code"
+      value={typed ?? value.toUpperCase()}
+      spellCheck={false}
+      autoComplete="off"
+      maxLength={7}
+      aria-invalid={typed !== undefined && !parseHex(typed) ? true : undefined}
+      onChange={(e) => setTyped(e.target.value)}
+      onBlur={done}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        done();
+      }}
+    />
   );
 }
 
@@ -259,7 +273,7 @@ function Studio({ draft, setDraft, characters: bundled = HEADS, downloads = true
 
       <div className="bs-panel">
         {generating && generator ? (
-          <GenerateAvatar key={generator.id} host={generator} look={value} stage={stage} escape={escape} cancel={() => setGenerating(false)} saved={(entry) => {
+          <GenerateAvatar key={generator.id} host={generator} look={value} name={name} stage={stage} escape={escape} cancel={() => setGenerating(false)} saved={(entry) => {
             library.add(entry);
             change({ head: entry.id, palette: "original" });
             setGenerating(false);
@@ -282,15 +296,24 @@ function Studio({ draft, setDraft, characters: bundled = HEADS, downloads = true
                     label="Character"
                     className="bs-tiles"
                     value={value.head}
+                    before={generator && (
+                      <button type="button" aria-label="Generate a character" onClick={() => setGenerating(true)}>
+                        <i className="bs-round" aria-hidden="true"><Sparkles size={22} /></i>
+                        <span>Generate</span>
+                      </button>
+                    )}
+                    after={(
+                      <button type="button" aria-label="Get more characters" aria-expanded={market} onClick={() => setMarket(!market)}>
+                        <i className="bs-round" aria-hidden="true"><Plus size={24} /></i>
+                        <span>Get more</span>
+                      </button>
+                    )}
                     items={[
                       ...library.rows.map((row) => ({ id: row.id, name: row.name, art: <BotAvatar look={{ head: row.id, palette: "original" }} size={64} badge={false} /> })),
                       ...characters.map((item) => ({ id: item.id, name: item.name, art: <BotAvatar look={{ ...value, head: item.id }} size={64} badge={false} /> })),
                     ]}
                     onChange={(id) => pick(library.rows.some((row) => row.id === id) ? { head: id, palette: "original" } : { ...value, head: id })}
                   />
-                  <button type="button" className="set-button bs-more" aria-expanded={market} onClick={() => setMarket(!market)}>
-                    <Plus size={16} />Get more
-                  </button>
                   {market && <FaceMarket supported={downloads} select={(id) => change({ ...value, head: id })} />}
                 </>
               )}
@@ -337,11 +360,11 @@ function Studio({ draft, setDraft, characters: bundled = HEADS, downloads = true
                           setRecent((list) => recentColors(list, hex));
                           pick(inPart(value, open, hex));
                         }}
+                        after={<ColorCode key={open} value={colors[open]} onEnter={(hex) => {
+                          setRecent((list) => recentColors(list, hex));
+                          pick(inPart(value, open, hex));
+                        }} />}
                       />
-                      <ColorCode key={open} value={colors[open]} onEnter={(hex) => {
-                        setRecent((list) => recentColors(list, hex));
-                        pick(inPart(value, open, hex));
-                      }} />
                       <ColorSliders
                         key={"sliders" + open}
                         label={PARTS[open]}

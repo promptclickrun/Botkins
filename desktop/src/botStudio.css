@@ -50,7 +50,7 @@ dialog.bot-studio:not([open]) {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(320px, min(46%, 480px));
+  grid-template-columns: minmax(0, 1fr) minmax(320px, min(48%, 620px));
   grid-template-rows: minmax(0, 1fr);
 }
 .bs-stage {
@@ -124,9 +124,8 @@ dialog.bot-studio:not([open]) {
   font-weight: 700;
 }
 .bs-tabs button[aria-selected="true"] {
-  background: var(--raised);
-  color: var(--ink);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.18);
+  background: var(--ink);
+  color: var(--canvas);
 }
 .bs-scroll {
   flex: 1;
@@ -162,9 +161,17 @@ dialog.bot-studio:not([open]) {
   color: var(--ink);
   font-weight: 700;
 }
-.bs-more {
-  align-self: center;
-  flex: none;
+.bs-group {
+  display: contents;
+}
+.bs-round {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: var(--sunken);
+  color: var(--ink);
 }
 .bs-parts {
   display: flex;
@@ -196,13 +203,13 @@ dialog.bot-studio:not([open]) {
 .bs-swatches {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  align-items: center;
   flex: none;
 }
 .bs-swatches button {
-  width: 42px;
-  height: 42px;
-  padding: 4px;
+  width: 46px;
+  height: 46px;
+  padding: 5px;
   border-radius: 50%;
 }
 .bs-swatches button[aria-checked="true"] {
@@ -215,28 +222,22 @@ dialog.bot-studio:not([open]) {
   border-radius: 50%;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 20%, transparent);
 }
-.bs-code {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-size: calc(13px * var(--text-scale));
-  font-weight: 600;
-}
-.bot-studio .bs-code input {
-  width: 108px;
-  padding: 6px 12px;
+.bot-studio input.bs-code {
+  width: 104px;
+  height: 40px;
+  margin-left: 6px;
+  padding: 0 10px;
   border-radius: 999px;
   font-family: var(--font-mono);
   font-size: calc(13px * var(--text-scale));
   text-align: center;
 }
-.bot-studio .bs-code input[aria-invalid="true"] {
+.bot-studio input.bs-code[aria-invalid="true"] {
   border-color: var(--danger);
 }
 .bs-sliders {
   display: grid;
-  gap: 6px;
+  gap: 2px;
   flex: none;
 }
 .bs-sliders label {
@@ -252,7 +253,7 @@ dialog.bot-studio:not([open]) {
 .bot-studio .bs-sliders input[type="range"] {
   appearance: none;
   width: 100%;
-  height: 32px;
+  height: 46px;
   margin: 0;
   padding: 0;
   border: 0;
@@ -260,15 +261,15 @@ dialog.bot-studio:not([open]) {
   cursor: pointer;
 }
 .bs-sliders input::-webkit-slider-runnable-track {
-  height: 20px;
+  height: 28px;
   border-radius: 999px;
   background: var(--track);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 15%, transparent);
 }
 .bs-sliders input::-webkit-slider-thumb {
   appearance: none;
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 36px;
   margin-top: -4px;
   border-radius: 50%;
   border: 4px solid #fff;

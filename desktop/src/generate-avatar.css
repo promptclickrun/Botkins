@@ -13,10 +13,11 @@
   text-align: center;
   overflow-wrap: anywhere;
 }
-.avatar-portrait > img, .avatar-placeholder { width: min(260px, 30vw, 40vh); height: min(260px, 30vw, 40vh); object-fit: contain; }
+.avatar-portrait > img, .avatar-portrait > .bot-avatar, .avatar-placeholder { width: min(320px, 32vw, 46vh); height: min(320px, 32vw, 46vh); object-fit: contain; }
+.avatar-portrait > span:last-child { color: var(--muted); font-size: calc(13px * var(--text-scale)); }
 .avatar-portrait strong { font-size: calc(20px * var(--text-scale)); }
 .avatar-portrait small { font-size: calc(12px * var(--text-scale)); padding: 4px 9px; background: var(--surface); color: var(--ink); border-radius: 18px; }
-.avatar-placeholder { display: grid; place-items: center; background: var(--surface); border-radius: 50%; color: var(--muted); }
+.avatar-placeholder { box-sizing: border-box; border: 2px dashed var(--muted); border-radius: 50%; transform: scale(.62); }
 .avatar-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .avatar-drawing-body { display: flex; flex-direction: column; gap: 14px; padding: 18px 20px; overflow-y: auto; }
 .avatar-drawing-body h3 { margin: 0; font-size: calc(20px * var(--text-scale)); }
@@ -26,13 +27,16 @@
 .avatar-ideas button { background: var(--sunken); font-size: calc(14px * var(--text-scale)); }
 .avatar-drawing-body p, .avatar-description small, .avatar-history span, .avatar-progress span { color: var(--muted); margin: 0; font-weight: 400; font-size: calc(13px * var(--text-scale)); }
 .avatar-panel [role=alert] { overflow-wrap: anywhere; color: var(--danger); }
-.avatar-history button:not(.set-button) { padding: 8px; }
-.avatar-history button[aria-label="Previous avatar"] { margin-left: auto; }
+.avatar-panel .avatar-history button[aria-pressed] { padding: 3px; border-radius: 16px; }
+.avatar-history button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--ink); }
+.avatar-history img { width: 56px; height: 56px; display: block; }
 .avatar-progress { display: grid; grid-template-columns: 1fr auto; gap: 12px; }
 .avatar-progress div { grid-column: 1/-1; display: flex; gap: 6px; }
 .avatar-progress i { flex: 1; background: var(--line); height: 5px; border-radius: 9px; }
 .avatar-progress .done { background: var(--ink); }
-.avatar-foot { display: flex; gap: 8px; margin-top: auto; padding: 14px 20px 18px; }
+.avatar-foot { display: flex; gap: 8px; padding: 14px 16px 0; }
+/* A narrow window has its tabs at the bottom, and these take their place. */
+@media (max-width: 679px) { .avatar-foot { order: 1; margin-top: auto; padding: 14px 16px 18px; } }
 .avatar-foot button { min-height: 44px; min-width: 102px; }
 .avatar-foot .primary { flex: 1; }
 @media (prefers-reduced-motion: no-preference) {

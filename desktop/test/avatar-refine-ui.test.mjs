@@ -75,7 +75,7 @@ test("Studio keeps the selected preview during refinement and can save the origi
   await button("Refine").click();
   await page.getByText("Rejected drawing").waitFor();
   await button("Refine").click();
-  await button("Previous avatar").click();
+  await button("Try 1 of 2, Bee 2").click();
   await button("Use this").click();
   await page.waitForFunction(() => !!window.saved);
   assert.equal(await page.evaluate(() => window.saved.name), "Bee 2");
