@@ -479,6 +479,90 @@ pub fn secure_frames(data: &Value) -> Vec<Option<[f64; 4]>> {
     collect_nodes(data).into_iter().filter(|node| node.secure).map(|node| places.get(&node.token).copied()).collect()
 }
 
+/// A password field of a Mac's window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SecretField {
+    /// Its number in the tree.
+    pub index: i64,
+    /// What the app calls it, never what it holds.
+    pub name: Option<String>,
+    /// Whether it is in a web page, which isn't told of a value that is set through accessibility.
+    pub web: bool,
+    /// The address of the page it is in, without what follows a `?` or a `#`.
+    pub page: Option<String>,
+    /// How many characters it shows. None when that is its hint: an empty field of a web page gives its placeholder as its value.
+    pub shown: usize,
+}
+
+/// The address of the page that a row of a window is in: that of the web area nearest above it.
+fn page_of(rows: &HashMap<i64, &Value>, row: &Value) -> Option<String> {
+    let mut at = row.whole("parent_index");
+    for _ in 0..rows.len() {
+        let above = rows.get(&at?)?;
+        if above.text("role") == Some("AXWebArea") {
+            return above.text("url").map(|url| url.split(['?', '#']).next().unwrap_or_default().to_owned());
+        }
+        at = above.whole("parent_index");
+    }
+    None
+}
+
+/// The password fields of a window that a Mac's driver has read as text and as rows (`tree_format: "both"`). Only the rows say which
+/// fields those are, by their subrole: the text calls each one a text field, like any other. So they are written into the text, by the
+/// name AppKit has for them, and the rows are dropped: they say again what the text says, and what a field holds. A page can write what
+/// looks like a line of its own into the text, so only what is returned here says that a field is one for passwords. `None` for an answer
+/// without a text: there the rows are all there is.
+pub fn take_secret_fields(data: &mut Value) -> Option<Vec<SecretField>> {
+    static ROW: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\s*-\s*\[([0-9]+)\] )").expect("a fixed pattern"));
+    let markdown = data.text("tree_markdown")?.to_owned();
+    let said = |row: &Value, key: &str| row.text(key).map(js::one_line).filter(|text| !text.is_empty());
+    let mut fields = Vec::new();
+    let mut lines: HashMap<String, String> = HashMap::new();
+    let rows: HashMap<i64, &Value> = data.list("elements").iter().filter_map(|row| Some((row.whole("element_index")?, row))).collect();
+    for row in data.list("elements").iter().filter(|row| is_secure_node(row)) {
+        let Some(index) = row.whole("element_index") else { continue };
+        let name = ["title", "description", "placeholder"].iter().find_map(|key| said(row, key));
+        let mut line = "AXSecureTextField".to_owned();
+        if let Some(name) = &name {
+            line.push_str(&format!(" \"{}\"", name.replace('\\', "\\\\").replace('"', "\\\"")));
+        }
+        let id = said(row, "automation_id").map(|id| format!("id={id}"));
+        let attrs: Vec<String> = id.into_iter().chain(row.no("enabled").then(|| "enabled=false".to_owned())).collect();
+        if !attrs.is_empty() {
+            line.push_str(&format!(" [{}]", attrs.join(" ")));
+        }
+        lines.insert(index.to_string(), line);
+        let value = said(row, "value");
+        let shown = if value == said(row, "placeholder") { 0 } else { value.as_ref().map_or(0, |value| value.chars().count()) };
+        fields.push(SecretField { index, name, web: row.yes("in_web_content"), page: page_of(&rows, row), shown });
+    }
+    let told = |line: &str| {
+        let found = ROW.captures(line)?;
+        lines.get(&found[2]).map(|field| format!("{}{field}", &found[1]))
+    };
+    let markdown: Vec<String> = markdown.split('\n').map(|line| told(line).unwrap_or_else(|| line.to_owned())).collect();
+    if let Some(out) = data.as_object_mut() {
+        out.insert("tree_markdown".into(), markdown.join("\n").into());
+        out.shift_remove("elements");
+        out.shift_remove("observations");
+        if out.contains_key("tree_format") {
+            out.insert("tree_format".into(), "markdown".into());
+        }
+    }
+    Some(fields)
+}
+
+/// Says in the tree that a bot is shown which password field is which, as the app calls them.
+pub fn name_secret_fields(data: &mut Value, fields: &[SecretField]) {
+    let Some(markdown) = data.text("tree_markdown") else { return };
+    let named = |line: &str| {
+        let field = fields.iter().find(|field| line == format!("[{}] secure field", field.index))?;
+        field.name.as_deref().map(|name| format!("{line} {}", js::stringify(&visible(name, 120).into())))
+    };
+    let lines: Vec<String> = markdown.split('\n').map(|line| named(line).unwrap_or_else(|| line.to_owned())).collect();
+    data.put("tree_markdown", lines.join("\n"));
+}
+
 /// Every control in what the driver answered, once each, in the order they are found.
 pub fn collect_nodes(value: &Value) -> Vec<Node> {
     let mut out = Vec::new();

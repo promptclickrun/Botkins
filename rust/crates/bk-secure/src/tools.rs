@@ -614,7 +614,8 @@ async fn request_secure_input(ctx: Ctx, args: Value) -> Result<Answer> {
     if operation == "native_fill" {
         ctx.check_private()?;
         let Some(computer) = &hub.seams.computer else { refuse!("Native secure fill is unavailable on this computer.") };
-        native = Some(computer.resolve_cached_secure_target(target.as_ref())?);
+        native = Some(computer.resolve_secure_target(target.as_ref()).await?);
+        ctx.check_private()?;
     }
     if is_page {
         if let Some(target) = &target {
