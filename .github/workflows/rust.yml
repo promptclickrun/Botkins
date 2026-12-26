@@ -6,6 +6,9 @@ on:
   pull_request:
     paths:
       - "rust/**"
+      # Read by people only: nothing is built or tested from them.
+      - "!rust/README.md"
+      - "!rust/crates/*/README.md"
       # What the host is built from and reads beside itself.
       - "contracts/**"
       - "desktop/desktop/skills/**"
