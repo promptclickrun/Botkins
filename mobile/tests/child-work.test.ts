@@ -106,7 +106,8 @@ test("the demo computer lists a helper as a worker and opens it with its steps",
 
 test("ledger formatting shows model + reasoning effort when reported, omits when absent, and summarizes statuses", () => {
   assert.equal(reasoningWords("high"), "High");
-  assert.equal(reasoningWords("xhigh"), "Max");
+  assert.equal(reasoningWords("xhigh"), "Extra high");
+  assert.equal(reasoningWords("max"), "Max");
   assert.equal(reasoningWords(undefined), "");
   assert.equal(workerSpecWords(row({ id: "a", model: "openai/gpt-5.3-codex", reasoningEffort: "high" })), "gpt-5.3-codex · High");
   assert.equal(workerSpecWords(row({ id: "b", model: "anthropic/claude-sonnet-4-6" })), "claude-sonnet-4-6");
