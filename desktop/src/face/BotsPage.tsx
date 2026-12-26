@@ -3,7 +3,7 @@
 // person's own: no event moves a bot. Rules: shared/botSpace.ts.
 
 import { ArrowDown, ArrowUp, Ellipsis, Eye, FolderPlus, GripVertical, Pin, Search, UserPlus } from "lucide-react";
-import { useRef, useState, type DragEvent, type MouseEvent } from "react";
+import { useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { BotAvatar } from "../Avatar";
 import { rosterOrder } from "../botRowOrder";
 import { botMenuItems, rowBots, sectionMenuItems, useAsk, useMenu, type PageActions } from "../Pages";
@@ -21,7 +21,7 @@ const SEARCH_FROM = 6;
 const ARRANGE = ["Pin", "Unpin", "Move to section", "Make primary", "Hide"];
 const DRAG = "application/x-botkins-roster";
 
-export default function BotsPage({ state, actions, entry, open, manage }: {
+export default function BotsPage({ state, actions, entry, open, manage, home, focusBot, focusKey }: {
   state: State;
   actions: PageActions;
   /** A bot's color, state and face, as on Home. */
@@ -30,7 +30,18 @@ export default function BotsPage({ state, actions, entry, open, manage }: {
   open: (bot: Bot) => void;
   /** Opens the bot's profile. */
   manage: (bot: Bot, trigger: HTMLElement) => void;
+  /** The person chose this list as Home (Settings › Appearance), so nothing is behind it. */
+  home?: boolean;
+  /** As on the faces (FaceHome): the bot whose chat was just left, and a number that changes to focus it again. */
+  focusBot?: string;
+  focusKey?: number;
 }) {
+  useLayoutEffect(() => {
+    if (!focusBot) return;
+    const row = document.querySelector<HTMLElement>(`.bots-row[data-bot="${CSS.escape(focusBot)}"] .bots-open`);
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
+  }, [focusBot, focusKey]);
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
@@ -108,7 +119,7 @@ export default function BotsPage({ state, actions, entry, open, manage }: {
     const loud = status.tone !== "free" && status.tone !== "asleep";
     const context = (e: MouseEvent<HTMLElement>) => menu.show(e, bot.name, botMenuItems(state, bot, actions, dialogs.ask));
     return (
-      <li key={bot.id} className="bots-row" data-hidden={bot.hidden ? "" : undefined} style={faceVars(colors)} onContextMenu={context} {...(editing ? drag(bot) : {})}>
+      <li key={bot.id} className="bots-row" data-bot={bot.id} data-hidden={bot.hidden ? "" : undefined} style={faceVars(colors)} onContextMenu={context} {...(editing ? drag(bot) : {})}>
         {editing && !isPrimary && !bot.hidden && <GripVertical size={18} className="bots-grip" aria-hidden="true" />}
         <button type="button" className="bots-open" aria-label={`${bot.name}, ${status.label}`} disabled={editing} onClick={() => open(bot)}>
           <span className="bots-art" aria-hidden="true"><BotAvatar bot={bot} state={pose} size={52} /></span>
@@ -142,7 +153,7 @@ export default function BotsPage({ state, actions, entry, open, manage }: {
   };
   const create = teamCan(state, "agents", "create");
   return (
-    <FacePage title="Bots" actions={<>
+    <FacePage title="Bots" back={home ? false : undefined} actions={<>
       {state.bots.length > 1 && <FaceAction aria-pressed={editing} onClick={() => { setEditing(!editing); setQuery(""); setSaid(""); }}>{editing ? "Done" : "Edit order"}</FaceAction>}
       {create && !editing && <FaceAction primary onClick={actions.addBot}><UserPlus size={17} aria-hidden="true" />New bot</FaceAction>}
     </>}>

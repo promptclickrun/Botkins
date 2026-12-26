@@ -355,9 +355,9 @@ const DIFFERENCES = {
   "workspace stats --json": "the size of the folder, and the automation counts of the computer-use feature, differ",
 };
 
-/** An answer without the two preferences that choose a harness (here is one, so there is nothing to choose) and without the dock's, which came after the JavaScript host was frozen. */
+/** An answer without the two preferences that choose a harness (here is one, so there is nothing to choose) and without the dock's and the Home screen, which came after the JavaScript host was frozen. */
 const oneHarness = (answer) => {
-  const less = (text) => text.replace(/"(harness(Engine)?|dock\.\w+)":("[^"]*"|true|false),/g, "").replace(/ (harness(Engine)?|dock\.\w+),/g, "");
+  const less = (text) => text.replace(/"(harness(Engine)?|dock\.\w+|appearance\.homeScreen)":("[^"]*"|true|false),/g, "").replace(/ (harness(Engine)?|dock\.\w+|appearance\.homeScreen),/g, "");
   return { ...answer, out: less(answer.out), err: less(answer.err) };
 };
 

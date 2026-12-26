@@ -13,7 +13,7 @@ export const CONTROLS: Partial<Record<SectionId, readonly string[]>> = {
   router: ["Use Botkins Router", "Prefer plan models", "Router effort"],
   appearance: [
     "Mode", "Light", "Dark", "Theme", "Choose the theme for", "Use a different theme in dark mode", "Backdrop", "Text size", "Font", "Contrast",
-    "Bot replies", "Use theme color for bot replies", "Default bubble color", "Use theme color for your messages", "Bubble color", "Avatar animations",
+    "Bot replies", "Use theme color for bot replies", "Default bubble color", "Use theme color for your messages", "Bubble color", "Home screen", "Avatar animations",
   ],
   sliders: ["Thinking style"],
   chats: [

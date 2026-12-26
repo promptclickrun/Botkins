@@ -39,6 +39,8 @@ function kept(file, value) {
   if (hosts && file === "preferences.json") out = without(out, new Set(["harness", "harnessEngine"]));
   // The dock is new after 0.18.3: an older host has no such setting, so it shows none.
   if (hosts && file === "preferences.json") out = without(out, new Set(["dock.enabled", "dock.style", "dock.place"]));
+  // So is the choice of the Home screen, after 0.18.6.
+  if (hosts && file === "preferences.json") out = without(out, new Set(["appearance.homeScreen"]));
   // A count of the wiki's changes since the host started.
   if (file === "wiki.json") out = without(out, new Set(["revision"]));
   return out;

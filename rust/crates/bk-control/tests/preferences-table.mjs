@@ -1,6 +1,6 @@
 // Writes `data/preferences.json`: the table of preferences that `control-prefs.mjs` takes, with each choice's values, as the
-// JavaScript host has them, less what is about choosing a harness (here is one, Botkins' own) and with the dock, which that host
-// never had. Run it from this crate:
+// JavaScript host has them, less what is about choosing a harness (here is one, Botkins' own) and with the dock and the
+// Home screen, which that host never had. Run it from this crate:
 // `node tests/preferences-table.mjs`. The Rust host reads the file at build time.
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -25,11 +25,14 @@ const DOCK = {
   "dock.style": { type: "choice", values: DOCK_STYLES, about: "The dock's shape: droplet (one drop of glass), composer (your primary bot on a message box) or roster (every bot)" },
   "dock.place": { type: "choice", values: DOCK_PLACES, about: "Where the dock sits: top, left, right, bottom-left or bottom-right. Choosing one moves it to the middle of that edge" },
 };
+const HOME = {
+  "appearance.homeScreen": { type: "choice", values: ["faces", "bots"], about: "What Home shows in the app's window: faces (your bots' faces) or bots (the Bots list)" },
+};
 const preferences = Object.fromEntries(
   Object.entries(PREFERENCES)
     .filter(([key]) => key !== "harness" && key !== "harnessEngine")
     .map(([key, spec]) => [key, ABOUT[key] ? { ...spec, about: ABOUT[key] } : spec])
-    .flatMap((entry) => (entry[0] === "sidebar.order" ? [...Object.entries(DOCK), entry] : [entry])),
+    .flatMap((entry) => (entry[0] === "sidebar.order" ? [...Object.entries(DOCK), entry] : entry[0] === "appearance.avatarAnimations" ? [entry, ...Object.entries(HOME)] : [entry])),
 );
 const compares = Object.entries(preferences).filter(([, spec]) => /harness|legacy|\bPi\b/i.test(spec.about ?? ""));
 if (compares.length) throw new Error("These still speak of several harnesses: " + compares.map(([key]) => key).join(", "));

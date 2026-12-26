@@ -98,7 +98,7 @@ fn settings(req: &Req) -> Value {
 }
 
 /// A preference's value in the settings: the key's parts one level down each. Work in chat is saved only once someone picks it;
-/// until then it is what the older pair says. Nothing for a value the settings do not have.
+/// until then it is what the older pair says. The same goes for the Home screen: the faces until then. Nothing for a value the settings do not have.
 fn lookup(settings: &Value, key: &str) -> Option<Value> {
     let mut at = settings;
     let mut found = true;
@@ -122,6 +122,7 @@ fn lookup(settings: &Value, key: &str) -> Option<Value> {
         } else {
             display.at("thinking") != &json!("hidden") && settings.at("showThinking") != &json!(false)
         })),
+        ("appearance.homeScreen", None) => Some(json!("faces")),
         ("chatDisplay.tools", None) => Some(json!(display.at("work") != &json!("off"))),
         _ => value,
     }

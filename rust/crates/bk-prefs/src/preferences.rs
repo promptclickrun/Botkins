@@ -235,6 +235,8 @@ pub use bk_team::settings_sync::{OLD_THINKING_STYLES, THINKING_STYLES};
 pub const DEFAULT_BACKDROP: &str = "clean";
 /// How agent messages show.
 pub const AGENT_MESSAGE_MODES: [&str; 2] = ["canvas", "bubbles"];
+/// What Home shows in the window: the faces, or the list of bots. Kept only once somebody chooses; missing is the faces.
+pub const HOME_SCREENS: [&str; 2] = ["faces", "bots"];
 /// How agent messages show until the person picks.
 pub const DEFAULT_AGENT_MESSAGES: &str = "canvas";
 
@@ -355,6 +357,9 @@ pub fn appearance_field(saved: &Value) -> Value {
     }
     if !appearance.at("avatarAnimations").is_boolean() {
         appearance.put("avatarAnimations", true);
+    }
+    if appearance.has("homeScreen") && !one_of(&HOME_SCREENS, appearance.at("homeScreen")) {
+        appearance.drop_field("homeScreen");
     }
     Value::Object(appearance)
 }
@@ -808,7 +813,8 @@ fn appearance_change(settings: &Value, value: &Value) -> Result<Value> {
         && background_of(&DARK_BACKGROUNDS, appearance.at("darkBackground")).is_some()
         && is_bubble(appearance.at("bubble"))
         && one_of(&AGENT_MESSAGE_MODES, appearance.at("agentMessages"))
-        && is_bubble(appearance.at("agentBubble"));
+        && is_bubble(appearance.at("agentBubble"))
+        && (!appearance.has("homeScreen") || one_of(&HOME_SCREENS, appearance.at("homeScreen")));
     if !valid {
         refuse!("Invalid appearance choice");
     }

@@ -12,6 +12,8 @@ const DOCK = [
   ["dock.style", "droplet | composer | roster", "The dock's shape: one drop of glass, your primary bot on a message box, or every bot"],
   ["dock.place", "top | left | right | bottom-left | bottom-right", "Where the dock sits; choosing one moves it to the middle of that edge"],
 ].map(([key, takes, about]) => "  " + key.padEnd(34) + about + "\n" + " ".repeat(36) + "takes: " + takes + "\n").join("");
+// So is the Home screen, which follows the avatar animations.
+const HOME = "  " + "appearance.homeScreen".padEnd(34) + "What Home shows in the app's window: your bots' faces, or the Bots list\n" + " ".repeat(36) + "takes: faces | bots\n";
 /** What the JavaScript command line says, and what this one says there. */
 const WORDS = [
   ["Checks Node.js, the data folder", "Checks the data folder"],
@@ -34,6 +36,7 @@ const WORDS = [
   [" [--exposure <direct|deferred|codemode>]", ""],
   [" [--exposure <tool=direct|deferred|codemode|default>]…", ""],
   // The dock came after that host was frozen.
+  [/(?=  foldTools  )/, HOME],
   [/(?=  sidebar\.order  )/, DOCK],
   [" --exposure tool=deferred overrides Pi's MCP exposure for this bot (use tool=default to inherit the server default).", ""],
 ];
