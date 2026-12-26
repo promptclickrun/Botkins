@@ -308,7 +308,10 @@ function App() {
   }, [faceMenu, state?.remote?.using, state?.phones?.revision]);
   const [faceProfile, setFaceProfile] = useState<{ botId: string; from: "home" | "chat"; trigger: HTMLElement | null } | null>(null);
   const [faceReturn, setFaceReturn] = useState<{ botId: string; n: number }>();
-  const [page, setPage] = useState<Page>("Home");
+  const [openPage, setPage] = useState<Page>("Home");
+  // The person may have the list of bots as Home (Settings › Appearance). It is then that one place, never a page over itself.
+  const listHome = !!state?.bots.length && teamCan(state, "agents") && state.settings.appearance.homeScreen === "bots";
+  const page = listHome && openPage === "Bots" ? "Home" : openPage;
   const [chatId, setChatId] = useState("");
   const [trail, setTrail] = useState<Trail>();
   /** The chat that was open last: a new channel starts with its bot. */
@@ -603,7 +606,7 @@ function App() {
   function nav(p: Page) {
     leave(() => {
       if (p !== "Tasks") setTaskTarget(t => t.create ? { n: 0 } : t);
-      setPage(p);
+      setPage(p === "Bots" && listHome ? "Home" : p);
       setChatId("");
       setProfileId("");
       setBotTarget(null);
@@ -1457,7 +1460,8 @@ function App() {
   const faceGoHome = () => {
     if (!deferredBot) return nav("Home");
     const b = deferredBot;
-    const from = document.querySelector<HTMLElement>(".face-chat [data-face-anchor] .bot-avatar");
+    // The list has no band to fly to: its row gets the focus.
+    const from = listHome ? null : document.querySelector<HTMLElement>(".face-chat [data-face-anchor] .bot-avatar");
     const colors = faceColorsOf(b);
     if (from) flyHome({ from, fill: colors.fill, wash: faceDark() ? colors.washDark : colors.wash,
       band: () => document.querySelector<HTMLElement>(`[data-face-band="${CSS.escape(b.id)}"]`) });
@@ -1674,6 +1678,10 @@ function App() {
   );
   /** The open place. A page whose layout fills the window takes `fill`. */
   const pageView = () => {
+    if (deferredPage === "Bots" || (deferredPage === "Home" && listHome)) return (
+      <BotsPage state={state} actions={actions} entry={(b) => faceEntry(b, Date.now())} open={faceMain} manage={(b, trigger) => setFaceProfile({ botId: b.id, from: "home", trigger })}
+        {...(deferredPage === "Home" && { home: true, focusBot: faceReturn?.botId, focusKey: faceReturn?.n })} />
+    );
     if (deferredPage === "Home") return roster.length ? (
       <FaceHome
         entries={roster.map((b) => faceEntry(b, Date.now()))}
@@ -1696,9 +1704,6 @@ function App() {
         openChat={(id, index) => open(id, index)} openMain={(channel) => void openChannelChat(channel).catch(fail)}
         openTask={(taskId, projectId) => openTask(taskId, projectId)} openWiki={(path) => wiki(path)} openSpace={openSpace}
         openNew={(id) => void openNew(id).catch(fail)} fail={fail} />
-    );
-    if (deferredPage === "Bots") return (
-      <BotsPage state={state} actions={actions} entry={(b) => faceEntry(b, Date.now())} open={faceMain} manage={(b, trigger) => setFaceProfile({ botId: b.id, from: "home", trigger })} />
     );
     if (deferredPage === "Routines") return (
       <FlowsPage key={routineTarget.n} state={state} actions={actions} initial={routineTarget} openToday={openToday} />
@@ -1832,7 +1837,7 @@ function App() {
       {faceMenu && createPortal(
         <FaceMenu
           places={{
-            ...(canViewAgents && { Bots: () => goPlace("Bots") }),
+            ...(canViewAgents && { Bots: () => (listHome ? faceGoHome() : goPlace("Bots")) }),
             ...(placeAllowed("Channels") && { Channels: () => goPlace("Channels") }),
             ...(placeAllowed("Routines") && { Flows: () => goPlace("Routines") }),
             ...(placeAllowed("Market") && { Marketplace: () => goPlace("Market") }),
@@ -1840,7 +1845,7 @@ function App() {
           } satisfies Partial<Record<FacePlace, () => void>>}
           notes={settingsBadge ? { Settings: settingsBadge } : undefined}
           search={() => setPalette(true)}
-          home={deferredPage === "Home" && !deferredChat && !deferredProfileBot ? undefined : deferredChat?.main ? faceGoHome : () => nav("Home")}
+          home={listHome || (deferredPage === "Home" && !deferredChat && !deferredProfileBot) ? undefined : deferredChat?.main ? faceGoHome : () => nav("Home")}
           pair={facePairable ? () => settings("phone:pair") : undefined}
           close={() => setFaceMenu(null)}
           returnFocus={faceMenu.trigger}

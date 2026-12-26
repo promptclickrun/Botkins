@@ -4485,6 +4485,8 @@ export type Appearance = {
   agentBubble?: string;
   /** Missing on an older computer means the usual desktop default: on. */
   avatarAnimations?: boolean;
+  /** What Home shows: the faces, or the list of bots. Missing until the person chooses: the faces. */
+  homeScreen?: "faces" | "bots";
   /** Background presets from before themes; kept as saved and no longer drawn. */
   lightBackground: string;
   darkBackground: string;

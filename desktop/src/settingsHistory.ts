@@ -7,7 +7,7 @@ const fields = {
   appearance: {
     theme: "Mode", colorTheme: "Theme", darkColorTheme: "Dark theme", contrast: "Contrast",
     textSize: "Text size", backdrop: "Backdrop", thinkingStyle: "Thinking style",
-    avatarAnimations: "Avatar animations", agentMessages: "Bot replies", bubble: "Message color", agentBubble: "Bot message color",
+    avatarAnimations: "Avatar animations", homeScreen: "Home screen", agentMessages: "Bot replies", bubble: "Message color", agentBubble: "Bot message color",
   },
   chatDisplay: { realtimeReactions: "Real-time emoji reactions", usageLine: "Show usage under replies", usageLineShows: "Usage shows" },
   notifications: { replies: "Finished replies", routines: "Routine results", requests: "Questions and approvals", reminders: "Reminders", goalLetters: "Goal Briefing Letters" },
@@ -20,6 +20,7 @@ export type PreferenceChange = { host: string; area: Area; key: string; label: s
 
 function current(settings: Preferences, area: Area, key: string) {
   const source = area === "general" ? settings : area === "quietHours" ? settings.notifications?.quietHours : settings[area];
+  if (key === "homeScreen" && source && !Object.hasOwn(source, key)) return "faces"; // As it is until somebody chooses.
   return source && Object.hasOwn(source, key) ? Reflect.get(source, key) as unknown : undefined;
 }
 
@@ -32,7 +33,7 @@ function value(key: string, input: unknown): input is Value {
   const options: Record<string, string[]> = {
     theme: ["system", "light", "dark"], textSize: ["small", "default", "large", "larger"],
     backdrop: ["clean", "mesh", "botkins", "grid"], thinkingStyle: ["bands", "peek", "crew", "juggle", "melt"],
-    agentMessages: ["canvas", "bubbles"], usageLineShows: ["cost", "tokens"],
+    agentMessages: ["canvas", "bubbles"], homeScreen: ["faces", "bots"], usageLineShows: ["cost", "tokens"],
   };
   return options[key] ? typeof input === "string" && options[key].includes(input) : typeof input === "boolean";
 }

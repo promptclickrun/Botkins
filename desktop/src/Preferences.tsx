@@ -576,6 +576,24 @@ export function AppearanceSettings({ settings, change, fail, bot, open }: Props 
           })}
         </div>
       </section>
+      <Group>
+        <div className="set-row">
+          <div className="set-label">
+            <span className="set-name">Home screen</span>
+          </div>
+          <div className="set-control">
+            <Choices
+              label="Home screen"
+              value={a.homeScreen === "bots" ? "bots" : "faces"}
+              options={[
+                { id: "faces", name: "Faces" },
+                { id: "bots", name: "Bots list" },
+              ]}
+              onChange={(homeScreen) => void update({ homeScreen })}
+            />
+          </div>
+        </div>
+      </Group>
       <Group title="Text">
         <Row label="Text size">{(id) => <select id={id} value={a.textSize} onChange={(e) => {
           const size = TEXT_SIZES.find((item) => item.id === e.target.value);

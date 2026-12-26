@@ -87,6 +87,14 @@
    "type": "boolean",
    "about": "Animate bot avatars while they work"
   },
+  "appearance.homeScreen": {
+   "type": "choice",
+   "values": [
+    "faces",
+    "bots"
+   ],
+   "about": "What Home shows in the app's window: faces (your bots' faces) or bots (the Bots list)"
+  },
   "foldTools": {
    "type": "boolean",
    "about": "For older apps: fold the steps of a finished reply into one line (each window's Steps setting is in Settings › Chat)"

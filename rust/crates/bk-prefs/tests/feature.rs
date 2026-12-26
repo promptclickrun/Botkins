@@ -132,6 +132,14 @@ async fn preferences_change_the_state_and_reach_the_neighbours() {
     assert!(w.spy.saw("simulators") && w.spy.saw("replies"));
     w.ask("setPreferences", vec![json!({"appearance": {"theme": "dark"}})]).await.expect("saved");
     assert_eq!(*w.host.theme.lock(), w.ws.read().settings().at("appearance").text("theme").unwrap_or_default());
+    // Which Home the window shows is kept once somebody chooses it, and only as one of the two.
+    let home = || w.ws.read().settings().at("appearance").at("homeScreen").clone();
+    assert_eq!(home(), Value::Null);
+    w.ask("setPreferences", vec![json!({"appearance": {"homeScreen": "bots"}})]).await.expect("saved");
+    assert_eq!(home(), json!("bots"));
+    assert!(w.ask("setPreferences", vec![json!({"appearance": {"homeScreen": "carousel"}})]).await.is_err());
+    w.ask("setPreferences", vec![json!({"appearance": {"theme": "light"}})]).await.expect("saved");
+    assert_eq!(home(), json!("bots"));
     // Turning computer use off turns live computer use off with it.
     w.ask("setPreferences", vec![json!({"computerUse": false})]).await.expect("saved");
     assert_eq!(w.ws.read().settings().at("realtimeComputerUse"), &json!(false));

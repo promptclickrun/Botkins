@@ -266,5 +266,74 @@ await run((ws) => {
   await expect(bots.getByRole("button", { name: "Move Bot 30 up" })).toBeFocused();
 });
 
+// The list as Home (Settings › Appearance): the one Home, in the faces' place.
+await run((ws) => {
+  ws.bots = Array.from({ length: 30 }, (_, i) => makeBot(["b" + i, "Bot " + (i + 1), heads[i % heads.length], i % 2 ? "Research" : "Writing"]));
+  ws.chats.push({ id: "main-b28", botId: "b28", title: "Main", time: now, established: true, main: true, messages: [] });
+}, async (page) => {
+  const faces = page.locator(".face-home");
+  const bots = page.getByRole("region", { name: "Bots", exact: true });
+  const menu = page.getByRole("dialog", { name: "Botkins" });
+  const rows = async () => {
+    await page.getByRole("button", { name: "Menu", exact: true }).first().click();
+    const found = await menu.locator(".face-menu-row span").allTextContents();
+    return [...found, ...(await menu.getByRole("button", { name: "Back to Home" }).count() ? ["Back to Home"] : [])];
+  };
+  const PLACES = ["Bots", "Channels", "Flows", "Marketplace", "Settings"];
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+  const choose = async (name) => {
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("botkins-open-settings", { detail: { tab: "Appearance" } })));
+    await settings.getByRole("radiogroup", { name: "Home screen" }).getByRole("radio", { name }).click();
+    await expect(settings.getByRole("radiogroup", { name: "Home screen" }).getByRole("radio", { name })).toBeChecked();
+  };
+  const saved = () => page.evaluate(async () => (await window.botkins.snapshot()).settings.appearance.homeScreen);
+  await faces.waitFor();
+  assert.equal(await saved(), undefined, "nothing is kept until somebody chooses");
+  // Chosen while the Bots page is open over the faces: that page becomes Home, with nothing behind it.
+  await openBots(page);
+  await choose("Bots list");
+  await expect.poll(saved).toBe("bots");
+  await settings.getByRole("radiogroup", { name: "Home screen" }).scrollIntoViewIfNeeded();
+  await shot(page, "home-setting");
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+  await expect(bots).toBeVisible();
+  await expect(bots.getByRole("button", { name: "Back to Home" })).toHaveCount(0);
+  await expect(faces).toHaveCount(0);
+  await shot(page, "home-list");
+  // The menu has Bots once, as the way back, and no second row to the same page.
+  assert.deepEqual(await rows(), PLACES);
+  await menu.getByRole("button", { name: "Bots" }).click();
+  await expect(bots.getByRole("button", { name: "Back to Home" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Menu", exact: true }).first().click();
+  await menu.getByRole("button", { name: "Channels" }).click();
+  const channels = page.getByRole("region", { name: "Channels", exact: true });
+  await expect(channels).toBeVisible();
+  assert.deepEqual(await rows(), PLACES);
+  await shot(page, "home-list-menu");
+  await menu.getByRole("button", { name: "Bots" }).click();
+  await expect(bots).toBeVisible();
+  await page.getByRole("button", { name: "Menu", exact: true }).first().click();
+  await menu.getByRole("button", { name: "Channels" }).click();
+  await channels.getByRole("button", { name: "Back to Home" }).click();
+  await expect(bots).toBeVisible();
+  // A chat leads back to the row it was opened from, far down the list.
+  const row = bots.getByRole("button", { name: /^Bot 29,/ });
+  await row.click();
+  await expect(page.locator(".face-chat")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(row).toBeFocused();
+  await expect(row).toBeInViewport();
+  // It is Home after a restart of the window, and the faces come back at once.
+  await page.reload();
+  await expect(bots).toBeVisible();
+  await expect(faces).toHaveCount(0);
+  await choose("Faces");
+  await page.keyboard.press("Escape");
+  await expect(faces).toBeVisible();
+  await expect(bots).toHaveCount(0);
+  assert.deepEqual(await rows(), PLACES);
+});
+
 assert.deepEqual(errors, []);
 console.log("face bots smoke: ok");
