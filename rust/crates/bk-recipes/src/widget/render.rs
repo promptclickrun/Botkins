@@ -38,8 +38,8 @@ struct Review {
 #[derive(Default)]
 struct Reviews(Mutex<Option<Review>>);
 
-/// What a refresh turn is, for the tools it has.
-enum Mode {
+/// What a turn may do with widgets, for the tools it has.
+pub(super) enum Mode {
     Design,
     Refresh { custom: bool },
 }
@@ -51,44 +51,44 @@ fn parameters(key: &str) -> (String, Value) {
 }
 
 impl HomeWidgets {
-    /// The tool a bot draws widgets with, or the one a refresh turn publishes with; none where a turn may
-    /// not touch widgets at all.
+    /// What this turn may do with widgets; nothing where a turn may not touch them at all.
+    pub(super) fn mode(&self, ws: &Arc<Workspace>, turn: &Arc<Turn>) -> Option<Mode> {
+        let state = ws.read();
+        let people = ws.people(&state);
+        let (private_chat, others, routine) = turn
+            .see(&state, |chat| (private(&people, chat), people.turn(chat, &turn.sender).people.iter().any(|person| person != OWNER), is_routine_chat(chat)));
+        let filled = |value: &Option<String>| value.as_deref().is_some_and(|text| !text.is_empty());
+        let (busy, widget, scheduled) = turn.run(&state, |run| {
+            let busy =
+                filled(&run.panel_id) || filled(&run.task_id) || filled(&run.workflow_run_id) || run.extra.truthy("reaction") || run.extra.truthy("proactive");
+            (busy, run.extra.text("widgetId").filter(|id| !id.is_empty()).map(str::to_owned), !run.extra.at("scheduleId").is_null())
+        })?;
+        if !private_chat || others || turn.child_id.is_some() || busy {
+            return None;
+        }
+        match widget {
+            Some(id) => Some(Mode::Refresh { custom: self.widget(&state, &id).is_some_and(|widget| widget.truthy("layout")) }),
+            None if scheduled || routine => None,
+            None => Some(Mode::Design),
+        }
+    }
+
+    /// The tools a bot draws and manages widgets with, or the one a refresh turn publishes with; none where
+    /// a turn may not touch widgets at all.
     pub(super) fn render_tools(&self, ws: &Arc<Workspace>, turn: &Arc<Turn>) -> Vec<Tool> {
         let Some(this) = self.me.upgrade() else { return Vec::new() };
-        let mode = {
-            let state = ws.read();
-            let people = ws.people(&state);
-            let (private_chat, others, routine) = turn.see(&state, |chat| {
-                (private(&people, chat), people.turn(chat, &turn.sender).people.iter().any(|person| person != OWNER), is_routine_chat(chat))
-            });
-            let filled = |value: &Option<String>| value.as_deref().is_some_and(|text| !text.is_empty());
-            let run = turn.run(&state, |run| {
-                let busy = filled(&run.panel_id)
-                    || filled(&run.task_id)
-                    || filled(&run.workflow_run_id)
-                    || run.extra.truthy("reaction")
-                    || run.extra.truthy("proactive");
-                (busy, run.extra.text("widgetId").filter(|id| !id.is_empty()).map(str::to_owned), !run.extra.at("scheduleId").is_null())
-            });
-            let Some((busy, widget, scheduled)) = run else { return Vec::new() };
-            if !private_chat || others || turn.child_id.is_some() || busy {
-                return Vec::new();
-            }
-            match widget {
-                Some(id) => Mode::Refresh { custom: self.widget(&state, &id).is_some_and(|widget| widget.truthy("layout")) },
-                None if scheduled || routine => return Vec::new(),
-                None => Mode::Design,
-            }
-        };
+        let Some(mode) = self.mode(ws, turn) else { return Vec::new() };
         match mode {
             Mode::Design => {
                 let (description, schema) = parameters("design");
+                let manage = this.clone().manage_tool();
                 vec![
                     Tool::new("render_widget", description, schema, move |used| {
                         let this = this.clone();
                         async move { this.design(used).await }
                     })
                     .family("panels"),
+                    manage,
                 ]
             }
             Mode::Refresh { custom } => {
@@ -105,7 +105,7 @@ impl HomeWidgets {
     }
 
     /// Refuses a call of a turn that is over, as every panel tool does.
-    fn require_active(ws: &Arc<Workspace>, turn: &Arc<Turn>) -> Result<()> {
+    pub(super) fn require_active(ws: &Arc<Workspace>, turn: &Arc<Turn>) -> Result<()> {
         if !turn_live(ws, turn) || turn.run(&ws.read(), |_| ()).is_none() {
             refuse!("This turn is no longer active");
         }
@@ -155,9 +155,12 @@ impl HomeWidgets {
 
     /// Shows a card in this turn's reply.
     fn display(ws: &Arc<Workspace>, turn: &Arc<Turn>, card: Value) -> Answer {
-        let title = card.at("title").clone();
+        let result = json!({
+            "displayed": card.at("title"), "id": card.at("id"), "saved": false,
+            "next": "When the person asks, save it or turn on its updates with manage_widget. Never on your own.",
+        });
         turn.change_run(&mut ws.write(), |run| run.extra.list_mut("cards").push(card));
-        Answer::Text(js::stringify(&json!({ "displayed": title, "saved": false })))
+        Answer::Text(js::stringify(&result))
     }
 
     /// `render_widget` in a chat: designs a widget, or shows the design that was just checked.

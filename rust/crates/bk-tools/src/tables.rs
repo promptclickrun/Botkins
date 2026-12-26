@@ -176,6 +176,7 @@ pub const KNOWN_TOOL_FAMILIES: &[(&str, &str)] = &[
     ("today_db_exec", "panels"),
     ("render_card", "panels"),
     ("render_widget", "panels"),
+    ("manage_widget", "panels"),
     ("today_routine", "panels"),
     ("today_remove", "panels"),
     ("side_pane_show", "sidepane"),

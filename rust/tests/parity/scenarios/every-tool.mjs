@@ -188,6 +188,8 @@ const CALLS = [
   ["subagent_status", {}, { id: "no-such-helper" }],
   ["subagent_stop", null, { id: "no-such-helper" }],
   ["ask_teammate", (ctx) => ({ teammate: "@Wren", message: "EXERCISE[" + ctx.helper + "] help" }), { teammate: "@Nobody", message: "help" }],
+  // Only the Rust host has these, so they come last: the calls before them keep their numbers on both.
+  ["manage_widget", { action: "save", updates: "off" }, { action: "remove", id: "no-such-widget" }],
 ];
 const KNOWN = new Set(CALLS.map(([name]) => name));
 
@@ -265,6 +267,8 @@ const exercise = (text, body, asked) => {
     const answer = parsed(resultOf(body) ?? "(no answer)");
     turn.said[done - 1] = [name + " " + label, answer];
     if (label !== "refused") turn.answers.set(name, answer);
+    // What a shown draft says of manage_widget, which the JavaScript host doesn't have.
+    if (name === "render_widget" && answer?.displayed) turn.said[done - 1][1] = { displayed: answer.displayed, saved: answer.saved };
     // EVERY_TOOL_TRACE=1 shows each call as it is answered, which is where a turn that stops did so.
     if (process.env.EVERY_TOOL_TRACE) console.error(asked.length, key, name, label, String(resultOf(body)).slice(0, 160).replaceAll("\n", " "));
   }
@@ -374,6 +378,7 @@ const scene = (steps) => async (h) => {
 const IGNORE = {
   "how_to_botkins (good|refused) #\\d+\\.here$": "the Rust host has one harness, and says so",
   "\\.(ms|durationMs)$": "measured",
+  "(offered\\[manage_widget\\]|answered\\.manage_widget .*)$": "only the Rust host lets a bot manage widgets",
 };
 // A JavaScript fault: in a group chat its tools get a copy of the chat that holds only the bot's own messages. So `react`
 // finds no person to answer, a memory can't say which message it came from, and a side pane is put on the copy and lost.

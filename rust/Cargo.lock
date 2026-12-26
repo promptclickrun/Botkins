@@ -1952,6 +1952,7 @@ dependencies = [
  "bk-core",
  "bk-routines",
  "bk-state",
+ "bk-talk",
  "bk-trust",
  "crc32fast",
  "ed25519-dalek",

@@ -9,6 +9,7 @@ pub mod drawing;
 pub mod geometry;
 pub mod home;
 pub mod icons;
+pub mod manage;
 pub mod marks;
 pub mod proof;
 pub mod raster;
