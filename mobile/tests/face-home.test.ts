@@ -345,13 +345,16 @@ test("a start screen saved before Face is ignored, and the person's own choices 
     for (const old of ["mainChat", "bar", "barLayout", "startPromptSeen", "startBot"]) assert.ok(!(old in prefs), old);
     assert.equal(prefs.homeBot, "b");
     assert.equal(prefs.homePanels.length, 1);
+    assert.equal(prefs.homeScreen, "faces", "nobody's Home changes with the update");
   }
+  assert.equal(readPrefs({ homeScreen: "bots" }).homeScreen, "bots");
+  assert.equal(readPrefs({ homeScreen: "carousel" }).homeScreen, "faces");
 });
 
 test("the Face menu opens each of the five places, and leaves out the ones this person can't open", async (t) => {
   const opened: string[] = [];
   const router = { push: (path: string) => opened.push(path), navigate: (path: string) => opened.push(path), dismissTo: (path: string) => opened.push("back to " + path) };
-  const load = (places: string[], bots = true, at = "/face") => phoneModule("../src/features/face/FaceMenu", {
+  const load = (places: string[], bots = true, at = "/face", homeScreen = "faces") => phoneModule("../src/features/face/FaceMenu", {
     "expo-router": { usePathname: () => at, router },
     "./navigation": phoneModule("../src/features/face/navigation", { "expo-router": { router }, "./FaceFlight": { flyHome: (go: () => void) => go() } }),
     "./tokens": { useFaceType: () => ({ display: {} }) },
@@ -361,6 +364,7 @@ test("the Face menu opens each of the five places, and leaves out the ones this 
     "@/features/all/open": { openAllBots: () => opened.push("all bots"), openChannels: () => opened.push("channels"), openPlace: (id: string) => opened.push("place " + id), openSearch: () => opened.push("search") },
     "@/features/all/usePlaces": { usePlaces: () => places },
     "@/state/hooks": { useCan: () => bots },
+    "@/state/prefs": { usePrefs: (pick: (prefs: object) => unknown) => pick({ homeScreen }) },
     "@/ui": { Glass: "Glass", IconButton: "IconButton", space: {}, T: "T", Tap: "Tap", tint: () => "", useTheme: () => ({ colors: {} }) },
   }).FaceMenuPanel;
   let closed = 0;
@@ -386,6 +390,19 @@ test("the Face menu opens each of the five places, and leaves out the ones this 
   assert.deepEqual(away.map((row) => row.props.accessibilityLabel), ["Home", "Channels", "Settings"], "away from Home the menu leads back to it");
   await act(async () => away[0].props.onPress());
   assert.equal(opened.at(-1), "back to /face");
+
+  // With the list of bots as Home, Bots is the way back: never two rows to one page, and never none.
+  const labelsAt = async (at: string, bots: boolean) => {
+    const menu = await mount(el(load(["chats"], bots, at, "bots"), { close: () => {} }));
+    t.after(menu.unmount);
+    return menu.root.root.findAll((node) => node.type === ("Tap" as never) && node.props.accessibilityRole === "menuitem");
+  };
+  for (const at of ["/face", "/settings"]) assert.deepEqual((await labelsAt(at, true)).map((row) => row.props.accessibilityLabel), ["Bots", "Channels", "Settings"], at);
+  opened.length = 0;
+  const [listed] = await labelsAt("/settings", true);
+  await act(async () => listed!.props.onPress());
+  assert.deepEqual(opened, ["back to /face"], "Home itself, not a second list over it");
+  assert.deepEqual((await labelsAt("/settings", false)).map((row) => row.props.accessibilityLabel), ["Home", "Channels", "Settings"], "someone without the Bots row keeps Home");
 
   // Search is the way to the places the menu leaves out: its sheet opens once the menu has gone back.
   opened.length = 0;

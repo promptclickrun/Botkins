@@ -82,6 +82,21 @@ test("each of the menu's places opens over Home, and the next one takes its plac
   }
 });
 
+test("with the list of bots as Home, a link to the list ends on the one Home", () => {
+  // src/app/bots.tsx hands over with dismissTo as it comes into view.
+  for (const over of [["/bot/b1"], ["/settings", "/settings/appearance"]]) {
+    const phone = launch("/face");
+    const { home } = phone;
+    for (const href of over) phone.push(href);
+    phone.dismissTo("/bots");
+    phone.dismissTo("/face");
+    assert.deepEqual([phone.pages, phone.home === home], [["face"], true], String(over));
+  }
+  const linked = launch("/bots");
+  linked.dismissTo("/face");
+  assert.deepEqual(linked.pages, ["face"]);
+});
+
 test("a link that starts the app opens its exact page, with Home under it", () => {
   for (const [href, name, params] of [
     ["/chat/abc", "chat/[id]", { id: "abc" }], ["/task/t1", "task/[id]", { id: "t1" }], ["/routine/r1", "routine/[id]", { id: "r1" }],

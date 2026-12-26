@@ -7,6 +7,7 @@ import { I18nManager, Platform, StyleSheet, useWindowDimensions, View } from "re
 import { GestureDetector, GestureStateManager, usePanGesture, useSimultaneousGestures } from "react-native-gesture-handler";
 import Animated, {
   Easing,
+  type SharedValue,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -20,6 +21,7 @@ import { isNonForwardableRoute } from "@/state/forwardHistoryLogic";
 import { backRegistry, triggerAccessibilityEscape } from "./backHandler";
 import {
   androidInnerBandHitSlop,
+  commitsDrawer,
   EDGE_SWIPE,
   edgeStripHitSlop,
   isInAndroidInnerBand,
@@ -33,9 +35,21 @@ import { lift, useTheme } from "./theme";
 import { useShape } from "./useShape";
 import { EdgeRail } from "./windowRegion";
 
+/** A panel that comes in with the finger, such as the menu (useEdgeDrag in PullPanel.tsx). */
+export type EdgeDrag = {
+  /** 0 out of sight, 1 in place. */
+  progress: SharedValue<number>;
+  /** How far the panel goes, in points, so it stays under the finger. */
+  travel: number;
+  /** The drag began: mount the panel. */
+  begin: () => void;
+  /** The finger let go. */
+  end: (opens: boolean) => void;
+};
+
 export type EdgePaneSlot = {
   id: string;
-  leading?: { open: () => void; label?: string; chat?: boolean };
+  leading?: { open: () => void; label?: string; chat?: boolean; drag?: EdgeDrag };
   trailing?: { open: () => void; label?: string };
 };
 
@@ -62,6 +76,8 @@ export function useEdgePaneRegistration(options: {
   const leadingLabel = options.leading?.label;
   const chat = options.leading?.chat;
   const trailingLabel = options.trailing?.label;
+  const progress = options.leading?.drag?.progress;
+  const travel = options.leading?.drag?.travel;
 
   useEffect(() => {
     if (!hasLeading && !hasTrailing) {
@@ -77,6 +93,14 @@ export function useEdgePaneRegistration(options: {
           open: () => leadingRef.current?.open(),
           label: leadingLabel,
           chat,
+          ...(progress && travel && {
+            drag: {
+              progress,
+              travel,
+              begin: () => leadingRef.current?.drag?.begin(),
+              end: (opens: boolean) => leadingRef.current?.drag?.end(opens),
+            },
+          }),
         },
       }),
       ...(hasTrailing && {
@@ -94,7 +118,7 @@ export function useEdgePaneRegistration(options: {
         slots: state.slots.filter((slot) => slot.id !== id),
       }));
     };
-  }, [id, hasLeading, hasTrailing, leadingLabel, trailingLabel, chat]);
+  }, [id, hasLeading, hasTrailing, leadingLabel, trailingLabel, chat, progress, travel]);
 }
 
 const topBackLayer = () => backRegistry.ordered()[0]?.kind;
@@ -153,6 +177,14 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
   const triggerLeading = useCallback(() => {
     activeLeading?.open();
   }, [activeLeading]);
+  // The worklets below take only the shared value and the number: the rest runs in React Native.
+  const drag = activeLeading?.drag;
+  const drawer = drag?.progress;
+  const travel = drag?.travel ?? 1;
+  const beginDrag = useCallback(() => drag?.begin(), [drag]);
+  const endDrag = useCallback((opens: boolean) => drag?.end(opens), [drag]);
+  // Nothing on these screens moves sideways, so the strip can be as wide as a chat's.
+  const wideStrip = chat || !!drag;
 
   const triggerTrailing = useCallback(() => {
     if (activeTrailing) {
@@ -175,8 +207,8 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
 
   const leadingPan = usePanGesture({
     enabled: iosLeadingEnabled,
-    hitSlop: edgeStripHitSlop("leading", rtl, chat ? EDGE_SWIPE.CHAT_ZONE : EDGE_SWIPE.ZONE, leadingRail),
-    activeOffsetX: leadDir * (chat ? EDGE_SWIPE.CHAT_ACTIVATE_X : EDGE_SWIPE.ACTIVATE_X),
+    hitSlop: edgeStripHitSlop("leading", rtl, wideStrip ? EDGE_SWIPE.CHAT_ZONE : EDGE_SWIPE.ZONE, leadingRail),
+    activeOffsetX: leadDir * (wideStrip ? EDGE_SWIPE.CHAT_ACTIVATE_X : EDGE_SWIPE.ACTIVATE_X),
     failOffsetX: leadDir > 0 ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X,
     failOffsetY: [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y],
     onBegin: (event) => {
@@ -184,11 +216,18 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
       leadingY.value = event.absoluteY;
       leadingArmed.value = 0;
     },
+    onActivate: () => {
+      "worklet";
+      if (!drawer) return;
+      drawer.value = 0;
+      scheduleOnRN(beginDrag);
+    },
     onUpdate: (event) => {
       "worklet";
       const inward = Math.max(0, event.translationX * leadDir);
       const next = Math.min(1, inward / EDGE_SWIPE.COMMIT_DISTANCE);
-      leadingProgress.value = next;
+      if (drawer) drawer.value = Math.min(1, inward / travel);
+      else leadingProgress.value = next;
       const nowArmed = next >= 1 ? 1 : 0;
       if (nowArmed !== leadingArmed.value) {
         leadingArmed.value = nowArmed;
@@ -197,6 +236,10 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
     },
     onDeactivate: (event) => {
       "worklet";
+      if (drawer) {
+        scheduleOnRN(endDrag, !event.canceled && commitsDrawer(event.translationX, event.velocityX, leadDir, width));
+        return;
+      }
       const commit = !event.canceled && shouldCommitEdgeSwipe(event.translationX, event.velocityX, leadDir, width);
       leadingProgress.value = reduceMotion
         ? withTiming(0, { duration: 120 })
@@ -264,8 +307,22 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
         GestureStateManager.fail(event.handlerTag);
       }
     },
+    onActivate: () => {
+      "worklet";
+      if (!drawer) return;
+      drawer.value = 0;
+      scheduleOnRN(beginDrag);
+    },
+    onUpdate: (event) => {
+      "worklet";
+      if (drawer) drawer.value = Math.min(1, Math.max(0, event.translationX * leadDir) / travel);
+    },
     onDeactivate: (event) => {
       "worklet";
+      if (drawer) {
+        scheduleOnRN(endDrag, !event.canceled && commitsDrawer(event.translationX, event.velocityX, leadDir, width));
+        return;
+      }
       if (!event.canceled && shouldCommitEdgeSwipe(event.translationX, event.velocityX, leadDir, width)) {
         scheduleOnRN(triggerLeading);
       }
@@ -337,7 +394,7 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
         }}
       >
         <EdgeRail.Provider value={rail}>{children}</EdgeRail.Provider>
-        {iosLeadingEnabled && (
+        {iosLeadingEnabled && !drag && (
           <Animated.View
             pointerEvents="none"
             style={[

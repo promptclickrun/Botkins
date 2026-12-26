@@ -28,8 +28,9 @@ function load({ canGoBack = true, font = true } = {}) {
     },
     "./FaceMenuButton": phoneModule("../src/features/face/FaceMenuButton", {
       "expo-router": { useIsFocused: () => true }, "lucide-react-native": { Menu: "MenuIcon" }, "react-native": { Keyboard: { dismiss() {} } },
-      "@/features/chat/DuoWork": { DuoBar: "DuoBar" }, "@/ui": { IconButton: "IconButton", useShape: () => ({ hasWorkRail: false, viewport: { height: 800 } }) },
-      "./FaceMenu": { menuPanel: () => { opened.push("menu"); return {}; } },
+      "@/features/chat/DuoWork": { DuoBar: "DuoBar" }, "@/ui": { IconButton: "IconButton", useEdgePaneRegistration() {}, useShape: () => ({ hasWorkRail: false, viewport: { height: 800 } }) },
+      "./FaceMenu": { menuPanel: () => { opened.push("menu"); return {}; }, useMenuTravel: () => 335 },
+      "@/ui/PullPanel": { Pull: ({ panel, children }: { panel: () => object; children: (press: () => void) => unknown }) => children(() => void panel()), usePullOpen: () => undefined, useEdgeDrag: () => undefined },
     }),
     "./navigation": phoneModule("../src/features/face/navigation", { "expo-router": { router }, "./FaceFlight": { flyHome: (go: () => void) => go() } }),
   });

@@ -8,6 +8,7 @@ import { openAllBots, openChannels, openPlace, openSearch } from "@/features/all
 import type { PlaceId } from "@/features/all/places";
 import { usePlaces } from "@/features/all/usePlaces";
 import { useCan } from "@/state/hooks";
+import { usePrefs } from "@/state/prefs";
 import { Glass, IconButton, space, T, Tap, tint, useTheme } from "@/ui";
 import type { PullPanel } from "@/ui/PullPanel";
 import { goFaceHome } from "./navigation";
@@ -34,9 +35,18 @@ export function useFacePlaces() {
   return ROUTES.filter((route) => (route.place === "Bots" ? bots : !route.needs || available.includes(route.needs)));
 }
 
-/** The menu as a panel: a tap or a pull on a Menu button opens it (ui/PullPanel.tsx). */
+/** How far the menu slides to come in from its edge. */
+export function useMenuTravel() {
+  const box = useFaceWindow();
+  const rtl = I18nManager.isRTL;
+  const { drawer } = drawerPlace(box, faceLayout(box, undefined, rtl), rtl);
+  return rtl ? box.width - drawer.x : drawer.x + drawer.width;
+}
+
+/** The menu as a panel: a tap or a pull on a Menu button opens it, and on Home a swipe from the edge (ui/PullPanel.tsx). */
 export function menuPanel(onShow?: (shown: boolean) => void): PullPanel {
   return {
+    edge: true,
     dismiss: "Close menu",
     render: (close) => <FaceMenuPanel close={close} />,
     onShow: (shown) => {
@@ -54,6 +64,8 @@ export function FaceMenuPanel({ close }: { close: (then?: () => void) => void })
   const places = useFacePlaces();
   const type = useFaceType();
   const home = usePathname() === "/face";
+  // With the list of bots as Home, Bots is the way back there: one row, not two to the same page.
+  const list = usePrefs((prefs) => prefs.homeScreen === "bots") && places.some(({ place }) => place === "Bots");
   const go = (run: () => void) => {
     close();
     run();
@@ -79,8 +91,8 @@ export function FaceMenuPanel({ close }: { close: (then?: () => void) => void })
           </View>
           <View accessibilityRole="menu" style={{ marginTop: space.md }}>
             {/* The way back, not a sixth place. */}
-            {!home && row("Home", House, goFaceHome)}
-            {places.map(({ place, open }) => row(place, ICONS[place], open))}
+            {!home && !list && row("Home", House, goFaceHome)}
+            {places.map(({ place, open }) => row(place, ICONS[place], place === "Bots" && list ? goFaceHome : open))}
           </View>
         </ScrollView>
       </Glass>

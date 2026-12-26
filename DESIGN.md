@@ -247,6 +247,8 @@ A product decision made after the specification: on a Mac or Windows PC, the per
 - **One to three bots** get the whole canvas in large, distinct regions. Never show an empty "add a bot" tile. **Four to six** start from weights 276 / 152 / 128 / 108 / 94 / 86. **Seven or more** scroll, with no band under about 80 points. Window long rosters with stable keys and keep a searchable list in Bots.
 - A tap opens Main. Holding for about 460 ms opens the profile with one light haptic. Scrolling, cancellation or moving more than 9 units cancels the hold. A completed hold consumes the tap. Offer the same route to the keyboard and to assistive technology.
 - Use the short states in `faceStatus`. A decision outranks work, and work outranks an unread answer.
+- **On a phone or tablet**, the person can choose the Bots list as Home (Settings, Appearance). It replaces the bands in the same place, so Back, links and the menu lead to it, and the menu shows it once.
+- On Home nothing is behind the screen: a swipe from the leading edge brings in the menu under the finger, and a swipe back puts it away. Everywhere else that edge is Back.
 
 ### What needs the person
 

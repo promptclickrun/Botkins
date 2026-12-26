@@ -319,6 +319,11 @@ const AGENT_MESSAGES: { value: Prefs["agentMessages"]; label: string }[] = [
   { value: "bubbles", label: "Bubbles" },
 ];
 
+const HOME_SCREENS: { value: Prefs["homeScreen"]; label: string }[] = [
+  { value: "faces", label: "Faces" },
+  { value: "bots", label: "Bots list" },
+];
+
 /** A short chat at the chosen text size and agent message style. */
 function TextPreview() {
   const { colors, dark } = useTheme();
@@ -443,6 +448,7 @@ export default function Appearance() {
   const agentBubbleColor = usePrefs((prefs) => prefs.agentBubbleColor);
   const controlSize = usePrefs((prefs) => prefs.controlSize);
   const haptics = usePrefs((prefs) => prefs.haptics);
+  const homeScreen = usePrefs((prefs) => prefs.homeScreen);
   const avatarAnimations = usePrefs((prefs) => prefs.avatarAnimations);
   const thinkingStyle = usePrefs((prefs) => prefs.thinkingStyle);
   const paired = !!useSettings();
@@ -481,6 +487,12 @@ export default function Appearance() {
             <ModeCard key={choice.value} value={choice.value} label={choice.label} selected={choice.value === mode} />
           ))}
         </View>}
+      </View>
+
+      <View style={{ gap: space.md }}>
+        <Label style={{ marginBottom: 0 }}>Home screen</Label>
+        {narrow ? <Group>{HOME_SCREENS.map(choice => <ChoiceRow key={choice.value} title={choice.label} selected={homeScreen === choice.value} onPress={() => setPrefs({ homeScreen: choice.value })} />)}</Group>
+          : <Segmented options={HOME_SCREENS} value={homeScreen} onChange={(next) => setPrefs({ homeScreen: next })} />}
       </View>
 
       <View>

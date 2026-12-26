@@ -1,13 +1,17 @@
 // A button whose panel opens by a tap, or by pulling down on it: the panel grows out of the button and
-// follows the finger (pull.ts says where it goes when let go). Each screen has one layer for it
+// follows the finger (pull.ts says where it goes when let go). A panel along the edge, such as the menu, can
+// also be swiped in from that edge (useEdgeDrag) and back out. Each screen has one layer for it
 // (PullHost, in src/app/_layout.tsx), in the page, because a Modal can't follow a finger. It keeps what a
 // Modal gives: VoiceOver stays inside and escapes, Android's Back closes it, and what it covers rests.
-import { createContext, type ReactNode, type RefObject, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, type ReactElement, type ReactNode, type RefObject, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, BackHandler, I18nManager, Platform, Pressable, StyleSheet, useWindowDimensions, View, type ViewInstance } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, { type SharedValue, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
+import { useBackLayer } from "./backHandler";
 import { FaceCover } from "./cover";
+import type { EdgeDrag } from "./EdgeSwipeHost";
+import { commitsDrawer, EDGE_SWIPE, leadingDirection } from "./edgeSwipe";
 import { haptic } from "./haptics";
 import { PULL, pullOpens, pullProgress } from "./pull";
 
@@ -17,6 +21,8 @@ export type PullPanel = {
   /** The panel places itself in the screen. `close` takes what to do once it is gone. */
   render: (close: (then?: () => void) => void) => ReactNode;
   onShow?: (shown: boolean) => void;
+  /** It lies along the edge where reading starts, so a swipe toward that edge puts it away. */
+  edge?: boolean;
 };
 /** Where the panel grows from, in the window. */
 export type PullFrom = { x: number; y: number };
@@ -24,6 +30,8 @@ export type PullFrom = { x: number; y: number };
 type Held = { panel: PullPanel; from: PullFrom; button?: RefObject<ViewInstance | null>; open: boolean };
 type Layers = {
   progress: SharedValue<number>;
+  /** How far it slides in from the edge. 0: it grows out of its button. */
+  slide: SharedValue<number>;
   /** A finger is on the button: mount the panel, out of sight. */
   ready: (held: Omit<Held, "open">) => void;
   /** The finger left without pulling. */
@@ -39,6 +47,7 @@ const SPRING = { damping: 24, stiffness: 260, mass: 0.7 } as const;
 
 export function PullHost({ children }: { children: ReactNode }) {
   const progress = useSharedValue(0);
+  const slide = useSharedValue(0);
   const reduced = !!useReducedMotion();
   const [held, setHeld] = useState<Held | null>(null);
   const shown = useRef<Held | null>(null);
@@ -70,23 +79,27 @@ export function PullHost({ children }: { children: ReactNode }) {
       });
     };
     return {
-      progress, open, close,
+      progress, slide, open, close,
       // Panels are made anew for each press, so what closes one says which it is.
-      toggle: (next) => (shown.current?.open && shown.current.panel.dismiss === next.panel.dismiss ? close() : open(next)),
+      toggle: (next) => {
+        if (shown.current?.open && shown.current.panel.dismiss === next.panel.dismiss) return close();
+        slide.value = 0;
+        open(next);
+      },
       ready: (next) => setHeld((now) => (now?.open ? now : { ...next, open: false })),
       drop: () => setHeld((now) => (now?.open ? now : null)),
     };
-  }, [progress, reduced, gone]);
+  }, [progress, slide, reduced, gone]);
   return (
     <Host.Provider value={layers}>
       {/* TalkBack has no modal views: what is behind an open panel is taken out of its way. */}
       {Platform.OS === "android" ? <View style={{ flex: 1 }} importantForAccessibility={held?.open ? "no-hide-descendants" : "auto"}>{children}</View> : children}
-      {held && <Layer held={held} progress={progress} close={layers.close} />}
+      {held && <Layer held={held} progress={progress} slide={slide} close={layers.close} />}
     </Host.Provider>
   );
 }
 
-function Layer({ held, progress, close }: { held: Held; progress: SharedValue<number>; close: Layers["close"] }) {
+function Layer({ held, progress, slide, close }: { held: Held; progress: SharedValue<number>; slide: SharedValue<number>; close: Layers["close"] }) {
   const reduced = !!useReducedMotion();
   const box = useWindowDimensions();
   const root = useRef<ViewInstance>(null);
@@ -99,9 +112,11 @@ function Layer({ held, progress, close }: { held: Held; progress: SharedValue<nu
     return () => back.remove();
   }, [held.open, close]);
   const dim = useAnimatedStyle(() => ({ opacity: progress.value }));
+  const direction = leadingDirection(I18nManager.isRTL);
   const grow = useAnimatedStyle(() => (reduced ? { opacity: progress.value }
-    : { opacity: Math.min(1, progress.value * 3), transform: [{ scale: 0.12 + 0.88 * progress.value }] }), [reduced]);
-  return (
+    : slide.value ? { opacity: Math.min(1, progress.value * 8), transform: [{ translateX: (Math.min(1, progress.value) - 1) * slide.value * direction }] }
+    : { opacity: Math.min(1, progress.value * 3), transform: [{ scale: 0.12 + 0.88 * progress.value }] }), [reduced, direction]);
+  const layer = (
     <View ref={root} collapsable={false} pointerEvents={held.open ? "auto" : "none"} accessibilityViewIsModal={held.open}
       accessibilityElementsHidden={!held.open} onAccessibilityEscape={() => close()} style={StyleSheet.absoluteFill}
       onLayout={() => root.current?.measureInWindow((x, y) => setOrigin({ x, y }))}>
@@ -115,6 +130,39 @@ function Layer({ held, progress, close }: { held: Held; progress: SharedValue<nu
       </Animated.View>
     </View>
   );
+  return held.panel.edge ? <SwipeShut open={held.open} progress={progress} slide={slide} close={close}>{layer}</SwipeShut> : layer;
+}
+
+/** The swipe that puts a panel along the edge away again, from anywhere on the screen. While it is open, no edge swipe reaches the page under it. */
+function SwipeShut({ open, progress, slide, close, children }: { open: boolean; progress: SharedValue<number>; slide: SharedValue<number>; close: Layers["close"]; children: ReactElement }) {
+  const { width } = useWindowDimensions();
+  const reduced = !!useReducedMotion();
+  const direction = leadingDirection(I18nManager.isRTL);
+  const travel = Math.min(420, width);
+  useBackLayer("pane", () => close(), open);
+  const shut = () => close();
+  const pan = usePanGesture({
+    enabled: open,
+    maxPointers: 1,
+    activeOffsetX: -direction * EDGE_SWIPE.ACTIVATE_X,
+    failOffsetX: direction * EDGE_SWIPE.FAIL_OPPOSITE_X,
+    failOffsetY: [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y],
+    onActivate: () => {
+      "worklet";
+      // In place it looks the same however it came, so one that grew out of the button can slide away too.
+      slide.value = travel;
+    },
+    onUpdate: (event) => {
+      "worklet";
+      progress.value = Math.min(1, Math.max(0, 1 + (event.translationX * direction) / travel));
+    },
+    onDeactivate: (event) => {
+      "worklet";
+      if (!event.canceled && commitsDrawer(event.translationX, event.velocityX, direction > 0 ? -1 : 1, width)) scheduleOnRN(shut);
+      else progress.value = reduced ? withTiming(1, { duration: 150 }) : withSpring(1, SPRING);
+    },
+  });
+  return <GestureDetector gesture={pan}>{children}</GestureDetector>;
 }
 
 /** Where the Touch Bar's button `index` from the bottom is, about: a panel grows from there. */
@@ -126,6 +174,26 @@ export function railButton(shape: { rail: "left" | "right" | null; viewport: { w
 export function usePullOpen() {
   const host = useContext(Host);
   return host ? (panel: PullPanel, from: PullFrom) => host.toggle({ panel, from }) : undefined;
+}
+
+/** A panel that a swipe from the leading edge brings in with the finger: for `useEdgePaneRegistration`. `travel` is how far it goes. */
+export function useEdgeDrag(panel: () => PullPanel, travel: number): EdgeDrag | undefined {
+  const host = useContext(Host);
+  const pulled = useRef<Omit<Held, "open"> | undefined>(undefined);
+  if (!host) return undefined;
+  return {
+    progress: host.progress,
+    travel,
+    begin: () => {
+      host.slide.value = travel;
+      pulled.current = { panel: panel(), from: { x: 0, y: 0 } };
+      host.ready(pulled.current);
+    },
+    end: (opens) => {
+      if (opens && pulled.current) host.open(pulled.current);
+      else host.close();
+    },
+  };
 }
 
 /**
@@ -156,6 +224,7 @@ export function Pull({ panel, onPress, children }: {
   const dragging = useSharedValue(false);
   const armed = useSharedValue(false);
   const progress = host?.progress;
+  const slide = host?.slide;
   const tick = () => haptic.select();
   const pan = usePanGesture({
     enabled: !!host && !!panel,
@@ -167,6 +236,7 @@ export function Pull({ panel, onPress, children }: {
     onBegin: () => {
       "worklet";
       if (progress) progress.value = 0;
+      if (slide) slide.value = 0;
       armed.value = false;
       scheduleOnRN(ready);
     },
@@ -200,6 +270,7 @@ export function Pull({ panel, onPress, children }: {
       <View ref={button} collapsable={false} onLayout={measure}>
         {children(() => {
           measure();
+          host.slide.value = 0;
           host.open({ panel: panel(), from: from.current, button });
         })}
       </View>

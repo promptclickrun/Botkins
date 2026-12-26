@@ -391,6 +391,7 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
     hasTrailing: boolean;
     canGoForward: boolean;
     chat?: boolean;
+    drag?: { progress: { value: number }; travel: number };
     backRegistry?: ReturnType<typeof createBackRegistry>;
     sheet?: boolean;
     shape?: { rail: "left" | "right" | null; left: number; right: number };
@@ -436,7 +437,10 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
     function Screen() {
       mod.useEdgePaneRegistration({
         active: true,
-        leading: opts.hasLeading ? { open: () => actions.push("open-leading"), chat: opts.chat } : null,
+        leading: opts.hasLeading ? {
+          open: () => actions.push("open-leading"), chat: opts.chat,
+          drag: opts.drag && { ...opts.drag, begin: () => actions.push("begin"), end: (opens: boolean) => actions.push("end " + opens) },
+        } : null,
         trailing: opts.hasTrailing ? { open: () => actions.push("open-trailing") } : null,
       });
       return el("View");
@@ -535,6 +539,35 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
   duo.currentLeading().onDeactivate?.(drag);
   assert.deepEqual(duo.actions, ["open-leading"]);
   await duo.unmount();
+
+  // The menu on Home comes in under the finger, in both reading directions and on both platforms.
+  for (const [os, rtl] of [["ios", false], ["ios", true], ["android", false]] as const) {
+    const drag = { progress: { value: 0.4 }, travel: 335 };
+    const menu = await runScenario({ os, rtl, drag, canGoBack: false, hasLeading: true, hasTrailing: false, canGoForward: false });
+    const pan = os === "ios" ? menu.leadingPan : menu.androidLeadingPan;
+    const way = rtl ? -1 : 1;
+    assert.equal(pan.enabled, true);
+    if (os === "ios") assert.deepEqual(pan.hitSlop, rtl ? { right: 0, width: 44 } : { left: 0, width: 44 }, "a strip as wide as a chat's");
+    const at = (x: number, velocityX = 0) => ({ x: 0, y: 0, translationX: x * way, translationY: 0, velocityX: velocityX * way, velocityY: 0 });
+    await act(async () => {
+      pan.onActivate?.(at(8));
+      assert.equal(drag.progress.value, 0, "from the edge, wherever it was before");
+      pan.onUpdate?.(at(67));
+      assert.equal(drag.progress.value, 0.2);
+      pan.onUpdate?.(at(900));
+      assert.equal(drag.progress.value, 1, "never past its place");
+      pan.onDeactivate?.(at(200));
+      pan.onDeactivate?.(at(30));
+      pan.onDeactivate?.(at(200, -400));
+      pan.onDeactivate?.({ ...at(200), canceled: true });
+    });
+    assert.deepEqual(menu.actions, ["begin", "end true", "end false", "end false", "end false"], "open past the point; back when short, pushed back or interrupted");
+    await menu.unmount();
+  }
+  // A page over Home keeps its Back swipe.
+  const over = await runScenario({ os: "ios", drag: { progress: { value: 0 }, travel: 335 }, canGoBack: true, hasLeading: true, hasTrailing: false, canGoForward: false });
+  assert.equal(over.leadingPan.enabled, false);
+  await over.unmount();
 
   // 4. Android disables both OS edge pans and uses directional 40pt inner-edge bands leaving both OS edges and middle free.
   const androidRoot = await runScenario({ os: "android", canGoBack: false, hasLeading: true, hasTrailing: true, canGoForward: true });

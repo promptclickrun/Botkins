@@ -1,15 +1,16 @@
 // The Menu button of every main screen (Home, Bots, Channels, Flows, Marketplace, Settings, Wiki):
 // they never show Back, however they were opened. On a Duo with the Touch Bar it is in the bar, at
-// the bottom, where a chat has it.
+// the bottom, where a chat has it. On Home, where nothing is behind the screen, a swipe from the edge
+// brings the menu in too.
 import { useIsFocused } from "expo-router";
 import { Menu } from "lucide-react-native";
 import { useState } from "react";
 import { chatButtons } from "@/features/chat/duoActions";
 import { DuoBar } from "@/features/chat/DuoWork";
-import { IconButton, useShape } from "@/ui";
+import { IconButton, useEdgePaneRegistration, useShape } from "@/ui";
 import { workSlots } from "@/ui/duoLayout";
-import { Pull, railButton, usePullOpen } from "@/ui/PullPanel";
-import { menuPanel } from "./FaceMenu";
+import { Pull, railButton, useEdgeDrag, usePullOpen } from "@/ui/PullPanel";
+import { menuPanel, useMenuTravel } from "./FaceMenu";
 
 export function FaceMenuButton({ size = 48, variant, color, onMenu }: {
   size?: number;
@@ -25,6 +26,9 @@ export function FaceMenuButton({ size = 48, variant, color, onMenu }: {
   const focused = useIsFocused();
   const openPanel = usePullOpen();
   const panel = () => menuPanel(onMenu);
+  const drag = useEdgeDrag(panel, useMenuTravel());
+  // EdgeSwipeHost listens on the first page only: over Home, the same swipe is Back.
+  useEdgePaneRegistration({ active: focused, leading: drag && { label: "Menu", drag, open: () => { drag.begin(); drag.end(true); } } });
   return (
     <>
       {!(rail && ready) && (
