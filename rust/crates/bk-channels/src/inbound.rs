@@ -384,8 +384,8 @@ impl ChannelManager {
         self.take_in(connection_id, incoming, true).await
     }
 
-    /// [`Self::handle_inbound`] of a message that was posted to the webhook. Nothing there proves who
-    /// sent it, so it is never the person's own.
+    /// [`Self::handle_inbound`] of a message that was posted to the webhook of a connection without a
+    /// credential to check it with. Nothing proves who sent it, so it is never the person's own.
     pub(crate) async fn handle_posted(&self, connection_id: &str, incoming: Event) -> Result<Outcome> {
         self.take_in(connection_id, incoming, false).await
     }

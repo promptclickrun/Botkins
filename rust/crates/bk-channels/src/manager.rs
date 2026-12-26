@@ -35,6 +35,7 @@ use crate::{
     remote_bridge::RemoteTurns,
     security::{channel_system_instructions, evaluate_channel_permission, scrub_secrets},
     types::{CHANNEL_KINDS, clean_text, clean_value, default_policy, normalize_policy, policy_of, public_connection, secret_specs, transports},
+    webhook,
 };
 
 /// What the owner is told when a connection reaches its daily cap of turns.
@@ -156,6 +157,8 @@ pub struct ChannelManager {
     pub(crate) running: Mutex<HashMap<String, Running>>,
     statuses: Mutex<HashMap<String, Value>>,
     pub(crate) rates: Mutex<Rates>,
+    /// When a connection's last refused webhook post was logged.
+    refused: Mutex<HashMap<String, i64>>,
     pub(crate) typing: Mutex<HashMap<String, Typing>>,
     pub(crate) pending: Mutex<HashMap<String, Reply>>,
     pub(crate) remote: Mutex<Remote>,
@@ -221,6 +224,7 @@ impl ChannelManager {
                 running: Mutex::default(),
                 statuses: Mutex::default(),
                 rates: Mutex::default(),
+                refused: Mutex::default(),
                 typing: Mutex::default(),
                 pending: Mutex::default(),
                 remote: Mutex::default(),
@@ -701,6 +705,7 @@ impl ChannelManager {
             }
         }
         self.statuses.lock().remove(&id);
+        self.refused.lock().remove(&id);
         {
             let mut state = ws.write();
             records(&mut state).retain(|candidate| candidate.text("id") != Some(id.as_str()));
@@ -1176,8 +1181,8 @@ impl ChannelManager {
 
     /// A request on `webhooks/<routeId>`. `{ handled: false }` when no connection that is on has that route.
     ///
-    /// The route id is the only secret a webhook has, so every connection is compared in the same
-    /// time whether or not it matches.
+    /// Every connection's route id is compared in the same time whether or not it matches. A connection
+    /// with a webhook credential takes a post only from the service that has it (`webhook`).
     pub async fn handle_webhook(&self, ws: &Arc<Workspace>, route: &str, request: &Value) -> Result<Value> {
         let conns = self.connections(&ws.read());
         let mut found: Option<Value> = None;
@@ -1189,23 +1194,48 @@ impl ChannelManager {
         }
         let Some(conn) = found else { return Ok(json!({"handled": false})) };
         let id = js::string(conn.at("id"));
-        let adapter = match self.live(&id) {
-            Some(adapter) => adapter,
-            None => {
-                let Some(factory) = self.factories.read().get(conn.text("kind").unwrap_or_default()).cloned() else { return Ok(json!({"handled": false})) };
-                factory(&conn, self.ports.node.clone())
-            }
-        };
+        let kind = conn.text("kind").unwrap_or_default();
         let hook = crate::adapter::WebhookRequest {
             method: js::string(request.at("method")),
             headers: request.at("headers").clone(),
             raw_body: request.text("rawBody").unwrap_or_default().to_owned(),
         };
+        // Whose post it is, before anything of it is read or answered.
+        let checked = match webhook::secret_key(kind).filter(|key| conn.at("vaultRefs").truthy(key)) {
+            Some(key) => {
+                if !webhook::sent_by_service(kind, &self.resolve_secrets(ws, &conn).get(key), &hook, now_ms()) {
+                    self.log_refused(&id, kind);
+                    return Ok(json!({"handled": true, "status": 401, "body": {"error": "unauthorized"}}));
+                }
+                true
+            }
+            None => false,
+        };
+        let adapter = match self.live(&id) {
+            Some(adapter) => adapter,
+            None => {
+                let Some(factory) = self.factories.read().get(kind).cloned() else { return Ok(json!({"handled": false})) };
+                factory(&conn, self.ports.node.clone())
+            }
+        };
         let Some(outcome) = adapter.handle_webhook(&hook).await else { return Ok(json!({"handled": false})) };
         for event in outcome.events {
-            let _ = self.handle_posted(&id, event).await;
+            let _ = if checked { self.handle_inbound(&id, event).await } else { self.handle_posted(&id, event).await };
         }
         Ok(json!({"handled": true, "status": outcome.status, "body": outcome.body}))
+    }
+
+    /// One line a minute for a connection, however many posts are refused.
+    fn log_refused(&self, id: &str, kind: &str) {
+        let now = now_ms();
+        {
+            let mut refused = self.refused.lock();
+            if refused.get(id).is_some_and(|at| (0..60_000).contains(&(now - at))) {
+                return;
+            }
+            refused.insert(id.to_owned(), now);
+        }
+        self.audit.record(Record { connection_id: id, kind, decision: "denied", reason: "bad_signature", ..Record::default() });
     }
 
     /// The count of the next chain or typing id.

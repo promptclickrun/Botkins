@@ -153,6 +153,25 @@ export const channelsCommands = {
         },
       },
 
+      secret: {
+        summary: "Set what makes a Slack or Telegram webhook check who posts (reads it from a hidden prompt or stdin)",
+        usage: "botkins channels secret <channel>",
+        details: "The signing secret of the Slack app, or the secret_token given to Telegram's setWebhook. It is kept in the vault. With it, the webhook refuses posts the service didn't send.",
+        async run(context) {
+          const ref = context.args[0];
+          if (!ref) throw usage("Specify a channel ID or label.");
+          const typed = context.stdin.isTTY ? await ask(context, "Signing secret (Slack) or webhook secret token (Telegram): ", { hidden: true }) : await readAll(context.stdin);
+          const secret = String(typed ?? "").trim();
+          if (!secret) throw usage("Provide the secret on stdin.");
+          // The computer keeps the one that fits the channel's kind, and drops the other.
+          const updated = await context.client.call("channels.update", ref, { secrets: { signingSecret: secret, webhookSecret: secret } });
+          if (!updated.configuredSecrets?.some((key) => key === "signingSecret" || key === "webhookSecret")) {
+            throw usage("Only a Slack or Telegram channel has a webhook to check.");
+          }
+          context.print(updated, (c) => `Kept in the vault. The webhook of "${c.label}" (${c.id}) now checks who posts.`);
+        },
+      },
+
       remove: {
         summary: "Remove a channel connection and delete its vault tokens",
         usage: "botkins channels remove <channel>",

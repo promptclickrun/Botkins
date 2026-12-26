@@ -20,6 +20,7 @@ pub mod remote;
 pub mod remote_bridge;
 pub mod security;
 pub mod types;
+pub mod webhook;
 
 pub use install::install;
 pub use manager::{CapHit, ChannelManager, OwnerAlerts, Ports, WorkflowTrigger};

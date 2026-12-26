@@ -1385,6 +1385,7 @@ botkins channels remote-bots --json
 botkins channels add slack --bot Nova --label "Support Slack"
 botkins channels add imessage --bot Nova --node <mac-node-id>
 botkins channels add imessage --bot Alfie --bot-host <remote-host-id>
+botkins channels secret <channel>      # Slack signing secret or Telegram webhook secret token
 botkins channels bind <connection> <bot> [--bot-host <remote-host-id>]
 botkins channels policy <connection> --dm pairing --groups off --tools restricted
 botkins channels policy <connection> --your-account "+1 816 555 0100,me@icloud.com"   # your own messages; "" removes them

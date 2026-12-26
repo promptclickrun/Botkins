@@ -25,6 +25,8 @@ export type ChannelSecretSpec = {
   placeholder: string;
   required: boolean;
   prefixHint?: string;
+  /** Said under the field. */
+  hint?: string;
 };
 
 export type ChannelKindSpec = {
@@ -41,8 +43,18 @@ export type ChannelKindSpec = {
   ownAccount: string;
 };
 
+/** The capability of a computer that keeps the credential a webhook checks a post with. An older one drops it. */
+export const WEBHOOK_CHECK_CAP = "channel-webhook-check-v1";
+
+const WEBHOOK_CHECK_HINT = "Optional. Adding it makes the webhook check who posts.";
+
+/** The credential a kind's webhook checks a post with, when it can check one. */
+export const webhookSecretSpec = (kind: ChannelKind): ChannelSecretSpec | undefined =>
+  CHANNEL_KIND_SPECS[kind]?.secrets.find((spec) => !spec.required);
+
 /**
- * Matches CHANNEL_SECRET_SPECS and DEFAULT_TRANSPORT in desktop/desktop/channels/types.mjs.
+ * The tokens match CHANNEL_SECRET_SPECS and DEFAULT_TRANSPORT in desktop/desktop/channels/types.mjs. The optional
+ * ones are the webhook credentials of rust/crates/bk-channels/src/types.rs.
  */
 export const CHANNEL_KIND_SPECS: Record<ChannelKind, ChannelKindSpec> = {
   slack: {
@@ -58,6 +70,7 @@ export const CHANNEL_KIND_SPECS: Record<ChannelKind, ChannelKindSpec> = {
     secrets: [
       { key: "appToken", label: "App-level token", placeholder: "xapp-1-…", required: true, prefixHint: "xapp-" },
       { key: "botToken", label: "Bot token", placeholder: "xoxb-…", required: true, prefixHint: "xoxb-" },
+      { key: "signingSecret", label: "Signing secret", placeholder: "Under Basic Information", required: false, hint: WEBHOOK_CHECK_HINT },
     ],
   },
   telegram: {
@@ -72,6 +85,7 @@ export const CHANNEL_KIND_SPECS: Record<ChannelKind, ChannelKindSpec> = {
     ownAccount: "Telegram ID or @username",
     secrets: [
       { key: "botToken", label: "Bot token", placeholder: "123456:ABC-…", required: true },
+      { key: "webhookSecret", label: "Webhook secret token", placeholder: "The secret_token given to setWebhook", required: false, hint: WEBHOOK_CHECK_HINT },
     ],
   },
   discord: {
@@ -431,6 +445,7 @@ export type AuditDisplay = {
 
 const REASON_LABELS: Record<string, string> = {
   dm_off: "DMs are off",
+  bad_signature: "sender not verified",
   not_allowlisted: "not on allowlist",
   pairing_code_issued: "code sent",
   groups_off: "groups are off",

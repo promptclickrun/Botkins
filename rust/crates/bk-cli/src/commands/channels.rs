@@ -19,6 +19,8 @@ pub fn commands() -> Vec<(&'static str, Node)> {
                 ("add", Node::leaf("Add a channel connection (reads tokens from hidden prompt or stdin)", "botkins channels add <kind> [--label <name>] [--bot <bot>] [--bot-host <host-id>] [--node <host-id>] [--dm <policy>] [--disabled]", channels_add)
                     .options(vec![Opt::text("label", "name", "Display label for this connection"), Opt::text("bot", "bot", "Bot ID or name to bind"), Opt::text("bot-host", "host-id", "Remote computer host ID running the assigned bot (iMessage only)"), Opt::text("node", "host-id", "Node host ID (for iMessage via a Mac node host)"), Opt::text("dm", "policy", "DM policy: pairing (default), allowlist, open, or off"), Opt::flag("disabled", "Create disabled without connecting yet")])
                     .details("Supported kinds: slack, telegram, discord, imessage. Secrets are never accepted as command-line arguments; they are read from a hidden prompt or piped stdin.")),
+                ("secret", Node::leaf("Set what makes a Slack or Telegram webhook check who posts (reads it from a hidden prompt or stdin)", "botkins channels secret <channel>", channels_secret)
+                    .details("The signing secret of the Slack app, or the secret_token given to Telegram's setWebhook. It is kept in the vault. With it, the webhook refuses posts the service didn't send.")),
                 ("remove", Node::leaf("Remove a channel connection and delete its vault tokens", "botkins channels remove <channel>", channels_remove)),
                 ("bind", Node::leaf("Bind a channel connection to a local bot (or remote host bot for iMessage)", "botkins channels bind <channel> <bot> [--bot-host <host-id>]", channels_bind)
                     .options(vec![Opt::text("bot-host", "host-id", "Remote computer host ID running the assigned bot (iMessage only)")])),
@@ -98,6 +100,22 @@ fn read_secrets(context: &mut Context, kind: &str) -> Result<Map> {
         all.insert((*key).to_owned(), json!(value));
     }
     Ok(all)
+}
+
+fn channels_secret(context: &mut Context) -> Result<i32> {
+    let Some(channel) = word(context, 0) else { return Err(usage(CHANNEL)) };
+    let typed = if context.stdin.is_tty() { ask(context, "Signing secret (Slack) or webhook secret token (Telegram): ", true)? } else { read_all(context)? };
+    let secret = js::trim(&typed);
+    if secret.is_empty() {
+        return Err(usage("Provide the secret on stdin."));
+    }
+    // The computer keeps the one that fits the channel's kind, and drops the other.
+    let updated = context.call("channels.update", [json!(channel), json!({"secrets": {"signingSecret": secret, "webhookSecret": secret}})])?;
+    if !items(get(&updated, "configuredSecrets")).iter().any(|key| matches!(key.as_str(), Some("signingSecret" | "webhookSecret"))) {
+        return Err(usage("Only a Slack or Telegram channel has a webhook to check."));
+    }
+    context.print_with(&updated, |updated| format!("Kept in the vault. The webhook of {} now checks who posts.", named(updated)));
+    Ok(Exit::OK)
 }
 
 fn positive(context: &Context, name: &str) -> Result<Option<f64>> {

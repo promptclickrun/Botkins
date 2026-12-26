@@ -212,7 +212,7 @@ export const WORKSPACE = {
   channelsList: cmd("channels list"),
   channelRemoteBots: cmd("channels remote-bots"),
   channelAdd: cmd("channels add"),
-  channelUpdate: cmd("channels add"),
+  channelUpdate: cmd("channels secret"),
   channelRemove: cmd("channels remove"),
   channelBind: cmd("channels bind"),
   channelSetPolicy: cmd("channels policy"),

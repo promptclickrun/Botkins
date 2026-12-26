@@ -555,6 +555,7 @@ dependencies = [
  "bk-trust",
  "fancy-regex",
  "futures-util",
+ "hmac 0.13.0",
  "indexmap",
  "parking_lot",
  "regex",

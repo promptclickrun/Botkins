@@ -12,9 +12,11 @@ import { Check, Lock, ShieldCheck } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { StyleSheet, TextInput, View } from "react-native";
 import type { ChannelDmPolicy, ChannelKind, ChannelRemoteBotHost } from "@/link/types";
-import { useOnline, usePart } from "@/state/hooks";
+import { useHostCapability, useOnline, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
+import { useApp } from "@/state/store";
+import { hostOfId } from "@/state/unified";
 import {
   Button,
   Field,
@@ -39,6 +41,7 @@ import {
   DM_POLICY_OPTIONS,
   localBotsForConnection,
   submitAndClearSecrets,
+  WEBHOOK_CHECK_CAP,
 } from "./logic";
 import { ChannelKindTile, OwnerOnlySheet, PillBadge, StepProgressBar, useIsChannelsOwner } from "./ui";
 
@@ -153,7 +156,7 @@ function TokenInput({
 
 export default function AddChannel() {
   const owner = useIsChannelsOwner();
-  const params = useLocalSearchParams<{ mode?: string; id?: string; step?: string; kind?: string }>();
+  const params = useLocalSearchParams<{ mode?: string; id?: string; step?: string; kind?: string; field?: string }>();
   const { colors, dark } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const online = useOnline();
@@ -163,6 +166,8 @@ export default function AddChannel() {
 
   const replaceMode = params.mode === "replace" && !!params.id;
   const existing = replaceMode ? channels.find((c) => c.id === params.id) : undefined;
+  const primary = useApp((state) => state.pairing?.serverId ?? null);
+  const webhookSecrets = useHostCapability(WEBHOOK_CHECK_CAP, replaceMode ? hostOfId(params.id, primary) : undefined);
 
   const initialKind: ChannelKind =
     existing?.kind ??
@@ -226,6 +231,9 @@ export default function AddChannel() {
   if (!owner) return <OwnerOnlySheet title={replaceMode ? "Replace token" : "Add channel"} />;
 
   const spec = CHANNEL_KIND_SPECS[kind];
+  // The connection page opens this for one credential alone: the one the webhook checks a post with.
+  const only = replaceMode ? spec.secrets.find((field) => field.key === params.field) : undefined;
+  const shownSecrets = only ? [only] : spec.secrets.filter((field) => field.required || webhookSecrets);
 
   function selectKind(next: ChannelKind) {
     if (replaceMode) return;
@@ -245,7 +253,7 @@ export default function AddChannel() {
       const anyProvided = spec.secrets.some((s) => (secretDrafts[s.key] ?? "").trim().length > 0);
       if (!anyProvided) {
         const nextErrors: Record<string, string> = {};
-        if (spec.secrets[0]) nextErrors[spec.secrets[0].key] = "Enter a new token to replace.";
+        if (shownSecrets[0]) nextErrors[shownSecrets[0].key] = only ? `Enter the ${only.label.toLowerCase()}.` : "Enter a new token to replace.";
         setErrors(nextErrors);
         return false;
       }
@@ -338,7 +346,9 @@ export default function AddChannel() {
         : "Who answers";
 
   const captionText = replaceMode
-    ? "Enter new credentials. They're saved to your computer's vault."
+    ? only
+      ? "It's saved to your computer's vault."
+      : "Enter new credentials. They're saved to your computer's vault."
     : step === 1
       ? "Where will people message your bot?"
       : step === 2
@@ -396,7 +406,7 @@ export default function AddChannel() {
 
   return (
     <Sheet
-      title={replaceMode ? "Replace token" : "Add a channel"}
+      title={only ? only.label : replaceMode ? "Replace token" : "Add a channel"}
       onClose={() => {
         setSecretDrafts({});
         router.back();
@@ -544,20 +554,26 @@ export default function AddChannel() {
 
           {spec.secrets.length > 0 ? (
             <View style={{ gap: space.sm }}>
-              {spec.secrets.map((field) => (
-                <TokenInput
-                  key={field.key}
-                  label={field.label}
-                  placeholder={field.placeholder}
-                  prefixHint={field.prefixHint}
-                  value={secretDrafts[field.key] ?? ""}
-                  inVault={savedInVault.includes(field.key)}
-                  error={errors[field.key]}
-                  onChangeText={(next) => {
-                    setSecretDrafts((prev) => ({ ...prev, [field.key]: next }));
-                    if (errors[field.key]) setErrors((prev) => ({ ...prev, [field.key]: "" }));
-                  }}
-                />
+              {shownSecrets.map((field) => (
+                <View key={field.key} style={{ gap: 4 }}>
+                  <TokenInput
+                    label={field.label}
+                    placeholder={field.placeholder}
+                    prefixHint={field.prefixHint}
+                    value={secretDrafts[field.key] ?? ""}
+                    inVault={savedInVault.includes(field.key)}
+                    error={errors[field.key]}
+                    onChangeText={(next) => {
+                      setSecretDrafts((prev) => ({ ...prev, [field.key]: next }));
+                      if (errors[field.key]) setErrors((prev) => ({ ...prev, [field.key]: "" }));
+                    }}
+                  />
+                  {!!field.hint && (
+                    <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+                      {field.hint}
+                    </T>
+                  )}
+                </View>
               ))}
             </View>
           ) : (

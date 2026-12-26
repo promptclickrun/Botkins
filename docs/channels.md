@@ -9,7 +9,7 @@ Supported channels:
 - **Discord** — Gateway WebSocket v10 with Message Content intent (no public URL)
 - **iMessage** — `imsg` CLI locally on macOS or via a paired Mac node host
 
-All four transports connect **outbound by default** — no inbound tunnel, reverse proxy, or public URL is required. The adapter interface (`desktop/desktop/channels/types.mjs`) also leaves room for future webhook transports through the link server's `webhooks/<routeId>` ingress.
+All four transports connect **outbound by default** — no inbound tunnel, reverse proxy, or public URL is required. Slack events and Telegram updates can also come in through the link server's `webhooks/<routeId>` address. See [Webhooks](#webhooks).
 
 ---
 
@@ -102,6 +102,21 @@ If Messages runs on your Mac, you can assign a primary bot that runs on another 
 
 ---
 
+## Webhooks
+
+A Slack or Telegram connection with a `webhookRouteId` also takes what is posted to `webhooks/<routeId>`. Add the service's secret to make the webhook check who posts. It is optional and kept in the vault.
+
+| Channel | Secret | Where it comes from |
+|---|---|---|
+| Slack | Signing secret | Your app's **Basic Information** page, under **App Credentials** |
+| Telegram | Webhook secret token | A value you choose (1 to 256 letters, digits, `_` or `-`) and give to `setWebhook` as `secret_token`. Botkins doesn't register the webhook for you. |
+
+Add it in **Settings › Channels** on the computer or the phone, or with `botkins channels secret <connection>`.
+
+With a secret, the webhook takes a post only when the service sent it: Slack's signature over the body, at most five minutes old, or Telegram's `X-Telegram-Bot-Api-Secret-Token` header. Anything else gets `401`, starts no turn, and shows in the connection's activity at most once a minute. Socket Mode, long polling and the Gateway need no secret.
+
+---
+
 ## Security model
 
 External channels can be reached by strangers. Botkins applies strict defaults on every new connection:
@@ -134,7 +149,7 @@ Enter the accounts you write from on each connection, in **Settings › Channels
 - **What goes on with your turn is yours too.** A helper's, teammate's or MCP task's late result, a retry, a switch to a backup model and going on after a restart keep your approval level. A retry in a chat you invited team members to asks. Not once somebody else has written in that chat since your message, or after you empty **Your account**. A result of a helper that somebody else's message started stays theirs, also when you write in between. An outside agent's answer asks, as it does in any chat.
 - **Matching.** Phone numbers match however they are typed (spaces, dashes, with or without the country code). Include the country code: a number typed without it matches on the rest, and Botkins then keeps the full number of the first message that matched. Emails and usernames ignore case. Display names are never used. For a username, Botkins keeps the service's fixed ID from the first message that matches and matches only that ID from then on, so remove and add the entry again if you move to another account.
 - **iMessage only over iMessage.** SMS sender numbers can be faked, so an SMS or RCS message, or one whose service Botkins can't read, is treated like anyone's. Through a Mac node host, a message counts only when the node says it was an iMessage.
-- **Webhook transport doesn't count.** Messages posted to a webhook are never treated as yours. Use Socket Mode, long polling or the Gateway.
+- **Webhooks need their secret.** A message posted to a webhook counts as yours only when the connection has [the service's secret](#webhooks). Socket Mode, long polling and the Gateway need nothing.
 - **A bot on another computer.** The computer with the channel decides and tells the other one with each message. Both need a version with this setting; an older one treats your message like anyone's. The bot's computer learns that you emptied the list from the next message on the channel, so a late result that arrives before one still has your level.
 
 ---
@@ -179,6 +194,7 @@ botkins channels list --json
 botkins channels remote-bots --json
 botkins channels add slack --bot Nova --label "Support Slack"
 botkins channels add imessage --bot Alfie --bot-host <remote-host-id>
+botkins channels secret <connection>
 botkins channels bind <connection> <bot> [--bot-host <remote-host-id>]
 botkins channels policy <connection> --dm pairing --groups off --tools restricted
 botkins channels policy <connection> --your-account "+1 816 555 0100"
