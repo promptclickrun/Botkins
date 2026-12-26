@@ -124,7 +124,7 @@ Home, a bot's pages and its channels wear the bot's accent. Settings, management
 
 - Never set long prose in the display style. Use tabular figures for limits, counts and durations.
 - Apply `faceTracking` so small type is never tighter than −0.02em.
-- Respect the person's text size and the system's scaling on top. Let text wrap and controls rearrange before shrinking anything. Text size can reduce how many bots Home shows, never the area to tap.
+- Respect the person's text size and the system's scaling on top. Let text wrap and controls rearrange before shrinking anything. Never cut the label of a button, tab or chip: give it room, then another line. Only one word that is too wide for its tab is drawn smaller. Text size can reduce how many bots Home shows, never the area to tap.
 - In dense tools on phone, use `<T variant>` or `useTheme().type` from the [phone scale](mobile/src/ui/theme.ts). Never set `fontFamily` in a screen.
 
 ## 4. Space, shape and targets

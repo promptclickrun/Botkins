@@ -13,7 +13,7 @@ export function AIOffLine() {
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: space.sm }}>
       <T variant="footnote" color="muted" style={{ flex: 1 }}>{AI_OFF_LINE}</T>
-      <Button title={AI_OFF_ACTION} accessibilityLabel="Review AI sharing" size="sm" variant="secondary" wrapLabel onPress={() => router.push("/ai-sharing" as Href)} />
+      <Button title={AI_OFF_ACTION} accessibilityLabel="Review AI sharing" size="sm" variant="secondary" onPress={() => router.push("/ai-sharing" as Href)} />
     </View>
   );
 }

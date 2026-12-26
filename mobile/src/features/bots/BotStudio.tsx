@@ -245,6 +245,8 @@ function Page({ saved, restored, options, busy, save, close, discard, hostId, ba
   const size = Math.floor(row
     ? Math.max(116, Math.min(360, room.height - 8, room.width - 36 - (info?.width ?? 150)))
     : Math.max(110, Math.min(360, room.width - 24, room.height - 8 - (typing ? 0 : info?.height ?? 120))));
+  // Beside the bot, the name and buttons may have all the width its smallest size leaves.
+  const beside = Math.max(room.width * 0.55, room.width - 116 - 36);
   const bodyHeight = side ? (tall?.height ?? 300) : short ? 232 : 268;
 
   const tap = (event: GestureResponderEvent) => {
@@ -332,7 +334,7 @@ function Page({ saved, restored, options, busy, save, close, discard, hostId, ba
                   {art ?? <BotAvatar look={look} size={size} animated />}
                 </Animated.View>
               </Pressable>
-              <View onLayout={sizeOf(setInfo)} style={{ alignItems: "center", gap: 2, maxWidth: row ? "55%" : "100%", paddingHorizontal: space.sm, display: typing ? "none" : "flex" }}>
+              <View onLayout={sizeOf(setInfo)} style={{ alignItems: "center", gap: 2, maxWidth: row ? beside : "100%", paddingHorizontal: space.sm, display: typing ? "none" : "flex" }}>
                 <View accessibilityLiveRegion="polite" style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
                   <T variant={row || low ? "title3" : "title1"} numberOfLines={1} style={{ flexShrink: 1 }}>{name}</T>
                   {made && <Badge label="New" tone="success" />}

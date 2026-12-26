@@ -103,7 +103,6 @@ function SourceCard({ source, held, onHeld, homeV2 }: { source: DeviceSource; he
           )}
         </View>
         <Segmented
-          wrapLabels
           options={options}
           value={selected}
           onChange={(next) => void change(next)}
@@ -154,7 +153,7 @@ function MacTools() {
   const trustControl = (source: "imessage" | "mail", label: string) => canBgSync && trust && (
     <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm }}>
       <T variant="callout" weight="500">{"How bots treat " + label}</T>
-      <Segmented wrapLabels options={TRUST_OPTIONS.filter(o => o.value !== "guide")} value={sourceTrust(trust[source]).mode}
+      <Segmented options={TRUST_OPTIONS.filter(o => o.value !== "guide")} value={sourceTrust(trust[source]).mode}
         onChange={(mode) => void attempt(api.setSourceRecordTypes("mac", source, connectionTrust(mode)))} />
       <T variant="footnote" color="muted">{trustSummary(trust[source])}</T>
     </View>

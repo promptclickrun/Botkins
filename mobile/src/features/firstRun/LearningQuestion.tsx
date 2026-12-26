@@ -62,7 +62,7 @@ export function LearningQuestion({ host }: { /** The computer the first bot is m
         )}
         {(!state.setup || state.setup.result === "failed") && asks && (
           <>
-            <Button title={LEARNING_COPY.yes} wide wrapLabel loading={answering && state.setup?.answer === "yes"} disabled={answering} onPress={() => void answerSetup(host, "yes")} />
+            <Button title={LEARNING_COPY.yes} wide loading={answering && state.setup?.answer === "yes"} disabled={answering} onPress={() => void answerSetup(host, "yes")} />
             <Button title={LEARNING_COPY.no} variant="secondary" wide accessibilityLabel={LEARNING_COPY.noLabel} disabled={answering} onPress={() => void answerSetup(host, "no")} />
           </>
         )}

@@ -305,7 +305,7 @@ export function LiquidSegmented<V extends string = string>({
               }}
             >
               {option.icon}
-              <T variant={textVariant} weight="600" color={selected ? "ink" : "muted"} numberOfLines={1}>
+              <T variant={textVariant} weight="600" color={selected ? "ink" : "muted"} center style={{ flexShrink: 1 }}>
                 {option.label}
               </T>
               {typeof option.badge === "number" && option.badge > 0 && (

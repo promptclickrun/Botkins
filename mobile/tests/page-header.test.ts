@@ -67,7 +67,7 @@ test("a large work title scrolls on a short page; Close and the action remain pi
   const list = root.findByType("KeyboardScroll");
   assert.equal(list.findAllByProps({ accessibilityRole: "header" }).length, 1);
   assert.equal(list.findAllByType("Tap").length, 0);
-  assert.equal(root.findByProps({ accessibilityLabel: "Save changes" }).findByType("Text").props.numberOfLines, 1);
+  assert.equal(root.findByProps({ accessibilityLabel: "Save changes" }).findByType("Text").props.numberOfLines, undefined, "the action is never cut");
   root.findByProps({ accessibilityLabel: "Close" }).props.onPress();
   assert.equal(closed, 1);
 });

@@ -22,5 +22,5 @@ export function Dismissed({ items }: { items: readonly { ref?: string }[] }) {
       <Button title="Undo" variant="ghost" size="sm" style={{ minHeight: 44 }} onPress={() => restore(recent)} />
     </View>
   );
-  return refs.length ? <Button title={`Restore dismissed (${refs.length})`} variant="ghost" size="sm" wrapLabel style={{ minHeight: 44 }} onPress={() => restore(refs)} /> : null;
+  return refs.length ? <Button title={`Restore dismissed (${refs.length})`} variant="ghost" size="sm" style={{ minHeight: 44 }} onPress={() => restore(refs)} /> : null;
 }

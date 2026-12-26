@@ -117,7 +117,7 @@ export default function GuestLinks() {
               </View>
             ))}
           </View>
-          <Button wide wrapLabel icon={Plus} title="New guest link" disabled={!!busy || !list.ready} onPress={() => fill()} />
+          <Button wide icon={Plus} title="New guest link" disabled={!!busy || !list.ready} onPress={() => fill()} />
         </>
       )}
 
@@ -147,8 +147,8 @@ export default function GuestLinks() {
             </View>
           </View>
           <View style={{ gap: space.sm }}>
-            <Button wide wrapLabel title={place.at === "edit" ? "Save" : "Make link"} loading={busy === "save"} disabled={!!busy || (place.at === "new" && !list.ready)} onPress={() => void save()} />
-            <Button wide wrapLabel variant="secondary" icon={Eye} title="Preview what they see" loading={busy === "preview"} disabled={!!busy} onPress={() => void preview()} />
+            <Button wide title={place.at === "edit" ? "Save" : "Make link"} loading={busy === "save"} disabled={!!busy || (place.at === "new" && !list.ready)} onPress={() => void save()} />
+            <Button wide variant="secondary" icon={Eye} title="Preview what they see" loading={busy === "preview"} disabled={!!busy} onPress={() => void preview()} />
           </View>
         </>
       )}
@@ -156,7 +156,7 @@ export default function GuestLinks() {
       {place.at === "renew" && (
         <>
           <T>{guestLinkName(place.link)}: {GUEST_RENEW}</T>
-          <Button wide wrapLabel title="New address" loading={busy === place.link.id} disabled={!!busy || !list.ready} onPress={() => void renew(place.link)} />
+          <Button wide title="New address" loading={busy === place.link.id} disabled={!!busy || !list.ready} onPress={() => void renew(place.link)} />
         </>
       )}
 

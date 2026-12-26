@@ -6400,7 +6400,6 @@ function LiveA2uiSurface({ decision, liveReview, localCard, localContent, localB
             icon={answered || optState === "sent" ? Check : undefined}
             variant={ctx.decisionAction ? (variant === "primary" ? "accent" : "ghost") : variant}
             wide={ctx.decisionAction || !!localCard || surface.surfaceId.startsWith("payment_approval_")}
-            wrapLabel={ctx.decisionAction || !!localCard}
             size={localCard || (ctx.decisionAction && variant === "primary") ? "md" : "sm"}
             style={localCard ? { minHeight: 48, paddingHorizontal: space.sm, borderRadius: radius.md } : ctx.decisionAction ? (variant === "primary" ? { minHeight: 48, borderRadius: radius.pill } : {
               minHeight: 44, borderRadius: 0, paddingHorizontal: 0, justifyContent: "flex-start", borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lineStrong,

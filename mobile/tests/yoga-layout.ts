@@ -175,7 +175,7 @@ function hostBox(Y: Yoga, el: ReactTestRendererJSON, n: YNode, rowHeight: (size:
     const cw = charWidth(t.fontSize, 600);
     n.setMeasureFunc((width: number, mode: number) => {
       const max = mode === (Y as any).MeasureMode.Undefined ? Infinity : width - 2 * padX;
-      const m = measureText(label, cw, t.lineHeight, Math.max(0, max - icon), 1);
+      const m = measureText(label, cw, t.lineHeight, Math.max(0, max - icon), isButton ? 0 : 1);
       return { width: m.width + icon + 2 * padX, height: m.height };
     });
     n.setPadding((Y as any).Edge.Horizontal, 0);

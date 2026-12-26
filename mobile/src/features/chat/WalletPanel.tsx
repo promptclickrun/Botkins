@@ -32,7 +32,7 @@ export function WalletPanel({ view, decide }: WalletSheet) {
           </View>
           <View style={styles.actions}>
             <Button variant="secondary" title="Deny" style={styles.button} onPress={deny} />
-            <Button title={pay} wrapLabel disabled={!selected} style={[styles.button, styles.pay]} onPress={() => decide(selected)} />
+            <Button title={pay} disabled={!selected} style={[styles.button, styles.pay]} onPress={() => decide(selected)} />
           </View>
         </View>
       }>

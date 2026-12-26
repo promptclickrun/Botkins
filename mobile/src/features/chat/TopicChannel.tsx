@@ -39,7 +39,7 @@ function Footer({ title, disabled, busy, onPress, children }: { title: string; d
   return (
     <KeyboardStickyView offset={{ opened: insets.bottom }}>
       <View style={{ paddingHorizontal: space.xl, paddingTop: space.sm, paddingBottom: insets.bottom + space.sm, gap: space.sm }}>
-        <Button wide wrapLabel size="lg" title={title} disabled={disabled} loading={busy} onPress={onPress} />
+        <Button wide size="lg" title={title} disabled={disabled} loading={busy} onPress={onPress} />
         {children}
       </View>
     </KeyboardStickyView>
@@ -261,7 +261,7 @@ function ChannelForm({ channel, chat, project, active, fromThreads, access }: {
     <Sheet title={want.title + " is ready"} footer={
       <Footer title={made.branches ? "Open channel" : "Connect"} disabled={busy || (!made.branches && !repository.trim())} busy={busy}
         onPress={() => made.branches ? show(made.id) : void run(({ isCurrent }) => connect(made.id, isCurrent))}>
-        {!made.branches && <Button wide wrapLabel variant="secondary" size="lg" title="Open channel" disabled={busy} onPress={() => show(made.id)} />}
+        {!made.branches && <Button wide variant="secondary" size="lg" title="Open channel" disabled={busy} onPress={() => show(made.id)} />}
       </Footer>}>
       <T variant="subhead" color="ink2" accessibilityLiveRegion="polite">{busy ? "Connecting " + repository.trim() + "…"
         : "Its repository isn’t connected yet. You can finish that now or later, under Settings and Advanced on the channel’s page."}</T>

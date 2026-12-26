@@ -114,7 +114,7 @@ function PersonalityList({ bot, online, market, chooseBot, toggle, copy, onDone 
           {source?.example && <Group><T style={{ padding: space.lg }}>{source.example}</T></Group>}
           <Label>Personality</Label>
           <T selectable>{item.text}</T>
-          {bot && <Button wrapLabel title={preview ? `Install for ${bot.name}` : library?.activeId === item.id ? `In use by ${bot.name}` : `Use for ${bot.name}`}
+          {bot && <Button title={preview ? `Install for ${bot.name}` : library?.activeId === item.id ? `In use by ${bot.name}` : `Use for ${bot.name}`}
             disabled={locked || (!!saved && library?.activeId === saved.id)} onPress={useForBot} />}
           {preview && <Button title="Save to library" disabled={locked} variant="secondary" onPress={() => change({ op: "install", token: preview.token }, "Saved to your library.")} />}
           {saved && <Group>

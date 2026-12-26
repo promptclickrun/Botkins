@@ -196,12 +196,12 @@ export function ChatGoalSheet({ id, goal, online, close, agent }: Props) {
         </ScrollView>
         <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", paddingHorizontal: space.lg, paddingVertical: tight ? 0 : space.sm, gap: space.sm, borderTopColor: colors.line, borderTopWidth: StyleSheet.hairlineWidth }}>
           {singleBar && heading}
-          {draft ? <Button style={foot} wrapLabel title={draft.action === "start" ? "Start goal" : "Save changes"} loading={saving}
+          {draft ? <Button style={foot} title={draft.action === "start" ? "Start goal" : "Save changes"} loading={saving}
             disabled={disabled || stale || !draft.title.trim() || (!!link.trim() && !url)} onPress={save} /> : <>
-              {done || !goal ? <Button style={foot} wrapLabel title="New goal" icon={narrow ? undefined : Plus} disabled={disabled} onPress={() => setDraft({ ...blank, action: "start", expected: goal?.revision })} /> :
-              <Button style={foot} wrapLabel icon={narrow ? undefined : active ? Pause : Play} title={active ? (narrow ? "Pause" : "Pause goal") : "Resume"}
+              {done || !goal ? <Button style={foot} title="New goal" icon={narrow ? undefined : Plus} disabled={disabled} onPress={() => setDraft({ ...blank, action: "start", expected: goal?.revision })} /> :
+              <Button style={foot} icon={narrow ? undefined : active ? Pause : Play} title={active ? (narrow ? "Pause" : "Pause goal") : "Resume"}
                 disabled={disabled} onPress={() => void submit({ action: active ? "pause" : "resume", expected: goal.revision })} />}
-              {goal && <Button style={{ ...foot, flex: 0.67 }} wrapLabel title={done ? "Clear" : "Stop"} icon={narrow ? undefined : Square} variant="danger" disabled={disabled}
+              {goal && <Button style={{ ...foot, flex: 0.67 }} title={done ? "Clear" : "Stop"} icon={narrow ? undefined : Square} variant="danger" disabled={disabled}
                 onPress={() => Alert.alert(done ? "Clear completed goal?" : "Stop this goal?", done ? "This removes the goal from this chat." : "You won’t be able to resume it. Your chat will stay here.", [
                   { text: "Cancel", style: "cancel" }, { text: done ? "Clear goal" : "Stop goal", style: "destructive", onPress: () => void submit({ action: "stop", expected: goal.revision }) },
                 ])} />}

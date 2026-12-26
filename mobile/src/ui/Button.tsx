@@ -19,12 +19,12 @@ export type ButtonProps = {
   disabled?: boolean;
   /** Fills the width it is given. */
   wide?: boolean;
-  wrapLabel?: boolean;
   style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
 };
 
-export function Button({ title, onPress, variant = "primary", size = "md", icon: Icon, loading, disabled, wide, wrapLabel, style, accessibilityLabel }: ButtonProps) {
+/** Its label is never cut: where the room is short it takes another line. */
+export function Button({ title, onPress, variant = "primary", size = "md", icon: Icon, loading, disabled, wide, style, accessibilityLabel }: ButtonProps) {
   const { colors, dark, control } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const full = useContext(FullTextScale);
@@ -46,7 +46,7 @@ export function Button({ title, onPress, variant = "primary", size = "md", icon:
     <>
       {loading ? <ActivityIndicator color={look.fg} /> : Icon ? <Icon size={size === "sm" ? 16 : 19} color={look.fg} strokeWidth={2.2} /> : null}
       {!loading && (
-        <T variant={text} weight="600" color={look.fg} center={full || wrapLabel} numberOfLines={full || wrapLabel ? undefined : 1} style={{ flexShrink: 1 }}>
+        <T variant={text} weight="600" color={look.fg} center style={{ flexShrink: 1 }}>
           {title}
         </T>
       )}
@@ -70,6 +70,7 @@ export function Button({ title, onPress, variant = "primary", size = "md", icon:
           style={{
             minHeight: height,
             paddingHorizontal: padX,
+            paddingVertical: 6,
             borderRadius: corner,
             flexDirection: "row",
             alignItems: "center",
@@ -96,6 +97,7 @@ export function Button({ title, onPress, variant = "primary", size = "md", icon:
         {
           minHeight: height,
           paddingHorizontal: padX,
+          paddingVertical: 6,
           borderRadius: corner,
           backgroundColor: look.bg,
           flexDirection: "row",

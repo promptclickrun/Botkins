@@ -119,7 +119,7 @@ export function SwipeActionRow({
           accessibilityLabel={actionLabel + " " + menuTitle}
           style={{ flex: 1, alignItems: "center", justifyContent: "center" }}
         >
-          <T variant="subhead" weight="600" color={colors.onAccent} numberOfLines={1}>
+          <T variant="subhead" weight="600" color={colors.onAccent} center>
             {actionLabel}
           </T>
         </Tap>
