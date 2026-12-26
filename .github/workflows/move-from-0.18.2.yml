@@ -34,7 +34,7 @@ env:
   OLD_VERSION: "0.18.2"
   # The version in desktop/package.json (desktop/test/promote.test.mjs compares them). An older one than the latest release
   # fails here: the installed version asks the real GitHub whether it is the latest.
-  NEW_VERSION: "0.18.7"
+  NEW_VERSION: "0.18.8"
   T: desktop/test/move-from-0.18.2
 
 jobs:
