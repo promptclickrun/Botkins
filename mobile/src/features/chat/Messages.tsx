@@ -48,6 +48,7 @@ import { legacyCard, quickReplies, type LegacyFrame } from "../../../../desktop/
 import { readAloudText } from "./readAloudText";
 import { IncomingAgentMessage } from "./IncomingAgentMessage";
 import { taskChatCard } from "../../../../desktop/src/shared/taskChatCard";
+import { deliveryName } from "../../../../desktop/src/shared/chatUpdates";
 import { TaskMessageCard } from "./TaskMessageCard";
 import { ProjectResultCard } from "@/features/projects/ProjectResultCard";
 import { answerReceiptLabel, isAgentMessage, isAnswerReceipt } from "./agentRailModel";
@@ -603,12 +604,12 @@ function CommandBlock({ message }: { message: Message }) {
   );
 }
 
-function Speaker({ bot }: { bot?: Bot }) {
+function Speaker({ bot, name }: { bot?: Bot; name?: string }) {
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
       <BotAvatar bot={bot} size={22} />
       <T variant="footnote" weight="700" color="ink2" numberOfLines={1}>
-        {bot?.name ?? "Bot"}
+        {name ?? bot?.name ?? "Bot"}
       </T>
     </View>
   );
@@ -829,12 +830,13 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
   }
   const tagRun = end && run ? replyTagRun(run, message, group, showModelUsed) : undefined;
   const speakerBot = speaker ? bots.get(speaker) : undefined;
+  const delivery = deliveryName(message);
   const exportTitle = speakerBot?.name ? `Message from ${speakerBot.name}` : "Message";
   const activityAction = activityFor(chatId, run);
   // A group chat's turn keeps its work line under its last reply; any other turn draws its work in place (turn.ts).
   return (
     <View ref={replyRef} collapsable={replyRef ? false : undefined} style={{ gap: space.sm }}>
-      {!taskCard && (group || item.externalReply) && <Speaker bot={message.botId || item.externalReply ? speakerBot : undefined} />}
+      {!taskCard && (delivery || group || item.externalReply) && <Speaker name={delivery} bot={message.botId || item.externalReply || delivery ? speakerBot : undefined} />}
       {/* The turn's work: one muted line directly above its final reply, which opens in place. */}
       {item.fold && (
         <View style={workWidth}>
