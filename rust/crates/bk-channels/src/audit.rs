@@ -34,6 +34,11 @@ pub struct Record<'a> {
 
 type Secrets = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 
+/// The account's own message. Up to 0.18.8 each one was recorded, and the apps showed it as blocked.
+fn is_own_message(entry: &Value) -> bool {
+    entry.text("decision") == Some("ignored_bot") && entry.text("reason") == Some("self_message")
+}
+
 /// The audit log, in memory and on disk.
 pub struct ChannelAudit {
     file: Option<PathBuf>,
@@ -59,9 +64,15 @@ impl ChannelAudit {
     fn load(&self) {
         let Some(file) = self.file.as_ref().filter(|file| file.exists()) else { return };
         let Ok(raw) = fs::read_to_string(file) else { return };
-        let lines: Vec<&str> = raw.split('\n').filter(|line| !line.is_empty()).collect();
-        let recent = &lines[lines.len().saturating_sub(MAX_MEMORY_ENTRIES)..];
-        let entries = recent.iter().filter_map(|line| serde_json::from_str::<Value>(line).ok()).filter(|value| value.is_object() || value.is_array()).collect();
+        // Newest first, so that the entries left out here take none of the places.
+        let mut entries: Vec<Value> = raw
+            .split('\n')
+            .rev()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|value| (value.is_object() || value.is_array()) && !is_own_message(value))
+            .take(MAX_MEMORY_ENTRIES)
+            .collect();
+        entries.reverse();
         *self.entries.lock() = entries;
     }
 

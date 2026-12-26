@@ -326,3 +326,15 @@ fn the_audit_log_keeps_decisions_and_never_bodies() {
     let listed = ChannelAudit::new(Some(bad.path()), Arc::new(Vec::new)).list(None, &json!(100));
     assert_eq!(norm(&Value::Array(listed)), norm(audit_case.at("badList")));
 }
+
+#[test]
+fn the_audit_log_drops_old_entries_of_the_accounts_own_messages() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let line = |decision: &str, reason: &str| format!("{{\"decision\":\"{decision}\",\"reason\":\"{reason}\"}}\n");
+    // More of its own messages than memory holds, after the entries that must stay.
+    let text = line("denied", "dm_off") + &line("ignored_bot", "bot_sender") + &line("ignored_bot", "self_message").repeat(500);
+    std::fs::write(dir.path().join("channel-audit.jsonl"), text).expect("written");
+    let listed = ChannelAudit::new(Some(dir.path()), Arc::new(Vec::new)).list(None, &json!(500));
+    let reasons: Vec<_> = listed.iter().filter_map(|entry| entry.text("reason")).collect();
+    assert_eq!(reasons, ["bot_sender", "dm_off"]);
+}

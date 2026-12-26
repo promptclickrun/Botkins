@@ -37,6 +37,7 @@ import {
   formatClock,
   groupAuditByDay,
   resolveChannelBotName,
+  withoutOwnMessages,
 } from "./logic";
 import { OwnerOnlyPage, PillBadge, useIsChannelsOwner } from "./ui";
 
@@ -84,7 +85,7 @@ export default function ChannelActivity() {
   const load = useCallback(async () => {
     if (!owner) return;
     const res = await attempt(api.channelLogs(connFilter || null, { limit: 150 }));
-    if (Array.isArray(res)) setEntries(res);
+    if (Array.isArray(res)) setEntries(withoutOwnMessages(res));
     else setEntries((cur) => cur ?? []);
   }, [owner, connFilter]);
 

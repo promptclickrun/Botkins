@@ -451,6 +451,11 @@ export function auditEntryDisplay(entry: ChannelAuditEntry): AuditDisplay {
   }
 }
 
+/** A computer with 0.18.8 or older still records the bot's own messages. No one was blocked, so they aren't shown. */
+export function withoutOwnMessages(entries: readonly ChannelAuditEntry[]): ChannelAuditEntry[] {
+  return entries.filter((entry) => entry.reason !== "self_message");
+}
+
 export function filterAuditEntries(
   entries: readonly ChannelAuditEntry[],
   filter: ActivityFilter,

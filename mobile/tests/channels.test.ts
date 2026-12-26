@@ -31,6 +31,7 @@ import {
   removeAllowlistSender,
   resolveChannelBotName,
   submitAndClearSecrets,
+  withoutOwnMessages,
 } from "../src/features/settings/channels/logic";
 import * as logic from "../src/features/settings/channels/logic";
 import { mount, phoneModule } from "./render-phone";
@@ -266,6 +267,15 @@ test("allowlist edits add, deduplicate, update display, filter, and remove sende
   // Remove strips only the requested sender
   const removed = removeAllowlistSender(deduped, "U2");
   assert.deepEqual(removed.map((e) => e.senderId), ["U1"]);
+});
+
+test("activity leaves out the bot's own messages from an older computer and keeps another bot's", () => {
+  const entry = { connectionId: "c1", kind: "imessage", decision: "ignored_bot" };
+  const listed = withoutOwnMessages([
+    { ...entry, time: 2, senderId: "me", reason: "self_message" },
+    { ...entry, time: 1, senderId: "other", reason: "bot_sender" },
+  ]);
+  assert.deepEqual(listed.map((e) => e.senderId), ["other"]);
 });
 
 test("audit display, day grouping, pairing collection, and today stats", () => {
