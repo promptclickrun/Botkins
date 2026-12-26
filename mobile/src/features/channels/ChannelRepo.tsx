@@ -66,7 +66,7 @@ function BranchChoice({ branches, busy, follow, missing = "main" }: { branches: 
             {branches.map((name) => <Row key={name} title={name} titleLines={2} leading={<GitBranch size={18} color={colors.muted} />} disabled={busy}
               trailing={name === chosen ? <Check size={20} color={colors.accentText} strokeWidth={2.5} accessibilityLabel="Chosen" /> : undefined} onPress={() => setBase(name)} />)}
           </Group>
-          <Button title={"Follow " + (chosen || "branch")} wide wrapLabel loading={busy} disabled={!chosen} onPress={() => follow(chosen)} />
+          <Button title={"Follow " + (chosen || "branch")} wide loading={busy} disabled={!chosen} onPress={() => follow(chosen)} />
         </>
       )}
     </View>
@@ -130,17 +130,17 @@ export function ChannelRepo({ channelId, repo, lead }: { channelId: string; repo
         <Row title={repo.repository} titleLines={3} subtitleLines={3} leading={<FolderGit2 size={18} color={colors.ink2} />}
           subtitle={"Follows " + repo.base + (repo.syncedAt ? " · last synced " + past(repo.syncedAt) : "")} />
         {repo.pause && <Pause pause={repo.pause}>
-          {repo.pause.reason === "rewritten" && <Button title="Accept new history" variant="secondary" wrapLabel disabled={still} onPress={accept} />}
+          {repo.pause.reason === "rewritten" && <Button title="Accept new history" variant="secondary" disabled={still} onPress={accept} />}
           {repo.pause.reason === "base" && (branches ? <BranchChoice branches={branches} busy={still} missing={repo.base} follow={(branch) => void again(branch)} />
-            : <Button title="Choose a branch" variant="secondary" wrapLabel disabled={still} onPress={() => void again(repo.base)} />)}
-          {repo.pause.reason === "missing" && <Button title="Connect again" variant="secondary" wrapLabel disabled={still} onPress={() => void again(repo.base)} />}
+            : <Button title="Choose a branch" variant="secondary" disabled={still} onPress={() => void again(repo.base)} />)}
+          {repo.pause.reason === "missing" && <Button title="Connect again" variant="secondary" disabled={still} onPress={() => void again(repo.base)} />}
         </Pause>}
         {repo.branches?.map((branch) => (
           <View key={branch.chatId}>
             <Row title={branch.title || branch.branch} titleLines={2} subtitleLines={6} chevron leading={<GitBranch size={18} color={colors.ink2} />} onPress={() => openChat(branch.chatId)}
               subtitle={[branch.branch + " · " + BRANCH[branch.state] + (branch.recheck ? " · its checks have to run again" : ""), branch.note].filter(Boolean).join("\n")} />
             {branch.pause && <Pause pause={branch.pause}>
-              {branch.pause.reason === "conflict" && lead && <Button title={"Ask " + lead + " to resolve it"} wrapLabel disabled={busy} onPress={() => void resolve(branch)} />}
+              {branch.pause.reason === "conflict" && lead && <Button title={"Ask " + lead + " to resolve it"} disabled={busy} onPress={() => void resolve(branch)} />}
             </Pause>}
           </View>
         ))}

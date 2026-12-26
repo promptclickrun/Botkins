@@ -52,7 +52,7 @@ export function LiquidButton({
         }}
       >
         {icon}
-        <T variant={textVariant} weight="600" color={fg} numberOfLines={1}>
+        <T variant={textVariant} weight="600" color={fg} center style={{ flexShrink: 1 }}>
           {title}
         </T>
         {trailingIcon}
@@ -263,7 +263,7 @@ export function LiquidChip({
   const body = (
     <>
       {icon}
-      <T variant="subhead" weight="600" color={fg} numberOfLines={1}>
+      <T variant="subhead" weight="600" color={fg} style={{ flexShrink: 1 }}>
         {label}
       </T>
       {typeof count === "number" && (

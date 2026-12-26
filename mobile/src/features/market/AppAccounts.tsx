@@ -222,7 +222,7 @@ function AccountForm({ entry, owner, edit, saved, close }: FormProps) {
       {entry.keys.map(key => <SecretField key={key.id + revision} label={key.label} placeholder={key.hint} editable={!busy} onChangeText={value => { keys.current[key.id] = value; }} />)}
       {!existing && <InstallBotsPicker selection={selection} busy={busy} />}
       {!!error && <T accessibilityRole="alert" variant="subhead" color="danger">{error}</T>}
-      <Button title={busy ? mail ? "Setting up Himalaya Mail…" : "Saving…" : action} wide wrapLabel disabled={busy || !selection.online || (!existing && !selection.bots)} onPress={() => void submit()} />
+      <Button title={busy ? mail ? "Setting up Himalaya Mail…" : "Saving…" : action} wide disabled={busy || !selection.online || (!existing && !selection.bots)} onPress={() => void submit()} />
       <Button title="Cancel" variant="ghost" wide disabled={busy} onPress={close} />
     </Sheet>
   );

@@ -303,8 +303,8 @@ export function Sheet({ title, children, action, onAction, actionDisabled, actio
           (actionLoading ? (
             <ActivityIndicator color={colors.accent} />
           ) : (
-            <Tap onPress={onAction} disabled={actionDisabled} accessibilityLabel={action} hitSlop={slopFor(button)} style={{ minHeight: button, paddingHorizontal: 14, borderRadius: button / 2, backgroundColor: actionDisabled ? colors.sunken : colors.primary, alignItems: "center", justifyContent: "center" }}>
-              <T variant="subhead" numberOfLines={1} weight="700" color={actionDisabled ? "muted" : "onPrimary"}>
+            <Tap onPress={onAction} disabled={actionDisabled} accessibilityLabel={action} hitSlop={slopFor(button)} style={{ minHeight: button, paddingHorizontal: 14, paddingVertical: 4, borderRadius: button / 2, backgroundColor: actionDisabled ? colors.sunken : colors.primary, alignItems: "center", justifyContent: "center" }}>
+              <T variant="subhead" center weight="700" color={actionDisabled ? "muted" : "onPrimary"}>
                 {action}
               </T>
             </Tap>

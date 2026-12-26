@@ -209,7 +209,7 @@ export default function NewChat() {
             { value: "one", label: "One bot" },
             { value: "group", label: "Group chat" },
           ]}
-          wrapLabels value={kind}
+          value={kind}
           onChange={chooseKind}
         />
       )}
@@ -247,7 +247,7 @@ export default function NewChat() {
             <View style={{ gap: space.sm }}>
               <FolderChoice project={chosen} value={folder} change={setFolder} />
               <T variant="subhead" weight="600">{savedMode ? "Default for new threads in this project" : "How the bot works"}</T>
-              <Segmented wrapLabels options={CHAT_MODES.map(value => ({ value, label: MODE_LABELS[value].label }))}
+              <Segmented options={CHAT_MODES.map(value => ({ value, label: MODE_LABELS[value].label }))}
                 value={currentMode}
                 onChange={next => {
                   if (busy || next === currentMode) return;

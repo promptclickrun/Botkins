@@ -1202,7 +1202,7 @@ function StatusActions({
         <Button title="Cancel" variant="ghost" disabled={reviewing} onPress={() => setAskingNote(false)} />
       </> : <>
         <Button title="Approve" icon={Check} disabled={reviewing} onPress={() => void submitReview("approved", "Approved")} />
-        <Button title="Request changes" variant="secondary" disabled={reviewing} wrapLabel onPress={() => setAskingNote(true)} />
+        <Button title="Request changes" variant="secondary" disabled={reviewing} onPress={() => setAskingNote(true)} />
       </>}>
         {result}
         {askingNote && <Field label="Changes requested" placeholder="Tell the assignee what to change" value={note} onChangeText={setNote} area />}

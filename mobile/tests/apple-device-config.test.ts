@@ -82,13 +82,14 @@ test("permission choices wrap at their actual width, with the selection thumb fi
   });
   for (const label of ["Set and cancel", "Play and change"]) {
     const options = [{ label: "Off", value: "off" }, { label: "Read", value: "read" }, { label, value: "interact" }];
-    const { root, unmount } = await mount(createElement("View", null, createElement(Segmented, { options, value: "interact", wrapLabels: true })));
+    const { root, unmount } = await mount(createElement("View", null, createElement(Segmented, { options, value: "interact" })));
     t.after(unmount);
     const text = root.root.findAllByType("T").find(t => t.props.children === label)!;
-    assert.equal(text.props.numberOfLines, 0);
+    assert.equal(text.props.numberOfLines, undefined);
+    assert.deepEqual(root.root.findAllByType("T").map((node) => node.props.fit), [true, true, false], "one word is never broken, it is drawn smaller");
     assert.ok(text.props.center);
     const track = root.root.findByProps({ accessibilityRole: "tablist" }).props.style[0];
-    assert.ok(track.minHeight >= 44);
+    assert.equal(track.minHeight, 34);
     assert.equal(track.height, undefined);
     assert.equal(root.root.findByType("AnimatedView").props.style[0].bottom, 3);
     for (const width of [240, 280, 340, 480]) {
@@ -124,7 +125,6 @@ test("Apple Home shows the legacy selection separately and requires a tap to ena
   const { root, unmount } = await mount(createElement(DeviceAccess));
   t.after(unmount);
   const tabs = () => root.root.findByType("Tabs").props;
-  assert.equal(tabs().wrapLabels, true);
   assert.deepEqual(tabs().options.map(item => item.value), ["off", "interact"]);
   caps.add("device-homekit-v2");
   await act(async () => root.update(createElement(DeviceAccess)));

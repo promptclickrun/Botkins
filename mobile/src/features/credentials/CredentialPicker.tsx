@@ -40,7 +40,7 @@ export function CredentialPicker({ onPick, kind, fieldName, label = "Use a saved
         style={{ alignSelf: "flex-start", minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: space.xs }}
       >
         <KeyRound size={15} color={colors.accentText} strokeWidth={2.3} />
-        <T variant="subhead" weight="600" color="accentText" numberOfLines={1}>
+        <T variant="subhead" weight="600" color="accentText" style={{ flexShrink: 1 }}>
           {label}
         </T>
       </Tap>

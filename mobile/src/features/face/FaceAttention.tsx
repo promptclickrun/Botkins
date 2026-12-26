@@ -144,7 +144,7 @@ function AttentionRows({ items, first, leave = (open) => open(), children = [] }
 
 /** Under the decision that is answered in place, where a row has its own button. */
 function DismissFirst({ dismiss }: { dismiss: () => void }) {
-  return <Button title="Dismiss for today" variant="ghost" size="sm" wrapLabel style={{ minHeight: 44, marginLeft: "auto" }} onPress={dismiss} />;
+  return <Button title="Dismiss for today" variant="ghost" size="sm" style={{ minHeight: 44, marginLeft: "auto" }} onPress={dismiss} />;
 }
 
 function ThreadLink({ label, open }: { label: string; open: () => void }) {

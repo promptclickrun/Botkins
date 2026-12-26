@@ -159,6 +159,19 @@ test("tapping a part of the bot opens that part's color", async (t) => {
   assert.deepEqual(page.open(), ["Accent"], "bare page changes nothing");
 });
 
+test("beside the bot on an unfolded Duo, Generate avatar has room for its whole label", async (t) => {
+  const { root } = await studio(t).mountIt();
+  // The stage as it is there: 376 points wide, and too short to put the name under the bot.
+  const stage = root.findAll((node) => node.type === ("View" as never) && !!node.props.onLayout && node.props.style?.overflow === "hidden")[0];
+  await act(async () => stage.props.onLayout({ nativeEvent: { layout: { width: 376, height: 230 } } }));
+  const button = root.findByProps({ title: "Generate avatar" });
+  let beside = button.parent!;
+  while (beside.props.style?.maxWidth === undefined) beside = beside.parent!;
+  // 40 of padding, an icon and its gap, and about 130 for the words at the usual text size, in 16 of margins.
+  assert.ok(beside.props.style.maxWidth >= 16 + 40 + 27 + 130, String(beside.props.style.maxWidth));
+  assert.ok(beside.props.style.maxWidth + 116 + 12 <= 376, "and the bot keeps its smallest size");
+});
+
 test("a character without a layer doesn't offer that part", async (t) => {
   // A downloaded face with no accent layer.
   const id = "face-" + "a".repeat(64);

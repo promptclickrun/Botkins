@@ -76,7 +76,7 @@ function DemoEntry({ request }: { request?: string }) {
   return <Sheet title={consent ? "Try Botkins" : "Enter demo code"} onClose={cancel}>
     {account ? <T>Use a phone without a Botkins profile or a pending sign-in to try the demo.</T> : consent ? <>
       <T>This demo runs on a hosted computer. Messages you send go to OpenRouter and its AI provider. Use sample information only.</T>
-      <Button title="Agree and start demo" wide size="lg" wrapLabel disabled={!loaded} loading={busy} onPress={start} />
+      <Button title="Agree and start demo" wide size="lg" disabled={!loaded} loading={busy} onPress={start} />
     </> : <>
       <Field label="Demo code" placeholder="12 characters" value={draft} autoFocus autoCapitalize="characters" autoCorrect={false}
         autoComplete="off" returnKeyType="done" onChangeText={value => { setDraft(value); setError(undefined); }} onSubmitEditing={next} error={error} />

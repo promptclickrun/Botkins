@@ -20,7 +20,7 @@ export function Chip({ label, selected, onPress, icon: Icon, leading, accessibil
     <>
       {leading}
       {Icon && <Icon size={15} color={fg} strokeWidth={2.2} />}
-      <T variant="subhead" weight="600" color={fg} numberOfLines={1}>
+      <T variant="subhead" weight="600" color={fg} style={{ flexShrink: 1 }}>
         {label}
       </T>
     </>
@@ -50,7 +50,9 @@ export function Chip({ label, selected, onPress, icon: Icon, leading, accessibil
       hitSlop={slopFor(control.chip)}
       style={{
         minHeight: control.chip,
+        maxWidth: "100%",
         paddingHorizontal: 14,
+        paddingVertical: 4,
         borderRadius: radius.pill,
         backgroundColor,
         borderWidth: 1,
@@ -65,7 +67,7 @@ export function Chip({ label, selected, onPress, icon: Icon, leading, accessibil
   );
 }
 
-type SegmentedProps<V extends string> = { options: { value: V; label: string }[]; value: V; onChange: (value: V) => void; style?: StyleProp<ViewStyle>; wrapLabels?: boolean };
+type SegmentedProps<V extends string> = { options: { value: V; label: string }[]; value: V; onChange: (value: V) => void; style?: StyleProp<ViewStyle> };
 
 /** Two to four choices side by side: words with a line under the chosen one on a Face page, a sliding thumb elsewhere. */
 export function Segmented<V extends string>(props: SegmentedProps<V>) {
@@ -90,7 +92,7 @@ function Tabs<V extends string>({ options, value, onChange, style }: SegmentedPr
 }
 
 /** The thumb slides with a spring lens lift to the chosen one. */
-function Slider<V extends string>({ options, value, onChange, style, wrapLabels = false }: SegmentedProps<V>) {
+function Slider<V extends string>({ options, value, onChange, style }: SegmentedProps<V>) {
   const { colors, dark, control } = useTheme();
   const hasBackdrop = usePrefs((prefs) => prefs.backdrop !== "clean");
   const slop = slopFor(control.segmented);
@@ -156,9 +158,10 @@ function Slider<V extends string>({ options, value, onChange, style, wrapLabels 
           hitSlop={{ top: slop, bottom: slop }}
           accessibilityRole="tab"
           accessibilityState={{ selected: option.value === value }}
-          style={{ flex: 1, alignSelf: "stretch", paddingVertical: 6, paddingHorizontal: wrapLabels ? 6 : 0, alignItems: "center", justifyContent: "center" }}
+          style={{ flex: 1, alignSelf: "stretch", paddingVertical: 6, paddingHorizontal: 4, alignItems: "center", justifyContent: "center" }}
         >
-          <T variant="subhead" weight="600" color={option.value === value ? "ink" : "muted"} center={wrapLabels} numberOfLines={wrapLabels ? 0 : 1}>
+          {/* Never cut: words take another line, and one word too wide for its share is drawn smaller. */}
+          <T variant="subhead" weight="600" color={option.value === value ? "ink" : "muted"} center fit={!/\s/.test(option.label)}>
             {option.label}
           </T>
         </Tap>
@@ -171,7 +174,7 @@ function Slider<V extends string>({ options, value, onChange, style, wrapLabels 
       onLayout={(event) => (width.value = event.nativeEvent.layout.width)}
       style={[
         {
-          minHeight: wrapLabels ? Math.max(44, control.segmented) : control.segmented,
+          minHeight: control.segmented,
           borderRadius: radius.md,
           backgroundColor: hasBackdrop ? tint(colors.surface, dark ? 0.56 : 0.72) : colors.sunken,
           borderWidth: hasBackdrop ? StyleSheet.hairlineWidth : 0,

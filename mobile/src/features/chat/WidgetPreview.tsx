@@ -161,14 +161,14 @@ function WidgetCard({ chatId, cardId, widget, rich, host, primary, unified, prob
       <Source widget={widget} options={options} />
       {saved && Platform.OS === "ios" && <T variant="subhead">Hold an empty spot on the Home Screen. Tap Edit, then Add Widget. Choose Botkins, add Custom, then hold the widget and tap Edit Widget. Choose “{widget.title}”.</T>}
       {saved && Platform.OS === "android" && <>
-        {!problem && <Button title="Add to Home screen" wide wrapLabel disabled={busy} onPress={() => void place()} />}
+        {!problem && <Button title="Add to Home screen" wide disabled={busy} onPress={() => void place()} />}
         <T variant="subhead" accessibilityLiveRegion="polite">{pin === "manual" ? "Add it manually." : "Confirm placement in your launcher. If no prompt appears or you cancel, add it manually."} Hold an empty spot on the Home screen, open Widgets, choose Botkins and select “{widget.title}”.</T>
       </>}
       {!draft && status}
       {!problem && <View style={styles.row}>
         <Button title="Edit" icon={SlidersHorizontal} variant="secondary" disabled={busy} onPress={() => { setError(""); edit(options); }} />
-        {saved ? <Button title="Remove widget" variant="danger" wrapLabel disabled={busy} onPress={remove} />
-          : <Button title="Save widget" style={styles.flex} wrapLabel disabled={busy || invalid} loading={busy && !draft} onPress={() => void save(options)} />}
+        {saved ? <Button title="Remove widget" variant="danger" disabled={busy} onPress={remove} />
+          : <Button title="Save widget" style={styles.flex} disabled={busy || invalid} loading={busy && !draft} onPress={() => void save(options)} />}
       </View>}
       {draft && <Modal presentationStyle="pageSheet" onRequestClose={() => { if (picking) pick(false); else if (!busy) close(); }}>
         <SafeAreaView style={[styles.flex, { backgroundColor: colors.canvas }]} edges={Platform.OS === "ios" ? ["bottom", "left", "right"] : undefined}>

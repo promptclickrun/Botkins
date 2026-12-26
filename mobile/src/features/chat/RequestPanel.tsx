@@ -204,7 +204,6 @@ export function Permission({ request, danger, room }: { request: AgentRequest; d
           {!check && (request.dispatch || !!request.remember) && !!words.remember && (
           <Button
             title={words.remember}
-            wrapLabel
               variant="ghost"
               size="sm"
               wide
@@ -464,7 +463,7 @@ export function Question({ request, room, bot, onPrivate, onSent }: { request: A
             main={{
               label: mainLabel,
               extra: secret ? ICON_EXTRA : 0,
-              render: (style) => <Button title={mainLabel} wrapLabel icon={secret ? Lock : undefined} accessibilityLabel={secret ? "Send answer privately" : undefined} style={style} loading={busy === "send"} disabled={!ready || !!busy} onPress={() => void send()} />,
+              render: (style) => <Button title={mainLabel} icon={secret ? Lock : undefined} accessibilityLabel={secret ? "Send answer privately" : undefined} style={style} loading={busy === "send"} disabled={!ready || !!busy} onPress={() => void send()} />,
             }}
           />
         </View>
