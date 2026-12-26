@@ -227,7 +227,9 @@ impl Data {
     /// Adds a job, and lets go of what is no longer needed of the others.
     pub fn add_record(&mut self, row: Value, now: i64) {
         let since = |row: &Value, key: &str| row.number(key).map(|at| now as f64 - at);
-        self.records.retain(|row| active(row) || since(row, "createdAt").is_some_and(|age| age <= WEEK as f64));
+        // A channel's watch asks every few seconds and only reads: its rows are not kept for the week.
+        let kept = |row: &Value| if row.text("operation") == Some("channel.imessage.watch") { OUTPUT_READ } else { WEEK };
+        self.records.retain(|row| active(row) || since(row, "createdAt").is_some_and(|age| age <= kept(row) as f64));
         for row in &mut self.records {
             // One that ended before its end was noted counts from its beginning.
             let ended = since(row, "finishedAt").or_else(|| since(row, "createdAt")).unwrap_or(f64::MAX);
@@ -447,6 +449,8 @@ pub struct Watcher {
 #[derive(Default)]
 pub struct WatchState {
     pub seq: u64,
+    /// The last number the channel has said that it has.
+    pub read: u64,
     pub buffer: Vec<(u64, Value)>,
     pub waiting_for_permission: bool,
     pub detail: String,
@@ -1054,6 +1058,11 @@ impl NodeHost {
         let Data { records, audit, last_completed, .. } = &mut *data;
         let Some(row) = records.iter_mut().find(|row| row_key(row) == key) else { return };
         if row.text("operation").is_none_or(str::is_empty) || !truthy(row.at("resourceId")) {
+            return;
+        }
+        // Nor is each poll of a watch a line in the log, which would push everything else out of it.
+        if row.text("operation") == Some("channel.imessage.watch") && row.text("status") == Some("completed") && row.at("params").text("action") == Some("poll")
+        {
             return;
         }
         let or = |key: &str, fallback: &str| if truthy(row.at(key)) { js::string(row.at(key)) } else { fallback.to_owned() };

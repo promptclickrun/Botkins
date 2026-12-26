@@ -67,7 +67,7 @@ Botkins runs `imsg` directly with an argument array (never a shell), reusing bin
 1. Pair your Mac as a node host (`docs/node-host.md`) with `imsg` installed and Full Disk Access granted on that Mac.
 2. On the Mac node host, ensure the node exec policy is not set to `deny` — the node automatically advertises `channel.imessage.watch` and `channel.imessage.send` in its capability list, gated by its grants and exec policy.
 3. On the bot's host, configure iMessage in **Settings › Channels** and select the paired Mac node host (or run `botkins channels add imessage --bot <bot> --node <host-id>`).
-4. Approve the node grant for `channel.imessage.watch` / `channel.imessage.send`. Inbound events stream over the same-owner encrypted `teamwork-peers` transport and replies run `imsg send --chat-id` on the Mac node.
+4. Approve the node grant for `channel.imessage.watch` / `channel.imessage.send` on the Mac, with **Always allow**. **Allow once** covers one check for messages or one reply. Inbound events stream over the same-owner encrypted `teamwork-peers` transport and replies run `imsg send --chat-id` on the Mac node. If you deny a grant for watching, the channel stops asking until you pause and resume it.
 5. If macOS has not yet granted Messages Automation on that Mac, Botkins shows **`waiting_permission`** (*"waiting for macOS permission on <node>"*) until you click **Allow** on the Mac.
 
 #### What the Mac's `imsg` can do

@@ -10,6 +10,7 @@ pub mod jobs;
 pub mod jspath;
 pub mod listing;
 pub mod live;
+pub mod messages;
 pub mod ports;
 pub mod process;
 pub mod screen;

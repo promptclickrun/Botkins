@@ -11,7 +11,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use bk_base::{Value, json};
+use bk_base::{Json as _, Value, json};
 use bk_care::{
     release::Release,
     updates::{InstallError, Restart, Updater},
@@ -114,6 +114,24 @@ fn access_taken_from_a_bot_is_looked_at_again_for_outside_agents() {
             });
             call(&host.ws, "setBotAccess", vec![json!("pip"), json!({"projects": []})]).await;
             assert!(soon(|| looked.load(Ordering::SeqCst) > 0).await, "an outside agent kept what its bot may no longer reach");
+        });
+    });
+}
+
+/// iMessage through a Mac node host needs both ends: the channel asks the owner's other computers, and the node
+/// host of each has that computer's iMessage to offer.
+#[test]
+fn imessage_through_a_node_host_has_both_its_ends() {
+    alone("imessage_through_a_node_host_has_both_its_ends", |dir| {
+        runtime().block_on(async {
+            let host = host(dir);
+            add_bot(&host.ws, "pip");
+            assert!(host.node.adapters().messages.is_some(), "the node host has no iMessage to offer");
+            // No profile is signed in here, so there is no other computer to ask, which is what it says.
+            let channel = call(&host.ws, "channelAdd", vec![json!({"kind": "imessage", "botId": "pip", "nodeHostId": "studio"})]).await;
+            let said = channel.at("status").text("detail").unwrap_or_default();
+            assert!(said.contains("Teamwork peers transport is unavailable"), "{channel}");
+            call(&host.ws, "channelRemove", vec![channel.at("id").clone()]).await;
         });
     });
 }

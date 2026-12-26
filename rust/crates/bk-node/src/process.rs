@@ -22,7 +22,7 @@ use crate::{
     approvals::{COMPUTER_OPERATIONS, FILE_OPERATIONS, LIST_FILES_OPERATION, SCREEN_OPERATIONS, describe_approval, safe_text},
     exec::{Binding, Output, evaluate_exec_policy, node_which, prepare_exec_request, run_bound_exec, verify_exec_binding},
     files::{inspect_write_target, node_delete, node_mkdir, node_move, node_read_file, node_search, node_stat, node_write_file},
-    host::{Closing, KEY, NodeHost, Task, WEEK, Watcher, active, digest, next_midnight},
+    host::{Closing, KEY, NodeHost, Task, WEEK, WatchState, Watcher, active, digest, next_midnight},
     jobs::{LiveRow, SKEW, is_uuid, job_result},
     listing::{Limits, list_project_files},
     live::LiveHost,
@@ -65,6 +65,10 @@ impl WatchSink for Sink {
         let mut state = self.watcher.inner.lock();
         state.waiting_for_permission = true;
         state.detail = if detail.is_empty() { permission_waiting_detail(&self.node_name) } else { detail.to_owned() };
+    }
+
+    fn watching(&self) {
+        self.watcher.inner.lock().waiting_for_permission = false;
     }
 
     fn ended(&self) {
@@ -212,6 +216,10 @@ impl NodeHost {
         };
         let resolve = |value: &Value| self.resolve_exec_cwd(value);
         let mut auto = self.allow_all();
+        // Ending a watch asks nothing: a channel that is removed must not leave one running until someone answers.
+        if operation == "channel.imessage.watch" && params.text("action") == Some("stop") {
+            auto = true;
+        }
         if operation == "system.run" {
             let prepared = prepare_exec_request(&params, Some(&resolve))?;
             let allowlist = Value::Array(self.data.lock().allowlist.clone());
@@ -260,6 +268,11 @@ impl NodeHost {
             if chosen == "deny" || chosen == "cancel" {
                 let status = if chosen == "deny" { "denied" } else { "cancelled" };
                 self.edit(key, |row| row.put("status", status));
+                // Said in words, so the channel stops asking and shows why.
+                if chosen == "deny" && operation.starts_with("channel.imessage.") {
+                    let error = format!("iMessage access was denied on {node_label}. Pause and resume the channel to ask again.");
+                    self.edit(key, |row| row.put("error", error));
+                }
                 self.record_completion(key, Closing::default());
                 return Ok(());
             }
@@ -566,7 +579,9 @@ impl NodeHost {
         let watcher = match held {
             Some(watcher) => watcher,
             None => {
-                let watcher = Arc::new(Watcher { inner: Default::default(), handle: Default::default() });
+                // The numbers go on from the clock, so a watch that started again counts past what the channel read before.
+                let first = WatchState { seq: now_ms() as u64, ..WatchState::default() };
+                let watcher = Arc::new(Watcher { inner: first.into(), handle: Default::default() });
                 let sink =
                     Arc::new(Sink { watcher: watcher.clone(), host: Arc::downgrade(self), connection: connection.clone(), node_name: node_name.clone() });
                 let handle = messages.start_watch(&connection, &node_name, sink).await?;
@@ -576,8 +591,10 @@ impl NodeHost {
             }
         };
         let status = messages.ensure_status().await;
-        let state = watcher.inner.lock();
-        let events: Vec<Value> = state.buffer.iter().filter(|(seq, _)| *seq > cursor).map(|(_, event)| event.clone()).collect();
+        let mut state = watcher.inner.lock();
+        // A channel whose computer started over asks from 0. It isn't given what it already has again.
+        state.read = state.read.max(cursor.min(state.seq));
+        let events: Vec<Value> = state.buffer.iter().filter(|(seq, _)| *seq > state.read).map(|(_, event)| event.clone()).collect();
         let mut out = json!({"running": true, "nodeName": node_name, "cursor": state.seq, "events": events, "imsg": status});
         if state.waiting_for_permission {
             out.put("waitingForPermission", true);

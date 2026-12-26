@@ -55,6 +55,8 @@ pub trait Notifier: Send + Sync {
 pub trait WatchSink: Send + Sync {
     fn event(&self, event: Value);
     fn permission_waiting(&self, detail: &str);
+    /// The watcher watches (again): nothing is waited for.
+    fn watching(&self) {}
     /// The watcher ended by itself.
     fn ended(&self) {}
 }
