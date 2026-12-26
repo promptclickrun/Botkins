@@ -105,6 +105,10 @@ pub(crate) struct RemoteRow {
     pub chat_id: String,
     pub status: String,
     pub reply: String,
+    /// Whether the asking computer sends interim lines as they happen.
+    pub interim_messages: bool,
+    /// The interim lines so far, oldest first. Only kept when the asking computer sends them.
+    pub lines: Vec<String>,
     pub silent: bool,
     pub error: String,
     pub turn_id: String,
@@ -375,26 +379,17 @@ impl ChannelManager {
         self.cache.read().profiles.get(&js::string(channel.at("connectionId"))).copied().unwrap_or("restricted")
     }
 
-    /// What a bot on an iMessage channel should know: whether lines before a tool call reach the
-    /// person, and what the Mac's imsg can show.
-    fn imessage_notes(&self, conn: &Value) -> String {
+    /// What this Mac's imsg can show, for a bot on an iMessage channel of this computer.
+    fn imessage_note(&self, conn: &Value) -> &'static str {
         if conn.text("kind") != Some("imessage") {
-            return String::new();
+            return "";
         }
         let advanced = self.running.lock().get(conn.text("id").unwrap_or_default()).is_some_and(|live| live.adapter.capabilities().tier == Some("advanced"));
-        let lines = [
-            if crate::types::interim_sends_live(conn) {
-                "- Each line you write before a tool call is sent to the person as its own iMessage right away. Keep those short, and don't repeat them in your final reply."
-            } else {
-                "- Only your final reply is sent to the person; lines before tool calls stay in Botkins."
-            },
-            if advanced {
-                "- This Mac's iMessage runs through the IMCore bridge: the person sees a typing bubble while you work and a read receipt when you pick up their message."
-            } else {
-                "- This Mac's iMessage is Basic (no IMCore bridge): plain text replies only, with no typing bubble or read receipt."
-            },
-        ];
-        format!("\n{}", lines.join("\n"))
+        if advanced {
+            "\n- This Mac's iMessage runs through the IMCore bridge: the person sees a typing bubble while you work and a read receipt when you pick up their message."
+        } else {
+            "\n- This Mac's iMessage is Basic (no IMCore bridge): plain text replies only, with no typing bubble or read receipt."
+        }
     }
 
     /// The system instructions for a channel chat. Nothing for a chat that isn't one.
@@ -404,13 +399,17 @@ impl ChannelManager {
             return String::new();
         }
         if let Some(conn) = self.connection_of_chat(state, chat) {
-            return channel_system_instructions(&conn) + &self.imessage_notes(&conn);
+            return channel_system_instructions(&conn) + &interim_note(&conn) + self.imessage_note(&conn);
         }
         if json::truthy(channel.at("remoteHostId")) {
             let first = |key: &str, fallback: &str| if json::truthy(channel.at(key)) { js::string(channel.at(key)) } else { fallback.to_owned() };
-            return channel_system_instructions(
-                &json!({"id": channel.at("connectionId"), "kind": first("kind", "imessage"), "label": first("label", "iMessage"), "policy": {"toolProfile": self.profile_of(chat)}}),
-            );
+            let conn = json!({
+                "id": channel.at("connectionId"),
+                "kind": first("kind", "imessage"),
+                "label": first("label", "iMessage"),
+                "policy": {"toolProfile": self.profile_of(chat), "interimMessages": channel.yes("interimMessages")},
+            });
+            return channel_system_instructions(&conn) + &interim_note(&conn);
         }
         String::new()
     }
@@ -1221,6 +1220,18 @@ fn apply_host(conn: &mut Value, binding: &Binding) {
         } else {
             conn.put(key, value.clone());
         }
+    }
+}
+
+/// Whether the lines a bot writes before a tool call reach the person, which it can't see itself.
+fn interim_note(conn: &Value) -> String {
+    if crate::types::interim_sends_live(conn) {
+        let message = if conn.text("kind") == Some("imessage") { "iMessage" } else { "message" };
+        format!(
+            "\n- Each line you write before a tool call is sent to the person as its own {message} right away. Keep those short, and don't repeat them in your final reply."
+        )
+    } else {
+        "\n- Only your final reply is sent to the person; lines before tool calls stay in Botkins. Put everything they need in it.".to_owned()
     }
 }
 

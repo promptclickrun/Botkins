@@ -22,6 +22,7 @@ use bk_channels::{
 use bk_core::{Engine, Feature, Headless, Opening, Sent, Vault, Workspace};
 use bk_state::{Bot, Message, Run};
 use parking_lot::Mutex;
+use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
 
 /// A workspace whose data lives in `dir`.
@@ -141,7 +142,7 @@ impl RemoteTurns for NoComputers {
     async fn check_bot(&self, _host: &str, _bot: &str) -> Value {
         json!({"ok": false, "detail": "Remote host unavailable."})
     }
-    async fn run_turn(&self, _host: &str, _payload: Value, _cancel: &CancellationToken) -> Result<TurnAnswer> {
+    async fn run_turn(&self, _host: &str, _payload: Value, _lines: UnboundedSender<String>, _cancel: &CancellationToken) -> Result<TurnAnswer> {
         Err(Error::new("Remote host unavailable."))
     }
 }

@@ -351,3 +351,61 @@ async fn adding_changing_testing_and_removing_connections() {
 async fn notifications_to_approved_destinations_only() {
     scenario("notify").await;
 }
+
+/// What goes out for one turn that wrote `interims` as it worked and then `last`.
+async fn sent_for(kind: &str, interim_messages: Option<bool>, interims: &[&str], last: Option<&str>) -> Vec<String> {
+    let mut policy = json!({"dm": "open", "allowlist": [{"senderId": "u"}]});
+    if let Some(on) = interim_messages {
+        policy.put("interimMessages", on);
+    }
+    let mut steps = vec![
+        json!({"op": "add", "input": {"kind": kind, "label": "Team bot", "botId": "bot_a", "secrets": {"botToken": "tg-secret-token-123"}, "policy": policy}}),
+        json!({"op": "inbound", "conn": 0, "event": {"conversationId": "u", "sender": {"id": "u"}, "text": "go", "isDirect": true}}),
+    ];
+    steps.extend(interims.iter().map(|text| json!({"op": "interim", "chat": 0, "text": text})));
+    steps.push(json!({"op": "finish", "chat": 0, "replies": last.iter().map(|text| json!({"text": text})).collect::<Vec<_>>()}));
+    let got = play(&steps).await;
+    assert_eq!(got.list("answers")[1].at("ok").text("decision"), Some("allowed"), "{kind}: {}", got.at("answers"));
+    got.list("sent").iter().map(|each| each.text("text").unwrap_or_default().to_owned()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn interim_lines_go_out_only_with_the_switch_on() {
+    for kind in ["imessage", "telegram"] {
+        for off in [None, Some(false)] {
+            assert_eq!(sent_for(kind, off, &["One.", "Two."], Some("Final.")).await, ["Final."], "{kind} with the switch at {off:?}");
+            assert_eq!(sent_for(kind, off, &["One.", "Two."], None).await, ["Two."], "{kind} at {off:?}: only interim text answers with its last line");
+        }
+        assert_eq!(sent_for(kind, Some(true), &["One.", "Two."], Some("Final.")).await, ["One.", "Two.", "Final."], "{kind}: each once");
+        assert_eq!(sent_for(kind, Some(true), &["One.", "Two."], None).await, ["One.", "Two."], "{kind}: the last line isn't sent again");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bot_is_told_whether_the_lines_before_a_tool_call_reach_the_person() {
+    const OFF: &str = "\n- Only your final reply is sent to the person; lines before tool calls stay in Botkins. Put everything they need in it.";
+    const MAC: &str = "\n- This Mac's iMessage is Basic";
+    let on = |message: &str| format!("\n- Each line you write before a tool call is sent to the person as its own {message} right away.");
+    for (kind, message) in [("telegram", "message"), ("slack", "message"), ("imessage", "iMessage")] {
+        let world = World::new();
+        world.settle().await;
+        let input = json!({"kind": kind, "botId": "bot_a", "secrets": {"botToken": "tg-secret-token-123", "appToken": "xapp-2222"}, "policy": {"dm": "open", "allowlist": [{"senderId": "u"}]}});
+        let id = world.manager.add(&world.ws, &input).await.expect("added").at("id").clone();
+        let event = json!({"conversationId": "u", "sender": {"id": "u"}, "text": "go", "isDirect": true});
+        let chat = world.manager.handle_inbound(id.as_str().expect("an id"), Event::new(event)).await.expect("handled").chat_id.expect("a chat");
+        let told = || {
+            let state = world.ws.read();
+            world.manager.system_instructions(&state, state.chat(&chat).expect("the chat"))
+        };
+        // Unset, then each choice in turn: the next turn is told what counts then.
+        for setting in [None, Some(true), Some(false)] {
+            if let Some(setting) = setting {
+                world.manager.set_policy(&world.ws, &id, &json!({"interimMessages": setting})).expect("changed");
+            }
+            let told = told();
+            assert_eq!(told.contains(OFF), setting != Some(true), "{kind} at {setting:?}: {told}");
+            assert_eq!(told.contains(&on(message)), setting == Some(true), "{kind} at {setting:?}: {told}");
+            assert_eq!(told.contains(MAC), kind == "imessage", "{kind} at {setting:?}: {told}");
+        }
+    }
+}

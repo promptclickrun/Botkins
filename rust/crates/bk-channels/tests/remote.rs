@@ -2,10 +2,19 @@
 
 mod common;
 
-use bk_base::{Json, Value, json};
-use bk_channels::RemotePeer;
-use bk_state::Bot;
+use std::{sync::Arc, time::Duration};
+
+use async_trait::async_trait;
+use bk_base::{Json, JsonMut, Value, json};
+use bk_channels::{
+    RemotePeer,
+    adapter::Event,
+    remote_bridge::{PeerHost, PeerRemoteTurns, Peers, Timing},
+};
+use bk_core::{Begin, Channels, Event as Host, Turn};
+use bk_state::{Bot, Message};
 use common::world::World;
+use parking_lot::Mutex;
 
 const ID: &str = "0123abcd-0123-4567-89ab-0123456789ab";
 
@@ -133,4 +142,227 @@ async fn a_cancel_stops_a_working_turn() {
     ask(&world, "channel.submit", &submit(ID, "hello")).await.expect("accepted");
     assert_eq!(ask(&world, "channel.cancel", &json!({"id": ID})).await, Ok(json!({"status": "cancelled"})));
     assert_eq!(ask(&world, "channel.status", &json!({"id": ID})).await, Ok(json!({"status": "cancelled"})));
+}
+
+/// Adds what the agent wrote to the chat of its only remote conversation, and gives that chat's id.
+fn write(world: &World, run: &str, text: &str, interim: bool) -> String {
+    let chat = world.engine.submits.lock().last().expect("a turn was started").chat.clone();
+    world.ws.write().chat_mut(&chat).expect("the chat").messages.push(Message {
+        role: "assistant".into(),
+        text: Some(text.into()),
+        run_id: Some(run.into()),
+        interim: interim.then_some(true),
+        ..Message::default()
+    });
+    chat
+}
+
+/// The agent writes a line before a tool call.
+fn interim(world: &World, run: &str, text: &str) {
+    let chat = write(world, run, text, true);
+    let turn = Turn::new(&world.ws, Begin { chat_id: chat, run_id: run.into(), bot_id: "bot_a".into(), ..Begin::default() });
+    world.manager.interim(&world.ws, &turn);
+}
+
+/// The turn is over, with a final reply or with only what it wrote before.
+async fn finish(world: &World, run: &str, reply: Option<&str>) {
+    if let Some(reply) = reply {
+        write(world, run, reply, false);
+    }
+    let chat = world.engine.submits.lock().last().expect("a turn was started").chat.clone();
+    world.ws.write().run_mut(run).expect("the run").status = "Completed".into();
+    world.ws.tell(Host::Turn { chat, run: run.into() });
+    world.settle().await;
+}
+
+fn submit_with(setting: Option<Value>) -> Value {
+    let mut payload = submit(ID, "hello");
+    if let Some(setting) = setting {
+        payload.put("interimMessages", setting);
+    }
+    payload
+}
+
+#[tokio::test]
+async fn a_computer_that_asks_for_no_interim_lines_gets_only_the_final_reply() {
+    // Missing is what an older computer sends.
+    for setting in [None, Some(json!(false)), Some(json!("true"))] {
+        let world = World::new();
+        ask(&world, "channel.submit", &submit_with(setting.clone())).await.expect("accepted");
+        interim(&world, "run-1", "One.");
+        assert_eq!(ask(&world, "channel.status", &json!({"id": ID})).await, Ok(json!({"status": "working"})), "{setting:?}");
+        finish(&world, "run-1", Some("Final.")).await;
+        assert_eq!(ask(&world, "channel.status", &json!({"id": ID})).await, Ok(json!({"status": "done", "reply": "Final.", "turnId": "run-1"})), "{setting:?}");
+
+        let world = World::new();
+        ask(&world, "channel.submit", &submit_with(setting.clone())).await.expect("accepted");
+        interim(&world, "run-1", "One.");
+        interim(&world, "run-1", "Two.");
+        finish(&world, "run-1", None).await;
+        let seen = ask(&world, "channel.status", &json!({"id": ID})).await;
+        assert_eq!(seen, Ok(json!({"status": "done", "reply": "Two.", "turnId": "run-1"})), "{setting:?}: only interim text answers with its last line");
+    }
+}
+
+#[tokio::test]
+async fn a_computer_that_asks_for_interim_lines_gets_them_beside_the_reply() {
+    let world = World::new();
+    ask(&world, "channel.submit", &submit_with(Some(json!(true)))).await.expect("accepted");
+    interim(&world, "run-1", " One. ");
+    assert_eq!(ask(&world, "channel.status", &json!({"id": ID})).await, Ok(json!({"status": "working", "lines": ["One."]})));
+    interim(&world, "run-1", "Two.");
+    assert_eq!(ask(&world, "channel.status", &json!({"id": ID})).await, Ok(json!({"status": "working", "lines": ["One.", "Two."]})));
+    finish(&world, "run-1", Some("Final.")).await;
+    assert_eq!(
+        ask(&world, "channel.status", &json!({"id": ID})).await,
+        Ok(json!({"status": "done", "reply": "Final.", "lines": ["One.", "Two."], "turnId": "run-1"}))
+    );
+}
+
+#[tokio::test]
+async fn a_message_that_joins_a_working_turn_gets_only_the_lines_after_it() {
+    let world = World::new();
+    ask(&world, "channel.submit", &submit_with(Some(json!(true)))).await.expect("accepted");
+    interim(&world, "run-1", "One.");
+    let second = "11111111-2222-4333-8444-555555555555";
+    let mut payload = submit(second, "and this");
+    payload.put("interimMessages", true);
+    ask(&world, "channel.submit", &payload).await.expect("accepted");
+    {
+        // The engine steers the second message into the run of the first.
+        let chat = world.engine.submits.lock()[0].chat.clone();
+        let mut state = world.ws.write();
+        let messages = &mut state.chat_mut(&chat).expect("the chat").messages;
+        messages.get_mut(0).expect("the first message").client_message_id = Some(ID.into());
+        let steered = messages.get_mut(2).expect("the second message");
+        steered.client_message_id = Some(second.into());
+        steered.run_id = None;
+        steered.extra.put("steeredRunId", "run-1");
+    }
+    interim(&world, "run-1", "Two.");
+    finish(&world, "run-1", Some("Final.")).await;
+    let first = ask(&world, "channel.status", &json!({"id": ID})).await;
+    assert_eq!(first, Ok(json!({"status": "done", "silent": true, "lines": ["One."], "turnId": "run-1"})));
+    let joined = ask(&world, "channel.status", &json!({"id": second})).await;
+    assert_eq!(joined, Ok(json!({"status": "done", "reply": "Final.", "lines": ["Two."], "turnId": "run-1"})));
+}
+
+#[tokio::test]
+async fn the_agent_is_told_what_the_asking_computer_does_with_its_lines() {
+    const OFF: &str = "\n- Only your final reply is sent to the person; lines before tool calls stay in Botkins. Put everything they need in it.";
+    const ON: &str = "\n- Each line you write before a tool call is sent to the person as its own iMessage right away.";
+    // The first turn makes the chat, and the second finds it with the setting changed.
+    for settings in [[None, Some(true)], [Some(true), None], [Some(false), Some(true)], [Some(true), Some(false)]] {
+        let world = World::new();
+        for (at, setting) in settings.into_iter().enumerate() {
+            let mut payload = submit(["11111111-2222-4333-8444-555555555555", ID][at], "hello");
+            if let Some(setting) = setting {
+                payload.put("interimMessages", setting);
+            }
+            ask(&world, "channel.submit", &payload).await.expect("accepted");
+            let chat = world.engine.submits.lock()[at].chat.clone();
+            let state = world.ws.read();
+            let told = world.manager.system_instructions(&state, state.chat(&chat).expect("the chat"));
+            assert_eq!(told.contains(ON), setting == Some(true), "{settings:?}, turn {at}: {told}");
+            assert_eq!(told.contains(OFF), setting != Some(true), "{settings:?}, turn {at}: {told}");
+            assert!(!told.contains("This Mac's iMessage"), "the agent isn't on the Mac: {told}");
+        }
+        let submits = world.engine.submits.lock();
+        assert_eq!(submits[0].chat, submits[1].chat, "one chat");
+    }
+}
+
+/// The link to the computer the agent runs on. `old` makes that one a version that knows no interim lines.
+struct Linked {
+    agents: Arc<World>,
+    old: bool,
+    polls: Mutex<usize>,
+}
+
+#[async_trait]
+impl Peers for Linked {
+    fn available(&self) -> bool {
+        true
+    }
+    fn self_id(&self) -> String {
+        "server".into()
+    }
+    async fn hosts(&self, _with_pin: bool) -> bk_base::Result<Vec<PeerHost>> {
+        Ok(vec![PeerHost { server_id: "target".into(), name: "Laptop".into(), pin: None }])
+    }
+    async fn call(&self, _server: &str, operation: &str, mut payload: Value, _pin: Option<&str>) -> bk_base::Result<Value> {
+        if operation == "channel.status" {
+            *self.polls.lock() += 1;
+        }
+        if self.old
+            && let Some(payload) = payload.as_object_mut()
+        {
+            payload.remove("interimMessages");
+        }
+        self.agents.manager.receive_remote_turn(&self.agents.ws, &peer(), operation, &payload).await
+    }
+}
+
+fn texts(world: &World) -> Vec<String> {
+    world.sent.lock().iter().map(|each| each.text("text").unwrap_or_default().to_owned()).collect()
+}
+
+/// Waits until another status was asked for from start to end.
+async fn polled(link: &Linked) {
+    let before = *link.polls.lock();
+    for _ in 0..500 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        if *link.polls.lock() >= before + 3 {
+            return;
+        }
+    }
+    panic!("the computer stopped asking");
+}
+
+/// One iMessage turn from the computer with the channel to the one with the agent and back: what was
+/// sent while the agent worked, and all that was sent.
+async fn round_trip(setting: Option<bool>, old: bool, reply: Option<&str>) -> (Vec<String>, Vec<String>) {
+    let link = Arc::new(Linked { agents: Arc::new(World::new()), old, polls: Mutex::default() });
+    let bridge = Arc::new(PeerRemoteTurns::new(link.clone(), Timing::polling(10)));
+    let world = World::with(|ports| ports.remote = Some(bridge));
+    world.settle().await;
+    let mut policy = json!({"dm": "open", "allowlist": [{"senderId": "u"}]});
+    if let Some(on) = setting {
+        policy.put("interimMessages", on);
+    }
+    let added = world.manager.add(&world.ws, &json!({"kind": "imessage", "botHostId": "target", "botId": "bot_a", "policy": policy})).await.expect("added");
+    let event = json!({"conversationId": "u", "sender": {"id": "u"}, "text": "go", "isDirect": true});
+    let outcome = world.manager.handle_inbound(added.text("id").expect("an id"), Event::new(event)).await.expect("handled");
+    assert_eq!(outcome.decision, "allowed");
+    for _ in 0..500 {
+        if !link.agents.engine.submits.lock().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    interim(&link.agents, "run-1", "One.");
+    polled(&link).await;
+    interim(&link.agents, "run-1", "Two.");
+    polled(&link).await;
+    let working = texts(&world);
+    // A line the computer had no time to ask for before the end.
+    interim(&link.agents, "run-1", "Three.");
+    finish(&link.agents, "run-1", reply).await;
+    outcome.pending.expect("a remote turn").await.expect("it ended");
+    (working, texts(&world))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remote_turn_sends_its_lines_live_only_with_the_switch_on() {
+    for off in [None, Some(false)] {
+        assert_eq!(round_trip(off, false, Some("Final.")).await, (vec![], vec!["Final.".to_owned()]), "the switch at {off:?}");
+        assert_eq!(round_trip(off, false, None).await, (vec![], vec!["Three.".to_owned()]), "the switch at {off:?}, only interim text");
+    }
+    let (working, all) = round_trip(Some(true), false, Some("Final.")).await;
+    assert_eq!(working, ["One.", "Two."], "sent while the agent worked");
+    assert_eq!(all, ["One.", "Two.", "Three.", "Final."], "each once and in order");
+    let (_, all) = round_trip(Some(true), false, None).await;
+    assert_eq!(all, ["One.", "Two.", "Three."], "the last line isn't sent again as the reply");
+    // A computer that gives no lines: only its reply goes out.
+    assert_eq!(round_trip(Some(true), true, Some("Final.")).await, (vec![], vec!["Final.".to_owned()]));
 }
