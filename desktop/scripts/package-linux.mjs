@@ -67,7 +67,8 @@ function packageLinux({ only, unsigned = false, sign = false, terminal } = {}) {
           `--${arch}`,
           "--publish", "never",
         ],
-        { cwd: root, stdio: "inherit" },
+        // The packer's own level, 9, takes five times as long as 5 for a tar.gz that is under 1 percent smaller.
+        { cwd: root, stdio: "inherit", env: { ELECTRON_BUILDER_COMPRESSION_LEVEL: "5", ...process.env } },
       );
     } finally {
       rmSync(stage, { recursive: true, force: true });
