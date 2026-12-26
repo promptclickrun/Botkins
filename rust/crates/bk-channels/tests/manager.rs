@@ -352,6 +352,24 @@ async fn notifications_to_approved_destinations_only() {
     scenario("notify").await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn the_accounts_own_message_is_skipped_without_an_entry() {
+    let inbound = |sender: Value, is_self: bool| json!({"op": "inbound", "conn": 0, "event": {"conversationId": "u", "sender": sender, "text": "hi", "isDirect": true, "isSelf": is_self}});
+    let got = play(&[
+        json!({"op": "add", "input": {"kind": "imessage", "botId": "bot_a", "policy": {"dm": "open"}}}),
+        inbound(json!({"id": "me"}), true),
+        inbound(json!({"id": "other", "isBot": true}), false),
+        json!({"op": "logs"}),
+    ])
+    .await;
+    let answers = got.list("answers");
+    assert_eq!(answers[1].at("ok").text("decision"), Some("ignored_bot"), "{}", got.at("answers"));
+    assert_eq!(answers[2].at("ok").text("decision"), Some("ignored_bot"), "{}", got.at("answers"));
+    let senders: Vec<_> = answers[3].list("ok").iter().filter_map(|entry| entry.text("senderId")).collect();
+    assert_eq!(senders, ["other"], "only the other bot is recorded");
+    assert!(got.list("submits").is_empty(), "neither reaches the bot");
+}
+
 /// What goes out for one turn that wrote `interims` as it worked and then `last`.
 async fn sent_for(kind: &str, interim_messages: Option<bool>, interims: &[&str], last: Option<&str>) -> Vec<String> {
     let mut policy = json!({"dm": "open", "allowlist": [{"senderId": "u"}]});

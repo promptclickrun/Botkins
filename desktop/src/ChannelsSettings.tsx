@@ -268,7 +268,8 @@ export default function ChannelsSettings({ state }: { state: State }) {
       const nextConns = Array.isArray(list) ? list : [];
       setConnections(nextConns);
       setPairings(Array.isArray(pairList) ? pairList : []);
-      setAudit(Array.isArray(logs) ? logs : []);
+      // A computer with 0.18.8 or older still records the bot's own messages. No one was blocked, so they aren't shown.
+      setAudit(Array.isArray(logs) ? logs.filter((entry) => entry.reason !== "self_message") : []);
       void loadRemoteBots(nextConns);
     } catch (err) {
       setError(errorText(err));

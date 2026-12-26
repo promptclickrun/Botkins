@@ -374,7 +374,10 @@ impl ChannelManager {
 
         // 1. The bot's own messages and other bots' messages are ignored by default.
         if policy.yes("ignoreBots") && (event.is_self || event.sender.is_bot) {
-            self.record(&conn, &event, "ignored_bot", if event.is_self { "self_message" } else { "bot_sender" });
+            // The account's own message is skipped so the bot never answers itself. No one was blocked, so no entry.
+            if !event.is_self {
+                self.record(&conn, &event, "ignored_bot", "bot_sender");
+            }
             return Ok(Outcome::of("ignored_bot"));
         }
 
