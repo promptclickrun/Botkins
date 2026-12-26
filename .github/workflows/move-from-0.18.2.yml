@@ -28,6 +28,9 @@ env:
   CARGO_INCREMENTAL: "0"
   BOTKINS_TELEMETRY: "0"
   DO_NOT_TRACK: "1"
+  # What is packaged here is unpacked once and thrown away. The packer's own level, 9, took eight minutes for 6 percent.
+  # A release is packaged elsewhere, and as small as ever.
+  ELECTRON_BUILDER_COMPRESSION_LEVEL: "1"
   OLD_VERSION: "0.18.2"
   # The version in desktop/package.json (desktop/test/promote.test.mjs compares them). An older one than the latest release
   # fails here: the installed version asks the real GitHub whether it is the latest.
