@@ -23,7 +23,7 @@ Edit shared logic in `../desktop/src/shared/`, not the phone's re-exports. Keep 
 
 ## Screens and interaction
 
-- Keep routes in `src/app/` and screens in `src/features/`. The app opens on Home (`/face`), with five places in the menu and no tab bar. Use `openPlace` for a place and `goFaceHome` to return. Register sheets in `SHEETS` in `src/ui/onShow.ts`. Keep old routes and links opening their exact item.
+- Keep routes in `src/app/` and screens in `src/features/`. The app opens on Home (`/face`: the faces, or the Bots list by `homeScreen`), with five places in the menu and no tab bar. Use `openPlace` for a place and `goFaceHome` to return. Register sheets in `SHEETS` in `src/ui/onShow.ts`. Keep old routes and links opening their exact item.
 - Call hooks unconditionally. Name component-facing stores `use...` for the React Compiler. Never disable hook rules.
 - Use `@/ui`, `T` and `useTheme()` for scalable controls, text and colors. Color a bot's or channel's surface with `useFaceRoles` and set its names, titles and labels with `useFaceType`. Keep touch targets at least 44 points on Apple and 48 dp on Android, and label icon buttons. Use `HoldMenu` for long presses. Respond on press and show `Skeleton` or `LoadingGrid` if data takes time.
 - Follow [design rule 10](DEVELOPMENT.md#design-rules) for faces. A face visible on Home makes small `calm` movements. Other lists stay still. Do not expand avatar motion without approval. Respect `useOnShow`, app activity and Reduce Motion.

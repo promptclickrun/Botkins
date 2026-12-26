@@ -28,14 +28,16 @@ test("Menu is in the header, or in the Touch Bar once the system has put it ther
   let shape = { hasWorkRail: false, viewport: { height: 678 } };
   let focused = true;
   const opened: string[] = [];
+  let edge: { active: boolean; leading?: { label: string; open: () => void; drag: { travel: number } } } | undefined;
   const { FaceMenuButton } = phoneModule("../src/features/face/FaceMenuButton", {
     "expo-router": { useIsFocused: () => focused },
     "lucide-react-native": { Menu: "MenuIcon" }, "react-native": { Keyboard: { dismiss() {} } },
-    "@/features/chat/DuoWork": { DuoBar: "DuoBar" }, "@/ui": { IconButton: "IconButton", useShape: () => shape },
-    "./FaceMenu": { menuPanel: (onMenu?: (open: boolean) => void) => ({ onMenu }) },
+    "@/features/chat/DuoWork": { DuoBar: "DuoBar" }, "@/ui": { IconButton: "IconButton", useShape: () => shape, useEdgePaneRegistration: (slot: typeof edge) => { edge = slot; } },
+    "./FaceMenu": { menuPanel: (onMenu?: (open: boolean) => void) => ({ onMenu }), useMenuTravel: () => 335 },
     "@/ui/PullPanel": {
       Pull: ({ panel, children }: { panel: () => object; children: (press: () => void) => unknown }) => children(() => opened.push("button: " + Object.keys(panel()).join())),
       usePullOpen: () => (_: object, from: { x: number; y: number }) => opened.push("bar: " + from.x + "," + from.y),
+      useEdgeDrag: (_: () => object, travel: number) => ({ travel, begin: () => opened.push("edge: begin"), end: (opens: boolean) => opened.push("edge: " + opens) }),
       railButton: (_: object, index: number) => ({ x: 348, y: 628 - index * 52 }),
     },
   });
@@ -48,6 +50,10 @@ test("Menu is in the header, or in the Touch Bar once the system has put it ther
   assert.deepEqual([header().length, bars().length], [1, 0], "no Touch Bar");
   await act(async () => header()[0]!.props.onPress());
   assert.deepEqual(opened.splice(0), ["button: onMenu"]);
+  // The swipe from the edge brings in the same menu, as far as the menu is wide.
+  assert.deepEqual([edge!.active, edge!.leading!.label, edge!.leading!.drag.travel], [true, "Menu", 335]);
+  await act(async () => edge!.leading!.open());
+  assert.deepEqual(opened.splice(0), ["edge: begin", "edge: true"]);
 
   shape = { hasWorkRail: true, viewport: { height: 678 } };
   await act(async () => screen.root.update(el(FaceMenuButton)));
@@ -62,6 +68,7 @@ test("Menu is in the header, or in the Touch Bar once the system has put it ther
   focused = false;
   await act(async () => screen.root.update(el(FaceMenuButton)));
   assert.equal(bars().length, 0);
+  assert.equal(edge!.active, false, "and the edge");
   focused = true;
   await act(async () => screen.root.update(el(FaceMenuButton)));
   assert.equal(bars().length, 1);

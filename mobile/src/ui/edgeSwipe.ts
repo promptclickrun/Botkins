@@ -9,7 +9,7 @@ export const EDGE_SWIPE_ZONE = 20;
 export const EDGE_SWIPE = {
   /** Screen-edge zone width reserved for navigation gestures. */
   ZONE: EDGE_SWIPE_ZONE,
-  /** Leading strip reserved at touch-down for iOS chat navigation. */
+  /** Leading strip reserved at touch-down for iOS chat navigation, and for the menu of a main screen. */
   CHAT_ZONE: 44,
   /** react-native-screens checks the current x at recognition. Allow the initial travel on pushed chats only. */
   CHAT_NATIVE_TRAVEL: 24,
@@ -29,6 +29,8 @@ export const EDGE_SWIPE = {
   COMMIT_VELOCITY: 500,
   /** Minimum drag travel required before velocity alone can commit a flick. */
   FLICK_MIN_DISTANCE: 16,
+  /** Velocity (pt/s) back the other way at which a drawer that follows the finger returns, however far it came. */
+  DRAWER_RETURN_VELOCITY: 300,
   /** Downward drag distance to dismiss a full-screen modal or custom sheet. */
   SHEET_DISMISS_DISTANCE: 84,
   /** Downward velocity (pt/s) that commits a sheet dismiss flick. */
@@ -238,6 +240,12 @@ export function shouldCommitEdgeSwipe(
       ? Math.min(EDGE_SWIPE.COMMIT_DISTANCE, Math.max(40, spanWidth * EDGE_SWIPE.COMMIT_FRACTION))
       : EDGE_SWIPE.COMMIT_DISTANCE;
   return signedDx >= threshold || (signedDx >= EDGE_SWIPE.FLICK_MIN_DISTANCE && signedVx >= EDGE_SWIPE.COMMIT_VELOCITY);
+}
+
+/** Whether letting go of a drawer that follows the finger opens it (toward the screen) or shuts it: a push back the other way takes it back. */
+export function commitsDrawer(translationX: number, velocityX: number, direction: 1 | -1, spanWidth?: number): boolean {
+  "worklet";
+  return velocityX * direction > -EDGE_SWIPE.DRAWER_RETURN_VELOCITY && shouldCommitEdgeSwipe(translationX, velocityX, direction, spanWidth);
 }
 
 /** Whether releasing a downward drag on a full-screen modal or custom sheet commits dismissal. */

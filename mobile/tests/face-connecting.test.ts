@@ -8,7 +8,7 @@ import type { LinkState } from "../src/link/client";
 import { LAUNCH_TIMEOUT_MS, LINK_BANNER_GRACE_MS, launchHolds, linkBanner } from "../src/state/launch";
 import { mount, phoneModule } from "./render-phone";
 
-type App = { link: LinkState; synced: boolean; hydrated: boolean; pairing: { name: string }; hostedDemo: boolean; bots: { id: string }[]; connectingForMs: number };
+type App = { link: LinkState; synced: boolean; hydrated: boolean; pairing: { name: string }; hostedDemo: boolean; bots: { id: string }[]; connectingForMs: number; homeScreen?: "faces" | "bots" };
 
 async function open(t: TestContext, start: Partial<App>) {
   const calls: string[] = [];
@@ -36,6 +36,8 @@ async function open(t: TestContext, start: Partial<App>) {
     "@/ui": { Button: "Button", LinkBanner, Loading, radius: { md: 12 }, space, T: "T", useShape, useTheme }, "./FacePage": { FacePage: "FacePage" },
   });
   const { default: Face } = phoneModule("../src/app/face", {
+    "expo-router": { Stack: { Screen: "Screen" } }, "@/features/bots/BotsPage": { default: "BotsPage", __esModule: true },
+    "@/state/prefs": { usePrefs: (pick: (prefs: object) => unknown) => useApp((s) => pick({ homeScreen: s.homeScreen })) }, "@/ui": { useTheme },
     "@/features/face/FaceConnecting": connecting, "@/features/face/FaceHome": { default: "FaceHome", __esModule: true }, "@/features/home/Home": { default: "Home", __esModule: true },
     "@/features/home/homeBot": { homeBots: (bots: unknown[]) => bots }, "@/features/home/useWorkAccess": { useWorkAccess: () => undefined },
     "@/state/hooks": { useBots: () => useApp((s) => s.bots), useReady: () => useApp((s) => s.synced || s.hydrated) },
@@ -108,4 +110,20 @@ test("Home from the last session says when the computer can't be reached, with R
   assert.match(page.text(), /Can't reach Studio Mac/);
   await page.press(/Retry/);
   assert.deepEqual(page.calls, ["wake"]);
+});
+
+test("Home is the faces, or the list of bots once the person chose it, and changes back at once", async (t) => {
+  const page = await open(t, { synced: true, link: "online", bots: [{ id: "a" }] });
+  assert.deepEqual([page.all("FaceHome").length, page.all("BotsPage").length], [1, 0], "the faces, for everybody who never chose");
+  await page.set({ homeScreen: "bots" });
+  assert.deepEqual([page.all("FaceHome").length, page.all("BotsPage").length], [0, 1]);
+  // A screen keeps the options of what it showed before, and the faces set the clock's color by their first band.
+  assert.deepEqual(page.all("Screen").map((node) => node.props.options), [{ statusBarStyle: "light" }], "the clock can be read on the list in the dark");
+  await page.set({ homeScreen: "faces" });
+  assert.deepEqual([page.all("FaceHome").length, page.all("BotsPage").length], [1, 0]);
+});
+
+test("with the list as Home, a phone with no bot yet still gets the first steps", async (t) => {
+  const page = await open(t, { synced: true, link: "online", homeScreen: "bots" });
+  assert.deepEqual([page.all("Home").length, page.all("BotsPage").length], [1, 0]);
 });

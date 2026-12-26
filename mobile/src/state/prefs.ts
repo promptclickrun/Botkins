@@ -39,6 +39,8 @@ export type Prefs = {
   /** The height of buttons, fields, chips and rows. */
   controlSize: "compact" | "regular" | "large";
   haptics: boolean;
+  /** What Home shows: the bands of faces, or the list of bots (src/app/face.tsx). */
+  homeScreen: "faces" | "bots";
   /** Motion for bot avatars on this phone. Missing in older saved choices means off. */
   avatarAnimations: boolean;
   /** Whether Today is open on Home. */
@@ -93,7 +95,7 @@ export type Prefs = {
   primaries?: Record<string, KeptPrimary>;
 };
 export type PanelPin = { spaceId: string; panelId: string };
-const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "bands", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, toldNotices: [], homeBot: null, carouselOrders: {}, inboxOrders: {}, inboxCleared: [], openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, watchPrimary: {}, carListens: true };
+const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "bands", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, homeScreen: "faces", avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, toldNotices: [], homeBot: null, carouselOrders: {}, inboxOrders: {}, inboxCleared: [], openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, watchPrimary: {}, carListens: true };
 
 export const usePrefs = create<Prefs>(() => defaults);
 export const usePrefsReady = create<boolean>(() => false);
@@ -147,6 +149,7 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
     fontPicked: saved.fontPicked === true || (saved.fontPicked !== false && FONT_IDS.includes(saved.font as FontId) && saved.font !== OLD_DEFAULT_FONT),
     controlSize: CONTROL_SIZES.includes(saved.controlSize as Prefs["controlSize"]) ? (saved.controlSize as Prefs["controlSize"]) : defaults.controlSize,
     haptics: typeof saved.haptics === "boolean" ? saved.haptics : defaults.haptics,
+    homeScreen: saved.homeScreen === "bots" ? "bots" : defaults.homeScreen,
     avatarAnimations: readAvatarAnimations(saved.avatarAnimations),
     todayOpen: typeof saved.todayOpen === "boolean" ? saved.todayOpen : defaults.todayOpen,
     toldNotices: Array.isArray(saved.toldNotices) ? saved.toldNotices.filter((key): key is string => typeof key === "string" && key.length <= 700).slice(-400) : defaults.toldNotices,

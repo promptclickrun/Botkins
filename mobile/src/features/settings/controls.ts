@@ -1,7 +1,7 @@
 // The settings each page holds, by the words on the screen, for Settings' search. Keyed as in
 // directory.ts. tests/settings-face.test.ts fails when a control on a page is missing here.
 export const CONTROLS: Readonly<Record<string, readonly string[]>> = {
-  appearance: ["Mode", "Light", "Dark", "Theme", "Accent", "Backdrop", "Font", "Text size", "Bot replies", "Default bubble color", "Controls", "Animations", "Haptics"],
+  appearance: ["Mode", "Light", "Dark", "Home screen", "Theme", "Accent", "Backdrop", "Font", "Text size", "Bot replies", "Default bubble color", "Controls", "Animations", "Haptics"],
   chat: [
     "Work in chat", "Updates", "Thinking", "Tool calls", "Real-time emoji reactions", "Text streaming", "Animate replies", "Timestamps", "Show model used under each turn", "Show usage under replies", "Usage shows",
     "Default project", "Send bot alerts to", "Show link previews", "Show routine chats", "When a reply finishes", "Markdown", "Color code", "Wrap code", "Composer style",

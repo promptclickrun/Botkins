@@ -16,7 +16,7 @@ import { homeBots } from "@/features/home/homeBot";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
 import type { Bot } from "@/link/types";
 import { useBotActivity, useBots, useChats } from "@/state/hooks";
-import { setPrefs } from "@/state/prefs";
+import { setPrefs, usePrefs } from "@/state/prefs";
 import { haptic, T, Tap, useMotion, useTheme } from "@/ui";
 import { colorOf, lookOf } from "@/data/botLook";
 import { contrast, faceColors, FACE_MOTION, wordEms, type FaceActivity, type FaceColors } from "../../../../desktop/src/shared/face";
@@ -180,7 +180,8 @@ function StatusInk({ ink, menu }: { ink: string; menu?: boolean }) {
 /** The same ink for a sheet over Home, such as the half-height profile: the bands stay in view behind the clock. */
 export function HomeInk() {
   const first = homeBots(useBots(), useWorkAccess())[0];
-  return first ? <StatusInk ink={faceColors(lookOf(first), colorOf(first)).ink} /> : null;
+  const list = usePrefs((prefs) => prefs.homeScreen === "bots");
+  return first && !list ? <StatusInk ink={faceColors(lookOf(first), colorOf(first)).ink} /> : null;
 }
 
 const scrolls = (part: HomeArea) => part.height > part.frame.height + 1;

@@ -1,7 +1,8 @@
 // A button's panel, opened by a tap or pulled down with the finger (ui/PullPanel.tsx).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { act, createElement as el, type ReactNode } from "react";
+import { act, createElement as el, type ReactNode, useState } from "react";
+import { commitsDrawer, EDGE_SWIPE, leadingDirection } from "../src/ui/edgeSwipe";
 import { PULL, pullOpens, pullProgress } from "../src/ui/pull";
 import { mount, phoneModule } from "./render-phone";
 
@@ -16,35 +17,42 @@ test("where a pulled panel goes: past the point or flicked it opens, early or pu
 
 type Any = Record<string, any>;
 
-async function show(t: { after: (run: () => unknown) => void }, { reduced = false, allowed = true, OS = "ios" } = {}) {
+async function show(t: { after: (run: () => unknown) => void }, { reduced = false, allowed = true, OS = "ios", edge = false } = {}) {
   const felt: string[] = [], did: string[] = [], settled: ((done: boolean) => void)[] = [];
   let back: (() => boolean) | undefined;
-  let gesture: Any | undefined;
-  const { PullHost, Pull, usePullOpen } = phoneModule("../src/ui/PullPanel", {
+  let gesture: Any | undefined, shut: Any | undefined, drag: Any | undefined;
+  const layers: { kind: string; on: boolean }[] = [];
+  const { PullHost, Pull, usePullOpen, useEdgeDrag } = phoneModule("../src/ui/PullPanel", {
     "react-native": {
       AccessibilityInfo: { sendAccessibilityEvent: () => did.push("focus") },
       BackHandler: { addEventListener: (_: string, run: () => boolean) => { back = run; return { remove: () => { back = undefined; } }; } },
       I18nManager: { isRTL: false }, Platform: { OS }, Pressable: "Pressable", StyleSheet: { absoluteFill: {} }, View: "View",
       useWindowDimensions: () => ({ width: 390, height: 844 }),
     },
-    "react-native-gesture-handler": { GestureDetector: ({ children }: { children: ReactNode }) => children, usePanGesture: (config: Any) => { gesture = config; return config; } },
+    "react-native-gesture-handler": { GestureDetector: ({ children }: { children: ReactNode }) => children, usePanGesture: (config: Any) => { if (config.activeOffsetX) shut = config; else gesture = config; return config; } },
     "react-native-reanimated": {
-      __esModule: true, default: { View: "Animated" }, useReducedMotion: () => reduced, useSharedValue: (value: unknown) => ({ value }),
+      __esModule: true, default: { View: "Animated" }, useReducedMotion: () => reduced, useSharedValue: (value: unknown) => useState(() => ({ value }))[0],
       useAnimatedStyle: (style: () => object) => style(), withSpring: (value: number) => value,
       withTiming: (value: number, _: object, done?: (finished: boolean) => void) => { if (done) settled.push(done); return value; },
     },
     "react-native-worklets": { scheduleOnRN: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args) },
     "./cover": { FaceCover: ({ on, children }: { on: boolean; children: ReactNode }) => el("Cover", { on }, children) },
+    "./backHandler": { useBackLayer: (kind: string, _: unknown, on: boolean) => { layers.push({ kind, on }); } },
+    "./edgeSwipe": { commitsDrawer, EDGE_SWIPE, leadingDirection },
     "./haptics": { haptic: { select: () => felt.push("tick") } },
     "./pull": { PULL, pullOpens, pullProgress },
   }, OS as "ios");
-  const panel = () => ({ dismiss: "Close menu", onShow: (shown: boolean) => did.push(shown ? "shown" : "gone"), render: (close: (then?: () => void) => void) => el("Panel", { close }) });
+  const panel = () => ({ dismiss: "Close menu", edge, onShow: (shown: boolean) => did.push(shown ? "shown" : "gone"), render: (close: (then?: () => void) => void) => el("Panel", { close }) });
   // The Touch Bar: its buttons stay over an open panel, and it hands over a new panel at each press.
   const Bar = () => {
     const press = usePullOpen();
     return el("Bar", { press: (dismiss: string) => press({ ...panel(), dismiss }, { x: 0, y: 0 }) });
   };
-  const screen = await mount(el(PullHost, null, el(Bar), el(Pull, { panel: allowed ? panel : undefined, onPress: () => did.push("pressed"), children: (press: () => void) => el("Button", { press }) })),
+  const Edge = () => {
+    drag = useEdgeDrag(panel, 335);
+    return null;
+  };
+  const screen = await mount(el(PullHost, null, el(Bar), el(Edge), el(Pull, { panel: allowed ? panel : undefined, onPress: () => did.push("pressed"), children: (press: () => void) => el("Button", { press }) })),
     { createNodeMock: () => ({ measureInWindow: (done: (...frame: number[]) => void) => done(10, 50, 44, 44) }) });
   t.after(screen.unmount);
   const tree = screen.root.root;
@@ -61,7 +69,7 @@ async function show(t: { after: (run: () => unknown) => void }, { reduced = fals
     await run(() => { gesture!.onDeactivate({ translationY: y, velocityY, canceled }); gesture!.onFinalize({}); });
   };
   const finish = () => run(() => settled.splice(0).forEach((done) => done(true)));
-  return { tree, felt, did, panels, cover, run, tap, pull, finish, gesture: () => gesture, back: () => back };
+  return { tree, felt, did, panels, cover, run, tap, pull, finish, gesture: () => gesture, shut: () => shut!, drag: () => drag!, layers, back: () => back };
 }
 
 test("a tap opens the panel from the button, and nothing is mounted until then", async (t) => {
@@ -149,4 +157,63 @@ test("a Touch Bar button closes its own open panel, opens it again, and replaces
   await press("Close menu");
   await view.finish();
   assert.equal(view.panels().length, 0);
+});
+
+/** Where the panel is drawn for the finger at `share` of the way: the last style of its layer. */
+const drawnAt = async (view: Awaited<ReturnType<typeof show>>, share: number) => {
+  view.drag().progress.value = share;
+  await view.run(() => view.drag().begin());
+  return view.tree.findAllByType("Animated" as never).at(-1)!.props.style.at(-1) as { opacity: number; transform?: { translateX?: number; scale?: number }[] };
+};
+
+test("swiped in from the edge it stays under the finger, opens when let go past the point, and goes back when not", async (t) => {
+  const view = await show(t, { edge: true });
+  const half = await drawnAt(view, 0.5);
+  assert.deepEqual(half.transform, [{ translateX: -167.5 }], "half of its 335 points are in, and it doesn't grow out of the button");
+  assert.deepEqual([view.panels().length, view.cover()], [1, false], "nothing can be pressed in it until it is open");
+  await view.run(() => view.drag().end(true));
+  assert.deepEqual([view.cover(), view.drag().progress.value, view.did.includes("shown")], [true, 1, true]);
+
+  const short = await show(t, { edge: true });
+  await short.run(() => short.drag().begin());
+  await short.run(() => short.drag().end(false));
+  await short.finish();
+  assert.deepEqual([short.panels().length, short.did.includes("shown")], [0, false]);
+});
+
+test("a tap after a swipe grows the panel out of its button again", async (t) => {
+  const view = await show(t, { edge: true });
+  await view.run(() => view.drag().begin());
+  await view.run(() => view.drag().end(false));
+  await view.finish();
+  await view.tap();
+  const style = view.tree.findAllByType("Animated" as never).at(-1)!.props.style.at(-1);
+  assert.deepEqual(style.transform, [{ scale: 1 }]);
+});
+
+test("a panel along the edge is swiped away again, however it was opened, and comes back when let go early", async (t) => {
+  const view = await show(t, { edge: true });
+  await view.tap();
+  assert.deepEqual(view.layers.at(-1), { kind: "pane", on: true }, "the page's own edge swipes rest under it");
+  const { progress } = view.drag();
+  const swipe = (translationX: number, velocityX = 0, canceled = false) => view.run(() => {
+    view.shut().onActivate({});
+    view.shut().onUpdate({ translationX });
+    view.shut().onDeactivate({ translationX, velocityX, canceled });
+  });
+  await view.run(() => { view.shut().onActivate({}); view.shut().onUpdate({ translationX: -195 }); });
+  assert.equal(progress.value, 0.5, "it follows the finger over the screen's 390 points");
+  for (const [x, velocity, canceled] of [[-30, 0, false], [-200, 400, false], [-200, 0, true]] as const) {
+    await swipe(x, velocity, canceled);
+    assert.deepEqual([view.cover(), progress.value], [true, 1], `${x} ${velocity} ${canceled}`);
+  }
+  await swipe(-90);
+  await view.finish();
+  assert.equal(view.panels().length, 0);
+});
+
+test("a panel that is not along the edge has no sideways swipe", async (t) => {
+  const view = await show(t);
+  await view.tap();
+  assert.equal(view.shut(), undefined);
 });
