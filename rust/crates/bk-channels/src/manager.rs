@@ -31,6 +31,7 @@ use crate::{
     adapter::{Adapter, Factory, NodeBridge, Secrets, StartContext, Status, is_auth_error},
     adapters,
     audit::{ChannelAudit, Record},
+    later::Later,
     remote_bridge::RemoteTurns,
     security::{channel_system_instructions, evaluate_channel_permission, scrub_secrets},
     types::{CHANNEL_KINDS, clean_text, clean_value, default_policy, normalize_policy, policy_of, public_connection, secret_specs, transports},
@@ -123,6 +124,8 @@ pub(crate) struct Remote {
     pub queue: HashMap<String, Vec<String>>,
     /// Outgoing turns that are waiting for an answer, by connection.
     pub outbound: HashMap<String, Vec<(u64, CancellationToken)>>,
+    /// The IDs of the messages whose first answer from another computer isn't out yet.
+    pub sending: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -156,6 +159,8 @@ pub struct ChannelManager {
     pub(crate) typing: Mutex<HashMap<String, Typing>>,
     pub(crate) pending: Mutex<HashMap<String, Reply>>,
     pub(crate) remote: Mutex<Remote>,
+    /// The replies that wait for another computer to take them.
+    pub(crate) later: Later,
     /// The end of the queue of sends of each chat, with the number of its owner.
     pub(crate) chains: Mutex<HashMap<String, Chain>>,
     /// Interim messages that went out already: chat, run and place in the chat.
@@ -219,6 +224,7 @@ impl ChannelManager {
                 typing: Mutex::default(),
                 pending: Mutex::default(),
                 remote: Mutex::default(),
+                later: Later::default(),
                 chains: Mutex::default(),
                 sent_interims: Mutex::default(),
                 counter: AtomicU64::new(1),
@@ -698,6 +704,7 @@ impl ChannelManager {
         {
             let mut state = ws.write();
             records(&mut state).retain(|candidate| candidate.text("id") != Some(id.as_str()));
+            self.forget_asked(&mut state, &id);
             self.refresh(&state);
         }
         {
@@ -1286,12 +1293,14 @@ impl Feature for ChannelManager {
         });
         self.listen(listening);
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(manager.clone().hand_over(Arc::downgrade(ws), ws.closing().clone()));
             let ws = ws.clone();
             runtime.spawn(async move { manager.start_all(&ws).await });
         }
     }
 
-    fn chats_go(&self, _ws: &Arc<Workspace>, _state: &mut State, chats: &[String]) {
+    fn chats_go(&self, _ws: &Arc<Workspace>, state: &mut State, chats: &[String]) {
+        self.forget_late_replies(state, chats);
         for chat in chats {
             if let Some(typing) = self.typing.lock().remove(chat) {
                 typing.task.abort();

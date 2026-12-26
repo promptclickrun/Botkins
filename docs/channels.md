@@ -91,6 +91,15 @@ If Messages runs on your Mac, you can assign a primary bot that runs on another 
    ```
 3. Inbound messages are checked by the Mac's channel policy first (DM pairing/allowlist, group rules, rate limits, daily turn cap, and untrusted framing). Allowed turns are dispatched over `teamwork-peers` (`channel.submit` / `channel.status` / `channel.cancel`) to the remote host, where the assigned bot runs under the channel's `toolProfile` (`restricted` by default, capped approvals) and sends its scrubbed reply back to the Mac to deliver via `imsg send`.
 
+**Results that come later.** When the bot answers first and a helper, teammate or MCP task finishes afterwards, the bot's computer hands that reply to the Mac too (`channel.later`). It arrives once, in the conversation and thread that asked, after the first reply.
+
+- The bot's computer keeps it while the Mac is away, across restarts of either one, for up to 3 days and 100 replies. It asks the Mac nothing while no reply waits.
+- The Mac sends it only while the connection is on, not paused and still set to that bot, and only to where a message it gave out in the last 7 days came from. Otherwise it is dropped.
+- The interim setting, message splitting, secret removal and the activity list work as for any reply.
+- What you type into that chat in Botkins, and what routines write there, stays in Botkins. (With the bot and the channel on one computer, those replies are sent to the channel.)
+- The bot's computer has to be able to reach the Mac, directly or over the relay.
+- Both computers need a version with this. With an older one on either side, only the first reply is sent.
+
 ---
 
 ## Security model

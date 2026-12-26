@@ -23,6 +23,7 @@ use crate::{
     isolated, options,
     plans::{leave_plan, remove_plans},
     reaction::{Reacted, set_reaction},
+    start::told_again,
     turn::{close_steps, command_line, settle_quiet},
 };
 
@@ -492,10 +493,12 @@ fn close_cut_off(state: &mut State, id: &str) {
     let chat = state.chat(&chat_id);
     let asked = chat.is_some_and(|chat| rules::message_of_run(chat, run).is_some());
     let woken = chat.is_some() && run.extra.truthy("inbox") && run.extra.truthy("reaction");
+    // A late result's turn has its message with it.
+    let told = chat.is_some_and(|chat| told_again(chat, run).is_some());
     let bot = chat.is_some_and(|chat| state.bot(&chat.bot_id).is_some());
     let (stop, script, reaction) = (run.extra.truthy("stopRequested"), run.extra.truthy("scriptRunning"), run.extra.truthy("reaction"));
     // A routine's script that was cut off isn't run again on its own.
-    if !stop && !script && bot && (asked || woken) {
+    if !stop && !script && bot && (asked || woken || told) {
         return;
     }
     let (status, ending, detail) = match (stop, script, reaction) {

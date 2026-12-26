@@ -14,7 +14,7 @@ use bk_state::{Chat, Run, State};
 
 use crate::{
     TurnEngine,
-    start::{Attempt, Begun},
+    start::{Attempt, Begun, told_again},
 };
 
 /// A turn goes on by itself for so long after it was last seen at work.
@@ -142,7 +142,7 @@ impl TurnEngine {
             }
             let message = self.rejoined(&state, &chat, &run).or_else(|| {
                 let (chat, run) = (state.chat(&chat)?, state.run(&run)?);
-                ws.inbox().resume_message(&state, run, chat)
+                ws.inbox().resume_message(&state, run, chat).or_else(|| told_again(chat, run))
             });
             let Some(message) = message else { continue };
             match self.begin(ws, &mut state, &run, message, Attempt::Resumed) {

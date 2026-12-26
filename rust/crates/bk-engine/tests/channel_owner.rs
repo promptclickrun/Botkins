@@ -349,6 +349,57 @@ async fn the_word_of_a_helper_a_restart_cut_off_has_your_approval() {
     assert_eq!(opened(&second.host), ["all"]);
 }
 
+/// The turn that reports a late result goes on after a restart, as yours when the turn it reports to was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_report_of_a_late_result_goes_on_after_a_restart() {
+    // Also when the host ended before the model had the result.
+    for (mine, somebody_writes, unsent, expected) in
+        [(true, false, false, &["all"][..]), (true, false, true, &["all"]), (true, true, false, &["ask", "ask"]), (false, false, false, &["ask"])]
+    {
+        let case = format!("mine: {mine}, somebody writes: {somebody_writes}, unsent: {unsent}");
+        let (folder, after) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let held = Arc::new(Semaphore::new(0));
+        let gate = held.clone();
+        let first =
+            scripted(folder.path(), "standard", "all", move |_, prompt| if prompt.contains("result data") { says("Told.").when(&gate) } else { says("Done.") });
+        let asked = leaves_a_helper(&first, mine).await.run.unwrap();
+        first.helpers.add_permits(1);
+        working(&first.host, 2).await;
+        if somebody_writes {
+            assert!(send(&first.host, false, "me too", json!({})).queued);
+        }
+        first.host.ws.store().flush().await.unwrap();
+        cut_off(&first.host, after.path());
+
+        let second = opened_in(after.path(), "standard", |_, _| says("Told."));
+        let told = {
+            let mut state = second.host.ws.write();
+            let told = state.runs().iter().find(|run| run.extra.truthy("childOf")).expect("the result's turn").id.clone();
+            let run = state.run_mut(&told).unwrap();
+            assert_eq!((run.extra.text("childOf"), run.extra.truthy("reaction")), (Some(asked.as_str()), true));
+            if unsent {
+                run.extra.object_mut("recovery").shift_remove("input");
+            }
+            told
+        };
+        second.host.engine.take_up(&second.host.ws);
+        assert_eq!(second.host.engine.resume(&second.host.ws), 1, "{case}");
+        second.hub.recover_children(&second.host.ws);
+        turns(&second.host, expected.len()).await;
+        assert_eq!(opened(&second.host), expected, "{case}");
+        let prompts = second.host.harness.prompts();
+        assert!(prompts[0].contains("Found it."), "{case}: {prompts:?}");
+        assert_eq!(prompts[0].contains("Continue the unfinished reply"), !unsent, "{case}: {prompts:?}");
+        assert_eq!(prompts.len(), expected.len(), "{case}: it is told once: {prompts:?}");
+        let state = second.host.ws.read();
+        let run = state.run(&told).unwrap();
+        assert_eq!((run.status.as_str(), run.extra.has("recovery")), ("Completed", false), "{case}");
+        let chat = state.chat("c").unwrap();
+        let own: Vec<_> = (0..chat.messages.len()).filter_map(|at| chat.messages.get(at)).filter(|message| message.run_id.as_deref() == Some(&told)).collect();
+        assert_eq!(own.iter().map(|message| (message.role.as_str(), message.words())).collect::<Vec<_>>(), [("assistant", "Told.")], "{case}");
+    }
+}
+
 /// In a group others write in between. A result then isn't yours: their words are in the conversation it reads.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_result_after_somebody_else_wrote_is_not_yours() {
@@ -411,6 +462,10 @@ async fn the_answer_to_what_you_write_to_a_helper_goes_by_the_chat() {
     channel.helpers.add_permits(1);
     turns(&channel.host, 3).await;
     assert_eq!(opened(&channel.host), ["all", "all", "ask"]);
+    // The channels hand a late result on, and not this.
+    let state = channel.host.ws.read();
+    let marked: Vec<bool> = state.runs().iter().filter(|run| run.extra.truthy("childOf")).map(|run| run.extra.truthy("childFollowUp")).collect();
+    assert_eq!(marked, [true, false], "the newest first");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

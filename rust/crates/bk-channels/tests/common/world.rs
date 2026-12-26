@@ -93,6 +93,7 @@ impl Recorder {
                     role: "user".into(),
                     text: Some(text.into()),
                     run_id: Some(run.clone()),
+                    client_message_id: options.get("clientMessageId").and_then(Value::as_str).map(str::to_owned),
                     time: Some(now_ms()),
                     ..Message::default()
                 });
@@ -193,7 +194,11 @@ impl World {
     }
 
     pub fn with(change: impl FnOnce(&mut Ports)) -> Self {
-        let dir = tempfile::tempdir().expect("a temporary folder");
+        Self::on(tempfile::tempdir().expect("a temporary folder"), change)
+    }
+
+    /// The computer whose data is in `dir`: a new one, or one that starts again.
+    pub fn on(dir: tempfile::TempDir, change: impl FnOnce(&mut Ports)) -> Self {
         let ws = workspace(dir.path());
         let engine = Arc::new(Recorder::default());
         let vault = Arc::new(MemoryVault::default());
@@ -201,7 +206,7 @@ impl World {
         let alerts = Arc::new(Alerts::default());
         ws.put_engine(engine.clone());
         ws.put_vault(vault.clone());
-        {
+        if ws.read().bots().is_empty() {
             let mut state = ws.write();
             state.bots_mut().push(Bot { id: "bot_a".into(), name: "Alpha".into(), ..Bot::default() });
             state.bots_mut().push(Bot { id: "bot_b".into(), name: "Beta".into(), ..Bot::default() });
@@ -215,6 +220,15 @@ impl World {
         let manager = bk_channels::install(&ws, &mut registry, ports);
         manager.start(&ws);
         Self { ws, manager, engine, vault, sent, alerts, dir, ticks: AtomicUsize::new(0) }
+    }
+
+    /// Stops this computer as it is, and gives a folder with what it had saved by then.
+    pub async fn stopped(&self) -> tempfile::TempDir {
+        self.ws.store().flush().await.expect("saved");
+        let into = tempfile::tempdir().expect("a temporary folder");
+        self.ws.store().execute("VACUUM INTO ?1", &[into.path().join("workspace.db").to_string_lossy().into()]).expect("copied");
+        self.ws.closing().cancel();
+        into
     }
 
     /// Waits until nothing more is sent: the replies of finished turns go out from tasks of their own.

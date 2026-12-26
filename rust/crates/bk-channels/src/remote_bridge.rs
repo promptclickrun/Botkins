@@ -70,8 +70,18 @@ pub trait RemoteTurns: Send + Sync {
     /// `{ ok, detail }`, or `{ ok: true, hostId, hostName, botId, botName }`.
     async fn check_bot(&self, host: &str, bot: &str) -> Value;
     /// Gives the message to the agent and waits for its reply. Each interim line the other computer
-    /// tells of goes to `lines` once, in order, as soon as it is known.
+    /// tells of goes to `lines` once, in order, as soon as it is known. A `payload` with an `id` is
+    /// asked for by it.
     async fn run_turn(&self, host: &str, payload: Value, lines: UnboundedSender<String>, cancel: &CancellationToken) -> Result<TurnAnswer>;
+    /// Hands a computer with a channel a reply that a bot here had after its first one (`channel.later`).
+    /// Gives its answer.
+    async fn later(&self, _host: &str, _payload: Value) -> Result<Value> {
+        Err(Error::new("Remote host teamwork transport is unavailable on this computer."))
+    }
+    /// How long until a reply that wasn't taken is tried again, after this many tries.
+    fn later_pause(&self, _tries: u32) -> Duration {
+        Duration::from_secs(60)
+    }
 }
 
 fn bot_row(bot: &Value) -> Option<Value> {
@@ -124,11 +134,13 @@ pub struct Timing {
     pub retry_base_ms: u64,
     pub max_retry_ms: u64,
     pub timeout_ms: u64,
+    /// The longest pause between two tries to hand over a later reply.
+    pub later_max_ms: u64,
 }
 
 impl Default for Timing {
     fn default() -> Self {
-        Self { poll_ms: 1000, max_poll_ms: 2500, retry_base_ms: 1500, max_retry_ms: 15_000, timeout_ms: 10 * 60_000 }
+        Self { poll_ms: 1000, max_poll_ms: 2500, retry_base_ms: 1500, max_retry_ms: 15_000, timeout_ms: 10 * 60_000, later_max_ms: 5 * 60_000 }
     }
 }
 
@@ -201,7 +213,7 @@ impl RemoteTurns for PeerRemoteTurns {
             return Err(Error::new("Remote host teamwork transport is unavailable on this computer."));
         }
         let timing = self.timing;
-        let id = bk_base::uuid();
+        let id = payload.text("id").map_or_else(bk_base::uuid, str::to_owned);
         let started = now_ms();
         let deadline = started + timing.timeout_ms as i64;
         let mut host: Option<PeerHost> = None;
@@ -311,6 +323,20 @@ impl RemoteTurns for PeerRemoteTurns {
                 turn_id: state.text("turnId").map_or_else(|| id.clone(), str::to_owned),
             }),
         }
+    }
+
+    async fn later(&self, host_id: &str, payload: Value) -> Result<Value> {
+        if !self.peers.available() {
+            return Err(Error::new("Remote host teamwork transport is unavailable on this computer."));
+        }
+        let host = self.peers.hosts(true).await?.into_iter().find(|host| host.server_id == host_id);
+        let Some(host) = host else { return Err(Error::new(format!("Remote computer \"{host_id}\" is not linked to this account."))) };
+        self.peers.call(&host.server_id, "channel.later", payload, host.pin.as_deref()).await
+    }
+
+    fn later_pause(&self, tries: u32) -> Duration {
+        let doubled = self.timing.retry_base_ms.saturating_mul(1 << tries.saturating_sub(1).min(20));
+        Duration::from_millis(doubled.min(self.timing.later_max_ms))
     }
 }
 
