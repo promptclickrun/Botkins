@@ -9,6 +9,7 @@ import type {
   ChannelGroupMode,
   ChannelKind,
   ChannelLimits,
+  ChannelOwnerAccount,
   ChannelPairing,
   ChannelPolicy,
   ChannelPolicyPatch,
@@ -36,6 +37,8 @@ export type ChannelKindSpec = {
   connectCaption: string;
   brandColor: string;
   secrets: readonly ChannelSecretSpec[];
+  /** What to type as "Your account". */
+  ownAccount: string;
 };
 
 /**
@@ -51,6 +54,7 @@ export const CHANNEL_KIND_SPECS: Record<ChannelKind, ChannelKindSpec> = {
     connectHeading: "Connect Slack",
     connectCaption: "Paste two tokens from your Slack app.",
     brandColor: "#4A154B",
+    ownAccount: "Slack member ID, like U012AB3CD",
     secrets: [
       { key: "appToken", label: "App-level token", placeholder: "xapp-1-…", required: true, prefixHint: "xapp-" },
       { key: "botToken", label: "Bot token", placeholder: "xoxb-…", required: true, prefixHint: "xoxb-" },
@@ -65,6 +69,7 @@ export const CHANNEL_KIND_SPECS: Record<ChannelKind, ChannelKindSpec> = {
     connectHeading: "Connect Telegram",
     connectCaption: "Paste the bot token from @BotFather.",
     brandColor: "#2AABEE",
+    ownAccount: "Telegram ID or @username",
     secrets: [
       { key: "botToken", label: "Bot token", placeholder: "123456:ABC-…", required: true },
     ],
@@ -78,6 +83,7 @@ export const CHANNEL_KIND_SPECS: Record<ChannelKind, ChannelKindSpec> = {
     connectHeading: "Connect Discord",
     connectCaption: "Paste your bot token from the Discord Developer Portal.",
     brandColor: "#5865F2",
+    ownAccount: "Discord user ID or username",
     secrets: [
       { key: "botToken", label: "Bot token", placeholder: "Discord bot token", required: true },
     ],
@@ -91,6 +97,7 @@ export const CHANNEL_KIND_SPECS: Record<ChannelKind, ChannelKindSpec> = {
     connectHeading: "Connect iMessage",
     connectCaption: "Runs via imsg on this Mac or a paired Mac node host.",
     brandColor: "#30D158",
+    ownAccount: "Phone number or Apple Account email",
     secrets: [],
   },
 };
@@ -143,6 +150,7 @@ export function effectivePolicy(conn: ChannelConnection | undefined): ChannelPol
   return {
     dm,
     allowlist: Array.isArray(raw?.allowlist) ? raw.allowlist : [],
+    ...(Array.isArray(raw?.ownerAccounts) && { ownerAccounts: raw.ownerAccounts }),
     groups: {
       enabled: Boolean(raw?.groups?.enabled),
       mode,
@@ -288,6 +296,55 @@ export function formatDayHeading(ts: number, now = Date.now()): string {
   if (diffDays === 0) return "Today";
   if (diffDays === 1) return "Yesterday";
   return formatMonthDay(ts);
+}
+
+/** The capability of a computer that keeps the person's own accounts on a channel. An older one drops them. */
+export const OWNER_ACCOUNT_CAP = "channel-own-account-v1";
+
+const bareAccount = (account: string) => account.trim().replace(/^@/, "").toLowerCase();
+
+/** A phone number's digits; nothing for a username or an address. */
+const phoneDigits = (text: string) => (/^\+?[\d\s().-]+$/.test(text) ? text.replace(/\D/g, "") : "");
+
+/** Whether two entries name one account, so it is offered and added once. The computer does the real matching. */
+function sameAccount(kind: ChannelKind, a: string, b: string): boolean {
+  const [x, y] = [bareAccount(a), bareAccount(b)];
+  if (x === y) return true;
+  if (kind !== "imessage") return false;
+  // A phone number however it is typed, with or without the country code.
+  const [p, q] = [phoneDigits(x), phoneDigits(y)];
+  const [short, long] = p.length < q.length ? [p, q] : [q, p];
+  return short.length >= 10 && long.endsWith(short);
+}
+
+const hasAccount = (kind: ChannelKind, accounts: readonly ChannelOwnerAccount[], account: string) =>
+  accounts.some((entry) => sameAccount(kind, entry.account, account));
+
+export function addOwnerAccount(kind: ChannelKind, accounts: readonly ChannelOwnerAccount[], account: string): ChannelOwnerAccount[] {
+  const text = account.trim();
+  return !text || hasAccount(kind, accounts, text) ? [...accounts] : [...accounts, { account: text }];
+}
+
+export function removeOwnerAccount(accounts: readonly ChannelOwnerAccount[], account: string): ChannelOwnerAccount[] {
+  return accounts.filter((entry) => entry.account !== account);
+}
+
+/** The allowlist's people who aren't entered yet. "chat-…" stands for a sender iMessage gave no handle for. */
+export function ownerAccountChoices(kind: ChannelKind, allowlist: readonly ChannelAllowlistEntry[], accounts: readonly ChannelOwnerAccount[]): ChannelAllowlistEntry[] {
+  return allowlist.filter((person) => !person.senderId.startsWith("chat-") && !hasAccount(kind, accounts, person.senderId));
+}
+
+export function ownerAccountSummary(accounts: readonly ChannelOwnerAccount[]): string {
+  if (!accounts.length) return "Not set";
+  return accounts.length === 1 ? accounts[0]!.account : `${accounts.length} accounts`;
+}
+
+export function ownerAccountHelp(kind: ChannelKind, toolProfile: ChannelToolProfile): string {
+  return [
+    "Messages from you follow your approval setting.",
+    kind === "imessage" && "SMS and RCS don't count.",
+    toolProfile === "restricted" && "Restricted tools stay off.",
+  ].filter(Boolean).join(" ");
 }
 
 export function allowlistOriginLine(entry: ChannelAllowlistEntry): string {

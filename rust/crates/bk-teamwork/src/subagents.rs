@@ -1091,7 +1091,7 @@ impl Hub {
         let (turn, sender_tx, done) = {
             let (tx, rx) = watch::channel(false);
             // The child's own session view (see [`ChildTurn`]).
-            let view = self.child_view(ws, scene, &spec, &id);
+            let view = self.child_view(ws, scene, &spec, &id, &parent.sender);
             let begun = self.begin_child(
                 ws,
                 &parent,
@@ -1229,7 +1229,7 @@ impl Hub {
 
     /// The chat as the child has it: its own session and instructions, and the marks that make it a
     /// helper (see [`ChildTurn`]).
-    fn child_view(&self, ws: &Workspace, scene: &Scene, spec: &Spec, id: &str) -> Chat {
+    fn child_view(&self, ws: &Workspace, scene: &Scene, spec: &Spec, id: &str, sender: &Sender) -> Chat {
         let Scene { bot, chat, .. } = scene;
         let mut view = Map::new();
         view.insert("id".into(), chat.id.as_str().into());
@@ -1242,8 +1242,11 @@ impl Hub {
             view.insert("createdBy".into(), by.into());
         }
         // A Botkins Router reviewer is held to reads by its approval level, not only told to ("ask" stays "ask").
-        let approval =
-            if spec.enforce_readonly && rules::approval(&ws.read(), chat, |_| "standard") != "ask" { Some("read".to_owned()) } else { chat.approval.clone() };
+        let approval = if spec.enforce_readonly && rules::approval(&ws.read(), chat, sender, |_| "standard") != "ask" {
+            Some("read".to_owned())
+        } else {
+            chat.approval.clone()
+        };
         if let Some(approval) = approval {
             view.insert("approval".into(), approval.into());
         }

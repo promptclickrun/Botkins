@@ -515,6 +515,8 @@ impl TurnEngine {
                         None => Value::Null,
                     });
                     rest.push(if chat.extra.truthy("channel") { json!(ws.channels().tool_profile(chat)) } else { Value::Null });
+                    // The channel text names the person's own accounts, also in a session that began before them.
+                    rest.extend(chat.extra.truthy("channel").then(|| ws.channels().owner_mark(chat)).flatten().map(Value::from));
                     rest.extend(light.then(|| json!("light")));
                     rest.extend((!people.is_owner_only(chat)).then(|| json!("shared-chat")));
                     rest.extend((settings.text("continuityParts") == Some("off")).then(|| json!("continuity-off")));
@@ -746,7 +748,7 @@ impl TurnEngine {
         let renewed = (now != began).then_some(now);
         turn.see(&state, |chat| {
             let has = |key: &str| chat.extra.truthy(key);
-            let approval = if agent { "ask".to_owned() } else { rules::approval(&state, chat, |chat| ws.channels().tool_profile(chat)) };
+            let approval = if agent { "ask".to_owned() } else { rules::approval(&state, chat, &turn.sender, |chat| ws.channels().tool_profile(chat)) };
             let works_alone = has("helper") || has("subagent") || chat.panel_id.is_some() || chat.task_id.is_some() || chat.workflow_id.is_some() || has("scheduleId");
             let run_alone = scheduled || extra("proactive") || run.is_some_and(|run| run.task_id.is_some() || run.panel_id.is_some() || run.workflow_run_id.is_some());
             let unattended = works_alone || run_alone;
@@ -766,7 +768,9 @@ impl TurnEngine {
                 coding,
                 unattended,
                 model: model.clone(),
-                autonomous: !agent && approval == "all",
+                // Never for a channel: the harness keeps the mode a session began with, and the next turn may be
+                // anybody's. Only the person's own message has their level there, and only for that turn.
+                autonomous: !agent && !has("channel") && approval == "all",
                 approval,
                 native_plan: planning,
                 plan_review: reviewed,

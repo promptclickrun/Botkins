@@ -279,6 +279,11 @@ pub trait Engine: Send + Sync {
     fn submit(&self, _ws: &Arc<Workspace>, _chat: &str, _text: &str, _options: Map) -> Result<Sent> {
         Err(Error::new(NO_TURNS))
     }
+    /// [`Self::submit`] of a channel's message that came from the person's own account: the turn has
+    /// their approval level. Only the channels say so, once they know who wrote; no options can.
+    fn submit_from_owner(&self, ws: &Arc<Workspace>, chat: &str, text: &str, options: Map) -> Result<Sent> {
+        self.submit(ws, chat, text, options)
+    }
     /// Sends a message now. Refuses when the chat works.
     fn send(&self, _ws: &Arc<Workspace>, _chat: &str, _text: &str, _options: Map) -> Result<Sent> {
         Err(Error::new(NO_TURNS))
@@ -353,6 +358,11 @@ pub trait Channels: Send + Sync {
     /// "restricted" or "standard".
     fn tool_profile(&self, _chat: &Chat) -> &'static str {
         "restricted"
+    }
+    /// The person's own accounts on the chat's channel, when they entered some: a session that began
+    /// with other ones reads the channel text again.
+    fn owner_mark(&self, _chat: &Chat) -> Option<String> {
+        None
     }
     /// The channel's own answer to a permission request, when it has one: `{ allow, message? }`.
     fn permission(&self, _chat: &Chat, _request: &Value) -> Option<Value> {

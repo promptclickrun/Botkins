@@ -55,6 +55,8 @@ const NOT_KEPT: &[&str] = &[
     // Where the person is, which is kept only in memory and only for the turn.
     "location",
     "delivery",
+    // Whether a channel's message is the person's own is Botkins' to say (`Inside`).
+    "channelOwner",
 ];
 
 pub(crate) fn is_compact(text: &str) -> bool {
@@ -72,6 +74,8 @@ pub struct Inside {
     pub offer: Option<Option<String>>,
     /// The learning mark of a message that waited. The inner nothing means it had none.
     pub learning: Option<Option<Value>>,
+    /// A channel's message from the person's own account (`Engine::submit_from_owner`).
+    pub channel_owner: bool,
 }
 
 /// Whether a part of the app started the message, and no person wrote it now.
@@ -185,7 +189,7 @@ impl TurnEngine {
     /// has under way. It refuses before anything of the turn is written.
     fn publish(&self, ws: &Arc<Workspace>, state: &mut State, id: &str, prompt: &str, options: &Map, inside: Inside) -> Result<Begun> {
         ai_sharing::permit(state.settings())?;
-        let sender = Sender::of(options);
+        let sender = Sender { channel_owner: inside.channel_owner, ..Sender::of(options) };
         let agent_sent = sender.agent().cloned();
         let by_guest = from_a_guest(&sender);
         let prompt = prompt.to_owned();
@@ -533,7 +537,7 @@ impl TurnEngine {
 
     /// Sends a person's message, or lets it wait while the chat works.
     pub(crate) fn submit_with(self: &Arc<Self>, ws: &Arc<Workspace>, id: &str, text: &str, options: Map, inside: Inside) -> Result<Sent> {
-        let sender = Sender::of(&options);
+        let sender = Sender { channel_owner: inside.channel_owner, ..Sender::of(&options) };
         let agent_sent = sender.agent().is_some();
         let commanded = {
             let state = ws.read();
@@ -711,6 +715,8 @@ impl TurnEngine {
             let learned: Vec<Option<Value>> = marks.iter().map(|mark| mark.learning.clone().flatten()).collect();
             let inside = Inside {
                 inbox: marks[0].inbox.clone(),
+                // Kept on the waiting message, so a restart doesn't lose it. A batch is one sender's.
+                channel_owner: first.truthy("channelOwner"),
                 plan: None,
                 offer: Some(marks.iter().find_map(|mark| mark.offer.clone().flatten())),
                 learning: Some(learned[0].clone().filter(|mark| learned.iter().all(|other| other.as_ref() == Some(mark)))),
@@ -930,6 +936,7 @@ impl TurnEngine {
             item.set("recipeBotId", options::present(options.at("recipeBotId")));
         }
         item.set("allowScript", (options.yes("allowScript") && sender.agent().is_none()).then_some(true));
+        item.set("channelOwner", sender.channel_owner.then_some(true));
         item.set("voiceId", options.text("voiceId").filter(|id| js::len(id) <= 256));
         item.put("text", options::message_text(text, options::MESSAGE_CHARS)?);
         item.put("attachments", options::attachments(options.at("attachments"))?);
@@ -1092,6 +1099,7 @@ pub(crate) fn same_sender(one: &Sender, other: &Sender) -> bool {
         item.set("author", sender.author.clone().map(Value::Object));
         item.set("from", sender.from.clone().map(Value::Object));
         item.set("agentOrigin", sender.agent_origin.clone().map(Value::Object));
+        item.set("channelOwner", sender.channel_owner.then_some(true));
         bk_talk::keep_moving::sender_key(&Value::Object(item))
     };
     key(one) == key(other)
@@ -1251,6 +1259,7 @@ fn write_sender(message: &mut Message, sender: &Sender, options: &impl Json) {
         message.extra.set("handoffFrom", options::handoff(options));
     }
     message.extra.set("from", mark.map(Value::Object));
+    message.extra.set("channelOwner", sender.channel_owner.then_some(true));
 }
 
 fn write_mentions(message: &mut Message, refs: &Mentioned) {

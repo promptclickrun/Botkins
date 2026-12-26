@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     manager::{ChannelManager, RemoteRow},
-    security::frame_channel_message,
+    security::{frame_channel_message, frame_owner_message},
     types::{clean_string, normalize_inbound_event},
 };
 
@@ -81,6 +81,8 @@ struct Asked {
     tool_profile: &'static str,
     notify_phone: bool,
     interim_messages: bool,
+    /// The computer with the channel found the message to be from the person's own account.
+    owner: bool,
 }
 
 impl ChannelManager {
@@ -124,6 +126,9 @@ impl ChannelManager {
                 channel.put("toolProfile", asked.tool_profile);
                 channel.put("notifyPhone", asked.notify_phone);
                 channel.put("interimMessages", asked.interim_messages);
+                if asked.owner {
+                    channel.put("ownerSeen", true);
+                }
                 let name = if !peer.name.is_empty() { peer.name.clone() } else { crate::types::text_or_empty(channel.at("remoteHostName")) };
                 channel.put("remoteHostName", name);
             }
@@ -156,6 +161,9 @@ impl ChannelManager {
         channel.put("toolProfile", asked.tool_profile);
         channel.put("notifyPhone", asked.notify_phone);
         channel.put("interimMessages", asked.interim_messages);
+        if asked.owner {
+            channel.put("ownerSeen", true);
+        }
         chat.extra.put("channel", Value::Object(channel));
         let id = chat.id.clone();
         state.add_chat(chat);
@@ -299,6 +307,8 @@ impl ChannelManager {
         let notify_phone = payload.at("notifyPhone") == &Value::Bool(true);
         // An older computer says nothing about it, which means off.
         let interim_messages = payload.yes("interimMessages");
+        // Likewise: nothing said means the message isn't the person's.
+        let owner = payload.yes("owner");
         let asked = Asked {
             connection_id: connection_id.clone(),
             kind: kind.clone(),
@@ -310,6 +320,7 @@ impl ChannelManager {
             tool_profile,
             notify_phone,
             interim_messages,
+            owner,
         };
         let chat = self.find_or_create_remote_chat(ws, peer, &asked);
 
@@ -325,7 +336,7 @@ impl ChannelManager {
         raw.put("isDirect", json::truthy(payload.at("isDirect")));
         raw.put("mentionsBot", json::truthy(payload.at("mentionsBot")));
         let safe = normalize_inbound_event(&Value::Object(raw), &[]);
-        let framed = frame_channel_message(&safe.to_json(), &synthetic);
+        let framed = if owner { frame_owner_message(&safe.to_json(), &synthetic) } else { frame_channel_message(&safe.to_json(), &synthetic) };
 
         let row = RemoteRow {
             id: turn_id.clone(),
@@ -347,7 +358,9 @@ impl ChannelManager {
         let mut options = Map::new();
         options.put("title", js::head(&format!("{label}: {sender_display}"), 100));
         options.put("clientMessageId", turn_id);
-        match ws.engine().submit(ws, &chat, &framed, options) {
+        let engine = ws.engine();
+        let sent = if owner { engine.submit_from_owner(ws, &chat, &framed, options) } else { engine.submit(ws, &chat, &framed, options) };
+        match sent {
             Ok(sent) => {
                 if let Some(manager) = self.me() {
                     tokio::spawn(async move {

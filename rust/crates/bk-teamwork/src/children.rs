@@ -226,7 +226,14 @@ impl Hub {
         };
         let (own_extra, task_id, panel_id, fork_id, schedule_id) = run_extra.unwrap_or_default();
         let origin = origin_of(&parent.sender, Some(&Value::Object(own_extra.clone())));
-        let mut sender = Sender { author: parent.sender.author.clone(), also: parent.sender.also.clone(), agent_origin: origin.clone(), from: None };
+        let mut sender = Sender {
+            author: parent.sender.author.clone(),
+            also: parent.sender.also.clone(),
+            agent_origin: origin.clone(),
+            from: None,
+            // A helper of the person's own channel turn works under it.
+            channel_owner: parent.sender.channel_owner,
+        };
         if origin.is_none() {
             sender.agent_origin = None;
         }

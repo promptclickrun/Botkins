@@ -332,6 +332,10 @@ impl TurnEngine {
         if options.text("run").is_some_and(|run| run != turn.run_id) {
             return no("ended");
         }
+        // The person's own channel turn runs with their approvals: another bot's words don't join it.
+        if turn.sender.channel_owner && options.object("from").is_some() {
+            return no("not_steerable");
+        }
         let of_task =
             |task: &str| turn.run(&ws.read(), |run| run.task_id.as_deref() == Some(task) || run.extra.text("chatTaskId") == Some(task)).unwrap_or(false);
         let task = options.filled("taskId");

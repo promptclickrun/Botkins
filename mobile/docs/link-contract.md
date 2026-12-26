@@ -1127,6 +1127,14 @@ Any card of a chat that waits for an answer can be closed: questions, forms, app
 - A member may close a card with `allowMembers` if members may answer everything it asks. Every other card is the owner's.
 - A closed card has no `inboxActions` entry.
 
+## Your own account on a channel (`channel-own-account-v1`)
+
+The owner's own accounts on a connection, so that their messages follow their approval setting. A computer without this capability drops the field, so don't offer the setting there.
+
+- `channelsList()` returns `policy.ownerAccounts`, `[{ account, id? }]`, only when some are entered. `id` is the service's fixed ID, kept from the first message that matched a username. Send it back with its entry.
+- `channelSetPolicy(connectionId, { ownerAccounts })` replaces the whole list; `[]` removes it. At most 20. Owner only.
+- The computer does the matching. See "Your account" in `docs/channels.md`.
+
 ## My to-dos (`inbox-todos-v1`)
 
 Use `inboxTodos(request)` on one connected computer with this capability. The host identifies the person from the pairing. Never put the result in state parts, a shared cache or a multi-computer merge. Without the capability, ask the person to update that computer. The CLI cannot open the list or grant access.

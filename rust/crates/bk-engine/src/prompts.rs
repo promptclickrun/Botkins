@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use bk_base::{Json, Map, Value};
-use bk_core::{Prompting, Turn, Workspace, rules};
+use bk_core::{Prompting, Sender, Turn, Workspace, rules};
 use bk_state::{Bot, Chat, State};
 
 use crate::texts;
@@ -130,7 +130,9 @@ pub(crate) fn parts(asked: &Asked) -> Map {
         parts.insert(name.into(), text.into());
     }
 
-    let autonomous = !external && rules::approval(state, chat, |chat| ws.channels().tool_profile(chat)) == "all";
+    // Nobody's own turn: a session keeps the prompt it began with, and in a channel's chat the next
+    // message may be somebody else's.
+    let autonomous = !external && rules::approval(state, chat, &Sender::default(), |chat| ws.channels().tool_profile(chat)) == "all";
     for name in LIVE {
         let text = match name {
             "asking" if helper => String::new(),

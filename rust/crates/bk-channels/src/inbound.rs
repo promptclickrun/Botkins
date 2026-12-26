@@ -22,7 +22,8 @@ use crate::{
     adapter::{Event, Outgoing, Place},
     audit::Record,
     manager::{ChannelManager, Remote, Reply, Typing, today_key},
-    security::{frame_channel_message, save_channel_attachment},
+    owner::owner_account,
+    security::{frame_channel_message, frame_owner_message, is_framed, save_channel_attachment},
     types::{MAX_PENDING_PAIRINGS, PAIRING_TTL_MS, interim_sends_live, normalize_inbound_event, policy_of},
 };
 
@@ -94,7 +95,7 @@ fn matching_rows(remote: &Remote, chat_id: &str, finished: &Finished) -> Vec<Str
     let framed_of = |key: &String| remote.rows.get(key).map(|row| row.framed_text.as_str()).unwrap_or_default();
     if let Some(first) = queue.iter().find(|key| finished.users.iter().any(|(_, text)| text == framed_of(key))) {
         vec![first.clone()]
-    } else if finished.users.iter().any(|(_, text)| text.starts_with("[UNTRUSTED_CHANNEL_MESSAGE ")) {
+    } else if finished.users.iter().any(|(_, text)| is_framed(text)) {
         vec![queue[0].clone()]
     } else {
         Vec::new()
@@ -215,6 +216,23 @@ impl ChannelManager {
     }
 
     /// Keeps the conversation an allowlisted sender writes from, so a notification to them knows where to go.
+    /// Whether a message is the person's own, by the accounts they entered. Matched and kept in one
+    /// change, so the ID that a username first matched is the only one from then on.
+    fn owner_writes(&self, ws: &Arc<Workspace>, connection_id: &str, event: &crate::types::Inbound) -> bool {
+        self.change(ws, connection_id, |conn| {
+            let kind = conn.text("kind").unwrap_or_default().to_owned();
+            let Some(found) = owner_account(&kind, conn.at("policy").list("ownerAccounts"), event) else { return false };
+            if let Some(pin) = found.pin
+                && let Some(list) = conn.get_mut("policy").and_then(|policy| policy.get_mut("ownerAccounts")).and_then(Value::as_array_mut)
+                && let Some(entry) = list.iter_mut().find(|entry| entry.text("account") == Some(found.account.as_str()))
+            {
+                entry.put("id", pin);
+            }
+            true
+        })
+        .unwrap_or(false)
+    }
+
     fn remember_dm_conversation(&self, ws: &Arc<Workspace>, conn_id: &str, sender: &str, conversation: &str) {
         if conversation.is_empty() {
             return;
@@ -354,6 +372,16 @@ impl ChannelManager {
 
     /// The pipeline every adapter's messages go through.
     pub async fn handle_inbound(&self, connection_id: &str, incoming: Event) -> Result<Outcome> {
+        self.take_in(connection_id, incoming, true).await
+    }
+
+    /// [`Self::handle_inbound`] of a message that was posted to the webhook. Nothing there proves who
+    /// sent it, so it is never the person's own.
+    pub(crate) async fn handle_posted(&self, connection_id: &str, incoming: Event) -> Result<Outcome> {
+        self.take_in(connection_id, incoming, false).await
+    }
+
+    async fn take_in(&self, connection_id: &str, incoming: Event, from_the_service: bool) -> Result<Outcome> {
         let ws = self.workspace()?;
         let Some(conn) = self.by_id(&ws.read(), connection_id) else { return Ok(Outcome::because("denied", "inactive")) };
         if !conn.yes("enabled") || conn.yes("paused") {
@@ -381,6 +409,9 @@ impl ChannelManager {
             return Ok(Outcome::of("ignored_bot"));
         }
 
+        // The person's own account: it needs no place on the allowlist, and its messages are theirs.
+        let owner = from_the_service && !policy.list("ownerAccounts").is_empty() && self.owner_writes(&ws, connection_id, &event);
+
         // 2. The DM or group policy, before any quota is spent or a turn starts.
         if event.is_direct {
             if policy.text("dm") == Some("off") {
@@ -391,11 +422,11 @@ impl ChannelManager {
             if allowlisted {
                 self.remember_dm_conversation(&ws, connection_id, &event.sender.id, &event.conversation_id);
             }
-            if policy.text("dm") == Some("allowlist") && !allowlisted {
+            if policy.text("dm") == Some("allowlist") && !allowlisted && !owner {
                 self.record(&conn, &event, "denied", "not_allowlisted");
                 return Ok(Outcome::because("denied", "not_allowlisted"));
             }
-            if policy.text("dm") == Some("pairing") && !allowlisted {
+            if policy.text("dm") == Some("pairing") && !allowlisted && !owner {
                 let code = self.issue_pairing(&ws, connection_id, &event);
                 self.record(&conn, &event, "paired", "pairing_code_issued");
                 if let Some(adapter) = adapter {
@@ -468,12 +499,12 @@ impl ChannelManager {
 
         // 8. An agent on another computer answers, or the chat of this one.
         if json::truthy(conn.at("botHostId")) {
-            return Ok(self.dispatch_remote_turn(&ws, &conn, &event, &policy));
+            return Ok(self.dispatch_remote_turn(&ws, &conn, &event, &policy, owner));
         }
         let chat_id = self.find_or_create_chat(&ws, &conn, &event)?;
         let mut safe = event.clone();
         safe.text = self.scrub_text(&event.text);
-        let framed = frame_channel_message(&safe.to_json(), &conn);
+        let framed = if owner { frame_owner_message(&safe.to_json(), &conn) } else { frame_channel_message(&safe.to_json(), &conn) };
         self.change(&ws, connection_id, |conn| {
             let turns = js::to_number(conn.at("dailyUsage").at("turns"));
             conn.object_mut("dailyUsage").put("turns", number(turns + 1.0));
@@ -489,7 +520,9 @@ impl ChannelManager {
         let mut options = Map::new();
         options.put("attachments", Value::Array(saved));
         options.put("title", js::head(&format!("{}: {}", js::string(conn.at("label")), event.sender.display), 100));
-        match ws.engine().submit(&ws, &chat_id, &framed, options) {
+        let engine = ws.engine();
+        let sent = if owner { engine.submit_from_owner(&ws, &chat_id, &framed, options) } else { engine.submit(&ws, &chat_id, &framed, options) };
+        match sent {
             Ok(sent) => {
                 if let Some(manager) = self.me() {
                     let (conn, event, chat) = (conn.clone(), event.clone(), chat_id.clone());
@@ -549,7 +582,7 @@ impl ChannelManager {
 
     // ── an agent on another computer answers ────────────────────────────────────────────────────
 
-    fn dispatch_remote_turn(&self, ws: &Arc<Workspace>, conn: &Value, event: &crate::types::Inbound, policy: &Value) -> Outcome {
+    fn dispatch_remote_turn(&self, ws: &Arc<Workspace>, conn: &Value, event: &crate::types::Inbound, policy: &Value, owner: bool) -> Outcome {
         let Some(remote) = self.ports.remote.clone() else {
             self.record(conn, event, "error", "remote_bridge_unavailable");
             return Outcome::because("error", "remote_bridge_unavailable");
@@ -585,6 +618,10 @@ impl ChannelManager {
         payload["toolProfile"] = json!(if policy.text("toolProfile") == Some("standard") { "standard" } else { "restricted" });
         payload["notifyPhone"] = json!(policy.at("notifyPhone") == &Value::Bool(true));
         payload["interimMessages"] = json!(interim_sends_live(conn));
+        // The channel is here, so this computer says who wrote: without the flag it wasn't the person.
+        if owner {
+            payload["owner"] = json!(true);
+        }
 
         let host = js::string(conn.at("botHostId"));
         let host_for_outcome = host.clone();

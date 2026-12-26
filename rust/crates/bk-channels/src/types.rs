@@ -52,6 +52,9 @@ pub fn secret_specs(kind: &str) -> &'static [SecretSpec] {
     }
 }
 
+/// Most accounts of their own the person may enter for one connection.
+pub const MAX_OWNER_ACCOUNTS: usize = 20;
+
 pub const DM_POLICIES: [&str; 4] = ["pairing", "allowlist", "open", "off"];
 pub const GROUP_MODES: [&str; 2] = ["mention", "all"];
 pub const TOOL_PROFILES: [&str; 2] = ["restricted", "standard"];
@@ -215,6 +218,7 @@ pub fn normalize_policy(raw: &Value, base: &Value) -> Value {
     limits.put("maxAttachmentBytes", int("maxAttachmentBytes", 1024.0, 50.0 * 1024.0 * 1024.0));
     limits.put("allowedAttachmentTypes", types);
     limits.put("dailyTurnCap", int("dailyTurnCap", 1.0, 100_000.0));
+    let owners = owner_accounts(raw.at("ownerAccounts"), base.at("ownerAccounts"));
     // Unset means the channel's default (interim_sends_live): only a choice the person made is kept.
     let interim = raw.flag("interimMessages").or_else(|| base.flag("interimMessages"));
     let mut policy = Map::new();
@@ -228,7 +232,49 @@ pub fn normalize_policy(raw: &Value, base: &Value) -> Value {
         policy.put("interimMessages", interim);
     }
     policy.put("limits", Value::Object(limits));
+    // Only there once the person entered one: a policy without it reads as before.
+    if !owners.is_empty() {
+        policy.put("ownerAccounts", Value::Array(owners));
+    }
     Value::Object(policy)
+}
+
+/// The person's own accounts on a connection ("Your account"): `{ account, id? }`, where `id` is the
+/// service's fixed ID kept from the first message a username matched (`owner::owner_account`). A
+/// list replaces the one of `base`, also when it is empty. An entry that stays keeps its ID.
+fn owner_accounts(raw: &Value, base: &Value) -> Vec<Value> {
+    let kept = base.as_array().map_or(&[][..], Vec::as_slice);
+    let given = raw.as_array().map_or(kept, Vec::as_slice);
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for entry in given {
+        let account = match entry {
+            Value::String(text) => clean_text(text, 200),
+            other => clean_value(other.at("account"), 200),
+        };
+        let key = crate::owner::account_key(&account);
+        if key.is_empty() || !seen.insert(key.clone()) {
+            continue;
+        }
+        let mut id = clean_value(entry.at("id"), 240);
+        if id.is_empty() {
+            id = kept
+                .iter()
+                .find(|old| old.text("account").is_some_and(|old| crate::owner::account_key(old) == key))
+                .map(|old| clean_value(old.at("id"), 240))
+                .unwrap_or_default();
+        }
+        let mut item = Map::new();
+        item.put("account", account);
+        if !id.is_empty() {
+            item.put("id", id);
+        }
+        out.push(Value::Object(item));
+        if out.len() == MAX_OWNER_ACCOUNTS {
+            break;
+        }
+    }
+    out
 }
 
 /// A policy from what a person gave, with the defaults under it.
@@ -297,6 +343,9 @@ impl Attachment {
 #[derive(Clone, Debug, Default)]
 pub struct Writer {
     pub id: String,
+    /// The handle the service gives the account, where it isn't the ID (Telegram, Discord). Empty
+    /// when there is none.
+    pub username: String,
     pub display: String,
     pub is_bot: bool,
 }
@@ -311,6 +360,8 @@ pub struct Inbound {
     pub is_direct: bool,
     pub mentions_bot: bool,
     pub is_self: bool,
+    /// What an iMessage came over: "iMessage", "SMS" or "RCS". Empty when the adapter doesn't know.
+    pub service: String,
     pub text: String,
     pub attachments: Vec<Attachment>,
     pub received_at: f64,
@@ -328,6 +379,9 @@ impl Inbound {
         let mut sender = Map::new();
         sender.put("id", self.sender.id.clone());
         sender.put("display", self.sender.display.clone());
+        if !self.sender.username.is_empty() {
+            sender.put("username", self.sender.username.clone());
+        }
         if self.sender.is_bot {
             sender.put("isBot", true);
         }
@@ -336,6 +390,9 @@ impl Inbound {
         out.put("mentionsBot", self.mentions_bot);
         if self.is_self {
             out.put("isSelf", true);
+        }
+        if !self.service.is_empty() {
+            out.put("service", self.service.clone());
         }
         out.put("text", self.text.clone());
         out.put("attachments", Value::Array(self.attachments.iter().map(Attachment::to_json).collect()));
@@ -363,8 +420,12 @@ pub fn normalize_inbound_event(raw: &Value, sources: &[Source]) -> Inbound {
             Value::String("Unknown".into())
         }
     };
-    let sender =
-        Writer { id: clean_text(&text_or_empty(sender_raw.at("id")), 200), display: clean_string(&display_source, 120), is_bot: sender_raw.truthy("isBot") };
+    let sender = Writer {
+        id: clean_text(&text_or_empty(sender_raw.at("id")), 200),
+        username: clean_value(sender_raw.at("username"), 120),
+        display: clean_string(&display_source, 120),
+        is_bot: sender_raw.truthy("isBot"),
+    };
     let attachments = match raw.at("attachments") {
         Value::Array(items) => items
             .iter()
@@ -384,6 +445,7 @@ pub fn normalize_inbound_event(raw: &Value, sources: &[Source]) -> Inbound {
         is_direct: raw.truthy("isDirect"),
         mentions_bot: raw.truthy("mentionsBot"),
         is_self: raw.truthy("isSelf") || raw.truthy("isFromSelf"),
+        service: clean_value(raw.at("service"), 32),
         text: raw.text("text").unwrap_or_default().to_owned(),
         attachments,
         received_at: if received.is_nan() || received == 0.0 { now_ms() as f64 } else { received },

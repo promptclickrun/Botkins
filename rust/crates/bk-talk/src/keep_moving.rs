@@ -317,6 +317,10 @@ pub fn next_move(text: &str, todos: &Value, chain: &Chain, blocked: bool) -> Mov
 /// the owner's name and the owner's tools. One agent's own messages still go together, and two agents
 /// never do. A bot's mark is left as it always was: a task's or a teammate's turn is the person's to steer.
 pub fn sender_key(item: &Value) -> String {
+    // The person's own message on a channel runs with their approval level: never in one turn with anybody else's.
+    if item.truthy("channelOwner") {
+        return "channel-owner".to_owned();
+    }
     let from = item.at("from");
     let agent = from.text("kind") == Some("agent");
     let outside = agent || from.text("kind") == Some("guest");

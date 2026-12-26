@@ -57,6 +57,8 @@ pub struct Submitted {
     pub chat: String,
     pub text: String,
     pub options: Map,
+    /// It was sent as the person's own message, which has their approval level.
+    pub owner: bool,
 }
 
 /// An engine that adds the run and the message to the chat and goes no further.
@@ -69,6 +71,16 @@ pub struct Recorder {
 
 impl Engine for Recorder {
     fn submit(&self, ws: &Arc<Workspace>, chat: &str, text: &str, options: Map) -> Result<Sent> {
+        self.take(ws, chat, text, options, false)
+    }
+
+    fn submit_from_owner(&self, ws: &Arc<Workspace>, chat: &str, text: &str, options: Map) -> Result<Sent> {
+        self.take(ws, chat, text, options, true)
+    }
+}
+
+impl Recorder {
+    fn take(&self, ws: &Arc<Workspace>, chat: &str, text: &str, options: Map, owner: bool) -> Result<Sent> {
         if let Some(refusal) = self.refuse.lock().clone() {
             return Err(Error::new(refusal));
         }
@@ -87,7 +99,7 @@ impl Engine for Recorder {
             }
         }
         self.runs.lock().insert(chat.to_owned(), run.clone());
-        self.submits.lock().push(Submitted { chat: chat.into(), text: text.into(), options });
+        self.submits.lock().push(Submitted { chat: chat.into(), text: text.into(), options, owner });
         Ok(Sent { run: Some(run), ..Sent::default() })
     }
 }

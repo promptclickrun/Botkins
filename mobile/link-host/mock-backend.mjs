@@ -1789,7 +1789,7 @@ export class MockBackend {
       workflows: () => this.state.workflows ?? [],
     });
     // Each person's own picture ("people-avatars-v1"): `setMyAvatar`, kept on the team's people.
-    this.capabilities.push("people-avatars-v1", "channels-v1", "workspace-prune-v1", "tool-policy-v1", "permissions-v1", "native-browser-v1", "payments-v1", "external-agents-v1");
+    this.capabilities.push("people-avatars-v1", "channels-v1", "channel-own-account-v1", "workspace-prune-v1", "tool-policy-v1", "permissions-v1", "native-browser-v1", "payments-v1", "external-agents-v1");
     this.capabilities.push("wallet-profile-v1", "shop-wallet-v1", COMPUTER_USE_MODEL_CAP, "card-dismiss-v1");
     // Demo shop checkout: no store, no approval link, no money. Amounts are minor units.
     this.demoShopWallet = { connected: false, permissions: [], orders: [] };
@@ -7805,6 +7805,7 @@ export class MockBackend {
         ...cur,
         ...(patch.dm && ["pairing", "allowlist", "open", "off"].includes(patch.dm) ? { dm: patch.dm } : {}),
         ...(Array.isArray(patch.allowlist) ? { allowlist: patch.allowlist } : {}),
+        ...(Array.isArray(patch.ownerAccounts) ? { ownerAccounts: patch.ownerAccounts } : {}),
         ...(patch.groups ? { groups: { ...(cur.groups ?? { enabled: false, mode: "mention", channels: [] }), ...patch.groups } } : {}),
         ...(patch.toolProfile && ["restricted", "standard"].includes(patch.toolProfile) ? { toolProfile: patch.toolProfile } : {}),
         ...(typeof patch.ignoreBots === "boolean" ? { ignoreBots: patch.ignoreBots } : {}),

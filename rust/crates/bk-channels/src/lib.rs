@@ -14,6 +14,7 @@ pub mod inbound;
 pub mod install;
 pub mod manager;
 pub mod notify;
+pub mod owner;
 pub mod remote;
 pub mod remote_bridge;
 pub mod security;

@@ -186,8 +186,8 @@ export const channelsCommands = {
       },
 
       policy: {
-        summary: "Update DM, group, phone notification, tool profile, or rate-limit policy for a channel",
-        usage: "botkins channels policy <channel> [--dm <policy>] [--groups <on|off>] [--group-mode <mention|all>] [--group-channels <ids>] [--notify-phone <on|off>] [--tools <restricted|standard>] [--sender-rate <n>] [--channel-rate <n>] [--daily-cap <n>] [--max-length <n>]",
+        summary: "Update DM, group, phone notification, tool profile, your own account, or rate-limit policy for a channel",
+        usage: "botkins channels policy <channel> [--dm <policy>] [--groups <on|off>] [--group-mode <mention|all>] [--group-channels <ids>] [--notify-phone <on|off>] [--tools <restricted|standard>] [--your-account <accounts>] [--sender-rate <n>] [--channel-rate <n>] [--daily-cap <n>] [--max-length <n>]",
         options: {
           dm: { type: "string", value: "policy", about: "DM policy: pairing, allowlist, open, or off" },
           groups: { type: "string", value: "on|off", about: "Enable or disable group messages (off by default)" },
@@ -195,11 +195,13 @@ export const channelsCommands = {
           "group-channels": { type: "string", value: "ids", about: "Comma-separated external channel/chat IDs allowed for group replies" },
           "notify-phone": { type: "string", value: "on|off", about: "Send phone push notifications for replies on this channel (off by default)" },
           tools: { type: "string", value: "restricted|standard", about: "Tool profile: restricted (default, read-only) or standard (widened)" },
+          "your-account": { type: "string", value: "accounts", about: "The accounts you write from, comma-separated: their messages follow your approval setting. An empty value removes them." },
           "sender-rate": { type: "string", value: "n", about: "Max messages per sender per minute" },
           "channel-rate": { type: "string", value: "n", about: "Max messages per connection per minute" },
           "daily-cap": { type: "string", value: "n", about: "Daily turn cap before notifying the owner" },
           "max-length": { type: "string", value: "n", about: "Max inbound message length in characters" },
         },
+        details: "Your account is the phone number or Apple Account email (iMessage), ID or @username (Telegram), member ID (Slack), or user ID or username (Discord) you write from. Messages from you follow your approval setting on the standard tool profile. On iMessage only iMessages count, not SMS or RCS.",
         async run(context) {
           const ref = context.args[0];
           if (!ref) throw usage("Specify a channel ID or label.");
@@ -211,6 +213,7 @@ export const channelsCommands = {
             if (!["on", "off", "true", "false"].includes(o["notify-phone"].toLowerCase())) throw usage("--notify-phone must be on or off.");
             patch.notifyPhone = o["notify-phone"].toLowerCase() === "on" || o["notify-phone"].toLowerCase() === "true";
           }
+          if (o["your-account"] !== undefined) patch.ownerAccounts = parseList(o["your-account"]) ?? [];
           const groups = {};
           if (o.groups !== undefined) {
             if (!["on", "off", "true", "false"].includes(o.groups.toLowerCase())) throw usage("--groups must be on or off.");
@@ -234,7 +237,7 @@ export const channelsCommands = {
           if (!Object.keys(patch).length) throw usage("Provide at least one policy option to change.");
           const updated = await context.client.call("channels.policy", ref, patch);
           context.print(updated, (c) =>
-            `Updated policy for "${c.label}": dm=${c.policy.dm}, groups=${c.policy.groups.enabled ? c.policy.groups.mode : "off"}, notifyPhone=${c.policy.notifyPhone ? "on" : "off"}, tools=${c.policy.toolProfile}, dailyCap=${c.policy.limits.dailyTurnCap}.`,
+            `Updated policy for "${c.label}": dm=${c.policy.dm}, groups=${c.policy.groups.enabled ? c.policy.groups.mode : "off"}, notifyPhone=${c.policy.notifyPhone ? "on" : "off"}, tools=${c.policy.toolProfile}, dailyCap=${c.policy.limits.dailyTurnCap}${c.policy.ownerAccounts?.length ? `, yourAccount=${c.policy.ownerAccounts.map((entry) => entry.account).join(",")}` : ""}.`,
           );
         },
       },

@@ -20,7 +20,7 @@ use crate::{Asking, Asks, Sender, Workspace, people::agent_origin, rules, turns:
 /// Never infer this from the raw setting: channel caps and inheritance live in [`rules::approval`].
 /// Member turns and other agents' turns can't borrow the owner's approval.
 pub fn approves(ws: &Workspace, state: &State, chat: &Chat, run: Option<&Run>, sender: &Sender) -> bool {
-    rules::approval(state, chat, |chat| ws.channels().tool_profile(chat)) == "all"
+    rules::approval(state, chat, sender, |chat| ws.channels().tool_profile(chat)) == "all"
         && run.is_none_or(|run| agent_origin(&run.extra).is_none())
         && sender.agent().is_none()
         && !ws.people(state).access(chat, sender).member

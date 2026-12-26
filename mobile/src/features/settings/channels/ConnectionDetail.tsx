@@ -2,24 +2,27 @@
 // Hero glass card (tile, label, identity/transport, status badge, last test result) with
 // Test now + Pause/Resume, DM policy Segmented control, and grouped settings rows.
 import { router, useLocalSearchParams } from "expo-router";
-import { Check } from "lucide-react-native";
+import { Check, Plus, X } from "lucide-react-native";
 import { useEffect, useState } from "react";
 import { Alert, Platform, View } from "react-native";
 import type {
   ChannelBindOptions,
   ChannelDmPolicy,
   ChannelGroupMode,
+  ChannelOwnerAccount,
   ChannelRemoteBotHost,
   ChannelToolProfile,
 } from "@/link/types";
-import { useOnline, usePart } from "@/state/hooks";
+import { useHostCapability, useOnline, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
-import { showToast } from "@/state/store";
+import { showToast, useApp } from "@/state/store";
+import { hostOfId } from "@/state/unified";
 import {
   Button,
   EmptyState,
   Field,
   Group,
+  IconButton,
   Label,
   Loading,
   More,
@@ -34,6 +37,7 @@ import {
 } from "@/ui";
 import { Modal } from "@/ui/Modal";
 import {
+  addOwnerAccount,
   CHANNEL_KIND_SPECS,
   channelStatusMeta,
   DM_POLICY_OPTIONS,
@@ -44,13 +48,18 @@ import {
   interimSendsLive,
   limitsSummary,
   localBotsForConnection,
+  OWNER_ACCOUNT_CAP,
+  ownerAccountChoices,
+  ownerAccountHelp,
+  ownerAccountSummary,
+  removeOwnerAccount,
   resolveChannelBotName,
   TOOL_PROFILE_OPTIONS,
   transportDisplay,
 } from "./logic";
 import { ChannelKindTile, OwnerOnlyPage, PillBadge, StatusPill, SurfaceCard, useIsChannelsOwner } from "./ui";
 
-type SubSheet = null | "bot" | "groups" | "tools" | "limits";
+type SubSheet = null | "bot" | "own" | "groups" | "tools" | "limits";
 
 type TestInfo = {
   ok: boolean;
@@ -68,6 +77,8 @@ export default function ChannelDetail() {
   const channels = usePart("channels") ?? [];
   const bots = (usePart("bots") ?? []).filter((b) => !b.hidden);
   const conn = channels.find((c) => c.id === id);
+  const primary = useApp((state) => state.pairing?.serverId ?? null);
+  const ownAccounts = useHostCapability(OWNER_ACCOUNT_CAP, hostOfId(id, primary));
 
   const [busy, setBusy] = useState<string | null>(null);
   const [testInfo, setTestInfo] = useState<TestInfo | null>(null);
@@ -80,6 +91,8 @@ export default function ChannelDetail() {
   const [groupsEnabled, setGroupsEnabled] = useState(false);
   const [groupsMode, setGroupsMode] = useState<ChannelGroupMode>("mention");
   const [groupsChannelsText, setGroupsChannelsText] = useState("");
+
+  const [ownDraft, setOwnDraft] = useState("");
 
   // Limits editor draft
   const [dailyCapDraft, setDailyCapDraft] = useState("200");
@@ -128,6 +141,7 @@ export default function ChannelDetail() {
   const localBots = localBotsForConnection(bots, conn.hostId);
   const boundBotDisplay = resolveChannelBotName(conn, bots);
   const waitingCount = conn.pendingPairings?.length ?? 0;
+  const choices = ownerAccountChoices(conn.kind, policy.allowlist, policy.ownerAccounts ?? []);
   const dmDesc = DM_POLICY_OPTIONS.find((o) => o.value === policy.dm)?.description ?? "";
   const identityLine = testInfo?.identity
     ? `${testInfo.identity} · ${transportDisplay(conn)}`
@@ -191,6 +205,32 @@ export default function ChannelDetail() {
     } finally {
       setBusy(null);
     }
+  }
+
+  async function saveOwnAccounts(ownerAccounts: ChannelOwnerAccount[], done: string) {
+    if (!conn) return false;
+    setBusy("own");
+    try {
+      return Boolean(await attempt(api.channelSetPolicy(conn.id, { ownerAccounts }), done));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function addOwn(account: string) {
+    if (await saveOwnAccounts(addOwnerAccount(conn!.kind, policy.ownerAccounts ?? [], account), "Added your account")) setOwnDraft("");
+  }
+
+  function confirmRemoveOwn(account: string) {
+    const removeNow = () => void saveOwnAccounts(removeOwnerAccount(policy.ownerAccounts ?? [], account), "Removed your account");
+    if (Platform.OS === "web") {
+      removeNow();
+      return;
+    }
+    Alert.alert(`Remove ${account}?`, "Messages from this account are treated like anyone's again.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Remove", style: "destructive", onPress: removeNow },
+    ]);
   }
 
   async function setNotifyPhone(notifyPhone: boolean) {
@@ -437,6 +477,15 @@ export default function ChannelDetail() {
             })
           }
         />
+        {ownAccounts && (
+          <Row
+            title="Your account"
+            value={ownerAccountSummary(policy.ownerAccounts ?? [])}
+            chevron
+            disabled={!online || busy !== null}
+            onPress={() => setSheet("own")}
+          />
+        )}
         <Row
           title="Tool profile"
           value={policy.toolProfile === "standard" ? "Standard" : "Restricted"}
@@ -587,6 +636,72 @@ export default function ChannelDetail() {
                 </Group>
               </View>
             ))}
+        </Sheet>
+      </Modal>
+
+      {/* The accounts the owner writes from */}
+      <Modal
+        visible={sheet === "own"}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setSheet(null)}
+      >
+        <Sheet title="Your account" onClose={() => setSheet(null)}>
+          <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
+            {ownerAccountHelp(conn.kind, policy.toolProfile)}
+          </T>
+          {!!policy.ownerAccounts?.length && (
+            <Group>
+              {policy.ownerAccounts.map((entry) => (
+                <Row
+                  key={entry.account}
+                  title={entry.account}
+                  action={
+                    <IconButton
+                      icon={X}
+                      label={`Remove ${entry.account}`}
+                      disabled={!online || busy !== null}
+                      onPress={() => confirmRemoveOwn(entry.account)}
+                    />
+                  }
+                />
+              ))}
+            </Group>
+          )}
+          <Field
+            label={policy.ownerAccounts?.length ? "Another account" : "Account"}
+            placeholder={spec?.ownAccount}
+            value={ownDraft}
+            onChangeText={setOwnDraft}
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="done"
+            onSubmitEditing={() => void addOwn(ownDraft)}
+          />
+          <Button
+            title="Add"
+            wide
+            loading={busy === "own"}
+            disabled={!online || busy !== null || !ownDraft.trim()}
+            onPress={() => void addOwn(ownDraft)}
+          />
+          {choices.length > 0 && (
+            <View>
+              <Label>From your allowlist</Label>
+              <Group>
+                {choices.map((person) => (
+                  <Row
+                    key={person.senderId}
+                    title={person.display || person.senderId}
+                    subtitle={person.display && person.display !== person.senderId ? person.senderId : undefined}
+                    trailing={<Plus size={18} color={colors.accentText} strokeWidth={2.5} />}
+                    disabled={!online || busy !== null}
+                    onPress={() => void addOwn(person.senderId)}
+                  />
+                ))}
+              </Group>
+            </View>
+          )}
         </Sheet>
       </Modal>
 

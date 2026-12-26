@@ -217,6 +217,10 @@ impl Engine for TurnEngine {
         self.me().submit_with(ws, chat, text, options, Inside::default())
     }
 
+    fn submit_from_owner(&self, ws: &Arc<Workspace>, chat: &str, text: &str, options: Map) -> Result<Sent> {
+        self.me().submit_with(ws, chat, text, options, Inside { channel_owner: true, ..Inside::default() })
+    }
+
     fn send(&self, ws: &Arc<Workspace>, chat: &str, text: &str, options: Map) -> Result<Sent> {
         self.me().send_with(ws, chat, text, options, Inside::default())
     }

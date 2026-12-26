@@ -135,6 +135,8 @@ pub(crate) struct Rates {
 struct Cache {
     /// The tool profile of each connection.
     profiles: HashMap<String, &'static str>,
+    /// The person's own accounts of each connection that has some.
+    owners: HashMap<String, String>,
     /// The vault ids of every credential of every connection.
     refs: Vec<String>,
 }
@@ -244,6 +246,10 @@ impl ChannelManager {
         for conn in state.key("channels").as_array().map(Vec::as_slice).unwrap_or_default() {
             let profile = if conn.at("policy").text("toolProfile") == Some("standard") { "standard" } else { "restricted" };
             cache.profiles.insert(js::string(conn.at("id")), profile);
+            let own: Vec<&str> = conn.at("policy").list("ownerAccounts").iter().filter_map(|entry| entry.text("account")).collect();
+            if !own.is_empty() {
+                cache.owners.insert(js::string(conn.at("id")), own.join("\n"));
+            }
             for reference in conn.object("vaultRefs").into_iter().flatten().map(|(_, reference)| reference).filter(|reference| json::truthy(reference)) {
                 cache.refs.push(js::string(reference));
             }
@@ -379,6 +385,15 @@ impl ChannelManager {
         self.cache.read().profiles.get(&js::string(channel.at("connectionId"))).copied().unwrap_or("restricted")
     }
 
+    /// The person's own accounts that the channel text of a chat names, or that it marks their messages.
+    fn owner_mark_of(&self, chat: &Chat) -> Option<String> {
+        let channel = chat.extra.at("channel");
+        if json::truthy(channel.at("remoteHostId")) {
+            return channel.yes("ownerSeen").then(|| "seen".to_owned());
+        }
+        self.cache.read().owners.get(&js::string(channel.at("connectionId"))).cloned()
+    }
+
     /// What this Mac's imsg can show, for a bot on an iMessage channel of this computer.
     fn imessage_note(&self, conn: &Value) -> &'static str {
         if conn.text("kind") != Some("imessage") {
@@ -408,6 +423,7 @@ impl ChannelManager {
                 "kind": first("kind", "imessage"),
                 "label": first("label", "iMessage"),
                 "policy": {"toolProfile": self.profile_of(chat), "interimMessages": channel.yes("interimMessages")},
+                "marksOwner": channel.yes("ownerSeen"),
             });
             return channel_system_instructions(&conn) + &interim_note(&conn);
         }
@@ -1180,7 +1196,7 @@ impl ChannelManager {
         };
         let Some(outcome) = adapter.handle_webhook(&hook).await else { return Ok(json!({"handled": false})) };
         for event in outcome.events {
-            let _ = self.handle_inbound(&id, event).await;
+            let _ = self.handle_posted(&id, event).await;
         }
         Ok(json!({"handled": true, "status": outcome.status, "body": outcome.body}))
     }
@@ -1304,6 +1320,10 @@ impl Feature for ChannelManager {
 impl Channels for ChannelManager {
     fn tool_profile(&self, chat: &Chat) -> &'static str {
         self.profile_of(chat)
+    }
+
+    fn owner_mark(&self, chat: &Chat) -> Option<String> {
+        self.owner_mark_of(chat)
     }
 
     fn permission(&self, chat: &Chat, request: &Value) -> Option<Value> {
