@@ -2,7 +2,7 @@
 
 The host is the part of Botkins that runs on your computer: it keeps your chats and files, runs your bots, and answers the desktop window, your phone and the `botkins` command. This is that host written in Rust. The desktop window and the phone app are the same as before and don't know the difference. It opens the data of the JavaScript host in `desktop/desktop/`, and that host can open what this one leaves.
 
-Bots run on the Botkins harness, the one built on OpenCode V2. There is no other harness here. Your plans and keys give it its models: ChatGPT, Claude, GitHub Copilot, OpenCode, OpenRouter, Foundry and services that speak the OpenAI API.
+Bots run on the Botkins harness, on its Next engine. There is no other harness here. Your plans and keys give it its models: ChatGPT, Claude, GitHub Copilot, OpenCode, OpenRouter, Foundry and services that speak the OpenAI API.
 
 ## Run it
 
