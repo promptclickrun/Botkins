@@ -52,7 +52,7 @@ test("ending a connection asks first, and Cancel changes nothing", async (t) => 
     const github = { appSlug: "a", mentionHandle: "@botkins-agent", relayConnected: true, eventsOn: true, installations: [{ installationId: 7, accountLogin: "acme", accountType: "Organization", installerLogin: "ann", repositorySelection: "all", repos: [], suspended: false, updatedAt: 1 }], repos: [], lastDelivery: null, manageAppUrl: "https://github.com" };
     window.calls = [];
     const answers = {
-      githubAgentStatus: async () => github, githubAgentRefresh: async () => github, githubAgentUnbind: async () => github, channelsList: async () => [channel], channelPairList: async () => [], channelLogs: async () => [], channelRemoteBots: async () => [],
+      githubAgentStatus: async () => github, githubAgentRefresh: async () => github, githubAgentUnbind: async () => github, channelsList: async () => [channel], channelPairList: async () => [], channelLogs: async () => [{ time: 1798320000000, connectionId: "ch1", kind: "slack", senderId: "U7", decision: "denied", reason: "not_allowlisted" }], channelRemoteBots: async () => [],
       nativeBrowserStatus: async () => ({ available: true, running: false, tabs: 0, visible: false, persistent: true }), computerAccess: async () => [],
     };
     window.botkins = new Proxy({}, { get: (_t, name) => typeof name !== "string" ? undefined : async (...args) => { window.calls.push([name, ...args]); return answers[name] ? answers[name](...args) : null; } });
@@ -82,6 +82,12 @@ test("ending a connection asks first, and Cancel changes nothing", async (t) => 
 
   // A channel: why it stopped is in sight, everyday settings come first, the rest is folded.
   await show("channels");
+  // Activity says which service, who and when, in the host's own fields.
+  await page.getByRole("button", { name: /^Activity/ }).click();
+  const entry = await page.getByText("denied (not_allowlisted) · Slack").locator("xpath=ancestor::*[contains(., 'U7')][1]").innerText();
+  assert.match(entry, /U7 · .*2026/);
+  assert.doesNotMatch(entry, /undefined|Invalid/);
+  await page.getByRole("button", { name: "Channels", exact: true }).click();
   await page.getByRole("button", { name: /Team Slack/ }).click();
   await page.getByText("The token was revoked.").waitFor();
   await page.getByLabel("Direct messages", { exact: true }).waitFor();
