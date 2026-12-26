@@ -10,10 +10,30 @@ use std::{panic::AssertUnwindSafe, sync::Arc};
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, now_ms, refuse, uuid};
 use bk_core::{Begin, Event, OWNER, Sender, Sent, Turn, Workspace, rules};
-use bk_state::{Message, Run, State};
+use bk_state::{Chat, Message, Run, State};
 use futures_util::FutureExt;
 
 use crate::{Inside, TurnEngine, options, owner, send::speakers_of};
+
+/// In a run's recovery: the message of a turn that tells of a late result, `{ text, author?, also? }`.
+const TOLD: &str = "told";
+
+/// The message of such a turn again, for one a restart cut off.
+pub(crate) fn told_again(chat: &Chat, run: &Run) -> Option<Message> {
+    let told = run.extra.at("recovery").at(TOLD);
+    // A main chat that has been started over since has nothing to tell it in.
+    if chat.main == Some(true) && run.extra.at("forkId") != chat.extra.at("activeFork") {
+        return None;
+    }
+    let mut message = Message::new("user", told.text("text")?, run.time);
+    message.run_id = Some(run.id.clone());
+    for key in ["author", "also"] {
+        message.extra.set(key, options::present(told.at(key)));
+    }
+    // [`TurnEngine::begin`] asks again whether it is still the person's.
+    message.extra.set("channelOwner", run.extra.has(owner::OWNERS_RUN).then_some(true));
+    Some(message)
+}
 
 /// What a turn was started with, for the parts of it that need the message again.
 #[derive(Clone, Debug, Default)]
@@ -104,6 +124,8 @@ impl TurnEngine {
                 // The run that started it. A live voice that asked for that run says this reply too.
                 run.extra.set("childOf", child.filled("runId"));
                 run.extra.set("childBotId", child.filled("parentBotId"));
+                // What a person wrote to a helper themself is new work of theirs, unless its first answer comes along.
+                run.extra.set("childFollowUp", (child.truthy("followUp") && !child.truthy("earlier")).then_some(true));
             }
             let project_chat = chat.extra.yes("projectChat");
             if let Some(bot) = options.at("agent").filled("botId").filter(|_| project_chat) {
@@ -133,6 +155,16 @@ impl TurnEngine {
             if let Some(owners) = owners {
                 run.extra.put(owner::OWNERS_RUN, owners);
                 message.extra.put("channelOwner", true);
+            }
+            // A late result is taken once and its message is in no chat: it stays with the run, so that a turn a restart
+            // cuts off goes on. (The Inbox keeps its own.)
+            if child.is_object() && options.at("inbox").is_null() {
+                let mut told = Map::new();
+                told.put("text", prompt);
+                for key in ["author", "also"] {
+                    told.set(key, options::present(child.at(key)));
+                }
+                run.extra.put("recovery", bk_base::json!({ TOLD: told }));
             }
             let run_id = run.id.clone();
             if !take(&mut state) {

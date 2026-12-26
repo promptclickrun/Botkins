@@ -86,6 +86,7 @@ pub const OPERATIONS: &[&str] = &[
     "channel.submit",
     "channel.status",
     "channel.cancel",
+    "channel.later",
     "migrate.begin",
     "migrate.chunk",
     "migrate.blob.start",
@@ -119,7 +120,7 @@ pub const NODE_OPERATIONS: &[&str] = &[
     "migrate.rollback",
     "simulator.rpc",
 ];
-pub const CHANNEL_OPERATIONS: &[&str] = &["channel.bots", "channel.submit", "channel.status", "channel.cancel"];
+pub const CHANNEL_OPERATIONS: &[&str] = &["channel.bots", "channel.submit", "channel.status", "channel.cancel", "channel.later"];
 const TRACKED: &[&str] = &["submit", "status", "job.submit", "job.status", "job.answer", "control.submit", "control.poll", "channel.submit", "channel.status"];
 const CANCELS: &[&str] = &["cancel", "job.cancel", "control.cancel", "channel.cancel"];
 

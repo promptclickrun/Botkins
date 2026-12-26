@@ -4,7 +4,8 @@
 //! Follows desktop/desktop/channels/index.mjs (`receiveRemoteTurn`, `findOrCreateRemoteChat`,
 //! `pruneRemoteTurns`, `remoteTurnSnapshot`). The host's peer transport calls
 //! [`ChannelManager::receive_remote_turn`] for `channel.bots`, `channel.submit`, `channel.status`
-//! and `channel.cancel`, after it checked that the other computer has the same owner.
+//! and `channel.cancel`, after it checked that the other computer has the same owner. So does the
+//! computer the agent runs on, for `channel.later` (`later.rs`).
 
 use std::sync::{Arc, LazyLock};
 
@@ -24,7 +25,8 @@ const RETENTION_MS: i64 = 30 * 60_000;
 const MAX_TURNS: usize = 500;
 const LONGEST_TEXT: usize = 32_000;
 
-static TURN_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").expect("a fixed pattern"));
+pub(crate) static TURN_ID: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").expect("a fixed pattern"));
 
 /// The computer that asks, as the peer transport verified it.
 #[derive(Clone, Debug, Default)]
@@ -83,6 +85,8 @@ struct Asked {
     interim_messages: bool,
     /// The computer with the channel found the message to be from the person's own account.
     owner: bool,
+    /// The message's ID, when the computer with the channel takes replies that come after the first.
+    later: Option<String>,
 }
 
 impl ChannelManager {
@@ -129,6 +133,14 @@ impl ChannelManager {
                 if asked.owner {
                     channel.put("ownerSeen", true);
                 }
+                match &asked.later {
+                    Some(turn) => {
+                        channel.put("later", turn.clone());
+                    }
+                    None => {
+                        channel.shift_remove("later");
+                    }
+                }
                 let name = if !peer.name.is_empty() { peer.name.clone() } else { crate::types::text_or_empty(channel.at("remoteHostName")) };
                 channel.put("remoteHostName", name);
             }
@@ -164,13 +176,17 @@ impl ChannelManager {
         if asked.owner {
             channel.put("ownerSeen", true);
         }
+        if let Some(turn) = &asked.later {
+            channel.put("later", turn.clone());
+        }
         chat.extra.put("channel", Value::Object(channel));
         let id = chat.id.clone();
         state.add_chat(chat);
         id
     }
 
-    /// One request of another computer: `channel.bots`, `channel.submit`, `channel.status` or `channel.cancel`.
+    /// One request of another computer: `channel.bots`, `channel.submit`, `channel.status`, `channel.cancel` or
+    /// `channel.later`.
     pub async fn receive_remote_turn(&self, ws: &Arc<Workspace>, peer: &RemotePeer, operation: &str, payload: &Value) -> Result<Value> {
         if ws.is_closing() {
             return Err(Error::new("The destination computer is closing."));
@@ -198,11 +214,16 @@ impl ChannelManager {
                 .collect();
             return Ok(json!({"hostName": peer.target_name, "bots": bots}));
         }
-        if !["channel.submit", "channel.status", "channel.cancel"].contains(&operation) {
+        if !["channel.submit", "channel.status", "channel.cancel", "channel.later"].contains(&operation) {
             return Err(Error::new(format!("Unsupported channel peer operation \"{operation}\".")));
         }
         let turn_id = payload.text("id").filter(|id| TURN_ID.is_match(id)).map(str::to_owned);
         let Some(turn_id) = turn_id else { return Err(Error::new("Invalid remote channel turn ID.")) };
+
+        if operation == "channel.later" {
+            return self.take_later(ws, peer, &turn_id, payload).await;
+        }
+        self.heard_from(&peer.server_id);
 
         self.prune_remote_turns();
         let host_hash = digest(&json!(identity));
@@ -321,6 +342,7 @@ impl ChannelManager {
             notify_phone,
             interim_messages,
             owner,
+            later: payload.yes("later").then(|| turn_id.clone()),
         };
         let chat = self.find_or_create_remote_chat(ws, peer, &asked);
 

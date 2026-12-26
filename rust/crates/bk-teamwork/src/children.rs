@@ -366,15 +366,7 @@ impl Hub {
 
     /// The parent read the result: the row goes. `any` takes a row that has no result yet too.
     pub fn acknowledge(&self, ws: &Arc<Workspace>, chat: &str, id: &str, any: bool) {
-        let mut state = ws.write();
-        let Some(held) = state.chat(chat) else { return };
-        let Some(at) = held.extra.list("childWork").iter().position(|row| row.text("id") == Some(id) && (any || result_of(row).is_some())) else { return };
-        let Some(chat) = state.chat_mut(chat) else { return };
-        let list = chat.extra.list_mut("childWork");
-        list.remove(at);
-        if list.is_empty() {
-            chat.extra.drop_field("childWork");
-        }
+        take_row(&mut ws.write(), chat, id, any);
     }
 
     /// The parent's tool call was answered: now the row goes. When the answer can't be delivered
@@ -507,11 +499,10 @@ impl Hub {
         if let Some(origin) = item.get("agentOrigin").filter(|origin| !origin.is_null()) {
             options.insert("agentOrigin".into(), origin.clone());
         }
-        match ws.engine().tell(ws, chat_id, &prompt, options) {
+        // The row goes in the change that admits the turn that reads it, which a restart takes up again: never twice.
+        let taken = &mut |state: &mut State| item.text("id").is_none_or(|id| take_row(state, chat_id, id, false));
+        match ws.engine().tell_if(ws, chat_id, &prompt, options, taken) {
             Ok(sent) => {
-                if let Some(id) = item.text("id") {
-                    self.acknowledge(ws, chat_id, id, false);
-                }
                 tokio::spawn(async move {
                     if let Err(error) = sent.finished().await {
                         tracing::error!("Child result turn: {}", error.message());
@@ -522,6 +513,22 @@ impl Hub {
             Err(error) => tracing::error!("Child result admission: {}", error.message()),
         }
     }
+}
+
+/// Takes a child's row off its chat, when it has a result, or with `any` whether it has one or not. False when there was
+/// no such row.
+fn take_row(state: &mut State, chat: &str, id: &str, any: bool) -> bool {
+    let Some(held) = state.chat(chat) else { return false };
+    let Some(at) = held.extra.list("childWork").iter().position(|row| row.text("id") == Some(id) && (any || result_of(row).is_some())) else {
+        return false;
+    };
+    let Some(chat) = state.chat_mut(chat) else { return false };
+    let list = chat.extra.list_mut("childWork");
+    list.remove(at);
+    if list.is_empty() {
+        chat.extra.drop_field("childWork");
+    }
+    true
 }
 
 /// The result of a row, when it has one. `result: null` is none.
