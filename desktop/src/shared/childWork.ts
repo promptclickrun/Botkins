@@ -151,14 +151,14 @@ const EFFORT_LABELS: Record<string, string> = {
   low: "Low",
   medium: "Medium",
   high: "High",
-  xhigh: "Max",
+  xhigh: "Extra high",
   max: "Max",
   lite: "Lite",
   balanced: "Balanced",
   ultra: "Ultra",
 };
 
-/** Short human-readable reasoning effort ("High", "Medium", "Max"), or empty when unreported. */
+/** Short human-readable reasoning effort ("High", "Extra high", "Max"), or empty when unreported. */
 export function reasoningWords(effort?: string): string {
   const raw = effort?.trim();
   if (!raw) return "";
