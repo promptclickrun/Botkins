@@ -163,15 +163,6 @@ const ADD = "add";
 const PAIRINGS = "pairings";
 const AUDIT = "audit";
 
-function formatTime(iso?: string): string {
-  if (!iso) return "";
-  try {
-    return new Date(iso).toLocaleString();
-  } catch {
-    return iso;
-  }
-}
-
 export default function ChannelsSettings({ state }: { state: State }) {
   const bots = state.bots.filter((b) => !b.hidden);
   const defaultLocalBots = botsForHost(bots);
@@ -1027,9 +1018,9 @@ export default function ChannelsSettings({ state }: { state: State }) {
         ) : (
           audit.slice(0, 25).map((entry, idx) => (
             <ValueRow
-              key={`${entry.at}-${idx}`}
-              label={`${entry.decision}${entry.reason ? ` (${entry.reason})` : ""} · ${entry.channel}`}
-              help={`${entry.senderId} · ${entry.conversationId} · ${formatTime(entry.at)}`}
+              key={`${entry.time}-${idx}`}
+              label={`${entry.decision}${entry.reason ? ` (${entry.reason})` : ""} · ${CHANNEL_GUIDES[entry.kind as keyof typeof CHANNEL_GUIDES]?.name ?? entry.kind}`}
+              help={[entry.senderId, entry.conversationId, new Date(entry.time).toLocaleString()].filter(Boolean).join(" · ")}
               value={connections.find((c) => c.id === entry.connectionId)?.label ?? entry.connectionId.slice(0, 12)}
             />
           ))

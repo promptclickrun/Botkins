@@ -1834,11 +1834,12 @@ export interface ChannelNotifyResult extends ChannelNotifyTarget {
 }
 
 export interface ChannelAuditEntry {
-  at: string;
+  /** Unix milliseconds. */
+  time: number;
   connectionId: string;
-  channel: string;
-  senderId: string;
-  conversationId: string;
+  kind: string;
+  senderId?: string;
+  conversationId?: string;
   decision: string;
   reason?: string;
 }
