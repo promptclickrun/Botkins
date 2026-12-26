@@ -3,12 +3,17 @@
 
 mod common;
 
-use bk_base::{Json, JsonMut, Map, Value, json};
-use bk_channels::adapter::Event;
+use bk_base::{Json, JsonMut, Map, Value, json, now_ms};
+use bk_channels::{
+    adapter::{Event, WebhookRequest},
+    webhook::sent_by_service,
+};
 use bk_core::{Begin, Channels, Event as Host, Turn};
 use bk_state::Message;
 use common::world::World;
+use hmac::{Hmac, KeyInit, Mac};
 use regex::Regex;
+use sha2::Sha256;
 
 /// The same ids, times and codes as the generator wrote.
 struct Normalizer {
@@ -518,4 +523,123 @@ async fn without_an_account_entered_nothing_changes_and_a_webhook_post_is_never_
     let submits = world.engine.submits.lock().clone();
     assert_eq!(submits.len(), 2);
     assert!(!submits[1].owner && submits[1].text.starts_with("[UNTRUSTED_CHANNEL_MESSAGE "), "{}", submits[1].text);
+}
+
+// ── webhooks: who posted ────────────────────────────────────────────────────────────────────────
+
+/// A connection with a webhook route, with these credentials beside its tokens.
+async fn hooked(world: &World, kind: &str, more: Value) {
+    world.settle().await;
+    let mut secrets = json!({"botToken": "tg-secret-token-123", "appToken": "xapp-2222"});
+    for (key, value) in more.as_object().into_iter().flatten() {
+        secrets.put(key, value.clone());
+    }
+    let own = if kind == "slack" { "U0ADA" } else { "11" };
+    let policy = json!({"dm": "open", "ownerAccounts": [own]});
+    let input = json!({"kind": kind, "botId": "bot_a", "webhookRouteId": "route-1", "autoStart": false, "secrets": secrets, "policy": policy});
+    world.manager.add(&world.ws, &input).await.expect("added");
+}
+
+async fn post(world: &World, headers: Value, body: &str) -> Value {
+    let request = json!({"method": "POST", "headers": headers, "rawBody": body});
+    world.manager.handle_webhook(&world.ws, "route-1", &request).await.expect("answered")
+}
+
+/// Slack's headers for a body signed with `secret` this many seconds ago.
+fn slack_signed(secret: &str, body: &str, age: i64) -> Value {
+    let at = now_ms() / 1000 - age;
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("a key");
+    mac.update(format!("v0:{at}:{body}").as_bytes());
+    let hex: String = mac.finalize().into_bytes().iter().map(|byte| format!("{byte:02x}")).collect();
+    json!({"x-slack-request-timestamp": at.to_string(), "x-slack-signature": format!("v0={hex}")})
+}
+
+fn refusals(world: &World) -> usize {
+    let logs = world.manager.logs(&world.ws, &Value::Null, &json!({})).expect("logs");
+    let refused = |entry: &&Value| entry.text("decision") == Some("denied") && entry.text("reason") == Some("bad_signature");
+    logs.as_array().expect("entries").iter().filter(refused).count()
+}
+
+fn unauthorized() -> Value {
+    json!({"handled": true, "status": 401, "body": {"error": "unauthorized"}})
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slack_post_needs_a_new_signature_of_the_signing_secret() {
+    let world = World::new();
+    hooked(&world, "slack", json!({"signingSecret": "shh-signing"})).await;
+    let body = json!({"conversationId": "U0ADA", "sender": {"id": "U0ADA"}, "text": "go", "isDirect": true}).to_string();
+    let refused = [
+        ("missing", json!({})),
+        ("another secret", slack_signed("other", &body, 0)),
+        ("another body", slack_signed("shh-signing", "{}", 0)),
+        ("old", slack_signed("shh-signing", &body, 330)),
+        ("ahead", slack_signed("shh-signing", &body, -330)),
+    ];
+    for (why, headers) in refused {
+        assert_eq!(post(&world, headers, &body).await, unauthorized(), "{why}");
+    }
+    assert!(world.engine.submits.lock().is_empty());
+    assert_eq!(refusals(&world), 1, "one line a minute");
+
+    // Signed by Slack, so the sender is who it says, and your own message is yours.
+    let said = post(&world, slack_signed("shh-signing", &body, 240), &body).await;
+    assert_eq!(said.at("status"), &json!(200), "{said}");
+    let submits = world.engine.submits.lock().clone();
+    assert_eq!(submits.len(), 1);
+    assert!(submits[0].owner && submits[0].text.starts_with("[OWNER_CHANNEL_MESSAGE "), "{}", submits[0].text);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_telegram_post_needs_the_secret_token() {
+    let world = World::new();
+    hooked(&world, "telegram", json!({"webhookSecret": "tg_hook-1"})).await;
+    let body = json!({"conversationId": "11", "sender": {"id": "11"}, "text": "go", "isDirect": true}).to_string();
+    let token = |value: &str| json!({"x-telegram-bot-api-secret-token": value});
+    for headers in [json!({}), token("tg_hook-2"), token("tg_hook-1x"), token("")] {
+        assert_eq!(post(&world, headers, &body).await, unauthorized());
+    }
+    assert!(world.engine.submits.lock().is_empty());
+    assert_eq!(refusals(&world), 1);
+    assert_eq!(post(&world, token("tg_hook-1"), &body).await.at("status"), &json!(200));
+    let submits = world.engine.submits.lock().clone();
+    assert!(submits.len() == 1 && submits[0].owner, "{}", submits.len());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_telegram_connection_without_a_secret_takes_a_post_as_before() {
+    let world = World::new();
+    hooked(&world, "telegram", json!({})).await;
+    let body = json!({"conversationId": "11", "sender": {"id": "11"}, "text": "go", "isDirect": true}).to_string();
+    assert_eq!(post(&world, json!({}), &body).await.at("status"), &json!(200));
+    let submits = world.engine.submits.lock().clone();
+    assert!(submits.len() == 1 && !submits[0].owner, "{}", submits.len());
+    assert_eq!(refusals(&world), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn slacks_url_check_is_answered_only_when_signed() {
+    // The real Slack adapter, which answers the check.
+    let world = World::with(|ports| ports.adapters.retain(|(kind, _)| kind != "slack"));
+    hooked(&world, "slack", json!({"signingSecret": "shh-signing"})).await;
+    let body = json!({"type": "url_verification", "challenge": "abc"}).to_string();
+    assert_eq!(post(&world, json!({}), &body).await, unauthorized());
+    assert_eq!(post(&world, json!({}), "not json").await, unauthorized());
+    let said = post(&world, slack_signed("shh-signing", &body, 0), &body).await;
+    assert_eq!(said.at("body"), &json!({"challenge": "abc"}), "{said}");
+}
+
+/// A signature made outside this code, and the edges of the five minutes.
+#[test]
+fn a_slack_signature_holds_for_five_minutes() {
+    let request = WebhookRequest {
+        method: "POST".into(),
+        headers: json!({"X-Slack-Request-Timestamp": "1700000000", "X-Slack-Signature": "v0=b32a8204572b3ea1aa6f97375645bca4bb3e9cecd0cb6103666b6a7f3e16e0cc"}),
+        raw_body: r#"{"type":"url_verification","challenge":"abc"}"#.into(),
+    };
+    let at = |seconds: i64| sent_by_service("slack", "shh-signing", &request, seconds * 1000);
+    assert!(at(1_700_000_000) && at(1_700_000_300) && at(1_699_999_700));
+    assert!(!at(1_700_000_301) && !at(1_699_999_699));
+    assert!(!sent_by_service("slack", "", &request, 1_700_000_000_000));
+    assert!(!sent_by_service("discord", "shh-signing", &request, 1_700_000_000_000));
 }

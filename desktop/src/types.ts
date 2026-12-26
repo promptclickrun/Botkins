@@ -1785,6 +1785,7 @@ export interface ChannelConnection {
   hostId?: string;
   hostName?: string;
   nodeHostId?: string;
+  webhookRouteId?: string;
   policy: ChannelPolicy;
   configuredSecrets?: string[];
   pendingPairings?: Array<{

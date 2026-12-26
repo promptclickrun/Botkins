@@ -17,6 +17,7 @@ import { useAsk } from "./Pages";
 import { NavList, NavPage } from "./NavRows";
 import { ChannelIcon } from "./BrandIcon";
 import ChannelOwnAccount, { allowlistPeople } from "./ChannelOwnAccount";
+import ChannelWebhookSecret from "./ChannelWebhookSecret";
 import "./marketapps.css";
 
 const api = window.botkins;
@@ -54,6 +55,9 @@ function findRemoteBotMeta(hosts: ChannelRemoteBotHost[], hostId: string, botId:
   return { botName: bot?.name, botHostName: host.hostName };
 }
 
+/** Said beside the one optional credential a kind has, the one its webhook checks a post with. */
+const WEBHOOK_CHECK = "Optional. Adding it makes the webhook check who posts.";
+
 const CHANNEL_GUIDES: Record<
   ChannelKind,
   {
@@ -61,7 +65,7 @@ const CHANNEL_GUIDES: Record<
     transportLabel: string;
     summary: string;
     steps: string[];
-    secrets: Array<{ key: string; label: string; placeholder: string; required?: boolean }>;
+    secrets: Array<{ key: string; label: string; placeholder: string; required?: boolean; help?: string }>;
   }
 > = {
   slack: {
@@ -78,6 +82,7 @@ const CHANNEL_GUIDES: Record<
     secrets: [
       { key: "appToken", label: "App-level token", placeholder: "xapp-1-...", required: true },
       { key: "botToken", label: "Bot token", placeholder: "xoxb-...", required: true },
+      { key: "signingSecret", label: "Signing secret", placeholder: "Under Basic Information", help: WEBHOOK_CHECK },
     ],
   },
   telegram: {
@@ -90,7 +95,10 @@ const CHANNEL_GUIDES: Record<
       "For group channels, set /setprivacy in @BotFather.",
       "Paste the bot token below.",
     ],
-    secrets: [{ key: "botToken", label: "Bot token", placeholder: "123456:ABC-...", required: true }],
+    secrets: [
+      { key: "botToken", label: "Bot token", placeholder: "123456:ABC-...", required: true },
+      { key: "webhookSecret", label: "Webhook secret token", placeholder: "The secret_token given to setWebhook", help: WEBHOOK_CHECK },
+    ],
   },
   discord: {
     name: "Discord",
@@ -169,6 +177,7 @@ export default function ChannelsSettings({ state }: { state: State }) {
   const defaultLocalBots = botsForHost(bots);
   // Another computer keeps the setting only from the version that has it; an older one would drop it unsaid.
   const ownAccounts = !state.remote?.using || Boolean(state.remote.using.capabilities?.includes("channel-own-account-v1"));
+  const webhookSecrets = !state.remote?.using || Boolean(state.remote.using.capabilities?.includes("channel-webhook-check-v1"));
   const remoteHosts = (state.remote?.hosts ?? []).filter((h) => !h.member);
   const dialogs = useAsk();
   const [connections, setConnections] = useState<ChannelConnection[]>(state.channels ?? []);
@@ -562,8 +571,8 @@ export default function ChannelsSettings({ state }: { state: State }) {
           </Row>
         )}
 
-        {guide.secrets.map((field) => (
-          <Row key={field.key} label={field.label}>
+        {guide.secrets.filter((field) => field.required || webhookSecrets).map((field) => (
+          <Row key={field.key} label={field.label} help={field.help}>
             {(id, describedBy) => (
               <input
                 id={id}
@@ -634,6 +643,23 @@ export default function ChannelsSettings({ state }: { state: State }) {
           // Who can reach the bot stays in sight while groups are on, and doesn't jump back into the fold when turned off.
           const groupsOut = Boolean(conn.policy.groups?.enabled) || groupsSeen.includes(conn.id);
           if (groupsOut && !groupsSeen.includes(conn.id)) setGroupsSeen([...groupsSeen, conn.id]);
+          // A connection on a webhook shows its check in sight; the others have it under More.
+          const webhookField = webhookSecrets ? CHANNEL_GUIDES[conn.kind]?.secrets.find((field) => !field.required) : undefined;
+          const webhookOut = conn.transport === "webhook" || Boolean(conn.webhookRouteId);
+          const webhookRow = webhookField && (
+            <ChannelWebhookSecret
+              key={conn.id}
+              field={webhookField}
+              kept={Boolean(conn.configuredSecrets?.includes(webhookField.key))}
+              busy={busy}
+              save={(value) =>
+                void runAction(
+                  () => api.channelUpdate(conn.id, { secrets: { [webhookField.key]: value } }),
+                  `The webhook of ${conn.label} now checks who posts.`,
+                )
+              }
+            />
+          );
           const groupRows = (
             <>
               <SwitchRow
@@ -916,11 +942,13 @@ export default function ChannelsSettings({ state }: { state: State }) {
                   </select>
                 )}
               </Row>
+              {webhookOut && webhookRow}
               {groupsOut && groupRows}
             </Group>
             <More>
               <Group>
                 {!groupsOut && groupRows}
+                {!webhookOut && webhookRow}
 
                 <SwitchRow
                   label="Phone alerts"

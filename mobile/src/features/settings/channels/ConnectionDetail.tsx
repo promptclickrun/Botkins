@@ -56,6 +56,8 @@ import {
   resolveChannelBotName,
   TOOL_PROFILE_OPTIONS,
   transportDisplay,
+  WEBHOOK_CHECK_CAP,
+  webhookSecretSpec,
 } from "./logic";
 import { ChannelKindTile, OwnerOnlyPage, PillBadge, StatusPill, SurfaceCard, useIsChannelsOwner } from "./ui";
 
@@ -79,6 +81,7 @@ export default function ChannelDetail() {
   const conn = channels.find((c) => c.id === id);
   const primary = useApp((state) => state.pairing?.serverId ?? null);
   const ownAccounts = useHostCapability(OWNER_ACCOUNT_CAP, hostOfId(id, primary));
+  const webhookSecrets = useHostCapability(WEBHOOK_CHECK_CAP, hostOfId(id, primary));
 
   const [busy, setBusy] = useState<string | null>(null);
   const [testInfo, setTestInfo] = useState<TestInfo | null>(null);
@@ -151,6 +154,21 @@ export default function ChannelDetail() {
   // Who can reach the bot stays in sight while groups are on, and doesn't jump back into the fold when turned off.
   const groupsOut = policy.groups.enabled || groupsSeen;
   if (groupsOut && !groupsSeen) setGroupsSeen(true);
+  // A connection on a webhook shows its check in sight; the others have it under More.
+  const webhookSpec = webhookSecrets ? webhookSecretSpec(conn.kind) : undefined;
+  const webhookOut = conn.transport === "webhook" || Boolean(conn.webhookRouteId);
+  const webhookKept = Boolean(webhookSpec && conn.configuredSecrets?.includes(webhookSpec.key));
+  const webhookRow = webhookSpec && (
+    <Row
+      title={webhookSpec.label}
+      subtitle={webhookKept ? "The webhook checks who posts." : "Adding it makes the webhook check who posts."}
+      subtitleLines={2}
+      trailing={webhookKept ? <PillBadge label="In vault" tone="success" /> : undefined}
+      chevron
+      disabled={!online || busy !== null}
+      onPress={() => openReplaceToken(webhookSpec.key)}
+    />
+  );
   const groupsRow = (
     <Row
       title="Groups"
@@ -343,11 +361,11 @@ export default function ChannelDetail() {
     }
   }
 
-  function openReplaceToken() {
+  function openReplaceToken(field?: string) {
     if (!conn) return;
     router.push({
       pathname: "/settings/channels/add" as any,
-      params: { mode: "replace", id: conn.id },
+      params: { mode: "replace", id: conn.id, ...(field && { field }) },
     });
   }
 
@@ -493,6 +511,7 @@ export default function ChannelDetail() {
           disabled={!online || busy !== null}
           onPress={() => setSheet("tools")}
         />
+        {webhookOut && webhookRow}
         {groupsOut && groupsRow}
       </Group>
 
@@ -504,7 +523,7 @@ export default function ChannelDetail() {
             trailing={secretsInVault ? <PillBadge label="In vault" tone="success" /> : <PillBadge label="Missing" tone="warning" />}
             chevron
             disabled={!online || busy !== null}
-            onPress={openReplaceToken}
+            onPress={() => openReplaceToken()}
           />
         )}
       </Group>
@@ -512,6 +531,7 @@ export default function ChannelDetail() {
       <More>
         <Group>
           {!groupsOut && groupsRow}
+          {!webhookOut && webhookRow}
           <Row
             title="Phone alerts"
             subtitle="When a reply on this channel finishes."

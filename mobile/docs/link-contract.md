@@ -1135,6 +1135,14 @@ The owner's own accounts on a connection, so that their messages follow their ap
 - `channelSetPolicy(connectionId, { ownerAccounts })` replaces the whole list; `[]` removes it. At most 20. Owner only.
 - The computer does the matching. See "Your account" in `docs/channels.md`.
 
+## Checking who posts to a channel's webhook (`channel-webhook-check-v1`)
+
+A Slack or Telegram connection can keep the credential that proves a webhook post comes from that service. A computer without this capability drops the field, so don't offer it there.
+
+- `channelAdd` and `channelUpdate` take it in `secrets`: `signingSecret` (Slack) or `webhookSecret` (Telegram). Both are optional. It goes to the vault like a token.
+- `channelsList()` names it in `configuredSecrets` once it is kept. The value is never returned.
+- With it, the webhook answers 401 to a post the service didn't sign, and logs `denied` / `bad_signature` at most once a minute. See "Webhooks" in `docs/channels.md`.
+
 ## My to-dos (`inbox-todos-v1`)
 
 Use `inboxTodos(request)` on one connected computer with this capability. The host identifies the person from the pairing. Never put the result in state parts, a shared cache or a multi-computer merge. Without the capability, ask the person to update that computer. The CLI cannot open the list or grant access.

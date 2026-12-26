@@ -30,7 +30,7 @@ export const CONTROLS: Partial<Record<SectionId, readonly string[]>> = {
   zones: ["Home time zone", "Work time zone"],
   channels: [
     "Channel type", "Setup guide", "Name", "Answers as", "Mac host", "Last connection test", "Direct messages", "Who can DM", "Your account", "Tool profile", "Phone alerts", "Interim messages",
-    "Groups", "Group replies", "Allowed group IDs", "Daily limit",
+    "Groups", "Group replies", "Allowed group IDs", "Daily limit", "Signing secret", "Webhook secret token",
   ],
   github: ["Connection", "Events", "Last delivery", "Default bot", "Extra allowlist (optional)", "Send your gh token to the relay"],
   hooks: ["When it runs"],

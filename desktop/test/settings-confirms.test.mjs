@@ -104,6 +104,13 @@ test("ending a connection asks first, and Cancel changes nothing", async (t) => 
   assert.deepEqual(await saved(), [[], [{ account: "U0OLD" }, { account: "ann" }], [{ account: "U0OLD" }, { account: "U012AB3CD" }]]);
   await page.locator("details.set-more > summary").click();
   assert.equal(await page.getByLabel("Daily limit", { exact: true }).isVisible(), true);
+  // Off a webhook, its check is folded with the rest. What is typed goes to the computer's vault, and nothing is asked.
+  await page.getByText("Adding it makes the webhook check who posts.").waitFor();
+  await page.getByLabel("Signing secret", { exact: true }).fill(" abc123 ");
+  await page.locator(".set-row", { has: page.getByLabel("Signing secret", { exact: true }) }).getByRole("button", { name: "Save", exact: true }).click();
+  await page.waitForFunction(() => window.calls.some(([n]) => n === "channelUpdate"));
+  assert.deepEqual(await page.evaluate(() => window.calls.find(([n]) => n === "channelUpdate").slice(1)), ["ch1", { secrets: { signingSecret: "abc123" } }]);
+  assert.equal(await page.getByLabel("Signing secret", { exact: true }).inputValue(), "");
   await asks(() => page.getByRole("button", { name: "Remove channel…" }).click(), "Remove Team Slack?", /deletes its tokens from the vault/, "Remove channel", "channelRemove");
 
   // On iMessage a number typed with spaces is the one on the allowlist, so that person isn't offered again.

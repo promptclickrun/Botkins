@@ -45,8 +45,12 @@ pub fn secret_specs(kind: &str) -> &'static [SecretSpec] {
         "slack" => &[
             SecretSpec { key: "appToken", label: "App-level token (xapp-...)", required: true },
             SecretSpec { key: "botToken", label: "Bot user OAuth token (xoxb-...)", required: true },
+            SecretSpec { key: "signingSecret", label: "Signing secret", required: false },
         ],
-        "telegram" => &[SecretSpec { key: "botToken", label: "Bot token from @BotFather", required: true }],
+        "telegram" => &[
+            SecretSpec { key: "botToken", label: "Bot token from @BotFather", required: true },
+            SecretSpec { key: "webhookSecret", label: "Webhook secret token", required: false },
+        ],
         "discord" => &[SecretSpec { key: "botToken", label: "Bot token", required: true }],
         _ => &[],
     }

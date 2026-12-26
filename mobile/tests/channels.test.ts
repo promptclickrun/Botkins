@@ -23,6 +23,8 @@ import {
   blockedEventFixPlan,
   buildSecretsPayload,
   CHANNEL_KIND_SPECS,
+  webhookSecretSpec,
+  auditReasonLabel,
   channelStatusMeta,
   collectPendingPairings,
   computeTodayStats,
@@ -196,8 +198,15 @@ test("blocked-event-to-fix mapping generates exact channelSetPolicy patches with
 
 test("secrets are validated per adapter spec and wiped from state and payload after submit (both success and failure)", async () => {
   // Adapter spec check
-  assert.deepEqual(CHANNEL_KIND_SPECS.slack.secrets.map((s) => s.key), ["appToken", "botToken"]);
-  assert.deepEqual(CHANNEL_KIND_SPECS.telegram.secrets.map((s) => s.key), ["botToken"]);
+  assert.deepEqual(CHANNEL_KIND_SPECS.slack.secrets.map((s) => s.key), ["appToken", "botToken", "signingSecret"]);
+  assert.deepEqual(CHANNEL_KIND_SPECS.telegram.secrets.map((s) => s.key), ["botToken", "webhookSecret"]);
+  // The webhook credential is optional: tokens alone are complete, and it goes along when typed.
+  assert.equal(webhookSecretSpec("slack")?.key, "signingSecret");
+  assert.equal(webhookSecretSpec("telegram")?.key, "webhookSecret");
+  assert.equal(webhookSecretSpec("discord"), undefined);
+  assert.deepEqual(buildSecretsPayload("telegram", { botToken: "t" }), { secrets: { botToken: "t" }, missing: [] });
+  assert.deepEqual(buildSecretsPayload("slack", { signingSecret: " s " }).secrets, { signingSecret: "s" });
+  assert.equal(auditReasonLabel("bad_signature"), "sender not verified");
   assert.deepEqual(CHANNEL_KIND_SPECS.discord.secrets.map((s) => s.key), ["botToken"]);
   assert.deepEqual(CHANNEL_KIND_SPECS.imessage.secrets, []);
 
@@ -490,6 +499,40 @@ test("taking someone off the list of people who can DM asks first", async () => 
   assert.equal(saved.length, 1);
   assert.deepEqual((saved[0][1] as { allowlist: unknown[] }).allowlist, []);
   await page.unmount();
+});
+
+test("the webhook check is one row of a connection, and it opens that one field", async () => {
+  const pushed: { params: Record<string, string> }[] = [];
+  let capable = true;
+  const ui = new Proxy({}, { get: (_t, name: string) => (name === "useTheme" ? () => ({ colors: {} }) : ["space", "radius"].includes(name) ? {} : name) });
+  const conn = makeConn({ configuredSecrets: ["appToken", "botToken"] });
+  const { default: Detail } = phoneModule("../src/features/settings/channels/ConnectionDetail", {
+    "react-native": { View: "View", Alert: { alert() {} }, Platform: { OS: "ios" } },
+    "lucide-react-native": new Proxy({}, { get: () => "Icon" }),
+    "expo-router": { useLocalSearchParams: () => ({ id: conn.id }), router: { push: (to: (typeof pushed)[number]) => pushed.push(to), back() {} } },
+    "@/ui": ui,
+    "@/ui/Modal": { Modal: "Modal" },
+    "@/state/hooks": { useOnline: () => true, usePart: (part: string) => (part === "channels" ? [conn] : []), useHostCapability: () => capable },
+    "@/state/store": { useApp: (pick: (state: object) => unknown) => pick({ pairing: null }), showToast() {} },
+    "@/state/unified": { hostOfId: () => null },
+    "@/state/link": { api: {}, attempt: async (work: Promise<unknown>) => work },
+    "./logic": logic,
+    "./ui": { ChannelKindTile: "ChannelKindTile", OwnerOnlyPage: "OwnerOnlyPage", PillBadge: "PillBadge", StatusPill: "StatusPill", SurfaceCard: "SurfaceCard", useIsChannelsOwner: () => true },
+  });
+  const rows = (page: Awaited<ReturnType<typeof mount>>) => page.root.root.findAll((node) => node.type === "Row" && node.props.title === "Signing secret");
+
+  const page = await mount(el(Detail));
+  assert.equal(rows(page).length, 1);
+  assert.equal(rows(page)[0].props.subtitle, "Adding it makes the webhook check who posts.");
+  await act(async () => rows(page)[0].props.onPress());
+  assert.deepEqual(pushed[0].params, { mode: "replace", id: conn.id, field: "signingSecret" });
+  await page.unmount();
+
+  // A computer that would drop it doesn't offer it.
+  capable = false;
+  const older = await mount(el(Detail));
+  assert.equal(rows(older).length, 0);
+  await older.unmount();
 });
 
 test("your account: entries are added once, taken away by name, and offered from the allowlist", () => {

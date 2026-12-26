@@ -120,7 +120,7 @@ pub fn capabilities(about: About, answers: &dyn Fn(&str) -> bool, switches: Swit
         list.iter().filter(|(_, needs)| needs.iter().all(|call| answers(call))).map(|(name, _)| *name)
     };
     let extra = |name: &&'static str| answers(&format!("link.{name}"));
-    let own: [(bool, &'static str); 12] = [
+    let own: [(bool, &'static str); 13] = [
         (about.feedback_clips, "feedback-clips-v1"),
         (about.peer, "peer-v1"),
         (about.proton, "proton-pass-setup-v1"),
@@ -136,6 +136,8 @@ pub fn capabilities(about: About, answers: &dyn Fn(&str) -> bool, switches: Swit
         (answers("artifacts.read") && answers("artifacts.thumbnail"), "page-preview-v1"),
         // A channel's policy keeps the person's own accounts.
         (answers("channelSetPolicy"), "channel-own-account-v1"),
+        // A channel keeps the credential its webhook checks a post with.
+        (answers("channelUpdate"), "channel-webhook-check-v1"),
     ];
     let mut all: Vec<&'static str> = Vec::new();
     let said = EXTRAS
@@ -215,7 +217,7 @@ mod tests {
         // Nor does the JavaScript host know a call from a car, or keep a page's versions.
         assert!(ours.windows(2).any(|pair| pair == ["voice-call-v1", "voice-place-v1"]));
         // Nor a way out of every card that waits.
-        let only = ["voice-place-v1", "page-preview-v1", "card-dismiss-v1", "channel-own-account-v1"];
+        let only = ["voice-place-v1", "page-preview-v1", "card-dismiss-v1", "channel-own-account-v1", "channel-webhook-check-v1"];
         assert!(only.iter().all(|name| ours.contains(name)));
         let ours: Vec<&str> = ours.into_iter().filter(|name| !only.contains(name)).collect();
         assert_eq!(ours, theirs);
