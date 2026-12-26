@@ -312,3 +312,9 @@ test("every job of the workflows is one that a promotion asks for or passes over
   const release = jobNames(readFileSync(new URL("release.yml", folder), "utf8"));
   for (const name of [...CHECKED_JOBS, ...PROMOTION_JOBS]) assert.ok(release.includes(name), name + " is not a job of release.yml");
 });
+
+test("the update from 0.18.2 is tried with the version of this checkout", () => {
+  const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  const workflow = readFileSync(new URL("../../.github/workflows/move-from-0.18.2.yml", import.meta.url), "utf8");
+  assert.equal(/^ {2}NEW_VERSION: "(.+)"$/m.exec(workflow)?.[1], version, "set NEW_VERSION in move-from-0.18.2.yml to " + version);
+});
