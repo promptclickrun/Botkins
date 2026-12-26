@@ -8,7 +8,13 @@
 //! On a node (`nodeHostId`), the owner's encrypted peer link runs the same watch and send on that
 //! Mac, through [`NodeBridge`].
 
-use std::{process::Stdio, sync::Arc, sync::LazyLock, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Arc,
+    sync::LazyLock,
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use bk_base::{Error, Json, Result, Value, js, json, now_ms};
@@ -258,6 +264,10 @@ pub fn normalize_imsg_event(raw: &Value, bot_handle: &str, bot_aliases: &[String
     if from_me {
         event["isSelf"] = json!(true);
     }
+    // What it came over ("iMessage", "SMS", "RCS"), when the record says.
+    if let Some(service) = msg.text("service").filter(|service| !service.is_empty()) {
+        event["service"] = json!(service);
+    }
     event["isBot"] = json!(false);
     event["text"] = json!(text);
     event["attachments"] = Value::Array(attachments);
@@ -267,6 +277,14 @@ pub fn normalize_imsg_event(raw: &Value, bot_handle: &str, bot_aliases: &[String
         event["messageId"] = json!(js::string(id));
     }
     Some(event)
+}
+
+/// What a message came over, as Messages' own database has it, for a record of `imsg` that doesn't
+/// say. Nothing when it can't be read.
+fn service_in(db: &Path, guid: &str) -> Option<String> {
+    let db = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    db.busy_timeout(Duration::from_secs(2)).ok()?;
+    db.query_row("SELECT service FROM message WHERE guid = ?1", [guid], |row| row.get::<_, Option<String>>(0)).ok().flatten()
 }
 
 /// How a run of `imsg watch --json` ended.
@@ -287,12 +305,15 @@ pub struct Options {
     pub reconnect_base_ms: u64,
     pub reconnect_max_ms: u64,
     pub watch_args: Vec<String>,
+    /// Messages' database on this Mac, read for what a message came over.
+    pub messages_db: Option<PathBuf>,
 }
 
 impl Options {
     /// The real imsg of this Mac.
     pub fn system() -> Self {
-        Self::with(Arc::new(System))
+        let messages_db = std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Messages/chat.db"));
+        Self { messages_db, ..Self::with(Arc::new(System)) }
     }
 
     pub fn with(imsg: Arc<dyn Imsg>) -> Self {
@@ -304,6 +325,7 @@ impl Options {
             reconnect_base_ms: 1000,
             reconnect_max_ms: 30_000,
             watch_args: vec!["watch".into(), "--json".into()],
+            messages_db: None,
         }
     }
 }
@@ -395,8 +417,9 @@ impl Shared {
                             if line.is_empty() { continue; }
                             // Status lines that aren't JSON are ignored.
                             if let Ok(parsed) = serde_json::from_str::<Value>(line)
-                                && let Some(event) = normalize_imsg_event(&parsed, "", &[])
+                                && let Some(mut event) = normalize_imsg_event(&parsed, "", &[])
                             {
+                                self.add_service(&mut event).await;
                                 *events = true;
                                 (ctx.on_message)(Event::new(event)).await;
                             }
@@ -427,6 +450,16 @@ impl Shared {
                     return Some(WatchEnd { code: status.ok().and_then(|status| status.code()).unwrap_or(0), error: String::new(), stderr: kept });
                 }
             }
+        }
+    }
+
+    /// Says what a message of this Mac came over, where its record didn't. The person's own messages
+    /// count only over iMessage, so one that stays unsaid doesn't.
+    async fn add_service(&self, event: &mut Value) {
+        let (None, Some(db), Some(guid)) = (event.get("service"), &self.options.messages_db, event.text("messageId")) else { return };
+        let (db, guid) = (db.clone(), guid.to_owned());
+        if let Ok(Some(service)) = tokio::task::spawn_blocking(move || service_in(&db, &guid)).await {
+            event["service"] = json!(service);
         }
     }
 

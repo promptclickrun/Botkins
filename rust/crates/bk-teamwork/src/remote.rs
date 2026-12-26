@@ -625,16 +625,18 @@ impl Hub {
             withdraw(ws, &before);
         }
         // Owner-only private chats with Approvals set to "all" auto-approve relayed node asks
-        // without popping up a card (channel chats and shared chats with other members still prompt).
+        // without popping up a card (shared chats with other members still prompt, and so does a
+        // channel chat unless the person's own message started the turn).
         let auto = {
             let state = ws.read();
             let chat = &scene.chat;
-            if chat.extra.truthy("channel") || chat.created_by.as_deref().is_some_and(|by| !by.is_empty()) {
+            if chat.created_by.as_deref().is_some_and(|by| !by.is_empty()) {
                 false
             } else {
                 let people = ws.people(&state);
                 let roster = people.chat(&chat.id);
-                rules::approval(&state, chat, |_| "standard") == "all"
+                // A channel chat has "all" only in a turn of the person's own message.
+                rules::approval(&state, chat, &task.sender, |chat| ws.channels().tool_profile(chat)) == "all"
                     && roster.invited.is_empty()
                     && people.turn(chat, &task.sender).people.iter().all(|person| person == "owner")
             }

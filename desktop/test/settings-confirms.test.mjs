@@ -48,7 +48,7 @@ test("ending a connection asks first, and Cancel changes nothing", async (t) => 
   await page.goto("https://localhost/");
   await page.evaluate(() => {
     const channel = { id: "ch1", kind: "slack", label: "Team Slack", botId: "pip", botName: "Pip", transport: "socket", paused: false, status: { state: "auth_error", detail: "The token was revoked." },
-      policy: { dm: "pairing", allowlist: ["ann"], groups: { enabled: false, mode: "mention", channels: [] }, limits: { dailyTurnCap: 100 }, toolProfile: "restricted" } };
+      policy: { dm: "pairing", allowlist: ["ann"], ownerAccounts: [{ account: "U0OLD" }], groups: { enabled: false, mode: "mention", channels: [] }, limits: { dailyTurnCap: 100 }, toolProfile: "restricted" } };
     const github = { appSlug: "a", mentionHandle: "@botkins-agent", relayConnected: true, eventsOn: true, installations: [{ installationId: 7, accountLogin: "acme", accountType: "Organization", installerLogin: "ann", repositorySelection: "all", repos: [], suspended: false, updatedAt: 1 }], repos: [], lastDelivery: null, manageAppUrl: "https://github.com" };
     window.calls = [];
     const answers = {
@@ -92,9 +92,30 @@ test("ending a connection asks first, and Cancel changes nothing", async (t) => 
   await page.getByText("The token was revoked.").waitFor();
   await page.getByLabel("Direct messages", { exact: true }).waitFor();
   assert.equal(await page.getByLabel("Daily limit", { exact: true }).isVisible(), false);
+  // Your account: taking one away asks first; one is added by typing it, or with one tap from the allowlist.
+  const saved = () => page.evaluate(() => window.calls.filter(([n]) => n === "channelSetPolicy").map(([, , patch]) => patch.ownerAccounts));
+  await page.getByText("Messages from you follow your approval setting. Restricted tools stay off.").waitFor();
+  await asks(() => page.getByRole("button", { name: "Remove U0OLD" }).click(), "Remove U0OLD?", /treated like anyone's/, "Remove", "channelSetPolicy");
+  await page.getByRole("button", { name: "ann", exact: true }).click();
+  await page.waitForFunction(() => window.calls.filter(([n]) => n === "channelSetPolicy").length === 2);
+  await page.getByLabel("Your account", { exact: true }).fill(" U012AB3CD ");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.waitForFunction(() => window.calls.filter(([n]) => n === "channelSetPolicy").length === 3);
+  assert.deepEqual(await saved(), [[], [{ account: "U0OLD" }, { account: "ann" }], [{ account: "U0OLD" }, { account: "U012AB3CD" }]]);
   await page.locator("details.set-more > summary").click();
   assert.equal(await page.getByLabel("Daily limit", { exact: true }).isVisible(), true);
   await asks(() => page.getByRole("button", { name: "Remove channel…" }).click(), "Remove Team Slack?", /deletes its tokens from the vault/, "Remove channel", "channelRemove");
+
+  // On iMessage a number typed with spaces is the one on the allowlist, so that person isn't offered again.
+  await page.evaluate(() => {
+    const channel = window.state.channels[0];
+    Object.assign(channel, { label: "Home iMessage", kind: "imessage", policy: { ...channel.policy,
+      allowlist: [{ senderId: "+18165550100", display: "Ada" }, { senderId: "+18165550142", display: "Bo" }], ownerAccounts: [{ account: "+1 816 555 0100" }] } });
+    window.show("channels", { ...window.state, settings: { again: true } });
+  });
+  await page.getByRole("button", { name: /Home iMessage/ }).click();
+  await page.getByRole("button", { name: "Bo · +18165550142" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Ada · +18165550100" }).count(), 0);
 
   // AI sharing: the answer in one row, the whole choice behind it, and today's answer filled in.
   await show("device", { aiSharing: "deny" });

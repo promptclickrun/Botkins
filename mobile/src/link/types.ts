@@ -2918,6 +2918,12 @@ export type ChannelAllowlistEntry = {
   source?: string;
 };
 
+/** An account the owner writes from on a connection; `id` is the service's fixed ID, once a username matched one. */
+export type ChannelOwnerAccount = {
+  account: string;
+  id?: string;
+};
+
 export type ChannelLimits = {
   senderPerMinute: number;
   connectionPerMinute: number;
@@ -2930,6 +2936,8 @@ export type ChannelLimits = {
 export type ChannelPolicy = {
   dm: ChannelDmPolicy;
   allowlist: ChannelAllowlistEntry[];
+  /** The owner's own accounts: their messages follow the owner's approval setting. */
+  ownerAccounts?: ChannelOwnerAccount[];
   groups: {
     enabled: boolean;
     mode: ChannelGroupMode;

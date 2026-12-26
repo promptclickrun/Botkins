@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use bk_base::{Map, Result, Value, json, refuse};
 use bk_core::{
-    Begin, PluginSession, Tool, Turn, Workspace,
+    Begin, PluginSession, Sender, Tool, Turn, Workspace,
     rules::{self, main_chat},
 };
 use bk_state::{Doc, Run};
@@ -55,7 +55,7 @@ impl Upkeep {
                 .and_then(|id| state.chat(&id))
                 .filter(|chat| chat.bot_id == bot_id && chat.person() == person && !chat.is_archived());
             let Some(chat) = routine.or_else(|| main_chat(&state, bot_id, &person)).cloned() else { refuse!("The bot has no chat to work in.") };
-            let approval = rules::approval(&state, &chat, |chat| ws.channels().tool_profile(chat));
+            let approval = rules::approval(&state, &chat, &Sender::default(), |chat| ws.channels().tool_profile(chat));
             (chat, approval)
         };
         let run = Run::from_map(

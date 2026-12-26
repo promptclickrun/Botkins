@@ -16,6 +16,7 @@ import { EmptyRow, Group, More, Row, SwitchRow, ValueRow, errorText } from "./Se
 import { useAsk } from "./Pages";
 import { NavList, NavPage } from "./NavRows";
 import { ChannelIcon } from "./BrandIcon";
+import ChannelOwnAccount, { allowlistPeople } from "./ChannelOwnAccount";
 import "./marketapps.css";
 
 const api = window.botkins;
@@ -166,6 +167,8 @@ const AUDIT = "audit";
 export default function ChannelsSettings({ state }: { state: State }) {
   const bots = state.bots.filter((b) => !b.hidden);
   const defaultLocalBots = botsForHost(bots);
+  // Another computer keeps the setting only from the version that has it; an older one would drop it unsaid.
+  const ownAccounts = !state.remote?.using || Boolean(state.remote.using.capabilities?.includes("channel-own-account-v1"));
   const remoteHosts = (state.remote?.hosts ?? []).filter((h) => !h.member);
   const dialogs = useAsk();
   const [connections, setConnections] = useState<ChannelConnection[]>(state.channels ?? []);
@@ -862,9 +865,26 @@ export default function ChannelsSettings({ state }: { state: State }) {
                 value={
                   conn.policy.dm === "off" ? "No one"
                   : conn.policy.dm === "open" ? "Anyone"
-                  : conn.policy.allowlist.length ? conn.policy.allowlist.join(", ") : "No one yet"
+                  : conn.policy.allowlist.length ? allowlistPeople(conn.policy.allowlist).map((person) => person.name).join(", ") : "No one yet"
                 }
               />
+
+              {ownAccounts && <ChannelOwnAccount
+                key={conn.id}
+                conn={conn}
+                busy={busy}
+                save={(ownerAccounts, done) => void runAction(() => api.channelSetPolicy(conn.id, { ownerAccounts }), done)}
+                confirmRemove={async (account) =>
+                  Boolean(
+                    await dialogs.ask({
+                      title: `Remove ${account}?`,
+                      body: "Messages from this account are treated like anyone's again.",
+                      confirm: "Remove",
+                      danger: true,
+                    }),
+                  )
+                }
+              />}
 
               <Row
                 label="Tool profile"

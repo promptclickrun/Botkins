@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use bk_base::{Error, Json, JsonMut, Result, Value, js, json, now_ms, refuse, uuid};
 use bk_state::{Bot, Chat, Docs, Message, Run, State};
 
-use crate::OWNER;
 pub use crate::people::{is_routine_chat, is_unread, mark_interrupted, mark_read};
+use crate::{OWNER, Sender};
 
 /// A chat of two to six bots, a channel about one topic, or a project's own chat, whose members are the
 /// bots the person has picked there. All keep a session for each member.
@@ -229,9 +229,11 @@ pub fn new_main_chat(bot: &str, person: &str) -> Chat {
     }
 }
 
-/// How freely a chat's bot acts: its own level, its Main chat's for a proactive check of the
-/// person's, else the default. A chat from an outside channel never gets more than "read".
-pub fn approval(state: &State, chat: &Chat, channel_profile: impl FnOnce(&Chat) -> &'static str) -> String {
+/// How freely a chat's bot acts in a turn of `sender`: the chat's own level, its Main chat's for a
+/// proactive check of the person's, else the default. In a chat from an outside channel only the
+/// person's own message gets all of it, on the "standard" tool profile; anybody else's gets no more
+/// than "read".
+pub fn approval(state: &State, chat: &Chat, sender: &Sender, channel_profile: impl FnOnce(&Chat) -> &'static str) -> String {
     let own = |chat: &Chat| chat.approval.clone();
     let proactive = chat.schedules.iter().flatten().any(|entry| entry.truthy("routine") && entry.truthy("proactive"));
     let main = || if proactive { main_chat(state, &chat.bot_id, chat.person()).and_then(own) } else { None };
@@ -239,7 +241,7 @@ pub fn approval(state: &State, chat: &Chat, channel_profile: impl FnOnce(&Chat) 
     if !chat.extra.truthy("channel") {
         return level;
     }
-    if channel_profile(chat) != "restricted" && level == "read" { level } else { "ask".into() }
+    if channel_profile(chat) != "restricted" && (sender.channel_owner || level == "read") { level } else { "ask".into() }
 }
 
 /// Text from the app that has to be there, trimmed: `Invalid name` when it isn't, or is too long.

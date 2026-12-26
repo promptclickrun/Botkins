@@ -1033,7 +1033,7 @@ fn plan_permission(ws: &Arc<Workspace>, turn: &Arc<Turn>, request: &Value) -> Re
         });
         // An outside agent's turn asks every time: it never goes by what the owner allowed.
         let agent = turn.sender.agent().is_some();
-        let mode = crate::rules::approval(&state, chat, |chat| ws.channels().tool_profile(chat));
+        let mode = crate::rules::approval(&state, chat, &turn.sender, |chat| ws.channels().tool_profile(chat));
         let folder = || crate::rules::folder_for(&state, chat);
         let yolo = || !chat.extra.truthy("channel") && chat.mode.as_deref() == Some("yolo") && !request.truthy("sandboxEscape") && folder().is_some();
         let remembered = || key.as_deref().is_some_and(|key| chat.extra.texts("approvals").contains(&key));

@@ -283,6 +283,9 @@ impl Shared {
         if is_bot {
             sender["isBot"] = json!(true);
         }
+        if let Some(username) = from.filled("username") {
+            sender["username"] = json!(username);
+        }
         let mut raw = json!({"channel": "telegram", "conversationId": js::string(chat.at("id"))});
         if let Some(thread) = thread {
             raw["threadId"] = json!(thread);

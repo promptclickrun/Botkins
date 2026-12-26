@@ -30,6 +30,9 @@ pub struct Sender {
     pub agent_origin: Option<Map>,
     /// Other people whose text runs in the turn.
     pub also: Vec<String>,
+    /// A channel's message that came from the person's own account: it goes by their approval level. Only the
+    /// channels say so (`Engine::submit_from_owner`); no app and no options can.
+    pub channel_owner: bool,
 }
 
 impl Sender {
@@ -40,6 +43,7 @@ impl Sender {
             from: options.object("from").cloned(),
             agent_origin: options.object("agentOrigin").cloned(),
             also: options.texts("also").into_iter().filter(|id| !id.is_empty()).map(str::to_owned).collect(),
+            channel_owner: options.truthy("channelOwner"),
         }
     }
 

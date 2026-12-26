@@ -201,6 +201,10 @@ impl Shared {
         if is_bot {
             sender["isBot"] = json!(true);
         }
+        // A webhook writes under whatever name it is given: only an account's username says who it is.
+        if let Some(username) = author.filled("username").filter(|_| !json::truthy(d.at("webhook_id"))) {
+            sender["username"] = json!(username);
+        }
         let mut raw = json!({"channel": "discord", "conversationId": js::string(d.at("channel_id"))});
         if let Some(thread) = thread {
             raw["threadId"] = json!(thread);

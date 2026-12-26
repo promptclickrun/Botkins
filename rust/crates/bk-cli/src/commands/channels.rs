@@ -22,8 +22,9 @@ pub fn commands() -> Vec<(&'static str, Node)> {
                 ("remove", Node::leaf("Remove a channel connection and delete its vault tokens", "botkins channels remove <channel>", channels_remove)),
                 ("bind", Node::leaf("Bind a channel connection to a local bot (or remote host bot for iMessage)", "botkins channels bind <channel> <bot> [--bot-host <host-id>]", channels_bind)
                     .options(vec![Opt::text("bot-host", "host-id", "Remote computer host ID running the assigned bot (iMessage only)")])),
-                ("policy", Node::leaf("Update DM, group, phone notification, tool profile, or rate-limit policy for a channel", "botkins channels policy <channel> [--dm <policy>] [--groups <on|off>] [--group-mode <mention|all>] [--group-channels <ids>] [--notify-phone <on|off>] [--tools <restricted|standard>] [--sender-rate <n>] [--channel-rate <n>] [--daily-cap <n>] [--max-length <n>]", channels_policy)
-                    .options(vec![Opt::text("dm", "policy", "DM policy: pairing, allowlist, open, or off"), Opt::text("groups", "on|off", "Enable or disable group messages (off by default)"), Opt::text("group-mode", "mention|all", "When groups are on: mention (default) or all"), Opt::text("group-channels", "ids", "Comma-separated external channel/chat IDs allowed for group replies"), Opt::text("notify-phone", "on|off", "Send phone push notifications for replies on this channel (off by default)"), Opt::text("tools", "restricted|standard", "Tool profile: restricted (default, read-only) or standard (widened)"), Opt::text("sender-rate", "n", "Max messages per sender per minute"), Opt::text("channel-rate", "n", "Max messages per connection per minute"), Opt::text("daily-cap", "n", "Daily turn cap before notifying the owner"), Opt::text("max-length", "n", "Max inbound message length in characters")])),
+                ("policy", Node::leaf("Update DM, group, phone notification, tool profile, your own account, or rate-limit policy for a channel", "botkins channels policy <channel> [--dm <policy>] [--groups <on|off>] [--group-mode <mention|all>] [--group-channels <ids>] [--notify-phone <on|off>] [--tools <restricted|standard>] [--your-account <accounts>] [--sender-rate <n>] [--channel-rate <n>] [--daily-cap <n>] [--max-length <n>]", channels_policy)
+                    .options(vec![Opt::text("dm", "policy", "DM policy: pairing, allowlist, open, or off"), Opt::text("groups", "on|off", "Enable or disable group messages (off by default)"), Opt::text("group-mode", "mention|all", "When groups are on: mention (default) or all"), Opt::text("group-channels", "ids", "Comma-separated external channel/chat IDs allowed for group replies"), Opt::text("notify-phone", "on|off", "Send phone push notifications for replies on this channel (off by default)"), Opt::text("tools", "restricted|standard", "Tool profile: restricted (default, read-only) or standard (widened)"), Opt::text("your-account", "accounts", "The accounts you write from, comma-separated: their messages follow your approval setting. An empty value removes them."), Opt::text("sender-rate", "n", "Max messages per sender per minute"), Opt::text("channel-rate", "n", "Max messages per connection per minute"), Opt::text("daily-cap", "n", "Daily turn cap before notifying the owner"), Opt::text("max-length", "n", "Max inbound message length in characters")])
+                    .details("Your account is the phone number or Apple Account email (iMessage), ID or @username (Telegram), member ID (Slack), or user ID or username (Discord) you write from. Messages from you follow your approval setting on the standard tool profile. On iMessage only iMessages count, not SMS or RCS.")),
                 ("pair", Node::group("Inspect or approve pending DM pairing requests", vec![
                     ("list", Node::leaf("List pending pairing codes", "botkins channels pair list [<channel>]", pair_list)),
                     ("approve", Node::leaf("Approve a pending pairing code and allowlist the sender", "botkins channels pair approve <code> [<channel>]", pair_approve)),
@@ -309,6 +310,10 @@ fn channels_policy(context: &mut Context) -> Result<i32> {
     if let Some(on) = switch(context, "notify-phone")? {
         patch.insert("notifyPhone".to_owned(), json!(on));
     }
+    if let Some(list) = context.opt("your-account") {
+        let accounts: Vec<&str> = list.split(',').map(js::trim).filter(|account| !account.is_empty()).collect();
+        patch.insert("ownerAccounts".to_owned(), json!(accounts));
+    }
     let mut groups = Map::new();
     if let Some(on) = switch(context, "groups")? {
         groups.insert("enabled".to_owned(), json!(on));
@@ -341,14 +346,16 @@ fn channels_policy(context: &mut Context) -> Result<i32> {
     context.print_with(&updated, |channel| {
         let policy = get(channel, "policy");
         let groups = field(policy, "groups");
+        let own: Vec<String> = items(field(policy, "ownerAccounts")).iter().map(|entry| text(entry, "account")).collect();
         format!(
-            "Updated policy for \"{}\": dm={}, groups={}, notifyPhone={}, tools={}, dailyCap={}.",
+            "Updated policy for \"{}\": dm={}, groups={}, notifyPhone={}, tools={}, dailyCap={}{}.",
             text(channel, "label"),
             show(field(policy, "dm")),
             if yes(field(groups, "enabled")) { show(field(groups, "mode")) } else { "off".to_owned() },
             if yes(field(policy, "notifyPhone")) { "on" } else { "off" },
             show(field(policy, "toolProfile")),
-            show(field(field(policy, "limits"), "dailyTurnCap"))
+            show(field(field(policy, "limits"), "dailyTurnCap")),
+            if own.is_empty() { String::new() } else { format!(", yourAccount={}", own.join(",")) }
         )
     });
     Ok(Exit::OK)

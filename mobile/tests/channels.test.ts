@@ -14,6 +14,11 @@ import { LinkClient, pair } from "../src/link/client";
 import type { ChannelAuditEntry, ChannelConnection } from "../src/link/types";
 import {
   addAllowlistSender,
+  addOwnerAccount,
+  ownerAccountChoices,
+  ownerAccountHelp,
+  ownerAccountSummary,
+  removeOwnerAccount,
   auditEntryDisplay,
   blockedEventFixPlan,
   buildSecretsPayload,
@@ -485,4 +490,31 @@ test("taking someone off the list of people who can DM asks first", async () => 
   assert.equal(saved.length, 1);
   assert.deepEqual((saved[0][1] as { allowlist: unknown[] }).allowlist, []);
   await page.unmount();
+});
+
+test("your account: entries are added once, taken away by name, and offered from the allowlist", () => {
+  const entered = addOwnerAccount("telegram", [], "  @Ada_L ");
+  assert.deepEqual(entered, [{ account: "@Ada_L" }]);
+  // The same username typed again, with or without the @, is not a second entry, and an empty one is nothing.
+  assert.deepEqual(addOwnerAccount("telegram", entered, "ada_l"), entered);
+  assert.deepEqual(addOwnerAccount("telegram", entered, "  "), entered);
+  const pinned = [{ account: "@Ada_L", id: "42" }, { account: "+1 816 555 0100" }];
+  assert.deepEqual(removeOwnerAccount(pinned, "+1 816 555 0100"), [{ account: "@Ada_L", id: "42" }]);
+
+  const allowlist = [{ senderId: "ada_l", display: "Ada" }, { senderId: "77", display: "Bo" }, { senderId: "chat-12" }];
+  assert.deepEqual(ownerAccountChoices("telegram", allowlist, pinned).map((person) => person.senderId), ["77"]);
+  // On iMessage a number entered with spaces, or without the country code, is the one on the allowlist.
+  const people = [{ senderId: "+18165550100" }, { senderId: "+18165550142" }];
+  for (const typed of ["+1 816 555 0100", "(816) 555-0100"])
+    assert.deepEqual(ownerAccountChoices("imessage", people, [{ account: typed }]).map((person) => person.senderId), ["+18165550142"]);
+
+  assert.equal(ownerAccountSummary([]), "Not set");
+  assert.equal(ownerAccountSummary(entered), "@Ada_L");
+  assert.equal(ownerAccountSummary(pinned), "2 accounts");
+
+  assert.equal(ownerAccountHelp("telegram", "standard"), "Messages from you follow your approval setting.");
+  assert.equal(ownerAccountHelp("imessage", "restricted"), "Messages from you follow your approval setting. SMS and RCS don't count. Restricted tools stay off.");
+  for (const spec of Object.values(CHANNEL_KIND_SPECS)) assert.ok(spec.ownAccount, `${spec.kind} says what to type`);
+  // A connection saved before the setting reads as having none.
+  assert.equal(effectivePolicy({ id: "c", kind: "slack", policy: {} } as unknown as ChannelConnection).ownerAccounts, undefined);
 });

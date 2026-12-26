@@ -1720,9 +1720,17 @@ export type ChannelStatusState =
   | "waiting_permission"
   | "disconnected";
 
+/** An account the owner writes from on a connection; `id` is the service's fixed ID, once a username matched one. */
+export interface ChannelOwnerAccount {
+  account: string;
+  id?: string;
+}
+
 export interface ChannelPolicy {
   dm: ChannelDmPolicy;
-  allowlist: string[];
+  allowlist: Array<string | { senderId: string; display?: string }>;
+  /** The owner's own accounts: their messages follow the owner's approval setting. */
+  ownerAccounts?: ChannelOwnerAccount[];
   groups: {
     enabled: boolean;
     mode: ChannelGroupMode;

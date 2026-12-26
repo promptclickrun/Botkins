@@ -260,7 +260,7 @@ impl RouterHost {
                 Some(chat) => (
                     chat.mode.as_deref() == Some("plan"),
                     turn.see(&state, |view| view.extra.truthy("readOnlyWorker")),
-                    bk_core::rules::approval(&state, chat, |chat| ws.channels().tool_profile(chat)),
+                    bk_core::rules::approval(&state, chat, &turn.sender, |chat| ws.channels().tool_profile(chat)),
                 ),
                 None => (false, false, String::new()),
             };

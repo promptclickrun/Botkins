@@ -366,3 +366,50 @@ async fn a_remote_turn_sends_its_lines_live_only_with_the_switch_on() {
     // A computer that gives no lines: only its reply goes out.
     assert_eq!(round_trip(Some(true), true, Some("Final.")).await, (vec![], vec!["Final.".to_owned()]));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_computer_with_the_channel_says_whether_you_wrote() {
+    let link = Arc::new(Linked { agents: Arc::new(World::new()), old: false, polls: Mutex::default() });
+    let bridge = Arc::new(PeerRemoteTurns::new(link.clone(), Timing::polling(10)));
+    let world = World::with(|ports| ports.remote = Some(bridge));
+    world.settle().await;
+    let input = json!({"kind": "imessage", "botHostId": "target", "botId": "bot_a", "policy": {"dm": "open", "ownerAccounts": ["me@example.com"]}});
+    let added = world.manager.add(&world.ws, &input).await.expect("added");
+    let mut ran = Vec::new();
+    for sender in ["me@example.com", "sam@example.com"] {
+        let event = json!({"conversationId": sender, "sender": {"id": sender}, "text": "go", "isDirect": true, "service": "iMessage"});
+        let outcome = world.manager.handle_inbound(added.text("id").expect("an id"), Event::new(event)).await.expect("handled");
+        assert_eq!(outcome.decision, "allowed");
+        let turn = ran.len();
+        for _ in 0..500 {
+            if link.agents.engine.submits.lock().len() > turn {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        ran.push(link.agents.engine.submits.lock()[turn].clone());
+        finish(&link.agents, &format!("run-{}", turn + 1), Some("Done.")).await;
+        outcome.pending.expect("a remote turn").await.expect("it ended");
+    }
+    assert!(ran[0].owner && ran[0].text.starts_with("[OWNER_CHANNEL_MESSAGE "), "{}", ran[0].text);
+    assert!(!ran[1].owner && ran[1].text.starts_with("[UNTRUSTED_CHANNEL_MESSAGE "), "{}", ran[1].text);
+}
+
+#[tokio::test]
+async fn a_turn_without_the_flag_is_not_yours_even_right_after_one_that_was() {
+    let world = World::new();
+    // A computer with 0.18.8 or older sends no flag; only `true` itself is one.
+    for (at, flag) in [None, Some(json!(true)), None, Some(json!("true"))].into_iter().enumerate() {
+        let mut payload = submit(&format!("0123abcd-0123-4567-89ab-0123456789a{at}"), "hello");
+        if let Some(flag) = &flag {
+            payload.put("owner", flag.clone());
+        }
+        ask(&world, "channel.submit", &payload).await.expect("accepted");
+        let sent = world.engine.submits.lock()[at].clone();
+        let mine = flag == Some(json!(true));
+        assert_eq!(sent.owner, mine, "turn {at}: {}", sent.text);
+        assert_eq!(sent.text.starts_with("[OWNER_CHANNEL_MESSAGE "), mine, "turn {at}: {}", sent.text);
+        assert_eq!(sent.chat, world.engine.submits.lock()[0].chat, "one chat");
+        finish(&world, &format!("run-{}", at + 1), Some("Done.")).await;
+    }
+}

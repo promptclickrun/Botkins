@@ -99,15 +99,33 @@ External channels can be reached by strangers. Botkins applies strict defaults o
 
 | Control | Default | How it works |
 |---|---|---|
-| **Direct messages** | `pairing` | Unknown senders receive a one-time pairing code and **no bot turn**. Once the owner approves the code (Desktop, Phone, or `botkins channels pair approve <code>`), the sender is added to the connection's allowlist. Other modes: `allowlist`, `open`, `off`. |
+| **Direct messages** | `pairing` | Unknown senders receive a one-time pairing code and **no bot turn**. Once the owner approves the code (Desktop, Phone, or `botkins channels pair approve <code>`), the sender is added to the connection's allowlist. Other modes: `allowlist`, `open`, `off`. The accounts in **Your account** need no pairing or allowlist entry. |
 | **Groups** | Off | When turned on, the bot only answers in explicitly listed group/channel IDs, defaulting to `mention` mode (`@mention` or reply to the bot) or optional `all` mode. |
 | **Tool profile** | `restricted` | Channel-triggered turns disable shell, file writes, node operations, browser automation, outbound email/messages, purchases, vault/secrets, and routine/task/plugin edits. Only read-only knowledge tools remain enabled. The owner can widen a connection to `standard` (with a warning). |
-| **Approvals** | Capped & never in-channel | Channel turns never inherit host `approval: "all"` or YOLO auto-approval. `restricted` runs in a read-only sandbox and refuses writes/commands; `standard` caps approvals at `ask` so approval-gated tools always route to the owner's Desktop/Phone approval surfaces (never prompted inside the external channel). |
+| **Approvals** | Capped & never in-channel | Anybody else's message never inherits your `approval: "all"` or YOLO auto-approval. `restricted` runs in a read-only sandbox and refuses writes/commands; `standard` caps approvals at `ask` so approval-gated tools route to the owner's Desktop/Phone approval surfaces (never prompted inside the external channel). The one exception is [your own messages](#your-account) on `standard`: they follow your approval setting. |
 | **Prompt injection** | Untrusted framing | Inbound text is wrapped as untrusted external content with its channel and sender metadata and cannot override the bot's instructions or tool profile. |
 | **Secrets** | Vault-only | Tokens live only in the encrypted vault (`vault:<id>`). They never appear in `workspace.json`, logs, tool results, or transcripts and are never echoed. |
 | **Limits** | Enforced per connection | Per-sender and per-connection rate limits, maximum inbound length, attachment size/type caps (downloaded into a sandboxed temp folder), daily turn cap (notifies the owner when hit), and ignoring the bot's own and other bots' messages by default. |
 | **Activity** | Metadata only | Records timestamp, connection, sender ID, conversation ID, and decision (`allowed`, `paired`, `denied`, `rate_limited`, `reply_sent`) — never message bodies by default. |
 | **Owner-only** | Strictly enforced | Only the owner creates, removes, binds, pauses, approves pairings for, or widens a channel (Desktop, owner's Phone, or CLI at a terminal). No bot tool can create, re-bind, approve, or widen a channel. |
+
+## Your account
+
+Enter the accounts you write from on each connection, in **Settings › Channels** on the computer or the phone (**Your account**), or with `botkins channels policy <connection> --your-account "<account>,<account>"`. The list is empty until you do, and only the owner can change it.
+
+| Channel | What to enter |
+|---|---|
+| iMessage | Your phone number or your Apple Account email |
+| Telegram | Your numeric ID or `@username` |
+| Slack | Your member ID (`U…`) |
+| Discord | Your user ID or username |
+
+- **What it does.** A message from one of these accounts is marked for the bot as yours, not as untrusted input, and needs no pairing or allowlist entry. On the `standard` tool profile its turn follows your approval setting (the chat's own, else the default), so **Everything** asks no questions. What still asks in a normal chat on Everything still asks. `restricted` keeps its tool limits. Group rules, rate limits and the daily cap still apply.
+- **One message, one turn.** It goes by who wrote the message, not by the chat. Your message and anybody else's never share a turn, and the next person's turn is capped as before. A turn Botkins starts on its own in that chat, such as a helper's late result or a retry, asks as before.
+- **Matching.** Phone numbers match however they are typed (spaces, dashes, with or without the country code). Include the country code: a number typed without it matches on the rest, and Botkins then keeps the full number of the first message that matched. Emails and usernames ignore case. Display names are never used. For a username, Botkins keeps the service's fixed ID from the first message that matches and matches only that ID from then on, so remove and add the entry again if you move to another account.
+- **iMessage only over iMessage.** SMS sender numbers can be faked, so an SMS or RCS message, or one whose service Botkins can't read, is treated like anyone's. Through a Mac node host, a message counts only when the node says it was an iMessage.
+- **Webhook transport doesn't count.** Messages posted to a webhook are never treated as yours. Use Socket Mode, long polling or the Gateway.
+- **A bot on another computer.** The computer with the channel decides and tells the other one with each message. Both need a version with this setting; an older one treats your message like anyone's.
 
 ---
 
@@ -152,7 +170,8 @@ botkins channels remote-bots --json
 botkins channels add slack --bot Nova --label "Support Slack"
 botkins channels add imessage --bot Alfie --bot-host <remote-host-id>
 botkins channels bind <connection> <bot> [--bot-host <remote-host-id>]
-botkins channels policy <connection> --dm pairing --groups off --tool-profile restricted
+botkins channels policy <connection> --dm pairing --groups off --tools restricted
+botkins channels policy <connection> --your-account "+1 816 555 0100"
 botkins channels pair list --json
 botkins channels pair approve <CODE>
 botkins channels pause <connection>

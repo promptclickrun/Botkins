@@ -19,6 +19,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std", "
 parking_lot = "0.12"
 regex = "1"
 reqwest = { version = "0.12.28", default-features = false, features = ["json", "rustls-tls"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
 serde_json.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["sync", "rt", "time", "macros", "process", "io-util", "net"] }

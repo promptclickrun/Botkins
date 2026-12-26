@@ -1097,7 +1097,7 @@ impl RouterHost {
         let held = turn.state().more.at("attachments").as_array().cloned();
         let project = bk_core::rules::project_of(&state, chat).and_then(|project| project.text("name").map(str::to_owned));
         let read_only = turn.see(&state, |view| view.extra.truthy("readOnlyWorker"));
-        let approval = bk_core::rules::approval(&state, chat, |chat| ws.channels().tool_profile(chat));
+        let approval = bk_core::rules::approval(&state, chat, &turn.sender, |chat| ws.channels().tool_profile(chat));
         let plan_mode = chat.mode.as_deref() == Some("plan") || run.extra.text("mode") == Some("plan") || run.extra.truthy("planTurn");
         let sticky_holder = match holder {
             Some(bot) => chat.extra.at("members").at(bot).clone(),

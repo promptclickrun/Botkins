@@ -281,7 +281,8 @@ impl Checked {
 impl Views {
     fn approval_mode(&self, chat: &Chat) -> String {
         let state = self.ws.read();
-        bk_core::rules::approval(&state, chat, |chat| self.ws.channels().tool_profile(chat))
+        // A card's button is pressed in Botkins, not on the channel.
+        bk_core::rules::approval(&state, chat, &bk_core::people::Sender::default(), |chat| self.ws.channels().tool_profile(chat))
     }
 
     /// A call from a card's view. It goes only to that card's server, only to a tool the view may call, and a tool that

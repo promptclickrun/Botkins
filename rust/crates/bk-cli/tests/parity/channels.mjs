@@ -50,6 +50,8 @@ const policy = { "channels.policy": (args) => ({ ...channel, label: JSON.stringi
 add("policy all", ["policy", "Work", "--dm", "allowlist", "--tools", "standard", "--notify-phone", "TRUE", "--groups", "Off", "--group-mode", "all", "--group-channels", " a, b ,,", "--sender-rate", "5.9", "--channel-rate", "60", "--daily-cap", "1e2", "--max-length", "0x100"], policy);
 add("policy groups on", ["policy", "Work", "--groups", "true", "--notify-phone", "false"], policy);
 add("policy channels none", ["policy", "Work", "--group-channels", ""], policy);
+add("policy your account", ["policy", "Work", "--your-account", " +1 816 555 0100, @me ,,"], { "channels.policy": (args) => ({ ...channel, label: JSON.stringify(args), policy: { ...channel.policy, ownerAccounts: args[1].ownerAccounts.map((account) => ({ account })) } }) });
+add("policy your account none", ["policy", "Work", "--your-account", ""], policy);
 add("policy blank dm", ["policy", "Work", "--dm", ""], policy);
 add("policy nothing", ["policy", "Work"], policy);
 add("policy bad notify", ["policy", "Work", "--notify-phone", "yes"], policy);
