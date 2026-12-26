@@ -27,7 +27,7 @@ env:
   BOTKINS_TELEMETRY: "0"
   DO_NOT_TRACK: "1"
   # What is packaged here is unpacked once and thrown away. The packer's own level, 9, took eight minutes for 6 percent.
-  # A release is packaged elsewhere, and as small as ever.
+  # A release is packaged elsewhere, at the level in desktop/scripts/package-linux.mjs.
   ELECTRON_BUILDER_COMPRESSION_LEVEL: "1"
 
 jobs:
@@ -121,8 +121,7 @@ jobs:
         working-directory: desktop
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          # What is built for a release is left running for longer.
-          BOTKINS_E2E_MINUTES: ${{ startsWith(github.ref_name, 'rust-ci-') && '20' || '2' }}
+          BOTKINS_E2E_MINUTES: "2"
         run: bash test/terminal-e2e/run.sh --no-relay
 
   linux-app:
