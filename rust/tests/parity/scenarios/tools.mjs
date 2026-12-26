@@ -11,6 +11,11 @@ const offered = (body, name) => body.tools?.find((item) => nameOf(item) === name
 /** The families of the tools (tool-policy.mjs), and none for what has no family. */
 const FAMILIES = "a2ui apps board browser claudeArtifacts composio computerUse help hooks images mac memory merchant nodes notes panels payments people phone plugins profile projects reactions routines scriptCommands secureInputs sessions sidepane simulators subagents tasks teamwork updates usage wiki workflows".split(" ");
 
+/** The tools that only the Rust host has. */
+const NEWER = ["page_check", "manage_widget"];
+/** A search answers with eight tools. "panels" has nine with manage_widget, so its last one isn't among them. */
+const NINTH = { ["\\.found\\[" + FAMILIES.indexOf("panels") + "\\]\\[1\\]\\[7\\]"]: "the list of a family ends at eight, and manage_widget is one of them" };
+
 /** Asks for every family in turn; what each search answers is in `body.messages`. */
 const looksAround = (text, body) => {
   if (title(text)) return "Tools";
@@ -39,10 +44,10 @@ const seen = (h) => {
       return [FAMILIES[at], text];
     }
   });
-  // "page_check" came after the JavaScript host was frozen: it is taken out of what was found and counted.
-  const drawn = found.some(([, results]) => Array.isArray(results) && results.some(([name]) => name === "page_check"));
-  const asThere = ([family, results, total]) => [family, results?.filter(([name]) => name !== "page_check"), total && total - 1];
-  return { given: (body.tools ?? []).map((tool) => [nameOf(tool), tool.function.description, tool.function.parameters]), found: drawn ? found.map((one) => (one.length === 3 ? asThere(one) : one)) : found };
+  // What came after the JavaScript host was frozen is taken out of what was found and counted.
+  const newer = new Set(found.flatMap(([, results]) => (Array.isArray(results) ? results.map(([name]) => name) : [])).filter((name) => NEWER.includes(name)));
+  const asThere = ([family, results, total]) => [family, results?.filter(([name]) => !newer.has(name)), total && total - newer.size];
+  return { given: (body.tools ?? []).map((tool) => [nameOf(tool), tool.function.description, tool.function.parameters]), found: found.map((one) => (one.length === 3 ? asThere(one) : one)) };
 };
 
 const robin = async (h, more = {}) => {
@@ -61,6 +66,7 @@ export default [
     ignore: {
       "tools\\.(check|install)_app_update$": "the JavaScript test host has no desktop updater and words its two tools for a host without one",
       "tools\\.page_check$": "only the Rust host draws a page",
+      "tools\\.manage_widget$": "only the Rust host lets a bot manage widgets",
     },
     model: () => "Hello.",
     async run(h) {
@@ -82,6 +88,7 @@ export default [
   },
   {
     name: "the tools of a chat, given and found",
+    ignore: NINTH,
     model: looksAround,
     async run(h) {
       const bot = await robin(h);
@@ -96,6 +103,7 @@ export default [
   },
   {
     name: "the tools of a group, of a project's chat and of a side question",
+    ignore: NINTH,
     model: looksAround,
     async run(h) {
       const bot = await robin(h);

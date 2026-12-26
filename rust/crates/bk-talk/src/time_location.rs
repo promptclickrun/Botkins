@@ -204,7 +204,7 @@ fn zone_name(zone: &Zone, offset: i32) -> String {
 /// What `Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", year: "numeric", month: "short",
 /// day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" })` writes for a
 /// moment: "Mon, Dec 21, 2026, 2:41 PM CST". Nothing for a moment before year 1 or after year 9999.
-fn local_time_text(zone: &str, ms: i64) -> Option<String> {
+pub fn local_time_text(zone: &str, ms: i64) -> Option<String> {
     let zone = zone_of(zone)?;
     let at = Timestamp::from_millisecond(ms).ok()?;
     let tz = match &zone {

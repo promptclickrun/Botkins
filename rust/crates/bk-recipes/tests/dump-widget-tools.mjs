@@ -1,3 +1,4 @@
+// The JavaScript host is frozen and data/widget-tools.json has been edited since: a new run would undo that.
 // Writes data/widget-tools.json: the words and schema of render_widget as the JavaScript builds them, for a new
 // design and for the two kinds of refresh, so the Rust crate gives a model the same. Run: node tests/dump-widget-tools.mjs
 import { writeFileSync } from "node:fs";

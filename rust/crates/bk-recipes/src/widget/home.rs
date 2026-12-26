@@ -120,7 +120,7 @@ impl HomeWidgets {
         let _ = self.routines.set(Arc::downgrade(&routines));
     }
 
-    fn attached(&self) -> Option<Arc<Routines>> {
+    pub(super) fn attached(&self) -> Option<Arc<Routines>> {
         self.routines.get().and_then(Weak::upgrade)
     }
 
