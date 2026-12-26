@@ -152,7 +152,7 @@ import { filesOffered } from "./FilesPanel";
 import WorkPane, { paneAction, usePaneAsk, type Inspect, type InspectWorker } from "./SidePane";
 import { BackgroundPanel, BackgroundPill } from "./BackgroundWork";
 import { UpdateList, UpdatesPanel } from "./ChatUpdates";
-import { CHAT_UPDATES_CAP, chatUpdates, panelUpdates, tucksUpdates, updatesLabel } from "./shared/chatUpdates";
+import { CHAT_UPDATES_CAP, chatUpdates, deliveryName, panelUpdates, tucksUpdates, updatesLabel } from "./shared/chatUpdates";
 import { NOTHING_WAITS, type WaitingCount } from "./shared/faceAttention";
 import { AGENTS_LIST, showsWorkers } from "./ChildWork";
 import { backgroundLabel, backgroundOf, foregroundRequests, workersOf, workOf, type ChildWorkRow } from "./shared/childWork";
@@ -2038,7 +2038,7 @@ function ChatViewBody({
       {card ? null : m.role === "assistant" ? (
         <b className="speaker">
           <BotAvatar bot={state.bots.find((b) => b.id === m.botId) ?? bot} size={22} />
-          <span className="speaker-name">{m.botId ? nameOf(m) : bot.name}</span>
+          <span className="speaker-name">{deliveryName(m) ?? (m.botId ? nameOf(m) : bot.name)}</span>
         </b>
       ) : m.role === "user" ? (
         personLabel(m, chat.messages, index)
@@ -2356,8 +2356,10 @@ function ChatViewBody({
       };
     }
     const prev = i > 0 ? chat.messages[i - 1] : undefined;
+    const delivery = deliveryName(m);
     const samePrevAssistant =
       prev?.role === "assistant" &&
+      !delivery && !deliveryName(prev) &&
       !!prev.text &&
       prev.botId === m.botId &&
       (!prev.interim || isVoiceTranscriptInterim(prev)) &&
@@ -2421,7 +2423,7 @@ function ChatViewBody({
                     const who = group ? state.bots.find((b) => b.id === m.botId) : bot;
                     return who && <BotAvatar bot={who} size={22} />;
                   })()}
-                  <span className="speaker-name">{group ? nameOf(m) : bot.name}</span>
+                  <span className="speaker-name">{delivery ?? (group ? nameOf(m) : bot.name)}</span>
                 </b>
               )
             ) : m.role === "user" ? (
@@ -2837,6 +2839,7 @@ function ChatViewBody({
                 };
               }
               const card = taskMessage(message);
+              const delivery = deliveryName(message);
               return message.projectCard || (!card && isAgentMessage(message)) ? (
                 handoffRow(message, historic.from + i)
               ) : isAnswerReceipt(message, historic.messages[i - 1]) ? (
@@ -2851,10 +2854,10 @@ function ChatViewBody({
               ) : (
                 <article key={historic.from + i} id={`message-${chat.id}-${historic.from + i}`} className={card ? "task-message" : messageClass(message, historic.messages, i)} onContextMenu={e => messageMenu(e, message, historic.from + i)}>
                   {!card && message.role === "user" && personLabel(message, historic.messages, i)}
-                  {message.role === "assistant" && !rawHistoric.interim && message.runId && externalRuns.has(message.runId) && (
+                  {message.role === "assistant" && !rawHistoric.interim && (delivery || (message.runId && externalRuns.has(message.runId))) && (
                     <b className="speaker">
                       <BotAvatar bot={speakerOf(message.botId)} size={22} animated={false} />
-                      <span className="speaker-name">{speakerOf(message.botId).name}</span>
+                      <span className="speaker-name">{delivery ?? speakerOf(message.botId).name}</span>
                     </b>
                   )}
                   {card ?? recommendation(message) ?? (message.actionCard ? (

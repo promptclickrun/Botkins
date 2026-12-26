@@ -35,6 +35,13 @@ const firstLine = (text = "") => text.replace(/MEDIA:\S+/g, "").split("\n").map(
 /** The name of a bot, or of the chat's own without an id. */
 export type NameOf = (botId?: string) => string | undefined;
 
+/** Saved and live posts carry the same source. A flow's approval is a separate kind of notice. */
+export function deliveryName(message: UpdateMessage): string | undefined {
+  if (message.role !== "assistant" || message.taskResult || message.projectCard) return;
+  if (message.fromWorkflow && !message.actionCard?.needsYou) return message.fromWorkflow.workflowName?.trim() || "Flow";
+  if (message.fromRoutine) return message.fromRoutine.name?.trim() || "Routine";
+}
+
 /** What kind of update a message is, or nothing: the person's own words and the bot's replies to them are not. */
 export function updateOf(message: UpdateMessage, nameOf: NameOf = () => undefined): Update | null {
   const { taskResult, fromWorkflow, fromRoutine, projectCard } = message;
@@ -94,10 +101,14 @@ export type TurnHere = (runId: string) => boolean;
 /**
  * Kept out of the conversation, and so in the pill. What opened a chat stays in it: it is what the chat is
  * about. So does the reply of a turn here, which carries that turn's work and cards. A project's notice
- * is only filed under a turn.
+ * is only filed under a turn. Routine deliveries and flow posts belong in the destination chat,
+ * even in saved history. A flow's approval still goes under Earlier once answered.
  */
-export const isTucked = (message: UpdateMessage, index: number, turnHere?: TurnHere): boolean =>
-  index > 0 && !!updateOf(message) && !(message.role === "assistant" && !message.projectCard && message.runId && turnHere?.(message.runId)) && !needsPerson(message);
+export function isTucked(message: UpdateMessage, index: number, turnHere?: TurnHere): boolean {
+  if (index <= 0 || deliveryName(message) || !updateOf(message)) return false;
+  if (message.role === "assistant" && !message.projectCard && message.runId && turnHere?.(message.runId)) return false;
+  return !needsPerson(message);
+}
 
 /** `quiet`: it can be read in the panel, but adds nothing to the pill. */
 export type Listed<M> = { message: M; index: number; update: Update; quiet: boolean };

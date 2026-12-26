@@ -8,31 +8,50 @@ import { withoutUpdates } from "../src/features/chat/feedTimeline";
 import type { Item } from "../src/features/chat/turn";
 import type { Message } from "../src/link/types";
 import { mount, phoneModule } from "./render-phone";
+import { messageViews } from "./message-views";
 
 const own = { role: "user", text: "Ship it", time: 10 } as Message;
 const reply = { role: "assistant", text: "On it.", time: 11, runId: "r" } as Message;
 const fromBot = { role: "user", text: "Tests passed.\nAll of them.", time: 20, from: { kind: "bot", botId: "alfie", name: "Alfie" } } as Message;
 const routine = { role: "assistant", text: "Three meetings.", time: 30, fromRoutine: { id: "1", name: "Morning brief" } } as Message;
+const flow = { role: "assistant", text: "Build passed.", time: 32, fromWorkflow: { workflowId: "w", workflowName: "Build report", runId: "r", nodeId: "post" } } as Message;
+const news = { role: "assistant", text: "Domain renewed.", time: 35, proactiveRunId: "news" } as Message;
 const offer = { role: "assistant", text: "Renew it?", time: 40, proactiveRunId: "p", alert: { runId: "p", offer: "Renew" } } as unknown as Message;
 const row = (message: Message, index: number, more: object = {}) => ({ kind: "message", key: "m" + index, message, index, end: false, latest: false, ...more }) as Item;
 
 test("the chat leaves out updates, never the one a link goes to, one that needs you or what opened it", () => {
-  const rows = [row(own, 0), row(reply, 1), row(fromBot, 2), row(routine, 3), row(offer, 4)];
+  const rows = [row(own, 0), row(reply, 1), row(fromBot, 2), row(routine, 3), row(flow, 4), row(offer, 5)];
   const kept = (items: readonly Item[]) => items.map((item) => (item.kind === "message" ? item.index : item.key));
-  assert.deepEqual(kept(withoutUpdates(rows, undefined)), [0, 1, 4]);
-  assert.deepEqual(kept(withoutUpdates(rows, 3)), [0, 1, 3, 4], "a search result or a link");
+  assert.deepEqual(kept(withoutUpdates(rows, undefined)), [0, 1, 3, 4, 5]);
+  assert.deepEqual(kept(withoutUpdates(rows, 2)), [0, 1, 2, 3, 4, 5], "a search result or a link");
   assert.deepEqual(kept(withoutUpdates([row(fromBot, 0)], undefined)), [0], "what opened the chat");
-  const here = { ...routine, runId: "r" } as Message;
+  const here = { ...news, runId: "r" } as Message;
   assert.deepEqual(kept(withoutUpdates([row(here, 3, { end: true, run: { connects: [{ id: "c" }] } })], undefined)), [3], "its turn is here, with its card");
   assert.deepEqual(kept(withoutUpdates([row(here, 3)], undefined)), [], "its turn isn't");
-  const none = [row(own, 0), row(reply, 1)];
+  const delivered = { ...routine, text: "Three meetings.\nMEDIA:/work/agenda.pdf\nMEDIA:/work/agenda.html" } as Message;
+  const none = [row(reply, 50), row(delivered, 51), row(flow, 52), row({ ...own, time: 33 } as Message, 53)];
   assert.equal(withoutUpdates(none, undefined), none, "the same list when nothing is left out");
+});
+
+test("a chat delivery names its source instead of the chat's bot", async t => {
+  const { MessageRow } = messageViews({
+    "react-native": { View: "View", StyleSheet: { hairlineWidth: 1 } }, "expo-router": {}, "react-native-reanimated": {}, "lucide-react-native": {},
+    "@/state/hooks": {}, "@/state/unified": {}, "@/state/link": {}, "@/state/store": {}, "@/features/bots/AlertActions": {}, "./A2uiSurface": {},
+    "./FeedTouch": { SwipeTarget: "SwipeTarget", TwiceTarget: "TwiceTarget" },
+    "@/ui": { T: "T", BotAvatar: "Avatar", MessageHold: "Hold", space: {}, radius: {}, useTheme: () => ({ colors: {} }), useMessageLink: () => null },
+  });
+  for (const [message, name] of [[routine, "Morning brief"], [flow, "Build report"]] as const) {
+    const screen = await mount(el(MessageRow, { chatId: "c", group: message === flow, bots: new Map(), item: row(message, 3) }));
+    t.after(screen.unmount);
+    assert.equal(screen.root.root.findByType("T").props.children, name);
+    assert.equal(screen.root.root.findByType("Markdown").props.text, message.text);
+  }
 });
 
 const keyboard = { up: false };
 function load() {
   const phone = create(() => ({ routines: true }));
-  const useApp = create(() => ({ chats: { c: { messages: [own, reply, fromBot, routine, offer], from: 0, runs: {} } }, running: {} as Record<string, { id: string }>, chat: { id: "c", botId: "glory", main: true } as { updatesSeenAt?: number; id: string; botId: string; main: boolean } }));
+  const useApp = create(() => ({ chats: { c: { messages: [own, reply, fromBot, routine, flow, news, offer], from: 0, runs: {} } }, running: {} as Record<string, { id: string }>, chat: { id: "c", botId: "glory", main: true } as { updatesSeenAt?: number; id: string; botId: string; main: boolean } }));
   const saved: unknown[] = [];
   const BOTS = [{ id: "glory", name: "Glory" }, { id: "alfie", name: "Alfie" }];
   const module = phoneModule("../src/features/chat/Updates", {
@@ -66,7 +85,7 @@ test("the panel lists unseen updates newest first, marks them seen once shown, a
   t.after(() => act(async () => panel.onShow(false)));
   assert.deepEqual(saved, [["c", { updatesSeenAt: 40 }]]);
   // Newest first, without the one that needs you: it is in the chat.
-  assert.deepEqual(rows().map((one) => one.props.accessibilityLabel), ["Morning brief, 1m, Three meetings.", "Alfie, 1m, Tests passed."]);
+  assert.deepEqual(rows().map((one) => one.props.accessibilityLabel), ["Glory, 1m, Domain renewed.", "Alfie, 1m, Tests passed."]);
   assert.equal(tree.findAllByType("Card").length, 0);
   await act(async () => rows()[1]!.props.onPress());
   assert.deepEqual([tree.findByType("Card").props.index, rows()[1]!.props.accessibilityState], [2, { expanded: true }]);
@@ -91,7 +110,7 @@ test("the panel lists unseen updates newest first, marks them seen once shown, a
   assert.equal(unseen, 0);
 });
 
-test("an answered alert and, with this phone's Routines off, a routine's messages aren't counted and are under Earlier", async t => {
+test("only the answered alert goes under Earlier, even with Routines off", async t => {
   const { updatesPanel, useChatUpdates, useApp, phone } = load();
   let unseen: number[] = [];
   function Count() {
@@ -102,7 +121,7 @@ test("an answered alert and, with this phone's Routines off, a routine's message
   t.after(counted.unmount);
   const answer = { ...offer, alert: { runId: "p", offer: "Renew", chosen: "later" } } as unknown as Message;
   await act(async () => useApp.setState((state) => ({ chats: { c: { ...state.chats.c, messages: [own, reply, fromBot, routine, answer] } } })));
-  assert.deepEqual(unseen, [3, 2], "the answered alert is no news");
+  assert.deepEqual(unseen, [2], "neither the delivery nor the answered alert is news");
   await act(async () => phone.setState({ routines: false }));
   assert.deepEqual(unseen, [2]);
   const panel = updatesPanel({ x: 195, top: 100 }, { chatId: "c", since: 0, card: () => null, wrap: (children: ReactNode) => children });
@@ -110,9 +129,9 @@ test("an answered alert and, with this phone's Routines off, a routine's message
   t.after(screen.unmount);
   const list = screen.root.root.findAll((node) => node.props.testID === "update-row" || node.props.accessibilityRole === "header")
     .map((node) => node.props.accessibilityLabel ?? node.props.children);
-  assert.deepEqual(list, ["Updates", "Alfie, 1m, Tests passed.", "Earlier", "Glory, 1m, Renew it?", "Morning brief, 1m, Three meetings."]);
+  assert.deepEqual(list, ["Updates", "Alfie, 1m, Tests passed.", "Earlier", "Glory, 1m, Renew it?"]);
   // A turn of this chat keeps its reply in it, also while it runs.
-  await act(async () => { phone.setState({ routines: true }); useApp.setState((state) => ({ running: { c: { id: "live" } }, chats: { c: { ...state.chats.c, messages: [own, reply, fromBot, { ...routine, runId: "live" } as Message] } } })); });
+  await act(async () => { phone.setState({ routines: true }); useApp.setState((state) => ({ running: { c: { id: "live" } }, chats: { c: { ...state.chats.c, messages: [own, reply, fromBot, { ...news, runId: "live" } as Message] } } })); });
   assert.deepEqual(unseen, [2]);
 });
 
