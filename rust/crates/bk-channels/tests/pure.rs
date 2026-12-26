@@ -107,6 +107,13 @@ fn the_security_text_is_the_same_word_for_word() {
     }
 }
 
+/// The engine tells an outside sender's message from the person's own by how it begins.
+#[test]
+fn an_outsiders_message_begins_as_the_engine_reads_it() {
+    let framed = security::frame_channel_message(&json!({"text": "hi"}), &json!({}));
+    assert!(framed.starts_with(bk_core::OUTSIDE_MESSAGE), "{framed}");
+}
+
 #[test]
 fn secrets_are_taken_out_of_what_leaves() {
     for case in cases("scrub") {

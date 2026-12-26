@@ -38,7 +38,7 @@ pub use events::{Event, Events, Listening};
 pub use features::*;
 pub use host::{Headless, Host, unavailable, x_display};
 pub use notices::{Following, Marks, Notices};
-pub use people::{Access, People, Said, Sender};
+pub use people::{Access, OUTSIDE_MESSAGE, People, Said, Sender};
 pub use registry::{BoxFuture, Prompting, Registry, Sending, Shown};
 pub use services::Services;
 pub use tools::{Answer, Defer, Prepared, Tool, ToolSource, Use};

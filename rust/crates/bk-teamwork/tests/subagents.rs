@@ -5,7 +5,7 @@ mod common;
 use std::sync::Arc;
 
 use bk_base::{Json, Value, json};
-use bk_core::BoxFuture;
+use bk_core::{Begin, BoxFuture, Sender, Turn};
 use bk_teamwork::{port::Ports, subagents::MAX_PARALLEL};
 use tokio::sync::Notify;
 
@@ -169,6 +169,31 @@ async fn a_message_to_a_finished_subagent_continues_it() {
     let second = worker.lock()[1].clone();
     assert!(second.contains("Task:\nInspect\n\nYou worked on the task above earlier."), "{second}");
     assert!(second.ends_with("You: first answer\n\nNew message:\nWhich file?"), "{second}");
+}
+
+/// A helper of the person's own channel turn works at their level, and its row names the run that asked, which is
+/// what the turn that tells of the result goes by. What a person writes to it afterwards is not that turn's.
+#[tokio::test]
+async fn a_helper_of_your_channel_turn_has_your_level_until_a_person_writes_to_it() {
+    let engine = Scripted::saying("done");
+    let mut fixture = Fixture::new(engine.clone());
+    let (ws, chat) = (fixture.ws.clone(), fixture.chat.clone());
+    ws.write().chat_mut(&chat).unwrap().extra.insert("channel".into(), json!({"kind": "slack"}));
+    let sender = Sender { channel_owner: true, ..Sender::default() };
+    let turn = Turn::new(&ws, Begin { chat_id: chat.clone(), run_id: "r".into(), bot_id: "pip".into(), sender, ..Begin::default() });
+    assert!(ws.active.hand_on(&mut ws.write(), &fixture.turn, &turn));
+    fixture.turn = turn;
+    fixture.call("subagent_run", json!({"task": "Inspect", "label": "Checker", "async": true})).await.expect("an answer");
+    let row = || ws.read().chat(&chat).and_then(|chat| chat.extra.list("childWork").first().cloned()).unwrap_or_default();
+    until(|| row().has("result")).await;
+    assert_eq!((row().text("runId"), row().truthy("followUp")), (Some("r"), false));
+    assert!(engine.seen.lock()[0].turn.sender.channel_owner);
+
+    let id = agents(&fixture)[0].text("id").unwrap_or_default().to_owned();
+    fixture.hub.message(&ws, &chat, &id, "Which file?", None).expect("taken");
+    until(|| engine.seen.lock().len() == 2 && row().has("result")).await;
+    assert_eq!((row().text("runId"), row().truthy("followUp")), (Some("r"), true));
+    assert!(!engine.seen.lock()[1].turn.sender.channel_owner);
 }
 
 #[tokio::test]
