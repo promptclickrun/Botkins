@@ -683,6 +683,7 @@ pub fn assemble(dir: &Path, setting: Setting) -> Result<Assembly> {
             link: Some(node_link),
             conversions: Some(conversions.clone()),
             simulators: Some(simulators.clone()),
+            messages: Some(bk_node::messages::ImsgMessages::new(bk_channels::adapters::imessage::Options::system())),
             ..bk_integration::computer::connect(&ws, &browser, &computer)
         },
     );

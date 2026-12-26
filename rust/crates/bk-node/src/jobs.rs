@@ -468,7 +468,7 @@ impl NodeHost {
             );
             return Err(Error::new(reason));
         }
-        if !cfg!(target_os = "macos") && self.adapters.messages.is_none() {
+        if !self.adapters.messages.as_ref().is_some_and(|messages| messages.available()) {
             refuse!("iMessage channel operations are only available on a Mac node host.");
         }
         let planned = |params: Value| Planned {
