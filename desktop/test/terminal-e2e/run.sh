@@ -19,7 +19,6 @@
 # Docker's own. BOTKINS_E2E_NAME starts the names of the container and the image this makes, where
 # several people share one Docker. BOTKINS_E2E_MINUTES is how long the service is left alone while its
 # open files are counted (1 minute without it): it asks itself every second whether it still works.
-# BOTKINS_E2E_SAVE is a folder that keeps the tarball this run built: CI makes the Docker image of it.
 #
 # Needs Docker, Node.js 24, GnuPG and python3 on this computer, and what scripts/build-host.mjs says
 # that a host for Linux is built with (or BOTKINS_HOST_BIN, a host that is built). Everything it makes
@@ -84,7 +83,6 @@ esac
 release=$work/release/v$version
 mkdir -p "$release"
 (cd "$desktop" && node scripts/package-terminal.mjs --only "$target" --sums --out "$release" | tail -n 2)
-[ -z "${BOTKINS_E2E_SAVE:-}" ] || { mkdir -p "$BOTKINS_E2E_SAVE" && cp "$release"/botkins-terminal-*.tar.gz "$BOTKINS_E2E_SAVE"/; }
 mkdir -m 700 "$work/gnupg"
 export GNUPGHOME=$work/gnupg
 gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-generate-key "Botkins e2e test key <e2e@example.invalid>" ed25519 sign 1d 2>/dev/null
