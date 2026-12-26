@@ -215,7 +215,6 @@ impl ChannelManager {
         }
     }
 
-    /// Keeps the conversation an allowlisted sender writes from, so a notification to them knows where to go.
     /// Whether a message is the person's own, by the accounts they entered. Matched and kept in one
     /// change, so the ID that a username first matched is the only one from then on.
     fn owner_writes(&self, ws: &Arc<Workspace>, connection_id: &str, event: &crate::types::Inbound) -> bool {
@@ -233,6 +232,7 @@ impl ChannelManager {
         .unwrap_or(false)
     }
 
+    /// Keeps the conversation an allowlisted sender writes from, so a notification to them knows where to go.
     fn remember_dm_conversation(&self, ws: &Arc<Workspace>, conn_id: &str, sender: &str, conversation: &str) {
         if conversation.is_empty() {
             return;

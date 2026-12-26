@@ -13,7 +13,7 @@ use bk_state::{Chat, Message, Run, State};
 use regex::Regex;
 
 use crate::{
-    TurnEngine, isolated, options,
+    TurnEngine, isolated, options, owner,
     start::{Attempt, Begun},
     voice,
 };
@@ -55,8 +55,9 @@ const NOT_KEPT: &[&str] = &[
     // Where the person is, which is kept only in memory and only for the turn.
     "location",
     "delivery",
-    // Whether a channel's message is the person's own is Botkins' to say (`Inside`).
+    // Whether a channel's message is the person's own, and which turn a run goes back to, are Botkins' to say.
     "channelOwner",
+    owner::OWNERS_RUN,
 ];
 
 pub(crate) fn is_compact(text: &str) -> bool {
@@ -795,7 +796,7 @@ impl TurnEngine {
 
     /// Sends the message of a turn that failed or was stopped again.
     pub fn retry(self: &Arc<Self>, ws: &Arc<Workspace>, run_id: &str, allow_script: bool) -> Result<Sent> {
-        let (chat, text, options, plan) = {
+        let (chat, text, options, plan, channel_owner) = {
             let state = ws.read();
             let Some(run) = state.run(run_id) else { refuse!("Unknown work item") };
             if run.extra.truthy("goalRevision") {
@@ -805,6 +806,9 @@ impl TurnEngine {
                 refuse!("This request belongs to the Inbox. Ask the sending agent to start a new request.");
             }
             let chat = rules::chat(&state, &run.chat_id)?;
+            // The person's own channel message sent again is still theirs, unless that changed since. Not in a chat others are
+            // invited to: whoever may stop its turns may send one again, and this doesn't hear who did.
+            let channel_owner = ws.people(&state).of(chat).invited.is_empty() && owner::owners_run(ws, &state, &chat.id, run_id).is_some();
             let plan = run.extra.at("planTurn");
             if plan.is_object() {
                 self.check_plan_retry(ws, &state, chat, run)?;
@@ -813,7 +817,7 @@ impl TurnEngine {
                 let mut options = Map::new();
                 options.set("agent", options::present(run.extra.at("agent")));
                 options.put("keepTitle", true);
-                (chat.id.clone(), "Resume the accepted plan.".to_owned(), options, Some(plan.clone()))
+                (chat.id.clone(), "Resume the accepted plan.".to_owned(), options, Some(plan.clone()), channel_owner)
             } else if run.extra.truthy("proactive") {
                 if !ws.proactive().owns(&state, chat) {
                     refuse!("This proactive routine is no longer configured.");
@@ -824,13 +828,13 @@ impl TurnEngine {
             } else {
                 let first = rules::message_of_run(chat, run).and_then(|at| chat.messages.get(at));
                 let Some(message) = first else { refuse!("This message can't be sent again.") };
-                (chat.id.clone(), message.words().to_owned(), self.again(ws, &state, chat, run, message, allow_script), None)
+                (chat.id.clone(), message.words().to_owned(), self.again(ws, &state, chat, run, message, allow_script), None, channel_owner)
             }
         };
         if plan.is_some() {
-            return self.send_with(ws, &chat, &text, options, Inside { plan, ..Inside::default() });
+            return self.send_with(ws, &chat, &text, options, Inside { plan, channel_owner, ..Inside::default() });
         }
-        self.submit_with(ws, &chat, &text, options, Inside { learning: Some(None), ..Inside::default() })
+        self.submit_with(ws, &chat, &text, options, Inside { learning: Some(None), channel_owner, ..Inside::default() })
     }
 
     /// The options a message had, for sending it again. Files and records that are gone are left out.

@@ -13,7 +13,7 @@ use bk_core::{Begin, Event, OWNER, Sender, Sent, Turn, Workspace, rules};
 use bk_state::{Message, Run, State};
 use futures_util::FutureExt;
 
-use crate::{Inside, TurnEngine, options, send::speakers_of};
+use crate::{Inside, TurnEngine, options, owner, send::speakers_of};
 
 /// What a turn was started with, for the parts of it that need the message again.
 #[derive(Clone, Debug, Default)]
@@ -115,6 +115,13 @@ impl TurnEngine {
                 }
             }
             let origin = bk_core::people::agent_origin(options).or_else(|| child.as_object().and_then(bk_core::people::agent_origin)).cloned();
+            // A helper's result goes on with the turn that asked for it, with the person's approval level when that was
+            // their own channel turn. Not one for an outside agent or a member, or one a person wrote to the helper about.
+            let theirs = origin.is_none()
+                && !child.truthy("followUp")
+                && child.at("author").filled("memberId").is_none()
+                && child.texts("also").iter().all(|person| *person == OWNER);
+            let owners = child.filled("runId").filter(|_| theirs).and_then(|asked| owner::owners_run(ws, &state, id, asked));
             run.extra.set("agentOrigin", origin.map(Value::Object));
             run.extra.set("inbox", options::present(options.at("inbox")));
             let mut message = Message::new("user", prompt, now);
@@ -123,6 +130,10 @@ impl TurnEngine {
                 message.extra.set(key, options::present(child.at(key)));
             }
             message.extra.set("reactionPlan", options::present(options.at("reactionPlan")));
+            if let Some(owners) = owners {
+                run.extra.put(owner::OWNERS_RUN, owners);
+                message.extra.put("channelOwner", true);
+            }
             let run_id = run.id.clone();
             if !take(&mut state) {
                 return Err(options::unavailable());
@@ -168,6 +179,10 @@ impl TurnEngine {
         let Some(chat) = state.chat(&id) else { return Err(options::unavailable()) };
         let recovering = matches!(attempt, Attempt::Resumed | Attempt::Again(_));
         let mut sender = Sender::message(&message);
+        // After a failure or a restart the person's own channel turn keeps their level only while it is still theirs.
+        if recovering && sender.channel_owner {
+            sender.channel_owner = owner::owners_run(ws, state, &id, run_id).is_some();
+        }
         // The author that is shown can be a bot. Whoever started the turn stays with the run.
         let origin = bk_core::people::agent_origin(&run.extra).or(sender.agent()).cloned();
         sender.agent_origin.clone_from(&origin);

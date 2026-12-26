@@ -18,6 +18,9 @@ use regex::Regex;
 
 use crate::{GuestLink, OWNER, Workspace, channel};
 
+/// How a channel's message from anyone but the person begins, as `bk-channels` frames it for the bot.
+pub const OUTSIDE_MESSAGE: &str = "[UNTRUSTED_CHANNEL_MESSAGE ";
+
 /// Who a message, or a turn, is from.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sender {

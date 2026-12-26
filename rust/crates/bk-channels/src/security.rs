@@ -121,7 +121,7 @@ pub fn frame_owner_message(event: &Value, connection: &Value) -> String {
 
 /// Whether a turn's text is a channel message in either envelope.
 pub(crate) fn is_framed(text: &str) -> bool {
-    text.starts_with("[UNTRUSTED_CHANNEL_MESSAGE ") || text.starts_with("[OWNER_CHANNEL_MESSAGE ")
+    text.starts_with(bk_core::OUTSIDE_MESSAGE) || text.starts_with("[OWNER_CHANNEL_MESSAGE ")
 }
 
 fn envelope(name: &str, note: &str, event: &Value, connection: &Value) -> String {
