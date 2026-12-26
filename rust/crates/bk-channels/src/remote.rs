@@ -51,6 +51,9 @@ fn snapshot(row: &RemoteRow) -> Value {
     if !row.reply.is_empty() {
         out.put("reply", row.reply.clone());
     }
+    if !row.lines.is_empty() {
+        out.put("lines", json!(row.lines));
+    }
     if row.silent {
         out.put("silent", true);
     }
@@ -324,6 +327,8 @@ impl ChannelManager {
             framed_text: framed.clone(),
             chat_id: chat.clone(),
             status: "working".into(),
+            // An older computer says nothing about it, which means off.
+            interim_messages: payload.yes("interimMessages"),
             updated_at: now_ms(),
             ..RemoteRow::default()
         };

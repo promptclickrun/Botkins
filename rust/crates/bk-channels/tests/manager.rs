@@ -351,3 +351,32 @@ async fn adding_changing_testing_and_removing_connections() {
 async fn notifications_to_approved_destinations_only() {
     scenario("notify").await;
 }
+
+/// What goes out for one turn that wrote `interims` as it worked and then `last`.
+async fn sent_for(kind: &str, interim_messages: Option<bool>, interims: &[&str], last: Option<&str>) -> Vec<String> {
+    let mut policy = json!({"dm": "open", "allowlist": [{"senderId": "u"}]});
+    if let Some(on) = interim_messages {
+        policy.put("interimMessages", on);
+    }
+    let mut steps = vec![
+        json!({"op": "add", "input": {"kind": kind, "label": "Team bot", "botId": "bot_a", "secrets": {"botToken": "tg-secret-token-123"}, "policy": policy}}),
+        json!({"op": "inbound", "conn": 0, "event": {"conversationId": "u", "sender": {"id": "u"}, "text": "go", "isDirect": true}}),
+    ];
+    steps.extend(interims.iter().map(|text| json!({"op": "interim", "chat": 0, "text": text})));
+    steps.push(json!({"op": "finish", "chat": 0, "replies": last.iter().map(|text| json!({"text": text})).collect::<Vec<_>>()}));
+    let got = play(&steps).await;
+    assert_eq!(got.list("answers")[1].at("ok").text("decision"), Some("allowed"), "{kind}: {}", got.at("answers"));
+    got.list("sent").iter().map(|each| each.text("text").unwrap_or_default().to_owned()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn interim_lines_go_out_only_with_the_switch_on() {
+    for kind in ["imessage", "telegram"] {
+        for off in [None, Some(false)] {
+            assert_eq!(sent_for(kind, off, &["One.", "Two."], Some("Final.")).await, ["Final."], "{kind} with the switch at {off:?}");
+            assert_eq!(sent_for(kind, off, &["One.", "Two."], None).await, ["Two."], "{kind} at {off:?}: only interim text answers with its last line");
+        }
+        assert_eq!(sent_for(kind, Some(true), &["One.", "Two."], Some("Final.")).await, ["One.", "Two.", "Final."], "{kind}: each once");
+        assert_eq!(sent_for(kind, Some(true), &["One.", "Two."], None).await, ["One.", "Two."], "{kind}: the last line isn't sent again");
+    }
+}

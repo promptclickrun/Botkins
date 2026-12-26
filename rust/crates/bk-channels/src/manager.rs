@@ -105,6 +105,10 @@ pub(crate) struct RemoteRow {
     pub chat_id: String,
     pub status: String,
     pub reply: String,
+    /// Whether the asking computer sends interim lines as they happen.
+    pub interim_messages: bool,
+    /// The interim lines so far, oldest first. Only kept when the asking computer sends them.
+    pub lines: Vec<String>,
     pub silent: bool,
     pub error: String,
     pub turn_id: String,

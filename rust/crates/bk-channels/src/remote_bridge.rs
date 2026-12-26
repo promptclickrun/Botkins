@@ -10,6 +10,7 @@ use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use bk_base::{Error, Json, Result, Value, js, json, json::number, now_ms};
+use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
 
 use crate::{adapter::NodeBridge, adapters::imessage::tier_label};
@@ -68,8 +69,9 @@ pub trait RemoteTurns: Send + Sync {
     async fn list_remote_bots(&self) -> Vec<Value>;
     /// `{ ok, detail }`, or `{ ok: true, hostId, hostName, botId, botName }`.
     async fn check_bot(&self, host: &str, bot: &str) -> Value;
-    /// Gives the message to the agent and waits for its reply.
-    async fn run_turn(&self, host: &str, payload: Value, cancel: &CancellationToken) -> Result<TurnAnswer>;
+    /// Gives the message to the agent and waits for its reply. Each interim line the other computer
+    /// tells of goes to `lines` once, in order, as soon as it is known.
+    async fn run_turn(&self, host: &str, payload: Value, lines: UnboundedSender<String>, cancel: &CancellationToken) -> Result<TurnAnswer>;
 }
 
 fn bot_row(bot: &Value) -> Option<Value> {
@@ -193,7 +195,7 @@ impl RemoteTurns for PeerRemoteTurns {
         json!({"ok": true, "hostId": info.at("hostId"), "hostName": host_name, "botId": bot.at("id"), "botName": bot.at("name")})
     }
 
-    async fn run_turn(&self, host_id: &str, payload: Value, cancel: &CancellationToken) -> Result<TurnAnswer> {
+    async fn run_turn(&self, host_id: &str, payload: Value, lines: UnboundedSender<String>, cancel: &CancellationToken) -> Result<TurnAnswer> {
         let peers = &*self.peers;
         if !peers.available() {
             return Err(Error::new("Remote host teamwork transport is unavailable on this computer."));
@@ -252,6 +254,7 @@ impl RemoteTurns for PeerRemoteTurns {
         let host_ref = Some(&known);
 
         let mut operation = "channel.submit";
+        let mut told = 0;
         let state = loop {
             if now_ms() >= deadline {
                 cancel_best_effort(peers, host_ref, submitted, &id).await;
@@ -280,6 +283,12 @@ impl RemoteTurns for PeerRemoteTurns {
                 }
                 Err(error) => return Err(error),
             };
+            // Every answer has all the lines so far. A computer on an older version gives none.
+            let so_far = state.texts("lines");
+            for line in so_far.iter().skip(told) {
+                let _ = lines.send((*line).to_owned());
+            }
+            told = told.max(so_far.len());
             if matches!(state.text("status"), Some("pending" | "working")) {
                 operation = "channel.status";
                 pause!(if now_ms() - started > 5000 { timing.max_poll_ms } else { timing.poll_ms });
