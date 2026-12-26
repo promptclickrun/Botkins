@@ -380,3 +380,32 @@ async fn interim_lines_go_out_only_with_the_switch_on() {
         assert_eq!(sent_for(kind, Some(true), &["One.", "Two."], None).await, ["One.", "Two."], "{kind}: the last line isn't sent again");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bot_is_told_whether_the_lines_before_a_tool_call_reach_the_person() {
+    const OFF: &str = "\n- Only your final reply is sent to the person; lines before tool calls stay in Botkins. Put everything they need in it.";
+    const MAC: &str = "\n- This Mac's iMessage is Basic";
+    let on = |message: &str| format!("\n- Each line you write before a tool call is sent to the person as its own {message} right away.");
+    for (kind, message) in [("telegram", "message"), ("slack", "message"), ("imessage", "iMessage")] {
+        let world = World::new();
+        world.settle().await;
+        let input = json!({"kind": kind, "botId": "bot_a", "secrets": {"botToken": "tg-secret-token-123", "appToken": "xapp-2222"}, "policy": {"dm": "open", "allowlist": [{"senderId": "u"}]}});
+        let id = world.manager.add(&world.ws, &input).await.expect("added").at("id").clone();
+        let event = json!({"conversationId": "u", "sender": {"id": "u"}, "text": "go", "isDirect": true});
+        let chat = world.manager.handle_inbound(id.as_str().expect("an id"), Event::new(event)).await.expect("handled").chat_id.expect("a chat");
+        let told = || {
+            let state = world.ws.read();
+            world.manager.system_instructions(&state, state.chat(&chat).expect("the chat"))
+        };
+        // Unset, then each choice in turn: the next turn is told what counts then.
+        for setting in [None, Some(true), Some(false)] {
+            if let Some(setting) = setting {
+                world.manager.set_policy(&world.ws, &id, &json!({"interimMessages": setting})).expect("changed");
+            }
+            let told = told();
+            assert_eq!(told.contains(OFF), setting != Some(true), "{kind} at {setting:?}: {told}");
+            assert_eq!(told.contains(&on(message)), setting == Some(true), "{kind} at {setting:?}: {told}");
+            assert_eq!(told.contains(MAC), kind == "imessage", "{kind} at {setting:?}: {told}");
+        }
+    }
+}

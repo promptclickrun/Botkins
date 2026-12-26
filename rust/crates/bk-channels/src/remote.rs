@@ -80,6 +80,7 @@ struct Asked {
     sender_display: String,
     tool_profile: &'static str,
     notify_phone: bool,
+    interim_messages: bool,
 }
 
 impl ChannelManager {
@@ -122,6 +123,7 @@ impl ChannelManager {
                 channel.put("label", asked.label.clone());
                 channel.put("toolProfile", asked.tool_profile);
                 channel.put("notifyPhone", asked.notify_phone);
+                channel.put("interimMessages", asked.interim_messages);
                 let name = if !peer.name.is_empty() { peer.name.clone() } else { crate::types::text_or_empty(channel.at("remoteHostName")) };
                 channel.put("remoteHostName", name);
             }
@@ -153,6 +155,7 @@ impl ChannelManager {
         }
         channel.put("toolProfile", asked.tool_profile);
         channel.put("notifyPhone", asked.notify_phone);
+        channel.put("interimMessages", asked.interim_messages);
         chat.extra.put("channel", Value::Object(channel));
         let id = chat.id.clone();
         state.add_chat(chat);
@@ -294,6 +297,8 @@ impl ChannelManager {
 
         let tool_profile = if payload.text("toolProfile") == Some("standard") { "standard" } else { "restricted" };
         let notify_phone = payload.at("notifyPhone") == &Value::Bool(true);
+        // An older computer says nothing about it, which means off.
+        let interim_messages = payload.yes("interimMessages");
         let asked = Asked {
             connection_id: connection_id.clone(),
             kind: kind.clone(),
@@ -304,6 +309,7 @@ impl ChannelManager {
             sender_display: sender_display.clone(),
             tool_profile,
             notify_phone,
+            interim_messages,
         };
         let chat = self.find_or_create_remote_chat(ws, peer, &asked);
 
@@ -327,8 +333,7 @@ impl ChannelManager {
             framed_text: framed.clone(),
             chat_id: chat.clone(),
             status: "working".into(),
-            // An older computer says nothing about it, which means off.
-            interim_messages: payload.yes("interimMessages"),
+            interim_messages,
             updated_at: now_ms(),
             ..RemoteRow::default()
         };

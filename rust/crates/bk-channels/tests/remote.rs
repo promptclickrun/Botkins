@@ -247,6 +247,31 @@ async fn a_message_that_joins_a_working_turn_gets_only_the_lines_after_it() {
     assert_eq!(joined, Ok(json!({"status": "done", "reply": "Final.", "lines": ["Two."], "turnId": "run-1"})));
 }
 
+#[tokio::test]
+async fn the_agent_is_told_what_the_asking_computer_does_with_its_lines() {
+    const OFF: &str = "\n- Only your final reply is sent to the person; lines before tool calls stay in Botkins. Put everything they need in it.";
+    const ON: &str = "\n- Each line you write before a tool call is sent to the person as its own iMessage right away.";
+    // The first turn makes the chat, and the second finds it with the setting changed.
+    for settings in [[None, Some(true)], [Some(true), None], [Some(false), Some(true)], [Some(true), Some(false)]] {
+        let world = World::new();
+        for (at, setting) in settings.into_iter().enumerate() {
+            let mut payload = submit(["11111111-2222-4333-8444-555555555555", ID][at], "hello");
+            if let Some(setting) = setting {
+                payload.put("interimMessages", setting);
+            }
+            ask(&world, "channel.submit", &payload).await.expect("accepted");
+            let chat = world.engine.submits.lock()[at].chat.clone();
+            let state = world.ws.read();
+            let told = world.manager.system_instructions(&state, state.chat(&chat).expect("the chat"));
+            assert_eq!(told.contains(ON), setting == Some(true), "{settings:?}, turn {at}: {told}");
+            assert_eq!(told.contains(OFF), setting != Some(true), "{settings:?}, turn {at}: {told}");
+            assert!(!told.contains("This Mac's iMessage"), "the agent isn't on the Mac: {told}");
+        }
+        let submits = world.engine.submits.lock();
+        assert_eq!(submits[0].chat, submits[1].chat, "one chat");
+    }
+}
+
 /// The link to the computer the agent runs on. `old` makes that one a version that knows no interim lines.
 struct Linked {
     agents: Arc<World>,
