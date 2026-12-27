@@ -104,16 +104,29 @@ fn lacks(state: &State, chat: &Chat, policy: bool) -> Option<Lacks> {
     (!cold.is_empty()).then_some(Lacks::Steps(cold))
 }
 
-/// Whether `seen` has all that a digest reads, and none of it was changed by `now`. So what was read of it from disk, however
-/// late, was read before any change.
-fn still_whole(seen: &State, now: &State, chat: &str, policy: bool) -> bool {
-    let (Some(then), Some(chat)) = (seen.chat(chat), now.chat(chat)) else { return false };
-    if then.messages.version() != chat.messages.version() || lacks(seen, then, policy).is_some() {
-        return false;
+/// Eviction drops pages from the live state, not from a snapshot we keep. Free reads can reuse a complete snapshot.
+/// Once we read a page per guard, keep even a partial one so eviction cannot undo the last read.
+fn resume(seen: Arc<State>, now: &State, chat: &Chat, policy: bool, paged: bool) -> Option<(Arc<State>, Option<Lacks>)> {
+    let then = seen.chat(&chat.id)?;
+    if then.messages.version() != chat.messages.version() {
+        return None;
     }
-    let (before, turns) = (turns_of(seen, then, policy), turns_of(now, chat, policy));
-    let mut asked = then.messages.iter().filter_map(|message| turn_of(&before, message));
-    asked.all(|run| turns.get(run.id.as_str()).is_some_and(|held| held.steps.version() == run.steps.version()))
+    let missing = lacks(&seen, then, policy);
+    if !paged && missing.is_some() {
+        return None;
+    }
+    // Until all messages are present we can only read another message page. Before reading or using any steps,
+    // check every referenced turn. A turn may have appeared or disappeared without a change to its message.
+    if !policy && !matches!(missing, Some(Lacks::Messages)) {
+        let (before, turns) = (turns_of(&seen, then, policy), turns_of(now, chat, policy));
+        let version = |run: &Run| run.steps.version();
+        for message in &then.messages {
+            if turn_of(&before, message).map(version) != turn_of(&turns, message).map(version) {
+                return None;
+            }
+        }
+    }
+    Some((seen, missing))
 }
 
 /// Reads what is lacked with the state free, for the rows as they are to keep. Rows that change while they are read don't
@@ -133,25 +146,23 @@ fn read_free(ws: &Workspace, seen: &State, chat: &Chat, lacks: &Lacks) {
     }
 }
 
-/// Reads one page of what is lacked with the state held. It stays however fast the chat changes, and a write waits for that
-/// page at most.
-fn read_held(ws: &Workspace, chat: &str, lacks: &Lacks) {
-    let state = ws.read();
+/// Fill one page in the chosen snapshot under the same guard that checked its versions. A short read must not
+/// leave the digest retrying an absent row forever.
+fn read_held(state: &State, chat: &Chat, lacks: &Lacks) -> Result<()> {
     match lacks {
         Lacks::Messages => {
-            if let Some(chat) = state.chat(chat)
-                && let Some(at) = on_disk(&chat.messages)
-            {
-                chat.messages.get(at);
+            if let Some(at) = on_disk(&chat.messages) {
+                chat.messages.get(at).ok_or_else(|| Error::new("Could not read a chat message."))?;
             }
         }
         Lacks::Steps(turns) => {
-            let mut asked = state.runs().iter().filter(|run| turns.contains(&run.id));
+            let mut asked = state.runs().iter().filter(|run| run.chat_id == chat.id && turns.contains(&run.id));
             if let Some((run, at)) = asked.find_map(|run| on_disk(&run.steps).map(|at| (run, at))) {
-                run.steps.get(at);
+                run.steps.get(at).ok_or_else(|| Error::new("Could not read a turn's steps."))?;
             }
         }
     }
+    Ok(())
 }
 
 fn refs(source: &[Value]) -> Vec<Value> {
@@ -545,6 +556,7 @@ impl Climber {
         let cap = (if wanted.is_nan() || wanted == 0.0 { 6000.0 } else { wanted }).clamp(1000.0, 12_000.0) as usize;
         let policy = self.policy_on();
         let mut loads = 0;
+        let mut paged = false;
         let mut last: Option<Arc<State>> = None;
         loop {
             let epoch = policy.then(|| self.policy.epoch());
@@ -552,28 +564,32 @@ impl Climber {
             let held = ws.read();
             let now = held.snapshot();
             let Some(chat) = self.digest_chat(ws, &now, bot, id)? else { return Ok(String::new()) };
-            let lacked = lacks(&now, chat, policy);
-            // What was read may have been let go of in the state since. The state of the last look still has it.
-            let kept = lacked.as_ref().and(last.take()).filter(|last| still_whole(last, &now, id, policy));
+            let missing = lacks(&now, chat, policy);
+            let kept = match last.take() {
+                Some(last) if missing.is_some() && !Arc::ptr_eq(&last, &now) => resume(last, &now, chat, policy, paged),
+                _ => None,
+            };
+            let (seen, missing) = kept.unwrap_or((now, missing));
+            let Some(chat) = seen.chat(id) else { continue };
+            if paged && let Some(needed) = &missing {
+                read_held(&seen, chat, needed)?;
+            }
             drop(held);
             meanwhile();
-            let seen = match (kept, lacked) {
-                (Some(kept), _) => kept,
-                (None, None) => now,
-                (None, Some(lacked)) => {
-                    if loads < FREE_LOADS {
-                        loads += 1;
-                        read_free(ws, &now, chat, &lacked);
-                    } else {
-                        read_held(ws, id, &lacked);
-                    }
-                    last = Some(now);
-                    continue;
+            if let Some(needed) = missing {
+                if loads < FREE_LOADS {
+                    loads += 1;
+                    read_free(ws, &seen, chat, &needed);
+                    last = Some(seen);
+                } else if paged {
+                    last = Some(seen);
+                } else {
+                    // Start on the next look, after giving queued writers a chance to run.
+                    paged = true;
                 }
-            };
-            // `seen` has all of it in memory, and what is in memory stays as it is: it is of one history, whatever is done to
-            // the chat from here on, and nothing more is read from disk.
-            let Some(chat) = seen.chat(id) else { continue };
+                continue;
+            }
+            // Every required row belongs to this snapshot. Formatting no longer needs the guard or the database.
             let reviewable = self.review_filter(&seen, bot);
             let turns = turns_of(&seen, chat, policy);
             let mut lines: Vec<String> = Vec::new();

@@ -224,16 +224,17 @@ fn a_rewrite_that_ends_alike_mixes_nothing() {
     assert!(out.is_ok_and(|text| text.starts_with("PERSON: fork 0\n") && !text.contains("ask ")));
 }
 
+fn short(at: usize) -> [Message; 1] {
+    let mut said = Message::new("user", format!("other {at}"), 9_000 + at as i64);
+    said.run_id = Some(format!("r{at}"));
+    [said]
+}
+
 /// Short histories come and go, and the last is a long one whose turns were never visited.
 #[test]
 fn a_long_history_that_comes_late_is_not_read_under_the_state() {
     let rig = cold(false);
     let long = rig.messages_apart();
-    let short = |at: usize| {
-        let mut said = Message::new("user", format!("other {at}"), 9_000 + at as i64);
-        said.run_id = Some(format!("r{at}"));
-        [said]
-    };
     rig.switch(&short(0));
     // The switch itself reads the long history it takes the place of, with the state held.
     #[cfg(debug_assertions)]
@@ -278,6 +279,7 @@ fn what_is_let_go_while_it_is_read_is_taken_from_the_look_before() {
 #[test]
 fn what_never_holds_still_is_read_a_page_at_a_time_with_the_state_held() {
     let rig = cold(false);
+    #[cfg(debug_assertions)]
     let mut held = Vec::new();
     let mut looks = 0;
     let out = rig.climber.digest_beside(&rig.ws, "pip", "long", &Value::from(12_000), || {
@@ -298,6 +300,63 @@ fn what_never_holds_still_is_read_a_page_at_a_time_with_the_state_held() {
         assert!(held[FREE_LOADS] == 0 && held.last() > Some(&(ASKED as u64)), "read with the state held at last");
         assert!(held.windows(2).all(|pair| pair[1] - pair[0] <= 1), "more than a page in one hold");
     }
+}
+
+/// Exhaust the free reads, then let the store evict every page after each look, even mid-turn.
+fn evict_after_each_page(rig: &Rig, mut change: impl FnMut(usize)) -> Result<String> {
+    let original = rig.messages_apart();
+    rig.switch(&short(0));
+    let store = rig.ws.store();
+    #[cfg(debug_assertions)]
+    let held = || store.message_page_reads_held() + store.step_page_reads_held();
+    #[cfg(debug_assertions)]
+    let mut previous = held();
+    let mut looks = 0;
+    let out = rig.climber.digest_beside(&rig.ws, "pip", "long", &Value::from(12_000), || {
+        looks += 1;
+        #[cfg(debug_assertions)]
+        assert!(held() - previous <= 1, "more than one page under a guard");
+        if looks < FREE_LOADS {
+            rig.switch(&short(looks));
+        } else if looks == FREE_LOADS {
+            rig.switch(&original);
+        } else {
+            change(looks - FREE_LOADS);
+            store.rest(&HashSet::new());
+        }
+        #[cfg(debug_assertions)]
+        {
+            previous = held();
+        }
+    });
+    #[cfg(debug_assertions)]
+    assert!(store.step_page_reads_held() > ASKED as u64, "the fallback read the cold steps");
+    out
+}
+
+#[test]
+fn the_digest_keeps_partial_reads_when_the_store_evicts_every_page() {
+    let out = evict_after_each_page(&cold(false), |look| {
+        // Transition, three message pages, three pages for the first turn, one per other turn, and a final look.
+        assert!(look <= ASKED + 7, "the digest lost progress at look {look}");
+    });
+    assert_eq!(out, Ok(lines(0..ASKED)));
+}
+
+#[test]
+fn a_turn_added_during_a_partial_read_is_not_skipped() {
+    let rig = cold(false);
+    rig.ws.write().retain_runs(|run| run.id != "r100");
+    rig.saved();
+    let out = evict_after_each_page(&rig, |look| {
+        assert!(look <= 2 * ASKED);
+        if look == 20 {
+            let steps = vec![failed("new".into(), "added".into())].into();
+            rig.ws.write().add_run(Run { id: "r100".into(), chat_id: "long".into(), steps, ..Run::default() });
+            rig.saved();
+        }
+    });
+    assert_eq!(out, Ok(lines(0..ASKED).replace("broke 100\n", "added\n")));
 }
 
 #[test]
