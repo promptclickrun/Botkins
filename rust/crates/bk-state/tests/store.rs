@@ -822,3 +822,65 @@ async fn a_change_copies_what_it_changes_and_only_for_a_snapshot() {
     assert_eq!(place_of("b"), beside, "a chat that nobody changed was copied");
     assert_eq!(one.chat("a").unwrap().title.as_deref(), Some("Tea"));
 }
+
+/// A board changes one task of a large collection again and again: only that one is turned into text and written. Anything
+/// else about the collection looks at all of it, and what is on disk is the same either way.
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn a_document_changed_alone_is_written_without_looking_at_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let told = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let hear = told.clone();
+    let options = Options { changed: Some(Arc::new(move |changes| hear.lock().push(changes.touches("tasks")))), ..Options::default() };
+    let store = Store::open(dir.path(), options).unwrap();
+    store.write().docs_mut(Docs::Tasks).extend((0..500).map(|at| json!({"id": format!("t{at}"), "status": "later"})));
+    let looked = |change: &dyn Fn(&mut State)| {
+        let before = store.document_texts();
+        change(&mut store.write());
+        store.document_texts() - before
+    };
+    let set = |state: &mut State, id: &str, status: &str| state.doc_mut(Docs::Tasks, id).expect("the task")["status"] = json!(status);
+    assert_eq!(looked(&|state| set(state, "t7", "working")), 1);
+    assert_eq!(
+        looked(&|state| {
+            set(state, "t7", "review");
+            set(state, "t9", "working");
+            set(state, "t7", "done");
+        }),
+        2
+    );
+    told.lock().clear();
+    assert_eq!(looked(&|state| set(state, "t9", "working")), 1);
+    assert!(told.lock().is_empty(), "what didn't differ isn't told");
+    // Changed alone and with the collection, in either order.
+    assert_eq!(
+        looked(&|state| {
+            set(state, "t1", "ready");
+            state.docs_mut(Docs::Tasks)[2]["status"] = json!("ready");
+        }),
+        500
+    );
+    assert_eq!(
+        looked(&|state| {
+            state.docs_mut(Docs::Tasks)[3]["status"] = json!("ready");
+            set(state, "t4", "ready");
+        }),
+        500
+    );
+    // A new one in front is written alone, and stays in front when the workspace is opened again.
+    assert_eq!(looked(&|state| state.add_doc_front(Docs::Tasks, json!({"id": "new", "status": "ready"}))), 1);
+    assert_eq!(
+        looked(&|state| {
+            state.add_doc_front(Docs::Tasks, json!({"id": "newer", "status": "ready"}));
+            set(state, "new", "working");
+        }),
+        2
+    );
+    assert_eq!(looked(&|state| state.docs_mut(Docs::Tasks).retain(|task| task["id"] != "newer")), 501);
+    // Another id is another document: the collection is looked through.
+    assert_eq!(looked(&|state| state.doc_mut(Docs::Tasks, "t5").expect("the task")["id"] = json!("renamed")), 501);
+    assert!(told.lock().iter().all(|tasks| *tasks) && told.lock().len() == 6);
+    let held = store.read().docs(Docs::Tasks).to_vec();
+    store.stop().await.unwrap();
+    assert_eq!(open(dir.path()).read().docs(Docs::Tasks), held);
+}

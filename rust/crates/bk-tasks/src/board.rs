@@ -634,7 +634,7 @@ impl Cx<'_> {
             }
         }
         self.tie(&mut task, &links, by);
-        self.st.docs_mut(Docs::Tasks).insert(0, task.clone());
+        self.st.add_doc_front(Docs::Tasks, task.clone());
         // A task under a project or an Epic bound to a pipeline joins it at its first stage ("task-pipelines-v1").
         // An explicit `pipelineId` (null for none) wins over the binding.
         if !epic_kind {

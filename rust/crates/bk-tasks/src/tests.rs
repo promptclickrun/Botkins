@@ -691,41 +691,126 @@ async fn one_look_at_ten_thousand_tasks_is_quick_and_writes_nothing() {
     assert!(each < Duration::from_millis(250), "a tick took {each:?}");
 }
 
-/// The board holds the state while it looks what a turn answered, and all but the end of a long chat is on disk.
+/// What a turn did before it ended, in a chat with 2,000 earlier messages.
+struct Ended {
+    name: &'static str,
+    /// When the earlier messages were said, seen from when the turn began. `None` is a message with no time.
+    earlier: Option<i64>,
+    /// When the answer was said, seen from the same moment. `None` is a turn that gave no answer.
+    answer: Option<i64>,
+    /// Messages of other turns after it.
+    later: usize,
+    status: &'static str,
+    /// The answer shows a card of its own.
+    card: bool,
+}
+
+/// The board holds the state while it looks what a turn answered, and all but the end of a long chat is on disk. The answer
+/// is found by its run, whatever the clock said, and the history around it is not read, also when there is no answer.
 #[tokio::test]
-async fn a_turn_that_ends_in_a_long_chat_has_only_its_end_read_back() {
+async fn a_turn_that_ends_in_a_long_chat_finds_its_answer_without_reading_the_history() {
+    const DAY: i64 = 86_400_000;
+    let ended = |name, earlier, answer, later, status, card| Ended { name, earlier, answer, later, status, card };
+    let cases = [
+        ended("old history", Some(-DAY), Some(1), 0, "Completed", false),
+        ended("recent history", Some(0), Some(1), 0, "Completed", false),
+        ended("undated history", None, Some(1), 0, "Completed", false),
+        ended("the clock was set back", Some(-DAY), Some(-600_001), 0, "Completed", false),
+        ended("the answer is far back", Some(0), Some(1), 400, "Completed", false),
+        ended("the answer has a card", Some(0), Some(1), 400, "Completed", true),
+        ended("no answer", None, None, 0, "Completed", false),
+        ended("stopped", None, None, 0, "Stopped", false),
+    ];
     let world = World::new(&["pip"], 1000);
-    for pipeline in [None, Some(crate::pipeline_rules::SOFTWARE_PIPELINE_ID)] {
-        let id = world.save(json!({"title": "Long one", "botId": "pip", "status": "ready", "pipelineId": pipeline}));
-        world.tasks.tick();
-        until("the task starts", || world.status(&id) == "working").await;
-        let task = world.task(&id);
-        let chat = task.text("chatId").expect("its own chat").to_owned();
-        let began = now_ms();
-        {
-            let mut state = world.ws.write();
-            let held = state.chat_mut(&chat).expect("its chat");
-            for at in 0..2000 {
-                let role = if at % 2 == 0 { "user" } else { "assistant" };
-                held.messages.push(Message::new(role, format!("Earlier {at}"), began - 86_400_000 + at));
+    for case in &cases {
+        for pipeline in [None, Some(crate::pipeline_rules::SOFTWARE_PIPELINE_ID)] {
+            let what = format!("{}, {pipeline:?}", case.name);
+            let id = world.save(json!({"title": "Long one", "botId": "pip", "status": "ready", "pipelineId": pipeline}));
+            world.tasks.tick();
+            until("the task starts", || world.status(&id) == "working").await;
+            let task = world.task(&id);
+            let chat = task.text("chatId").expect("its own chat").to_owned();
+            let run_id = format!("run-{id}");
+            let began = now_ms();
+            let answer_at = {
+                let mut state = world.ws.write();
+                let held = state.chat_mut(&chat).expect("its chat");
+                let said = |role: &str, text: String, time: Option<i64>, run: &str| {
+                    let mut message = Message::new(role, text, began);
+                    message.time = time;
+                    message.run_id = Some(run.to_owned());
+                    message
+                };
+                for at in 0..2000 {
+                    let role = if at % 2 == 0 { "user" } else { "assistant" };
+                    held.messages.push(said(role, format!("Earlier {at}"), case.earlier.map(|offset| began + offset), "an-earlier-run"));
+                }
+                let answer_at = case.answer.map(|offset| {
+                    let mut answer = said("assistant", "Done.".to_owned(), Some(began + offset), &run_id);
+                    if case.card {
+                        answer.extra.insert("actionCard".into(), json!({"title": "Pick one"}));
+                    }
+                    held.messages.push(answer);
+                    held.messages.len() - 1
+                });
+                // Neither an interim line of the run nor another turn's answer is its answer.
+                let mut interim = said("assistant", "Still at it.".to_owned(), Some(began + 2), &run_id);
+                interim.interim = Some(true);
+                held.messages.push(interim);
+                for at in 0..case.later {
+                    held.messages.push(said("assistant", format!("Later {at}"), Some(began + 3), "a-later-run"));
+                }
+                answer_at
+            };
+            // All of it is written, and the earlier pages are let go.
+            while world.ws.store().rest(&HashSet::new()) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            let mut reply = Message::new("assistant", "Done.".to_owned(), began + 1);
-            reply.run_id = Some(format!("run-{id}"));
-            held.messages.push(reply);
+            let mut run = Run { id: run_id, chat_id: chat.clone(), status: case.status.into(), task_id: Some(id.clone()), time: began, ..Run::default() };
+            assert_eq!(task.filled("stageId").is_some(), pipeline.is_some(), "a pipeline task is at its first stage: {what}");
+            if let Some(stage) = task.filled("stageId") {
+                run.extra.put("pipelineStageId", Value::from(stage));
+            }
+            let before = world.ws.store().message_page_reads();
+            world.tasks.with(&world.ws, |cx| cx.finished(&run));
+            let read = world.ws.store().message_page_reads() - before;
+            let found = case.answer.is_some() && case.status == "Completed";
+            assert_eq!(world.task(&id).text("result").unwrap_or_default(), if found { "Done." } else { "" }, "{what}");
+            // Only an answer that is no longer in memory has its own page read, and nothing else has.
+            assert_eq!(read, u64::from(found && case.later > 0), "{what}: pages read back with the state held");
+            if let (true, Some(at), true) = (found, answer_at, pipeline.is_some()) {
+                let state = world.ws.read();
+                let answer = state.chat(&chat).and_then(|chat| chat.messages.get(at)).expect("the answer");
+                assert_eq!(answer.extra.contains_key("taskSpec"), !case.card, "{what}: the spec card goes on a plain answer alone");
+            }
         }
-        // All of it is written, and the earlier pages are let go.
-        while world.ws.store().rest(&HashSet::new()) {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        let before = world.ws.store().message_page_reads();
-        let mut run = Run { id: format!("run-{id}"), chat_id: chat, status: "Completed".into(), task_id: Some(id.clone()), time: began, ..Run::default() };
-        assert_eq!(task.filled("stageId").is_some(), pipeline.is_some(), "a pipeline task is at its first stage");
-        if let Some(stage) = task.filled("stageId") {
-            run.extra.put("pipelineStageId", Value::from(stage));
-        }
-        world.tasks.with(&world.ws, |cx| cx.finished(&run));
-        let read = world.ws.store().message_page_reads() - before;
-        assert_eq!(world.task(&id).text("result"), Some("Done."), "{pipeline:?}");
-        assert!(read <= 1, "{pipeline:?}: {read} pages of a long chat were read back with the state held");
     }
+}
+
+/// The board holds the state when a turn ends and hands the task to a reviewer. Of ten thousand tasks only the one that
+/// changed is turned into text: doing that with all of them took tens of milliseconds in each write of the board.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_ends_on_a_large_board_writes_only_its_own_task() {
+    let world = World::new(&["pip", "rae"], 300);
+    crowd(&world, 10_000);
+    Feature::start(world.tasks.as_ref(), &world.ws);
+    let id = world.save(json!({"title": "Report", "botId": "pip", "orchestratorBotId": "rae", "status": "ready"}));
+    until("the task starts", || world.status(&id) == "working").await;
+    let chat = world.task(&id).text("chatId").expect("its chat").to_owned();
+    {
+        let mut state = world.ws.write();
+        let mut reply = Message::new("assistant", "Done.", now_ms());
+        reply.run_id = Some("run-report".into());
+        state.chat_mut(&chat).expect("its chat").messages.push(reply);
+        state.add_run(Run { id: "run-report".into(), chat_id: chat.clone(), status: "Completed".into(), task_id: Some(id.clone()), ..Run::default() });
+    }
+    let before = world.ws.store().document_texts();
+    let sent = world.sent().len();
+    // The turn's end, as the engine tells of it.
+    world.ws.tell(Event::Turn { chat, run: "run-report".into() });
+    assert_eq!(world.status(&id), "review");
+    assert_eq!(world.task(&id).text("result"), Some("Done."));
+    assert_eq!(world.sent().len(), sent + 1, "the reviewer is told with a turn");
+    let written = world.ws.store().document_texts() - before;
+    assert!(written <= 2, "{written} documents of ten thousand were turned into text with the state held");
 }

@@ -109,7 +109,7 @@ impl TaskNotes for Project {
 
     fn brief(&self, state: &State, task: &Value, bot: Option<&Bot>) -> String {
         let Some(ws) = self.ws.upgrade() else { return String::new() };
-        let facts = Facts::new(state, bot);
+        let facts = Facts::borrowed(state, bot);
         self.feature.notes.brief(&ws, &facts, Some(task), bot.map(|b| b.id.as_str())).unwrap_or_else(|error| {
             tracing::warn!("Could not read the task brief: {error}");
             String::new()
