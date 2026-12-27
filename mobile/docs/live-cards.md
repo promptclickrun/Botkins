@@ -252,9 +252,11 @@ The app checks the destination against synced data and scopes the ID to its orig
 Missing items and inactive views open Home. A tap never submits an answer.
 
 The small **Botkin** widget shows only the Botkin, with the eyes for its state. VoiceOver says its
-name and state. On a clear or tinted Home Screen the Botkin keeps its own colors on the system's
-glass. In Light and Dark modes the glass has a dark backing because iOS doesn’t show the wallpaper
-through the widget. **Show its plan** applies only to the medium size.
+name and state. Choose **Clear** in Home Screen customization to see the wallpaper through the
+widget. In **Clear** and **Tinted**, iOS supplies the background and the Botkin keeps its own colors.
+In **Default** and **Dark**, iOS gives the widget an opaque base. The widget reflects the Botkin’s
+colors on it and adjusts automatically to the appearance. **Show its plan** applies only to the
+medium size.
 
 Widgets read a snapshot the app writes to its App Group (`group.app.botkins.mobile`,
 `widgets.json`). It holds each paired computer's Botkins (looks, states, the newest chats), plans
