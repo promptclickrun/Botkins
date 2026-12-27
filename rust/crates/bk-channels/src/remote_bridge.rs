@@ -10,7 +10,7 @@ use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use bk_base::{Error, Json, Result, Value, js, json, json::number, now_ms};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::{sync::mpsc::UnboundedSender, time::Instant};
 use tokio_util::sync::CancellationToken;
 
 use crate::{adapter::NodeBridge, adapters::imessage::tier_label};
@@ -59,6 +59,9 @@ pub struct TurnAnswer {
     pub reply: String,
     pub silent: bool,
     pub turn_id: String,
+    /// The other computer would have handed this answer over had it not been asked for, and waits to hear that it
+    /// is here ([`RemoteTurns::received`]).
+    pub hands_over: bool,
 }
 
 /// What the manager needs to give a conversation to an agent on another computer.
@@ -73,8 +76,16 @@ pub trait RemoteTurns: Send + Sync {
     /// tells of goes to `lines` once, in order, as soon as it is known. A `payload` with an `id` is
     /// asked for by it.
     async fn run_turn(&self, host: &str, payload: Value, lines: UnboundedSender<String>, cancel: &CancellationToken) -> Result<TurnAnswer>;
-    /// Hands a computer with a channel a reply that a bot here had after its first one (`channel.later`).
-    /// Gives its answer.
+    /// Tells the computer that ran a turn that its answer is here.
+    async fn received(&self, _host: &str, _turn: &str) -> Result<()> {
+        Ok(())
+    }
+    /// How long a computer with a channel may go without asking after a turn before the answer is handed to it.
+    fn quiet_after(&self) -> Duration {
+        Duration::from_secs(60)
+    }
+    /// Hands a computer with a channel a reply that it doesn't ask for: one that a bot here had after its first one,
+    /// or the first one when it stopped asking (`channel.later`). Gives its answer.
     async fn later(&self, _host: &str, _payload: Value) -> Result<Value> {
         Err(Error::new("Remote host teamwork transport is unavailable on this computer."))
     }
@@ -129,18 +140,33 @@ fn label(host: &PeerHost) -> String {
 /// How long the bridge waits and polls.
 #[derive(Clone, Copy, Debug)]
 pub struct Timing {
+    /// The pause between two questions about a turn in its first seconds, and after them.
     pub poll_ms: u64,
     pub max_poll_ms: u64,
+    /// The longest pause, for a turn that takes long.
+    pub slow_poll_ms: u64,
     pub retry_base_ms: u64,
     pub max_retry_ms: u64,
-    pub timeout_ms: u64,
+    /// How long it goes on trying a computer it can't reach. A turn that works is never given up for its length.
+    pub offline_ms: u64,
     /// The longest pause between two tries to hand over a later reply.
     pub later_max_ms: u64,
+    /// How long a turn isn't asked about before its answer is handed over. Longer than `slow_poll_ms`.
+    pub quiet_ms: u64,
 }
 
 impl Default for Timing {
     fn default() -> Self {
-        Self { poll_ms: 1000, max_poll_ms: 2500, retry_base_ms: 1500, max_retry_ms: 15_000, timeout_ms: 10 * 60_000, later_max_ms: 5 * 60_000 }
+        Self {
+            poll_ms: 1000,
+            max_poll_ms: 2500,
+            slow_poll_ms: 15_000,
+            retry_base_ms: 1500,
+            max_retry_ms: 15_000,
+            offline_ms: 10 * 60_000,
+            later_max_ms: 5 * 60_000,
+            quiet_ms: 60_000,
+        }
     }
 }
 
@@ -154,6 +180,14 @@ impl Timing {
             ..default
         }
     }
+
+    /// The pause before a turn is asked about again: the longer it has worked, the longer.
+    fn poll_after(&self, working: Duration) -> u64 {
+        if working <= Duration::from_secs(5) {
+            return self.poll_ms;
+        }
+        u64::try_from(working.as_millis() / 40).unwrap_or(u64::MAX).min(self.slow_poll_ms).max(self.max_poll_ms)
+    }
 }
 
 /// The remote-turn bridge over the peer link.
@@ -165,6 +199,14 @@ pub struct PeerRemoteTurns {
 impl PeerRemoteTurns {
     pub fn new(peers: Arc<dyn Peers>, timing: Timing) -> Self {
         Self { peers, timing }
+    }
+
+    async fn linked(&self, host_id: &str) -> Result<PeerHost> {
+        if !self.peers.available() {
+            return Err(Error::new("Remote host teamwork transport is unavailable on this computer."));
+        }
+        let host = self.peers.hosts(true).await?.into_iter().find(|host| host.server_id == host_id);
+        host.ok_or_else(|| Error::new(format!("Remote computer \"{host_id}\" is not linked to this account.")))
     }
 }
 
@@ -214,38 +256,39 @@ impl RemoteTurns for PeerRemoteTurns {
         }
         let timing = self.timing;
         let id = payload.text("id").map_or_else(bk_base::uuid, str::to_owned);
-        let started = now_ms();
-        let deadline = started + timing.timeout_ms as i64;
+        let started = Instant::now();
         let mut host: Option<PeerHost> = None;
         let mut submitted = false;
         let mut retry = 0u64;
+        // Since when the other computer can't be reached.
+        let mut away: Option<Instant> = None;
 
-        // Waits, but never past the deadline, and gives the turn up when told to.
+        // Waits, and gives the turn up when told to.
         macro_rules! pause {
             ($ms:expr) => {{
-                let remaining = deadline - now_ms();
-                if remaining <= 0 {
-                    cancel_best_effort(peers, host.as_ref(), submitted, &id).await;
-                    return Err(Error::new(format!(
-                        "Remote agent on {} timed out before replying.",
-                        host.as_ref().map_or(host_id, |host| if host.name.is_empty() { host_id } else { host.name.as_str() })
-                    )));
-                }
-                let wait = Duration::from_millis($ms.min(remaining as u64));
                 tokio::select! {
                     () = cancel.cancelled() => {
                         cancel_best_effort(peers, host.as_ref(), submitted, &id).await;
                         return Err(aborted());
                     }
-                    () = tokio::time::sleep(wait) => {}
+                    () = tokio::time::sleep(Duration::from_millis($ms)) => {}
                 }
+            }};
+        }
+        // Tries a computer that can't be reached again, less and less often. After too long it stops asking and
+        // cancels nothing: a turn that got there goes on, and its answer is handed over.
+        macro_rules! try_again {
+            () => {{
+                if away.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(timing.offline_ms) {
+                    let name = host.as_ref().map(|host| host.name.as_str()).filter(|name| !name.is_empty()).unwrap_or(host_id);
+                    return Err(Error::new(format!("Stopped waiting for the remote agent on {name}: that computer couldn't be reached.")));
+                }
+                retry = timing.max_retry_ms.min(timing.retry_base_ms.max(retry * 2));
+                pause!(retry);
             }};
         }
 
         while host.is_none() {
-            if now_ms() >= deadline {
-                return Err(Error::new(format!("Remote agent on {host_id} timed out before replying.")));
-            }
             match peers.hosts(true).await {
                 Ok(hosts) => {
                     host = hosts.into_iter().find(|candidate| candidate.server_id == host_id);
@@ -253,25 +296,18 @@ impl RemoteTurns for PeerRemoteTurns {
                         return Err(Error::new(format!("Remote computer \"{host_id}\" is not linked to this account.")));
                     }
                     retry = 0;
+                    away = None;
                 }
-                Err(error) if offline(&error) => {
-                    retry = timing.max_retry_ms.min(timing.retry_base_ms.max(retry * 2));
-                    pause!(retry);
-                }
+                Err(error) if offline(&error) => try_again!(),
                 Err(error) => return Err(error),
             }
         }
         let known = host.clone().unwrap_or_else(|| PeerHost { server_id: host_id.to_owned(), name: String::new(), pin: None });
         let name = if known.name.is_empty() { host_id.to_owned() } else { known.name.clone() };
-        let host_ref = Some(&known);
 
         let mut operation = "channel.submit";
         let mut told = 0;
         let state = loop {
-            if now_ms() >= deadline {
-                cancel_best_effort(peers, host_ref, submitted, &id).await;
-                return Err(Error::new(format!("Remote agent on {name} timed out before replying.")));
-            }
             let sent = if operation == "channel.submit" {
                 submitted = true;
                 let mut body = json!({"id": id});
@@ -285,12 +321,12 @@ impl RemoteTurns for PeerRemoteTurns {
             let state = match sent {
                 Ok(answer) => {
                     retry = 0;
+                    away = None;
                     answer
                 }
                 Err(error) if offline(&error) => {
                     // Retrying `channel.submit` with the same id is idempotent on the receiver.
-                    retry = timing.max_retry_ms.min(timing.retry_base_ms.max(retry * 2));
-                    pause!(retry);
+                    try_again!();
                     continue;
                 }
                 Err(error) => return Err(error),
@@ -303,7 +339,7 @@ impl RemoteTurns for PeerRemoteTurns {
             told = told.max(so_far.len());
             if matches!(state.text("status"), Some("pending" | "working")) {
                 operation = "channel.status";
-                pause!(if now_ms() - started > 5000 { timing.max_poll_ms } else { timing.poll_ms });
+                pause!(timing.poll_after(started.elapsed()));
                 continue;
             }
             break state;
@@ -321,16 +357,22 @@ impl RemoteTurns for PeerRemoteTurns {
                 reply: state.text("reply").unwrap_or_default().to_owned(),
                 silent: state.truthy("silent"),
                 turn_id: state.text("turnId").map_or_else(|| id.clone(), str::to_owned),
+                hands_over: state.truthy("handOver"),
             }),
         }
     }
 
+    async fn received(&self, host_id: &str, turn: &str) -> Result<()> {
+        let host = self.linked(host_id).await?;
+        self.peers.call(&host.server_id, "channel.status", json!({"id": turn, "got": true}), host.pin.as_deref()).await.map(drop)
+    }
+
+    fn quiet_after(&self) -> Duration {
+        Duration::from_millis(self.timing.quiet_ms)
+    }
+
     async fn later(&self, host_id: &str, payload: Value) -> Result<Value> {
-        if !self.peers.available() {
-            return Err(Error::new("Remote host teamwork transport is unavailable on this computer."));
-        }
-        let host = self.peers.hosts(true).await?.into_iter().find(|host| host.server_id == host_id);
-        let Some(host) = host else { return Err(Error::new(format!("Remote computer \"{host_id}\" is not linked to this account."))) };
+        let host = self.linked(host_id).await?;
         self.peers.call(&host.server_id, "channel.later", payload, host.pin.as_deref()).await
     }
 

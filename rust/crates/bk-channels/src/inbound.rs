@@ -608,8 +608,6 @@ impl ChannelManager {
 
         let cancel = CancellationToken::new();
         let number = self.next_number();
-        self.remote.lock().outbound.entry(id.clone()).or_default().push((number, cancel.clone()));
-
         let mut payload = json!({
             "connectionId": conn.at("id"),
             "kind": conn.at("kind"),
@@ -631,8 +629,14 @@ impl ChannelManager {
         let turn = bk_base::uuid();
         payload["id"] = json!(turn);
         payload["later"] = json!(true);
+        // So is the first reply, should this computer stop asking for it.
+        payload["handOver"] = json!(true);
         self.note_asked(ws, conn, event, &turn);
-        self.remote.lock().sending.insert(turn.clone());
+        {
+            let mut remote = self.remote.lock();
+            remote.sending.insert(turn.clone());
+            remote.outbound.entry(id.clone()).or_default().push((number, cancel.clone(), turn.clone()));
+        }
         // The channel is here, so this computer says who wrote: without the flag it wasn't the person.
         if owner {
             payload["owner"] = json!(true);
@@ -649,16 +653,31 @@ impl ChannelManager {
             // The lines go out beside the polling, and all of them before the reply.
             let (lines, mut arriving) = mpsc::unbounded_channel::<String>();
             let send_lines = async {
+                let mut at = 0;
                 while let Some(line) = arriving.recv().await {
-                    if !cancel.is_cancelled() && may_send() {
+                    if !cancel.is_cancelled() && may_send() && manager.claim_first(&ws, &turn, Some(at)).await {
                         manager.send_remote_text(&conn, &to, &line, "interim_sent", "").await;
                     }
+                    at += 1;
                 }
             };
-            let (answer, ()) = tokio::join!(remote.run_turn(&host, payload, lines, &cancel), send_lines);
+            // A computer that stops asks no more and cancels nothing: the other one goes on and hands the reply over.
+            let closing = ws.closing().clone();
+            let asking = async {
+                tokio::select! {
+                    biased;
+                    () = closing.cancelled() => None,
+                    answer = remote.run_turn(&host, payload, lines, &cancel) => Some(answer),
+                }
+            };
+            let (answer, ()) = tokio::join!(asking, send_lines);
+            let Some(answer) = answer else { return };
+            let mut hands_over = false;
             match answer {
                 Ok(answer) => {
-                    if !answer.silent && !js::trim(&answer.reply).is_empty() && may_send() {
+                    hands_over = answer.hands_over;
+                    let fresh = manager.claim_first(&ws, &turn, None).await;
+                    if fresh && !answer.silent && !js::trim(&answer.reply).is_empty() && may_send() {
                         manager.send_remote_text(&conn, &to, &answer.reply, "reply_sent", &answer.turn_id).await;
                     }
                 }
@@ -674,13 +693,19 @@ impl ChannelManager {
                 }
             }
             manager.stop_typing(&key);
-            let mut remote = manager.remote.lock();
-            remote.sending.remove(&turn);
-            if let Some(turns) = remote.outbound.get_mut(conn.text("id").unwrap_or_default()) {
-                turns.retain(|(held, _)| *held != number);
-                if turns.is_empty() {
-                    remote.outbound.remove(conn.text("id").unwrap_or_default());
+            {
+                let mut remote = manager.remote.lock();
+                remote.sending.remove(&turn);
+                if let Some(turns) = remote.outbound.get_mut(conn.text("id").unwrap_or_default()) {
+                    turns.retain(|(held, ..)| *held != number);
+                    if turns.is_empty() {
+                        remote.outbound.remove(conn.text("id").unwrap_or_default());
+                    }
                 }
+            }
+            if hands_over {
+                // Lost, it is handed over once more and found to be here already.
+                let _ = remote.received(&host, &turn).await;
             }
         });
         Outcome { decision: "allowed".into(), remote_host_id: Some(host_for_outcome), pending: Some(pending), ..Outcome::default() }
@@ -793,6 +818,7 @@ impl ChannelManager {
         row.updated_at = now_ms();
         drop(remote);
         later::note_handed(ws, run_id, &fresh.iter().map(|said| said.index).collect::<Vec<_>>());
+        self.wake_later();
     }
 
     /// Called when a turn commits text before a tool call. With interim messages on for the
@@ -873,8 +899,11 @@ impl ChannelManager {
         if json::truthy(finished.channel.at("remoteHostId")) {
             if !self.finish_remote_turn(chat_id, run_id, &finished) {
                 self.keep_late_reply(ws, chat_id, run_id, &finished);
-            } else if let Some(run) = ws.write().run_mut(run_id) {
-                run.extra.put(later::ANSWERED, true);
+            } else {
+                if let Some(run) = ws.write().run_mut(run_id) {
+                    run.extra.put(later::ANSWERED, true);
+                }
+                self.wake_later();
             }
             return;
         }

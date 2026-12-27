@@ -1,16 +1,21 @@
-//! What a turn says after its channel message was answered (a helper's, teammate's or task's late result) when the bot
-//! is on another computer than the channel. On one computer every finished turn is answered where it is.
+//! What the computer with a channel doesn't ask for, when the bot is on another computer: what a turn says after its
+//! channel message was answered (a helper's, teammate's or task's late result), and the first answer itself when that
+//! computer stopped asking for it (it restarted, or couldn't reach the bot's computer). On one computer every finished
+//! turn is answered where it is.
 //!
 //! The bot's computer keeps such a reply until the computer with the channel has taken it (`channel.later`), so it
 //! survives a restart of either one and waits while the other is away. It names the channel message the reply goes on
 //! with, never a destination: the computer with the channel keeps its own record of the messages it gave out and sends
 //! to where that message came from, so a conversation that never wrote can't be written to.
 //!
+//! The first answer goes this way only when nobody has asked for it in a while, and the computer with the channel
+//! keeps what it has of it, so none of it is sent twice. It takes none while it still asks.
+//!
 //! Nothing is asked of anybody while no reply waits. A version from before this neither says that it takes later
-//! replies (`later` of `channel.submit`) nor sends any.
+//! replies (`later` of `channel.submit`) or the first answer (`handOver`) nor sends any.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Weak},
     time::{Duration, Instant},
 };
@@ -26,7 +31,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     audit::Record,
     inbound::{Finished, run_messages},
-    manager::{ChannelManager, Reply},
+    manager::{ChannelManager, RemoteRow, Reply},
     remote::{RemotePeer, TURN_ID},
     remote_bridge::{OFFLINE_CODE, RemoteTurns},
     security::is_framed,
@@ -59,6 +64,88 @@ pub(crate) struct Later {
     /// What didn't take a reply: how often it was tried, and when to try again. A computer that can't be reached is
     /// held under `(host, "")`, one conversation there that isn't ready under `(host, chat)`.
     waits: Mutex<HashMap<(String, String), (u32, Instant)>>,
+}
+
+/// One reply kept for the computer with the channel.
+struct Kept {
+    id: String,
+    text: String,
+    line: bool,
+    /// It is of the first answer to the message, and of an interim line of it, which one.
+    first: bool,
+    number: Option<usize>,
+}
+
+impl RemoteRow {
+    /// Whether it has something of an answer that the asking computer may not have and that isn't kept for it yet.
+    pub(crate) fn owes(&self) -> bool {
+        self.asker.as_ref().is_some_and(|asker| {
+            self.status != "cancelled" && (self.lines.len() > asker.lines || (self.status == "done" && !asker.reply && !self.reply.is_empty()))
+        })
+    }
+
+    /// Takes what [`Self::owes`], to be kept: the lines in order, then the reply.
+    fn take_owed(&mut self) -> Vec<Kept> {
+        let Some(asker) = &mut self.asker else { return Vec::new() };
+        let mut out: Vec<Kept> = self
+            .lines
+            .iter()
+            .enumerate()
+            .skip(asker.lines)
+            .map(|(at, line)| Kept { id: reply_id(&self.id, &format!("first {at}")), text: line.clone(), line: true, first: true, number: Some(at) })
+            .collect();
+        asker.lines = self.lines.len();
+        if self.status == "done" && !asker.reply && !self.reply.is_empty() {
+            asker.reply = true;
+            out.push(Kept { id: reply_id(&self.id, "first"), text: self.reply.clone(), line: false, first: true, number: None });
+        }
+        out
+    }
+}
+
+/// Adds to the replies that wait for the computer `host`, for the message `turn`.
+fn append(state: &mut State, host: &str, turn: &str, chat: &str, replies: Vec<Kept>) {
+    let waiting = list_mut(state, WAITING);
+    for reply in replies {
+        if waiting.iter().any(|held| held.text("id") == Some(&reply.id)) {
+            continue;
+        }
+        let mut row = json!({"id": reply.id, "host": host, "turn": turn, "chat": chat, "text": js::head(&reply.text, LONGEST_REPLY), "at": now_ms()});
+        if reply.line {
+            row.put("line", true);
+        }
+        if reply.first {
+            row.put("first", true);
+        }
+        if let Some(number) = reply.number {
+            row.put("number", number as i64);
+        }
+        waiting.push(row);
+    }
+    let over = waiting.len().saturating_sub(MOST_WAITING);
+    waiting.drain(..over);
+}
+
+/// Notes on the record of a message what of its first answer goes out: the interim line `line`, or the reply. False
+/// when it went out before, and nothing when there is no record.
+fn mark_first(state: &mut State, turn: &str, line: Option<u64>) -> Option<bool> {
+    let held = list_mut(state, ASKED).iter_mut().find(|held| held.text("turn") == Some(turn))?;
+    Some(match line {
+        Some(at) => {
+            let fresh = held.whole("told").is_none_or(|told| at as i64 >= told);
+            if fresh {
+                held.put("told", at as i64 + 1);
+            }
+            fresh
+        }
+        None => {
+            let fresh = !held.yes("answered");
+            if fresh {
+                held.put("answered", true);
+            }
+            fresh
+        }
+    })
 }
 
 fn list_mut<'a>(state: &'a mut State, key: &str) -> &'a mut Vec<Value> {
@@ -140,7 +227,8 @@ impl ChannelManager {
         let interim_messages = finished.channel.yes("interimMessages");
         let text = self.scrub_text(&self.reply_text(chat_id, run_id, &said, interim_messages));
         if !text.is_empty() {
-            self.keep_for(ws, &host, &turn, chat_id, vec![(reply_id(run_id, "reply"), text, false)]);
+            let reply = Kept { id: reply_id(run_id, "reply"), text, line: false, first: false, number: None };
+            self.keep_for(ws, &host, &turn, chat_id, vec![reply]);
         }
         if let Some(run) = ws.write().run_mut(run_id) {
             run.extra.put(ANSWERED, true);
@@ -155,8 +243,16 @@ impl ChannelManager {
         let Some((host, turn)) = self.late_destination(ws, chat_id, run_id, finished) else { return };
         let fresh: Vec<_> =
             self.take_fresh_interims(chat_id, run_id, &finished.said).into_iter().filter(|said| !finished.handed.contains(&said.index)).collect();
-        let lines: Vec<(String, String, bool)> =
-            fresh.iter().map(|said| (reply_id(run_id, &said.index.to_string()), self.scrub_text(js::trim(&said.text)), true)).collect();
+        let lines: Vec<Kept> = fresh
+            .iter()
+            .map(|said| Kept {
+                id: reply_id(run_id, &said.index.to_string()),
+                text: self.scrub_text(js::trim(&said.text)),
+                line: true,
+                first: false,
+                number: None,
+            })
+            .collect();
         if !lines.is_empty() {
             note_handed(ws, run_id, &fresh.iter().map(|said| said.index).collect::<Vec<_>>());
             self.keep_for(ws, &host, &turn, chat_id, lines);
@@ -177,25 +273,43 @@ impl ChannelManager {
         (!unwanted).then_some((host, turn))
     }
 
-    /// Keeps replies, `(id, text, is an interim line)`, until the computer `host` takes them.
-    fn keep_for(&self, ws: &Workspace, host: &str, turn: &str, chat: &str, replies: Vec<(String, String, bool)>) {
+    /// Keeps replies until the computer `host` takes them. What is left of the message's first answer goes before
+    /// them, asked for or not.
+    fn keep_for(&self, ws: &Workspace, host: &str, turn: &str, chat: &str, replies: Vec<Kept>) {
         {
             let mut state = ws.write();
-            let waiting = list_mut(&mut state, WAITING);
-            for (id, text, line) in replies {
-                if waiting.iter().any(|held| held.text("id") == Some(&id)) {
-                    continue;
+            for row in self.remote.lock().rows.values_mut() {
+                if row.id == turn && row.asker.as_ref().is_some_and(|asker| asker.host == host) {
+                    let owed = row.take_owed();
+                    append(&mut state, host, turn, &row.chat_id, owed);
                 }
-                let mut row = json!({"id": id, "host": host, "turn": turn, "chat": chat, "text": js::head(&text, LONGEST_REPLY), "at": now_ms()});
-                if line {
-                    row.put("line", true);
-                }
-                waiting.push(row);
             }
-            let over = waiting.len().saturating_sub(MOST_WAITING);
-            waiting.drain(..over);
+            append(&mut state, host, turn, chat, replies);
         }
+        self.wake_later();
+    }
+
+    pub(crate) fn wake_later(&self) {
         self.later.wake.notify_one();
+    }
+
+    /// Keeps the first answers that nobody has asked for in `quiet`. Gives how long until the next one is due.
+    fn keep_unasked(&self, ws: &Workspace, quiet: Duration) -> Option<Duration> {
+        let due = |row: &RemoteRow| row.owes() && row.asker.as_ref().is_some_and(|asker| asker.heard.elapsed() >= quiet);
+        // The state is taken only when there is something to keep, and always before the rows.
+        if self.remote.lock().rows.values().any(due) {
+            let mut state = ws.write();
+            let mut remote = self.remote.lock();
+            // All that a chat has goes together, so that it arrives in the order of its messages.
+            let chats: HashSet<String> = remote.rows.values().filter(|row| due(row)).map(|row| row.chat_id.clone()).collect();
+            for row in remote.rows.values_mut().filter(|row| row.owes() && chats.contains(&row.chat_id)) {
+                let Some(host) = row.asker.as_ref().map(|asker| asker.host.clone()) else { continue };
+                let owed = row.take_owed();
+                append(&mut state, &host, &row.id, &row.chat_id, owed);
+            }
+        }
+        let remote = self.remote.lock();
+        remote.rows.values().filter(|row| row.owes()).filter_map(|row| row.asker.as_ref()).map(|asker| quiet.saturating_sub(asker.heard.elapsed())).min()
     }
 
     /// Chats that are deleted take their waiting replies with them.
@@ -215,11 +329,13 @@ impl ChannelManager {
         let Some(remote) = self.ports.remote.clone() else { return };
         loop {
             let Some(open) = ws.upgrade() else { return };
+            let unasked = self.keep_unasked(&open, remote.quiet_after());
             // A reply that is on its way when the host stops stays on the list.
             let next = tokio::select! {
                 () = closing.cancelled() => return,
                 next = self.hand_over_due(&open, &*remote) => next,
             };
+            let next = [unasked, next].into_iter().flatten().min();
             drop(open);
             let pause = async {
                 match next {
@@ -266,8 +382,10 @@ impl ChannelManager {
                 Some(left) => left,
                 None => {
                     let mut payload = json!({"id": head.at("id"), "turn": head.at("turn"), "text": head.at("text")});
-                    if head.yes("line") {
-                        payload.put("line", true);
+                    for part in ["line", "first", "number"] {
+                        if let Some(value) = head.get(part) {
+                            payload.put(part, value.clone());
+                        }
                     }
                     let answer = remote.later(&host, payload).await;
                     let taken = matches!(answer.as_ref().ok().and_then(|answer| answer.text("status")), Some("done" | "refused"));
@@ -321,14 +439,34 @@ impl ChannelManager {
         asked.drain(..over);
     }
 
+    /// Notes that what `line` says of a message's first answer (an interim line, else the reply) is sent now, and
+    /// saves it first, so that the same handed over later isn't sent again. False when it went out already.
+    pub(crate) async fn claim_first(&self, ws: &Arc<Workspace>, turn: &str, line: Option<u64>) -> bool {
+        let fresh = mark_first(&mut ws.write(), turn, line).unwrap_or(true);
+        if let Err(error) = ws.store().flush().await {
+            tracing::warn!("a channel reply could not be noted: {}", error.message());
+        }
+        fresh
+    }
+
+    /// A message this computer gave up (the connection was paused, removed or started again) gets no reply later.
+    pub(crate) fn give_up_asked(&self, turn: &str) {
+        let Ok(ws) = self.workspace() else { return };
+        let mut state = ws.write();
+        if let Some(held) = list_mut(&mut state, ASKED).iter_mut().find(|held| held.text("turn") == Some(turn)) {
+            held.put("dropped", true);
+        }
+    }
+
     /// A removed connection takes its record with it.
     pub(crate) fn forget_asked(&self, state: &mut State, connection: &str) {
         remove_where(state, ASKED, |held| held.text("connection") == Some(connection));
     }
 
-    /// `channel.later`: a reply that a bot elsewhere had after its first one. It goes to where the message it goes on
-    /// with came from, once, while that connection is on and still that bot's. The answer's status is "done",
-    /// "refused" (it will never be sent) or "working" (ask again).
+    /// `channel.later`: a reply that a bot elsewhere had after its first one, or its first one (`first`) when this
+    /// computer stopped asking. It goes to where the message it goes on with came from, once, while that connection is
+    /// on and still that bot's. The answer's status is "done", "refused" (it will never be sent) or "working" (ask
+    /// again).
     pub(crate) async fn take_later(&self, ws: &Arc<Workspace>, peer: &RemotePeer, id: &str, payload: &Value) -> Result<Value> {
         let turn = payload.text("turn").unwrap_or_default().to_owned();
         let text = payload.text("text").unwrap_or_default().to_owned();
@@ -338,15 +476,26 @@ impl ChannelManager {
         let status = |status: &str| Ok(json!({"status": status}));
         let asked = list(&ws.read(), ASKED).iter().find(|held| held.text("turn") == Some(&turn) && held.text("host") == Some(&peer.server_id)).cloned();
         let Some(asked) = asked else { return status("refused") };
-        if asked.list("taken").iter().any(|held| held.as_str() == Some(id)) {
-            return status("done");
-        }
-        if asked.list("taken").len() >= MOST_TAKEN {
+        if asked.yes("dropped") {
             return status("refused");
         }
-        // Never before the first reply to that message.
+        let first = payload.yes("first");
+        let line = payload.yes("line");
+        let number = payload.at("number").as_u64().filter(|_| first && line);
+        if !first {
+            if asked.list("taken").iter().any(|held| held.as_str() == Some(id)) {
+                return status("done");
+            }
+            if asked.list("taken").len() >= MOST_TAKEN {
+                return status("refused");
+            }
+        }
+        // Never beside the asking, nor before the first reply to that message.
         if self.remote.lock().sending.contains(&turn) {
             return status("working");
+        }
+        if first && number.map_or_else(|| asked.yes("answered"), |at| asked.whole("told").is_some_and(|told| (at as i64) < told)) {
+            return status("done");
         }
         let connection = asked.text("connection").unwrap_or_default().to_owned();
         let to = Reply {
@@ -376,14 +525,15 @@ impl ChannelManager {
             });
             return status("refused");
         }
-        let line = payload.yes("line");
         let wanted = !line || interim_sends_live(&conn);
         // A connection that is on but not up yet (this computer just started) takes it a moment later.
         if wanted && self.live(&connection).is_none() {
             return status("working");
         }
         // Marked and saved before it goes out, so a restart in the middle never sends it twice.
-        let marked = {
+        let marked = if first {
+            mark_first(&mut ws.write(), &turn, number).unwrap_or(false)
+        } else {
             let mut state = ws.write();
             let held = list_mut(&mut state, ASKED).iter_mut().find(|held| held.text("turn") == Some(&turn));
             held.is_some_and(|held| {
