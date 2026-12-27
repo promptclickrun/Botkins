@@ -175,6 +175,10 @@ fn rename(from: &Path, to: &Path) -> Result<()> {
     std::fs::rename(from, to).map_err(|error| Error::new(error.to_string()))
 }
 
+fn replace_link(next: &Path, current: &Path, kept: &Path) -> Result<()> {
+    fsx::replace_link(next, current, kept).map_err(|error| Error::new(error.to_string()))
+}
+
 /// Unpacks a verified archive next to the version in use, makes it the one in use and restarts the
 /// service. Undoes all of it when the new service doesn't stay up for the health window.
 pub async fn perform_update(update: &Update<'_>) -> Result<()> {
@@ -228,7 +232,7 @@ pub async fn perform_update(update: &Update<'_>) -> Result<()> {
         rename(&stage, &target)?;
         installed = true;
         step(update, Step::Placed)?;
-        rename(&temp.join("next"), update.current_link)?;
+        replace_link(&temp.join("next"), update.current_link, &temp.join("replaced"))?;
         switched = true;
         step(update, Step::Switched)?;
         call(update.runner, update.systemctl, &["restart", update.service]).await?;
@@ -263,7 +267,7 @@ pub async fn perform_update(update: &Update<'_>) -> Result<()> {
             return outcome;
         }
         if switched {
-            rename(&temp.join("previous"), update.current_link)?;
+            replace_link(&temp.join("previous"), update.current_link, &temp.join("failed"))?;
             let _ = update.runner.run(update.systemctl, &["reset-failed".to_owned(), update.service.to_owned()], None).await;
             call(update.runner, update.systemctl, &["restart", update.service]).await?;
         }

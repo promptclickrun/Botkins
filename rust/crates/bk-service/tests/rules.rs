@@ -381,12 +381,22 @@ async fn the_desktop_helper_leaves_a_version_that_starts_after_a_crash_at_any_st
         std::fs::write(&archive, tarball(&desktop_files("1.1.0"))).expect("an archive");
         let calls = Calls::default();
         let die = move |now: helper::Step| now != step;
+        let replaced = inode(&root.join("current"));
         let _ = update(&root, &archive, "1.1.0", &calls, Some(&die)).await;
         let target = std::fs::canonicalize(root.join("current")).expect("current resolves");
         assert!(target.join("botkins-desktop").is_file(), "{step:?}: the program is there");
         let want = if matches!(step, helper::Step::Unpacked | helper::Step::Placed) { "botkins-desktop-1.0.0" } else { "botkins-desktop-1.1.0" };
         assert_eq!(target.file_name().expect("a name").to_string_lossy(), want, "{step:?}");
+        // The link that was replaced is still there, so a lookup that was under way can't find it emptied.
+        if want == "botkins-desktop-1.1.0" {
+            let temp = common::listing(&root).into_iter().find(|name| name.starts_with(".update-")).expect("the update's folder");
+            assert_eq!(inode(&root.join(temp.trim_end_matches('/')).join("replaced")), replaced, "{step:?}");
+        }
     }
+}
+
+fn inode(path: &Path) -> u64 {
+    std::os::unix::fs::MetadataExt::ino(&std::fs::symlink_metadata(path).expect("it is there"))
 }
 
 struct Redirect(String);

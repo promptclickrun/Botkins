@@ -12,7 +12,7 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 use bk_care::preview::{Files, Newest};
 use bk_service::{
-    archive,
+    archive, fsx,
     install::{self, Applied, Apply, DIED, Shape, Step, Switch, is_put_back},
     release::{Gpgv, Http},
     tools::System,
@@ -304,6 +304,7 @@ async fn a_crash_after_any_step_leaves_a_version_that_starts() {
         publish(&rig.server, &rig.key, "1.1.0", tarball(&release_files("1.1.0")));
         let manager = Recorder::default();
         let die = move |now: Step| now != step;
+        let replaced = inode(&rig.old.install_root.join("current"));
         let error = apply(&rig, "1.1.0", Some(&manager), Some(&die), &rig.key.fingerprint).await;
         // (apply's own checks for leftovers don't hold after a crash: nothing cleans up. Read what's there.)
         let _ = error;
@@ -312,7 +313,21 @@ async fn a_crash_after_any_step_leaves_a_version_that_starts() {
         assert_eq!(version, folder(if switched { "1.1.0" } else { "1.0.0" }), "after {step:?}");
         // A new start finds the old folder whole, whichever it is.
         assert!(rig.old.install_root.join(folder("1.0.0")).join("bin/botkins").is_file(), "the old version is whole after {step:?}");
+        // The link that was replaced is still there, so a lookup that was under way can't find it emptied.
+        if switched {
+            assert_eq!(inode(&update_folder(&rig.old.install_root).join("replaced")), replaced, "after {step:?}");
+        }
     }
+}
+
+fn inode(path: &Path) -> u64 {
+    std::os::unix::fs::MetadataExt::ino(&std::fs::symlink_metadata(path).expect("it is there"))
+}
+
+/// The folder an update that ended midway left behind.
+fn update_folder(install_root: &Path) -> std::path::PathBuf {
+    let mut names = std::fs::read_dir(install_root).expect("root").map(|entry| entry.expect("entry"));
+    names.find(|entry| entry.file_name().to_string_lossy().starts_with(".update-")).expect("the update's folder").path()
 }
 
 #[tokio::test]
@@ -357,7 +372,8 @@ fn is_behind(path: &std::path::Path) -> std::io::Result<bool> {
 }
 
 /// Whatever is asked of the link itself, a program starts through it at any moment of a switch: a service that is
-/// started just then runs one version or the other.
+/// started just then runs one version or the other. On Linux's ext4 a lookup can read a link that is being freed as
+/// empty, so this switches as an update does, keeping each replaced link until the programs have started.
 #[test]
 fn a_program_starts_through_current_while_it_is_switched() {
     use std::os::unix::fs::symlink;
@@ -376,6 +392,8 @@ fn a_program_starts_through_current_while_it_is_switched() {
         assert!(written.expect("a program").success());
     }
     symlink("one", &current).expect("a link");
+    let kept = root.path().join("kept");
+    std::fs::create_dir(&kept).expect("a folder");
     let going = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let switching = std::thread::spawn({
         let (going, root, current) = (going.clone(), root.path().to_path_buf(), current.clone());
@@ -383,7 +401,7 @@ fn a_program_starts_through_current_while_it_is_switched() {
             let mut switches = 0;
             while going.load(std::sync::atomic::Ordering::SeqCst) {
                 symlink(if switches % 2 == 0 { "two" } else { "one" }, root.join("next")).expect("a link");
-                std::fs::rename(root.join("next"), &current).expect("one rename");
+                fsx::replace_link(&root.join("next"), &current, &kept.join(switches.to_string())).expect("one rename");
                 switches += 1;
             }
             switches
@@ -412,6 +430,10 @@ fn a_program_starts_through_current_while_it_is_switched() {
         let out = start().expect("it starts");
         assert!(out.status.success(), "{out:?}");
         said.insert(String::from_utf8_lossy(&out.stdout).trim().to_owned());
+    }
+    // A start is a few lookups and takes long, so the moment is rare. The lookup alone meets it often.
+    for _ in 0..500_000 {
+        assert!(is_behind(&current.join("bin/botkins")).expect("the program is always there"));
     }
     going.store(false, std::sync::atomic::Ordering::SeqCst);
     assert!(switching.join().expect("the switches") > 150);

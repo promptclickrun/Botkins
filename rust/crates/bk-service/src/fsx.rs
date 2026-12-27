@@ -88,6 +88,18 @@ pub fn replace_file(path: &Path, text: &str, mode: u32) -> std::io::Result<()> {
     result
 }
 
+/// Renames the link `next` over the link `current`, and keeps the replaced link under a second name, `kept`, in a
+/// folder that is taken away later.
+///
+/// Linux's ext4 empties a link when its last name goes. A lookup that goes through the link at that very moment can
+/// read it as empty, and a program that is there is then "no such file". The rename alone doesn't prevent that.
+pub fn replace_link(next: &Path, current: &Path, kept: &Path) -> std::io::Result<()> {
+    // A second name for the link itself, not for what it points at. A filesystem without hard links has none to
+    // give, and the switch goes on as a plain rename.
+    let _ = std::fs::hard_link(current, kept);
+    std::fs::rename(next, current)
+}
+
 /// Bytes as lower-case hex.
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()

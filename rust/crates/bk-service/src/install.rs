@@ -502,7 +502,7 @@ pub async fn switch_to(options: &Switch<'_>) -> Result<Switched> {
         Err(error) if error.code() == Some(DIED) => return Err(error),
         Err(error) => {
             if run.switched {
-                let _ = std::fs::rename(temp.join("previous"), &current);
+                let _ = fsx::replace_link(&temp.join("previous"), &current, &temp.join("failed"));
                 // The old version runs under the files it had. When they can't be put back, that is said: it then runs under the newer ones.
                 if let (Some(manager), true) = (options.manager, run.saved.is_some())
                     && let Err(failure) = manager.restore(&run.saved, run.written.as_deref()).await
@@ -597,7 +597,7 @@ async fn proceed(options: &Switch<'_>, top: &str, target: &Path, current: &Path,
     run.placed = true;
     keep_going(options, Step::Placed)?;
     // One rename: `current` is the old version or the new one, never neither.
-    std::fs::rename(temp.join("next"), current)?;
+    fsx::replace_link(&temp.join("next"), current, &temp.join("replaced"))?;
     run.switched = true;
     keep_going(options, Step::Switched)?;
     let to_javascript = options.back && is_javascript(options.version);
