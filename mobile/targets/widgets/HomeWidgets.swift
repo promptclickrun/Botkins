@@ -196,7 +196,7 @@ struct BotkinWidgetView: View {
       }
     }
     .containerBackground(for: .widget) {
-      if family == .systemSmall, found != nil { SmallBackdrop() } else { Color(.systemBackground) }
+      if family == .systemSmall, let found { SmallBackdrop(bot: found.bot) } else { Color(.systemBackground) }
     }
   }
 
@@ -281,10 +281,8 @@ struct SmallBotkin: View {
     face(bot, side, pixels: 448)
       .background(alignment: .bottom) {
         // A faint wash of the shell color just below the contact shadow.
-        let colors = bot.palette == "custom" ? bot.colors : botkinPaletteColors[bot.palette]
-        let reflection = colors?.first.map { Color(hex: $0) } ?? .white
         ZStack {
-          EllipticalGradient(colors: [reflection.opacity(0.24), .clear])
+          EllipticalGradient(colors: [bot.shellColor.opacity(0.24), .clear])
             .frame(width: side * 0.56, height: side * 0.09)
           EllipticalGradient(colors: [.black.opacity(0.65), .clear])
             .frame(width: side * 0.68, height: side * 0.065)
@@ -300,23 +298,34 @@ struct SmallBotkin: View {
   }
 }
 
-/// WidgetKit replaces this with its own glass on clear and tinted Home Screens. In full color the
-/// wallpaper isn't available, so give the glass a dark backing and a little reflected light.
+private extension Snapshot.Bot {
+  var faceColors: [String]? { palette == "custom" ? colors : botkinPaletteColors[palette] }
+  var shellColor: Color { faceColors?.first.map { Color(hex: $0) } ?? .white }
+  var accentColor: Color { faceColors?.dropFirst().first.map { Color(hex: $0) } ?? shellColor }
+}
+
+/// Clear and Tinted replace this whole background. Full-color widgets have an opaque system
+/// base, so bounce the Botkin's own colors through the glass instead of painting a dark tile.
 @available(iOS 17.0, *)
 struct SmallBackdrop: View {
+  let bot: Snapshot.Bot
+
   var body: some View {
-    LinearGradient(colors: [Color(hex: "#26222c"), Color(hex: "#141218"), .black, Color(hex: "#26222c")],
-                   startPoint: .topLeading, endPoint: .bottomTrailing)
-      .overlay {
-        if #available(iOS 26.0, *) {
-          Color.clear.glassEffect(.clear, in: ContainerRelativeShape())
-        }
+    ZStack {
+      LinearGradient(colors: [.primary.opacity(0.22), .primary.opacity(0.14), .primary.opacity(0.24)],
+                     startPoint: .topLeading, endPoint: .bottomTrailing)
+      EllipticalGradient(colors: [bot.accentColor.opacity(0.36), .clear], center: .topLeading, endRadiusFraction: 0.8)
+      EllipticalGradient(colors: [bot.shellColor.opacity(0.32), .clear], center: .bottomTrailing, endRadiusFraction: 0.7)
+      // A broad reflection along the bottom edge keeps the contact shadow visible in either appearance.
+      EllipticalGradient(colors: [.white.opacity(0.32), .clear], center: .init(x: 0.68, y: 0.5))
+        .frame(height: 30).frame(maxHeight: .infinity, alignment: .bottom)
+      if #available(iOS 26.0, *) {
+        Color.clear.glassEffect(.clear, in: ContainerRelativeShape())
       }
-      .overlay {
-        ContainerRelativeShape().strokeBorder(
-          LinearGradient(colors: [.white.opacity(0.26), .clear, .white.opacity(0.16)],
-                         startPoint: .top, endPoint: .bottom), lineWidth: 1)
-      }
+      ContainerRelativeShape().strokeBorder(
+        LinearGradient(colors: [.white.opacity(0.75), .clear, .white.opacity(0.52)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+    }
   }
 }
 
