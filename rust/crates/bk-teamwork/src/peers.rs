@@ -136,6 +136,17 @@ fn is_pending(value: Option<&Value>) -> bool {
     value.is_some_and(|value| matches!(value.text("status"), Some("pending") | Some("working")))
 }
 
+/// Whether a job or turn that still works has something to show already: what it printed, a question, or interim lines
+/// of a channel's turn that the computer that asks hasn't got (it says how many it has, `told`). Without it only the
+/// status travels, and the other computer isn't looked up again.
+fn tells_more(value: Option<&Value>, told: usize) -> bool {
+    value.is_some_and(|value| value.truthy("output") || value.truthy("ask") || value.list("lines").len() > told)
+}
+
+fn told(payload: &Value) -> usize {
+    payload.at("told").as_u64().and_then(|told| usize::try_from(told).ok()).unwrap_or(0)
+}
+
 fn valid_key(value: &str) -> bool {
     value.len() == 43
         && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
@@ -435,6 +446,7 @@ impl Inner {
             target_name: directory.local.name.clone(),
         };
         let payload = request.at("payload").clone();
+        let told = told(&payload);
         let answered = if NODE_OPERATIONS.contains(&operation) {
             self.handlers.node(peer.clone(), operation.to_owned(), payload).await
         } else if CHANNEL_OPERATIONS.contains(&operation) {
@@ -457,7 +469,7 @@ impl Inner {
         if TRACKED.contains(&operation) {
             // A pending job's approval (ask) is shown to the owner on the asking computer, so it is sent only after the peer checks out, as output is.
             let value = reply.get("value").cloned();
-            if is_pending(value.as_ref()) && !value.as_ref().is_some_and(|value| value.truthy("output") || value.truthy("ask")) {
+            if is_pending(value.as_ref()) && !tells_more(value.as_ref(), told) {
                 reply = json!({"value": {"status": value.as_ref().map(|value| value.at("status").clone()).unwrap_or(Value::Null)}});
             } else {
                 self.verify(&peer).await?;
@@ -546,6 +558,7 @@ impl Peers for LinkPeers {
             }
             let key = session_key(&me.profile.keys(), &remote.server_key, &directory.profile_id, &local.server_id, &server)?;
             let id = nonce()?;
+            let told = told(&payload);
             let request = json!({"id": id, "boot": boot, "at": now_ms(), "operation": operation, "payload": payload});
             let sealed = boxed(&key, &request, "teamwork/request").map_err(|error| Error::system(error.to_string()))?;
             let body = js::stringify(&json!({"teamwork": 1, "from": local.server_id, "publicKey": local.server_key, "box": sealed}));
@@ -563,7 +576,7 @@ impl Peers for LinkPeers {
             let reply = unbox(&key, sealed.text("box").unwrap_or_default(), &format!("teamwork/reply/{id}")).map_err(|_| denied())?;
             if TRACKED.contains(&operation.as_str()) {
                 let value = reply.get("value");
-                if is_pending(value) && !value.is_some_and(|value| value.truthy("output") || value.truthy("ask")) {
+                if is_pending(value) && !tells_more(value, told) {
                     return Ok(json!({"status": value.map(|value| value.at("status").clone()).unwrap_or(Value::Null)}));
                 }
                 me.verify(&Peer {
