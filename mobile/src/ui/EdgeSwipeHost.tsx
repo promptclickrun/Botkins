@@ -205,26 +205,34 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
   const leadDir = leadingDirection(rtl);
   const trailDir = trailingDirection(rtl);
 
+  // RNGH resets translationX when a pan activates. Count the whole one-finger
+  // swipe from touch-down, including the movement that got the menu started.
+  const drawerDownX = useSharedValue(0);
+  const activateDrawer = (event: { absoluteX: number }) => {
+    "worklet";
+    if (!drawer) return;
+    drawer.value = Math.min(1, Math.max(0, (event.absoluteX - drawerDownX.value) * leadDir) / travel);
+    scheduleOnRN(beginDrag);
+  };
+
   const leadingPan = usePanGesture({
     enabled: iosLeadingEnabled,
+    maxPointers: drawer ? 1 : undefined,
     hitSlop: edgeStripHitSlop("leading", rtl, wideStrip ? EDGE_SWIPE.CHAT_ZONE : EDGE_SWIPE.ZONE, leadingRail),
     activeOffsetX: leadDir * (wideStrip ? EDGE_SWIPE.CHAT_ACTIVATE_X : EDGE_SWIPE.ACTIVATE_X),
     failOffsetX: leadDir > 0 ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X,
     failOffsetY: [-EDGE_SWIPE.FAIL_Y, EDGE_SWIPE.FAIL_Y],
     onBegin: (event) => {
       "worklet";
+      if (drawer) drawerDownX.value = event.absoluteX;
       leadingY.value = event.absoluteY;
       leadingArmed.value = 0;
     },
-    onActivate: () => {
-      "worklet";
-      if (!drawer) return;
-      drawer.value = 0;
-      scheduleOnRN(beginDrag);
-    },
+    onActivate: activateDrawer,
     onUpdate: (event) => {
       "worklet";
-      const inward = Math.max(0, event.translationX * leadDir);
+      const dx = drawer ? event.absoluteX - drawerDownX.value : event.translationX;
+      const inward = Math.max(0, dx * leadDir);
       const next = Math.min(1, inward / EDGE_SWIPE.COMMIT_DISTANCE);
       if (drawer) drawer.value = Math.min(1, inward / travel);
       else leadingProgress.value = next;
@@ -237,7 +245,7 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
     onDeactivate: (event) => {
       "worklet";
       if (drawer) {
-        scheduleOnRN(endDrag, !event.canceled && commitsDrawer(event.translationX, event.velocityX, leadDir, width));
+        scheduleOnRN(endDrag, !event.canceled && commitsDrawer(event.absoluteX - drawerDownX.value, event.velocityX, leadDir, width));
         return;
       }
       const commit = !event.canceled && shouldCommitEdgeSwipe(event.translationX, event.velocityX, leadDir, width);
@@ -296,6 +304,7 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
   // leaves both Android OS back edges AND middle horizontal scrollers/FeedTouch completely untouched.
   const androidLeadingPan = usePanGesture({
     enabled: androidLeadingEnabled,
+    maxPointers: drawer ? 1 : undefined,
     hitSlop: androidInnerBandHitSlop("leading", rtl),
     activeOffsetX: leadDir > 0 ? EDGE_SWIPE.ANDROID_INTERIOR_ACTIVATE_X : -EDGE_SWIPE.ANDROID_INTERIOR_ACTIVATE_X,
     failOffsetX: leadDir > 0 ? -EDGE_SWIPE.FAIL_OPPOSITE_X : EDGE_SWIPE.FAIL_OPPOSITE_X,
@@ -307,20 +316,19 @@ export function EdgeSwipeHost({ children }: { children: ReactNode }) {
         GestureStateManager.fail(event.handlerTag);
       }
     },
-    onActivate: () => {
+    onBegin: (event) => {
       "worklet";
-      if (!drawer) return;
-      drawer.value = 0;
-      scheduleOnRN(beginDrag);
+      if (drawer) drawerDownX.value = event.absoluteX;
     },
+    onActivate: activateDrawer,
     onUpdate: (event) => {
       "worklet";
-      if (drawer) drawer.value = Math.min(1, Math.max(0, event.translationX * leadDir) / travel);
+      if (drawer) drawer.value = Math.min(1, Math.max(0, (event.absoluteX - drawerDownX.value) * leadDir) / travel);
     },
     onDeactivate: (event) => {
       "worklet";
       if (drawer) {
-        scheduleOnRN(endDrag, !event.canceled && commitsDrawer(event.translationX, event.velocityX, leadDir, width));
+        scheduleOnRN(endDrag, !event.canceled && commitsDrawer(event.absoluteX - drawerDownX.value, event.velocityX, leadDir, width));
         return;
       }
       if (!event.canceled && shouldCommitEdgeSwipe(event.translationX, event.velocityX, leadDir, width)) {

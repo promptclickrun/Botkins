@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { transformFileSync } from "@babel/core";
 import Module, { createRequire } from "node:module";
-import { act, createElement as el } from "react";
+import { act, createElement as el, useState } from "react";
 import test from "node:test";
 import { createBackRegistry } from "../src/ui/backPriority";
 import {
@@ -541,17 +541,21 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
   await duo.unmount();
 
   // The menu on Home comes in under the finger, in both reading directions and on both platforms.
-  for (const [os, rtl] of [["ios", false], ["ios", true], ["android", false]] as const) {
+  for (const [os, rtl] of [["ios", false], ["ios", true], ["android", false], ["android", true]] as const) {
     const drag = { progress: { value: 0.4 }, travel: 335 };
     const menu = await runScenario({ os, rtl, drag, canGoBack: false, hasLeading: true, hasTrailing: false, canGoForward: false });
     const pan = os === "ios" ? menu.leadingPan : menu.androidLeadingPan;
     const way = rtl ? -1 : 1;
     assert.equal(pan.enabled, true);
     if (os === "ios") assert.deepEqual(pan.hitSlop, rtl ? { right: 0, width: 44 } : { left: 0, width: 44 }, "a strip as wide as a chat's");
-    const at = (x: number, velocityX = 0) => ({ x: 0, y: 0, translationX: x * way, translationY: 0, velocityX: velocityX * way, velocityY: 0 });
+    const start = rtl ? 354 : 36;
+    const activation = os === "ios" ? 12 : 28;
+    const at = (x: number, velocityX = 0) => ({ x: 0, y: 0, absoluteX: start + x * way, absoluteY: 200,
+      translationX: Math.max(0, x - activation) * way, translationY: 0, velocityX: velocityX * way, velocityY: 0 });
     await act(async () => {
-      pan.onActivate?.(at(8));
-      assert.equal(drag.progress.value, 0, "from the edge, wherever it was before");
+      pan.onBegin?.(at(0));
+      pan.onActivate?.(at(activation));
+      assert.equal(drag.progress.value, activation / drag.travel, "under the finger as soon as it starts");
       pan.onUpdate?.(at(67));
       assert.equal(drag.progress.value, 0.2);
       pan.onUpdate?.(at(900));
@@ -597,6 +601,99 @@ test("EdgeSwipeHost: iOS leading/trailing edge swipes, RTL mirroring, forward fa
   assert.deepEqual(androidRoot.actions, ["open-leading", "open-trailing"]);
   await androidRoot.unmount();
 });
+
+// Drive the registered pan all the way from /face to the menu, through the same PullHost as a tap.
+// RNGH 3.3 resets translation at activation (RNPanHandler.m and PanGestureHandler.kt).
+for (const os of ["ios", "android"] as const) {
+  test(`Home edge swipe counts travel before activation on ${os}`, async (t) => {
+    const h = makeGestureHarness();
+    const rn = { ...makeRN({ os }), FlatList: "FlatList", Keyboard: { dismiss() {} },
+      BackHandler: { addEventListener: () => ({ remove() {} }) }, AccessibilityInfo: { sendAccessibilityEvent() {} } };
+    const box = { ...rn.useWindowDimensions(), insets: { left: 0, right: 0, top: 48, bottom: 34 }, shape: { rail: null } };
+    const useShape = () => ({ ...box.shape, ...box.insets, viewport: box });
+    const bots = [{ id: "a", name: "Glory" }];
+    const history = { lastNav: snapshotFromRootState({ routes: [{ name: "face" }] }) };
+    let choice = "faces";
+    const native = {
+      "react-native": rn, "react-native-gesture-handler": { ...h.gestureHandler, GestureDetector: "Detector" },
+      "react-native-reanimated": { ...h.reanimated, Easing: { ...h.reanimated.Easing, bezier: () => (n: number) => n },
+        useSharedValue: (value: number) => useState(() => ({ value }))[0] },
+      "react-native-worklets": h.worklets, "lucide-react-native": { LayoutGrid: "Bots", SlidersHorizontal: "Settings", ChevronRight: "ChevronRight" },
+      "expo-router": { Stack: { Screen: "Screen" }, useIsFocused: () => true, usePathname: () => "/face",
+        useFocusEffect() {}, useNavigation: () => ({ getState: () => ({ routeNames: ["face"] }) }) },
+      "./haptics": { haptic: { select() {} } },
+    };
+    const back = phoneModule("../src/ui/backHandler", native, os);
+    const useTheme = () => ({ colors: COLORS, dark: false });
+    const host = phoneModule("../src/ui/EdgeSwipeHost", {
+      ...native, "./backHandler": back, "./theme": { useTheme, lift: () => ({}) }, "./useShape": { useShape },
+      "@/state/forwardHistory": { useCanGoForward: () => false, useForwardHistory: (pick: (state: typeof history) => unknown) => pick(history) },
+    }, os);
+    const pull = phoneModule("../src/ui/PullPanel", { ...native, "./backHandler": back, "./cover": { FaceCover: "Cover" } }, os);
+    const common = {
+      ...native, "@/ui/PullPanel": pull, "./layout/useFaceWindow": { useFaceWindow: () => box },
+      "@/ui": { useShape, useTheme, useMotion: () => false, useEdgePaneRegistration: host.useEdgePaneRegistration,
+        IconButton: "IconButton", FaceHeader: ({ leading }: { leading: React.ReactNode }) => leading, Glass: "Glass", T: "T", Tap: "Tap",
+        LinkBanner: "LinkBanner", Loading: "Loading", radius: { md: 12 },
+        tint: (c: string) => c, space: { sm: 8, md: 12, lg: 16, xl: 20 } },
+      "@/state/prefs": { usePrefs: (pick: (prefs: object) => unknown) => pick({ homeScreen: choice === "bots" ? "bots" : "faces", backdrop: "clean" }) },
+      "@/state/hooks": { useBots: () => choice === "connecting" ? [] : bots, useReady: () => choice !== "connecting",
+        useCan: () => true, useCanArrange: () => false, useMember: () => false, usePart: () => [], useChats: () => [] },
+      "@/features/home/useWorkAccess": { useWorkAccess: () => undefined, useWorkViewers: () => ({ botHosts: [] }) },
+      "@/data/botLook": { lookOf: () => ({ head: "mallow", palette: "original" }), colorOf: () => "#888888" },
+    };
+    const menu = phoneModule("../src/features/face/FaceMenu", { ...common, "./navigation": {}, "./tokens": { useFaceType: () => ({}) },
+      "@/features/all/open": {}, "@/features/all/usePlaces": { usePlaces: () => [] } }, os);
+    const button = phoneModule("../src/features/face/FaceMenuButton", { ...common, "./FaceMenu": menu, "@/features/chat/DuoWork": {} }, os);
+    const page = phoneModule("../src/features/face/FacePage", { ...common, "./FaceMenuButton": button, "react-native-keyboard-controller": {}, "./navigation": {} }, os);
+    const faces = phoneModule("../src/features/face/FaceHome", {
+      ...common, "./FaceMenuButton": button, "./FaceMenu": menu, "../../../assets/fonts/Gabarito-ExtraBold.ttf": 1, "expo-font": { useFonts: () => [true] },
+      "./RosterWindow": { RosterWindow: "Roster", useScreenReader: () => false }, "./tokens": { useMoreContrast: () => false },
+      "./BandFace": {}, "./FaceFlight": {}, "./useFaceAttention": {},
+    }, os);
+    const list = phoneModule("../src/features/bots/BotsPage", {
+      ...common, "@/features/face/FacePage": page, "@/features/face/FaceHome": faces, "@react-native-menu/menu": {},
+      "@/features/face/tokens": {}, "@/features/face/useFaceAttention": {}, "@/features/home/BotBoard": {}, "@/features/chat/open": {},
+      "@/features/home/useHeldOrder": { useHeldOrder: () => ({ shown: bots }) }, "./FaceScroll": { useFaceInsets: () => ({}) },
+      "@/state/store": {}, "@/state/link": {}, "./menus": {}, "./primary": {}, "./links": {},
+    }, os);
+    const connecting = phoneModule("../src/features/face/FaceConnecting", {
+      ...common, "./FacePage": page, "@/features/bots/FaceScroll": { useFaceInsets: () => ({}) },
+      "@/state/appUpdate": { useRestarting: () => null }, "@/state/store": { useApp: (pick: (state: object) => unknown) => pick({ link: "connecting" }) },
+    }, os);
+    const { default: Face } = phoneModule("../src/app/face", { ...common, "@/features/face/FaceHome": faces, "@/features/bots/BotsPage": list,
+      "@/features/face/FaceConnecting": connecting, "@/features/home/Home": {} }, os);
+
+    for (const [state, content] of [["faces", "Roster"], ["bots", "FlatList"], ["connecting", "Loading"]] as const) await t.test(state, async (t) => {
+      choice = state;
+      const screen = await mount(el(host.EdgeSwipeHost, null, el(pull.PullHost, null, el(Face))));
+      t.after(screen.unmount);
+      const tree = screen.root.root;
+      assert.ok(tree.findByType(content as never));
+      const pan = () => tree.findAllByType("Detector" as never)[0].props.gesture[os === "ios" ? 0 : 2];
+      const start = os === "ios" ? 6 : 36;
+      const activation = os === "ios" ? 12 : 28;
+      const swipe = async (distance: number, velocityX = 0) => {
+        const p = pan();
+        assert.ok(p.enabled && activation > p.activeOffsetX);
+        assert.ok(start >= -p.hitSlop.left && start < p.hitSlop.width - p.hitSlop.left);
+        const at = (dx: number) => ({ absoluteX: start + dx, absoluteY: 260, translationX: Math.max(0, dx - activation), velocityX });
+        await act(async () => { p.onTouchesDown?.({ allTouches: [at(0)] }); p.onBegin?.(at(0)); p.onActivate(at(activation)); });
+        assert.deepEqual(h.failedTags, []);
+        await act(async () => { p.onUpdate(at(distance)); p.onDeactivate(at(distance)); p.onFinalize?.({}); });
+        return tree.findAllByType("Cover" as never).some((node) => node.props.on);
+      };
+      const close = () => act(async () => tree.findByProps({ label: "Close menu" }).props.onPress());
+      assert.equal(await swipe(120), true, "long drag");
+      await close();
+      assert.equal(await swipe(60), false, "short drag");
+      assert.equal(await swipe(68), true, "the finger passed 64 even though the pan reports less");
+      assert.equal(pan().enabled, false, "the open menu owns the edge");
+      await close();
+      assert.equal(await swipe(36, 700), true, "a flick with little travel after activation");
+    });
+  });
+}
 
 test("SwipeAway: a sheet with no swipe of its own is dragged away by its header or its leading edge", async () => {
   const run = async (props: { leaves?: boolean; held?: boolean } = {}) => {
