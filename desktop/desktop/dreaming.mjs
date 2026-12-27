@@ -16,6 +16,7 @@ import {
   validateSource,
 } from "./continuity-guard.mjs";
 import { botWritten, fold, repairLabel, scrub } from "./hill-climber.mjs";
+import { ownerLines, ownerTyped } from "./memory-evidence.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
 import { parseModelJson } from "./model-json.mjs";
 
@@ -748,6 +749,7 @@ function collectOwnerChatTurnsForDay(ws, botId, dateStr, timeZone, erasedHashes,
       if (msg.role === "user") {
         const run = (msg.runId && runsById.get(msg.runId)) || { id: msg.runId ?? "archived" };
         if (botWritten(chat, run, msg, run?.recovery?.proactiveCheck) !== null) continue;
+        if (!ownerTyped(msg) || !ownerLines(text).length) continue;
         const ref = {
           type: "chat",
           chatId: chat.id,

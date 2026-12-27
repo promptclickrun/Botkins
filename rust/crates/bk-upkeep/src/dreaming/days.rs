@@ -20,7 +20,7 @@ use super::{
     files::{daily_records, erased_hashes, safe_read},
 };
 use crate::{
-    memory::{Env, with_env},
+    memory::{Env, owner_lines, owner_typed, with_env},
     runner::{Upkeep, bot_written},
 };
 
@@ -221,7 +221,7 @@ fn owner_chat_turns(env: &Env, bot_id: &str, day: &str, zone: &str, erased: &Has
                     .and_then(|id| runs.get_or_init(|| env.state.runs().iter().rev().map(|run| (run.id.as_str(), run)).collect::<HashMap<_, _>>()).get(id))
                     .map(|run| (*run).clone())
                     .unwrap_or_else(|| bk_state::Run { id: message.run_id.clone().unwrap_or_else(|| "archived".into()), ..bk_state::Run::default() });
-                if bot_written(chat, &run, message, false).is_some() {
+                if bot_written(chat, &run, message, false).is_some() || !owner_typed(message) || owner_lines(text).is_empty() {
                     continue;
                 }
                 owner_refs.push(json!({"type": "chat", "chatId": chat.id.as_str(), "message": index, "messageTime": time, "botId": bot_id}));

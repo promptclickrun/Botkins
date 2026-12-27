@@ -16,7 +16,7 @@ use bk_memory::{
     tier::FORGET_UNDO_WINDOW_MS,
 };
 
-use super::{Env, append_target, bank_entries, bring_over, promotable_daily_entries, prunable_daily_logs, read_memory, valid_bot, with_copy};
+use super::{Env, append_target, bank_entries, bring_over, holds_up, promotable_daily_entries, prunable_daily_logs, read_memory, valid_bot, with_copy};
 use crate::{
     jsre::re,
     passes::{Cadence, Ctx, DueCtx, Fut, Pass},
@@ -164,6 +164,13 @@ fn curated_memory(env: &Env, bot_id: &str, current: &str, all_bank: &[Value], er
         .filter(|entry| entry.text("text").is_some_and(|text| !js::trim(text).is_empty()))
         .collect();
     let (mut live, mut superseded) = (ByNorm::default(), ByNorm::default());
+    // What may be brought into the file: the newest entry of each text that holds up.
+    let mut offered = ByNorm::default();
+    let newer = |map: &mut ByNorm, norm: &str, entry: &Value| {
+        if map.get(norm).is_none_or(|prev| stamp(entry, "updatedAt") > stamp(prev, "updatedAt")) {
+            map.set(norm, entry);
+        }
+    };
     for entry in &bot_live {
         let norm = normalize_continuity_text(entry.text("text").unwrap_or_default());
         if norm.is_empty() {
@@ -171,8 +178,11 @@ fn curated_memory(env: &Env, bot_id: &str, current: &str, all_bank: &[Value], er
         }
         if bk_base::json::truthy(entry.at("supersededBy")) {
             superseded.set(&norm, entry);
-        } else if live.get(&norm).is_none_or(|prev| stamp(entry, "updatedAt") > stamp(prev, "updatedAt")) {
-            live.set(&norm, entry);
+        } else {
+            newer(&mut live, &norm, entry);
+            if holds_up(env, entry) {
+                newer(&mut offered, &norm, entry);
+            }
         }
     }
 
@@ -180,7 +190,7 @@ fn curated_memory(env: &Env, bot_id: &str, current: &str, all_bank: &[Value], er
     let kept_norms: HashSet<String> = kept.iter().map(|line| line.norm.clone()).collect();
 
     let mut candidates: Vec<&Value> = Vec::new();
-    for entry in &live.order {
+    for entry in &offered.order {
         if entry.text("sensitivity") != Some("normal") || entry.at("confidence").as_f64().is_none_or(|confidence| confidence < 0.7) {
             continue;
         }

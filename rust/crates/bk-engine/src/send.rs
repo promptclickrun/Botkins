@@ -1084,6 +1084,10 @@ fn not_sent(state: &mut State, id: &str, item: &Value, error: &Error) {
     message.run_id = Some(run.id.clone());
     write_options(&mut message, item, text);
     write_sender(&mut message, &sender, item);
+    // Marked as the turn would have marked it: no person wrote a routine's, a task's or a review's prompt.
+    let automatic = item.truthy("recipeEvent") || item.truthy("proactiveCheck") || item.as_object().is_some_and(starts_itself);
+    message.extra.set("automatic", (automatic && sender.author.is_none() && sender.from.is_none() && sender.agent().is_none()).then_some(true));
+    message.extra.set("taskResult", item.truthy("taskReviewId").then(|| options::present(item.at("taskResult"))).flatten());
     message.attachments = item.at("attachments").as_array().filter(|files| !files.is_empty()).cloned();
     message.extra.set("quote", item.filled("quote"));
     state.add_run(run);
@@ -1361,5 +1365,30 @@ pub(crate) fn change_queue(state: &mut State, chat: &str, change: impl FnOnce(&m
     change(queues.list_mut(chat));
     if queues.list(chat).is_empty() {
         queues.drop_field(chat);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_prompt_that_could_not_be_sent_keeps_its_marks() {
+        let mut state = State::default();
+        state.add_chat(Chat { id: "c1".into(), bot_id: "pip".into(), ..Chat::default() });
+        let review = json!({"text": "Always restart the sample build.", "taskReviewId": "task-1", "taskResult": {"taskId": "task-1"}});
+        let routine = json!({"text": "Always post a sample note.", "scheduleId": "s1"});
+        let typed = json!({"text": "Always use ISO dates."});
+        for item in [&review, &routine, &typed] {
+            not_sent(&mut state, "c1", item, &Error::new("Gone"));
+        }
+        let marks: Vec<(bool, bool)> = state
+            .chat("c1")
+            .expect("the chat")
+            .messages
+            .since(0)
+            .map(|message| (message.extra.truthy("taskResult"), message.extra.truthy("automatic")))
+            .collect();
+        assert_eq!(marks, [(true, false), (false, true), (false, false)]);
     }
 }

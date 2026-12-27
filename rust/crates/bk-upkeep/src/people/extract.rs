@@ -15,7 +15,7 @@ use fancy_regex::Regex;
 
 use crate::{
     jsre::{re, test},
-    memory::Env,
+    memory::{Env, owner_lines, owner_typed},
     runner::bot_written,
 };
 
@@ -386,15 +386,15 @@ pub(crate) fn owner_page(env: &Env, chat: &bk_state::Chat, range: std::ops::Rang
                 &missing
             }
         };
-        if bot_written(chat, run, message, false).is_some() {
+        if bot_written(chat, run, message, false).is_some() || !owner_typed(message) {
             continue;
         }
-        let text = js::trim(message.text.as_deref().unwrap_or_default());
+        let text = owner_lines(message.text.as_deref().unwrap_or_default()).join("\n");
         if text.is_empty() {
             continue;
         }
 
-        visit(index, time, text);
+        visit(index, time, &text);
     }
     start
 }

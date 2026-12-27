@@ -22,6 +22,7 @@ import {
   normalizeContinuityText,
 } from "./continuity-guard.mjs";
 import { botWritten } from "./hill-climber.mjs";
+import { ownerLines, ownerTyped } from "./memory-evidence.mjs";
 import {
   botMemoryDir,
   buildForgottenSuppressionIndex,
@@ -160,7 +161,7 @@ function collectOwnerInputs(ws, sinceMs = 0) {
       if (sinceMs > 0 && msgTime <= sinceMs) continue;
       const run = (m.runId && runOf(m.runId)) || { id: m.runId ?? "msg" };
       if (botWritten(chat, run, m, run?.recovery?.proactiveCheck) !== null) continue;
-      const text = typeof m.text === "string" ? m.text.trim() : "";
+      const text = ownerTyped(m) ? ownerLines(m.text).join("\n") : "";
       if (!text) continue;
       inputs.push({
         kind: "chat",

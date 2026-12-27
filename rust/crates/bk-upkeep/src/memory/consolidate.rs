@@ -12,7 +12,7 @@ use bk_memory::{
 
 use super::{
     Adds, Env, Patches, append_target, bank_entries, bank_index, bring_over, daily_source_key, extract_chat_candidates, promotable_daily_entries, share_patch,
-    valid_bot, with_copy,
+    sound_entries, valid_bot, with_copy,
 };
 use crate::passes::{Cadence, Ctx, DueCtx, Fut, Pass};
 
@@ -59,7 +59,7 @@ fn is_due(env: &Env, bot_id: &str, chat_id: Option<&str>, now: i64) -> bool {
     if !adds.is_empty() || !patches.is_empty() {
         return true;
     }
-    let index = bank_index(&bank.all, bot_id);
+    let index = bank_index(&sound_entries(env, &bank.all), bot_id);
     let suppression = build_forgotten_suppression_index(&bank.all, bot_id, Some(env.ground));
     extract_chat_candidates(env, bot_id, chat_id, now).iter().any(|candidate| {
         let norm = normalize_continuity_text(&candidate.text);
@@ -70,7 +70,7 @@ fn is_due(env: &Env, bot_id: &str, chat_id: Option<&str>, now: i64) -> bool {
 
 fn consolidate(env: &Env, bot_id: &str, chat_id: Option<&str>, now: i64) -> Result<Option<Value>> {
     let bank = bank_entries(env);
-    let index = bank_index(&bank.all, bot_id);
+    let index = bank_index(&sound_entries(env, &bank.all), bot_id);
     let suppression = build_forgotten_suppression_index(&bank.all, bot_id, Some(env.ground));
     let erased = env.erased_hashes();
     let mut seen: HashSet<String> = index.norms.clone();
