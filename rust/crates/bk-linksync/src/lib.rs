@@ -11,6 +11,7 @@ mod found;
 pub mod inbox;
 mod member;
 mod news;
+mod pages;
 pub mod parts;
 pub mod session;
 pub mod side;

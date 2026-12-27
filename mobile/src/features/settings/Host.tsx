@@ -23,7 +23,7 @@ import { HostConnection, HostRunning } from "./HostRunning";
 import { PairDeviceSheet } from "./PairDeviceSheet";
 import { linkLabel } from "./shared";
 import { copyLine, goBackQuestion, installQuestion, lastLine, previewLine, UPDATE_CAPABILITY, updateBusy, updateLine } from "./updates";
-import { useFleetHosts, useFleetUpdates, useHostMeta } from "./useFleet";
+import { useFleetHosts, useFleetUpdates, useHostMeta, useHostView } from "./useFleet";
 
 const messageOf = (error: unknown) => (error instanceof Error && error.message ? error.message : "That didn't work. Try again.");
 
@@ -42,8 +42,7 @@ export function HostPage({ id }: { id: string }) {
   const { updates, results } = useFleetUpdates(host ? [host] : []);
   const meta = useHostMeta(id);
   const pairing = useApp((state) => state.pairing);
-  const link = useApp((state) => state.link);
-  const route = useApp((state) => state.route);
+  const { route } = useHostView(id);
   const unified = useApp((state) => state.unified);
   // The computer whose `meta` the phone holds is the one the rest of Settings is for.
   const settingsFor = useApp((state) => state.parts.meta?.serverId ?? state.pairing?.serverId);
@@ -80,7 +79,7 @@ export function HostPage({ id }: { id: string }) {
     }
     router.push(href);
   };
-  const stateText = inUse && host.state !== "away" ? linkLabel(link, route) : stateLabel(host.state);
+  const stateText = host.state === "away" ? stateLabel(host.state) : linkLabel(host.state, route);
 
   const install = () => {
     const question = installQuestion(host.name, update?.latest, update?.current, update);

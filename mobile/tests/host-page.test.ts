@@ -113,3 +113,35 @@ test("the computer's page has every section of the old Running page, in order, a
   const desktop = readFileSync(new URL("../src/features/settings/Desktop.tsx", import.meta.url), "utf8");
   assert.match(desktop, /return <HostPage key=\{id\} id=\{id\} \/>/);
 });
+
+test("Computer uses that host's status and route even when the fleet is online elsewhere", async () => {
+  const state = { unified: true, pairing: views.a.pairing, parts: {}, link: "online", route: "direct" };
+  const imports = {
+    "expo-router": {}, "lucide-react-native": new Proxy({}, { get: () => "Icon" }), "react-native": { View: "View" },
+    "@/state/fleet": {}, "@/state/link": {}, "@/state/store": { useApp: (select: Function) => select(state) },
+    "@/ui": new Proxy({ useTheme: () => ({ colors: {} }), useTextPrompt: () => ({}), brand: {}, space: {} }, {
+      get: (target, key: string) => Reflect.get(target, key) ?? key,
+    }),
+    "@/features/home/computers": {}, "@/features/remote/ScreenAccess": { ScreenAccess: "ScreenAccess" },
+    "./Devices": { Devices: "Devices" }, "./directory": {}, "./HostComputerUse": { HostComputerUse: "HostComputerUse" },
+    "./HostDock": { HostDock: "HostDock" }, "./HostRunning": { HostRunning: "HostRunning", HostConnection: "HostConnection" },
+    "./PairDeviceSheet": { PairDeviceSheet: "PairDeviceSheet" },
+  };
+  const { HostPage } = phoneModule("../src/features/settings/Host", {
+    ...imports, "./shared": phoneModule("../src/features/settings/shared", imports),
+    "./useFleet": {
+      useHostView: (id: string) => ({ link: id === "a" ? "offline" : "online", route: id === "b" ? "relay" : null }),
+      useHostMeta: () => undefined, useFleetUpdates: () => ({ updates: {}, results: {} }),
+      useFleetHosts: () => [{ id: "a", name: "Studio", bots: 0, state: "offline" }, { id: "b", name: "Server", bots: 1, state: "online" }],
+    },
+  });
+  for (const [id, label, retry] of [["a", "Can't be reached", true], ["b", "Connected, away from your network", false]] as const) {
+    const page = await mount(el(HostPage, { id }));
+    try {
+      assert.ok(page.root.root.findByProps({ accessibilityLabel: "Status: " + label }));
+      assert.equal(page.root.root.findAllByProps({ title: "Try again" }).length > 0, retry);
+    } finally {
+      await page.unmount();
+    }
+  }
+});

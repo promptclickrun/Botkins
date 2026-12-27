@@ -10,13 +10,14 @@
 use std::{collections::HashSet, sync::Arc};
 
 use bk_base::{Json, Map, Result, Value, js, now_ms};
-use bk_linkextras::{Part, Snapshot, chat_page_for, chat_rows_for, is_alarm_tool, is_apple_device_tool, run_rows_for};
+use bk_linkextras::{Part, Snapshot, chat_page_for, chat_rows_for, is_alarm_tool, is_apple_device_tool, run_rows_for, task_rows_for};
 use indexmap::IndexMap;
 
 use crate::{
+    pages::{PAGE, Transfer},
     parts::Parts,
-    session::{Asked, MAX_WAIT_MS, Watch},
-    side::Side,
+    session::{Asked, MAX_WAIT_MS, Session, Watch},
+    side::{Principal, Side},
     text::{self, CHUNK_DIRECT_MS, CHUNK_MS, Cursor, Delta, HOLD_MAX_MS, News as Words, Suffix},
     views::{Look, Views},
 };
@@ -32,7 +33,7 @@ pub(crate) enum News {
     /// There is something, for in so many milliseconds.
     Later(i64),
     /// An answer, and when the rest of it can go when some was held back.
-    Text { text: String, next: Option<i64> },
+    Text { text: String, next: Option<i64>, paged: bool },
 }
 
 /// How fast what is there may go.
@@ -48,6 +49,7 @@ pub(crate) struct Pace {
 
 /// The parts one session may see.
 struct Seen {
+    principal: Option<Principal>,
     parts: Vec<(String, Arc<Part>)>,
     /// The version of the indicators of its live part.
     quiet_live: Option<i64>,
@@ -64,7 +66,7 @@ fn seen(parts: &mut Parts, views: &mut Views, side: &dyn Side, device: &str, wat
         let own = view.parts.iter().filter(|(name, _)| !name.ends_with('#')).map(|(name, part)| (name.clone(), part.clone())).collect();
         let texts = view.texts.clone();
         views.drop_secrets(device);
-        return Some(Seen { parts: own, quiet_live: None, texts, whole: false, hidden: watching.iter().cloned().collect() });
+        return Some(Seen { principal: None, parts: own, quiet_live: None, texts, whole: false, hidden: watching.iter().cloned().collect() });
     }
     let principal = side.principal(device)?;
     let look =
@@ -78,6 +80,7 @@ fn seen(parts: &mut Parts, views: &mut Views, side: &dyn Side, device: &str, wat
     };
     let nothing = |id: &&String| of.get(&format!("chat:{id}")).is_none_or(|part| *part.json == *"null");
     Some(Seen {
+        principal: Some(principal),
         parts: parts.names(watching).into_iter().filter_map(named).collect(),
         quiet_live: of.get("quietLive").map(|part| part.version),
         texts: None,
@@ -111,6 +114,7 @@ fn own_asks(part: &Part, device: &str) -> String {
 #[derive(Default)]
 struct Kept {
     rows: Option<Option<Arc<Snapshot>>>,
+    tasks: Vec<(String, Option<Arc<Snapshot>>)>,
     summaries: Vec<(String, Option<Arc<Snapshot>>)>,
     steps: Vec<(String, Option<Arc<Snapshot>>)>,
     pages: Vec<(String, Option<Arc<Snapshot>>)>,
@@ -142,7 +146,17 @@ fn soonest(a: Option<i64>, b: Option<i64>) -> Option<i64> {
 
 /// Looks for what a session hasn't got. What goes out counts as sent.
 #[allow(clippy::too_many_lines)]
-pub(crate) fn news(parts: &mut Parts, views: &mut Views, side: &dyn Side, device: &str, watch: &mut Watch, asked: &mut Asked, pace: Pace) -> Result<News> {
+pub(crate) fn news(
+    parts: &mut Parts,
+    views: &mut Views,
+    side: &dyn Side,
+    session: &Arc<Session>,
+    watch: &mut Watch,
+    asked: &mut Asked,
+    pace: Pace,
+) -> Result<News> {
+    let device = session.device.as_str();
+    let team = asked.paged.then(|| side.team());
     let mut watching = asked.watching.clone();
     for id in &watch.reasoning_watch {
         if !watching.contains(id) {
@@ -183,7 +197,16 @@ pub(crate) fn news(parts: &mut Parts, views: &mut Views, side: &dyn Side, device
                 && rows.lock().get("chats").is_none_or(|held| held.version != part.version)
                 && let Some(snapshot) = chat_rows_for(&part, None, None)?.snapshot
             {
-                rows.lock().insert(name, snapshot);
+                rows.lock().insert(name.clone(), snapshot);
+            }
+            // Reconnect with an in-memory array at this exact version. Prime the new
+            // session so the very next edit still travels as one task.
+            if name == "tasks"
+                && let Some(tasks) = &asked.tasks
+                && tasks.lock().get("tasks").is_none_or(|held| held.version != part.version)
+                && let Some(snapshot) = task_rows_for(&part, None, None).snapshot
+            {
+                tasks.lock().insert(name, snapshot);
             }
             continue;
         }
@@ -206,6 +229,12 @@ pub(crate) fn news(parts: &mut Parts, views: &mut Views, side: &dyn Side, device
             kept.pages.push((name.clone(), sent.snapshot));
             let Some(json) = sent.json else { continue };
             json
+        } else if name == "tasks"
+            && let Some(tasks) = &asked.tasks
+        {
+            let sent = task_rows_for(&part, tasks.lock().get("tasks"), known);
+            kept.tasks.push((name.clone(), sent.snapshot));
+            sent.json.unwrap_or_else(|| part.json.clone())
         } else if name == "runs"
             && let Some(summaries) = &asked.summaries
         {
@@ -363,13 +392,49 @@ pub(crate) fn news(parts: &mut Parts, views: &mut Views, side: &dyn Side, device
         }
     }
 
+    // With text alone the versions it holds need not come again, but for the ones that changed. One
+    // that is gone always takes a whole list.
+    let changes = asked.reuses_versions && !kept.text.is_empty() && asked.known.keys().all(|name| versions.contains_key(name));
+    let mut text = format!("{{\"epoch\":{},", js::quoted(&parts.epoch));
+    if changes {
+        let changed: Map = versions
+            .iter()
+            .filter(|(name, version)| asked.known.get(*name) != Some(version))
+            .map(|(name, version)| (name.clone(), (*version).into()))
+            .collect();
+        text.push_str("\"v\":null,\"versionChanges\":");
+        text.push_str(&js::stringify(&Value::Object(changed)));
+    } else {
+        let all: Map = versions.iter().map(|(name, version)| (name.clone(), (*version).into())).collect();
+        text.push_str("\"v\":");
+        text.push_str(&js::stringify(&Value::Object(all)));
+    }
+    text.push_str(",\"parts\":{");
+    // Check the complete batch before allocating its copy or changing any delta bases.
+    if asked.paged {
+        Transfer::check_size(text.len() + answer.text.len() + 2)?;
+    }
+    text.reserve_exact(answer.text.len() + 2);
+    text.push_str(&answer.text);
+    drop(answer);
+    text.push_str("}}");
+
+    let paged = if text.len() > PAGE
+        && let (Some(principal), Some(team)) = (seen.principal, team)
+    {
+        text = Transfer::start(session, watch, text, principal, team);
+        true
+    } else {
+        false
+    };
+
     if progress {
         watch.last_progress = Some(now);
     }
     if words {
         watch.last_words = Some(now);
     }
-    for (bases, sent) in [(&asked.summaries, kept.summaries), (&asked.steps, kept.steps)] {
+    for (bases, sent) in [(&asked.tasks, kept.tasks), (&asked.summaries, kept.summaries), (&asked.steps, kept.steps)] {
         let Some(bases) = bases else { continue };
         let mut bases = bases.lock();
         for (name, snapshot) in sent {
@@ -390,27 +455,6 @@ pub(crate) fn news(parts: &mut Parts, views: &mut Views, side: &dyn Side, device
     }
     watch.reasoning_sent.extend(kept.reasoning);
 
-    // With text alone the versions it holds need not come again, but for the ones that changed. One
-    // that is gone always takes a whole list.
-    let changes = asked.reuses_versions && !kept.text.is_empty() && asked.known.keys().all(|name| versions.contains_key(name));
-    let mut text = format!("{{\"epoch\":{},", js::quoted(&parts.epoch));
-    if changes {
-        let changed: Map = versions
-            .iter()
-            .filter(|(name, version)| asked.known.get(*name) != Some(version))
-            .map(|(name, version)| (name.clone(), (*version).into()))
-            .collect();
-        text.push_str("\"v\":null,\"versionChanges\":");
-        text.push_str(&js::stringify(&Value::Object(changed)));
-    } else {
-        let all: Map = versions.iter().map(|(name, version)| (name.clone(), (*version).into())).collect();
-        text.push_str("\"v\":");
-        text.push_str(&js::stringify(&Value::Object(all)));
-    }
-    text.push_str(",\"parts\":{");
-    text.push_str(&answer.text);
-    text.push_str("}}");
-
     if asked.follows {
         asked.known = versions;
         // Never made here: a client that didn't say where it is reads whole texts, for as long as it follows.
@@ -426,5 +470,5 @@ pub(crate) fn news(parts: &mut Parts, views: &mut Views, side: &dyn Side, device
     let now = now_ms();
     watch.last_news = Some(now);
     watch.watch_until = now + MAX_WAIT_MS;
-    Ok(News::Text { text, next: pending })
+    Ok(News::Text { text, next: pending, paged })
 }

@@ -12,7 +12,7 @@ use indexmap::IndexMap;
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
-use crate::text::Cursor;
+use crate::{pages::Transfer, text::Cursor};
 
 /// The chats a device can look at at once.
 pub const MAX_WATCH: usize = 4;
@@ -39,6 +39,7 @@ pub(crate) struct Wait {
 
 #[derive(Default)]
 pub(crate) struct Watch {
+    pub transfer: Option<Transfer>,
     pub watching: Vec<String>,
     /// A chat out of view whose page is kept warm.
     pub keep_page: Option<String>,
@@ -58,6 +59,7 @@ pub(crate) struct Watch {
     pub steps: Option<Held>,
     pub summaries: Option<Held>,
     pub rows: Option<Held>,
+    pub tasks: Option<Held>,
     pub pages: Option<Pages>,
 
     pub last_news: Option<i64>,
@@ -103,6 +105,7 @@ impl Session {
 /// What one call asked, for as long as it waits. A later call of the same session can't change what
 /// an older one was promised.
 pub(crate) struct Asked {
+    pub paged: bool,
     /// The version it holds of each part.
     pub known: IndexMap<String, i64>,
     pub watching: Vec<String>,
@@ -111,6 +114,7 @@ pub(crate) struct Asked {
     pub steps: Option<Held>,
     pub summaries: Option<Held>,
     pub rows: Option<Held>,
+    pub tasks: Option<Held>,
     pub pages: Option<Pages>,
     /// Runs that only went on are told at a pace of their own.
     pub paces_summaries: bool,
@@ -200,39 +204,41 @@ pub(crate) struct Taken {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Place {
     pub number: u64,
-    pub follows: bool,
+    pub exclusive: bool,
 }
 
 impl Watch {
     /// Lets a call in, when no later one was there first: the device numbers its calls. A call ends
-    /// the follow before it, and a follow every wait as well.
-    pub fn admit(&mut self, seq: Option<u64>, follows: bool) -> Option<Place> {
+    /// the follow before it, and an exclusive call every wait as well.
+    /// Paged polls and follows are exclusive since they own the session's only transfer slot.
+    pub fn admit(&mut self, seq: Option<u64>, exclusive: bool) -> Option<Place> {
         if let Some(seq) = seq {
-            if seq < (if follows { self.sync_seq } else { self.follow_seq }) {
+            if seq < (if exclusive { self.sync_seq } else { self.follow_seq }) {
                 return None;
             }
-            if follows {
+            if exclusive {
                 self.follow_seq = seq;
             }
             self.sync_seq = self.sync_seq.max(seq);
         }
+        self.transfer = None;
         self.admitted += 1;
         if let Some(follow) = self.follow.take() {
             follow.end.cancel();
         }
-        if follows {
+        if exclusive {
             self.follow_admitted = self.admitted;
             for wait in self.waits.drain(..) {
                 wait.end.cancel();
             }
         }
-        Some(Place { number: self.admitted, follows })
+        Some(Place { number: self.admitted, exclusive })
     }
 
     /// Whether a later call took this one's place. It may change nothing of the session then, also
     /// when it only gets to run now.
     pub fn is_over(&self, place: Place) -> bool {
-        (if place.follows { self.admitted } else { self.follow_admitted }) > place.number
+        (if place.exclusive { self.admitted } else { self.follow_admitted }) > place.number
     }
 
     /// Reads what a `link.sync` or `link.follow` asks. `small` is a gadget's or a browser
@@ -275,6 +281,8 @@ impl Watch {
         }
         let summaries = negotiate(&mut self.summaries, delta("runSummaries"));
         let rows = negotiate(&mut self.rows, delta("chatSummaries"));
+        let paged = !small && request.yes("pages");
+        let tasks = negotiate(&mut self.tasks, paged && delta("taskRows"));
         let pages = negotiate(&mut self.pages, delta("chatPages"));
         self.watch_until = now + MAX_WAIT_MS;
 
@@ -286,7 +294,7 @@ impl Watch {
         let cursors = cursors.map(|cursors| if same_epoch { cursors } else { HashMap::new() });
         let waits = follows || js::to_number(request.get("wait").unwrap_or(&Value::Null)) > 0.0;
         Taken {
-            asked: Asked { known, watching, cursors, steps, summaries, rows, pages, paces_summaries: waits, reuses_versions, follows },
+            asked: Asked { paged, tasks, known, watching, cursors, steps, summaries, rows, pages, paces_summaries: waits, reuses_versions, follows },
             changes_parts,
             looks_away,
         }
@@ -300,6 +308,7 @@ impl Watch {
     }
 
     pub fn end_all(&mut self) {
+        self.transfer = None;
         for wait in self.waits.drain(..).chain(self.follow.take()) {
             wait.end.cancel();
         }
