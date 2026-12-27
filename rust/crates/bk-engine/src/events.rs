@@ -14,7 +14,7 @@ use bk_core::{Said, Turn, Workspace, rules};
 use bk_proto::session::{Sent, Told};
 use bk_state::State;
 use bk_talk::{
-    activity::{is_reaction_call, record_activity},
+    activity::{is_reaction_call, record_activity_apart},
     canvas::{record_canvas, record_progress},
 };
 use regex::Regex;
@@ -551,20 +551,40 @@ impl TurnEngine {
             }
             return ws.mark("live");
         }
-        let scrub = |text: &str| ws.scrub(text);
-        let member = matches!(open.holder, Holder::Member(_)).then(|| open.bot.clone());
-        let step = data.text("toolCallId").map(str::to_owned);
+        let member = matches!(open.holder, Holder::Member(_)).then_some(open.bot.as_str());
+        let step = data.text("toolCallId");
         let mut changed = false;
         {
-            let mut state = ws.write();
-            let Some(run) = state.run_mut(&turn.run_id) else { return };
-            record_activity(run, &mut turn.state().live, kind, &data, agent, &mut || changed = true, Some(&scrub));
-            if let (Some(bot), Some(step)) = (member, &step)
-                && let Some(step) = run.steps.find_last_mut(|held| held.id == *step)
-                && !step.extra.has("botId")
-            {
-                step.extra.put("botId", bot);
-            }
+            // Secrets are taken out while nothing is held: every other chat goes on meanwhile.
+            let _recording = turn.recording.lock();
+            record_activity_apart(
+                |look| {
+                    let state = ws.read();
+                    if let Some(run) = state.run(&turn.run_id) {
+                        look(run, &turn.state().live);
+                    }
+                },
+                |record| {
+                    let mut state = ws.write();
+                    // The people of the chat may have changed while the words were cleaned.
+                    if turn.state().more.truthy("discardPrivateOutput") {
+                        return;
+                    }
+                    let Some(run) = state.run_mut(&turn.run_id) else { return };
+                    record(run, &mut turn.state().live);
+                    if let (Some(bot), Some(step)) = (member, step)
+                        && let Some(step) = run.steps.find_last_mut(|held| held.id == step)
+                        && !step.extra.has("botId")
+                    {
+                        step.extra.put("botId", bot);
+                    }
+                },
+                kind,
+                &data,
+                agent,
+                &mut || changed = true,
+                &|text| ws.scrub(text),
+            );
         }
         if changed {
             let mut held = turn.state();

@@ -8,6 +8,7 @@
 
 use std::{
     borrow::Cow,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
 };
 
@@ -545,6 +546,49 @@ fn step_position(run: &Run, id: &str) -> Option<usize> {
     run.steps.iter().rposition(|step| step.id == id)
 }
 
+/// [`record_activity`] for a run that others wait for. `scrub` can take long, and runs while nothing is held.
+///
+/// `look` and `hold` take what guards the run, for a moment, and give it to what they are handed. The event is tried on a
+/// copy of the steps, which finds the words it keeps, and written once each of those is clean. It is written into the run
+/// as it is by then: what the person stopped meanwhile stays stopped, and words that are new by then are cleaned first.
+#[allow(clippy::too_many_arguments)]
+pub fn record_activity_apart(
+    look: impl FnOnce(&mut dyn FnMut(&Run, &Live)),
+    mut hold: impl FnMut(&mut dyn FnMut(&mut Run, &mut Live)),
+    kind: &str,
+    data: &Value,
+    agent_id: Option<&str>,
+    notify: &mut dyn FnMut(),
+    scrub: &dyn Fn(&str) -> String,
+) {
+    let cleaned = RefCell::new(HashMap::<String, String>::new());
+    let missed = Cell::new(false);
+    let clean = |text: &str| cleaned.borrow_mut().entry(text.to_owned()).or_insert_with(|| scrub(text)).clone();
+    let known = |text: &str| {
+        cleaned.borrow().get(text).cloned().unwrap_or_else(|| {
+            missed.set(true);
+            String::new()
+        })
+    };
+    // What is kept depends on the steps and the track alone, not on the rest of the run.
+    let copied = |run: &Run, live: &Live| (Run { steps: run.steps.clone(), ..Run::default() }, Live { track: live.track.clone(), ..Live::default() });
+    let mut copy = None;
+    look(&mut |run, live| copy = Some(copied(run, live)));
+    while let Some((mut run, mut live)) = copy.take() {
+        record_activity(&mut run, &mut live, kind, data, agent_id, &mut || {}, Some(&clean));
+        hold(&mut |run, live| {
+            missed.set(false);
+            let (mut trial, mut beside) = copied(run, live);
+            record_activity(&mut trial, &mut beside, kind, data, agent_id, &mut || {}, Some(&known));
+            if missed.get() {
+                copy = Some(copied(run, live));
+            } else {
+                record_activity(run, live, kind, data, agent_id, notify, Some(&known));
+            }
+        });
+    }
+}
+
 /// Records a tool event of a session as a step of the run, and says so through `notify`.
 /// `scrub` hides secrets in the words that are kept.
 pub fn record_activity(
@@ -825,4 +869,54 @@ pub fn record_activity(
         _ => return,
     }
     notify();
+}
+
+#[cfg(test)]
+mod apart {
+    use super::*;
+    use bk_base::json;
+
+    /// Records `data` on a run with one running shell step, with `meanwhile` done once between the cleaning and the write.
+    fn record(kind: &str, data: Value, meanwhile: impl Fn(&mut Step)) -> Run {
+        let step = Step { id: "t".into(), name: Some("shell".into()), status: Some("Running".into()), output: Some("a ".into()), ..Step::default() };
+        let run = RefCell::new(Run { steps: Rows::from(vec![step]), ..Run::default() });
+        let mut live = Live::default();
+        let held = Cell::new(false);
+        let mut meanwhile = Some(meanwhile);
+        record_activity_apart(
+            |look| look(&run.borrow(), &Live::default()),
+            |write| {
+                let mut run = run.borrow_mut();
+                if let Some(meanwhile) = meanwhile.take() {
+                    meanwhile(run.steps.get_mut(0).unwrap());
+                }
+                held.set(true);
+                write(&mut run, &mut live);
+                held.set(false);
+            },
+            kind,
+            &data,
+            None,
+            &mut || {},
+            &|text| {
+                assert!(!held.get(), "cleaned while the run is held");
+                text.replace("key", "[clean]")
+            },
+        );
+        run.into_inner()
+    }
+
+    #[test]
+    fn words_that_are_new_by_the_time_of_the_write_are_cleaned_first() {
+        let run = record("tool.shell_output", json!({"toolCallId": "t", "text": "key"}), |step| step.output = Some("a key ".into()));
+        assert_eq!(run.steps.get(0).unwrap().output.as_deref(), Some("a [clean] [clean]"));
+    }
+
+    #[test]
+    fn what_was_stopped_while_its_result_was_cleaned_stays_stopped() {
+        let data = json!({"toolCallId": "t", "success": true, "result": {"content": "key"}});
+        let run = record("tool.execution_complete", data, |step| step.status = Some("Stopped".into()));
+        let step = run.steps.get(0).unwrap();
+        assert_eq!((step.status.as_deref(), step.output.as_deref(), run.extra.list("usedTools").len()), (Some("Stopped"), Some("a "), 0));
+    }
 }

@@ -659,6 +659,8 @@ impl TurnEngine {
     pub(crate) fn settle_run(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>, failed: Option<Failure>, choice: &Value) {
         let check;
         let next = {
+            // A step that is still being written down belongs to the turn: it is closed with the others.
+            let _recording = turn.recording.lock();
             let mut state = ws.write();
             check = state.run(&turn.run_id).map(|run| run.extra.at("recovery").at("proactiveCheck").clone()).unwrap_or_default();
             self.settle(ws, &mut state, turn, failed.as_ref(), choice);

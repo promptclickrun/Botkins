@@ -20,7 +20,7 @@ use bk_core::{Answer, Tool, ToolSource, Turn, Use, Workspace, rules, work::Lane}
 use bk_state::{Bot, Chat, Doc, Run, State, Step};
 use bk_talk::{
     Live,
-    activity::{Binding, bind_rail_step, record_activity},
+    activity::{Binding, bind_rail_step, record_activity_apart},
     canvas::record_canvas,
 };
 use parking_lot::Mutex;
@@ -1102,6 +1102,36 @@ impl Hub {
             let kind = event.text("type").unwrap_or_default();
             let data = event.at("data");
             let nested = event.filled("agentId").is_some();
+            if kind.starts_with("tool.") {
+                // The entry keeps its own steps, as a run does: record on a stand-in run and keep what it holds.
+                // Secrets are taken out while nothing is held: every other chat goes on meanwhile.
+                let _recording = job.owner.recording.lock();
+                record_activity_apart(
+                    |look| {
+                        let state = ws.read();
+                        let stand_in =
+                            job.owner.run(&state, |run| run.extra.list("teamwork").iter().find(|entry| entry.text("id") == Some(id.as_str())).map(steps_in));
+                        if let Some(stand_in) = stand_in.flatten() {
+                            look(&stand_in, &live.lock());
+                        }
+                    },
+                    |record| {
+                        job.owner.change_run(&mut ws.write(), |run| {
+                            if let Some(entry) = run.extra.list_mut("teamwork").iter_mut().find(|entry| entry.text("id") == Some(id.as_str())) {
+                                let mut stand_in = steps_in(entry);
+                                record(&mut stand_in, &mut live.lock());
+                                entry.put("steps", steps_out(&stand_in));
+                            }
+                        });
+                    },
+                    kind,
+                    data,
+                    event.filled("agentId"),
+                    &mut || {},
+                    &*hub.ports.scrub,
+                );
+                return;
+            }
             let mut state = ws.write();
             if kind == "assistant.intent" && !nested {
                 let intent = js::head(&(hub.ports.scrub)(&js::string(data.at("intent"))), 200).to_owned();
@@ -1125,16 +1155,6 @@ impl Hub {
                 job.owner.change_run(&mut state, |run| {
                     if let Some(entry) = run.extra.list_mut("teamwork").iter_mut().find(|entry| entry.text("id") == Some(id.as_str())) {
                         record_child_reasoning(entry, kind, data, &*hub.ports.scrub);
-                    }
-                });
-            } else if kind.starts_with("tool.") {
-                // The entry keeps its own steps, as a run does: record on a stand-in run and keep what it holds.
-                job.owner.change_run(&mut state, |run| {
-                    if let Some(entry) = run.extra.list_mut("teamwork").iter_mut().find(|entry| entry.text("id") == Some(id.as_str())) {
-                        let mut stand_in = steps_in(entry);
-                        let mut notify = || {};
-                        record_activity(&mut stand_in, &mut live.lock(), kind, data, event.filled("agentId"), &mut notify, Some(&*hub.ports.scrub));
-                        entry.put("steps", steps_out(&stand_in));
                     }
                 });
             }

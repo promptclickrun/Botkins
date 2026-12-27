@@ -10,7 +10,7 @@ use std::{path::PathBuf, sync::Arc};
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, now_ms, uuid};
 use bk_core::{Answer, Tool, ToolSource, Turn, Use, Workspace, people::Sender, rules, work::Lane};
 use bk_state::{Bot, Chat, Run, State};
-use bk_talk::{Live, canvas::record_canvas, keep_moving::sender_key};
+use bk_talk::{Live, activity::record_activity_apart, canvas::record_canvas, keep_moving::sender_key};
 use parking_lot::Mutex;
 use tokio::sync::watch;
 
@@ -1504,6 +1504,46 @@ impl Hub {
             let kind = event.text("type").unwrap_or_default();
             let data = event.at("data");
             let nested = event.filled("agentId").is_some();
+            if kind.starts_with("tool.") {
+                // Secrets are taken out while nothing is held: every other chat goes on meanwhile.
+                let _recording = root.as_ref().map(|turn| turn.recording.lock());
+                record_activity_apart(
+                    |look| {
+                        let state = ws.read();
+                        match &root {
+                            Some(turn) => {
+                                let held = turn.state();
+                                turn.run(&state, |run| look(run, &held.live));
+                            }
+                            None => {
+                                if let Some(run) = state.run(&run_id) {
+                                    look(run, &own_live.lock());
+                                }
+                            }
+                        }
+                    },
+                    |record| {
+                        let mut state = ws.write();
+                        match &root {
+                            Some(turn) => {
+                                let mut held = turn.state();
+                                turn.change_run(&mut state, |run| record(run, &mut held.live));
+                            }
+                            None => {
+                                if let Some(run) = state.run_mut(&run_id) {
+                                    record(run, &mut own_live.lock());
+                                }
+                            }
+                        }
+                    },
+                    kind,
+                    data,
+                    Some(&id),
+                    &mut || {},
+                    &*hub.ports.scrub,
+                );
+                return;
+            }
             let mut guard = ws.write();
             let state = &mut *guard;
             if kind == "assistant.intent" && !nested {
@@ -1523,22 +1563,6 @@ impl Hub {
                     state.run_mut(&run_id).and_then(|run| run.extra.list_mut("agents").iter_mut().find(|agent| agent.text("id") == Some(id.as_str())))
                 {
                     record_child_reasoning(agent, kind, data, &*hub.ports.scrub);
-                }
-            } else if kind.starts_with("tool.") {
-                let scrub = hub.ports.scrub.clone();
-                let mut notify = || {};
-                let mut record =
-                    |run: &mut Run, live: &mut Live| bk_talk::activity::record_activity(run, live, kind, data, Some(&id), &mut notify, Some(&*scrub));
-                match &root {
-                    Some(turn) => {
-                        let mut held = turn.state();
-                        turn.change_run(state, |run| record(run, &mut held.live));
-                    }
-                    None => {
-                        if let Some(run) = state.run_mut(&run_id) {
-                            record(run, &mut own_live.lock());
-                        }
-                    }
                 }
             } else if kind == "assistant.message"
                 && !nested
