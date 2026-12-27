@@ -3,6 +3,7 @@
 //! Follows desktop/desktop/pipelines.mjs (the parts that do not wait for jobs; those are in `ships.rs`).
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, now_ms};
+use bk_core::rules::place_since;
 use bk_state::{Docs, Run, State};
 use bk_team::task_roles::{Actor, TaskContext, default_person_id, evaluate_review_state, normalize_actor, same_actor, task_assignee, task_orchestrator};
 
@@ -361,11 +362,12 @@ impl Cx<'_> {
             return;
         }
         let Some(stage) = self.stage_of_task(task) else { return };
+        // From where the turn began, as for any task's turn (`finished`).
         let answer: Option<(String, bool)> = self.st.chat(&run.chat_id).and_then(|chat| {
             chat.messages
-                .iter()
-                .filter(|m| m.run_id.as_deref() == Some(run.id.as_str()) && m.role == "assistant" && m.interim != Some(true))
-                .last()
+                .since(place_since(chat, run.time))
+                .rev()
+                .find(|m| m.run_id.as_deref() == Some(run.id.as_str()) && m.role == "assistant" && m.interim != Some(true))
                 .map(|m| (m.text.clone().unwrap_or_default(), m.extra.truthy("actionCard") || !m.extra.list("a2uiSurfaces").is_empty()))
         });
         let reply = answer.as_ref().map(|(text, _)| text.clone()).unwrap_or_default();

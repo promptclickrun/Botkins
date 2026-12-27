@@ -1,9 +1,9 @@
 //! The board at work: what the dispatcher starts and in what order, what a finished, stopped or failed turn does to its task,
 //! what a restart finds, and the calls and the listener a host puts in. Ported from desktop/test/tasks.test.mjs.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
-use bk_base::{Json, JsonMut, Result, Value, json};
+use bk_base::{Json, JsonMut, Result, Value, json, now_ms};
 use bk_core::{Args, BoxFuture, Call, Caller, Engine, Event, Feature, Headless, Opening, Registry, Sent, Workspace};
 use bk_state::{Bot, Docs, Message, Run};
 use parking_lot::Mutex;
@@ -689,4 +689,43 @@ async fn one_look_at_ten_thousand_tasks_is_quick_and_writes_nothing() {
     assert_eq!(world.tasks.ticks.load(Ordering::Relaxed), rounds as usize + 1);
     assert!(world.ws.notices.take(&marks).is_empty(), "a tick that starts nothing changes nothing");
     assert!(each < Duration::from_millis(250), "a tick took {each:?}");
+}
+
+/// The board holds the state while it looks what a turn answered, and all but the end of a long chat is on disk.
+#[tokio::test]
+async fn a_turn_that_ends_in_a_long_chat_has_only_its_end_read_back() {
+    let world = World::new(&["pip"], 1000);
+    for pipeline in [None, Some(crate::pipeline_rules::SOFTWARE_PIPELINE_ID)] {
+        let id = world.save(json!({"title": "Long one", "botId": "pip", "status": "ready", "pipelineId": pipeline}));
+        world.tasks.tick();
+        until("the task starts", || world.status(&id) == "working").await;
+        let task = world.task(&id);
+        let chat = task.text("chatId").expect("its own chat").to_owned();
+        let began = now_ms();
+        {
+            let mut state = world.ws.write();
+            let held = state.chat_mut(&chat).expect("its chat");
+            for at in 0..2000 {
+                let role = if at % 2 == 0 { "user" } else { "assistant" };
+                held.messages.push(Message::new(role, format!("Earlier {at}"), began - 86_400_000 + at));
+            }
+            let mut reply = Message::new("assistant", "Done.".to_owned(), began + 1);
+            reply.run_id = Some(format!("run-{id}"));
+            held.messages.push(reply);
+        }
+        // All of it is written, and the earlier pages are let go.
+        while world.ws.store().rest(&HashSet::new()) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let before = world.ws.store().message_page_reads();
+        let mut run = Run { id: format!("run-{id}"), chat_id: chat, status: "Completed".into(), task_id: Some(id.clone()), time: began, ..Run::default() };
+        assert_eq!(task.filled("stageId").is_some(), pipeline.is_some(), "a pipeline task is at its first stage");
+        if let Some(stage) = task.filled("stageId") {
+            run.extra.put("pipelineStageId", Value::from(stage));
+        }
+        world.tasks.with(&world.ws, |cx| cx.finished(&run));
+        let read = world.ws.store().message_page_reads() - before;
+        assert_eq!(world.task(&id).text("result"), Some("Done."), "{pipeline:?}");
+        assert!(read <= 1, "{pipeline:?}: {read} pages of a long chat were read back with the state held");
+    }
 }

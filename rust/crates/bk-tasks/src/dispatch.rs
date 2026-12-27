@@ -9,7 +9,7 @@ use std::{
 };
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, now_ms, uuid};
-use bk_core::{Event, QUEUES, Workspace, queued};
+use bk_core::{Event, QUEUES, Workspace, queued, rules::place_since};
 use bk_state::{Message, Run, State};
 use bk_team::task_roles::task_assignee;
 
@@ -420,11 +420,12 @@ impl Cx<'_> {
             return;
         }
         let from = task.text("status").unwrap_or_default().to_owned();
+        // Only what was said since the turn began is looked at: the board holds the state, and a long chat's history is on disk.
         let reply: Option<String> = self.st.chat(&run.chat_id).and_then(|chat| {
             chat.messages
-                .iter()
-                .filter(|m| m.run_id.as_deref() == Some(run.id.as_str()) && m.role == "assistant" && m.interim != Some(true))
-                .last()
+                .since(place_since(chat, run.time))
+                .rev()
+                .find(|m| m.run_id.as_deref() == Some(run.id.as_str()) && m.role == "assistant" && m.interim != Some(true))
                 .map(|m| m.text.clone().unwrap_or_default())
         });
         let mode = self.review_mode(&task);
