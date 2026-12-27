@@ -1983,6 +1983,66 @@ async fn the_first_reply_of_a_conversation_is_read_when_its_turn_to_be_sent_come
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_stopped_turn_left_waiting_is_not_sent_though_nobody_has_heard_of_the_stop() {
+    // A line of a message's first answer, or of a later result, waits when its turn is stopped, and the computer with the
+    // channel is back before the stop's handler runs. What the next message is answered with goes all the same.
+    for later_result in [false, true] {
+        let mut pair = Pair::timed(soon(), json!({"interimMessages": true})).await;
+        let first = pair.say("u", None, "go").await;
+        let second = pair.say("u", None, "and this").await;
+        let chat = chat_of(&pair.bot);
+        let mut expected = Vec::new();
+        let mut pending = vec![first.pending.expect("a remote turn"), second.pending.expect("a remote turn")];
+        let stopped = if later_result {
+            finish(&pair.bot, "run-1", Some("One.")).await;
+            pending.remove(0).await.expect("it ended");
+            expected.push("One.");
+            result_turn(&pair.bot, &chat, "late-1", "run-1");
+            "late-1"
+        } else {
+            "run-1"
+        };
+        pair.cut(true);
+        for outcome in pending {
+            outcome.await.expect("it gave up");
+        }
+        line(&pair.bot, &chat, stopped, "Looking.");
+        until("the line waits", || waiting(&pair.bot) == 1).await;
+        saved_as(&pair.bot, stopped, "Stopped");
+        says(&pair.bot, &chat, "run-2", "Two.", false);
+        ends(&pair.bot, &chat, "run-2", "Completed");
+        answered(&pair.bot, "run-2").await;
+        pair.cut(false);
+        expected.push("Two.");
+        assert_eq!(pair.sends(expected.len()).await, expected, "later result: {later_result}");
+        // The handler runs after all, and the computer starts again.
+        ends(&pair.bot, &chat, stopped, "Stopped");
+        a_while().await;
+        pair.restart_bot().await;
+        a_while().await;
+        assert_eq!((pair.sent(), waiting(&pair.bot)), (expected.iter().map(|text| text.to_string()).collect(), 0), "later result: {later_result}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_asks_is_told_no_line_of_a_turn_that_was_stopped() {
+    // Also before the stop's handler runs, and also a computer that takes nothing by hand-over.
+    for hands_over in [false, true] {
+        let world = World::new();
+        let mut request = submit_with(Some(json!(true)));
+        if hands_over {
+            request.put("later", true);
+            request.put("handOver", true);
+        }
+        ask(&world, "channel.submit", &request).await.expect("accepted");
+        interim(&world, "run-1", "Looking.");
+        saved_as(&world, "run-1", "Stopped");
+        let told = ask(&world, "channel.status", &json!({"id": ID})).await.expect("told");
+        assert_eq!((told.text("status"), told.get("lines")), (Some("cancelled"), None), "hands over: {hands_over}: {told}");
+    }
+}
+
 // ── a turn that takes long, and a computer that goes away ──────────────────────────────────────
 
 /// A computer that is given up soon after it can't be reached, and replies handed over soon after nobody asks.

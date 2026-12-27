@@ -304,7 +304,7 @@ impl ChannelManager {
 
         if operation == "channel.status" {
             self.end_lost_turn(ws, &key);
-            self.take_unheard_before(ws, &key);
+            self.take_unheard_for(ws, &key);
             let (answer, arrived) = {
                 let state = ws.read();
                 let mut remote = self.remote.lock();
@@ -354,8 +354,8 @@ impl ChannelManager {
         }
 
         let fingerprint = digest(&json!([connection_id, bot_ref, conversation_id, thread_id, sender_id, text]));
-        // For one sent again: what goes before its answer is taken in.
-        self.take_unheard_before(ws, &key);
+        // For one sent again: what has to be done before its answer is told.
+        self.take_unheard_for(ws, &key);
         {
             let state = ws.read();
             let mut remote = self.remote.lock();

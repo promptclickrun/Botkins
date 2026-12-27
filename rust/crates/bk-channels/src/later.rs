@@ -26,7 +26,7 @@ use std::{
 
 use bk_base::{Error, Json, JsonMut, Result, Value, js, json, now_ms};
 use bk_core::{Workspace, queued};
-use bk_state::{Chat, State};
+use bk_state::{Chat, Message, Run, State};
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
@@ -249,6 +249,10 @@ fn taken_in(state: &State, held: &Value) -> bool {
 pub(crate) fn held_back(state: &State, remote: &Remote, key: &str) -> bool {
     let Some((at, _, row)) = remote.rows.get_full(key) else { return false };
     let says = row.status != "cancelled" && (!row.reply.is_empty() || !row.lines.is_empty());
+    // Stopped since it was looked at, so that not even its lines go out.
+    if says && active(row) && turn_of(state, &row.chat_id, &row.id).is_some_and(|run| run.status == "Stopped") {
+        return true;
+    }
     let Some(asker) = row.asker.as_ref().filter(|_| says) else { return false };
     let later = |held: &Value| remote.rows.values().skip(at + 1).any(|later| held.text("turn") == Some(&later.id));
     coming(state, remote, &row.chat_id, at, &asker.host)
@@ -259,32 +263,51 @@ pub(crate) fn held_back(state: &State, remote: &Remote, key: &str) -> bool {
             .any(|held| !later(held))
 }
 
-/// How long an answer waits for the handler of an earlier turn that has ended. Then that turn is taken in without it
-/// ([`ChannelManager::take_unheard`]), so that a handler that never comes holds nothing for good.
+/// How long after a turn ended its handler is waited for. Then the turn is taken in without it
+/// ([`ChannelManager::take_unheard`]). It says when that is done, never when a later answer may go: that one waits until
+/// the turn is taken in, however long ago it ended.
 const HANDLER_MS: i64 = 60_000;
 
-/// How long ago the turn of a row's message ended, when its handler hasn't run.
-fn unheard(state: &State, row: &RemoteRow) -> Option<i64> {
+/// The run that answers the channel message `id` of a chat, when it has started.
+fn turn_of<'a>(state: &'a State, chat: &str, id: &str) -> Option<&'a Run> {
     // One that waits for its turn is in no chat yet, and isn't looked for through all of it.
-    if queued(state, &row.chat_id).iter().any(|item| item.text("clientMessageId") == Some(&row.id)) {
+    if queued(state, chat).iter().any(|item| item.text("clientMessageId") == Some(id)) {
         return None;
     }
-    let chat = state.chat(&row.chat_id)?;
-    let message = chat.messages.iter().rev().take(MAX_SCAN).find(|held| held.client_message_id.as_deref() == Some(&row.id))?;
-    let run = state.run(message.run_id.as_deref().or_else(|| message.extra.at("steeredRunId").as_str())?)?;
-    (!run.is_working() && !run.extra.truthy(ANSWERED)).then(|| now_ms() - run.finished.unwrap_or(run.time))
+    let message = state.chat(chat)?.messages.iter().rev().take(MAX_SCAN).find(|held| held.client_message_id.as_deref() == Some(id))?;
+    state.run(message.run_id.as_deref().or_else(|| message.extra.at("steeredRunId").as_str())?)
 }
 
-/// Those of the first `before` rows whose answers go to the computer `host` in the conversation `chat`.
-fn earlier<'a>(remote: &'a Remote, chat: &'a str, before: usize, host: &'a str) -> impl Iterator<Item = (&'a String, &'a RemoteRow)> {
-    remote.rows.iter().take(before).filter(move |(_, row)| row.chat_id == chat && row.asker.as_ref().is_some_and(|asker| asker.host == host))
+/// The turn of a row's message, when it is over and can be taken in but wasn't.
+fn unheard<'a>(state: &'a State, row: &RemoteRow) -> Option<&'a Run> {
+    let run = turn_of(state, &row.chat_id, &row.id).filter(|run| !run.is_working() && !run.extra.truthy(ANSWERED))?;
+    // Only one that taking it in would give its answer, by what [`ChannelManager::finished_in`] reads: this holds
+    // later answers however long, so a turn that can't be matched to the message must not count.
+    let chat = state.chat(&row.chat_id).filter(|chat| json::truthy(chat.extra.at("channel").at("connectionId")))?;
+    let matched = |(_, message): &(usize, &Message)| message.role == "user" && message.client_message_id.as_deref() == Some(&row.id);
+    run_messages(chat, &run.id).iter().any(matched).then_some(run)
 }
 
-/// Whether one of them has an answer that is ready and not on the list yet: kept on its row, or of a turn that has just
-/// ended. The handlers of finished turns run on their own, so that of a later turn can come first.
+/// Whether the turn that said a reply on the list was stopped, as saved: a later result names its turn, a part of a
+/// first answer its message.
+fn was_stopped(state: &State, held: &Value) -> bool {
+    let run = match held.text("run") {
+        Some(run) => state.run(run),
+        None => held.text("chat").zip(held.text("turn")).and_then(|(chat, id)| turn_of(state, chat, id)),
+    };
+    run.is_some_and(|run| run.status == "Stopped")
+}
+
+/// Whether one of the first `before` rows of the conversation `chat`, whose answers go to the computer `host`, has one
+/// that isn't on the list yet: ready and kept on its row, or of a turn that is over and not taken in. The handlers of
+/// finished turns run on their own, so that of a later turn can come first.
 fn coming(state: &State, remote: &Remote, chat: &str, before: usize, host: &str) -> bool {
-    earlier(remote, chat, before, host)
-        .any(|(_, row)| row.status == "done" && row.owes() || active(row) && unheard(state, row).is_some_and(|age| age < HANDLER_MS))
+    remote
+        .rows
+        .values()
+        .take(before)
+        .filter(|row| row.chat_id == chat && row.asker.as_ref().is_some_and(|asker| asker.host == host))
+        .any(|row| row.status == "done" && row.owes() || active(row) && unheard(state, row).is_some())
 }
 
 /// The ID of what a run says at one place. It is the same when it is worked out again after a restart, so the other
@@ -708,41 +731,50 @@ impl ChannelManager {
         }
     }
 
-    /// Takes in the turns of earlier rows ([`earlier`]) that ended [`HANDLER_MS`] ago and were never heard of, as their
-    /// handlers would have: what they answered goes before what waits behind it. True when that changed something.
-    fn take_unheard(&self, ws: &Workspace, chat: &str, before: usize, host: &str) -> bool {
-        let missed: Vec<String> = {
+    /// What has to be done before an answer of the conversation `chat` goes out, whether or not the handlers have run.
+    /// Of its first `upto` rows, a turn that was stopped is taken in at once, so that it says nothing more, and one that
+    /// ended [`HANDLER_MS`] ago as its handler would have. What a stopped turn has on the list goes. True when that
+    /// changed something.
+    fn take_unheard(&self, ws: &Workspace, chat: &str, upto: usize) -> bool {
+        let stopped = |state: &State, held: &Value| held.text("chat") == Some(chat) && was_stopped(state, held);
+        let (missed, listed) = {
             let state = ws.read();
             let remote = self.remote.lock();
-            earlier(&remote, chat, before, host)
-                .filter(|(_, row)| active(row) && unheard(&state, row).is_some_and(|age| age >= HANDLER_MS))
+            let due = |run: &Run| run.status == "Stopped" || now_ms() - run.finished.unwrap_or(run.time) >= HANDLER_MS;
+            let missed: Vec<String> = remote
+                .rows
+                .iter()
+                .take(upto)
+                .filter(|(_, row)| row.chat_id == chat && active(row) && unheard(&state, row).is_some_and(due))
                 .map(|(key, _)| key.clone())
-                .collect()
+                .collect();
+            (missed, list(&state, WAITING).iter().any(|held| stopped(&state, held)))
         };
-        if missed.is_empty() {
+        if missed.is_empty() && !listed {
             return false;
         }
-        {
+        let changed = {
             let mut state = ws.write();
             for key in &missed {
                 self.catch_up_remote_turn(&mut state, key);
             }
-        }
-        let taken = {
+            let gone: HashSet<String> =
+                list(&state, WAITING).iter().filter(|held| stopped(&state, held)).filter_map(|held| held.text("id").map(str::to_owned)).collect();
+            remove_where(&mut state, WAITING, |held| held.text("id").is_some_and(|id| gone.contains(id)));
             let remote = self.remote.lock();
-            missed.iter().any(|key| !remote.rows.get(key).is_some_and(active))
+            listed || missed.iter().any(|key| !remote.rows.get(key).is_some_and(active))
         };
-        if taken {
+        if changed {
             self.wake_later();
         }
-        taken
+        changed
     }
 
-    /// [`Self::take_unheard`] for what goes before the answer of the row `key`.
-    pub(crate) fn take_unheard_before(&self, ws: &Workspace, key: &str) {
-        let own = self.remote.lock().rows.get_full(key).and_then(|(at, _, row)| Some((at, row.chat_id.clone(), row.asker.as_ref()?.host.clone())));
-        if let Some((at, chat, host)) = own {
-            self.take_unheard(ws, &chat, at, &host);
+    /// [`Self::take_unheard`] up to the row `key`, before its answer is told.
+    pub(crate) fn take_unheard_for(&self, ws: &Workspace, key: &str) {
+        let own = self.remote.lock().rows.get_full(key).map(|(at, _, row)| (at, row.chat_id.clone()));
+        if let Some((at, chat)) = own {
+            self.take_unheard(ws, &chat, at + 1);
         }
     }
 
@@ -750,20 +782,18 @@ impl ChannelManager {
     /// this moment. `None` when nothing waits any more, `Some(None)` while something that goes before is still to come.
     fn ready_to_send(&self, ws: &Workspace, host: &str, chat: &str) -> Option<Option<Value>> {
         let first = |state: &State| list(state, WAITING).iter().find(|held| held.text("host") == Some(host) && held.text("chat") == Some(chat)).cloned();
-        // How many rows have answers that go before it: those of earlier messages, and for what came later its own.
-        let before = |head: &Value| {
-            let own = self.remote.lock().rows.values().position(|row| head.text("turn") == Some(&row.id) && row.chat_id == chat);
-            own.map_or(0, |at| at + usize::from(!head.yes("first")))
-        };
+        // Where the row of the reply's message is.
+        let own = |head: &Value| self.remote.lock().rows.values().position(|row| head.text("turn") == Some(&row.id) && row.chat_id == chat);
         let head = first(&ws.read())?;
-        if self.take_unheard(ws, chat, before(&head), host) {
+        if self.take_unheard(ws, chat, own(&head).map_or(0, |at| at + 1)) {
             return Some(None);
         }
-        // Read and looked at in one, so that nothing gets onto the list in between.
+        // Read and looked at in one, so that nothing gets onto the list or is stopped in between.
         let state = ws.read();
         let head = first(&state)?;
-        let before = before(&head);
-        let held = coming(&state, &self.remote.lock(), chat, before, host);
+        // Those of earlier messages go before it, and before what came later the first answer of its own message too.
+        let before = own(&head).map_or(0, |at| at + usize::from(!head.yes("first")));
+        let held = was_stopped(&state, &head) || coming(&state, &self.remote.lock(), chat, before, host);
         Some((!held).then_some(head))
     }
 
@@ -989,5 +1019,36 @@ impl ChannelManager {
             let _ = sending.await;
         }
         status("done")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Turns are looked for and what may go is looked at one after the other. Were the hold a matter of time too, an
+    // answer could go between the two: too new to be taken in at the first look, too old to hold at the second.
+    #[test]
+    fn a_turn_that_is_over_holds_later_answers_until_it_is_taken_in_however_long_ago_it_ended() {
+        let mut state = State::default();
+        let mut chat = Chat { id: "chat".into(), ..Chat::default() };
+        chat.extra.put("channel", json!({"connectionId": "conn"}));
+        chat.messages.push(Message { role: "user".into(), run_id: Some("run".into()), client_message_id: Some("one".into()), ..Message::default() });
+        state.add_chat(chat);
+        state.add_run(Run { id: "run".into(), chat_id: "chat".into(), status: "Completed".into(), ..Run::default() });
+        let mut remote = Remote::default();
+        let asker = Some(Asker { host: "mac".into(), heard: tokio::time::Instant::now(), lines: 0, reply: false });
+        remote.rows.insert("one".into(), RemoteRow { id: "one".into(), chat_id: "chat".into(), status: "working".into(), asker, ..RemoteRow::default() });
+        for ended in [now_ms(), now_ms() - HANDLER_MS + 1, now_ms() - HANDLER_MS, 0] {
+            state.run_mut("run").expect("the run").finished = Some(ended);
+            assert!(coming(&state, &remote, "chat", 1, "mac"), "{ended}");
+        }
+        // One that taking it in couldn't match to the message holds nothing: it would hold it for good.
+        let mut unmatched = state.clone();
+        let typed = Message { role: "user".into(), run_id: Some("run".into()), ..Message::default() };
+        unmatched.chat_mut("chat").expect("the chat").messages.push(typed);
+        assert!(!coming(&unmatched, &remote, "chat", 1, "mac"));
+        state.run_mut("run").expect("the run").extra.put(ANSWERED, true);
+        assert!(!coming(&state, &remote, "chat", 1, "mac"));
     }
 }
