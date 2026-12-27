@@ -1,10 +1,10 @@
-//! A digest reads and words a chat with the state let go: what may change under it then, and what it answers.
+//! A digest reads a chat into memory and words it with the state let go: what may change meanwhile, and what it answers.
 
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 
 use bk_base::{JsonMut, json::json};
 use bk_core::{Headless, Opening, Registry};
-use bk_state::Doc;
+use bk_state::{Doc, Step};
 use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;
 
@@ -19,6 +19,8 @@ use crate::{
 const ASKED: usize = 150;
 /// The steps of the first turn: more than a page.
 const MANY: usize = 300;
+/// The looks a digest of the cold chat takes: it lacks messages, then steps, then nothing.
+const LOOKS: usize = 3;
 
 struct Rig {
     runtime: Runtime,
@@ -75,37 +77,67 @@ fn lines(asked: impl Iterator<Item = usize>) -> String {
 }
 
 impl Rig {
-    /// The digest, and how often it let the state go to read. `change` is made each of those times, and saved before it reads on.
+    /// The digest, and how often it looked at the state. `change` is made after each look, and saved before it goes on.
     fn digest(&self, mut change: impl FnMut(&mut State, usize)) -> (Result<String>, usize) {
-        let mut reads = 0;
+        let mut looks = 0;
         let out = self.climber.digest_beside(&self.ws, "pip", "long", &Value::from(12_000), || {
-            reads += 1;
-            change(&mut self.ws.write(), reads);
-            self.runtime.block_on(self.ws.store().flush()).expect("saved");
+            looks += 1;
+            change(&mut self.ws.write(), looks);
+            self.saved();
         });
-        (out, reads)
+        (out, looks)
     }
 
     /// The same with nothing changing under it.
     fn again(&self) -> Result<String> {
         self.digest(|_, _| {}).0
     }
+
+    fn saved(&self) {
+        self.runtime.block_on(self.ws.store().flush()).expect("saved");
+    }
+
+    /// Has these messages in the place of the chat's, as a switch to another fork of it does, and saves them.
+    fn switch(&self, messages: &[Message]) {
+        {
+            let mut state = self.ws.write();
+            let chat = state.chat_mut("long").expect("the chat");
+            chat.messages.truncate(0);
+            messages.iter().for_each(|message| chat.messages.push(message.clone()));
+        }
+        self.saved();
+    }
+
+    /// Switches to another fork, and has a snapshot from before read all of this one there: its earlier messages are then the
+    /// other fork's. The turns' steps are read too, so that the old state seems to have everything.
+    fn switch_under_a_reader(&self, other: &[Message]) {
+        let before = self.ws.snapshot();
+        self.switch(other);
+        for message in &before.chat("long").expect("the chat").messages {
+            message.words();
+        }
+        for run in before.runs() {
+            for _ in &run.steps {}
+        }
+    }
+
+    /// The chat's messages as they are saved, read without bringing them into the rows.
+    fn messages_apart(&self) -> Vec<Message> {
+        let rows = self.ws.snapshot().chat("long").expect("the chat").messages.clone();
+        rows.scan_from(0).map(|(_, message)| (*message).clone()).collect()
+    }
 }
 
-/// Takes the last messages from the chat and has other words said in their places, at `when`.
-fn rewrite(state: &mut State, keep: usize, said: &str, when: usize) {
-    let chat = state.chat_mut("long").expect("the chat");
-    chat.messages.truncate(keep);
-    for at in 0..(ASKED * 2 - keep) {
-        chat.messages.push(Message::new("user", format!("{said} {at}"), (when * 100_000 + at) as i64));
-    }
+/// Another fork of the chat: other words throughout.
+fn fork() -> Vec<Message> {
+    (0..ASKED * 2).map(|at| Message::new("user", format!("fork {at}"), 100_000 + at as i64)).collect()
 }
 
 #[test]
 fn a_long_cold_chat_is_read_with_the_state_free() {
     let rig = cold(false);
     let whole = lines(0..ASKED);
-    assert_eq!(rig.again(), Ok(whole.clone()));
+    assert_eq!(rig.digest(|_, _| {}), (Ok(whole.clone()), LOOKS));
     #[cfg(debug_assertions)]
     {
         let store = rig.ws.store();
@@ -117,78 +149,203 @@ fn a_long_cold_chat_is_read_with_the_state_free() {
 }
 
 #[test]
-fn what_is_added_while_it_is_read_is_left_for_the_next_one() {
+fn what_is_added_while_it_is_read_is_in_it() {
     let rig = cold(false);
-    {
-        let mut state = rig.ws.write();
-        let run = state.run_mut("r149").expect("the turn");
-        run.status = "Working".into();
-    }
-    let (out, reads) = rig.digest(|state, _| {
-        state.chat_mut("long").expect("the chat").messages.push(Message::new("user", "later", 100_000));
-        state.run_mut("r149").expect("the turn").steps.push(failed("late".into(), "late".into()));
-    });
-    assert_eq!((out, reads), (Ok(lines(0..ASKED)), 1));
-    assert!(rig.again().expect("a digest").ends_with("PERSON: later"));
-}
-
-#[test]
-fn a_history_rewritten_while_it_is_read_is_read_again() {
-    let rig = cold(false);
-    let (out, reads) = rig.digest(|state, read| {
-        if read == 1 {
-            rewrite(state, 40, "instead", 1);
+    rig.ws.write().run_mut("r149").expect("the turn").status = "Working".into();
+    let (out, _) = rig.digest(|state, look| {
+        if look == 1 {
+            state.chat_mut("long").expect("the chat").messages.push(Message::new("user", "later", 100_000));
+            state.run_mut("r149").expect("the turn").steps.push(failed("late".into(), "late".into()));
         }
     });
-    assert_eq!(reads, 2);
-    let after = rig.again();
-    assert!(after.as_ref().is_ok_and(|text| text.starts_with(&lines(0..20)) && text.ends_with("PERSON: instead 259") && !text.contains("answer 20")));
-    assert_eq!(out, after);
+    let whole = lines(0..ASKED).replace("broke 149\n", "broke 149\nTOOL FAILED shell: late\n");
+    assert_eq!(out, Ok(format!("{whole}\nPERSON: later")));
+}
+
+/// Another fork was on disk when the earlier messages of an older state were read from there. None of it may show.
+#[test]
+fn a_switch_away_and_back_during_a_read_mixes_nothing() {
+    // With what the state holds let go too, the older state is the one that seems to have everything.
+    for (when, let_go) in (1..=LOOKS).flat_map(|when| [(when, false), (when, true)]) {
+        let rig = cold(false);
+        let mut looks = 0;
+        let out = rig.climber.digest_beside(&rig.ws, "pip", "long", &Value::from(12_000), || {
+            looks += 1;
+            if looks == when {
+                let own = rig.messages_apart();
+                rig.switch_under_a_reader(&fork());
+                rig.switch(&own);
+                if let_go {
+                    rig.ws.store().rest(&HashSet::new());
+                }
+            }
+        });
+        assert_eq!(out, Ok(lines(0..ASKED)), "switched at look {when}, let go {let_go}");
+    }
+}
+
+/// A turn's steps are written anew before they are read from the look, which then reads the new ones by the old count.
+#[test]
+fn a_turn_rewritten_before_it_is_read_is_read_again() {
+    // Saved and let go after the look was taken: the chat then lacks pages that the look still has.
+    let rig = cold(false);
+    let mut looks = 0;
+    let rewritten = rig.climber.digest_beside(&rig.ws, "pip", "long", &Value::from(12_000), || {
+        looks += 1;
+        if looks != 2 {
+            return;
+        }
+        let mut steps: Vec<Step> = (0..MANY).map(|at| Step { id: format!("n{at}"), status: Some("Done".into()), ..Step::default() }).collect();
+        steps.push(failed("n".into(), "anew".into()));
+        rig.ws.write().run_mut("r0").expect("the turn").steps = steps.into();
+        rig.saved();
+        rig.ws.store().rest(&HashSet::new());
+    });
+    let expected = Ok(lines(0..ASKED).replace("broke 0\n", "anew\n"));
+    assert_eq!(rewritten, expected);
+}
+
+/// The same when the other history ends in a message with the time, role and turn of this one's last.
+#[test]
+fn a_rewrite_that_ends_alike_mixes_nothing() {
+    let rig = cold(false);
+    let mut other = fork();
+    let last = rig.messages_apart().pop().expect("a message");
+    *other.last_mut().expect("a message") = Message { text: Some("another ending".into()), ..last };
+    let mut looks = 0;
+    let out = rig.climber.digest_beside(&rig.ws, "pip", "long", &Value::from(12_000), || {
+        looks += 1;
+        if looks != 1 {
+            return;
+        }
+        rig.switch_under_a_reader(&other);
+    });
+    assert_eq!(out, rig.again());
+    assert!(out.is_ok_and(|text| text.starts_with("PERSON: fork 0\n") && !text.contains("ask ")));
+}
+
+/// Short histories come and go, and the last is a long one whose turns were never visited.
+#[test]
+fn a_long_history_that_comes_late_is_not_read_under_the_state() {
+    let rig = cold(false);
+    let long = rig.messages_apart();
+    let short = |at: usize| {
+        let mut said = Message::new("user", format!("other {at}"), 9_000 + at as i64);
+        said.run_id = Some(format!("r{at}"));
+        [said]
+    };
+    rig.switch(&short(0));
+    // The switch itself reads the long history it takes the place of, with the state held.
+    #[cfg(debug_assertions)]
+    let held = || (rig.ws.store().message_page_reads_held(), rig.ws.store().step_page_reads_held());
+    #[cfg(debug_assertions)]
+    let before = held();
+    let mut looks = 0;
+    let out = rig.climber.digest_beside(&rig.ws, "pip", "long", &Value::from(12_000), || {
+        looks += 1;
+        match looks {
+            1..=2 => rig.switch(&short(looks)),
+            3 => rig.switch(&long),
+            _ => {}
+        }
+    });
+    assert_eq!((out, looks), (Ok(lines(0..ASKED)), 5));
+    #[cfg(debug_assertions)]
+    assert_eq!(held(), before);
+}
+
+/// The state lets go of what was read before it is looked at again, as it can with a history that takes long to read.
+#[test]
+fn what_is_let_go_while_it_is_read_is_taken_from_the_look_before() {
+    let rig = cold(false);
+    let (out, looks) = rig.digest(|_, _| {});
+    assert_eq!((out, looks), (Ok(lines(0..ASKED)), LOOKS));
+
+    let rig = cold(false);
+    let mut looks = 0;
+    let out = rig.climber.digest_beside(&rig.ws, "pip", "long", &Value::from(12_000), || {
+        looks += 1;
+        // Without the look before it would never end.
+        assert!(looks <= FREE_LOADS, "it reads the same again and again");
+        rig.ws.store().rest(&HashSet::new());
+    });
+    assert_eq!(out, Ok(lines(0..ASKED)));
+    #[cfg(debug_assertions)]
+    assert_eq!((rig.ws.store().message_page_reads_held(), rig.ws.store().step_page_reads_held()), (0, 0));
+}
+
+/// A message comes in at every look and what was read is let go, so that reading with the state free never gets there.
+#[test]
+fn what_never_holds_still_is_read_a_page_at_a_time_with_the_state_held() {
+    let rig = cold(false);
+    let mut held = Vec::new();
+    let mut looks = 0;
+    let out = rig.climber.digest_beside(&rig.ws, "pip", "long", &Value::from(12_000), || {
+        looks += 1;
+        rig.ws.write().chat_mut("long").expect("the chat").messages.push(Message::new("user", "more", 100_000 + looks as i64));
+        rig.saved();
+        // The last time after the last free load, so that all of it is left to read.
+        if looks <= FREE_LOADS + 1 {
+            rig.ws.store().rest(&HashSet::new());
+        }
+        #[cfg(debug_assertions)]
+        held.push(rig.ws.store().message_page_reads_held() + rig.ws.store().step_page_reads_held());
+    });
+    assert!(out.is_ok_and(|text| text.contains("broke 149\nBOT: answer 149\nPERSON: more")));
+    assert!(looks > FREE_LOADS + ASKED, "a look for each page");
+    #[cfg(debug_assertions)]
+    {
+        assert!(held[FREE_LOADS] == 0 && held.last() > Some(&(ASKED as u64)), "read with the state held at last");
+        assert!(held.windows(2).all(|pair| pair[1] - pair[0] <= 1), "more than a page in one hold");
+    }
 }
 
 #[test]
-fn a_turn_taken_away_while_it_is_read_is_read_again() {
+fn a_turn_taken_away_while_it_is_read_is_gone_from_it() {
     let rig = cold(false);
-    let (out, reads) = rig.digest(|state, read| {
-        if read == 1 {
+    let (out, _) = rig.digest(|state, look| {
+        if look == 1 {
             state.retain_runs(|run| run.id != "r3");
         }
     });
-    assert_eq!(reads, 2);
     assert_eq!(out, Ok(lines(0..ASKED).replace("TOOL FAILED shell: broke 3\n", "")));
-}
-
-#[test]
-fn a_chat_rewritten_at_every_read_is_still_answered() {
-    let rig = cold(false);
-    let (out, reads) = rig.digest(|state, read| rewrite(state, 40, &format!("try{read}"), read));
-    // The last read keeps the state, so nothing changes under it.
-    assert_eq!(reads, DIGEST_READS);
-    assert!(out.as_ref().is_ok_and(|text| text.ends_with(&format!("PERSON: try{DIGEST_READS} 259"))));
-    assert_eq!(out, rig.again());
 }
 
 #[test]
 fn access_taken_away_while_it_is_read_shows_nothing() {
     let refused = || Err(Error::new("No chat of yours with that id."));
-    let set_aside = cold(false);
-    let (out, _) = set_aside.digest(|state, _| state.chat_mut("long").expect("the chat").extra.put("temporary", true));
-    assert_eq!(out, refused());
+    // While it is read, and once it is read and worded.
+    for when in [1, LOOKS] {
+        let set_aside = cold(false);
+        let (out, _) = set_aside.digest(|state, look| {
+            if look == when {
+                state.chat_mut("long").expect("the chat").extra.put("temporary", true);
+            }
+        });
+        assert_eq!(out, refused());
 
-    let gone = cold(false);
-    let (out, _) = gone.digest(|state, _| drop(state.remove_chat("long")));
-    assert_eq!(out, refused());
+        let gone = cold(false);
+        let (out, _) = gone.digest(|state, look| {
+            if look == when {
+                state.remove_chat("long");
+            }
+        });
+        assert_eq!(out, refused());
 
-    let group = cold(false);
-    {
-        let mut state = group.ws.write();
-        let chat = state.chat_mut("long").expect("the chat");
-        chat.bot_id = "scout".into();
-        chat.bot_ids = Some(vec!["scout".into(), "pip".into()]);
+        let group = cold(false);
+        {
+            let mut state = group.ws.write();
+            let chat = state.chat_mut("long").expect("the chat");
+            chat.bot_id = "scout".into();
+            chat.bot_ids = Some(vec!["scout".into(), "pip".into()]);
+        }
+        let (out, _) = group.digest(|state, look| {
+            if look == when {
+                state.chat_mut("long").expect("the chat").bot_ids = Some(vec!["scout".into()]);
+            }
+        });
+        assert_eq!(out, refused());
     }
-    assert!(group.again().is_ok_and(|text| !text.is_empty()));
-    let (out, _) = group.digest(|state, _| state.chat_mut("long").expect("the chat").bot_ids = Some(vec!["scout".into()]));
-    assert_eq!(out, refused());
 }
 
 /// Lets the bot learn from what was asked in the first three turns.
@@ -206,29 +363,39 @@ fn switch(rig: &Rig, state: &mut State, bot: &str) {
 
 #[test]
 fn under_the_policy_what_changed_while_it_was_read_counts() {
-    let learned = "PERSON: ask 0
-PERSON: ask 1
-PERSON: ask 2"
-        .to_owned();
-    let shared = cold(true);
-    taught(&shared);
-    assert_eq!(shared.again(), Ok(learned.clone()));
-    let (out, _) = shared.digest(|state, _| state.chat_mut("long").expect("the chat").extra.put("hadGuest", true));
-    assert_eq!(out, Ok(String::new()));
+    let learned = "PERSON: ask 0\nPERSON: ask 1\nPERSON: ask 2".to_owned();
+    // Without steps to read, it lacks messages, then nothing.
+    for when in 1..=2 {
+        let shared = cold(true);
+        taught(&shared);
+        let (out, _) = shared.digest(|state, look| {
+            if look == when {
+                state.chat_mut("long").expect("the chat").extra.put("hadGuest", true);
+            }
+        });
+        assert_eq!(out, Ok(String::new()));
 
-    let off = cold(true);
-    taught(&off);
-    let (out, _) = off.digest(|state, _| switch(&off, state, "pip"));
-    assert_eq!(out, Ok(String::new()));
+        let off = cold(true);
+        taught(&off);
+        let (out, _) = off.digest(|state, look| {
+            if look == when {
+                switch(&off, state, "pip");
+            }
+        });
+        assert_eq!(out, Ok(String::new()));
 
-    // Another bot's switch drops what every bot may learn from, so this one is looked at again.
-    let other = cold(true);
-    taught(&other);
-    let (out, reads) = other.digest(|state, read| {
-        if read == 1 {
-            switch(&other, state, "scout");
-        }
-    });
-    assert_eq!((out.clone(), reads), (other.again(), 2));
-    assert_eq!(out, Ok(String::new()));
+        // Another bot's switch drops what every bot may learn from, so this one is looked at again.
+        let other = cold(true);
+        taught(&other);
+        let (out, looks) = other.digest(|state, look| {
+            if look == when {
+                switch(&other, state, "scout");
+            }
+        });
+        assert_eq!((out.clone(), looks), (other.again(), when.max(2) + usize::from(when == 2)));
+        assert_eq!(out, Ok(String::new()));
+    }
+    let untouched = cold(true);
+    taught(&untouched);
+    assert_eq!(untouched.digest(|_, _| {}), (Ok(learned), 2));
 }

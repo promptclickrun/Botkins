@@ -4,7 +4,10 @@
 //! Follows `view`, `set`, `undoCheck`, `undoChange`, `history`, `digest`, `maybePromote` and the skill
 //! methods of `hill-climber.mjs`.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use bk_base::{Error, Json, Map, Result, Value, js, json, time};
 use bk_core::Workspace;
@@ -14,7 +17,7 @@ use bk_memory::{
     memory::Memory,
     profile_files::{read_profile, write_profile},
 };
-use bk_state::{Bot, Chat, Message, Run, State, Step};
+use bk_state::{Bot, Chat, Message, Rows, Run, State};
 
 use crate::{
     climber::{Climber, max_changes_field},
@@ -26,8 +29,11 @@ use crate::{
     tools::{public_change, skill_hash},
 };
 
-/// How often a digest reads again a chat that was rewritten while it was read, before it holds the state for the reading.
-const DIGEST_READS: usize = 3;
+/// How often a digest reads what it lacks with the state free, before it takes the state to read, a page at a time.
+const FREE_LOADS: usize = 6;
+
+/// How many messages are read ahead in one go: a page of the store's.
+const PAGE: usize = 128;
 
 /// What a ready Undo runs.
 pub type Action = Box<dyn FnOnce(&Arc<Workspace>) -> Result<()> + Send>;
@@ -55,31 +61,97 @@ fn learned_skills(bot: &Bot) -> Vec<Value> {
     bot.extra.get("learnedSkills").and_then(Value::as_array).cloned().unwrap_or_default()
 }
 
-/// Whether what was read of `chat` and its turns after the state was let go is what they held then. Their earlier rows are read
-/// from disk as they are reached, so a history that was cut or moved since, or a turn that was taken away, shows in them. `now`
-/// tells: new messages, new steps of a turn at work and changes in place move nothing.
-fn stands(chat: &Chat, turns: &[&Run], now: &State) -> bool {
-    let Some(held) = now.chat(&chat.id) else { return false };
-    let (then, rows) = (&chat.messages, &held.messages);
-    // Whatever is put in or taken out before the last message moves it.
-    let same = |last| then.get(last).zip(rows.get(last)).is_some_and(|(a, b)| a.time == b.time && a.role == b.role && a.run_id == b.run_id);
-    if then.version() != rows.version() && !then.len().checked_sub(1).is_none_or(same) {
+/// What a digest reads that is on disk alone.
+enum Lacks {
+    /// Messages of its chat.
+    Messages,
+    /// Else steps of these turns.
+    Steps(HashSet<String>),
+}
+
+/// The first of these rows that is on disk alone.
+fn on_disk<T>(rows: &Rows<T>) -> Option<usize> {
+    if rows.in_memory() == rows.len() {
+        return None;
+    }
+    Some(rows.loaded().zip(0..).take_while(|((at, _), next)| at == next).count())
+}
+
+/// The turns of `chat` by id, for the failed tools of what the person asked. Under the learning policy none are told.
+fn turns_of<'a>(state: &'a State, chat: &Chat, policy: bool) -> HashMap<&'a str, &'a Run> {
+    let mut turns = HashMap::new();
+    if !policy {
+        // The first of an id, as a search from the front finds it.
+        for run in state.runs().iter().filter(|run| run.chat_id == chat.id) {
+            turns.entry(run.id.as_str()).or_insert(run);
+        }
+    }
+    turns
+}
+
+fn turn_of<'a>(turns: &HashMap<&str, &'a Run>, message: &Message) -> Option<&'a Run> {
+    message.run_id.as_deref().filter(|_| message.role == "user").and_then(|run| turns.get(run).copied())
+}
+
+/// What is on disk alone of what a digest of `chat` reads. It reads nothing from disk to say so.
+fn lacks(state: &State, chat: &Chat, policy: bool) -> Option<Lacks> {
+    if on_disk(&chat.messages).is_some() {
+        return Some(Lacks::Messages);
+    }
+    let turns = turns_of(state, chat, policy);
+    let asked = chat.messages.iter().filter_map(|message| turn_of(&turns, message));
+    let cold: HashSet<String> = asked.filter(|run| on_disk(&run.steps).is_some()).map(|run| run.id.clone()).collect();
+    (!cold.is_empty()).then_some(Lacks::Steps(cold))
+}
+
+/// Whether `seen` has all that a digest reads, and none of it was changed by `now`. So what was read of it from disk, however
+/// late, was read before any change.
+fn still_whole(seen: &State, now: &State, chat: &str, policy: bool) -> bool {
+    let (Some(then), Some(chat)) = (seen.chat(chat), now.chat(chat)) else { return false };
+    if then.messages.version() != chat.messages.version() || lacks(seen, then, policy).is_some() {
         return false;
     }
-    let mut turns: HashMap<&str, &Run> = turns.iter().map(|run| (run.id.as_str(), *run)).collect();
-    for held in now.runs() {
-        if turns.is_empty() {
-            break;
+    let (before, turns) = (turns_of(seen, then, policy), turns_of(now, chat, policy));
+    let mut asked = then.messages.iter().filter_map(|message| turn_of(&before, message));
+    asked.all(|run| turns.get(run.id.as_str()).is_some_and(|held| held.steps.version() == run.steps.version()))
+}
+
+/// Reads what is lacked with the state free, for the rows as they are to keep. Rows that change while they are read don't
+/// keep it, so it is asked again whether anything is lacked.
+fn read_free(ws: &Workspace, seen: &State, chat: &Chat, lacks: &Lacks) {
+    match lacks {
+        Lacks::Messages => {
+            for from in (0..chat.messages.len()).step_by(PAGE) {
+                ws.store().read_ahead(|_| vec![(chat.id.clone(), from..from + PAGE)]);
+            }
         }
-        // The steps of a turn that is over stay as they are, unless they are rewritten.
-        if let Some(run) = turns.remove(held.id.as_str())
-            && held.steps.version() != run.steps.version()
-            && (run.status != "Working" || held.steps.len() < run.steps.len())
-        {
-            return false;
+        Lacks::Steps(turns) => {
+            for run in seen.runs().iter().filter(|run| turns.contains(&run.id)) {
+                for _ in &run.steps {}
+            }
         }
     }
-    turns.is_empty()
+}
+
+/// Reads one page of what is lacked with the state held. It stays however fast the chat changes, and a write waits for that
+/// page at most.
+fn read_held(ws: &Workspace, chat: &str, lacks: &Lacks) {
+    let state = ws.read();
+    match lacks {
+        Lacks::Messages => {
+            if let Some(chat) = state.chat(chat)
+                && let Some(at) = on_disk(&chat.messages)
+            {
+                chat.messages.get(at);
+            }
+        }
+        Lacks::Steps(turns) => {
+            let mut asked = state.runs().iter().filter(|run| turns.contains(&run.id));
+            if let Some((run, at)) = asked.find_map(|run| on_disk(&run.steps).map(|at| (run, at))) {
+                run.steps.get(at);
+            }
+        }
+    }
 }
 
 fn refs(source: &[Value]) -> Vec<Value> {
@@ -461,54 +533,51 @@ impl Climber {
 
     /// The person's words, the bot's replies and failed tools of one chat of this bot, capped.
     ///
-    /// Who changes the workspace waits while the state is held, and a long chat takes long to go through. So it is read and
-    /// worded with the state let go, and who may see it is asked again at the end.
+    /// Who changes the workspace waits while the state is held, and a long chat takes long to go through. So what is on disk
+    /// of it is read first, and the digest is made of a state that had all of it in memory, with the state let go.
     pub fn digest(&self, ws: &Arc<Workspace>, bot: &str, chat_id: &Value, max: &Value) -> Result<String> {
         bk_core::aside(|| self.digest_beside(ws, bot, &display(chat_id), max, || {}))
     }
 
-    /// [`Climber::digest`]. `meanwhile` runs each time the state was let go to read: the tests change the workspace there.
+    /// [`Climber::digest`]. `meanwhile` runs after each look at the state, when it is free: the tests change it there.
     fn digest_beside(&self, ws: &Arc<Workspace>, bot: &str, id: &str, max: &Value, mut meanwhile: impl FnMut()) -> Result<String> {
         let wanted = js::to_number(max);
         let cap = (if wanted.is_nan() || wanted == 0.0 { 6000.0 } else { wanted }).clamp(1000.0, 12_000.0) as usize;
         let policy = self.policy_on();
-        let mut reads = 0;
+        let mut loads = 0;
+        let mut last: Option<Arc<State>> = None;
         loop {
-            // A chat that was rewritten at every try is read with the state held, so that it is still answered.
-            let holding = (reads >= DIGEST_READS).then(|| ws.read());
-            reads += 1;
-            let seen = holding.as_ref().map_or_else(|| ws.snapshot(), |state| state.snapshot());
             let epoch = policy.then(|| self.policy.epoch());
-            let Some(chat) = self.digest_chat(ws, &seen, bot, id)? else { return Ok(String::new()) };
-            if holding.is_none() {
-                meanwhile();
-            }
-            // Every message, with the failed tools of what the person asked. What is on disk of them is read here.
-            let mut runs: HashMap<&str, &Run> = HashMap::new();
-            if !policy {
-                // The first of an id, as a search from the front finds it.
-                for run in seen.runs().iter().filter(|run| run.chat_id == chat.id) {
-                    runs.entry(run.id.as_str()).or_insert(run);
+            // Nothing changes while the state is held, so what is in memory now is in `now` for good.
+            let held = ws.read();
+            let now = held.snapshot();
+            let Some(chat) = self.digest_chat(ws, &now, bot, id)? else { return Ok(String::new()) };
+            let lacked = lacks(&now, chat, policy);
+            // What was read may have been let go of in the state since. The state of the last look still has it.
+            let kept = lacked.as_ref().and(last.take()).filter(|last| still_whole(last, &now, id, policy));
+            drop(held);
+            meanwhile();
+            let seen = match (kept, lacked) {
+                (Some(kept), _) => kept,
+                (None, None) => now,
+                (None, Some(lacked)) => {
+                    if loads < FREE_LOADS {
+                        loads += 1;
+                        read_free(ws, &now, chat, &lacked);
+                    } else {
+                        read_held(ws, id, &lacked);
+                    }
+                    last = Some(now);
+                    continue;
                 }
-            }
-            let mut turns: Vec<&Run> = Vec::new();
-            let read: Vec<(&Message, Vec<&Step>)> = chat
-                .messages
-                .iter()
-                .map(|message| {
-                    let run = message.run_id.as_deref().filter(|_| message.role == "user").and_then(|run| runs.get(run).copied());
-                    turns.extend(run);
-                    let failed = run.into_iter().flat_map(|run| run.steps.iter()).filter(|step| step.status.as_deref() == Some("Failed"));
-                    (message, failed.collect())
-                })
-                .collect();
-            if holding.is_none() && !stands(chat, &turns, &ws.read()) {
-                continue;
-            }
-            drop(holding);
+            };
+            // `seen` has all of it in memory, and what is in memory stays as it is: it is of one history, whatever is done to
+            // the chat from here on, and nothing more is read from disk.
+            let Some(chat) = seen.chat(id) else { continue };
             let reviewable = self.review_filter(&seen, bot);
+            let turns = turns_of(&seen, chat, policy);
             let mut lines: Vec<String> = Vec::new();
-            for (message, failed) in read {
+            for message in chat.messages.iter() {
                 if policy && !reviewable(chat, message) {
                     continue;
                 }
@@ -518,6 +587,7 @@ impl Climber {
                 } else if message.role == "assistant" && !message.interim.unwrap_or(false) && !js::trim(message.words()).is_empty() {
                     lines.push(format!("BOT: {}", scrub(&clip(message.words(), 800))));
                 }
+                let failed = turn_of(&turns, message).into_iter().flat_map(|run| run.steps.iter()).filter(|step| step.status.as_deref() == Some("Failed"));
                 for step in failed {
                     lines.push(format!(
                         "TOOL FAILED {}: {}",
