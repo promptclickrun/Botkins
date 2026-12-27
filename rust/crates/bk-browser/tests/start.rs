@@ -4,23 +4,34 @@
 #![cfg(unix)]
 
 use std::{
+    future::{Future, poll_fn},
     io::Write,
     path::{Path, PathBuf},
+    pin::pin,
     sync::{Arc, LazyLock, Mutex},
+    task::Poll,
+    time::Duration,
 };
 
 use bk_base::{Value, json};
-use bk_browser::engine::{EngineOptions, FixedSettings, NativeBrowserEngine};
+use bk_browser::{
+    cdp::SendOptions,
+    engine::{EngineOptions, FixedSettings, NativeBrowserEngine},
+};
+use tokio_util::sync::CancellationToken;
 
 const TOLD: &str = "The browser closed while it was starting, also on the second try. Try again in a moment.";
 
 /// How the stand-in behaves. It closes on `closes_on` (or before it reads anything, when that is
-/// empty) in each of its first `closing` starts, and answers `refuses` with an error.
+/// empty) in each of its first `closing` starts: it ends, or when it `stays` it only lets go of the
+/// pipe and goes on running. It answers `refuses` with an error and `ignores` not at all.
 #[derive(Default)]
 struct StandIn {
     closing: u32,
     closes_on: &'static str,
+    stays: bool,
     refuses: &'static str,
+    ignores: &'static str,
 }
 
 struct Browser {
@@ -31,14 +42,15 @@ struct Browser {
 impl Browser {
     fn new(stand_in: StandIn) -> Self {
         let dir = tempfile::tempdir().expect("a folder");
-        let StandIn { closing, closes_on, refuses } = stand_in;
+        let StandIn { closing, closes_on, stays, refuses, ignores } = stand_in;
+        let ending = if stays { "exec 3<&- 4>&-; exec sleep 60" } else { "exit 7" };
         let script = format!(
             r#"#!/bin/bash
 here='{here}'
 echo "$$" >> "$here/pids"
 for arg in "$@"; do case $arg in --user-data-dir=*) echo "${{arg#*=}}" >> "$here/profiles";; esac; done
 start=0; while read -r _; do start=$((start + 1)); done < "$here/pids"
-end() {{ echo "stand-in gave up at https://example.test/private?token=abc" >&2; exit 7; }}
+end() {{ echo "stand-in gave up at https://example.test/private?token=abc" >&2; {ending}; }}
 closing=0; [ "$start" -le {closing} ] && closing=1
 [ $closing = 1 ] && [ -z '{closes_on}' ] && end
 id_re='"id":([0-9]+)'
@@ -56,6 +68,7 @@ while IFS= read -r -d '' line <&3; do
     Browser.close) exit 0 ;;
   esac
   [ "$method" = '{refuses}' ] && result='"error":{{"code":-32000,"message":"Not allowed here"}}'
+  [ "$method" = '{ignores}' ] && continue
   printf '{{"id":%s,%s}}\0' "$id" "$result" >&4
 done
 "#,
@@ -197,4 +210,60 @@ async fn what_was_asked_of_a_page_is_never_sent_twice() {
     engine.call("browser_open", &asked, None, None).await.expect_err("the browser closed on it");
     assert_eq!(browser.heard("Page.navigate"), 1);
     assert_eq!(browser.starts(), 1);
+}
+
+#[tokio::test]
+async fn a_stop_while_the_browser_is_put_away_starts_no_other() {
+    // While the first one is put away, and while the second one is.
+    for closing in [1, 2] {
+        let browser = Browser::new(StandIn { closing, closes_on: "Target.setDiscoverTargets", stays: true, ..StandIn::default() });
+        let engine = browser.engine();
+        let stop = CancellationToken::new();
+        let told = {
+            let mut starting = pin!(engine.ensure_started(Some(&stop)));
+            poll_fn(|context| {
+                let polled = starting.as_mut().poll(context);
+                // This runtime has one thread, so nothing else ran since that poll: a connection that is closed now was
+                // closed for the start too. It is past its first look at Stop and waits for the browser to end.
+                if polled.is_pending() && engine.browser_pid().is_some() && engine.cdp().is_err() && browser.starts() == closing as usize {
+                    stop.cancel();
+                }
+                polled
+            })
+            .await
+        };
+        assert!(stop.is_cancelled());
+        assert_eq!(browser.starts(), closing as usize);
+        assert_eq!(told.expect_err("stopped").message(), "Built-in browser launch was stopped.");
+        assert_eq!(engine.browser_pid(), None);
+        assert!(engine.tabs().is_empty());
+        browser.put_away(closing as usize);
+    }
+}
+
+#[tokio::test]
+async fn a_start_dropped_on_the_way_still_forgets_a_browser_that_goes_away() {
+    let browser = Browser::new(StandIn { ignores: "Target.setDiscoverTargets", ..StandIn::default() });
+    let engine = browser.engine();
+    {
+        let mut starting = pin!(engine.ensure_started(None));
+        poll_fn(|context| {
+            assert!(starting.as_mut().poll(context).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+    }
+    let cdp = engine.cdp().expect("the browser is left running");
+    cdp.send("Browser.close", json!({}), SendOptions::default()).await.expect_err("it goes without an answer");
+    cdp.closed().await;
+    assert_eq!(engine.browser_pid(), None);
+    // The profile is removed on a thread of its own.
+    let profile = browser.lines("profiles").pop().expect("its profile");
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while Path::new(&profile).exists() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the private profile is removed");
 }

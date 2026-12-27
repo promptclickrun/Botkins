@@ -123,11 +123,10 @@ impl Said {
 
 fn fit_for_log(written: &[u8], hidden: &[(&Path, &str)]) -> String {
     let mut text = String::from_utf8_lossy(written).into_owned();
-    // The first of what was kept is part of a line when more was written than that.
-    if written.len() >= SAID_BYTES
-        && let Some((_, rest)) = text.split_once('\n')
-    {
-        text = rest.to_owned();
+    // When the output filled what is kept, its first line may have lost its start, and with it what shows that
+    // it holds an address or a folder of the person's. It is left out, also when nothing follows it.
+    if written.len() >= SAID_BYTES {
+        text = text.split_once('\n').map_or_else(String::new, |(_, rest)| rest.to_owned());
     }
     for (folder, name) in hidden {
         // A very short one, such as `/`, would hide every path.
@@ -153,6 +152,19 @@ mod tests {
         let hidden = [(Path::new("/home/ada/bots/browser-profile/default"), "<profile>"), (Path::new("/home/ada"), "~")];
         assert_eq!(fit_for_log(written, &hidden), "cannot open <profile>/Lock | failed <hidden> for <hidden> | [31m~/.config is read-only");
         assert_eq!(fit_for_log(b"", &[(Path::new("/"), "~")]), "nothing");
+    }
+
+    #[tokio::test]
+    async fn an_address_or_path_that_lost_its_start_never_reaches_the_log() {
+        for start in ["failed https://example.test/", "cannot open /home/ada/"] {
+            // More than is kept comes before the marker, so what would show what this is falls out.
+            let long = format!("{start}{}MARKER{}", "x/".repeat(SAID_BYTES), "y".repeat(SAID_BYTES - 100));
+            for (after, expected) in [("", "nothing"), ("\n", "nothing"), ("\nthe next line\nand the last\n", "the next line | and the last")] {
+                let said = Said::hear(Some(std::io::Cursor::new(format!("{long}{after}").into_bytes())));
+                let lines = said.last_lines(Duration::from_secs(5), &[(Path::new("/home/ada"), "~")]).await;
+                assert_eq!(lines, expected, "{start:?} {after:?}");
+            }
+        }
     }
 
     #[test]

@@ -351,6 +351,21 @@ impl Tab {
     }
 }
 
+/// Gives a started browser its close handler when the start is over, however it ends: also when the call
+/// that asked for it is dropped on the way. Not earlier, so that a browser that closes while starting is
+/// looked at before it is forgotten.
+struct WatchWhenOver<'a> {
+    engine: &'a NativeBrowserEngine,
+    cdp: CdpClient,
+    private_profile: Option<PathBuf>,
+}
+
+impl Drop for WatchWhenOver<'_> {
+    fn drop(&mut self) {
+        self.engine.forget_when_closed(&self.cdp, self.private_profile.take());
+    }
+}
+
 /// How a start of Chromium went, when nothing else was wrong with it.
 enum Started {
     Running,
@@ -567,6 +582,10 @@ impl NativeBrowserEngine {
         for again in [true, false] {
             match self.start_chromium(&executable, cancel).await? {
                 Started::Running => return Ok(()),
+                // Stop may have come while the browser was being put away.
+                Started::Closed if cancel.is_some_and(CancellationToken::is_cancelled) => {
+                    return Err(Error::new("Built-in browser launch was stopped."));
+                }
                 Started::Closed if again => tracing::warn!("Starting Chromium once more."),
                 Started::Closed => {}
             }
@@ -623,10 +642,10 @@ impl NativeBrowserEngine {
             core.tab_by_target.clear();
             core.active_tab = None;
         }
+        let _watch = WatchWhenOver { engine: self, cdp: cdp.clone(), private_profile: (!persistent).then(|| profile_dir.clone()) };
         let failed = match self.start_session(&cdp, cancel).await {
             Ok(()) if !cdp.is_closed() => {
                 said.forget();
-                self.forget_when_closed(&cdp, (!persistent).then_some(profile_dir));
                 self.touch();
                 self.start_idle_reaper(&cdp);
                 return Ok(Started::Running);
