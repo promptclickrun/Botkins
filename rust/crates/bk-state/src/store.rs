@@ -7,7 +7,7 @@
 
 use std::{
     cell::Cell,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt::Write as _,
     hash::Hasher,
     ops::{Deref, DerefMut},
@@ -35,7 +35,7 @@ use crate::{
     rows::{Rows, Source, Touched},
     schema,
     state::{Changes, Docs, State},
-    waiting::{Row, Statement},
+    waiting::{Id, Row, Statement, Unit},
     writer::{self, Outbox},
 };
 
@@ -52,7 +52,8 @@ const GUEST_HELD: &str = "guestHeld";
 /// What a guest's turn under way is. Its row says that it was stopped, so that such a version doesn't go on with it.
 const GUEST_STATUS: &str = "guestStatus";
 
-/// Takes secrets out of a text. Nothing when there are none in it.
+/// Takes secrets out of a text. Nothing when there are none in it. It may take long: a step is cleaned by the thread that
+/// writes the database, when nobody holds the state.
 pub type Scrub = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 type Listener = Arc<dyn Fn(&Changes) + Send + Sync>;
 
@@ -293,6 +294,8 @@ pub(crate) struct Database {
     #[cfg(debug_assertions)]
     step_reads: AtomicU64,
     #[cfg(debug_assertions)]
+    document_texts: AtomicU64,
+    #[cfg(debug_assertions)]
     held_page_reads: AtomicU64,
     #[cfg(debug_assertions)]
     held_step_reads: AtomicU64,
@@ -332,6 +335,8 @@ impl Store {
             #[cfg(debug_assertions)]
             step_reads: AtomicU64::new(0),
             #[cfg(debug_assertions)]
+            document_texts: AtomicU64::new(0),
+            #[cfg(debug_assertions)]
             held_page_reads: AtomicU64::new(0),
             #[cfg(debug_assertions)]
             held_step_reads: AtomicU64::new(0),
@@ -341,7 +346,7 @@ impl Store {
             holds: AtomicU64::new(0),
         });
         let (state, saved) = load(&connection, &database).map_err(broken)?;
-        let outbox = Arc::new(Outbox::default());
+        let outbox = Arc::new(Outbox::cleaning(options.scrub.clone()));
         let thread = writer::start(&outbox, connection)?;
         Ok(Arc::new(Self {
             held: RwLock::new(Held { state: Arc::new(state), saved }),
@@ -506,6 +511,12 @@ impl Store {
     #[cfg(debug_assertions)]
     pub fn message_page_reads(&self) -> u64 {
         self.database.page_reads.load(Ordering::Relaxed)
+    }
+
+    /// How many documents were turned into text to see whether they are to be written.
+    #[cfg(debug_assertions)]
+    pub fn document_texts(&self) -> u64 {
+        self.database.document_texts.load(Ordering::Relaxed)
     }
 
     /// The same for the steps of turns.
@@ -751,7 +762,7 @@ impl Store {
         let state = Arc::make_mut(&mut held.state);
         let mut changes = state.take_changes();
         let batch = self.batch.fetch_add(1, Ordering::AcqRel) + 1;
-        let mut work = Work { statements: Vec::new(), scrub: self.options.scrub.as_ref(), database: &self.database, batch };
+        let mut work = Work { statements: Vec::new(), database: &self.database, batch };
         for chat in refused {
             held.saved.forget(state, &chat, &mut changes, &mut work);
         }
@@ -832,7 +843,6 @@ fn broken(error: rusqlite::Error) -> Error {
 
 struct Work<'a> {
     statements: Vec<Statement>,
-    scrub: Option<&'a Scrub>,
     database: &'a Arc<Database>,
     batch: u64,
 }
@@ -845,10 +855,6 @@ impl Work<'_> {
     /// A row that is saved with its chat, or not at all.
     fn row_of(&mut self, chat: &str, row: Row, sql: &'static str, values: Vec<Sql>) {
         self.statements.push(Statement::Row { row, unit: Some(chat.to_owned()), sql, values });
-    }
-
-    fn clean(&self, text: &str) -> String {
-        self.scrub.and_then(|scrub| scrub(text)).unwrap_or_else(|| text.to_owned())
     }
 }
 
@@ -865,6 +871,7 @@ struct Saved {
     chat_order: Order,
     run_order: Order,
     workflow_run_order: Order,
+    task_order: Order,
     empty: HashSet<Docs>,
 }
 
@@ -981,8 +988,13 @@ impl Saved {
     /// Turns the changes into statements, and leaves in `changes` only what really differs.
     fn settle(&mut self, state: &mut State, changes: &mut Changes, work: &mut Work<'_>) {
         self.bots(state, changes, work);
+        let task_rows = std::mem::take(&mut changes.task_rows_from_end);
         for docs in std::mem::take(&mut changes.docs) {
-            if self.docs(state, docs, work) {
+            let differ = match docs {
+                Docs::Tasks if !task_rows.is_empty() => self.changed_tasks(state, &task_rows, work),
+                _ => None,
+            };
+            if differ.unwrap_or_else(|| self.docs(state, docs, work)) {
                 changes.docs.insert(docs);
             }
         }
@@ -1020,26 +1032,26 @@ impl Saved {
         }
     }
 
+    /// The numbers a collection has in the database, where those that stay keep theirs: otherwise a number is the place.
+    fn kept_order(&mut self, docs: Docs) -> Option<&mut Order> {
+        match docs {
+            Docs::Tasks => Some(&mut self.task_order),
+            Docs::WorkflowRuns => Some(&mut self.workflow_run_order),
+            _ => None,
+        }
+    }
+
     fn docs(&mut self, state: &State, docs: Docs, work: &mut Work<'_>) -> bool {
         let items = state.docs(docs);
         let ids = row_ids(items, docs);
-        let numbers = if docs == Docs::WorkflowRuns {
-            self.workflow_run_order.settle(&ids.iter().map(String::as_str).collect::<Vec<_>>())
-        } else {
-            (0..items.len() as i64).collect()
+        let numbers = match self.kept_order(docs) {
+            Some(order) => order.settle(&ids.iter().map(String::as_str).collect::<Vec<_>>()),
+            None => (0..items.len() as i64).collect(),
         };
         let saved = self.docs.entry(docs).or_default();
         let mut differ = false;
         for ((item, id), number) in items.iter().zip(&ids).zip(numbers) {
-            let row = item.to_string();
-            if differs(saved.entry(id.clone()).or_default(), mark(&row, number)) {
-                differ = true;
-                let (sql, mut own) = doc_row(docs, item);
-                let mut values = vec![id.clone().into(), number.into()];
-                values.append(&mut own);
-                values.push(row.into());
-                work.row(Row::own(table(docs), id), sql, values);
-            }
+            differ |= write_doc(docs, item, id, number, saved.entry(id.clone()).or_default(), work);
         }
         let kept: HashSet<&str> = ids.iter().map(String::as_str).collect();
         let before = saved.len();
@@ -1057,6 +1069,31 @@ impl Saved {
             }
         }
         differ
+    }
+
+    /// Save individual tasks only if each id is its row's database key. Otherwise let [`Self::docs`] assign keys
+    /// and positions from the original order, before changing any saved marks.
+    fn changed_tasks(&mut self, state: &State, rows_from_end: &BTreeSet<usize>, work: &mut Work<'_>) -> Option<bool> {
+        if self.empty.contains(&Docs::Tasks) {
+            return None;
+        }
+        let tasks = state.docs(Docs::Tasks);
+        let ids: Vec<&str> = tasks.iter().map(|task| task.text("id").filter(|id| !id.is_empty())).collect::<Option<_>>()?;
+        // `added` rejects duplicates and requires every saved key in order. Only a new prefix keeps those keys
+        // at the same positions from the end. Unlike `follow`, this check leaves the order alone on failure.
+        let added = self.task_order.added(&ids)?;
+        if ids[..added.len()].iter().any(|id| !added.contains_key(*id)) {
+            return None;
+        }
+        let saved = self.docs.get_mut(&Docs::Tasks)?;
+        self.task_order.0.extend(added);
+        let mut differ = false;
+        for &from_end in rows_from_end {
+            let at = tasks.len() - 1 - from_end;
+            let id = ids[at];
+            differ |= write_doc(Docs::Tasks, &tasks[at], id, self.task_order.0[id], saved.entry(id.to_owned()).or_default(), work);
+        }
+        Some(differ)
     }
 
     fn key(&mut self, state: &State, key: &str, work: &mut Work<'_>) -> bool {
@@ -1250,26 +1287,9 @@ impl Saved {
         if !rows.is_empty() {
             let ids = unique(run.steps.iter().map(|step| Some(step.id.as_str())), "step");
             for seq in rows {
-                let Some(step) = run.steps.get(seq) else { continue };
-                work.row_of(
-                    &run.chat_id,
-                    Row::named("run_steps", &run.id, &ids[seq], seq as i64),
-                    "INSERT INTO run_steps (run_id, id, seq, name, status, started_at, finished_at, input, output, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
-                     ON CONFLICT(run_id, id) DO UPDATE SET seq=excluded.seq, name=excluded.name, status=excluded.status, started_at=excluded.started_at, finished_at=excluded.finished_at, \
-                     input=excluded.input, output=excluded.output, data=excluded.data",
-                    vec![
-                        run.id.clone().into(),
-                        ids[seq].clone().into(),
-                        (seq as i64).into(),
-                        maybe(step.name.as_deref()),
-                        maybe(step.status.as_deref()),
-                        step.started.map_or(Sql::Null, Sql::from),
-                        step.finished.map_or(Sql::Null, Sql::from),
-                        step.input.as_deref().map_or(Sql::Null, |text| work.clean(text).into()),
-                        step.output.as_deref().map_or(Sql::Null, |text| work.clean(text).into()),
-                        step_row(step, work).into(),
-                    ],
-                );
+                let Some(step) = run.steps.shared(seq).cloned() else { continue };
+                let row = Row::named("run_steps", &run.id, &ids[seq], seq as i64);
+                work.statements.push(Statement::Step { row, unit: Some(run.chat_id.clone()), step });
             }
         }
         saved.steps = run.steps.len();
@@ -1335,15 +1355,43 @@ fn touched_rows(touched: &Touched, saved: usize, len: usize) -> Vec<usize> {
     }
 }
 
+/// A step's row as it is written, without the secrets in its words. `row` names the run, the step and its place.
+pub(crate) fn step_statement(row: &Row, unit: &Unit, step: &Step, scrub: Option<&Scrub>) -> Statement {
+    let clean = |text: &str| scrub.and_then(|scrub| scrub(text)).unwrap_or_else(|| text.to_owned());
+    let id = match &row.id {
+        Id::Name(name) => name.clone(),
+        Id::Number(number) => number.to_string(),
+    };
+    Statement::Row {
+        row: row.clone(),
+        unit: unit.clone(),
+        sql: "INSERT INTO run_steps (run_id, id, seq, name, status, started_at, finished_at, input, output, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+              ON CONFLICT(run_id, id) DO UPDATE SET seq=excluded.seq, name=excluded.name, status=excluded.status, started_at=excluded.started_at, finished_at=excluded.finished_at, \
+              input=excluded.input, output=excluded.output, data=excluded.data",
+        values: vec![
+            row.owner.clone().into(),
+            id.into(),
+            row.seq.into(),
+            maybe(step.name.as_deref()),
+            maybe(step.status.as_deref()),
+            step.started.map_or(Sql::Null, Sql::from),
+            step.finished.map_or(Sql::Null, Sql::from),
+            step.input.as_deref().map_or(Sql::Null, |text| clean(text).into()),
+            step.output.as_deref().map_or(Sql::Null, |text| clean(text).into()),
+            step_row(step, clean).into(),
+        ],
+    }
+}
+
 /// A step without what has columns of its own.
-fn step_row(step: &Step, work: &Work<'_>) -> String {
+fn step_row(step: &Step, clean: impl Fn(&str) -> String) -> String {
     let mut map = step.to_map();
     for key in ["input", "output", "more"] {
         map.shift_remove(key);
     }
     for key in ["label", "progress"] {
         if let Some(Value::String(text)) = map.get_mut(key) {
-            *text = work.clean(text);
+            *text = clean(text);
         }
     }
     Value::Object(map).to_string()
@@ -1409,6 +1457,22 @@ fn doc_row(docs: Docs, item: &Value) -> (&'static str, Vec<Sql>) {
             vec![of("workflowId"), of("status"), at("startedAt")],
         ),
     }
+}
+
+/// Writes a document when it or its place differs from what is saved. True when it does.
+fn write_doc(docs: Docs, item: &Value, id: &str, number: i64, saved: &mut u64, work: &mut Work<'_>) -> bool {
+    #[cfg(debug_assertions)]
+    work.database.document_texts.fetch_add(1, Ordering::Relaxed);
+    let row = item.to_string();
+    if !differs(saved, mark(&row, number)) {
+        return false;
+    }
+    let (sql, mut own) = doc_row(docs, item);
+    let mut values = vec![id.to_owned().into(), number.into()];
+    values.append(&mut own);
+    values.push(row.into());
+    work.row(Row::own(table(docs), id), sql, values);
+    true
 }
 
 fn delete_doc(docs: Docs) -> &'static str {
@@ -1488,6 +1552,15 @@ impl Source<Message> for Messages {
             parse(&row.get::<_, String>(1)?).map(Message::from_map)
         })
     }
+
+    fn filed(&self, run: &str, below: usize) -> Vec<usize> {
+        // By the run's own index: by the chat's, every row of its history would be looked at.
+        self.database.places(
+            "SELECT seq FROM messages INDEXED BY idx_messages_run WHERE run_id = ?1 AND chat_id = ?2 AND seq < ?3 \
+             AND role = 'assistant' AND json_extract(data, '$.interim') IS NOT 1 ORDER BY seq DESC",
+            rusqlite::params![run, self.chat, i64::try_from(below).unwrap_or(i64::MAX)],
+        )
+    }
 }
 
 struct Steps {
@@ -1536,6 +1609,25 @@ impl Database {
         if !self.pending.swap(true, Ordering::AcqRel) {
             self.retained.notify_one();
         }
+    }
+
+    /// The places of the rows a query names, in its order, without reading the rows.
+    fn places(&self, sql: &'static str, params: impl rusqlite::Params) -> Vec<usize> {
+        let begun = Instant::now();
+        let connection = if HELD.get() { self.of_a_holder() } else { self.histories.lock() };
+        let waited = begun.elapsed();
+        let found: rusqlite::Result<Vec<i64>> =
+            connection.prepare_cached(sql).and_then(|mut statement| statement.query_map(params, |row| row.get(0))?.collect());
+        drop(connection);
+        ReadBack::note(|read| {
+            read.waited += waited;
+            read.took += begun.elapsed() - waited;
+        });
+        let found = found.unwrap_or_else(|error| {
+            tracing::error!(%error, "could not look rows up");
+            Vec::new()
+        });
+        found.into_iter().filter_map(|at| usize::try_from(at).ok()).collect()
     }
 
     /// Rows `from..to` in their places. One that is missing or broken is an empty one, so the
@@ -1625,11 +1717,14 @@ fn load(connection: &Connection, database: &Arc<Database>) -> rusqlite::Result<(
         let mut marks = HashMap::new();
         for (at, (id, number, data)) in listed(connection, table(kind))?.into_iter().enumerate() {
             let item = self::value(&data)?;
-            let number = if kind == Docs::WorkflowRuns { number } else { at as i64 };
-            marks.insert(id.clone(), mark(&item.to_string(), number));
-            if kind == Docs::WorkflowRuns {
-                saved.workflow_run_order.0.insert(id, number);
-            }
+            let number = match saved.kept_order(kind) {
+                Some(order) => {
+                    order.0.insert(id.clone(), number);
+                    number
+                }
+                None => at as i64,
+            };
+            marks.insert(id, mark(&item.to_string(), number));
             items.push(item);
         }
         saved.docs.insert(kind, marks);

@@ -10,13 +10,13 @@ use std::{path::PathBuf, sync::Arc};
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, now_ms, uuid};
 use bk_core::{Answer, Tool, ToolSource, Turn, Use, Workspace, people::Sender, rules, work::Lane};
 use bk_state::{Bot, Chat, Run, State};
-use bk_talk::{Live, canvas::record_canvas, keep_moving::sender_key};
+use bk_talk::{Live, activity::record_activity_apart, canvas::record_canvas, keep_moving::sender_key};
 use parking_lot::Mutex;
 use tokio::sync::watch;
 
 use crate::{
     Hub,
-    children::{Parent, Starting, bounded, child_wait_signal, turn_live},
+    children::{Parent, Starting, bounded, child_wait_signal, discarded, turn_live},
     models::{
         ROUTER_PATTERNS, check_rules, default_model, model_name, only, override_parameter, resolve_subagent_model, with_effort, work_type_field,
         work_type_parameter,
@@ -92,6 +92,15 @@ impl Sub {
             out.insert("error".into(), error.as_str().into());
         }
         Value::Object(out)
+    }
+
+    /// Access may change after the child finishes, while its caller still waits.
+    fn summary_for(&self, owner: &Turn) -> Value {
+        let held = owner.state();
+        if held.more.truthy("discardPrivateOutput") {
+            return json!({"id": self.id, "status": self.status()});
+        }
+        self.summary()
     }
 
     /// Ends when the child has ended and its result is recorded.
@@ -462,7 +471,7 @@ impl Hub {
                 self.received(ws, call, &turn.chat_id, &sub.id, true);
             }
         }
-        let mut out = sub.summary();
+        let mut out = sub.summary_for(turn);
         if sub.running() {
             let message =
                 if hostd { "Still running. Use subagent_wait before replying." } else { "Still running. You'll get the result in this chat when it finishes." };
@@ -521,7 +530,7 @@ impl Hub {
         let id = js::string(args.at("id"));
         let sub = self.bucket(&turn.run_id).into_iter().find(|sub| sub.id == id).ok_or_else(|| Error::new(format!("Unknown subagent \"{id}\".")))?;
         if !sub.running() {
-            return Ok(Answer::Text(json_text(&sub.summary())));
+            return Ok(Answer::Text(json_text(&sub.summary_for(turn))));
         }
         self.abort_sub(&sub);
         sub.finished().await;
@@ -800,7 +809,7 @@ impl Hub {
         };
         let _ = bounded(sub.finished(), limit, None).await;
         link.abort();
-        let summary = sub.summary();
+        let summary = sub.summary_for(turn);
         // The router uses the result itself in this turn: it is never delivered to the chat again.
         if !sub.running() {
             self.acknowledge(ws, &turn.chat_id, &sub.id, true);
@@ -1202,7 +1211,7 @@ impl Hub {
             if let (Some(plan), Some(parent_turn)) = (plan, root.as_ref()) {
                 hub.ports.router.settle(&ws, parent_turn, &plan, &sub_task.id);
             }
-            hub.finish_child(&ws, &scene.chat.id, &sub_task.id, Some(result.clone()));
+            hub.finish_child_of(&ws, &scene.chat.id, &sub_task.id, Some(result.clone()), root.as_deref());
             // What people wrote while it could not be steered continues it now. A worker that was
             // stopped stays stopped: what waits for it goes with the next message a person sends it.
             let queued = ws.read().run(&scene.run.id).is_some_and(|run| {
@@ -1282,11 +1291,14 @@ impl Hub {
 
     /// Records a canvas event on the run the parent turn works on, with that turn's live state.
     pub(crate) fn canvas(&self, state: &mut State, root: Option<&Arc<Turn>>, run: &str, kind: &str, data: &Value, agent: Option<&str>) -> bool {
-        match root {
-            Some(turn) => {
-                let mut held = turn.state();
-                turn.change_run(state, |run| record_canvas(run, None, Some(&mut held.live), kind, data, agent)).unwrap_or(false)
-            }
+        let mut held = root.map(|turn| turn.state());
+        let owner = root.zip(held.as_mut()).map(|(turn, held)| (turn.as_ref(), &mut held.live));
+        Self::canvas_with(state, owner, run, kind, data, agent)
+    }
+
+    fn canvas_with(state: &mut State, owner: Option<(&Turn, &mut Live)>, run: &str, kind: &str, data: &Value, agent: Option<&str>) -> bool {
+        match owner {
+            Some((turn, live)) => turn.change_run(state, |run| record_canvas(run, None, Some(live), kind, data, agent)).unwrap_or(false),
             None => state.run_mut(run).is_some_and(|run| record_canvas(run, None, None, kind, data, agent)),
         }
     }
@@ -1454,6 +1466,14 @@ impl Hub {
         told: Option<String>,
         completed: bool,
     ) {
+        let mut guard = ws.write();
+        let state = &mut *guard;
+        // Neither a reply nor an error is for a different audience. Hold this decision until the
+        // summary and the corresponding activity in the chat have both been written.
+        let mut held = root.map(|turn| turn.state());
+        let private = held.as_ref().is_some_and(|held| held.more.truthy("discardPrivateOutput"));
+        let (reply, error, told) = if private { (None, None, None) } else { (reply, error, told) };
+        let owner = root.zip(held.as_mut()).map(|(turn, held)| (turn.as_ref(), &mut held.live));
         {
             let mut state = sub.state.lock();
             state.status = status;
@@ -1461,11 +1481,9 @@ impl Hub {
             state.reply = reply.clone();
             state.error = told.or_else(|| error.clone());
         }
-        let mut guard = ws.write();
-        let state = &mut *guard;
         if completed {
             let data = json!({"toolCallId": sub.id, "result": reply});
-            self.canvas(state, root, &scene.run.id, "subagent.completed", &data, None);
+            Self::canvas_with(state, owner, &scene.run.id, "subagent.completed", &data, None);
             // Its answer is its `result`: the same words are not kept a second time as its last message.
             if let Some(agent) =
                 state.run_mut(&scene.run.id).and_then(|run| run.extra.list_mut("agents").iter_mut().find(|agent| agent.text("id") == Some(sub.id.as_str())))
@@ -1482,9 +1500,9 @@ impl Hub {
                 }
             }
         } else if status == "Stopped" {
-            self.canvas(state, root, &scene.run.id, "subagent.completed", &json!({"toolCallId": sub.id, "stopped": true}), None);
+            Self::canvas_with(state, owner, &scene.run.id, "subagent.completed", &json!({"toolCallId": sub.id, "stopped": true}), None);
         } else {
-            self.canvas(state, root, &scene.run.id, "subagent.failed", &json!({"toolCallId": sub.id, "error": error}), None);
+            Self::canvas_with(state, owner, &scene.run.id, "subagent.failed", &json!({"toolCallId": sub.id, "error": error}), None);
         }
     }
 
@@ -1504,8 +1522,59 @@ impl Hub {
             let kind = event.text("type").unwrap_or_default();
             let data = event.at("data");
             let nested = event.filled("agentId").is_some();
+            let discard = || root.as_deref().is_some_and(discarded);
+            if discard() {
+                return;
+            }
+            if kind.starts_with("tool.") {
+                // Secrets are taken out while nothing is held: every other chat goes on meanwhile.
+                let _recording = root.as_ref().map(|turn| turn.recording.lock());
+                record_activity_apart(
+                    |look| {
+                        let state = ws.read();
+                        match &root {
+                            Some(turn) => {
+                                let held = turn.state();
+                                turn.run(&state, |run| look(run, &held.live));
+                            }
+                            None => {
+                                if let Some(run) = state.run(&run_id) {
+                                    look(run, &own_live.lock());
+                                }
+                            }
+                        }
+                    },
+                    |record| {
+                        let mut state = ws.write();
+                        match &root {
+                            Some(turn) => {
+                                // Access to the owning chat may have changed during scrubbing.
+                                let mut held = turn.state();
+                                if held.more.truthy("discardPrivateOutput") {
+                                    return;
+                                }
+                                turn.change_run(&mut state, |run| record(run, &mut held.live));
+                            }
+                            None => {
+                                if let Some(run) = state.run_mut(&run_id) {
+                                    record(run, &mut own_live.lock());
+                                }
+                            }
+                        }
+                    },
+                    kind,
+                    data,
+                    Some(&id),
+                    &mut || {},
+                    &*hub.ports.scrub,
+                );
+                return;
+            }
             let mut guard = ws.write();
             let state = &mut *guard;
+            if discard() {
+                return;
+            }
             if kind == "assistant.intent" && !nested {
                 hub.canvas(state, root.as_ref(), &run_id, kind, data, Some(&id));
             } else if kind == "assistant.usage" {
@@ -1523,22 +1592,6 @@ impl Hub {
                     state.run_mut(&run_id).and_then(|run| run.extra.list_mut("agents").iter_mut().find(|agent| agent.text("id") == Some(id.as_str())))
                 {
                     record_child_reasoning(agent, kind, data, &*hub.ports.scrub);
-                }
-            } else if kind.starts_with("tool.") {
-                let scrub = hub.ports.scrub.clone();
-                let mut notify = || {};
-                let mut record =
-                    |run: &mut Run, live: &mut Live| bk_talk::activity::record_activity(run, live, kind, data, Some(&id), &mut notify, Some(&*scrub));
-                match &root {
-                    Some(turn) => {
-                        let mut held = turn.state();
-                        turn.change_run(state, |run| record(run, &mut held.live));
-                    }
-                    None => {
-                        if let Some(run) = state.run_mut(&run_id) {
-                            record(run, &mut own_live.lock());
-                        }
-                    }
                 }
             } else if kind == "assistant.message"
                 && !nested

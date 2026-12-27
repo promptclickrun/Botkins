@@ -4,7 +4,10 @@
 //! Follows `view`, `set`, `undoCheck`, `undoChange`, `history`, `digest`, `maybePromote` and the skill
 //! methods of `hill-climber.mjs`.
 
-use std::sync::Arc;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use bk_base::{Error, Json, Map, Result, Value, js, json, time};
 use bk_core::Workspace;
@@ -14,7 +17,7 @@ use bk_memory::{
     memory::Memory,
     profile_files::{read_profile, write_profile},
 };
-use bk_state::{Bot, State};
+use bk_state::{Bot, Chat, Message, Rows, Run, State};
 
 use crate::{
     climber::{Climber, max_changes_field},
@@ -25,6 +28,12 @@ use crate::{
     text::{clip, display, scrub},
     tools::{public_change, skill_hash},
 };
+
+/// How often a digest reads what it lacks with the state free, before it takes the state to read, a page at a time.
+const FREE_LOADS: usize = 6;
+
+/// How many messages are read ahead in one go: a page of the store's.
+const PAGE: usize = 128;
 
 /// What a ready Undo runs.
 pub type Action = Box<dyn FnOnce(&Arc<Workspace>) -> Result<()> + Send>;
@@ -50,6 +59,110 @@ fn learning_of(bot: &Bot) -> Option<&Value> {
 
 fn learned_skills(bot: &Bot) -> Vec<Value> {
     bot.extra.get("learnedSkills").and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+/// What a digest reads that is on disk alone.
+enum Lacks {
+    /// Messages of its chat.
+    Messages,
+    /// Else steps of these turns.
+    Steps(HashSet<String>),
+}
+
+/// The first of these rows that is on disk alone.
+fn on_disk<T>(rows: &Rows<T>) -> Option<usize> {
+    if rows.in_memory() == rows.len() {
+        return None;
+    }
+    Some(rows.loaded().zip(0..).take_while(|((at, _), next)| at == next).count())
+}
+
+/// The turns of `chat` by id, for the failed tools of what the person asked. Under the learning policy none are told.
+fn turns_of<'a>(state: &'a State, chat: &Chat, policy: bool) -> HashMap<&'a str, &'a Run> {
+    let mut turns = HashMap::new();
+    if !policy {
+        // The first of an id, as a search from the front finds it.
+        for run in state.runs().iter().filter(|run| run.chat_id == chat.id) {
+            turns.entry(run.id.as_str()).or_insert(run);
+        }
+    }
+    turns
+}
+
+fn turn_of<'a>(turns: &HashMap<&str, &'a Run>, message: &Message) -> Option<&'a Run> {
+    message.run_id.as_deref().filter(|_| message.role == "user").and_then(|run| turns.get(run).copied())
+}
+
+/// What is on disk alone of what a digest of `chat` reads. It reads nothing from disk to say so.
+fn lacks(state: &State, chat: &Chat, policy: bool) -> Option<Lacks> {
+    if on_disk(&chat.messages).is_some() {
+        return Some(Lacks::Messages);
+    }
+    let turns = turns_of(state, chat, policy);
+    let asked = chat.messages.iter().filter_map(|message| turn_of(&turns, message));
+    let cold: HashSet<String> = asked.filter(|run| on_disk(&run.steps).is_some()).map(|run| run.id.clone()).collect();
+    (!cold.is_empty()).then_some(Lacks::Steps(cold))
+}
+
+/// Eviction drops pages from the live state, not from a snapshot we keep. Free reads can reuse a complete snapshot.
+/// Once we read a page per guard, keep even a partial one so eviction cannot undo the last read.
+fn resume(seen: Arc<State>, now: &State, chat: &Chat, policy: bool, paged: bool) -> Option<(Arc<State>, Option<Lacks>)> {
+    let then = seen.chat(&chat.id)?;
+    if then.messages.version() != chat.messages.version() {
+        return None;
+    }
+    let missing = lacks(&seen, then, policy);
+    if !paged && missing.is_some() {
+        return None;
+    }
+    // Until all messages are present we can only read another message page. Before reading or using any steps,
+    // check every referenced turn. A turn may have appeared or disappeared without a change to its message.
+    if !policy && !matches!(missing, Some(Lacks::Messages)) {
+        let (before, turns) = (turns_of(&seen, then, policy), turns_of(now, chat, policy));
+        let version = |run: &Run| run.steps.version();
+        for message in &then.messages {
+            if turn_of(&before, message).map(version) != turn_of(&turns, message).map(version) {
+                return None;
+            }
+        }
+    }
+    Some((seen, missing))
+}
+
+/// Reads what is lacked with the state free, for the rows as they are to keep. Rows that change while they are read don't
+/// keep it, so it is asked again whether anything is lacked.
+fn read_free(ws: &Workspace, seen: &State, chat: &Chat, lacks: &Lacks) {
+    match lacks {
+        Lacks::Messages => {
+            for from in (0..chat.messages.len()).step_by(PAGE) {
+                ws.store().read_ahead(|_| vec![(chat.id.clone(), from..from + PAGE)]);
+            }
+        }
+        Lacks::Steps(turns) => {
+            for run in seen.runs().iter().filter(|run| turns.contains(&run.id)) {
+                for _ in &run.steps {}
+            }
+        }
+    }
+}
+
+/// Fill one page in the chosen snapshot under the same guard that checked its versions. A short read must not
+/// leave the digest retrying an absent row forever.
+fn read_held(state: &State, chat: &Chat, lacks: &Lacks) -> Result<()> {
+    match lacks {
+        Lacks::Messages => {
+            if let Some(at) = on_disk(&chat.messages) {
+                chat.messages.get(at).ok_or_else(|| Error::new("Could not read a chat message."))?;
+            }
+        }
+        Lacks::Steps(turns) => {
+            let mut asked = state.runs().iter().filter(|run| run.chat_id == chat.id && turns.contains(&run.id));
+            if let Some((run, at)) = asked.find_map(|run| on_disk(&run.steps).map(|at| (run, at))) {
+                run.steps.get(at).ok_or_else(|| Error::new("Could not read a turn's steps."))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn refs(source: &[Value]) -> Vec<Value> {
@@ -430,44 +543,68 @@ impl Climber {
     }
 
     /// The person's words, the bot's replies and failed tools of one chat of this bot, capped.
+    ///
+    /// Who changes the workspace waits while the state is held, and a long chat takes long to go through. So what is on disk
+    /// of it is read first, and the digest is made of a state that had all of it in memory, with the state let go.
     pub fn digest(&self, ws: &Arc<Workspace>, bot: &str, chat_id: &Value, max: &Value) -> Result<String> {
-        let state = ws.read();
-        let id = display(chat_id);
-        let chat = state.chat(&id);
-        let live = Live::new(ws, &state);
-        let policy = self.policy_on();
-        if policy
-            && (!self.enabled(&state, bot)
-                || !chat.is_some_and(|chat| is_owner_only_chat(&live, chat))
-                || chat.is_some_and(|chat| chat.bot_ids.is_some())
-                || chat.is_none_or(|chat| chat.bot_id != bot))
-        {
-            return Ok(String::new());
-        }
-        let reviewable = self.review_filter(&state, bot);
-        let chat = chat
-            .filter(|chat| {
-                !json::truthy(&chat.field("temporary")) && (chat.bot_id == bot || chat.bot_ids.as_ref().is_some_and(|ids| ids.iter().any(|id| id == bot)))
-            })
-            .ok_or_else(|| Error::new("No chat of yours with that id."))?;
+        bk_core::aside(|| self.digest_beside(ws, bot, &display(chat_id), max, || {}))
+    }
+
+    /// [`Climber::digest`]. `meanwhile` runs after each look at the state, when it is free: the tests change it there.
+    fn digest_beside(&self, ws: &Arc<Workspace>, bot: &str, id: &str, max: &Value, mut meanwhile: impl FnMut()) -> Result<String> {
         let wanted = js::to_number(max);
         let cap = (if wanted.is_nan() || wanted == 0.0 { 6000.0 } else { wanted }).clamp(1000.0, 12_000.0) as usize;
-        let mut lines: Vec<String> = Vec::new();
-        for message in chat.messages.iter() {
-            if policy && !reviewable(chat, message) {
+        let policy = self.policy_on();
+        let mut loads = 0;
+        let mut paged = false;
+        let mut last: Option<Arc<State>> = None;
+        loop {
+            let epoch = policy.then(|| self.policy.epoch());
+            // Nothing changes while the state is held, so what is in memory now is in `now` for good.
+            let held = ws.read();
+            let now = held.snapshot();
+            let Some(chat) = self.digest_chat(ws, &now, bot, id)? else { return Ok(String::new()) };
+            let missing = lacks(&now, chat, policy);
+            let kept = match last.take() {
+                Some(last) if missing.is_some() && !Arc::ptr_eq(&last, &now) => resume(last, &now, chat, policy, paged),
+                _ => None,
+            };
+            let (seen, missing) = kept.unwrap_or((now, missing));
+            let Some(chat) = seen.chat(id) else { continue };
+            if paged && let Some(needed) = &missing {
+                read_held(&seen, chat, needed)?;
+            }
+            drop(held);
+            meanwhile();
+            if let Some(needed) = missing {
+                if loads < FREE_LOADS {
+                    loads += 1;
+                    read_free(ws, &seen, chat, &needed);
+                    last = Some(seen);
+                } else if paged {
+                    last = Some(seen);
+                } else {
+                    // Start on the next look, after giving queued writers a chance to run.
+                    paged = true;
+                }
                 continue;
             }
-            if message.role == "user" {
-                let other = json::truthy(&message.field("from")) || message.field("author").filled("memberId").is_some();
-                lines.push(format!("{}{}", if other { "OTHER: " } else { "PERSON: " }, scrub(&clip(message.words(), 1500))));
-            } else if message.role == "assistant" && !message.interim.unwrap_or(false) && !js::trim(message.words()).is_empty() {
-                lines.push(format!("BOT: {}", scrub(&clip(message.words(), 800))));
-            }
-            if !policy
-                && message.role == "user"
-                && let Some(run) = message.run_id.as_deref().and_then(|run| state.runs().iter().find(|r| r.id == run && r.chat_id == chat.id))
-            {
-                for step in run.steps.iter().filter(|step| step.status.as_deref() == Some("Failed")) {
+            // Every required row belongs to this snapshot. Formatting no longer needs the guard or the database.
+            let reviewable = self.review_filter(&seen, bot);
+            let turns = turns_of(&seen, chat, policy);
+            let mut lines: Vec<String> = Vec::new();
+            for message in chat.messages.iter() {
+                if policy && !reviewable(chat, message) {
+                    continue;
+                }
+                if message.role == "user" {
+                    let other = json::truthy(&message.field("from")) || message.field("author").filled("memberId").is_some();
+                    lines.push(format!("{}{}", if other { "OTHER: " } else { "PERSON: " }, scrub(&clip(message.words(), 1500))));
+                } else if message.role == "assistant" && !message.interim.unwrap_or(false) && !js::trim(message.words()).is_empty() {
+                    lines.push(format!("BOT: {}", scrub(&clip(message.words(), 800))));
+                }
+                let failed = turn_of(&turns, message).into_iter().flat_map(|run| run.steps.iter()).filter(|step| step.status.as_deref() == Some("Failed"));
+                for step in failed {
                     lines.push(format!(
                         "TOOL FAILED {}: {}",
                         clip(step.name.as_deref().unwrap_or("undefined"), 80),
@@ -475,14 +612,41 @@ impl Climber {
                     ));
                 }
             }
+            // Who may see the chat, and whether the bot learns at all, counts as it is when the answer is given.
+            if self.digest_chat(ws, &ws.read(), bot, id)?.is_none() {
+                return Ok(String::new());
+            }
+            // Learning that was turned off somewhere meanwhile dropped what may be learned from: it is looked at again.
+            if epoch != policy.then(|| self.policy.epoch()) {
+                continue;
+            }
+            let out = lines.join("\n");
+            if js::len(&out) <= cap {
+                return Ok(out);
+            }
+            let head = (cap as f64 * 0.4).floor() as usize;
+            let tail = (cap as f64 * 0.6).floor() as usize;
+            return Ok(format!("{}\n[... middle omitted ...]\n{}", js::head(&out, head), js::tail(&out, tail)));
         }
-        let out = lines.join("\n");
-        if js::len(&out) <= cap {
-            return Ok(out);
+    }
+
+    /// The chat a digest of this bot may be made of, as `state` has it: none when the learning policy shows nothing of it.
+    fn digest_chat<'a>(&self, ws: &Workspace, state: &'a State, bot: &str, id: &str) -> Result<Option<&'a Chat>> {
+        let chat = state.chat(id);
+        let live = Live::new(ws, state);
+        if self.policy_on()
+            && (!self.enabled(state, bot)
+                || !chat.is_some_and(|chat| is_owner_only_chat(&live, chat))
+                || chat.is_some_and(|chat| chat.bot_ids.is_some())
+                || chat.is_none_or(|chat| chat.bot_id != bot))
+        {
+            return Ok(None);
         }
-        let head = (cap as f64 * 0.4).floor() as usize;
-        let tail = (cap as f64 * 0.6).floor() as usize;
-        Ok(format!("{}\n[... middle omitted ...]\n{}", js::head(&out, head), js::tail(&out, tail)))
+        chat.filter(|chat| {
+            !json::truthy(&chat.field("temporary")) && (chat.bot_id == bot || chat.bot_ids.as_ref().is_some_and(|ids| ids.iter().any(|id| id == bot)))
+        })
+        .ok_or_else(|| Error::new("No chat of yours with that id."))
+        .map(Some)
     }
 
     // ── Settings and the summary the apps and the command line show ──
@@ -799,3 +963,6 @@ impl FilledText for Value {
         self.as_str().filter(|text| !text.is_empty())
     }
 }
+
+#[cfg(test)]
+mod tests;

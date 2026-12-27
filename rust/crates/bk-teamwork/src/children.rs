@@ -143,6 +143,11 @@ impl Children {
     }
 }
 
+/// Whether the people of the turn's chat changed: nothing more of what its work says is kept (`stop_for_access`).
+pub(crate) fn discarded(turn: &Turn) -> bool {
+    turn.state().more.truthy("discardPrivateOutput")
+}
+
 /// Whether a tool call made for `turn` in `chat` may still act: the chat's running turn, or a
 /// child still working for the chat after its parent turn ended. Every tool's guard asks this, so a
 /// child keeps the tools its parent turn gave it and nothing more.
@@ -333,6 +338,12 @@ impl Hub {
     /// The child ended. Its result waits in the chat for the bot to be told, unless the person
     /// stopped it: then the row only goes.
     pub fn finish_child(&self, ws: &Arc<Workspace>, chat: &str, id: &str, result: Option<Value>) {
+        self.finish_child_of(ws, chat, id, result, None);
+    }
+
+    /// Keep the owning turn's access decision stable while publishing a result for late delivery.
+    /// An independent follow-up has no owning turn.
+    pub(crate) fn finish_child_of(&self, ws: &Arc<Workspace>, chat: &str, id: &str, result: Option<Value>, owner: Option<&Turn>) {
         let live = self.children.take(id);
         if let Some(live) = &live {
             live.turn.state().ended = true;
@@ -353,6 +364,11 @@ impl Hub {
         }
         {
             let mut state = ws.write();
+            let held = owner.map(Turn::state);
+            if held.as_ref().is_some_and(|held| held.more.truthy("discardPrivateOutput")) {
+                take_row(&mut state, chat, id, true);
+                return;
+            }
             if let Some(row) = state.chat_mut(chat).and_then(|chat| chat.extra.list_mut("childWork").iter_mut().find(|row| row.text("id") == Some(id))) {
                 match result {
                     Some(result) => row.put("result", result),

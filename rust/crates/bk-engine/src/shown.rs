@@ -269,17 +269,10 @@ impl TurnEngine {
 }
 
 /// One step's input and output, whole up to `most` characters. Null when it is gone.
-pub fn step_detail(ws: &Workspace, state: &State, chat: &str, run: &str, step: &str, most: usize) -> Value {
-    let Some(run) = state.run(run).filter(|run| run.chat_id == chat) else { return Value::Null };
-    let found = run.steps.iter().find(|each| each.id == step).map(|each| {
-        let of = |text: &Option<String>| text.clone().map_or(Value::Null, Value::from);
-        (each.name.clone().unwrap_or_default(), of(&each.input), of(&each.output), each.status.clone())
-    });
-    let of_teammate = || {
-        let each = run.extra.list("teamwork").iter().flat_map(|ask| ask.list("steps")).find(|each| each.text("id") == Some(step))?;
-        Some((each.text("name").unwrap_or_default().to_owned(), each.at("input").clone(), each.at("output").clone(), each.text("status").map(str::to_owned)))
-    };
-    let Some((name, input, output, status)) = found.or_else(of_teammate) else { return Value::Null };
+///
+/// The state is held to find the step and not to clean it of secrets, which can take long.
+pub fn step_detail(ws: &Workspace, chat: &str, run: &str, step: &str, most: usize) -> Value {
+    let Some((name, input, output, status)) = step_words(&ws.read(), chat, run, step) else { return Value::Null };
     let mut detail = Map::new();
     if bk_talk::activity::is_home_tool(&name) {
         return Value::Object(detail);
@@ -297,4 +290,18 @@ pub fn step_detail(ws: &Workspace, state: &State, chat: &str, run: &str, step: &
     detail.set("input", cut(&input));
     detail.set("output", cut(&output));
     json!(detail)
+}
+
+/// A step's name, input, output and status, as they are kept.
+fn step_words(state: &State, chat: &str, run: &str, step: &str) -> Option<(String, Value, Value, Option<String>)> {
+    let run = state.run(run).filter(|run| run.chat_id == chat)?;
+    let found = run.steps.iter().find(|each| each.id == step).map(|each| {
+        let of = |text: &Option<String>| text.clone().map_or(Value::Null, Value::from);
+        (each.name.clone().unwrap_or_default(), of(&each.input), of(&each.output), each.status.clone())
+    });
+    let of_teammate = || {
+        let each = run.extra.list("teamwork").iter().flat_map(|ask| ask.list("steps")).find(|each| each.text("id") == Some(step))?;
+        Some((each.text("name").unwrap_or_default().to_owned(), each.at("input").clone(), each.at("output").clone(), each.text("status").map(str::to_owned)))
+    };
+    found.or_else(of_teammate)
 }

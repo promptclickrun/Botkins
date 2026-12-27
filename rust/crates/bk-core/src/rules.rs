@@ -139,6 +139,12 @@ pub fn message_of_run(chat: &Chat, run: &Run) -> Option<usize> {
     chat.messages.since(from).position(own).map(|offset| from + offset)
 }
 
+/// Where a run's answer is: the last thing it said that stays, not an interim line. It is found by the run, whatever the
+/// clock said, and without reading the history around it, also when the run said nothing.
+pub fn answer_of_run(chat: &Chat, run: &str) -> Option<usize> {
+    chat.messages.rposition_filed(run, |message| message.run_id.as_deref() == Some(run) && message.role == "assistant" && message.interim != Some(true))
+}
+
 /// The bots that answer in a chat.
 pub fn bots_of<'a>(state: &'a State, chat: &Chat) -> Result<Vec<&'a Bot>> {
     if is_group(chat) {

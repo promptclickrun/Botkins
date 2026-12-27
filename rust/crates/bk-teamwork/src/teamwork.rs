@@ -20,7 +20,7 @@ use bk_core::{Answer, Tool, ToolSource, Turn, Use, Workspace, rules, work::Lane}
 use bk_state::{Bot, Chat, Doc, Run, State, Step};
 use bk_talk::{
     Live,
-    activity::{Binding, bind_rail_step, record_activity},
+    activity::{Binding, bind_rail_step, record_activity_apart},
     canvas::record_canvas,
 };
 use parking_lot::Mutex;
@@ -29,7 +29,7 @@ use tokio::sync::oneshot;
 
 use crate::{
     Hub,
-    children::{Parent, Starting, bounded, child_wait_signal, turn_live},
+    children::{Parent, Starting, bounded, child_wait_signal, discarded, turn_live},
     models::{ROUTER_PATTERNS, dispatch_model, override_parameter, work_type_field, work_type_parameter},
     port::{ChildReply, ChildTurn, Dispatch, Holder, NOT_ACTIVE, NodeControl, NodeStep, Place, Plan, PreWork, Principal, Resolved, view_of},
     remote::{Scene, can_forward_ask, normalize_host_id, peer_capabilities, peer_roster, remote_teamwork_allowed},
@@ -125,9 +125,9 @@ fn step_version_of(found: &Value) -> Option<i64> {
         .next()
 }
 
-fn steps_in(entry: &Value) -> Run {
+fn steps_in(entry: &Value, wanted: impl Fn(&Value) -> bool) -> Run {
     let mut run = Run::default();
-    for step in entry.list("steps") {
+    for step in entry.list("steps").iter().filter(|step| wanted(step)) {
         run.steps.push(Step::from_map(step.as_object().cloned().unwrap_or_default()));
     }
     run
@@ -704,9 +704,11 @@ impl Hub {
                 let _ = tx.send(hub.ask_work(&ws, &job).await);
             });
         }
+        // Access can change while the caller waits for an already completed child.
+        let deliver = |answer| if discarded(turn) { Err(Error::new(NOT_ACTIVE)) } else { answer };
         let direct = provenance.is_some() || hosted;
         if direct {
-            return rx.await.unwrap_or_else(|_| Err(Error::new(NOT_ACTIVE)));
+            return deliver(rx.await.unwrap_or_else(|_| Err(Error::new(NOT_ACTIVE))));
         }
         // A wait that ends first (time limit or accepted steering) leaves the row for late delivery:
         // the reply can land before the parent's tool response is sent, and acknowledging then
@@ -717,7 +719,7 @@ impl Hub {
             self.received(ws, call, &chat.id, &entry_id, false);
         }
         match waited {
-            Some(done) => done.unwrap_or_else(|_| Err(Error::new(NOT_ACTIVE))),
+            Some(done) => deliver(done.unwrap_or_else(|_| Err(Error::new(NOT_ACTIVE)))),
             None => Ok(pending()),
         }
     }
@@ -769,12 +771,7 @@ impl Hub {
                 }
                 self.helper_turn(ws, job, &format!("{}{prepared}", job.prompt)).await?
             };
-            let scrubbed = js::head(&(self.ports.scrub)(&reply), REPLY_MAX).to_owned();
-            self.with_ask(ws, &job.owner, &id, |entry| {
-                entry.put("reply", scrubbed.as_str());
-                entry.put("status", "answered");
-            });
-            Ok(json_text(&json!({"teammate": job.helper.name, "reply": scrubbed})))
+            Ok(js::head(&(self.ports.scrub)(&reply), REPLY_MAX).to_owned())
         }
         .await;
         let stopped = {
@@ -794,11 +791,16 @@ impl Hub {
             let mut state = ws.write();
             let mut reply = None;
             let outer = &job.owner;
+            let held = outer.state();
+            let private = held.more.truthy("discardPrivateOutput");
+            let failure = failure.as_ref().filter(|_| !private);
             outer.change_run(&mut state, |run| {
                 if let Some(entry) = run.extra.list_mut("teamwork").iter_mut().find(|entry| entry.text("id") == Some(id.as_str())) {
-                    if let Some(failure) = &failure {
-                        entry.put("status", status);
+                    entry.put("status", status);
+                    if let Some(failure) = failure {
                         entry.put("error", failure.as_str());
+                    } else if !private && let Ok(answer) = &outcome {
+                        entry.put("reply", answer.as_str());
                     }
                     entry.put("finished", finished);
                     entry.drop_field("intent");
@@ -807,7 +809,9 @@ impl Hub {
                             step.put("status", "Interrupted");
                         }
                     }
-                    reply = entry.get("reply").cloned();
+                    if !private {
+                        reply = entry.get("reply").cloned();
+                    }
                 }
                 if let Some(agent) = run.extra.list_mut("agents").iter_mut().find(|agent| agent.text("id") == Some(id.as_str())) {
                     agent.put(
@@ -824,7 +828,7 @@ impl Hub {
                     if let Some(reply) = &reply {
                         agent.put("result", reply.clone());
                     }
-                    if let Some(failure) = &failure {
+                    if let Some(failure) = failure {
                         agent.put("detail", failure.as_str());
                     }
                     agent.drop_field("stoppable");
@@ -836,9 +840,12 @@ impl Hub {
             self.ports.router.settle(ws, &job.owner, plan, &id);
         }
         let result = reply.or_else(|| failure.clone().map(Value::from));
-        self.finish_child(ws, &job.scene.chat.id, &id, result);
+        self.finish_child_of(ws, &job.scene.chat.id, &id, result, Some(&job.owner));
+        if discarded(&job.owner) {
+            return Err(Error::new(NOT_ACTIVE));
+        }
         match (outcome, failure) {
-            (Ok(done), _) => Ok(done),
+            (Ok(answer), _) => Ok(json_text(&json!({"teammate": job.helper.name, "reply": answer}))),
             (Err(_), Some(failure)) => Err(Error::new(format!("{} couldn't answer: {failure}", job.helper.name))),
             (Err(error), None) => Err(error),
         }
@@ -1066,6 +1073,11 @@ impl Hub {
         };
         let id = job.entry.text("id").unwrap_or_default().to_owned();
         let mut state = ws.write();
+        // The people of the chat may have changed while the words were cleaned.
+        let held = job.owner.state();
+        if held.more.truthy("discardPrivateOutput") {
+            return String::new();
+        }
         holder.update(&mut state, |record| {
             let messages = record.list_mut("messages");
             messages.push(json!({"role": "user", "text": safe_prompt, "time": started, "from": from, "askId": id}));
@@ -1102,7 +1114,53 @@ impl Hub {
             let kind = event.text("type").unwrap_or_default();
             let data = event.at("data");
             let nested = event.filled("agentId").is_some();
+            if discarded(&job.owner) {
+                return;
+            }
+            if kind.starts_with("tool.") {
+                // The entry keeps its own steps, as a run does: record on a stand-in run and keep what it holds.
+                // Secrets are taken out while nothing is held: every other chat goes on meanwhile.
+                let _recording = job.owner.recording.lock();
+                record_activity_apart(
+                    |look| {
+                        let state = ws.read();
+                        // The call's own steps and those unpacked from it: an event writes no others.
+                        let call = data.text("toolCallId").unwrap_or_default();
+                        let of_call = |step: &Value| step.text("id").is_some_and(|step| step.starts_with(call));
+                        let stand_in = job.owner.run(&state, |run| {
+                            run.extra.list("teamwork").iter().find(|entry| entry.text("id") == Some(id.as_str())).map(|entry| steps_in(entry, of_call))
+                        });
+                        if let Some(stand_in) = stand_in.flatten() {
+                            look(&stand_in, &live.lock());
+                        }
+                    },
+                    |record| {
+                        let mut state = ws.write();
+                        // The people of the chat may have changed while the words were cleaned.
+                        let held = job.owner.state();
+                        if held.more.truthy("discardPrivateOutput") {
+                            return;
+                        }
+                        job.owner.change_run(&mut state, |run| {
+                            if let Some(entry) = run.extra.list_mut("teamwork").iter_mut().find(|entry| entry.text("id") == Some(id.as_str())) {
+                                let mut stand_in = steps_in(entry, |_| true);
+                                record(&mut stand_in, &mut live.lock());
+                                entry.put("steps", steps_out(&stand_in));
+                            }
+                        });
+                    },
+                    kind,
+                    data,
+                    event.filled("agentId"),
+                    &mut || {},
+                    &*hub.ports.scrub,
+                );
+                return;
+            }
             let mut state = ws.write();
+            if discarded(&job.owner) {
+                return;
+            }
             if kind == "assistant.intent" && !nested {
                 let intent = js::head(&(hub.ports.scrub)(&js::string(data.at("intent"))), 200).to_owned();
                 job.owner.change_run(&mut state, |run| {
@@ -1125,16 +1183,6 @@ impl Hub {
                 job.owner.change_run(&mut state, |run| {
                     if let Some(entry) = run.extra.list_mut("teamwork").iter_mut().find(|entry| entry.text("id") == Some(id.as_str())) {
                         record_child_reasoning(entry, kind, data, &*hub.ports.scrub);
-                    }
-                });
-            } else if kind.starts_with("tool.") {
-                // The entry keeps its own steps, as a run does: record on a stand-in run and keep what it holds.
-                job.owner.change_run(&mut state, |run| {
-                    if let Some(entry) = run.extra.list_mut("teamwork").iter_mut().find(|entry| entry.text("id") == Some(id.as_str())) {
-                        let mut stand_in = steps_in(entry);
-                        let mut notify = || {};
-                        record_activity(&mut stand_in, &mut live.lock(), kind, data, event.filled("agentId"), &mut notify, Some(&*hub.ports.scrub));
-                        entry.put("steps", steps_out(&stand_in));
                     }
                 });
             }

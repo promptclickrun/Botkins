@@ -262,6 +262,24 @@ impl Line<'_> {
     }
 }
 
+/// Keeping the turn alone preserves its identity, but its next speaker can replace the intent before a row is filled.
+struct TurnView {
+    turn: Arc<bk_core::Turn>,
+    speaker: Option<String>,
+    intent: String,
+    live: bool,
+}
+
+impl TurnView {
+    fn take(turn: Arc<bk_core::Turn>) -> Arc<Self> {
+        let (speaker, intent, live) = {
+            let held = turn.state();
+            (held.live.speaker.clone(), held.intent.clone(), !held.stopped && !held.ended)
+        };
+        Arc::new(Self { turn, speaker, intent, live })
+    }
+}
+
 struct Context<'a> {
     hub: &'a Hub,
     ws: &'a Workspace,
@@ -269,6 +287,9 @@ struct Context<'a> {
     scrub: &'a dyn Fn(&str) -> String,
     chats: HashMap<&'a str, &'a Chat>,
     runs: OnceCell<Runs<'a>>,
+    /// The turns that ran when `state` was taken, by chat, for rows that are made after it was let go. Without them a
+    /// turn that ends meanwhile would be gone for a state that still has it at work.
+    turns: Option<HashMap<String, Arc<TurnView>>>,
     /// The runs whose steps a row was made of.
     glanced: Mutex<HashSet<String>>,
     /// Where the runs go whose steps aren't read yet, when only they are wanted and not the rows.
@@ -290,7 +311,7 @@ impl<'a> Context<'a> {
         for chat in state.chats() {
             chats.entry(chat.id.as_str()).or_insert(chat);
         }
-        Self { hub, ws, state, scrub, chats, runs: OnceCell::new(), glanced: Mutex::default(), unread: None }
+        Self { hub, ws, state, scrub, chats, runs: OnceCell::new(), turns: None, glanced: Mutex::default(), unread: None }
     }
 
     fn runs(&self) -> &Runs<'a> {
@@ -330,10 +351,23 @@ impl<'a> Context<'a> {
         self.ws.asks.of_turn(turn)
     }
 
-    fn active_run(&self, chat: &str) -> Option<(Arc<bk_core::Turn>, &'a Run)> {
-        let turn = self.ws.active.get(chat)?;
-        let run = self.state.run(&turn.run_id)?;
-        Some((turn, run))
+    /// A helper needs only the identity of its parent. Don't lock the turn for every helper in a held list.
+    fn active_here(&self, run: &Run) -> bool {
+        match &self.turns {
+            Some(turns) => turns.get(&run.chat_id).is_some_and(|view| view.turn.run_id == run.id),
+            None => self.ws.active.get(&run.chat_id).is_some_and(|turn| turn.run_id == run.id),
+        }
+    }
+
+    fn active_turn(&self, chat: &str) -> Option<Arc<TurnView>> {
+        match &self.turns {
+            Some(turns) => turns.get(chat).cloned(),
+            None => self.ws.active.get(chat).map(TurnView::take),
+        }
+    }
+
+    fn turn_of(&self, run: &Run) -> Option<Arc<TurnView>> {
+        self.active_turn(&run.chat_id).filter(|view| view.turn.run_id == run.id)
     }
 }
 
@@ -350,12 +384,9 @@ fn last_task_run<'a>(cx: &Context<'a>, task: &Value) -> Option<&'a Run> {
 /// A task chat can be reused for an unrelated turn. Only the linked turn can be stopped from the handoff.
 fn active_handoff_run<'a>(cx: &Context<'a>, task: &Value) -> Option<&'a Run> {
     let chat = task.filled("chatId")?;
-    let (turn, run) = cx.active_run(chat)?;
-    let (stopped, ended) = {
-        let state = turn.state();
-        (state.stopped, state.ended)
-    };
-    if stopped || ended || run.status != "Working" {
+    let view = cx.active_turn(chat)?;
+    let run = cx.state.run(&view.turn.run_id)?;
+    if !view.live || run.status != "Working" {
         return None;
     }
     if run.chat_id != chat || task.filled("runId").is_some_and(|id| id != run.id) {
@@ -376,12 +407,12 @@ fn call_steps<'a>(steps: impl Iterator<Item = &'a Step>, call: &Value) -> Vec<&'
 }
 
 fn call_row<'a>(cx: &'a Context<'_>, run: &'a Run, call: &'a Value) -> Line<'a> {
-    let active = cx.active_run(&run.chat_id);
-    let live = call.text("status") == Some("running") && active.as_ref().is_some_and(|(_, held)| held.id == run.id);
+    let active = if call.text("status") == Some("running") { cx.turn_of(run) } else { None };
+    let live = active.is_some();
     let call_bot = call.text("botId");
-    let speaker_is_call = live && active.as_ref().is_some_and(|(turn, _)| turn.state().live.speaker.as_deref() == call_bot);
-    let requests = if speaker_is_call { active.as_ref().map(|(turn, _)| cx.opened(turn)).unwrap_or_default() } else { Vec::new() };
-    let waiting = speaker_is_call && !requests.is_empty();
+    let speaker = active.filter(|view| view.speaker.as_deref() == call_bot);
+    let requests = speaker.as_ref().map(|view| cx.opened(&view.turn)).unwrap_or_default();
+    let waiting = !requests.is_empty();
     let status = if waiting {
         "waiting"
     } else if live {
@@ -402,7 +433,7 @@ fn call_row<'a>(cx: &'a Context<'_>, run: &'a Run, call: &'a Value) -> Line<'a> 
         let steps = cx.steps(run);
         let own = call_steps(steps.iter(), call);
         let failure = run.extra.list("failures").iter().find(|failure| failure.text("botId") == call_bot).and_then(|failure| failure.text("detail"));
-        let intent = if speaker_is_call { active.as_ref().and_then(|(turn, _)| clip(Some(&cx.scrubbed(&turn.state().intent)), 200)) } else { None };
+        let intent = speaker.and_then(|view| clip(Some(&cx.scrubbed(&view.intent)), 200));
         let mut row = Map::new();
         row.insert("id".into(), call.at("id").clone());
         row.insert("kind".into(), "agent".into());
@@ -486,7 +517,7 @@ fn held_by(cx: &Context, task: &Value) -> Option<String> {
 /// What the bot of a turn does now: the step of its plan that is under way, else what it says it does, else its tool.
 fn doing_now(cx: &Context, run: &Run, steps: &[Step]) -> Option<String> {
     let step = run.extra.list("todos").iter().find(|todo| todo.text("status") == Some("in_progress")).and_then(|todo| todo.filled("title"));
-    let intent = || cx.active_run(&run.chat_id).filter(|(_, held)| held.id == run.id).map(|(turn, _)| turn.state().intent.clone());
+    let intent = || cx.turn_of(run).map(|view| view.intent.clone());
     let tool = || steps.iter().rev().find(|step| step.status.as_deref() == Some("Running")).and_then(|step| step.label.clone());
     let said = step.map(str::to_owned).or_else(|| intent().filter(|intent| !js::trim(intent).is_empty())).or_else(tool)?;
     clip(Some(&cx.scrubbed(&said)), 200)
@@ -628,8 +659,7 @@ fn child_row<'a>(cx: &'a Context<'_>, run: &'a Run, agent: &'a Value) -> Line<'a
     let nested: Vec<&Value> = run.extra.list("agents").iter().filter(|entry| entry.text("parentAgentId") == Some(id)).collect();
     let live = cx.hub.children.get(id);
     let nested_live = nested.iter().any(|entry| entry.text("id").is_some_and(|id| cx.hub.children.has(id)));
-    let active_here = cx.active_run(&run.chat_id).is_some_and(|(_, held)| held.id == run.id);
-    let run_ended = run.status != "Working" && !active_here;
+    let run_ended = run.status != "Working" && !cx.active_here(run);
     let mut open: Vec<Value> = Vec::new();
     if let Some(live) = &live {
         open.extend(cx.opened(&live.turn));
@@ -812,8 +842,26 @@ impl Hub {
     /// the tasks that nobody works on now, and the finished ones by when they ended, a day at most, and 40 at most.
     pub fn child_work_list(&self, ws: &Workspace, state: &State, now: i64) -> Vec<Value> {
         let scrub = self.ports.scrub.clone();
-        let cx = Context::new(self, ws, state, &*scrub);
-        let rows = self.child_work_rows(&cx, now);
+        self.child_work_kept(&Context::new(self, ws, state, &*scrub), now)
+    }
+
+    /// [`Self::child_work_list`] for who asks once and doesn't hold the state (`botkins workers list`). The state is held to
+    /// take it and the turns that run at one moment, and is free while the rows are made: their steps can be on disk.
+    pub fn child_work_now(&self, ws: &Workspace, now: i64) -> Vec<Value> {
+        let (state, turns) = {
+            let held = ws.read();
+            (held.snapshot(), ws.active.all())
+        };
+        // Take each speaker and intent together before any board callbacks, scrubbing or step reads. A busy turn
+        // must not make us wait for its mutex with the workspace held.
+        let turns = turns.into_iter().map(|turn| (turn.chat_id.clone(), TurnView::take(turn))).collect();
+        let scrub = self.ports.scrub.clone();
+        self.child_work_kept(&Context { turns: Some(turns), ..Context::new(self, ws, &state, &*scrub) }, now)
+    }
+
+    /// The rows, keeping what was read of steps for the next list.
+    fn child_work_kept(&self, cx: &Context, now: i64) -> Vec<Value> {
+        let rows = self.child_work_rows(cx, now);
         self.glances.keep(&cx.glanced.lock());
         rows
     }

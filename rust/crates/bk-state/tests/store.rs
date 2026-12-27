@@ -420,6 +420,25 @@ async fn secrets_are_taken_out_of_steps_before_they_are_kept() {
     assert_eq!((step.label.as_deref(), step.input.as_deref(), step.output.as_deref()), (Some("use [hidden]"), Some("[hidden]"), Some("plain")));
 }
 
+/// The thread that writes cleans the steps: a scrubber that breaks must not stop it, or let words through as they came.
+#[tokio::test]
+async fn a_scrubber_that_breaks_costs_a_step_its_words_and_nothing_else() {
+    let folder = tempfile::tempdir().unwrap();
+    let options = Options { scrub: Some(Arc::new(|text: &str| (text == "s3cret").then(|| panic!("broken")))), ..Options::default() };
+    let store = Store::open(folder.path(), options).unwrap();
+    let mut run = Run { id: "r".into(), chat_id: "a".into(), ..Run::default() };
+    run.steps.push(Step { id: "s".into(), label: Some("plain".into()), output: Some("s3cret".into()), ..Step::default() });
+    store.write().add_run(run);
+    store.flush().await.unwrap();
+    store.write().add_chat(Chat { id: "later".into(), ..Chat::default() });
+    store.stop().await.unwrap();
+    let store = open(folder.path());
+    let state = store.read();
+    let step = state.run("r").unwrap().steps.first().unwrap();
+    assert_eq!((step.label.as_deref(), step.output.as_deref()), (Some(""), Some("")));
+    assert!(state.chat("later").is_some());
+}
+
 #[tokio::test]
 async fn what_was_answered_is_on_disk_and_a_busy_disk_holds_nobody_up() {
     let folder = tempfile::tempdir().unwrap();
@@ -821,4 +840,144 @@ async fn a_change_copies_what_it_changes_and_only_for_a_snapshot() {
     assert_ne!(place(), first);
     assert_eq!(place_of("b"), beside, "a chat that nobody changed was copied");
     assert_eq!(one.chat("a").unwrap().title.as_deref(), Some("Tea"));
+}
+
+/// Compare the reopened documents and their database keys and positions with a full save of the same edit.
+async fn check_document_edit(docs: Docs, initial: &[Value], edit: impl Fn(&mut State)) {
+    let mut full = None;
+    for reconcile in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        *store.write().docs_mut(docs) = initial.to_vec();
+        store.flush().await.unwrap();
+        {
+            let mut state = store.write();
+            edit(&mut state);
+            if reconcile {
+                state.docs_mut(docs);
+            }
+        }
+        let expected = store.read().docs(docs).to_vec();
+        store.stop().await.unwrap();
+        drop(store);
+        let reopened = open(dir.path());
+        assert_eq!(reopened.read().docs(docs), expected, "{docs:?}, full save: {reconcile}");
+        let sql = format!("SELECT id, sort_order, data FROM {} ORDER BY sort_order, rowid", docs.key());
+        let rows = reopened.query(&sql, &[]).unwrap();
+        reopened.stop().await.unwrap();
+        if let Some(saved) = &full {
+            assert_eq!(&rows, saved, "{docs:?}: {initial:?}");
+        } else {
+            full = Some(rows);
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_edit_keeps_the_row_whose_generated_key_matches_the_id() {
+    for (docs, id) in [(Docs::Panels, "panel-0"), (Docs::Tasks, "task-0")] {
+        let initial = [json!({"name": "kept"}), json!({"id": id, "name": "before"})];
+        check_document_edit(docs, &initial, |state| state.doc_mut(docs, id).unwrap()["name"] = json!("after")).await;
+    }
+}
+
+#[tokio::test]
+async fn duplicate_ids_and_a_literal_suffix_survive_an_edit() {
+    let initial = [json!({"id": "a", "name": "first"}), json!({"id": "a", "name": "second"}), json!({"id": "a#2", "name": "before"})];
+    for docs in [Docs::Tasks, Docs::Panels] {
+        check_document_edit(docs, &initial, |state| state.doc_mut(docs, "a#2").unwrap()["name"] = json!("after")).await;
+    }
+}
+
+#[tokio::test]
+async fn repairing_duplicate_task_ids_saves_every_edited_row() {
+    let initial = [json!({"id": "a"}), json!({"id": "a"}), json!({"id": "a#2"})];
+    check_document_edit(Docs::Tasks, &initial, |state| {
+        // Give each task its existing database key. The last row was never looked up by its final id.
+        for (old, new) in [("a#2", "a#2#2"), ("a", "a#2"), ("a", "a#2"), ("a#2", "a")] {
+            state.doc_mut(Docs::Tasks, old).unwrap()["id"] = json!(new);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn adding_an_empty_or_duplicate_task_id_uses_the_same_keys_as_a_full_save() {
+    let initial = [json!({"id": "task-0"}), json!({"id": "task-0#2"})];
+    for id in ["", "task-0"] {
+        check_document_edit(Docs::Tasks, &initial, |state| state.add_doc_front(Docs::Tasks, json!({"id": id, "name": "new"}))).await;
+    }
+}
+
+#[tokio::test]
+async fn a_task_edit_stays_with_its_row_when_other_tasks_are_added_in_front() {
+    let initial = [json!({"id": "a"}), json!({"id": "b"})];
+    check_document_edit(Docs::Tasks, &initial, |state| {
+        state.doc_mut(Docs::Tasks, "a").unwrap()["status"] = json!("done");
+        state.add_doc_front(Docs::Tasks, json!({"id": "new"}));
+        state.add_doc_front(Docs::Tasks, json!({"id": "newer"}));
+    })
+    .await;
+}
+
+/// A board changes one task of a large collection again and again: only that one is turned into text and written. Anything
+/// else about the collection looks at all of it, and what is on disk is the same either way.
+#[cfg(debug_assertions)]
+#[tokio::test]
+async fn a_document_changed_alone_is_written_without_looking_at_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let told = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let hear = told.clone();
+    let options = Options { changed: Some(Arc::new(move |changes| hear.lock().push(changes.touches("tasks")))), ..Options::default() };
+    let store = Store::open(dir.path(), options).unwrap();
+    store.write().docs_mut(Docs::Tasks).extend((0..500).map(|at| json!({"id": format!("t{at}"), "status": "later"})));
+    let looked = |change: &dyn Fn(&mut State)| {
+        let before = store.document_texts();
+        change(&mut store.write());
+        store.document_texts() - before
+    };
+    let set = |state: &mut State, id: &str, status: &str| state.doc_mut(Docs::Tasks, id).expect("the task")["status"] = json!(status);
+    assert_eq!(looked(&|state| set(state, "t7", "working")), 1);
+    assert_eq!(
+        looked(&|state| {
+            set(state, "t7", "review");
+            set(state, "t9", "working");
+            set(state, "t7", "done");
+        }),
+        2
+    );
+    told.lock().clear();
+    assert_eq!(looked(&|state| set(state, "t9", "working")), 1);
+    assert!(told.lock().is_empty(), "what didn't differ isn't told");
+    // Changed alone and with the collection, in either order.
+    assert_eq!(
+        looked(&|state| {
+            set(state, "t1", "ready");
+            state.docs_mut(Docs::Tasks)[2]["status"] = json!("ready");
+        }),
+        500
+    );
+    assert_eq!(
+        looked(&|state| {
+            state.docs_mut(Docs::Tasks)[3]["status"] = json!("ready");
+            set(state, "t4", "ready");
+        }),
+        500
+    );
+    // A new one in front is written alone, and stays in front when the workspace is opened again.
+    assert_eq!(looked(&|state| state.add_doc_front(Docs::Tasks, json!({"id": "new", "status": "ready"}))), 1);
+    assert_eq!(
+        looked(&|state| {
+            state.add_doc_front(Docs::Tasks, json!({"id": "newer", "status": "ready"}));
+            set(state, "new", "working");
+        }),
+        2
+    );
+    assert_eq!(looked(&|state| state.docs_mut(Docs::Tasks).retain(|task| task["id"] != "newer")), 501);
+    // Another id is another document: the collection is looked through.
+    assert_eq!(looked(&|state| state.doc_mut(Docs::Tasks, "t5").expect("the task")["id"] = json!("renamed")), 501);
+    assert!(told.lock().iter().all(|tasks| *tasks) && told.lock().len() == 6);
+    let held = store.read().docs(Docs::Tasks).to_vec();
+    store.stop().await.unwrap();
+    assert_eq!(open(dir.path()).read().docs(Docs::Tasks), held);
 }

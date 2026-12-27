@@ -769,6 +769,7 @@ dependencies = [
  "bk-talk",
  "bk-tasks",
  "bk-team",
+ "bk-teamwork",
  "bk-wiki",
  "bytes",
  "http-body-util",
@@ -785,6 +786,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "tracing-subscriber",
  "unicode-normalization",
  "url",
 ]

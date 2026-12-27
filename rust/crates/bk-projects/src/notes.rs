@@ -11,6 +11,7 @@
 //! it works on the table: what a note needs from the tasks and projects is copied first, as [`Facts`].
 
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     sync::{
         Arc,
@@ -230,9 +231,9 @@ pub fn watched_turn(chat: Option<&Chat>, run: Option<&Run>) -> bool {
 // ── what a note needs of the tasks and projects ─────────────────────────────────────────────────
 
 /// The tasks and projects as they were when a call began, and which projects the writer may use.
-pub struct Facts {
-    pub tasks: Vec<Value>,
-    pub projects: Vec<Value>,
+pub struct Facts<'a> {
+    pub tasks: Cow<'a, [Value]>,
+    pub projects: Cow<'a, [Value]>,
     /// The projects the bot can use. Nothing here means the owner, who can use all.
     usable: Option<HashSet<String>>,
 }
@@ -244,14 +245,20 @@ pub struct Scope {
     pub project: Option<Value>,
 }
 
-impl Facts {
-    /// What `bot` can reach, or the owner's view when there is no bot.
-    pub fn new(state: &State, bot: Option<&Bot>) -> Self {
-        let projects = state.docs(Docs::Projects).to_vec();
+impl<'a> Facts<'a> {
+    /// What `bot` can reach, or the owner's view when there is no bot. They are copies, to be used after the state is let go.
+    pub fn new(state: &State, bot: Option<&Bot>) -> Facts<'static> {
+        let Facts { tasks, projects, usable } = Facts::borrowed(state, bot);
+        Facts { tasks: Cow::Owned(tasks.into_owned()), projects: Cow::Owned(projects.into_owned()), usable }
+    }
+
+    /// The same without copying them, for who reads them while holding the state: in a large workspace the copy takes long.
+    pub fn borrowed(state: &'a State, bot: Option<&Bot>) -> Self {
+        let projects = state.docs(Docs::Projects);
         let usable = bot.map(|bot| {
             projects.iter().filter(|project| rules::can_use_project(state, bot, project)).filter_map(|project| project.text("id").map(str::to_owned)).collect()
         });
-        Self { tasks: state.docs(Docs::Tasks).to_vec(), projects, usable }
+        Self { tasks: Cow::Borrowed(state.docs(Docs::Tasks)), projects: Cow::Borrowed(projects), usable }
     }
 
     pub fn task(&self, id: &Value) -> Option<&Value> {
@@ -317,7 +324,7 @@ impl Facts {
         let Some(task) = task else { return ids };
         ids.extend(task.texts("dependsOn").into_iter().map(str::to_owned));
         ids.extend(task.text("parentId").map(str::to_owned));
-        for each in &self.tasks {
+        for each in self.tasks.iter() {
             if each.text("parentId") == task.text("id") && task.text("id").is_some() {
                 ids.extend(each.text("id").map(str::to_owned));
             }
@@ -1406,7 +1413,7 @@ impl ToolSource for NoteTools {
 /// What a tool call needs: the bot, the tasks and projects it reaches, the chat and run.
 struct Seen {
     bot: Writer,
-    facts: Facts,
+    facts: Facts<'static>,
     scope: Scope,
     at: Where,
     chat_has_scope: bool,
