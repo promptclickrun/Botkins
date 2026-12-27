@@ -32,9 +32,12 @@ use crate::{
 
 mod consolidate;
 mod curate;
+mod evidence;
 
 pub use consolidate::Consolidate;
 pub use curate::BankCurate;
+use evidence::{holds_up, lasting_sentences};
+pub(crate) use evidence::{holds_up_for, owner_lines, owner_typed};
 
 /// How many candidates one run takes from the chats.
 const MAX_CHAT_CANDIDATES_PER_RUN: usize = 12;
@@ -43,15 +46,8 @@ pub const DAILY_RETAIN_CONSOLIDATED_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 /// And this long when they are not.
 pub const DAILY_RETAIN_MAX_MS: i64 = 180 * 24 * 60 * 60 * 1000;
 
-static DURABLE_SIGNAL: LazyLock<Regex> = LazyLock::new(|| {
-    re(
-        r"\b(always|never|prefer|don't|do not|call me|my name is|i live in|i moved to|i work at|i am allergic|allergic to|remember that|from now on|make sure|please don't|stop doing)\b",
-        "i",
-    )
-});
 static OPINION: LazyLock<Regex> = LazyLock::new(|| re(r"\b(prefer|prefers|preferring|likes?|loves?|hates?|dislikes?|favorite|favourite|rather)\b", "i"));
 static SPACES: LazyLock<Regex> = LazyLock::new(|| re(r"\s+", ""));
-static LINES: LazyLock<Regex> = LazyLock::new(|| re(r"\n+", ""));
 
 /// Both passes, for the host to register.
 pub fn passes() -> Vec<Arc<dyn crate::passes::Pass>> {
@@ -180,6 +176,11 @@ fn includes_bot(rec: &Value, bot_id: &str) -> bool {
     rec.list("bots").iter().any(|bot| bot.as_str() == Some(bot_id))
 }
 
+/// The bank without what upkeep took on its own and can no longer stand behind: that must not stand in for a fresh statement.
+pub(crate) fn sound_entries(env: &Env, all_bank: &[Value]) -> Vec<Value> {
+    all_bank.iter().filter(|entry| bk_base::json::truthy(entry.at("tombstone")) || holds_up(env, entry)).cloned().collect()
+}
+
 /// What of the bank a bot's notes were already taken from.
 pub(crate) struct BankIndex {
     pub norms: HashSet<String>,
@@ -265,8 +266,13 @@ fn clean_sentence(raw: &str) -> String {
     if js::len(&cleaned) < 8 || js::len(&cleaned) > ENTRY_MAX { String::new() } else { cleaned }
 }
 
-fn chat_includes_bot(chat: &bk_state::Chat, bot_id: &str) -> bool {
-    chat.bot_id == bot_id || chat.bot_ids.as_ref().is_some_and(|ids| ids.iter().any(|id| id == bot_id))
+/// Check the same chat and bot on extraction and on later promotion. The owner-only guard runs separately.
+fn memory_chat(chat: &bk_state::Chat, bot_id: &str) -> bool {
+    !bot_id.is_empty()
+        && (chat.bot_id == bot_id || chat.bot_ids.as_ref().is_some_and(|ids| ids.iter().any(|id| id == bot_id)))
+        && !["taskId", "scheduleId", "panelId", "workflowId", "temporary", "helper", "subagent", "hostDispatch", "channel", "proactiveCheck", "routineId"]
+            .iter()
+            .any(|key| set(&chat.field(key)))
 }
 
 /// A sentence the owner said that is worth keeping, with where it was said.
@@ -282,22 +288,17 @@ fn set(value: &Value) -> bool {
     bk_base::json::truthy(value)
 }
 
-/// Durable sentences of the owner's own words in the owner-only chats of a bot that were not looked at yet.
-/// Assistant replies, what other bots, routines, tasks, workflows, panels and members wrote, and tool results never count.
+/// Lasting sentences of the owner's own words in the owner-only chats of a bot that were not looked at yet.
+/// Assistant replies, what other bots, routines, tasks, workflows, panels and members wrote, task updates, quoted text
+/// and tool results never count.
 pub(crate) fn extract_chat_candidates(env: &Env, bot_id: &str, chat_id: Option<&str>, now: i64) -> Vec<Candidate> {
     let mut candidates = Vec::new();
-    let review = env.links.hill.review_filter(env.state, bot_id);
+    let review = env.links.hill.memory_filter(env.state, bot_id);
     for chat in env.ground.chats() {
-        if !chat_includes_bot(chat, bot_id) || chat_id.is_some_and(|id| chat.id != id) {
+        if chat_id.is_some_and(|id| chat.id != id) || !memory_chat(chat, bot_id) {
             continue;
         }
         if !bk_memory::guard::is_owner_only_chat(env.ground, chat) {
-            continue;
-        }
-        if ["taskId", "scheduleId", "panelId", "workflowId", "temporary", "helper", "subagent", "hostDispatch", "channel"]
-            .iter()
-            .any(|key| set(&chat.field(key)))
-        {
             continue;
         }
         let cursor = env.cursors.get(&chat.id);
@@ -321,17 +322,10 @@ pub(crate) fn extract_chat_candidates(env: &Env, bot_id: &str, chat_id: Option<&
             if !is_new(index, time) {
                 continue;
             }
-            if ["automatic", "proactiveRunId", "proactive"].iter().any(|key| set(&message.field(key))) {
+            if !owner_typed(message) {
                 continue;
             }
             if message.extra.at("author").filled("memberId").is_some_and(|member| member != "owner") {
-                continue;
-            }
-            let other = |key: &str, allowed: &[&str]| {
-                let value = message.field(key);
-                set(&value) && !value.as_str().is_some_and(|text| allowed.contains(&text))
-            };
-            if other("sender", &["owner", "local", "me"]) || other("from", &["owner"]) {
                 continue;
             }
             let run = message
@@ -345,14 +339,8 @@ pub(crate) fn extract_chat_candidates(env: &Env, bot_id: &str, chat_id: Option<&
             }
             let said = if time > 0 { time } else { now };
             let raw = message.text.clone().or_else(|| message.extra.text("content").map(str::to_owned)).unwrap_or_default();
-            if js::trim(&raw).is_empty() {
-                continue;
-            }
-            for line in LINES.split(&raw).flatten().map(js::trim).filter(|line| !line.is_empty()) {
-                if !test(&DURABLE_SIGNAL, line) {
-                    continue;
-                }
-                let text = clean_sentence(line);
+            for sentence in lasting_sentences(&raw) {
+                let text = clean_sentence(&sentence);
                 if text.is_empty() {
                     continue;
                 }
@@ -394,7 +382,7 @@ fn share_patch(existing: &Value, bot_id: &str, now: i64) -> Value {
 /// Daily notes that are ready for the bank (`confidence >= 0.5`). Another bot's identical live entry gets this bot added
 /// instead of a copy; weak notes stay in the daily logs.
 pub(crate) fn promotable_daily_entries(env: &Env, bot_id: &str, all_bank: &[Value], erased: &HashSet<String>, now: i64) -> (Adds, Patches) {
-    let index = bank_index(all_bank, bot_id);
+    let index = bank_index(&sound_entries(env, all_bank), bot_id);
     let suppression = build_forgotten_suppression_index(all_bank, bot_id, Some(env.ground));
     let daily = read_bot_daily_entries(&env.dir(), bot_id, None, None);
     let (mut adds, mut patches): (Adds, Patches) = (HashMap::new(), HashMap::new());
@@ -411,7 +399,7 @@ pub(crate) fn promotable_daily_entries(env: &Env, bot_id: &str, all_bank: &[Valu
             continue;
         }
         let text = note.text("text").unwrap_or_default();
-        if env.is_erased(text, erased) {
+        if env.is_erased(text, erased) || !holds_up(env, note) {
             continue;
         }
         let kind = note.text("kind").and_then(kind_key).unwrap_or_else(|| infer_memory_kind(text));
@@ -437,7 +425,8 @@ pub(crate) fn promotable_daily_entries(env: &Env, bot_id: &str, all_bank: &[Valu
             "confidence": confidence,
             "sensitivity": detected.sensitivity,
             "source": note.at("source").clone(),
-            "by": "upkeep:consolidate",
+            // A note someone saved on purpose stays theirs in the bank, so it is not judged like one upkeep cut out itself.
+            "by": note.filled("by").unwrap_or("upkeep:consolidate"),
             "bots": [bot_id],
             "createdAt": now,
             "observedAt": note.get("observedAt").or_else(|| note.get("createdAt")).filter(|value| !value.is_null()).cloned().unwrap_or_else(|| now.into()),

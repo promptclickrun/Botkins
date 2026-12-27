@@ -110,6 +110,10 @@ impl Hill for HillOf {
         self.climber.review_filter(state, bot_id)
     }
 
+    fn memory_filter<'a>(&'a self, state: &'a State, bot_id: &'a str) -> ReviewFilter<'a> {
+        self.climber.memory_filter(state, bot_id)
+    }
+
     fn signals(&self, bot_id: &str) -> Vec<Value> {
         self.climber.store().signals(bot_id)
     }

@@ -10,6 +10,7 @@ import { hostAllows } from './learning-policy.mjs';
 import { recordCanvas } from "./canvas.mjs";
 import { isOwnerOnlyChat, OWNER_SCOPE, STORE_CAPS } from "./continuity-guard.mjs";
 import { botWritten, cheapModel, COSTLY, RETRO_TIMEOUT_MS } from "./hill-climber.mjs";
+import { ownerTyped } from "./memory-evidence.mjs";
 import { billingOf } from "./pricing/index.mjs";
 import { LIVE_CHAT } from "./proactive-context.mjs";
 import { isRouterChoice } from "./router.mjs";
@@ -901,7 +902,7 @@ export class Upkeep {
   analyzeChatActivity(chat) {
     if (!isOwnerOnlyChat(this.ws, chat)) return { eligible: false, substantial: false };
     if (this.ws.learningPolicy?.enabled && !this.enabledFor(chat.botId)) return { eligible: false, substantial: false };
-    const reviewable = this.ws.hillClimber?.reviewFilter?.(chat.botId);
+    const reviewable = this.ws.hillClimber?.memoryFilter?.(chat.botId) ?? this.ws.hillClimber?.reviewFilter?.(chat.botId);
     const messages = Array.isArray(chat.messages) ? chat.messages : [];
     const cursor = this.state.chatCursors[chat.id] ?? { lastConsolidatedTime: 0, lastConsolidatedIndex: 0 };
     const sinceTime = cursor.lastConsolidatedTime ?? 0;
@@ -918,7 +919,7 @@ export class Upkeep {
       if (mTime > lastMessageTime) lastMessageTime = mTime;
       const isNew = mTime > sinceTime || (sinceTime === 0 && i >= sinceIndex);
       if (!isNew) continue;
-      if (m?.role !== "user") continue;
+      if (m?.role !== "user" || !ownerTyped(m)) continue;
       if (reviewable && !reviewable(chat, m)) continue;
       if (m?.author?.memberId && m.author.memberId !== "owner") continue;
       const run = (m.runId && (this.ws?.state?.runs ?? []).find((r) => r.id === m.runId)) || { id: m.runId ?? "msg" };

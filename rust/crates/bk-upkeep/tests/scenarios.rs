@@ -180,6 +180,242 @@ async fn memory_passes_match_the_javascript() {
     replay("memory").await;
 }
 
+fn memory_workspace(data: &Path, spec: Value) -> Arc<Workspace> {
+    let ws = Workspace::open(Opening {
+        dir: data.into(),
+        version: "test".into(),
+        host: Arc::new(Headless::default()),
+        scrub: None,
+        closing: CancellationToken::new(),
+    })
+    .expect("a workspace");
+    let (chat, runs) = chat_of(&spec);
+    let mut state = ws.write();
+    state.bots_mut().push(Bot { id: "pip".into(), name: "Pip".into(), ..Bot::default() });
+    state.add_chat(chat);
+    for run in runs {
+        state.add_run(run);
+    }
+    drop(state);
+    ws
+}
+
+async fn memory_round(upkeep: &Arc<Upkeep>, round: usize) {
+    for pass in ["consolidate", "bank-curate"] {
+        let options = RunOptions { bot_id: Some("pip".into()), window: Some(format!("{pass}-{round}")), force: true, ..RunOptions::default() };
+        let answer = upkeep.run_pass(pass, options).await.expect("ran");
+        assert_ne!(answer.text("skipped"), Some("disabled"), "{pass}: {answer}");
+    }
+}
+
+#[tokio::test]
+async fn memory_gets_only_the_admitted_preference_without_a_typed_lesson() {
+    use bk_learning::{
+        feature::{Config, install_with},
+        policy::Options as Policy,
+    };
+    use bk_memory::files::{read_all_bank_entries, read_bot_daily_entries};
+    use bk_upkeep::adapters::{Parts, links_of};
+    let dir = tempfile::tempdir().expect("a folder");
+    let data = dir.path();
+    let now = bk_base::now_ms() - 1000;
+    let pref = "From now on, I prefer dates in ISO format.";
+    let ws = memory_workspace(
+        data,
+        json!({"id":"c1", "messages": [
+            {"role":"user", "runId":"old", "time":now, "text":"I prefer red notebooks."},
+            {"role":"user", "runId":"off", "time":now+1, "text":"I prefer green notebooks."},
+            {"role":"user", "runId":"pref", "time":now+2, "text":pref},
+            {"role":"user", "runId":"ask", "time":now+3, "text":"Can you make sure the test job finished?"},
+            {"role":"user", "runId":"task", "time":now+4, "text":"Always wait for the sample job.", "taskUpdate":true},
+            {"role":"user", "runId":"lesson", "time":now+5, "text":"I prefer metric units."},
+            {"role":"user", "runId":"edit", "time":now+6, "text":"I prefer yellow notebooks."},
+            {"role":"user", "runId":"result", "time":now+7, "text":"I prefer blue notebooks.", "taskResult":{"taskId":"t1"}},
+            {"role":"user", "runId":"costly", "time":now+8, "text":"I prefer dotted notebooks. You deleted my notes."}
+        ]}),
+    );
+    let policy = Policy { enabled: Some(true), loaded_in_use: Some(true), ..Policy::default() };
+    let learns = install_with(&ws, &mut bk_core::Registry::default(), Config { policy, ..Config::default() });
+    let learn = |learn: bool, revision: i32| {
+        let patch = json!({"requestId":format!("test-{revision}"), "expectedRevision":revision, "learn":learn});
+        assert!(learns.policy.set(&ws, &mut ws.write(), &patch).expect("policy").yes("applied"));
+    };
+    let turn = async |run: &str| {
+        {
+            let state = ws.read();
+            learns.climber.admit(&ws, &state, state.chat("c1").expect("chat"), run, None);
+        }
+        ws.tell(bk_core::Event::Turn { chat: "c1".into(), run: run.into() });
+        learns.climber.settle().await;
+    };
+    learn(true, 0);
+    turn("old").await;
+    learn(false, 1);
+    turn("off").await;
+    learn(true, 2);
+    let links = links_of(&ws, Parts { learning: Some(learns.clone()), ..Parts::default() });
+    let upkeep = Upkeep::new(&ws, links, Options { battery: Some(Arc::new(|| false)), timer: false, ..Options::default() });
+    assert_eq!(upkeep.analyze_chat(&ws, "c1").expect("chat").0.owner_messages, 0);
+    assert_eq!(upkeep.next_due(), None);
+    // An older host could advance only the ordinary input list after off/on.
+    let store = bk_learning::store::Store::new(data);
+    let mut saved = store.state("pip");
+    saved["inputEpoch"] = learns.policy.epoch().into();
+    saved["inputs"] = json!({});
+    store.save_state("pip", &saved).expect("old host state");
+    assert_eq!(upkeep.analyze_chat(&ws, "c1").expect("chat").0.owner_messages, 0, "stale memory inputs");
+    turn("pref").await;
+    let activity = upkeep.analyze_chat(&ws, "c1").expect("chat").0;
+    assert_eq!(activity.owner_messages, 1);
+    let scheduled = upkeep.next_due();
+    {
+        let state = ws.read();
+        let chat = state.chat("c1").expect("chat");
+        assert!(!learns.climber.review_filter(&state, "pip")(chat, chat.messages.get(2).expect("preference")));
+    }
+    for id in ["ask", "task", "lesson", "edit", "result", "costly"] {
+        turn(id).await;
+    }
+    let recorded = json!([store.state("pip"), store.signals("pip")]).to_string();
+    assert!(!recorded.contains("ISO format") && !recorded.contains("notebooks"));
+    ws.write().chat_mut("c1").expect("chat").messages.get_mut(6).expect("message").text = Some("I prefer purple notebooks.".into());
+    ws.write().retain_runs(|_| false);
+    for pass in memory::passes() {
+        upkeep.register_pass(pass).expect("registered");
+    }
+    for round in 0..2 {
+        memory_round(&upkeep, round).await;
+        for entries in [read_bot_daily_entries(data, "pip", None, None), read_all_bank_entries(data)] {
+            assert_eq!(entries.len(), 1, "{entries:?}");
+            assert_eq!(entries[0].text("text"), Some(pref));
+            assert_eq!(entries[0].at("source"), &json!({"type":"chat", "chatId":"c1", "message":2, "messageTime":now+2, "botId":"pip"}));
+        }
+        assert_eq!(fs::read_to_string(data.join("memory/pip/MEMORY.md")).expect("curated"), format!("- {pref}\n"));
+    }
+    assert!(activity.substantial, "one preference triggers quiet upkeep");
+    assert!(scheduled.is_some(), "the recording worker must wake quiet upkeep after the fingerprint is saved");
+    let id = read_all_bank_entries(data)[0].text("id").expect("bank id").to_owned();
+    let voice = Voice::default();
+    {
+        let state = ws.read();
+        let live = bk_memory::live::Live::new(&ws, &state);
+        let memory = bk_memory::memory::Memory::new(&live, &voice);
+        assert!(memory.forget_entry(&id, "owner", None).expect("forgotten").yes("ok"));
+    }
+    memory_round(&upkeep, 2).await;
+    assert_eq!(read_all_bank_entries(data).len(), 1);
+    assert!(read_all_bank_entries(data)[0].truthy("tombstone"));
+    let state = ws.read();
+    let live = bk_memory::live::Live::new(&ws, &state);
+    let memory = bk_memory::memory::Memory::new(&live, &voice);
+    assert!(memory.read("pip").expect("memory").is_empty());
+    assert!(memory.undo_forget(&id, None).expect("restored").yes("ok"));
+    assert_eq!(memory.read("pip").expect("memory").trim(), format!("- {pref}"));
+}
+
+#[tokio::test]
+async fn memory_keeps_task_notes_and_quoted_lines_out_of_dreams_and_people() {
+    use bk_memory::files::{new_daily_id, utc_day_string};
+    const NOW: i64 = 1_760_000_000_000;
+    let dir = tempfile::tempdir().expect("a folder");
+    let note = "My sister Rosa and I prefer cold tea.";
+    let ws = memory_workspace(
+        dir.path(),
+        json!({"id":"c1", "messages":[
+            {"role":"user", "time":NOW-3, "taskUpdate":true, "text":note},
+            {"role":"user", "time":NOW-2, "text":"We discussed tea.\n> My brother Luis likes hiking."},
+            {"role":"user", "time":NOW-1, "text":"My sister Maya loves hiking. I prefer cold tea."}
+        ]}),
+    );
+    let files = json!({(format!("memory/pip/daily/{}.jsonl", utc_day_string(NOW))):[{
+        "v":1, "id":new_daily_id(NOW), "kind":"rule", "text":note, "by":"upkeep:consolidate", "bots":["pip"],
+        "confidence":0.9, "sensitivity":"normal", "createdAt":NOW, "observedAt":NOW, "updatedAt":NOW,
+        "source":{"type":"chat", "chatId":"c1", "message":0, "messageTime":NOW-3, "botId":"pip"}
+    }]});
+    seed_files(dir.path(), files.as_object().expect("files"));
+    let engine = Arc::new(Scripted::default());
+    *engine.reply.lock() = "{}".into();
+    ws.put_engine(engine.clone());
+    ws.write().settings_mut().put("timezones", json!({"home":"UTC"}));
+    ws.write().settings_mut().put("upkeepModel", json!({"id":"scripted-model", "provider":"scripted"}));
+    let options = Options { now: Some(Arc::new(|| NOW)), battery: Some(Arc::new(|| false)), timer: false, ..Options::default() };
+    let upkeep = Upkeep::new(&ws, Links::default(), options);
+    for pass in [Arc::new(Dream) as Arc<dyn Pass>].into_iter().chain(people::passes()) {
+        upkeep.register_pass(pass).expect("registered");
+    }
+    ws.tell(bk_core::Event::Turn { chat: "c1".into(), run: "archived".into() });
+    assert!(upkeep.next_due().is_some(), "without policy tracking, the turn wakes quiet upkeep directly");
+    for pass in ["people", "dream"] {
+        let options = RunOptions { bot_id: (pass == "dream").then(|| "pip".into()), force: true, ..RunOptions::default() };
+        let answer = upkeep.run_pass(pass, options).await.expect("ran");
+        assert_eq!(answer.text("skipped"), None, "{answer}");
+    }
+    let index = fs::read_to_string(dir.path().join("memory/@owner/people/index.json")).expect("people");
+    let prompt = engine.asked.lock().last().expect("dream prompt").1.clone();
+    assert!(prompt.contains("We discussed tea."));
+    for text in [index, prompt] {
+        assert!(text.contains("Maya") && !text.contains("Rosa") && !text.contains("Luis"), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn memory_rechecks_the_whole_owner_sentence_before_promotion() {
+    use bk_memory::files::{new_bank_id, new_daily_id, read_all_bank_entries, read_bot_daily_entries, utc_day_string};
+    let dir = tempfile::tempdir().expect("a folder");
+    let data = dir.path();
+    let now = bk_base::now_ms() - 1000;
+    let standing = "From now on, can you use ISO dates?";
+    let mixed = "I prefer tea. Restart the sample job.";
+    let other = "Always use square labels.";
+    let ws = memory_workspace(
+        data,
+        json!({"id":"c1", "messages":[
+            {"role":"user", "time":now, "text":"Always wait for the sample job.", "taskUpdate":true},
+            {"role":"user", "time":now+1, "text":"> I prefer coffee."},
+            {"role":"user", "time":now+2, "text":mixed},
+            {"role":"user", "time":now+3, "text":standing},
+            {"role":"user", "time":now+4, "text":other, "sender":"helper"},
+            {"role":"user", "time":now+5, "text":"For this run, always use long names."}
+        ]}),
+    );
+    for (id, extra) in [("task", json!({"taskId":"t1"})), ("elsewhere", json!({"botId":"another"}))] {
+        let (chat, _) = chat_of(&json!({"id":id,"extra":extra,"messages":[{"role":"user","time":now,"text":other}]}));
+        ws.write().add_chat(chat);
+    }
+    let entry = |id: String, index: i64, text: &str, by: &str| {
+        json!({
+            "v":1, "id":id, "kind":"rule", "text":text, "confidence":0.9, "sensitivity":"normal", "by":by,
+            "source":{"type":"chat", "chatId":"c1", "message":index, "messageTime":now+index, "botId":"pip"},
+            "bots":["pip"], "createdAt":now, "observedAt":now, "updatedAt":now
+        })
+    };
+    let auto = "upkeep:consolidate";
+    let wrong_chat = |chat: &str| {
+        let mut row = entry(new_bank_id(now), 0, other, auto);
+        row["source"]["chatId"] = chat.into();
+        row
+    };
+    let files = json!({
+        "memory/@owner/bank/rule.jsonl":[entry(new_bank_id(now), 0, "Never restart a build.", auto), entry(new_bank_id(now), 2, mixed, auto),
+            entry(new_bank_id(now), 4, other, auto), entry(new_bank_id(now), 5, "always use long names.", auto), wrong_chat("task"), wrong_chat("elsewhere")],
+        (format!("memory/pip/daily/{}.jsonl", utc_day_string(now))):[entry(new_daily_id(now), 1, "I prefer espresso.", auto),
+            entry(new_daily_id(now), 3, standing, auto), entry(new_daily_id(now), 2, "Writes replies in English.", "bot")]
+    });
+    seed_files(data, files.as_object().expect("files"));
+    let upkeep = Upkeep::new(&ws, Links::default(), Options { battery: Some(Arc::new(|| false)), timer: false, ..Options::default() });
+    upkeep.register_pass(Arc::new(memory::BankCurate)).expect("registered");
+    for round in 0..2 {
+        let options = RunOptions { bot_id: Some("pip".into()), window: Some(format!("test-{round}")), force: true, ..RunOptions::default() };
+        upkeep.run_pass("bank-curate", options).await.expect("ran");
+        let file = fs::read_to_string(data.join("memory/pip/MEMORY.md")).expect("curated");
+        let mut lines = file.lines().collect::<Vec<_>>();
+        lines.sort();
+        assert_eq!(lines, ["- From now on, can you use ISO dates?", "- Writes replies in English."]);
+        assert_eq!(read_bot_daily_entries(data, "pip", None, None).len(), 3);
+        assert_eq!(read_all_bank_entries(data).len(), 8);
+    }
+}
+
 #[tokio::test]
 async fn feed_passes_match_the_javascript() {
     replay("feed").await;

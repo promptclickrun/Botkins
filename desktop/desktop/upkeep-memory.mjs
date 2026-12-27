@@ -18,6 +18,7 @@ import {
   STORE_CAPS,
 } from "./continuity-guard.mjs";
 import { botWritten } from "./hill-climber.mjs";
+import { holdsUp, lastingSentences, memoryChat, ownerTyped } from "./memory-evidence.mjs";
 import { MEMORY_MAX } from "./memory.mjs";
 import {
   BANK_KINDS,
@@ -40,7 +41,6 @@ export const DAILY_RETAIN_CONSOLIDATED_MS = 90 * 24 * 60 * 60 * 1000;
 export const DAILY_RETAIN_MAX_MS = 180 * 24 * 60 * 60 * 1000;
 const MEMORY_DEMOTE_THRESHOLD = Math.floor(MEMORY_MAX * 0.8);
 const MAX_CHAT_CANDIDATES_PER_RUN = 12;
-const DURABLE_SIGNAL_RE = /\b(always|never|prefer|don't|do not|call me|my name is|i live in|i moved to|i work at|i am allergic|allergic to|remember that|from now on|make sure|please don't|stop doing)\b/i;
 
 function eraseKeysFor(ws) {
   const keys = [ws?.hostId ?? ""];
@@ -78,6 +78,9 @@ function bankEntriesByKind(ws) {
   }
   return { all, byKind };
 }
+
+/** The bank without what upkeep took on its own and can no longer stand behind: that must not stand in for a fresh statement. */
+const soundEntries = (ws, allBank) => allBank.filter((e) => !e || e.tombstone || holdsUp(ws, e));
 
 function buildBankNormIndex(allBank, botId) {
   const norms = new Set();
@@ -123,28 +126,20 @@ function cleanCandidateSentence(raw) {
   return cleaned;
 }
 
-function chatIncludesBot(chat, botId) {
-  return Boolean(chat && (chat.botId === botId || (Array.isArray(chat.botIds) && chat.botIds.includes(botId))));
-}
-
 /**
- * Extracts durable owner-stated sentences from unconsolidated owner-only chat turns.
+ * Extracts lasting owner-stated sentences from unconsolidated owner-only chat turns.
  * Only reads owner-written user messages; assistant replies, bot/routine/task/workflow/proactive/panel
- * prompts, tool results, and member messages are excluded (§6.1).
+ * prompts, task updates, quoted text, tool results, and member messages are excluded (§6.1).
  */
 function extractChatCandidates(ws, botId, chatId, now) {
-  const reviewable = ws.hillClimber?.reviewFilter?.(botId);
+  const reviewable = ws.hillClimber?.memoryFilter?.(botId) ?? ws.hillClimber?.reviewFilter?.(botId);
   const chats = Array.isArray(ws?.state?.chats) ? ws.state.chats : [];
-  const targets = chatId
-    ? chats.filter((c) => c.id === chatId && chatIncludesBot(c, botId))
-    : chats.filter((c) => chatIncludesBot(c, botId));
   const cursors = ws?.upkeep?.state?.chatCursors ?? {};
   const runs = Array.isArray(ws?.state?.runs) ? ws.state.runs : [];
   const candidates = [];
 
-  for (const chat of targets) {
-    if (!isOwnerOnlyChat(ws, chat)) continue;
-    if (chat.taskId || chat.scheduleId || chat.panelId || chat.workflowId || chat.temporary || chat.helper || chat.subagent || chat.hostDispatch || chat.channel) continue;
+  for (const chat of chats) {
+    if ((chatId && chat.id !== chatId) || !memoryChat(chat, botId) || !isOwnerOnlyChat(ws, chat)) continue;
     const messages = Array.isArray(chat.messages) ? chat.messages : [];
     const cursor = cursors[chat.id] ?? { lastConsolidatedTime: 0, lastConsolidatedIndex: 0 };
     const sinceTime = Number(cursor.lastConsolidatedTime) || 0;
@@ -156,19 +151,16 @@ function extractChatCandidates(ws, botId, chatId, now) {
       const mTime = Number(m.time) || 0;
       const isNew = sinceTime > 0 && mTime > 0 ? mTime > sinceTime : i >= sinceIndex;
       if (!isNew) continue;
-      if (m.automatic || m.proactiveRunId || m.proactive) continue;
+      if (!ownerTyped(m)) continue;
       if (m.author?.memberId && m.author.memberId !== "owner") continue;
-      if (m.sender && m.sender !== "owner" && m.sender !== "local" && m.sender !== "me") continue;
       if (m.from && m.from !== "owner") continue;
       const run = (m.runId && runs.find((r) => r.id === m.runId)) || { id: m.runId ?? "msg" };
       if (botWritten(chat, run, m, run?.recovery?.proactiveCheck) !== null) continue;
       const msgTime = mTime || now;
       const rawText = typeof m.text === "string" ? m.text : typeof m.content === "string" ? m.content : "";
       if (!rawText.trim()) continue;
-      const lines = rawText.split(/\n+/).map((l) => l.trim()).filter(Boolean);
-      for (const line of lines) {
-        if (!DURABLE_SIGNAL_RE.test(line)) continue;
-        const text = cleanCandidateSentence(line);
+      for (const sentence of lastingSentences(rawText)) {
+        const text = cleanCandidateSentence(sentence);
         if (!text) continue;
         candidates.push({
           text,
@@ -197,7 +189,7 @@ function extractChatCandidates(ws, botId, chatId, now) {
  * instead of duplicating the entry (§6.1).
  */
 function collectPromotableDailyEntries(ws, botId, allBank, erasedHashes, now) {
-  const { norms, byDailySource, normalOtherBotByNorm } = buildBankNormIndex(allBank, botId);
+  const { norms, byDailySource, normalOtherBotByNorm } = buildBankNormIndex(soundEntries(ws, allBank), botId);
   const suppression = buildForgottenSuppressionIndex(allBank, botId, ws);
   const dailyEntries = readDailyEntries(ws.dir, botId);
   const bankAddsByKind = new Map();
@@ -211,6 +203,7 @@ function collectPromotableDailyEntries(ws, botId, allBank, erasedHashes, now) {
     if (isDailyConsolidated(d, seenNorms, byDailySource)) continue;
     if (isDailyEntrySuppressed(d, suppression)) continue;
     if (isErasedText(ws, d.text, erasedHashes)) continue;
+    if (!holdsUp(ws, d)) continue;
 
     const kind = BANK_KINDS.has(d.kind) ? d.kind : inferMemoryKind(d.text);
     const detected = detectSensitiveKind(d.text, { sensitivity: d.sensitivity });
@@ -235,7 +228,8 @@ function collectPromotableDailyEntries(ws, botId, allBank, erasedHashes, now) {
       confidence: d.confidence,
       sensitivity: detected.sensitivity,
       source: d.source,
-      by: "upkeep:consolidate",
+      // A note someone saved on purpose stays theirs in the bank, so it is not judged like one upkeep cut out itself.
+      by: d.by || "upkeep:consolidate",
       bots: [botId],
       createdAt: now,
       observedAt: d.observedAt ?? d.createdAt ?? now,
@@ -313,7 +307,7 @@ export function createConsolidateUpkeepPass(ws) {
       const erasedHashes = collectErasedHashes(ws.dir, ws.hostId ?? "");
       const { bankAddsByKind, bankPatchesByKind } = collectPromotableDailyEntries(ws, botId, allBank, erasedHashes, now);
       if (bankAddsByKind.size > 0 || bankPatchesByKind.size > 0) return true;
-      const { norms } = buildBankNormIndex(allBank, botId);
+      const { norms } = buildBankNormIndex(soundEntries(ws, allBank), botId);
       const suppression = buildForgottenSuppressionIndex(allBank, botId, ws);
       const chatCandidates = extractChatCandidates(ws, botId, chatId, now);
       return chatCandidates.some((c) => {
@@ -331,7 +325,7 @@ export function createConsolidateUpkeepPass(ws) {
       ws.memory?.ensureMigrated?.(botId);
 
       const { all: allBank } = bankEntriesByKind(ws);
-      const { norms, byDailySource, normalOtherBotByNorm } = buildBankNormIndex(allBank, botId);
+      const { norms, byDailySource, normalOtherBotByNorm } = buildBankNormIndex(soundEntries(ws, allBank), botId);
       const suppression = buildForgottenSuppressionIndex(allBank, botId, ws);
       const erasedHashes = collectErasedHashes(ws.dir, ws.hostId ?? "");
       const seenNorms = new Set(norms);
@@ -472,14 +466,20 @@ function buildCuratedMemory(ws, botId, currentMemoryRaw, allBank, erasedHashes, 
   // Index bank entries by normalized text for quick lookup.
   const liveByNorm = new Map();
   const supersededByNorm = new Map();
+  // What may be brought into the file: the newest entry of each text that holds up.
+  const offeredByNorm = new Map();
+  const newer = (map, norm, e) => {
+    const prev = map.get(norm);
+    if (!prev || (e.updatedAt ?? 0) > (prev.updatedAt ?? 0)) map.set(norm, e);
+  };
   for (const e of botLiveBank) {
     const norm = normalizeContinuityText(e.text);
     if (!norm) continue;
     if (e.supersededBy) {
       supersededByNorm.set(norm, e);
     } else {
-      const prev = liveByNorm.get(norm);
-      if (!prev || (e.updatedAt ?? 0) > (prev.updatedAt ?? 0)) liveByNorm.set(norm, e);
+      newer(liveByNorm, norm, e);
+      if (holdsUp(ws, e)) newer(offeredByNorm, norm, e);
     }
   }
 
@@ -495,7 +495,7 @@ function buildCuratedMemory(ws, botId, currentMemoryRaw, allBank, erasedHashes, 
   // Step 2: Determine hot promotable S3 candidates not already in kept MEMORY.md lines.
   const keptNorms = new Set(kept.map((b) => b.norm));
   const candidates = [];
-  for (const e of liveByNorm.values()) {
+  for (const e of offeredByNorm.values()) {
     if (e.sensitivity !== "normal") continue;
     if (typeof e.confidence !== "number" || e.confidence < 0.7) continue;
     if (e.source?.type === "legacy" && e.source.file === "USER.md") continue;

@@ -3553,6 +3553,10 @@ export class Workspace {
             time,
             ...(next.author && { author: next.author }),
             ...((next.from || next.agentOrigin) && { from: next.from ?? next.agentOrigin }),
+            // Marked as the turn would have marked it: no person wrote a routine's, a task's or a review's prompt.
+            ...((next.recipeEvent || next.scheduleId != null || next.panelId || next.taskId || next.proactiveCheck) &&
+              !next.author && !next.from && !next.agentOrigin && { automatic: true }),
+            ...(next.taskReviewId && next.taskResult && { taskResult: next.taskResult }),
             ...displayHandoff(next),
             ...(next.attachments?.length && { attachments: next.attachments }),
             ...(next.quote && { quote: next.quote }),

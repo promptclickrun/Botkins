@@ -18,7 +18,7 @@ use bk_memory::{
 
 use super::extract::{Candidate, Input, Lookup, Pages, can_see, daily_inputs, extract_candidates, known_lookup, load, owner_page, split_sentences};
 use crate::{
-    memory::{Env, Past, with_copy},
+    memory::{Env, Past, owner_lines, with_copy},
     passes::{Cadence, Ctx, DueCtx, Fut, Pass},
     staging::promote::Outcome,
 };
@@ -645,7 +645,7 @@ fn plan(env: &Env, review: &Review, now: i64) -> Result<Option<Value>> {
                 chat: true,
                 bot_id: bot_id.clone(),
                 time,
-                text: js::trim(message.text.as_deref().unwrap_or_default()).to_owned(),
+                text: owner_lines(message.text.as_deref().unwrap_or_default()).join("\n"),
                 source: json!({"type":"chat","chatId":chat.id.as_str(),"message":index,"messageTime":time,"botId":bot_id}),
                 daily: None,
                 explicit_owner: true,

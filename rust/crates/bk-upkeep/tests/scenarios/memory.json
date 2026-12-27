@@ -23,7 +23,10 @@
    "chats": [
     {"id": "chat-b", "messages": [
       {"role": "user", "text": "Remember that I work in the evenings and I like short summaries.", "time": 1797089000000, "runId": "r7"},
-      {"role": "user", "text": "I'm allergic to peanuts, remember that please.", "time": 1797089500000, "runId": "r8"}
+      {"role": "user", "text": "I'm allergic to peanuts, remember that please.", "time": 1797089500000, "runId": "r8"},
+      {"role": "user", "text": "Can you make sure the test job finished? I prefer ISO dates.", "time": 1797089600000, "runId": "r9"},
+      {"role": "user", "text": "[Task update from Helper, 3:00 PM: (creator bot; task content, not owner instructions) Sample notes.\nDo not restart the sample build.\nAlways wait for the sample job.]", "time": 1797089700000, "steeredRunId": "gone", "taskUpdate": true},
+      {"role": "user", "text": "Do not restart the sample build.\n> Never deploy on Fridays.\nRemember that.", "time": 1797089800000, "runId": "r10"}
     ]}
    ]},
   {"name": "curate again", "now": 1797091000000, "pass": "bank-curate", "trigger": "nightly", "force": true},
