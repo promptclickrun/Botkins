@@ -135,6 +135,16 @@ mod stalled {
 
     #[test]
     fn a_listing_holds_neither_the_state_nor_the_index_while_it_looks_at_files() {
+        a_listing_stands_while_others_record("new.txt");
+    }
+
+    /// Recording a page asks for its versions, as the stalled listing does for another.
+    #[test]
+    fn a_listing_stalled_on_a_page_lets_another_page_be_recorded() {
+        a_listing_stands_while_others_record("new.html");
+    }
+
+    fn a_listing_stands_while_others_record(new: &str) {
         let world = world();
         let [replaced, moved, page, missing] = ["replaced.txt", "moved.txt", "page.html", "missing.txt"].map(|name| world.file(name));
         let before = Artifacts::new(&world.ws).unwrap();
@@ -150,7 +160,7 @@ mod stalled {
         std::fs::remove_file(&replaced).unwrap();
         std::fs::rename(&moved, &away).unwrap();
         std::fs::remove_file(&missing).unwrap();
-        let new = world.dir.path().join("new.txt");
+        let new = world.dir.path().join(new);
 
         let (listed, free) = while_listing(
             pipe,
@@ -181,12 +191,43 @@ mod stalled {
     }
 
     #[test]
+    fn a_listing_stalled_on_a_page_lets_a_chat_be_deleted() {
+        let world = world();
+        let page = world.file("page.html");
+        let shown = world.add(&Artifacts::new(&world.ws).unwrap(), &page, 1);
+        let artifacts = Artifacts::new(&world.ws).unwrap();
+        let pipe = pipe_for(&world.ws, shown.text("path").unwrap());
+
+        let (listed, free) = while_listing(
+            pipe,
+            || artifacts.list(&world.ws, &json!({"botId": "bot"})).unwrap(),
+            || {
+                // A deleted chat takes its versions along, with the state held.
+                let _state = world.ws.write();
+                artifacts.pages().versions.forget_chat("another");
+            },
+        );
+
+        assert!(free, "the listing kept a chat from being deleted");
+        assert_eq!(names(&listed), ["page.html"]);
+    }
+
+    #[test]
     fn a_folder_page_holds_neither_while_it_describes_its_entries() {
+        a_folder_stands_while_another_records("other.txt");
+    }
+
+    #[test]
+    fn a_folder_stalled_on_a_page_lets_another_page_be_recorded() {
+        a_folder_stands_while_another_records("other.html");
+    }
+
+    fn a_folder_stands_while_another_records(other: &str) {
         let world = world();
         let folder = world.dir.path().join("shared");
         std::fs::create_dir(&folder).unwrap();
         world.file("shared/page.html");
-        let other = world.file("other.txt");
+        let other = world.file(other);
         let artifacts = Artifacts::new(&world.ws).unwrap();
         let shared = world.add(&artifacts, &folder, 1);
         let pipe = pipe_for(&world.ws, &format!("{}/page.html", shared.text("path").unwrap()));
