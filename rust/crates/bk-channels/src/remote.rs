@@ -17,7 +17,6 @@ use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
 use crate::{
-    later,
     manager::{Asker, ChannelManager, RemoteRow},
     security::{frame_channel_message, frame_owner_message},
     types::{clean_string, normalize_inbound_event},
@@ -79,7 +78,7 @@ pub(crate) fn active(row: &RemoteRow) -> bool {
 
 /// How a turn that waits ended without anybody saying so: its chat was deleted, its message was taken back while it
 /// waited, or the message couldn't be sent. Gives the row's status and error, or nothing while it can still be answered.
-fn lost(state: &State, chat: &str, turn: &str) -> Option<(&'static str, String)> {
+pub(crate) fn lost(state: &State, chat: &str, turn: &str) -> Option<(&'static str, String)> {
     let Some(chat) = state.chat(chat) else { return Some(("cancelled", String::new())) };
     if let Some(message) = chat.messages.iter().rev().find(|message| message.client_message_id.as_deref() == Some(turn)) {
         let run = state.run(message.run_id.as_deref()?)?;
@@ -109,11 +108,12 @@ struct Asked {
 }
 
 impl ChannelManager {
-    /// Forgets the answers nobody asked for in half an hour, and the oldest ones past 500.
+    /// Forgets the answers that were taken or given up half an hour ago, and the oldest ones past 500.
     fn prune_remote_turns(&self) {
         let cutoff = now_ms() - RETENTION_MS;
         let mut remote = self.remote.lock();
-        remote.rows.retain(|_, row| active(row) || row.owes() || row.updated_at >= cutoff);
+        // One whose answer isn't taken stays, so that its message sent again doesn't start a second turn.
+        remote.rows.retain(|_, row| active(row) || row.asker.is_some() || row.updated_at >= cutoff);
         while remote.rows.len() > MAX_TURNS {
             let Some((key, row)) = remote.rows.get_index(0) else { break };
             if active(row) || row.owes() {
@@ -250,7 +250,6 @@ impl ChannelManager {
 
         if operation == "channel.cancel" {
             let mut stop_chat = None;
-            let mut forgotten = false;
             let status = {
                 let mut remote = self.remote.lock();
                 match remote.rows.get_mut(&key) {
@@ -261,6 +260,7 @@ impl ChannelManager {
                     Some(row) if active(row) => {
                         row.status = "cancelled".into();
                         row.updated_at = now_ms();
+                        row.asker = None;
                         let chat = row.chat_id.clone();
                         if let Some(queue) = remote.queue.get_mut(&chat) {
                             let at = queue.iter().position(|held| *held == key);
@@ -276,16 +276,14 @@ impl ChannelManager {
                         }
                         "cancelled".to_owned()
                     }
-                    // Over already, and given up over there: nothing of it is handed over.
                     Some(row) => {
-                        forgotten = row.asker.take().is_some();
+                        row.asker = None;
                         row.status.clone()
                     }
                 }
             };
-            if forgotten {
-                later::save_owed(&mut ws.write(), &self.remote.lock());
-            }
+            // Given up over there, over or not: nothing of it is kept for later.
+            self.forget_owed(ws, &key);
             if let Some(chat) = stop_chat {
                 let _ = ws.engine().stop(ws, &chat, Map::new()).await;
             }
@@ -300,11 +298,14 @@ impl ChannelManager {
                 if let Some(asker) = &mut row.asker {
                     asker.heard = Instant::now();
                 }
-                let arrived = payload.yes("got") && !active(row) && row.asker.take().is_some();
+                let arrived = payload.yes("got") && !active(row);
+                if arrived {
+                    row.asker = None;
+                }
                 (snapshot(row), arrived)
             };
             if arrived {
-                later::save_owed(&mut ws.write(), &self.remote.lock());
+                self.forget_owed(ws, &key);
             }
             return Ok(answer);
         }
@@ -427,6 +428,7 @@ impl ChannelManager {
         let sent = if owner { engine.submit_from_owner(ws, &chat, &framed, options) } else { engine.submit(ws, &chat, &framed, options) };
         match sent {
             Ok(sent) => {
+                self.keep_owed(ws, &key);
                 if let Some(manager) = self.me() {
                     tokio::spawn(async move {
                         if let Err(error) = sent.finished().await {
@@ -457,7 +459,7 @@ impl ChannelManager {
         self.end_remote_row(key, chat, "failed", &error);
     }
 
-    fn end_remote_row(&self, key: &str, chat: &str, status: &str, error: &str) {
+    pub(crate) fn end_remote_row(&self, key: &str, chat: &str, status: &str, error: &str) {
         let mut remote = self.remote.lock();
         let Some(row) = remote.rows.get_mut(key).filter(|row| active(row)) else { return };
         row.status = status.to_owned();

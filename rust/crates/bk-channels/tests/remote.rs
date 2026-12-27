@@ -886,12 +886,12 @@ async fn a_first_reply_that_a_restart_of_the_agent_cut_off_arrives_when_the_turn
     line(&pair.bot, &chat, "run-1", "One.");
     until("the line went", || pair.sent() == ["One."]).await;
     pair.restart_bot().await;
-    // The computer that asked learns that the turn it asked after is gone.
-    outcome.pending.expect("a remote turn").await.expect("it ended");
+    // The computer that asked goes on asking, or heard the other one close and is handed the rest.
     line(&pair.bot, &chat, "run-1", "Two.");
     says(&pair.bot, &chat, "run-1", "Final.", false);
     ends(&pair.bot, &chat, "run-1", "Completed");
     assert_eq!(pair.sends(3).await, ["One.", "Two.", "Final."], "what went before the restart isn't sent again");
+    outcome.pending.expect("a remote turn").await.expect("it ended");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1198,6 +1198,74 @@ async fn answers_that_were_ready_keep_their_order_over_a_restart_of_the_agent() 
     pair.restart_bot().await;
     pair.cut(false);
     assert_eq!(pair.sends(2).await, ["One.", "Two."]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_whose_turn_was_saved_as_over_but_never_heard_of_arrives_after_a_restart() {
+    let mut pair = Pair::timed(soon(), json!({})).await;
+    let outcome = pair.say("u", None, "go").await;
+    let chat = chat_of(&pair.bot);
+    pair.cut(true);
+    outcome.pending.expect("a remote turn").await.expect("it gave up");
+    // The reply and the end of the run are saved, and the computer stops before anything hears that the turn is over.
+    says(&pair.bot, &chat, "run-1", FIRST, false);
+    pair.bot.ws.write().run_mut("run-1").expect("the run").status = "Completed".into();
+    pair.restart_bot().await;
+    pair.cut(false);
+    assert_eq!(pair.sends(1).await, [FIRST]);
+    until("nothing waits", || waiting(&pair.bot) == 0).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_result_goes_after_every_earlier_answer_of_its_conversation_across_a_restart() {
+    let mut pair = Pair::timed(Timing { offline_ms: 100, quiet_ms: 60_000, ..quick() }, json!({})).await;
+    let first = pair.say("u", None, "go").await;
+    let second = pair.say("u", None, "and then").await;
+    let chat = chat_of(&pair.bot);
+    pair.cut(true);
+    for outcome in [first, second] {
+        outcome.pending.expect("a remote turn").await.expect("it gave up");
+    }
+    for (run, reply) in [("run-1", "One."), ("run-2", "Two.")] {
+        finish(&pair.bot, run, Some(reply)).await;
+        answered(&pair.bot, run).await;
+    }
+    late(&pair.bot, &chat, "late-2", "run-2", "More for two.");
+    answered(&pair.bot, "late-2").await;
+    pair.restart_bot().await;
+    pair.cut(false);
+    assert_eq!(pair.sends(3).await, ["One.", "Two.", "More for two."]);
+}
+
+#[tokio::test]
+async fn an_answer_nobody_has_taken_stays_the_answer_of_its_message_over_every_restart() {
+    // Heard of as over before the first restart, only saved as over, or still at work.
+    for how in ["heard", "only saved", "working"] {
+        let mut world = World::new();
+        let mut payload = submit(ID, "hello");
+        payload.put("later", true);
+        payload.put("handOver", true);
+        ask(&world, "channel.submit", &payload).await.expect("accepted");
+        match how {
+            "heard" => finish(&world, "run-1", Some(FIRST)).await,
+            "only saved" => {
+                write(&world, "run-1", FIRST, false);
+                world.ws.write().run_mut("run-1").expect("the run").status = "Completed".into();
+            }
+            _ => {}
+        }
+        let over = how != "working";
+        for _ in 0..2 {
+            world = World::on(world.stopped().await, |_| {});
+            for operation in ["channel.status", "channel.submit"] {
+                let seen = ask(&world, operation, &payload).await.expect("known");
+                assert_eq!(seen.text("status"), Some(if over { "done" } else { "working" }), "{how}: {operation}");
+                assert_eq!(seen.text("reply"), over.then_some(FIRST), "{how}: {operation}");
+            }
+            assert!(world.engine.submits.lock().is_empty(), "{how}: no second turn");
+            assert_eq!(waiting(&world), usize::from(over), "{how}");
+        }
+    }
 }
 
 #[tokio::test]

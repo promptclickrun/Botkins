@@ -8,9 +8,11 @@
 //! with, never a destination: the computer with the channel keeps its own record of the messages it gave out and sends
 //! to where that message came from, so a conversation that never wrote can't be written to.
 //!
-//! The first answer goes this way only when nobody has asked for it in a while, or when the bot's computer restarted
-//! before it heard that the answer arrived. The computer with the channel keeps what it has of it, so none of it is
-//! sent twice. It takes none while it still asks.
+//! The first answer goes this way only when nobody has asked for it in a while, and the computer with the channel
+//! keeps what it has of it, so none of it is sent twice. It takes none while it still asks.
+//!
+//! The bot's computer also saves which messages it was asked about, until their answers are taken. After a restart it
+//! reads what became of each from the chat, so a turn that ended just before loses nothing.
 //!
 //! Nothing is asked of anybody while no reply waits. A version from before this neither says that it takes later
 //! replies (`later` of `channel.submit`) or the first answer (`handOver`) nor sends any.
@@ -32,7 +34,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     audit::Record,
     inbound::{Finished, run_messages},
-    manager::{Asker, ChannelManager, Remote, RemoteRow, Reply},
+    manager::{Asker, ChannelManager, RemoteRow, Reply},
     remote::{RemotePeer, TURN_ID, active},
     remote_bridge::{OFFLINE_CODE, RemoteTurns},
     security::is_framed,
@@ -43,9 +45,10 @@ use crate::{
 const WAITING: &str = "channelLater";
 const WAITING_KEEP_MS: i64 = 3 * 24 * 60 * 60_000;
 const MOST_WAITING: usize = 100;
-/// On the bot's computer, a key of the state: the turns that are over, whose first answer the computer with the channel
-/// hasn't said it has and that isn't in [`WAITING`] either. Saved, so that a restart here loses none of them.
+/// On the bot's computer, a key of the state: who asked for each turn whose first answer the other computer hasn't
+/// taken, oldest first. Kept as long as a reply waits, so that a restart here forgets none of them.
 const OWED: &str = "channelOwed";
+const MOST_OWED: usize = 500;
 
 /// On the computer with the channel, a key of the state: the messages it gave to bots elsewhere, oldest first.
 const ASKED: &str = "channelAsked";
@@ -128,27 +131,6 @@ fn append(state: &mut State, host: &str, turn: &str, chat: &str, replies: Vec<Ke
     }
     let over = waiting.len().saturating_sub(MOST_WAITING);
     waiting.drain(..over);
-}
-
-/// Brings [`OWED`] in line with the rows: a turn that is over and still owes its answer is saved, and one that no
-/// longer does is taken off. The state is taken before the rows.
-pub(crate) fn save_owed(state: &mut State, remote: &Remote) {
-    let owed = |row: &RemoteRow| !active(row) && row.owes();
-    let mut saved = list(state, OWED).to_vec();
-    saved.retain(|held| held.text("key").and_then(|key| remote.rows.get(key)).is_some_and(owed));
-    for (key, row) in &remote.rows {
-        let Some(asker) = row.asker.as_ref().filter(|_| owed(row)) else { continue };
-        if !saved.iter().any(|held| held.text("key") == Some(key)) {
-            saved.push(json!({
-                "key": key, "turn": row.id, "fingerprint": row.fingerprint, "chat": row.chat_id, "host": asker.host,
-                "status": row.status, "reply": row.reply, "lines": row.lines, "silent": row.silent, "error": row.error,
-                "turnId": row.turn_id, "handed": asker.lines as i64, "at": row.updated_at,
-            }));
-        }
-    }
-    if saved != list(state, OWED) {
-        *list_mut(state, OWED) = saved;
-    }
 }
 
 /// Notes on the record of a message what of its first answer goes out: the interim line `line`, or the reply. False
@@ -303,15 +285,15 @@ impl ChannelManager {
     fn keep_for(&self, ws: &Workspace, host: &str, turn: &str, chat: &str, replies: Vec<Kept>) {
         {
             let mut state = ws.write();
-            let mut remote = self.remote.lock();
-            for row in remote.rows.values_mut() {
-                if row.id == turn && row.asker.as_ref().is_some_and(|asker| asker.host == host) {
+            for row in self.remote.lock().rows.values_mut() {
+                // What is left of an earlier answer of the chat goes too: left behind, it would arrive after these.
+                let earlier = row.chat_id == chat && !active(row) && row.owes();
+                if (earlier || row.id == turn) && row.asker.as_ref().is_some_and(|asker| asker.host == host) {
                     let owed = row.take_owed();
-                    append(&mut state, host, turn, &row.chat_id, owed);
+                    append(&mut state, host, &row.id, &row.chat_id, owed);
                 }
             }
             append(&mut state, host, turn, chat, replies);
-            save_owed(&mut state, &remote);
         }
         self.wake_later();
     }
@@ -334,7 +316,6 @@ impl ChannelManager {
                 let owed = row.take_owed();
                 append(&mut state, &host, &row.id, &row.chat_id, owed);
             }
-            save_owed(&mut state, &remote);
         }
         let remote = self.remote.lock();
         remote.rows.values().filter(|row| row.owes()).filter_map(|row| row.asker.as_ref()).map(|asker| quiet.saturating_sub(asker.heard.elapsed())).min()
@@ -342,43 +323,83 @@ impl ChannelManager {
 
     /// Chats that are deleted take their waiting replies with them.
     pub(crate) fn forget_late_replies(&self, state: &mut State, chats: &[String]) {
-        remove_where(state, WAITING, |held| chats.iter().any(|chat| held.text("chat") == Some(chat)));
-        let mut remote = self.remote.lock();
-        for row in remote.rows.values_mut().filter(|row| !active(row) && chats.contains(&row.chat_id)) {
+        let theirs = |held: &Value| chats.iter().any(|chat| held.text("chat") == Some(chat));
+        remove_where(state, WAITING, theirs);
+        remove_where(state, OWED, theirs);
+        for row in self.remote.lock().rows.values_mut().filter(|row| chats.contains(&row.chat_id)) {
             row.asker = None;
         }
-        save_owed(state, &remote);
     }
 
-    /// Takes up [`OWED`] of the last run of this computer. The other one may have stopped asking, so each answer waits to
-    /// be handed over at once, in the order it was saved and before anything newer. Its row is back for a computer that
-    /// still asks, or that sends the message again.
-    pub(crate) fn restore_owed(&self, state: &mut State) {
-        let Some(saved) = state.remove_key(OWED) else { return };
+    /// Saves who asked for the turn `key`, now that its message is taken in.
+    pub(crate) fn keep_owed(&self, ws: &Workspace, key: &str) {
+        let mut state = ws.write();
+        let remote = self.remote.lock();
+        let Some(row) = remote.rows.get(key) else { return };
+        let Some(asker) = &row.asker else { return };
         let now = now_ms();
+        let saved = list_mut(&mut state, OWED);
+        saved.retain(|held| held.whole("at").is_some_and(|at| now - at < WAITING_KEEP_MS));
+        saved.push(json!({
+            "key": key, "turn": row.id, "fingerprint": row.fingerprint, "chat": row.chat_id, "host": asker.host,
+            "interim": row.interim_messages, "at": now,
+        }));
+        let over = saved.len().saturating_sub(MOST_OWED);
+        saved.drain(..over);
+    }
+
+    /// The other computer has the answer of the turn `key`, or gave the turn up: nothing of it is kept for later.
+    pub(crate) fn forget_owed(&self, ws: &Workspace, key: &str) {
+        remove_where(&mut ws.write(), OWED, |held| held.text("key") == Some(key));
+    }
+
+    /// The reply of a first answer was handed over, or refused for good. It goes after its lines, so all of it is.
+    fn answer_taken(&self, ws: &Workspace, host: &str, turn: &str) {
+        let mut state = ws.write();
+        remove_where(&mut state, OWED, |held| held.text("host") == Some(host) && held.text("turn") == Some(turn));
+        for row in self.remote.lock().rows.values_mut().filter(|row| row.id == turn && row.asker.as_ref().is_some_and(|asker| asker.host == host)) {
+            row.asker = None;
+        }
+    }
+
+    /// Takes up the turns of [`OWED`] as the last run of this computer left them. Each is back for the computer that asks
+    /// after it or sends its message again. One that is over waits to be handed over at once, in the order they were
+    /// asked and before anything newer; another is answered when its turn ends. Nobody has asked this run yet, so what
+    /// such a turn says is handed over unless somebody does.
+    pub(crate) fn restore_owed(&self, state: &mut State) {
+        let now = now_ms();
+        let quiet = self.ports.remote.as_ref().map_or(Duration::ZERO, |remote| remote.quiet_after());
+        let unheard = tokio::time::Instant::now().checked_sub(quiet).unwrap_or_else(tokio::time::Instant::now);
+        remove_where(state, OWED, |held| held.whole("at").is_none_or(|at| now - at >= WAITING_KEEP_MS));
+        let saved = list(state, OWED).to_vec();
+        let text = |held: &Value, key: &str| held.text(key).unwrap_or_default().to_owned();
+        {
+            let mut remote = self.remote.lock();
+            for held in &saved {
+                let (key, chat) = (text(held, "key"), text(held, "chat"));
+                let row = RemoteRow {
+                    id: text(held, "turn"),
+                    fingerprint: held.text("fingerprint").map(str::to_owned),
+                    chat_id: chat.clone(),
+                    status: "working".into(),
+                    interim_messages: held.yes("interim"),
+                    updated_at: now,
+                    asker: Some(Asker { host: text(held, "host"), heard: unheard, lines: 0, reply: false }),
+                    ..RemoteRow::default()
+                };
+                remote.queue.entry(chat).or_default().push(key.clone());
+                remote.rows.insert(key, row);
+            }
+        }
+        // All are back before any is looked at: one turn can answer several.
+        for held in &saved {
+            self.catch_up_remote_turn(state, &text(held, "key"));
+        }
         let mut remote = self.remote.lock();
-        for held in saved.as_array().into_iter().flatten() {
-            let Some(at) = held.whole("at").filter(|at| now - at < WAITING_KEEP_MS) else { continue };
-            let text = |key: &str| held.text(key).unwrap_or_default().to_owned();
-            let host = text("host");
-            let lines = held.whole("handed").and_then(|lines| usize::try_from(lines).ok()).unwrap_or(0);
-            let mut row = RemoteRow {
-                id: text("turn"),
-                fingerprint: held.text("fingerprint").map(str::to_owned),
-                chat_id: text("chat"),
-                status: text("status"),
-                reply: text("reply"),
-                lines: held.texts("lines").into_iter().map(str::to_owned).collect(),
-                silent: held.yes("silent"),
-                error: text("error"),
-                turn_id: text("turnId"),
-                updated_at: at,
-                asker: Some(Asker { host: host.clone(), heard: tokio::time::Instant::now(), lines, reply: false }),
-                ..RemoteRow::default()
-            };
+        for held in &saved {
+            let Some(row) = remote.rows.get_mut(&text(held, "key")).filter(|row| !active(row) && row.owes()) else { continue };
             let owed = row.take_owed();
-            append(state, &host, &row.id, &row.chat_id, owed);
-            remote.rows.insert(text("key"), row);
+            append(state, &text(held, "host"), &row.id, &row.chat_id, owed);
         }
     }
 
@@ -456,6 +477,9 @@ impl ChannelManager {
                     let taken = matches!(answer.as_ref().ok().and_then(|answer| answer.text("status")), Some("done" | "refused"));
                     if taken {
                         remove_where(&mut ws.write(), WAITING, |held| held.text("id") == head.text("id"));
+                        if head.yes("first") && !head.yes("line") {
+                            self.answer_taken(ws, &host, head.text("turn").unwrap_or_default());
+                        }
                     }
                     let unreachable = answer.as_ref().is_err_and(|error| error.code() == Some(OFFLINE_CODE));
                     let mut waits = self.later.waits.lock();
