@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compared, gaps, tested } from "./rust-coverage.mjs";
+import { compared, gaps, killed, tested } from "./rust-coverage.mjs";
 
 const workflow = (run, env = "") => `jobs:
   rust:
@@ -12,10 +12,17 @@ const workflow = (run, env = "") => `jobs:
         run: ${run}
 ${env}
   hosts:
+    strategy:
+      matrix:
+        include:
+          - { part: "answers 1", areas: "base" }
+          - { part: "answers 2", areas: "tools" }
+          - { part: "killed 1", kills: 1/2 }
+          - { part: "killed 2", kills: 2/2 }
     steps:
       - name: The same answers on both hosts
         run: |
-          for area in base tools; do
+          for area in $AREAS; do
             node run.mjs --area "$area" -p bk-c
           done
 `;
@@ -28,6 +35,14 @@ test("the crates of the Tests step count, and no other step's", () => {
   assert.deepEqual(tested(workflow("echo nothing"), all), []);
   assert.throws(() => tested("jobs:\n", all), /no step "Tests"/);
   assert.deepEqual(compared(workflow("cargo test --workspace")), ["base", "tools"]);
+});
+
+test("every part of the killed hosts runs", () => {
+  const whole = workflow("cargo test --workspace");
+  assert.deepEqual(killed(whole), []);
+  assert.match(killed(whole.replace("kills: 2/2", "kills: 1/2")).join(), /1\/2, 1\/2/);
+  assert.match(killed(whole.replace(/.*kills: 2\/2.*\n/, "")).join(), /don't make a whole/);
+  assert.match(killed("").join(), /none/);
 });
 
 test("a crate that is missing needs a reason, and a reason needs a crate that is missing", () => {

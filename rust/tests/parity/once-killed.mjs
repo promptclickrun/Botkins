@@ -11,7 +11,7 @@
 // is never lost: it is in the run that read it, or it has one run of its own after the restart, for which the bot is asked
 // exactly once.
 //
-//   node once-killed.mjs [--bin-ready]        AT=<hosts at a time>  ONLY=<words of the moments to run>  TIMES=<each>
+//   node once-killed.mjs [--bin-ready]        AT=<hosts at a time>  ONLY=<words of the moments to run>  TIMES=<each>  PART=<n/of: every so-many-th moment>
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,6 +23,8 @@ import { MODEL, startModel } from "./model.mjs";
 
 if (!process.argv.includes("--bin-ready")) buildRust();
 const AT = Number(process.env.AT ?? 10);
+const [PART, OF] = (process.env.PART ?? "1/1").split("/").map(Number);
+assert.ok(PART >= 1 && PART <= OF, "PART is n/of, such as 1/3");
 const undisturbed = { name: "not killed until it was over", over: true, ms: 0 };
 const due = (ms) => ({ name: `${ms} ms after it was due`, ms });
 const effect = (ms) => ({ name: `${ms} ms after its command took effect`, effect: true, ms, status: ["Interrupted"] });
@@ -32,7 +34,7 @@ const JOBS = { moved: "a command that a steer moved to the background", own: "a 
 const running = (job, ms) => ({ name: `${ms} ms after the bot went on beside ${JOBS[job]}`, job, beside: true, ms, seconds: 60, status: ["Interrupted"] });
 const ended = (job, ms) => ({ name: `${ms} ms into the reply to the end of ${JOBS[job]}`, job, reply: true, ms, seconds: 4, status: ms ? ["Completed"] : ["Completed", "Interrupted"] });
 const moments = [undisturbed, due(-50), due(0), due(10), due(25), due(50), due(100), due(200), due(400), due(800), effect(0), effect(5), effect(20), effect(60), effect(250), effect(1000), reply(0), reply(50), reply(400),
-  ...Object.keys(JOBS).flatMap((job) => [running(job, 0), running(job, 100), running(job, 1500), ended(job, 0), ended(job, 400)])].filter((moment) => moment.name.includes(process.env.ONLY ?? "")).flatMap((moment) => Array(Number(process.env.TIMES ?? 1)).fill(moment));
+  ...Object.keys(JOBS).flatMap((job) => [running(job, 0), running(job, 100), running(job, 1500), ended(job, 0), ended(job, 400)])].filter((moment, index) => moment.name.includes(process.env.ONLY ?? "") && index % OF === PART - 1).flatMap((moment) => Array(Number(process.env.TIMES ?? 1)).fill(moment));
 
 async function trial(moment, at) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "bk-once-")));

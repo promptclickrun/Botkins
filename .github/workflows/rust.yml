@@ -113,21 +113,58 @@ jobs:
 
   # The whole host as a phone and as the desktop app meet it, beside the JavaScript host: the same
   # steps on both, and the same answers. A model on the runner itself says what the bots say.
-  hosts:
-    name: The Rust host beside the JavaScript host
+  # The programs are built once, and each part then has a computer of its own: they mostly wait.
+  hosts-programs:
+    name: Build for both hosts
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the Rust toolchain
+        run: rustup toolchain install && rustc --version
+      - name: Build
+        run: cargo build --locked -p bk-host -p bk-compute -p bk-cli --bins
+      # In a tar file, which keeps that they can be run.
+      - name: Pack
+        run: tar -czf "$RUNNER_TEMP/programs.tar.gz" target/debug/botkins target/debug/botkins-host target/debug/bk-exec
+      - uses: actions/upload-artifact@v7
+        with:
+          name: both-hosts-programs
+          path: ${{ runner.temp }}/programs.tar.gz
+          compression-level: 0
+          retention-days: 3
+
+  hosts:
+    name: Both hosts, ${{ matrix.part }}
+    needs: hosts-programs
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # An area is named in one line, and a kill's part is n/of. rust-coverage.mjs checks that nothing is left out.
+        include:
+          - { part: "apps and phones", apps: true }
+          - { part: "answers 1", first: true, areas: "base settings team-devices knowledge" }
+          - { part: "answers 2", areas: "tools approvals seams-a" }
+          - { part: "answers 3", areas: "turns" }
+          - { part: "killed 1", kills: 1/3 }
+          - { part: "killed 2", kills: 2/3 }
+          - { part: "killed 3", kills: 3/3 }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - name: Install the Rust toolchain
-        working-directory: rust
-        run: rustup toolchain install && rustc --version
-      - name: Build
-        working-directory: rust
-        run: cargo build --locked -p bk-host -p bk-compute -p bk-cli --bins
+      - uses: actions/download-artifact@v8
+        with:
+          name: both-hosts-programs
+          path: ${{ runner.temp }}
+      - name: Unpack the programs
+        run: tar -xzf "$RUNNER_TEMP/programs.tar.gz" -C rust
       - name: Install the desktop app's packages
         working-directory: desktop
         run: npm ci --ignore-scripts && node scripts/build-widget-icons.mjs
@@ -138,29 +175,40 @@ jobs:
         working-directory: rust
         run: echo "BOTKINS_TEST_ENGINE=$(node tests/engine.mjs "$RUNNER_TEMP/engine")" >> "$GITHUB_ENV"
       - name: The desktop app's side, the phone app's client, and phones through the relay
+        if: matrix.apps
         working-directory: rust
         run: node --test --test-concurrency=1 tests/shell/shell.test.mjs tests/link/phone-app.test.mjs tests/link/away.test.mjs
       - name: The desktop app itself
+        if: matrix.apps
         run: |
           (cd desktop && node node_modules/electron/install.js && npm run build)
           cd rust && xvfb-run -a node --test --test-concurrency=1 tests/shell/app.test.mjs tests/shell/computer.test.mjs
-      - name: The same answers on both hosts
+      # A stand-in for GitHub's runtime: when the host has one, how many, and whose sign-in it lends.
+      - name: A host has one Copilot runtime
+        if: ${{ matrix.apps && !cancelled() }}
+        working-directory: rust
+        run: BOTKINS_BIN_READY=1 node --test --test-concurrency=1 tests/parity/copilot-runtime.mjs
+      - name: After a start, and an agent from outside
+        if: matrix.first
         working-directory: rust
         run: |
           different=0
           node tests/parity/after-start.mjs --bin-ready || different=1
           node tests/parity/outside-agent.mjs --bin-ready || different=1
-          for area in base settings team-devices knowledge tools approvals turns seams-a; do
+          exit $different
+      - name: The same answers on both hosts
+        if: ${{ matrix.areas && !cancelled() }}
+        working-directory: rust
+        env:
+          AREAS: ${{ matrix.areas }}
+        run: |
+          different=0
+          for area in $AREAS; do
             node tests/parity/run.mjs --bin-ready --serial --area "$area" || different=1
           done
           exit $different
-      # A stand-in for GitHub's runtime: when the host has one, how many, and whose sign-in it lends.
-      - name: A host has one Copilot runtime
-        if: ${{ !cancelled() }}
-        working-directory: rust
-        run: BOTKINS_BIN_READY=1 node --test --test-concurrency=1 tests/parity/copilot-runtime.mjs
       # Hosts killed around a command: it is done once, and a message sent meanwhile is kept.
       - name: Nothing is done twice when the host is killed
-        if: ${{ !cancelled() }}
+        if: matrix.kills
         working-directory: rust
-        run: AT=4 node tests/parity/once-killed.mjs --bin-ready
+        run: AT=4 PART=${{ matrix.kills }} node tests/parity/once-killed.mjs --bin-ready

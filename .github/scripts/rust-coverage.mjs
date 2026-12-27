@@ -33,8 +33,17 @@ export function tested(workflow, all) {
   return all.filter((name) => !without.has(name));
 }
 
-/** The areas that the step "The same answers on both hosts" compares. */
-export const compared = (workflow) => /for area in ([\w -]+); do/.exec(step(workflow, "The same answers on both hosts"))?.[1].trim().split(/\s+/) ?? [];
+/** The areas that the parts of the job for both hosts compare: `areas: "…"` of each, which the step "The same answers on both hosts" goes through. */
+export const compared = (workflow) => (/for area in \$AREAS; do/.test(step(workflow, "The same answers on both hosts"))
+  ? [...workflow.matchAll(/^ +- \{.* areas: "([\w -]+)".*\}$/gm)].flatMap(([, areas]) => areas.trim().split(/\s+/)) : []);
+
+/** What is wrong with the parts of the killed hosts: all of n/of have to run, each once. */
+export function killed(workflow) {
+  const parts = [...workflow.matchAll(/^ +- \{.* kills: (\d+)\/(\d+)\b.*\}$/gm)].map(([, part, of]) => [Number(part), Number(of)]);
+  const all = Array.from({ length: parts.length }, (_, index) => index + 1);
+  const whole = parts.length > 0 && parts.every(([, of]) => of === parts.length) && all.every((part) => parts.some(([one]) => one === part));
+  return whole ? [] : ["The parts of the killed hosts (kills: n/of) don't make a whole: " + (parts.map((part) => part.join("/")).join(", ") || "none") + "."];
+}
 
 /** What is wrong with a list, in words. Nothing when all of it runs or has its reason. */
 export function gaps(kind, all, running, reasons) {
@@ -53,7 +62,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const members = readdirSync(join(root, "rust/crates")).filter((name) => existsSync(join(root, "rust/crates", name, "Cargo.toml")))
     .map((name) => /^name\s*=\s*"([^"]+)"/m.exec(readFileSync(join(root, "rust/crates", name, "Cargo.toml"), "utf8"))[1]);
   const scenarios = readdirSync(join(root, "rust/tests/parity/scenarios")).filter((name) => name.endsWith(".mjs")).map((name) => name.slice(0, -4));
-  const wrong = [...gaps("crate", members, tested(workflow, members), crates), ...gaps("area", scenarios, compared(workflow), areas)];
+  const wrong = [...gaps("crate", members, tested(workflow, members), crates), ...gaps("area", scenarios, compared(workflow), areas), ...killed(workflow)];
   console.log(wrong.join("\n") || `All ${members.length} crates are tested. ${compared(workflow).length} of ${scenarios.length} areas are compared, and the others have a reason.`);
   process.exitCode = wrong.length ? 1 : 0;
 }
