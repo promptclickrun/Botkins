@@ -39,8 +39,14 @@ pub struct Versions {
 struct Held {
     /// What was read or written of each page's index, oldest first.
     pages: HashMap<PathBuf, Arc<Vec<Kept>>>,
-    /// How many chats have gone. What was read while one went is not kept.
-    gone: u64,
+    /// How often each chat's folder was removed. What began before a removal is not kept.
+    gone: HashMap<PathBuf, u32>,
+}
+
+impl Held {
+    fn gone(&self, chat: &Path) -> u32 {
+        self.gone.get(chat).copied().unwrap_or(0)
+    }
 }
 
 fn key(text: &str) -> String {
@@ -58,25 +64,28 @@ impl Versions {
 
     /// A page's versions, oldest first: from memory, or else read with nothing locked.
     fn index(&self, dir: &Path) -> Arc<Vec<Kept>> {
+        let chat = dir.parent().unwrap_or(dir);
         let gone = {
             let held = self.held.lock();
             if let Some(rows) = held.pages.get(dir) {
                 return rows.clone();
             }
-            held.gone
+            held.gone(chat)
         };
         let rows = Arc::new(read(dir));
         let mut held = self.held.lock();
-        if held.gone != gone {
+        if held.gone(chat) != gone {
             return rows;
         }
         // A version kept during the read is newer than what was read.
         held.pages.entry(dir.to_path_buf()).or_insert(rows).clone()
     }
 
-    /// Keeps the file as the page's next version, unless it is the last one again or too large. True
-    /// when there is a new one.
+    /// Keeps the file as the page's next version, unless it is the last one again, too large, or the
+    /// chat is removed while it is at it. True when there is a new one.
     pub fn keep(&self, chat: &str, path: &str, time: i64) -> bool {
+        let chat_dir = self.root.join(key(chat));
+        let gone = self.held.lock().gone(&chat_dir);
         let Ok(file) = std::fs::File::open(path) else { return false };
         let mut bytes = Vec::new();
         if file.take(MAX_PAGE + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > MAX_PAGE {
@@ -87,6 +96,9 @@ impl Versions {
         // Read before taking the turn to write, which a chat that goes waits for.
         self.index(&dir);
         let _writing = self.writing.lock();
+        if self.held.lock().gone(&chat_dir) != gone {
+            return false;
+        }
         let mut rows = Vec::clone(&self.index(&dir));
         if rows.last().is_some_and(|last| last.sha == sha) {
             return false;
@@ -133,7 +145,7 @@ impl Versions {
         // After the files: a read that began before they went is not kept.
         let mut held = self.held.lock();
         held.pages.retain(|kept, _| !kept.starts_with(&dir));
-        held.gone += 1;
+        *held.gone.entry(dir).or_default() += 1;
     }
 }
 
@@ -188,47 +200,78 @@ mod tests {
         assert!(versions.list("chat", path).is_empty());
     }
 
-    /// A page's index is a pipe here, so whoever reads it stands until the pipe is written.
+    /// Makes the page's index a pipe, so that `read` stands on it. Runs `others` meanwhile, with the
+    /// pipe out of their way, and then writes `then` to the reader.
     #[cfg(unix)]
-    #[test]
-    fn a_slow_read_holds_up_nobody_and_keeps_nothing_that_changed_meanwhile() {
+    fn while_reading<T: Send>(versions: &Versions, chat: &str, path: &str, read: impl FnOnce() -> T + Send, others: impl FnOnce() + Send, then: &str) -> T {
         use std::io::Write as _;
         use std::sync::mpsc;
         use std::time::Duration;
 
+        let index = versions.dir(chat, path).join("index.json");
+        std::fs::create_dir_all(index.parent().unwrap()).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&index).status().unwrap().success());
+        std::thread::scope(|scope| {
+            let reading = scope.spawn(read);
+            // Opening a pipe to write returns once its reader is there.
+            let mut pipe = std::fs::OpenOptions::new().write(true).open(&index).unwrap();
+            std::fs::remove_file(&index).unwrap();
+            let (done, told) = mpsc::channel();
+            scope.spawn(move || {
+                others();
+                let _ = done.send(());
+            });
+            let free = told.recv_timeout(Duration::from_secs(10));
+            pipe.write_all(then.as_bytes()).unwrap();
+            drop(pipe);
+            assert!(free.is_ok(), "the read held up the others");
+            reading.join().unwrap()
+        })
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_read_holds_up_nobody_and_keeps_nothing_that_changed_meanwhile() {
         let dir = tempfile::tempdir().unwrap();
         let page = dir.path().join("page.html");
         let path = page.to_str().unwrap();
         std::fs::write(&page, "<p>now</p>").unwrap();
         let versions = Versions::new(dir.path().join("kept"));
         for (chat, goes) in [("stays", false), ("goes", true)] {
-            let index = versions.dir(chat, path).join("index.json");
-            std::fs::create_dir_all(index.parent().unwrap()).unwrap();
-            assert!(std::process::Command::new("mkfifo").arg(&index).status().unwrap().success());
-            std::thread::scope(|scope| {
-                let reading = scope.spawn(|| versions.latest(chat, path));
-                // Opening a pipe to write returns once its reader is there.
-                let mut pipe = std::fs::OpenOptions::new().write(true).open(&index).unwrap();
-                // The reader has the pipe; the others find a page with nothing kept yet.
-                std::fs::remove_file(&index).unwrap();
-                let (done, told) = mpsc::channel();
-                let versions = &versions;
-                scope.spawn(move || {
+            let read = while_reading(
+                &versions,
+                chat,
+                path,
+                || versions.latest(chat, path),
+                || {
                     assert_eq!(versions.latest("another", path), 0);
                     assert!(versions.keep(chat, path, 1));
                     if goes {
                         versions.forget_chat(chat);
                     }
-                    let _ = done.send(());
-                });
-                let free = told.recv_timeout(Duration::from_secs(10));
-                pipe.write_all(br#"[{"version":7,"time":0,"size":1,"sha":"old"}]"#).unwrap();
-                drop(pipe);
-                assert!(free.is_ok(), "the read held up the others");
-                // Kept meanwhile: the reader gets that. Gone meanwhile: it has what it read, this once.
-                assert_eq!(reading.join().unwrap(), if goes { 7 } else { 1 });
-            });
+                },
+                r#"[{"version":7,"time":0,"size":1,"sha":"old"}]"#,
+            );
+            // Kept meanwhile: the reader gets that. Gone meanwhile: it has what it read, this once.
+            assert_eq!(read, if goes { 7 } else { 1 });
             assert_eq!(versions.latest(chat, path), u32::from(!goes));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_version_being_kept_when_its_chat_goes_does_not_come_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let page = dir.path().join("page.html");
+        let path = page.to_str().unwrap();
+        std::fs::write(&page, "<p>now</p>").unwrap();
+        for (gone, kept) in [("chat", false), ("another", true)] {
+            let root = dir.path().join(gone);
+            let versions = Versions::new(root.clone());
+            let saved = while_reading(&versions, "chat", path, || versions.keep("chat", path, 1), || versions.forget_chat(gone), "[]");
+            assert_eq!(saved, kept);
+            assert_eq!(versions.latest("chat", path), u32::from(kept));
+            assert_eq!(Versions::new(root).latest("chat", path), u32::from(kept));
         }
     }
 

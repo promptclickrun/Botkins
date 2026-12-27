@@ -6,7 +6,7 @@
 //! The index keeps its rows in memory and writes the changed ones to the `artifact_index` table when
 //! `flush` is called, which is when the state is not held (the store must not be asked while it is).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -1092,6 +1092,30 @@ impl Artifacts {
         Ok(json!({"items": sorted, "nextCursor": next}))
     }
 
+    /// The rows that [`Inner::entry`] can come to for `id`, in their order, as an index of their own:
+    /// a lookup looks at files, and does so with this index free. It knows no pages, so what turns out
+    /// to be a page has none of its versions read.
+    fn near(&self, id: &str) -> Inner {
+        // A child id names the row of its shared folder.
+        let named = match id.strip_prefix("child:") {
+            Some(key) => from_key(key).and_then(|key| key.get(0)?.as_str().map(str::to_owned)),
+            None => Some(id.to_owned()),
+        };
+        let path = absolute_file_path(id);
+        let real = path.as_ref().and_then(|path| file_details(&path.to_string_lossy()));
+        let mut near = Inner::default();
+        {
+            let inner = self.inner.lock();
+            let at = |path: &Path| inner.by_path.get(path.to_string_lossy().as_ref()).into_iter().flatten().copied();
+            let mut places: BTreeSet<usize> = named.and_then(|id| inner.position.get(&id).copied()).into_iter().collect();
+            places.extend(path.iter().flat_map(|path| path.ancestors()).flat_map(at));
+            places.extend(real.iter().flat_map(|real| at(Path::new(&real.path))));
+            near.rows = places.into_iter().map(|place| inner.rows[place].clone()).collect();
+        }
+        near.reindex();
+        near
+    }
+
     /// The files of the rows asked for that are still there. The rows of the others leave the index.
     fn present(&self, ws: &Workspace, allowed: &dyn Fn(&Value) -> bool) -> Vec<Value> {
         // The rows before the state: what a row names existed when it was recorded, so what a later
@@ -1142,6 +1166,8 @@ impl Artifacts {
             let Some(parsed) = parsed else { refuse!("Invalid artifact cursor.") };
             after = Some(parsed);
         }
+        // The rows before the state, as in `present`.
+        let near = self.near(folder);
         let state = ws.snapshot();
         let cx = &Ctx { ws, state: &state };
         let chat = chat_id.and_then(|id| cx.chat(id));
@@ -1149,29 +1175,26 @@ impl Artifacts {
             Row(Arc<Value>),
             Direct,
         }
-        // The index is held only to find the folder, not while its names are read.
-        let inner = self.inner.lock();
-        let (base, parent) = match inner.entry(cx, folder, allowed, None) {
+        let (base, parent) = match near.entry(cx, folder, allowed, None) {
             Some((info, artifact)) if info.is_folder() => {
                 let id = artifact.text("id").unwrap_or("");
                 let row_id = match id.strip_prefix("child:") {
                     Some(key) => from_key(key).and_then(|key| key.get(0).and_then(Value::as_str).map(str::to_owned)).unwrap_or_default(),
                     None => id.to_owned(),
                 };
-                let row = inner.row_by_id(&row_id).cloned();
+                let row = near.row_by_id(&row_id).cloned();
                 // The shared folder itself is checked once for the whole page, not for each entry.
-                let root = row.as_ref().and_then(|row| Inner::root(inner.pages(), cx, row));
+                let root = row.as_ref().and_then(|row| Inner::root(near.pages(), cx, row));
                 match (row, root) {
                     (Some(row), Some(root)) if root.0.is_folder() => (PathBuf::from(&info.path), Parent::Row(row)),
                     _ => return Err(unavailable()),
                 }
             }
-            _ => match inner.direct(cx, folder, chat, Some(bot)) {
+            _ => match near.direct(cx, folder, chat, Some(bot)) {
                 Some((info, _)) if info.is_folder() => (PathBuf::from(info.path), Parent::Direct),
                 _ => return Err(unavailable()),
             },
         };
-        drop(inner);
         let mut names: Vec<Name> = Vec::new();
         for entry in std::fs::read_dir(&base).map_err(Error::from)?.flatten() {
             let Ok(kind_of) = entry.file_type() else { continue };

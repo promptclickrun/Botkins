@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use bk_base::{Json, Value, json};
 use bk_cards::artifacts::{Artifacts, Ctx, Record};
 use bk_core::{Headless, Opening, Workspace};
@@ -210,6 +212,63 @@ mod stalled {
 
         assert!(free, "the listing kept a chat from being deleted");
         assert_eq!(names(&listed), ["page.html"]);
+    }
+
+    /// A build can put a report where a folder was that somebody has open.
+    #[test]
+    fn a_folder_that_became_a_page_is_unavailable_without_reading_its_versions() {
+        let world = world();
+        std::fs::create_dir_all(world.dir.path().join("shared/report.html")).unwrap();
+        let artifacts = Artifacts::new(&world.ws).unwrap();
+        let shared = world.add(&artifacts, &world.dir.path().join("shared"), 1);
+        let list = |chat: &str, folder: &str| artifacts.list(&world.ws, &json!({"botId": "bot", "chatId": chat, "folder": folder}));
+        let child = list("chat", &id(&shared)).unwrap().list("items")[0].clone();
+        assert!(names(&list("chat", &id(&child)).unwrap()).is_empty());
+        assert!(list("another", &id(&child)).is_err());
+
+        let report = child.text("path").unwrap();
+        std::fs::remove_dir(report).unwrap();
+        std::fs::write(report, "<p>report</p>").unwrap();
+        let pipe = pipe_for(&world.ws, report);
+
+        thread::scope(|scope| {
+            let (done, told) = mpsc::channel();
+            scope.spawn(move || done.send(list("chat", &id(&child)).is_err()));
+            let listed = told.recv_timeout(Duration::from_secs(10));
+            if listed.is_err() {
+                // Let the one that reads it go on, so that the test can fail.
+                std::fs::OpenOptions::new().write(true).open(&pipe).unwrap().write_all(b"[]").unwrap();
+            }
+            assert_eq!(listed, Ok(true), "the folder that is gone was looked up by reading the page");
+        });
+    }
+
+    /// A lookup in the copy of the rows finds what the index would: a folder by its path, through the
+    /// shared folder above it, and any other folder of the computer.
+    #[test]
+    fn a_folder_is_found_by_its_path_too() {
+        let world = world();
+        std::fs::create_dir_all(world.dir.path().join("shared/inner")).unwrap();
+        std::fs::create_dir(world.dir.path().join("loose")).unwrap();
+        world.file("shared/inner/a.txt");
+        world.file("loose/b.txt");
+        let artifacts = Artifacts::new(&world.ws).unwrap();
+        let shared = world.add(&artifacts, &world.dir.path().join("shared"), 1);
+        let root = Path::new(shared.text("path").unwrap()).parent().unwrap().to_owned();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&root, root.join("alias")).unwrap();
+        let only = |folder: &str| {
+            let path = root.join(folder);
+            artifacts.list(&world.ws, &json!({"botId": "bot", "folder": path.to_string_lossy()})).unwrap().list("items")[0].clone()
+        };
+
+        // Through the shared folder above, under its row.
+        let through = URL_SAFE_NO_PAD.encode(json!([id(&shared), "inner/a.txt"]).to_string());
+        assert_eq!(id(&only("shared/inner")), format!("child:{through}"));
+        // Another name for where the shared folder is, as a system has for some, still finds it.
+        #[cfg(unix)]
+        assert!(id(&only("alias/shared")).starts_with("child:"));
+        assert_eq!(id(&only("loose")), root.join("loose/b.txt").to_string_lossy());
     }
 
     #[test]
