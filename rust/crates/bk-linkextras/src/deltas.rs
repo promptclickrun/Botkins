@@ -27,10 +27,14 @@ type Rows = IndexMap<String, Value>;
 
 /// Rows by id, or none when a row has no id or two have the same.
 fn rows_by_id(values: Option<&[Value]>) -> Option<Rows> {
+    index_rows(values?.iter().cloned())
+}
+
+fn index_rows(values: impl IntoIterator<Item = Value>) -> Option<Rows> {
     let mut rows = Rows::new();
-    for row in values? {
+    for row in values {
         let id = row.at("id").as_str().filter(|id| !id.is_empty())?;
-        if rows.insert(id.to_owned(), row.clone()).is_some() {
+        if rows.insert(id.to_owned(), row).is_some() {
             return None;
         }
     }
@@ -630,6 +634,21 @@ pub fn chat_rows_for(part: &Part, previous: Option<&Arc<Snapshot>>, acknowledged
         let delta = rows_delta(before, now);
         if delta.is_empty() { Made::Empty } else { Made::Patch { text: js::stringify(&patch_of("chats", acknowledged, None, None, &delta)), progress: false } }
     }))
+}
+
+/// Complete tasks in their authorized order. Unlike chat summaries these lose no fields.
+/// Missing or duplicate IDs disable patches, so a task can never silently disappear.
+pub fn task_rows_for(part: &Part, previous: Option<&Arc<Snapshot>>, acknowledged: Option<i64>) -> Delivered {
+    let delivery = part.rows.get_or_init(|| {
+        // A deeply nested result may exceed the parser's limits. It can still travel verbatim.
+        let baseline = serde_json::from_str::<Vec<Value>>(&part.json).ok().and_then(index_rows).map(Baseline::Rows);
+        Delivery::new(part.json.clone(), baseline, part.version)
+    });
+    delivery.deliver(previous, acknowledged, |before, now| {
+        let (Some(before), Some(now)) = (rows_of(&before.baseline), rows_of(&now.baseline)) else { return Made::None };
+        let delta = rows_delta(before, now);
+        Made::Patch { text: js::stringify(&patch_of("tasks", acknowledged, None, None, &delta)), progress: false }
+    })
 }
 
 /// A run's part (its steps; or, with `summaries`, the list of runs) for a session: whole, or the rows

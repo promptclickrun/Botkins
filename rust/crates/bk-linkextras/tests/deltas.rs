@@ -169,3 +169,28 @@ fn rows_that_are_kept_as_text_are_told_like_the_ones_that_are_read_back() {
         before = Some((told.snapshot.unwrap(), read.snapshot.unwrap()));
     }
 }
+
+#[test]
+fn task_changes_need_an_acknowledged_array_and_preserve_dependencies_and_order() {
+    use bk_linkextras::task_rows_for;
+
+    let same = json!({"id": "a", "result": "x".repeat(1000), "history": [{"from":"blocked","to":"done"}]});
+    let old = Part::new(11, json!([same, {"id":"b","title":"Old"}, {"id":"c"}]).to_string());
+    let base = task_rows_for(&old, None, None).snapshot.unwrap();
+    let edit = json!({"id":"b","title":"New","dependsOn":["a"],"status":"review","stageResults":{"build":"ok"}});
+    let new = Part::new(12, json!([edit, same]).to_string());
+    let send = |version| task_rows_for(&new, Some(&base), version).json.unwrap();
+    assert_eq!(send(None), new.json);
+    assert_eq!(send(Some(10)), new.json);
+    let patch: Value = serde_json::from_str(&send(Some(11))).unwrap();
+    assert_eq!(patch, json!({"patch":"tasks","base":11,"remove":["c"],"set":[edit],"order":["b","a"]}));
+    let duplicates = Part::new(13, json!([same, same]).to_string());
+    let sent = task_rows_for(&duplicates, Some(&base), Some(11));
+    assert_eq!(sent.json.unwrap(), duplicates.json);
+    assert!(sent.snapshot.is_none());
+
+    let nested = Part::new(14, format!(r#"[{{"id":"b","result":{}1{}}}]"#, "[".repeat(200), "]".repeat(200)));
+    let sent = task_rows_for(&nested, Some(&base), Some(11));
+    assert_eq!(sent.json.unwrap(), nested.json);
+    assert!(sent.snapshot.is_none());
+}

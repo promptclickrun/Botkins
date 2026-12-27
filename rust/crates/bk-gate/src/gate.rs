@@ -608,7 +608,7 @@ impl Gate {
         }
         let answer = json!({
             "session": made.session.id, "eph": made.eph, "nonce": made.nonce, "epoch": self.sync.epoch(), "hosts": self.link.hosts(),
-            "uploadOffsets": true, "directUploads": true,
+            "uploadOffsets": true, "directUploads": true, "syncPages": 1,
         });
         self.boxed(&key, &answer, &format!("session-ok:{server_id}"))
     }

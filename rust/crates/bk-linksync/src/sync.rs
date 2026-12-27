@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 
-use bk_base::{Error, Result, Value, js, now_ms};
+use bk_base::{Error, Json, Result, Value, js, now_ms};
 use bk_core::{BoxFuture, Following, Workspace};
 use bk_engine::TurnEngine;
 use bk_linkextras::PRESSURE_DECAY_MS;
@@ -30,6 +30,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     inbox::Inbox,
     news::{News, Pace, news},
+    pages::Transfer,
     parts::{Build, Parts},
     session::{Asked, MAX_WAIT_MS, Place, Session, Wait, Watch},
     side::Side,
@@ -478,7 +479,7 @@ impl LinkSync {
     /// Looks for what this wait hasn't got. Gives the number of the build it looked at. `fresh`:
     /// what is due now is told as it is now. Woken by a build, it is told of that build: otherwise
     /// each of many waits would have the parts made once more.
-    fn look(&self, session: &Session, asked: &mut Asked, way: Way<'_>, throttle: bool, fresh: bool) -> Result<(u64, News)> {
+    fn look(&self, session: &Arc<Session>, asked: &mut Asked, way: Way<'_>, throttle: bool, fresh: bool) -> Result<(u64, News)> {
         let mut board = self.board.lock();
         if fresh {
             self.refresh(&mut board, &[], &[]);
@@ -486,7 +487,7 @@ impl LinkSync {
         self.look_at(&mut board, session, asked, way, throttle)
     }
 
-    fn look_at(&self, board: &mut Board, session: &Session, asked: &mut Asked, way: Way<'_>, throttle: bool) -> Result<(u64, News)> {
+    fn look_at(&self, board: &mut Board, session: &Arc<Session>, asked: &mut Asked, way: Way<'_>, throttle: bool) -> Result<(u64, News)> {
         let mut watch = session.watch.lock();
         let Board { parts, views, number, .. } = board;
         if watch.is_over(way.place) {
@@ -494,7 +495,7 @@ impl LinkSync {
             return Ok((*number, News::Nothing));
         }
         let reply = reply_pace_ms(way.via == Via::Relay, self.pressure(&watch, way));
-        let news = news(parts, views, &*self.side, &session.device, &mut watch, asked, Pace { throttle, interval: way.interval, reply })?;
+        let news = news(parts, views, &*self.side, session, &mut watch, asked, Pace { throttle, interval: way.interval, reply })?;
         Ok((*number, news))
     }
 
@@ -549,7 +550,7 @@ impl LinkSync {
             return None;
         }
         let wait = Wait { id, watching: asked.watching.clone(), reasoning: watch.reasoning_watch.clone(), end: end.clone() };
-        if place.follows {
+        if place.exclusive {
             watch.follow = Some(wait);
         } else {
             watch.make_room();
@@ -570,7 +571,13 @@ impl LinkSync {
     /// Answers `link.sync`: at once when there is something, else when there is, or after `wait`.
     /// The answer is JSON.
     pub async fn sync(self: &Arc<Self>, asking: Asking, request: &Value) -> Result<String> {
-        let Some(place) = asking.session.watch.lock().admit(asking.seq, false) else { return Ok(self.quiet()) };
+        if request.yes("pages") && request.get("batch").is_some() {
+            return Transfer::next(&asking.session, &*self.side, request);
+        }
+        let Some(place) = asking.session.watch.lock().admit(asking.seq, request.yes("pages")) else { return Ok(self.quiet()) };
+        if request.yes("pages") && request.yes("probe") {
+            return Ok(r#"{"awake":true}"#.into());
+        }
         self.ready_spaces(&asking).await;
         let way = Way { place, via: asking.via, push: None, interval: if asking.via == Via::Relay { RELAY_POLL_MS } else { 0 } };
         let patience = js::to_number(request.get("wait").unwrap_or(&Value::Null));
@@ -622,7 +629,7 @@ impl LinkSync {
     }
 
     /// Answers `link.follow`: sends what is new on `push` as it comes, for some minutes. The answer
-    /// comes at the end, and says nothing.
+    /// comes at the end, either quiet or the first page of a large batch.
     pub async fn follow(self: &Arc<Self>, asking: Asking, request: &Value, push: &dyn Push) -> Result<String> {
         let Some(place) = asking.session.watch.lock().admit(asking.seq, true) else { return Ok(self.quiet()) };
         self.ready_spaces(&asking).await;
@@ -663,7 +670,10 @@ impl LinkSync {
                 };
                 let heartbeat = last.unwrap_or(started) + quiet_ms - now;
                 match news {
-                    News::Text { text, next } => {
+                    // End this follow with page zero. The next follow starts only after the
+                    // phone has taken every page and can acknowledge the complete batch.
+                    News::Text { text, paged: true, .. } => return Ok(text),
+                    News::Text { text, next, .. } => {
                         push.send(text, true);
                         last = Some(now_ms());
                         self.side.heard(&session.device);

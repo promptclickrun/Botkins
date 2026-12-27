@@ -24,7 +24,7 @@ import {
 } from "./peer";
 import { StreamUnavailable } from "./stream";
 import { sha256 } from "@noble/hashes/sha2.js";
-import type { ChatDetail, ChatPane, ChatSummary, Message, ReasoningDelta, ReasoningView, Run, RunSummary, Step, Todo, UploadedFile } from "./types";
+import type { BotTask, ChatDetail, ChatPane, ChatSummary, Message, ReasoningDelta, ReasoningView, Run, RunSummary, Step, Todo, UploadedFile } from "./types";
 
 const PREFIX = "/botkins/v1/";
 export const PROTOCOL = 1;
@@ -476,10 +476,11 @@ const deviceKeyOf = (pairing: Pairing) => hkdf(agree(unb64u(pairing.secretKey), 
  */
 export const pushKeyOf = (pairing: Pairing) => hkdf(deviceKeyOf(pairing), utf8(pairing.deviceId), "botkins/push/v1");
 
-type Session = { id: string; toHost: Uint8Array; toPhone: Uint8Array; seq: number; pushCounter: number; host: string; uploadOffsets: boolean; directUploads: boolean };
+type Session = { id: string; toHost: Uint8Array; toPhone: Uint8Array; seq: number; pushCounter: number; host: string; uploadOffsets: boolean; directUploads: boolean; syncPages: boolean };
 const UPDATE_UPLOAD_HOST = "Update Botkins on your computer to send files over 25 MB.";
 const DIRECT_REQUIRED = "Files over 25 MB need a direct connection. Connect over Wi-Fi, Tailscale or peer-to-peer.";
 const routeOf = (session: Session | null): LinkRoute | null => (session ? (isRelayHost(session.host) ? "relay" : "direct") : null);
+type SyncPage = { batch: number; index: number; last: boolean; slice: string };
 type SyncNews = { epoch: string; v: Record<string, number> | null; versionChanges?: Record<string, number>; parts: Record<string, unknown> };
 // The same session can carry peer calls and a relay follow at the same time.
 type SyncAttempt = { session: Session; peer: PeerClient | null; onNews?: (news: SyncNews) => void };
@@ -732,6 +733,7 @@ export class LinkClient {
   private supportsReasoning: boolean | undefined;
   private supportsStepDeltas: boolean | undefined;
   private supportsSummaryDeltas: boolean | undefined;
+  private taskBase?: { version: number; rows: BotTask[] };
   private summaryBase?: { version: number; rows: RunSummary[] };
   private supportsChatDeltas: boolean | undefined;
   private chatBase?: { version: number; rows: ChatSummary[] };
@@ -1393,11 +1395,11 @@ export class LinkClient {
       if (response.status === 403 && body.error === "unknown_device") throw new LinkError("revoked", "This phone was removed from " + pairing.name + ".");
       if (response.status === 403 && body.error === "profile_revoked") throw new LinkError("revoked", "This profile device is no longer active on " + pairing.name + ".");
       if (!response.ok || !body.box) throw new LinkError("protocol", "Your computer refused the connection.");
-      return unbox<{ session: string; eph: string; nonce: string; epoch: string; hosts?: string[]; uploadOffsets?: boolean; directUploads?: boolean }>(this.deviceKey, body.box, "session-ok:" + pairing.serverId);
+      return unbox<{ session: string; eph: string; nonce: string; epoch: string; hosts?: string[]; uploadOffsets?: boolean; directUploads?: boolean; syncPages?: number }>(this.deviceKey, body.box, "session-ok:" + pairing.serverId);
     });
     const salt = concat(nonce, unb64u(reply.nonce));
     const master = hkdf(concat(agree(eph.secretKey, unb64u(reply.eph)), this.deviceKey), salt, INFO.session);
-    const session = { id: reply.session, toHost: hkdf(master, salt, INFO.toHost), toPhone: hkdf(master, salt, INFO.toPhone), seq: 0, pushCounter: 0, host, uploadOffsets: reply.uploadOffsets === true, directUploads: reply.directUploads === true && reply.uploadOffsets === true };
+    const session = { id: reply.session, toHost: hkdf(master, salt, INFO.toHost), toPhone: hkdf(master, salt, INFO.toPhone), seq: 0, pushCounter: 0, host, syncPages: reply.syncPages === 1, uploadOffsets: reply.uploadOffsets === true, directUploads: reply.directUploads === true && reply.uploadOffsets === true };
     return { session, epoch: reply.epoch, hosts: reply.hosts };
   }
 
@@ -1681,6 +1683,7 @@ export class LinkClient {
     this.pendingResume = null;
     this.hasLiveSync = false;
     this.runBases.clear();
+    this.taskBase = undefined;
     this.summaryBase = undefined;
     this.chatBase = undefined;
     this.chatPageBases.clear();
@@ -1742,6 +1745,45 @@ export class LinkClient {
       }
     }
     return staged;
+  }
+
+  /** A cancelled or broken transfer never touches the store, versions or delta bases. */
+  private async readPages(first: SyncPage, signal: AbortSignal, { session, peer }: SyncAttempt): Promise<SyncNews> {
+    const { batch } = first;
+    if (!session.syncPages || !Number.isSafeInteger(batch) || batch < 1) throw new Retry();
+    const slices: string[] = [];
+    let page = first;
+    // At most 128 MiB, with up to three bytes left over at each UTF-8 boundary.
+    for (let index = 0; index < 65; index++) {
+      if (index) page = await this.request<SyncPage>("link.sync", [{ pages: true, batch, index }], 40_000, signal, session, { session, peer });
+      if (signal.aborted || this.session !== session || page?.batch !== batch || page.index !== index ||
+          typeof page.last !== "boolean" || typeof page.slice !== "string" || !page.slice.length || page.slice.length > 2 * 1024 * 1024) throw new Retry();
+      slices.push(page.slice);
+      if (page.last) {
+        const news: SyncNews = measure("parseMs", () => JSON.parse(slices.join("")));
+        if (!news?.parts || news.epoch !== this.epoch || (!news.v && !news.versionChanges)) throw new Retry();
+        return news;
+      }
+    }
+    throw new Retry();
+  }
+
+  private expandTasks(parts: Record<string, unknown>, versions: Record<string, number>) {
+    if (versions.tasks === undefined) {
+      this.taskBase = undefined;
+      return;
+    }
+    if (!Object.hasOwn(parts, "tasks")) return;
+    const wire = parts.tasks as BotTask[] | (RowPatch<BotTask> & { patch: "tasks" });
+    let rows: BotTask[];
+    if (Array.isArray(wire)) rows = wire;
+    else {
+      const base = this.taskBase;
+      if (wire?.patch !== "tasks" || !base || base.version !== wire.base || this.have.tasks !== wire.base) this.retryRunSync();
+      rows = patchedRows(base.rows, wire) ?? this.retryRunSync();
+      parts.tasks = rows;
+    }
+    this.taskBase = { version: versions.tasks, rows };
   }
 
   private expandRunSummaries(parts: Record<string, unknown>, versions: Record<string, number>) {
@@ -2035,6 +2077,7 @@ export class LinkClient {
             if (this.pendingResume?.chatSummaryDeltas && this.supportsChatDeltas === false && !Object.hasOwn(news.parts, "chats")) {
               this.retryRunSync();
             }
+            if (session.syncPages) this.expandTasks(news.parts, news.v);
             if (requestChatDeltas && this.supportsChatDeltas) this.expandChatSummaries(news.parts, news.v);
             if (requestSummaryDeltas && this.supportsSummaryDeltas) this.expandRunSummaries(news.parts, news.v);
             if (requestStepDeltas && this.supportsStepDeltas) this.expandRunSteps(news.parts, news.v);
@@ -2070,7 +2113,7 @@ export class LinkClient {
           this.options.onSync?.();
           this.maybeUpgradePeer(session);
         };
-        const args = { epoch: this.epoch, have: ackedHave, watch: watching, templateVersion: 2, ...(restricted && text !== "whole" && { textWatch: this.replyChats }), ...(this.keptPage && { keepPage: this.keptPage }), ...appends, ...(requestReasoning && { reasoningWatch, ...(this.options.separateThinking && { separateThinking: true }) }), ...(text !== "live" && { text: text === "chunks" ? "chunks" : false }), ...(this.options.lightSteps && { steps: "light" }), ...(requestStepDeltas && { runSteps: "delta" }), ...(requestSummaryDeltas && { runSummaries: "delta" }), ...(requestChatDeltas && { chatSummaries: "delta" }), ...(requestChatPageDeltas && { chatPages: "delta" }), ...(!push && { wait: quick ? 0 : 25_000 }) };
+        const args = { epoch: this.epoch, have: ackedHave, ...(session.syncPages && { pages: true, taskRows: "delta" }), watch: watching, templateVersion: 2, ...(restricted && text !== "whole" && { textWatch: this.replyChats }), ...(this.keptPage && { keepPage: this.keptPage }), ...appends, ...(requestReasoning && { reasoningWatch, ...(this.options.separateThinking && { separateThinking: true }) }), ...(text !== "live" && { text: text === "chunks" ? "chunks" : false }), ...(this.options.lightSteps && { steps: "light" }), ...(requestStepDeltas && { runSteps: "delta" }), ...(requestSummaryDeltas && { runSummaries: "delta" }), ...(requestChatDeltas && { chatSummaries: "delta" }), ...(requestChatPageDeltas && { chatPages: "delta" }), ...(!push && { wait: quick ? 0 : 25_000 }) };
         if (push) {
           sync.onNews = (part) => {
             // The first authenticated peer part proves the host superseded the old follow.
@@ -2090,7 +2133,21 @@ export class LinkClient {
             timeout = check.deadline - Date.now();
             if (timeout <= 0) throw new Error("The wake check expired");
           }
-          news = await this.request<SyncNews>(push ? "link.follow" : "link.sync", [args], timeout, poll.signal, session, sync);
+          if (check && session.syncPages) {
+            // Prove this path within the original wake deadline, independently of building,
+            // downloading and applying a cold snapshot. A probe alone never fires onSync.
+            const probe = await this.request<{ awake: true }>("link.sync", [{ pages: true, probe: true }], timeout, poll.signal, session, sync);
+            if (poll.signal.aborted || this.session !== session || this.wakeCheck !== check) continue;
+            if (probe?.awake !== true) throw new Retry();
+            cancelHedge?.();
+            this.finishWake(true);
+            timeout = 40_000;
+          }
+          const answer = await this.request<SyncNews | SyncPage>(push ? "link.follow" : "link.sync", [args], timeout, poll.signal, session, sync);
+          if ("batch" in answer) {
+            if (this.baseFollow === sync) this.baseFollow = null;
+            news = await this.readPages(answer, poll.signal, sync);
+          } else news = answer;
         } catch (error) {
           const stalled = error instanceof Error && error.name === "AbortError";
           if (stalled && !poll.signal.aborted && (sync.peer || this.peerFor(session))) {
