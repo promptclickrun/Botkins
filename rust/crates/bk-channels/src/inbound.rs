@@ -11,7 +11,7 @@ use std::{sync::Arc, time::Duration};
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, json::number, now_ms};
 use bk_core::{Turn, Workspace};
-use bk_state::{Chat, Message};
+use bk_state::{Chat, Message, Run, State};
 use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
@@ -24,6 +24,7 @@ use crate::{
     later,
     manager::{ChannelManager, Remote, Reply, Typing, today_key},
     owner::owner_account,
+    remote::lost,
     security::{frame_channel_message, frame_owner_message, is_framed, save_channel_attachment},
     types::{MAX_PENDING_PAIRINGS, PAIRING_TTL_MS, interim_sends_live, normalize_inbound_event, policy_of},
 };
@@ -32,7 +33,7 @@ const RATE_WINDOW_MS: i64 = 60_000;
 const TYPING_INTERVAL: Duration = Duration::from_secs(4);
 const PAIRING_ALPHABET: &[u8] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 /// The most messages of a chat looked at to find what one turn wrote.
-const MAX_SCAN: usize = 5000;
+pub(crate) const MAX_SCAN: usize = 5000;
 
 /// What the manager decided about one message.
 #[derive(Debug, Default)]
@@ -84,10 +85,8 @@ pub(crate) struct Finished {
     run_known: bool,
     /// A turn Botkins started itself to tell the bot something, which has no message in the chat.
     told: bool,
-    /// Of a chat that runs here for another computer: the lines of the run it has or will get ([`later::note_handed`]),
-    /// and whether the run's reply was seen to.
+    /// Of a chat that runs here for another computer: the lines of the run it has or will get ([`later::note_handed`]).
     pub(crate) handed: Vec<usize>,
-    pub(crate) answered: bool,
 }
 
 /// The waiting turns of other computers that a run answers, oldest first, by their key in `rows`.
@@ -655,7 +654,8 @@ impl ChannelManager {
             let send_lines = async {
                 let mut at = 0;
                 while let Some(line) = arriving.recv().await {
-                    if !cancel.is_cancelled() && may_send() && manager.claim_first(&ws, &turn, Some(at)).await {
+                    // Looked at again after the claim: the message can be given up while that is saved.
+                    if !cancel.is_cancelled() && may_send() && manager.claim_first(&ws, &turn, Some(at)).await && !cancel.is_cancelled() {
                         manager.send_remote_text(&conn, &to, &line, "interim_sent", "").await;
                     }
                     at += 1;
@@ -677,7 +677,7 @@ impl ChannelManager {
                 Ok(answer) => {
                     hands_over = answer.hands_over;
                     let fresh = manager.claim_first(&ws, &turn, None).await;
-                    if fresh && !answer.silent && !js::trim(&answer.reply).is_empty() && may_send() {
+                    if fresh && !cancel.is_cancelled() && !answer.silent && !js::trim(&answer.reply).is_empty() && may_send() {
                         manager.send_remote_text(&conn, &to, &answer.reply, "reply_sent", &answer.turn_id).await;
                     }
                 }
@@ -744,7 +744,11 @@ impl ChannelManager {
 
     /// Reads what a run wrote, with the state held for a moment.
     fn read_finished(&self, ws: &Workspace, chat_id: &str, run_id: &str) -> Option<Finished> {
-        let state = ws.read();
+        self.finished_in(&ws.read(), chat_id, run_id)
+    }
+
+    /// [`Self::read_finished`], for who has the state.
+    pub(crate) fn finished_in(&self, state: &State, chat_id: &str, run_id: &str) -> Option<Finished> {
         let chat = state.chat(chat_id)?;
         let channel = chat.extra.at("channel").clone();
         if !json::truthy(channel.at("connectionId")) {
@@ -755,7 +759,6 @@ impl ChannelManager {
         if let Some(run) = run {
             out.told = run.extra.truthy("reaction");
             out.handed = later::handed_lines(&run.extra);
-            out.answered = run.extra.truthy(later::ANSWERED);
             out.status = run.status.clone();
             out.detail = run.detail.clone().unwrap_or_default();
             out.error = if json::truthy(run.extra.at("error")) { js::string(run.extra.at("error")) } else { String::new() };
@@ -801,23 +804,26 @@ impl ChannelManager {
     /// Keeps the new interim lines of a turn that runs here for another computer, which sends them
     /// when it asks how the turn is doing, or, when it no longer asks, gets them handed over.
     fn keep_remote_lines(&self, ws: &Arc<Workspace>, chat_id: &str, run_id: &str, finished: &Finished) {
-        let mut remote = self.remote.lock();
-        let matched = matching_rows(&remote, chat_id, finished);
-        if matched.is_empty() {
-            drop(remote);
+        let none = matching_rows(&self.remote.lock(), chat_id, finished).is_empty();
+        if none {
             self.keep_late_lines(ws, chat_id, run_id, finished);
             return;
         }
-        // The turn that gets the reply gets the lines too.
-        let Some(primary) = still_active(&remote, matched).pop() else { return };
-        let Some(row) = remote.rows.get_mut(&primary).filter(|row| row.interim_messages) else { return };
-        let fresh = self.take_fresh_interims(chat_id, run_id, &finished.said);
-        for said in &fresh {
-            row.lines.push(self.scrub_text(js::trim(&said.text)));
+        {
+            // The lines and whose they are are saved in one change.
+            let mut state = ws.write();
+            let mut remote = self.remote.lock();
+            // The turn that gets the reply gets the lines too.
+            let Some(primary) = still_active(&remote, matching_rows(&remote, chat_id, finished)).pop() else { return };
+            let Some(row) = remote.rows.get_mut(&primary).filter(|row| row.interim_messages) else { return };
+            let fresh = self.take_fresh_interims(chat_id, run_id, &finished.said);
+            let lines: Vec<String> = fresh.iter().map(|said| self.scrub_text(js::trim(&said.text))).collect();
+            row.lines.extend(lines.iter().cloned());
+            row.updated_at = now_ms();
+            drop(remote);
+            later::note_handed(&mut state, run_id, &fresh.iter().map(|said| said.index).collect::<Vec<_>>());
+            later::note_lines(&mut state, &primary, &lines);
         }
-        row.updated_at = now_ms();
-        drop(remote);
-        later::note_handed(ws, run_id, &fresh.iter().map(|said| said.index).collect::<Vec<_>>());
         self.wake_later();
     }
 
@@ -897,13 +903,11 @@ impl ChannelManager {
         }
         self.stop_typing(chat_id);
         if json::truthy(finished.channel.at("remoteHostId")) {
-            if !self.finish_remote_turn(chat_id, run_id, &finished) {
-                self.keep_late_reply(ws, chat_id, run_id, &finished);
-            } else {
-                if let Some(run) = ws.write().run_mut(run_id) {
-                    run.extra.put(later::ANSWERED, true);
-                }
+            let waited = self.answer_waiting(&mut ws.write(), chat_id, run_id, &finished);
+            if waited {
                 self.wake_later();
+            } else {
+                self.keep_late_reply(ws, chat_id, run_id, &finished);
             }
             return;
         }
@@ -959,13 +963,48 @@ impl ChannelManager {
         self.chain_send(chat_id, work).await;
     }
 
+    /// Brings a turn that was saved over a restart up to what its chat says: the lines the other computer has or will get
+    /// are not said again, and a turn that is over has its answer. Nothing to do while its message waits.
+    pub(crate) fn catch_up_remote_turn(&self, state: &mut State, key: &str) {
+        let waiting = self.remote.lock().rows.get(key).filter(|row| row.status == "working").map(|row| (row.chat_id.clone(), row.id.clone()));
+        let Some((chat_id, turn)) = waiting else { return };
+        if let Some((status, why)) = lost(state, &chat_id, &turn) {
+            self.end_remote_row(key, &chat_id, status, &why);
+            return;
+        }
+        let message = state.chat(&chat_id).and_then(|chat| chat.messages.iter().rev().find(|held| held.client_message_id.as_deref() == Some(&turn)));
+        // Still in line for its turn when it isn't there.
+        let run = message.and_then(|held| held.run_id.clone().or_else(|| held.extra.at("steeredRunId").as_str().map(str::to_owned)));
+        let Some(run_id) = run else { return };
+        let works = state.run(&run_id).is_some_and(Run::is_working);
+        let Some(finished) = self.finished_in(state, &chat_id, &run_id) else { return };
+        // What the other computer has or will get is in no reply.
+        self.sent_interims.lock().extend(finished.handed.iter().map(|place| (chat_id.clone(), run_id.clone(), *place)));
+        if !works {
+            self.answer_waiting(state, &chat_id, &run_id, &finished);
+        }
+    }
+
+    /// [`Self::finish_remote_turn`] and what it means for what is saved, in one change.
+    fn answer_waiting(&self, state: &mut State, chat_id: &str, run_id: &str, finished: &Finished) -> bool {
+        let Some(joined) = self.finish_remote_turn(chat_id, run_id, finished) else { return false };
+        later::note_joined(state, &joined, run_id);
+        if let Some(run) = state.run_mut(run_id) {
+            run.extra.put(later::ANSWERED, true);
+        }
+        if finished.status == "Stopped" {
+            self.forget_stopped(state, run_id);
+        }
+        true
+    }
+
     /// The turn of a chat that runs here for another computer's iMessage channel is over: its row
     /// takes the answer for the computer that asks after it. False when no message waits for it.
-    fn finish_remote_turn(&self, chat_id: &str, run_id: &str, finished: &Finished) -> bool {
+    fn finish_remote_turn(&self, chat_id: &str, run_id: &str, finished: &Finished) -> Option<Vec<String>> {
         let mut remote = self.remote.lock();
         let matched = matching_rows(&remote, chat_id, finished);
         if matched.is_empty() {
-            return false;
+            return None;
         }
         if let Some(queue) = remote.queue.get_mut(chat_id) {
             queue.retain(|key| !matched.contains(key));
@@ -974,9 +1013,11 @@ impl ChannelManager {
             }
         }
         let active = still_active(&remote, matched);
-        let Some(primary) = active.last().cloned() else { return true };
+        let mut joined = Vec::new();
+        let Some(primary) = active.last().cloned() else { return Some(joined) };
         let now = now_ms();
-        let failed = finished.status == "Error" || !finished.error.is_empty();
+        // One that a restart cut off and that doesn't go on has no answer.
+        let failed = matches!(finished.status.as_str(), "Error" | "Interrupted") || !finished.error.is_empty();
         let why = || {
             let text = if !finished.error.is_empty() {
                 finished.error.clone()
@@ -999,10 +1040,11 @@ impl ChannelManager {
                 } else {
                     row.status = "done".into();
                     row.silent = true;
+                    joined.push(key.clone());
                 }
             }
         }
-        let Some(row) = remote.rows.get_mut(&primary) else { return true };
+        let Some(row) = remote.rows.get_mut(&primary) else { return Some(joined) };
         let text = self.scrub_text(&self.reply_text(chat_id, run_id, &finished.said, row.interim_messages));
         row.turn_id = run_id.to_owned();
         row.updated_at = now;
@@ -1019,6 +1061,6 @@ impl ChannelManager {
             row.silent = text.is_empty();
             row.reply = text;
         }
-        true
+        Some(joined)
     }
 }

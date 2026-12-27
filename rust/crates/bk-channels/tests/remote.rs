@@ -18,9 +18,9 @@ use bk_channels::{
     inbound::Outcome,
     remote_bridge::{OFFLINE_CODE, PeerHost, PeerRemoteTurns, Peers, Timing},
 };
-use bk_core::{Begin, Channels, Event as Host, QUEUES, Turn};
+use bk_core::{Begin, Channels, Event as Host, Feature, QUEUES, Turn};
 use bk_state::{Bot, Message, Run};
-use common::world::{Recording, World};
+use common::world::{Recording, World, on_disk};
 use parking_lot::Mutex;
 
 const ID: &str = "0123abcd-0123-4567-89ab-0123456789ab";
@@ -477,6 +477,16 @@ struct Wire {
     lose: AtomicUsize,
     /// The word that an answer arrived gets lost on the way.
     deaf: AtomicBool,
+    /// The message whose finished answer to a question is slow on its way back.
+    slow: Mutex<Option<String>>,
+    /// The message that nothing asked about reaches the other computer.
+    lost: Mutex<Option<String>>,
+    /// The reply whose answer to a question is held on its way back: `holding` is told, and `release` lets it go.
+    hold: Mutex<Option<String>>,
+    /// The reply that is held on its way out when it is handed over, told and let go the same way.
+    stall: Mutex<Option<String>>,
+    holding: tokio::sync::Notify,
+    release: tokio::sync::Notify,
     /// Every operation that was asked for over this wire.
     asked: Mutex<Vec<String>>,
     /// The text of each reply that was handed over and taken.
@@ -530,7 +540,13 @@ impl Peers for End {
     }
     async fn call(&self, _server: &str, operation: &str, mut payload: Value, _pin: Option<&str>) -> bk_base::Result<Value> {
         self.0.asked.lock().push(operation.to_owned());
-        if self.0.down.load(Ordering::SeqCst) || (self.0.deaf.load(Ordering::SeqCst) && payload.truthy("got")) {
+        let stalled = self.0.stall.lock().take_if(|text| operation == "channel.later" && payload.text("text") == Some(text.as_str()));
+        if stalled.is_some() {
+            self.0.holding.notify_one();
+            self.0.release.notified().await;
+        }
+        let lost = self.0.lost.lock().as_deref().is_some_and(|id| payload.text("id") == Some(id));
+        if lost || self.0.down.load(Ordering::SeqCst) || (self.0.deaf.load(Ordering::SeqCst) && payload.truthy("got")) {
             return Err(unreachable_computer());
         }
         if self.0.old.load(Ordering::SeqCst)
@@ -540,6 +556,15 @@ impl Peers for End {
         }
         let (world, peer) = self.0.to.lock().clone().expect("a computer at the other end");
         let answer = world.manager.receive_remote_turn(&world.ws, &peer, operation, &payload).await;
+        let hold = self.0.hold.lock().as_deref().is_some_and(|reply| answer.as_ref().is_ok_and(|answer| answer.text("reply") == Some(reply)));
+        if hold && operation == "channel.status" && !payload.truthy("got") {
+            self.0.holding.notify_one();
+            self.0.release.notified().await;
+        }
+        let slow = self.0.slow.lock().as_deref().is_some_and(|id| payload.text("id") == Some(id));
+        if slow && operation == "channel.status" && !payload.truthy("got") && answer.as_ref().is_ok_and(|answer| answer.text("status") == Some("done")) {
+            tokio::time::sleep(Duration::from_millis(180)).await;
+        }
         if operation == "channel.later" && answer.as_ref().is_ok_and(|answer| answer.text("status") == Some("done")) {
             self.0.taken.lock().push(payload.text("text").unwrap_or_default().to_owned());
         }
@@ -886,12 +911,12 @@ async fn a_first_reply_that_a_restart_of_the_agent_cut_off_arrives_when_the_turn
     line(&pair.bot, &chat, "run-1", "One.");
     until("the line went", || pair.sent() == ["One."]).await;
     pair.restart_bot().await;
-    // The computer that asked learns that the turn it asked after is gone.
-    outcome.pending.expect("a remote turn").await.expect("it ended");
+    // The computer that asked goes on asking, or heard the other one close and is handed the rest.
     line(&pair.bot, &chat, "run-1", "Two.");
     says(&pair.bot, &chat, "run-1", "Final.", false);
     ends(&pair.bot, &chat, "run-1", "Completed");
     assert_eq!(pair.sends(3).await, ["One.", "Two.", "Final."], "what went before the restart isn't sent again");
+    outcome.pending.expect("a remote turn").await.expect("it ended");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1086,6 +1111,936 @@ async fn replies_do_not_wait_for_ever_nor_without_end() {
     pair.to_mac.down.store(false, Ordering::SeqCst);
     assert_eq!(pair.sends(2).await, [FIRST, "Result 102."], "the ones that waited too long are dropped");
     assert_eq!(waiting(&pair.bot), 0);
+}
+
+// ── an answer that was ready when the agent's computer restarted ───────────────────────────────
+
+/// Waits until a turn's answer is taken in.
+async fn answered(world: &World, run: &str) {
+    until("the answer is taken in", || world.ws.read().run(run).is_some_and(|held| held.extra.truthy("channelSent"))).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_that_was_ready_when_the_agent_restarted_arrives_once_and_in_order() {
+    // The computer with the channel is still asking when the other one is back, or has stopped by then.
+    for still_asking in [true, false] {
+        let timing = Timing { offline_ms: if still_asking { 60_000 } else { 100 }, ..quick() };
+        let mut pair = Pair::timed(timing, json!({"interimMessages": true})).await;
+        let outcome = pair.say("u", None, "go").await;
+        let chat = chat_of(&pair.bot);
+        pair.cut(true);
+        line(&pair.bot, &chat, "run-1", "One.");
+        says(&pair.bot, &chat, "run-1", FIRST, false);
+        ends(&pair.bot, &chat, "run-1", "Completed");
+        answered(&pair.bot, "run-1").await;
+        let mut pending = outcome.pending;
+        if !still_asking {
+            pending.take().expect("a remote turn").await.expect("it gave up");
+        }
+        pair.restart_bot().await;
+        pair.cut(false);
+        // A result that comes after the restart goes after what was ready before it.
+        late(&pair.bot, &chat, "late-1", "run-1", "Here it is.");
+        assert_eq!(pair.sends(3).await, ["One.", FIRST, "Here it is."], "still asking: {still_asking}");
+        if let Some(pending) = pending {
+            pending.await.expect("it ended");
+        }
+        until("nothing waits", || waiting(&pair.bot) == 0).await;
+        // Once more, to find nothing left of it.
+        pair.restart_bot().await;
+        a_while().await;
+        assert_eq!((pair.sent().len(), waiting(&pair.bot)), (3, 0), "still asking: {still_asking}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_that_arrived_is_not_sent_again_after_the_agent_restarted() {
+    // The agent's computer hears that it arrived, or that word is lost.
+    for heard in [true, false] {
+        let mut pair = Pair::new(json!({})).await;
+        pair.to_bot.deaf.store(!heard, Ordering::SeqCst);
+        pair.exchange("u", None, "run-1", FIRST).await;
+        pair.restart_bot().await;
+        if !heard {
+            until("it was offered", || pair.to_mac.handed() == 1).await;
+        }
+        until("nothing waits", || waiting(&pair.bot) == 0).await;
+        a_while().await;
+        assert_eq!((pair.sent(), pair.to_mac.handed()), (vec![FIRST.to_owned()], usize::from(!heard)), "heard: {heard}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_was_stopped_or_given_up_is_not_answered_after_the_agent_restarted() {
+    for what in ["stopped", "given up", "cancelled when it was ready", "chat deleted"] {
+        let mut pair = Pair::timed(Timing { offline_ms: 60_000, ..quick() }, json!({})).await;
+        let outcome = pair.say("u", None, "go").await;
+        let chat = chat_of(&pair.bot);
+        pair.cut(true);
+        if what == "given up" {
+            // The cancel doesn't get there.
+            pair.mac.manager.pause(&pair.mac.ws, &json!(pair.connection)).await.expect("paused");
+            pair.mac.manager.resume(&pair.mac.ws, &json!(pair.connection)).await.expect("resumed");
+        }
+        says(&pair.bot, &chat, "run-1", FIRST, false);
+        ends(&pair.bot, &chat, "run-1", if what == "stopped" { "Stopped" } else { "Completed" });
+        if what != "stopped" {
+            answered(&pair.bot, "run-1").await;
+        }
+        if what == "cancelled when it was ready" {
+            let turn = pair.bot.ws.read().chat(&chat).and_then(|held| held.extra.at("channel").text("later").map(str::to_owned)).expect("the turn");
+            let cancel = json!({"id": turn});
+            pair.bot.manager.receive_remote_turn(&pair.bot.ws, &seen("mac", "bot"), "channel.cancel", &cancel).await.expect("cancelled");
+        }
+        if what == "chat deleted" {
+            let mut state = pair.bot.ws.write();
+            Feature::chats_go(&*pair.bot.manager, &pair.bot.ws, &mut state, std::slice::from_ref(&chat));
+            state.remove_chat(&chat);
+        }
+        pair.restart_bot().await;
+        pair.cut(false);
+        outcome.pending.expect("a remote turn").await.expect("it ended");
+        until("nothing waits", || waiting(&pair.bot) == 0).await;
+        a_while().await;
+        // Only the computer with the channel knows of the one that it gave up, so that one is offered and refused.
+        assert_eq!((pair.sent(), pair.to_mac.handed() > 0), (vec![], what == "given up"), "{what}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn answers_that_were_ready_keep_their_order_over_a_restart_of_the_agent() {
+    let mut pair = Pair::timed(soon(), json!({})).await;
+    let first = pair.say("u", None, "go").await;
+    let second = pair.say("u", None, "and then").await;
+    pair.cut(true);
+    for outcome in [first, second] {
+        outcome.pending.expect("a remote turn").await.expect("it gave up");
+    }
+    for (run, reply) in [("run-1", "One."), ("run-2", "Two.")] {
+        finish(&pair.bot, run, Some(reply)).await;
+        answered(&pair.bot, run).await;
+    }
+    pair.restart_bot().await;
+    pair.cut(false);
+    assert_eq!(pair.sends(2).await, ["One.", "Two."]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_whose_turn_was_saved_as_over_but_never_heard_of_arrives_after_a_restart() {
+    let mut pair = Pair::timed(soon(), json!({})).await;
+    let outcome = pair.say("u", None, "go").await;
+    let chat = chat_of(&pair.bot);
+    pair.cut(true);
+    outcome.pending.expect("a remote turn").await.expect("it gave up");
+    // The reply and the end of the run are saved, and the computer stops before anything hears that the turn is over.
+    says(&pair.bot, &chat, "run-1", FIRST, false);
+    pair.bot.ws.write().run_mut("run-1").expect("the run").status = "Completed".into();
+    pair.restart_bot().await;
+    pair.cut(false);
+    assert_eq!(pair.sends(1).await, [FIRST]);
+    until("nothing waits", || waiting(&pair.bot) == 0).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_result_goes_after_every_earlier_answer_of_its_conversation_across_a_restart() {
+    let mut pair = Pair::timed(Timing { offline_ms: 100, quiet_ms: 60_000, ..quick() }, json!({})).await;
+    let first = pair.say("u", None, "go").await;
+    let second = pair.say("u", None, "and then").await;
+    let chat = chat_of(&pair.bot);
+    pair.cut(true);
+    for outcome in [first, second] {
+        outcome.pending.expect("a remote turn").await.expect("it gave up");
+    }
+    for (run, reply) in [("run-1", "One."), ("run-2", "Two.")] {
+        finish(&pair.bot, run, Some(reply)).await;
+        answered(&pair.bot, run).await;
+    }
+    late(&pair.bot, &chat, "late-2", "run-2", "More for two.");
+    answered(&pair.bot, "late-2").await;
+    pair.restart_bot().await;
+    pair.cut(false);
+    assert_eq!(pair.sends(3).await, ["One.", "Two.", "More for two."]);
+}
+
+#[tokio::test]
+async fn an_answer_nobody_has_taken_stays_the_answer_of_its_message_over_every_restart() {
+    // Heard of as over before the first restart, only saved as over, or still at work.
+    for how in ["heard", "only saved", "working"] {
+        let mut world = World::new();
+        let mut payload = submit(ID, "hello");
+        payload.put("later", true);
+        payload.put("handOver", true);
+        ask(&world, "channel.submit", &payload).await.expect("accepted");
+        match how {
+            "heard" => finish(&world, "run-1", Some(FIRST)).await,
+            "only saved" => {
+                write(&world, "run-1", FIRST, false);
+                world.ws.write().run_mut("run-1").expect("the run").status = "Completed".into();
+            }
+            _ => {}
+        }
+        let over = how != "working";
+        for _ in 0..2 {
+            world = World::on(world.stopped().await, |_| {});
+            for operation in ["channel.status", "channel.submit"] {
+                let seen = ask(&world, operation, &payload).await.expect("known");
+                assert_eq!(seen.text("status"), Some(if over { "done" } else { "working" }), "{how}: {operation}");
+                assert_eq!(seen.text("reply"), over.then_some(FIRST), "{how}: {operation}");
+            }
+            assert!(world.engine.submits.lock().is_empty(), "{how}: no second turn");
+            assert_eq!(waiting(&world), usize::from(over), "{how}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_message_sent_again_after_a_restart_gets_the_saved_answer_and_no_second_turn() {
+    let world = World::new();
+    let mut payload = submit(ID, "hello");
+    payload.put("later", true);
+    payload.put("handOver", true);
+    ask(&world, "channel.submit", &payload).await.expect("accepted");
+    finish(&world, "run-1", Some(FIRST)).await;
+    let dir = world.stopped().await;
+    let again = World::on(dir, |_| {});
+    let answer = json!({"status": "done", "reply": FIRST, "turnId": "run-1", "handOver": true});
+    assert_eq!(ask(&again, "channel.submit", &payload).await, Ok(answer.clone()));
+    assert_eq!(ask(&again, "channel.status", &json!({"id": ID})).await, Ok(answer));
+    assert!(again.engine.submits.lock().is_empty());
+}
+
+/// The ID that the computer with the channel gave the `n`th message the agent has.
+fn message_of(world: &World, n: usize) -> String {
+    world.engine.submits.lock()[n].options.get("clientMessageId").and_then(Value::as_str).expect("an ID").to_owned()
+}
+
+/// Saves a run as ended without anything hearing of it.
+fn saved_as(world: &World, run: &str, status: &str) {
+    world.ws.write().run_mut(run).expect("the run").status = status.into();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_result_saved_as_over_but_never_heard_of_arrives_once_after_a_restart() {
+    // The first reply had arrived, or still waits to.
+    for arrived in [true, false] {
+        let mut pair = Pair::timed(soon(), json!({})).await;
+        let outcome = pair.say("u", None, "go").await;
+        let chat = chat_of(&pair.bot);
+        if !arrived {
+            pair.cut(true);
+        }
+        finish(&pair.bot, "run-1", Some(FIRST)).await;
+        if arrived {
+            outcome.pending.expect("a remote turn").await.expect("it ended");
+            pair.cut(true);
+        } else {
+            answered(&pair.bot, "run-1").await;
+        }
+        result_turn(&pair.bot, &chat, "late-1", "run-1");
+        says(&pair.bot, &chat, "late-1", "More.", false);
+        saved_as(&pair.bot, "late-1", "Completed");
+        pair.restart_bot().await;
+        pair.cut(false);
+        assert_eq!(pair.sends(2).await, [FIRST, "More."], "arrived: {arrived}");
+        pair.restart_bot().await;
+        a_while().await;
+        assert_eq!((pair.sent().len(), waiting(&pair.bot)), (2, 0), "arrived: {arrived}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_result_that_did_not_end_well_or_was_given_up_is_not_taken_up_after_a_restart() {
+    for how in ["stopped", "failed", "cut off", "silent", "cancelled", "chat deleted"] {
+        let mut pair = Pair::new(json!({})).await;
+        let chat = pair.exchange("u", None, "run-1", FIRST).await;
+        let turn = message_of(&pair.bot, 0);
+        pair.cut(true);
+        result_turn(&pair.bot, &chat, "late-1", "run-1");
+        says(&pair.bot, &chat, "late-1", "More.", false);
+        match how {
+            "stopped" => saved_as(&pair.bot, "late-1", "Stopped"),
+            "failed" => saved_as(&pair.bot, "late-1", "Needs you"),
+            "cut off" => saved_as(&pair.bot, "late-1", "Interrupted"),
+            _ => saved_as(&pair.bot, "late-1", "Completed"),
+        }
+        if how == "silent" {
+            pair.bot.ws.write().run_mut("late-1").expect("the run").extra.put("silent", true);
+        }
+        if how == "cancelled" {
+            let cancel = json!({"id": turn});
+            pair.bot.manager.receive_remote_turn(&pair.bot.ws, &seen("mac", "bot"), "channel.cancel", &cancel).await.expect("cancelled");
+        }
+        if how == "chat deleted" {
+            let mut state = pair.bot.ws.write();
+            Feature::chats_go(&*pair.bot.manager, &pair.bot.ws, &mut state, std::slice::from_ref(&chat));
+            state.remove_chat(&chat);
+        }
+        pair.restart_bot().await;
+        pair.cut(false);
+        a_while().await;
+        assert_eq!((pair.sent(), waiting(&pair.bot), pair.to_mac.handed()), (vec![FIRST.to_owned()], 0, 0), "{how}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn answers_asked_for_after_a_restart_arrive_in_the_order_of_their_messages() {
+    let mut pair = Pair::timed(Timing { offline_ms: 60_000, ..quick() }, json!({})).await;
+    let first = pair.say("u", None, "go").await;
+    let second = pair.say("u", None, "and then").await;
+    let chat = chat_of(&pair.bot);
+    let one = message_of(&pair.bot, 0);
+    pair.cut(true);
+    for (run, reply) in [("run-1", "One."), ("run-2", "Two.")] {
+        finish(&pair.bot, run, Some(reply)).await;
+        answered(&pair.bot, run).await;
+    }
+    late(&pair.bot, &chat, "late-1", "run-1", "More for one.");
+    answered(&pair.bot, "late-1").await;
+    pair.restart_bot().await;
+    assert_eq!(waiting(&pair.bot), 3);
+    // Both are still asked after, and the first one's answer is slow to come.
+    *pair.to_bot.slow.lock() = Some(one);
+    pair.cut(false);
+    for outcome in [first, second] {
+        outcome.pending.expect("a remote turn").await.expect("it ended");
+    }
+    // Saying that the first arrived keeps the result that waits behind the second.
+    assert_eq!(pair.sends(3).await, ["One.", "Two.", "More for one."]);
+    until("nothing waits", || waiting(&pair.bot) == 0).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_waits_for_an_earlier_one_that_is_handed_over_and_holds_no_other_conversation() {
+    let pair = Pair::timed(Timing { offline_ms: 100, quiet_ms: 600, ..quick() }, json!({})).await;
+    let first = pair.say("u", None, "go").await;
+    let second = pair.say("u", None, "and then").await;
+    let chat = chat_of(&pair.bot);
+    // The computer with the channel stops asking after the first, and goes on asking after the second.
+    *pair.to_bot.lost.lock() = Some(message_of(&pair.bot, 0));
+    first.pending.expect("a remote turn").await.expect("it gave up");
+    for (run, reply) in [("run-1", "One."), ("run-2", "Two.")] {
+        says(&pair.bot, &chat, run, reply, false);
+        ends(&pair.bot, &chat, run, "Completed");
+        answered(&pair.bot, run).await;
+    }
+    let other = pair.say("v", None, "hello").await;
+    finish(&pair.bot, "run-3", Some("Other.")).await;
+    other.pending.expect("a remote turn").await.expect("it ended");
+    second.pending.expect("a remote turn").await.expect("it ended");
+    let sent = pair.sends(3).await;
+    let ours: Vec<&str> = sent.iter().map(String::as_str).filter(|text| *text != "Other.").collect();
+    assert_eq!((ours, sent.len()), (vec!["One.", "Two."], 3), "{sent:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_line_of_a_stopped_turn_goes_out_after_the_stop() {
+    // The line is still with the turn, or on the list already, or the computer stops before hearing of the stop.
+    for how in ["asked for", "listed", "listed, never heard"] {
+        let timing = if how == "asked for" { Timing { offline_ms: 60_000, quiet_ms: 60_000, ..quick() } } else { soon() };
+        let mut pair = Pair::timed(timing, json!({"interimMessages": true})).await;
+        let outcome = pair.say("u", None, "go").await;
+        let chat = chat_of(&pair.bot);
+        pair.cut(true);
+        line(&pair.bot, &chat, "run-1", "Partial.");
+        if how != "asked for" {
+            until("the line is listed", || waiting(&pair.bot) == 1).await;
+        }
+        if how == "listed, never heard" {
+            saved_as(&pair.bot, "run-1", "Stopped");
+        } else {
+            ends(&pair.bot, &chat, "run-1", "Stopped");
+            answered(&pair.bot, "run-1").await;
+            assert_eq!(waiting(&pair.bot), 0, "{how}");
+        }
+        pair.restart_bot().await;
+        pair.cut(false);
+        if how == "asked for" {
+            outcome.pending.expect("a remote turn").await.expect("it ended");
+        }
+        a_while().await;
+        assert_eq!((pair.sent(), waiting(&pair.bot)), (vec![], 0), "{how}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_line_of_a_stopped_result_turn_goes_out_after_the_stop() {
+    for heard in [true, false] {
+        let mut pair = Pair::new(json!({"interimMessages": true})).await;
+        let chat = pair.exchange("u", None, "run-1", FIRST).await;
+        pair.cut(true);
+        result_turn(&pair.bot, &chat, "late-1", "run-1");
+        line(&pair.bot, &chat, "late-1", "Looking.");
+        assert_eq!(waiting(&pair.bot), 1);
+        if heard {
+            ends(&pair.bot, &chat, "late-1", "Stopped");
+            until("it is off the list", || waiting(&pair.bot) == 0).await;
+        } else {
+            saved_as(&pair.bot, "late-1", "Stopped");
+        }
+        pair.restart_bot().await;
+        pair.cut(false);
+        a_while().await;
+        assert_eq!((pair.sent(), waiting(&pair.bot)), (vec![FIRST.to_owned()], 0), "heard: {heard}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_given_up_after_a_restart_sends_nothing_and_holds_nothing_back() {
+    let mut pair = Pair::timed(soon(), json!({})).await;
+    let first = pair.say("u", None, "go").await;
+    let second = pair.say("u", None, "and then").await;
+    let chat = chat_of(&pair.bot);
+    let one = message_of(&pair.bot, 0);
+    pair.cut(true);
+    for outcome in [first, second] {
+        outcome.pending.expect("a remote turn").await.expect("it gave up");
+    }
+    for (run, reply) in [("run-1", "One."), ("run-2", "Two.")] {
+        finish(&pair.bot, run, Some(reply)).await;
+        answered(&pair.bot, run).await;
+    }
+    late(&pair.bot, &chat, "late-1", "run-1", "More for one.");
+    answered(&pair.bot, "late-1").await;
+    pair.restart_bot().await;
+    assert_eq!(waiting(&pair.bot), 3);
+    let cancel = json!({"id": one});
+    pair.bot.manager.receive_remote_turn(&pair.bot.ws, &seen("mac", "bot"), "channel.cancel", &cancel).await.expect("cancelled");
+    assert_eq!(waiting(&pair.bot), 1);
+    pair.restart_bot().await;
+    pair.cut(false);
+    assert_eq!(pair.sends(1).await, ["Two."]);
+    until("nothing waits", || waiting(&pair.bot) == 0).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_while_a_message_is_taken_in_leaves_it_known_or_free_to_be_sent_again() {
+    for (how, owner) in ["not yet taken in", "just taken in", "refused"].into_iter().flat_map(|how| [(how, false), (how, true)]) {
+        let world = World::new();
+        let left = Arc::new(Mutex::new(None));
+        let keep = left.clone();
+        let hook = Box::new(move |ws: &Arc<bk_core::Workspace>| *keep.lock() = Some(on_disk(ws)));
+        match how {
+            "not yet taken in" => *world.engine.before.lock() = Some(hook),
+            "just taken in" => *world.engine.after.lock() = Some(hook),
+            _ => *world.engine.refuse.lock() = Some("Not now.".into()),
+        }
+        let mut payload = submit(ID, "hello");
+        payload.put("later", true);
+        payload.put("handOver", true);
+        payload.put("owner", owner);
+        ask(&world, "channel.submit", &payload).await.expect("answered");
+        let cut_off = left.lock().take();
+        let dir = match cut_off {
+            Some(dir) => {
+                world.ws.closing().cancel();
+                dir
+            }
+            None => world.stopped().await,
+        };
+        let again = World::on(dir, |_| {});
+        let seen = ask(&again, "channel.submit", &payload).await.expect("accepted");
+        assert_eq!(seen.text("status"), Some("working"), "{how}");
+        assert_eq!(again.engine.submits.lock().len(), usize::from(how != "just taken in"), "{how}");
+        let chat = again.ws.read().chats()[0].id.clone();
+        says(&again, &chat, "run-1", FIRST, false);
+        ends(&again, &chat, "run-1", "Completed");
+        answered(&again, "run-1").await;
+        assert_eq!(ask(&again, "channel.status", &payload).await.expect("known").text("reply"), Some(FIRST), "{how}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_on_its_way_when_the_message_is_given_up_is_not_sent() {
+    // The connection is on again, or gone, when the answer gets there.
+    for how in ["paused and resumed", "removed"] {
+        let mut pair = Pair::timed(Timing { offline_ms: 60_000, ..quick() }, json!({})).await;
+        let first = pair.say("u", None, "go").await;
+        pair.cut(true);
+        finish(&pair.bot, "run-1", Some(FIRST)).await;
+        answered(&pair.bot, "run-1").await;
+        pair.restart_bot().await;
+        *pair.to_bot.hold.lock() = Some(FIRST.into());
+        pair.cut(false);
+        tokio::time::timeout(Duration::from_secs(3), pair.to_bot.holding.notified()).await.expect("asked");
+        let connection = json!(pair.connection);
+        if how == "removed" {
+            pair.mac.manager.remove(&pair.mac.ws, &connection).await.expect("removed");
+        } else {
+            pair.mac.manager.pause(&pair.mac.ws, &connection).await.expect("paused");
+            pair.mac.manager.resume(&pair.mac.ws, &connection).await.expect("resumed");
+        }
+        pair.to_bot.release.notify_one();
+        first.pending.expect("a remote turn").await.expect("it ended");
+        until("nothing waits", || waiting(&pair.bot) == 0).await;
+        a_while().await;
+        assert_eq!((pair.sent(), pair.to_bot.cancels() > 0), (vec![], true), "{how}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_message_of_a_joined_turn_keeps_its_own_lines_over_a_restart() {
+    // The turn ends before the computer restarts, or goes on after it.
+    for over in [true, false] {
+        let mut pair = Pair::timed(Timing { offline_ms: 60_000, ..quick() }, json!({"interimMessages": true})).await;
+        let first = pair.say("u", None, "go").await;
+        let chat = chat_of(&pair.bot);
+        line(&pair.bot, &chat, "run-1", "Before.");
+        until("the line went", || pair.sent() == ["Before."]).await;
+        let second = pair.say("u", None, "and this").await;
+        pair.cut(true);
+        {
+            // The engine steers the second message into the run of the first.
+            let mut state = pair.bot.ws.write();
+            let steered = state.chat_mut(&chat).expect("the chat").messages.get_mut(2).expect("the second message");
+            steered.run_id = None;
+            steered.extra.put("steeredRunId", "run-1");
+        }
+        line(&pair.bot, &chat, "run-1", "After.");
+        if over {
+            says(&pair.bot, &chat, "run-1", "Final.", false);
+            ends(&pair.bot, &chat, "run-1", "Completed");
+            answered(&pair.bot, "run-1").await;
+        }
+        pair.restart_bot().await;
+        pair.cut(false);
+        if !over {
+            line(&pair.bot, &chat, "run-1", "Later.");
+            says(&pair.bot, &chat, "run-1", "Final.", false);
+            ends(&pair.bot, &chat, "run-1", "Completed");
+        }
+        for outcome in [first, second] {
+            outcome.pending.expect("a remote turn").await.expect("it ended");
+        }
+        a_while().await;
+        let expected = if over { vec!["Before.", "After.", "Final."] } else { vec!["Before.", "After.", "Later.", "Final."] };
+        assert_eq!(pair.sent(), expected, "over: {over}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_result_of_what_was_stopped_is_sent() {
+    // The message's own turn was stopped, or the result's turn that started the helper. The helper's result is heard of
+    // while the computer runs, or saved just before it stops.
+    for (stopped, heard) in [("run-1", true), ("run-1", false), ("late-1", true), ("late-1", false)] {
+        let mut pair = Pair::timed(soon(), json!({})).await;
+        let first = pair.say("u", None, "go").await;
+        let chat = chat_of(&pair.bot);
+        let before: Vec<String> = if stopped == "run-1" {
+            ends(&pair.bot, &chat, "run-1", "Stopped");
+            first.pending.expect("a remote turn").await.expect("it ended");
+            vec![]
+        } else {
+            finish(&pair.bot, "run-1", Some(FIRST)).await;
+            first.pending.expect("a remote turn").await.expect("it ended");
+            vec![FIRST.to_owned()]
+        };
+        pair.cut(true);
+        if stopped == "late-1" {
+            result_turn(&pair.bot, &chat, "late-1", "run-1");
+            ends(&pair.bot, &chat, "late-1", "Stopped");
+        }
+        result_turn(&pair.bot, &chat, "late-2", stopped);
+        says(&pair.bot, &chat, "late-2", "Found.", false);
+        if heard {
+            ends(&pair.bot, &chat, "late-2", "Completed");
+            a_while().await;
+        } else {
+            saved_as(&pair.bot, "late-2", "Completed");
+        }
+        pair.restart_bot().await;
+        pair.cut(false);
+        a_while().await;
+        assert_eq!((pair.sent(), waiting(&pair.bot)), (before, 0), "{stopped}, heard: {heard}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_result_of_a_message_given_up_is_sent_whenever_it_comes() {
+    // Its result's turn ends while the computer runs, is saved just before it stops, or writes a line first.
+    for how in ["heard", "saved", "a line"] {
+        let mut pair = Pair::timed(soon(), json!({"interimMessages": true})).await;
+        let chat = pair.exchange("u", None, "run-1", FIRST).await;
+        let cancel = json!({"id": message_of(&pair.bot, 0)});
+        pair.cut(true);
+        result_turn(&pair.bot, &chat, "late-1", "run-1");
+        pair.bot.manager.receive_remote_turn(&pair.bot.ws, &seen("mac", "bot"), "channel.cancel", &cancel).await.expect("cancelled");
+        if how == "a line" {
+            line(&pair.bot, &chat, "late-1", "Looking.");
+        }
+        says(&pair.bot, &chat, "late-1", "Found.", false);
+        if how == "saved" {
+            saved_as(&pair.bot, "late-1", "Completed");
+        } else {
+            ends(&pair.bot, &chat, "late-1", "Completed");
+            a_while().await;
+        }
+        assert_eq!(waiting(&pair.bot), 0, "{how}");
+        pair.restart_bot().await;
+        pair.cut(false);
+        a_while().await;
+        assert_eq!((pair.sent(), waiting(&pair.bot)), (vec![FIRST.to_owned()], 0), "{how}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_word_of_arrival_holds_nothing_back_for_good() {
+    let mut pair = Pair::timed(Timing { offline_ms: 60_000, ..quick() }, json!({})).await;
+    pair.to_bot.deaf.store(true, Ordering::SeqCst);
+    let chat = pair.exchange("u", None, "run-1", FIRST).await;
+    let second = pair.say("u", None, "again").await;
+    pair.cut(true);
+    finish(&pair.bot, "run-2", Some("Second.")).await;
+    answered(&pair.bot, "run-2").await;
+    result_turn(&pair.bot, &chat, "late-1", "run-1");
+    says(&pair.bot, &chat, "late-1", "More.", false);
+    saved_as(&pair.bot, "late-1", "Completed");
+    pair.restart_bot().await;
+    pair.restart_bot().await;
+    pair.to_bot.deaf.store(false, Ordering::SeqCst);
+    pair.cut(false);
+    second.pending.expect("a remote turn").await.expect("it ended");
+    assert_eq!(pair.sends(3).await, [FIRST, "Second.", "More."]);
+    assert_eq!(waiting(&pair.bot), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_shared_by_joined_messages_is_sent_once_over_restarts() {
+    // The later of the two has it by asking, or neither asks and it is handed over, before the restart or only after it,
+    // when the computer may have stopped before hearing that the turn ended.
+    for how in ["asked for", "handed over", "not sent yet", "never heard"] {
+        let mut pair = Pair::timed(soon(), json!({"interimMessages": true})).await;
+        let first = pair.say("u", None, "go").await;
+        let second = pair.say("u", None, "and this").await;
+        let chat = chat_of(&pair.bot);
+        match how {
+            "asked for" => *pair.to_bot.lost.lock() = Some(message_of(&pair.bot, 0)),
+            "handed over" => pair.to_bot.down.store(true, Ordering::SeqCst),
+            _ => pair.cut(true),
+        }
+        let mut pending = vec![first.pending.expect("a remote turn")];
+        let second = second.pending.expect("a remote turn");
+        if how != "asked for" {
+            pending.push(second);
+        } else {
+            pending.insert(0, second);
+        }
+        // Only the first one has this line, and then the second joins its turn.
+        line(&pair.bot, &chat, "run-1", "Before.");
+        {
+            let mut state = pair.bot.ws.write();
+            let steered = state.chat_mut(&chat).expect("the chat").messages.get_mut(1).expect("the second message");
+            steered.run_id = None;
+            steered.extra.put("steeredRunId", "run-1");
+        }
+        says(&pair.bot, &chat, "run-1", "Shared answer.", false);
+        if how == "never heard" {
+            saved_as(&pair.bot, "run-1", "Completed");
+        } else {
+            ends(&pair.bot, &chat, "run-1", "Completed");
+            answered(&pair.bot, "run-1").await;
+        }
+        for outcome in pending {
+            outcome.await.expect("it ended");
+        }
+        if how == "asked for" || how == "handed over" {
+            assert_eq!(pair.sends(2).await, ["Before.", "Shared answer."], "{how}");
+        }
+        pair.cut(true);
+        pair.restart_bot().await;
+        pair.restart_bot().await;
+        *pair.to_bot.lost.lock() = None;
+        pair.cut(false);
+        assert_eq!(pair.sends(2).await, ["Before.", "Shared answer."], "{how}");
+        assert_eq!(waiting(&pair.bot), 0, "{how}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_restart_finds_goes_before_what_waits_for_a_later_message() {
+    // Nothing heard the first turn end. Its line and the answer to the second message wait already, and so does that of
+    // another conversation. A result of the first that came after those is none, or waits too, or wasn't heard of
+    // either: it stays after them.
+    for (result, expected) in [
+        ("none", vec!["Looking.", "One.", "Two."]),
+        ("heard", vec!["Looking.", "One.", "Two.", "More for one."]),
+        ("not heard", vec!["Looking.", "One.", "Two.", "More for one."]),
+    ] {
+        let mut pair = Pair::timed(soon(), json!({"interimMessages": true})).await;
+        let first = pair.say("u", None, "go").await;
+        let second = pair.say("u", None, "and this").await;
+        let chat = chat_of(&pair.bot);
+        let other = pair.say("v", None, "hello").await;
+        pair.cut(true);
+        for outcome in [first, second, other] {
+            outcome.pending.expect("a remote turn").await.expect("it gave up");
+        }
+        line(&pair.bot, &chat, "run-1", "Looking.");
+        says(&pair.bot, &chat, "run-1", "One.", false);
+        saved_as(&pair.bot, "run-1", "Completed");
+        says(&pair.bot, &chat, "run-2", "Two.", false);
+        ends(&pair.bot, &chat, "run-2", "Completed");
+        answered(&pair.bot, "run-2").await;
+        finish(&pair.bot, "run-3", Some("Other.")).await;
+        until("they wait", || waiting(&pair.bot) == 3).await;
+        if result != "none" {
+            result_turn(&pair.bot, &chat, "late-1", "run-1");
+            says(&pair.bot, &chat, "late-1", "More for one.", false);
+            if result == "heard" {
+                ends(&pair.bot, &chat, "late-1", "Completed");
+                answered(&pair.bot, "late-1").await;
+            } else {
+                saved_as(&pair.bot, "late-1", "Completed");
+            }
+        }
+        pair.restart_bot().await;
+        pair.restart_bot().await;
+        pair.cut(false);
+        let sent = pair.sends(expected.len() + 1).await;
+        let ours: Vec<&str> = sent.iter().map(String::as_str).filter(|text| *text != "Other.").collect();
+        assert_eq!((ours, sent.len()), (expected.clone(), expected.len() + 1), "result {result}: {sent:?}");
+        assert_eq!(waiting(&pair.bot), 0, "result {result}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn answers_go_in_the_order_of_their_messages_however_their_turns_are_heard_of() {
+    // Which turns were heard of, in which order, before the computer restarts or without a restart. A result of the first
+    // message that is heard of between the two stays where it came.
+    for (heard, restart, kept_backwards) in [
+        (&["run-1", "run-2"][..], true, false),
+        (&["run-2", "run-1"], true, false),
+        (&["run-2", "run-1"], false, false),
+        (&["run-2", "late-1", "run-1"], true, false),
+        (&["late-1", "run-2", "run-1"], false, false),
+        (&["run-2"], true, false),
+        (&["run-1"], true, false),
+        (&[], true, false),
+        // As a computer kept them that put each at the end.
+        (&["run-1", "run-2"], true, true),
+    ] {
+        let how = format!("{heard:?}, restart: {restart}, kept backwards: {kept_backwards}");
+        let mut pair = Pair::timed(soon(), json!({"interimMessages": true})).await;
+        let first = pair.say("u", None, "go").await;
+        let second = pair.say("u", None, "and this").await;
+        let chat = chat_of(&pair.bot);
+        let other = pair.say("v", None, "hello").await;
+        pair.cut(true);
+        for outcome in [first, second, other] {
+            outcome.pending.expect("a remote turn").await.expect("it gave up");
+        }
+        finish(&pair.bot, "run-3", Some("Other.")).await;
+        line(&pair.bot, &chat, "run-1", "Looking.");
+        for (run, reply) in [("run-1", "One."), ("run-2", "Two.")] {
+            says(&pair.bot, &chat, run, reply, false);
+            saved_as(&pair.bot, run, "Completed");
+        }
+        for run in heard {
+            if *run == "late-1" {
+                result_turn(&pair.bot, &chat, run, "run-1");
+                says(&pair.bot, &chat, run, "More for one.", false);
+            }
+            ends(&pair.bot, &chat, run, "Completed");
+            answered(&pair.bot, run).await;
+        }
+        // The line and the other conversation's answer, and what each heard turn has.
+        until("they wait", || waiting(&pair.bot) == 2 + heard.len()).await;
+        if kept_backwards {
+            pair.bot.ws.write().key_mut("channelLater").as_array_mut().expect("the list").reverse();
+        }
+        if restart {
+            pair.restart_bot().await;
+        }
+        pair.cut(false);
+        let mut expected = vec!["Looking.", "One.", "Two."];
+        match heard.iter().position(|run| *run == "late-1") {
+            Some(0) => expected.insert(2, "More for one."),
+            Some(_) => expected.push("More for one."),
+            None => {}
+        }
+        let sent = pair.sends(expected.len() + 1).await;
+        let ours: Vec<&str> = sent.iter().map(String::as_str).filter(|text| *text != "Other.").collect();
+        assert_eq!((ours, sent.len()), (expected.clone(), expected.len() + 1), "{how}: {sent:?}");
+        assert_eq!(waiting(&pair.bot), 0, "{how}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_answer_waits_for_an_earlier_turn_that_has_ended_and_is_not_heard_of_yet() {
+    // The computer with the channel can be reached the whole time. It asks for them, or has stopped asking and is handed
+    // them. A result of the first message that is heard of before its turn waits too.
+    for (asks, result) in [(true, false), (false, false), (true, true), (false, true)] {
+        let timing = if asks { Timing { offline_ms: 60_000, ..quick() } } else { soon() };
+        let pair = Pair::timed(timing, json!({})).await;
+        let first = pair.say("u", None, "go").await;
+        let second = pair.say("u", None, "and this").await;
+        let chat = chat_of(&pair.bot);
+        let mut pending = vec![first.pending.expect("a remote turn"), second.pending.expect("a remote turn")];
+        if !asks {
+            pair.to_bot.down.store(true, Ordering::SeqCst);
+            for outcome in pending.drain(..) {
+                outcome.await.expect("it gave up");
+            }
+        }
+        says(&pair.bot, &chat, "run-1", "One.", false);
+        saved_as(&pair.bot, "run-1", "Completed");
+        let mut expected = vec!["One.", "Two."];
+        if result {
+            late(&pair.bot, &chat, "late-1", "run-1", "More for one.");
+            answered(&pair.bot, "late-1").await;
+            expected.insert(1, "More for one.");
+        }
+        says(&pair.bot, &chat, "run-2", "Two.", false);
+        ends(&pair.bot, &chat, "run-2", "Completed");
+        answered(&pair.bot, "run-2").await;
+        a_while().await;
+        assert_eq!(pair.sent(), Vec::<String>::new(), "asks: {asks}, result: {result}");
+        ends(&pair.bot, &chat, "run-1", "Completed");
+        for outcome in pending {
+            outcome.await.expect("it ended");
+        }
+        assert_eq!(pair.sends(expected.len()).await, expected, "asks: {asks}, result: {result}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_is_never_heard_of_is_taken_in_before_a_later_answer_goes() {
+    // It ended long ago with a reply, with nothing said, or in an error. The computer with the channel asks, or has
+    // stopped asking and is handed the answers.
+    for (what, asks) in [("a reply", true), ("a reply", false), ("nothing said", true), ("nothing said", false), ("failed", true), ("failed", false)] {
+        let how = format!("{what}, asks: {asks}");
+        let timing = if asks { Timing { offline_ms: 60_000, ..quick() } } else { soon() };
+        let mut pair = Pair::timed(timing, json!({})).await;
+        let first = pair.say("u", None, "go").await;
+        let second = pair.say("u", None, "and this").await;
+        let chat = chat_of(&pair.bot);
+        let mut pending = vec![first.pending.expect("a remote turn"), second.pending.expect("a remote turn")];
+        if !asks {
+            pair.to_bot.down.store(true, Ordering::SeqCst);
+            for outcome in pending.drain(..) {
+                outcome.await.expect("it gave up");
+            }
+        }
+        if what == "a reply" {
+            says(&pair.bot, &chat, "run-1", "One.", false);
+        }
+        let status = if what == "failed" { "Needs you" } else { "Completed" };
+        saved_as(&pair.bot, "run-1", status);
+        pair.bot.ws.write().run_mut("run-1").expect("the run").finished = Some(bk_base::now_ms() - 3_600_000);
+        finish(&pair.bot, "run-2", Some("Two.")).await;
+        for outcome in pending {
+            tokio::time::timeout(Duration::from_secs(3), outcome).await.expect("in time").expect("it ended");
+        }
+        let expected = if what == "a reply" { vec!["One.", "Two."] } else { vec!["Two."] };
+        assert_eq!(pair.sends(expected.len()).await, expected, "{how}");
+        // Its handler comes after all, and the computer starts again: nothing is said a second time.
+        ends(&pair.bot, &chat, "run-1", status);
+        a_while().await;
+        pair.restart_bot().await;
+        a_while().await;
+        assert_eq!((pair.sent().len(), waiting(&pair.bot)), (expected.len(), 0), "{how}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_reply_of_a_conversation_is_read_when_its_turn_to_be_sent_comes() {
+    // While the reply of another conversation is on its way, an earlier answer of this one gets onto the list, or the
+    // message whose reply waits is given up.
+    for given_up in [false, true] {
+        let pair = Pair::timed(soon(), json!({})).await;
+        let first = pair.say("u", None, "go").await;
+        let second = pair.say("u", None, "and this").await;
+        let chat = chat_of(&pair.bot);
+        let other = pair.say("v", None, "hello").await;
+        pair.cut(true);
+        for outcome in [first, second, other] {
+            outcome.pending.expect("a remote turn").await.expect("it gave up");
+        }
+        finish(&pair.bot, "run-3", Some("Other.")).await;
+        until("the other conversation is first", || waiting(&pair.bot) == 1).await;
+        says(&pair.bot, &chat, "run-1", "One.", false);
+        saved_as(&pair.bot, "run-1", "Completed");
+        says(&pair.bot, &chat, "run-2", "Two.", false);
+        ends(&pair.bot, &chat, "run-2", "Completed");
+        answered(&pair.bot, "run-2").await;
+        until("both conversations wait", || waiting(&pair.bot) == 2).await;
+        *pair.to_mac.stall.lock() = Some("Other.".into());
+        pair.cut(false);
+        tokio::time::timeout(Duration::from_secs(3), pair.to_mac.holding.notified()).await.expect("on its way");
+        if given_up {
+            let cancel = json!({"id": message_of(&pair.bot, 1)});
+            pair.bot.manager.receive_remote_turn(&pair.bot.ws, &seen("mac", "bot"), "channel.cancel", &cancel).await.expect("cancelled");
+        } else {
+            ends(&pair.bot, &chat, "run-1", "Completed");
+            answered(&pair.bot, "run-1").await;
+            late(&pair.bot, &chat, "late-1", "run-1", "More.");
+            answered(&pair.bot, "late-1").await;
+            until("all of them wait", || waiting(&pair.bot) == 4).await;
+        }
+        pair.to_mac.release.notify_one();
+        let expected = if given_up { vec!["Other."] } else { vec!["Other.", "One.", "Two.", "More."] };
+        assert_eq!(pair.sends(expected.len()).await, expected, "given up: {given_up}");
+        assert_eq!(waiting(&pair.bot), 0, "given up: {given_up}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_stopped_turn_left_waiting_is_not_sent_though_nobody_has_heard_of_the_stop() {
+    // A line of a message's first answer, or of a later result, waits when its turn is stopped, and the computer with the
+    // channel is back before the stop's handler runs. What the next message is answered with goes all the same.
+    for later_result in [false, true] {
+        let mut pair = Pair::timed(soon(), json!({"interimMessages": true})).await;
+        let first = pair.say("u", None, "go").await;
+        let second = pair.say("u", None, "and this").await;
+        let chat = chat_of(&pair.bot);
+        let mut expected = Vec::new();
+        let mut pending = vec![first.pending.expect("a remote turn"), second.pending.expect("a remote turn")];
+        let stopped = if later_result {
+            finish(&pair.bot, "run-1", Some("One.")).await;
+            pending.remove(0).await.expect("it ended");
+            expected.push("One.");
+            result_turn(&pair.bot, &chat, "late-1", "run-1");
+            "late-1"
+        } else {
+            "run-1"
+        };
+        pair.cut(true);
+        for outcome in pending {
+            outcome.await.expect("it gave up");
+        }
+        line(&pair.bot, &chat, stopped, "Looking.");
+        until("the line waits", || waiting(&pair.bot) == 1).await;
+        saved_as(&pair.bot, stopped, "Stopped");
+        says(&pair.bot, &chat, "run-2", "Two.", false);
+        ends(&pair.bot, &chat, "run-2", "Completed");
+        answered(&pair.bot, "run-2").await;
+        pair.cut(false);
+        expected.push("Two.");
+        assert_eq!(pair.sends(expected.len()).await, expected, "later result: {later_result}");
+        // The handler runs after all, and the computer starts again.
+        ends(&pair.bot, &chat, stopped, "Stopped");
+        a_while().await;
+        pair.restart_bot().await;
+        a_while().await;
+        assert_eq!((pair.sent(), waiting(&pair.bot)), (expected.iter().map(|text| text.to_string()).collect(), 0), "later result: {later_result}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_asks_is_told_no_line_of_a_turn_that_was_stopped() {
+    // Also before the stop's handler runs, and also a computer that takes nothing by hand-over.
+    for hands_over in [false, true] {
+        let world = World::new();
+        let mut request = submit_with(Some(json!(true)));
+        if hands_over {
+            request.put("later", true);
+            request.put("handOver", true);
+        }
+        ask(&world, "channel.submit", &request).await.expect("accepted");
+        interim(&world, "run-1", "Looking.");
+        saved_as(&world, "run-1", "Stopped");
+        let told = ask(&world, "channel.status", &json!({"id": ID})).await.expect("told");
+        assert_eq!((told.text("status"), told.get("lines")), (Some("cancelled"), None), "hands over: {hands_over}: {told}");
+    }
 }
 
 // ── a turn that takes long, and a computer that goes away ──────────────────────────────────────

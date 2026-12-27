@@ -879,6 +879,7 @@ version = "0.1.0"
 dependencies = [
  "bk-a2ui",
  "bk-base",
+ "bk-channels",
  "bk-core",
  "bk-methods",
  "bk-models",
