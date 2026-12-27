@@ -17,7 +17,7 @@ import { RETIRED_HEADS } from "../link-host/botkin-heads.mjs";
 
 const require = createRequire(import.meta.url);
 const kit = require("../design/botkins-kit/customize.js");
-const SIZE = 192; // 64 points at 3x: the largest a Home Screen widget draws a head
+const SIZE = 192; // 64 points at 3x; only the small Botkin widget draws a head larger
 const MARK = 48; // 16 points at 3x
 const OUT = "targets/widgets/assets";
 const work = mkdtempSync(join(tmpdir(), "botkins-widget-"));

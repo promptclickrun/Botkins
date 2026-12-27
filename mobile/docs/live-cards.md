@@ -251,6 +251,10 @@ A tap opens the featured chat, card, task, workflow run or node approval via `op
 The app checks the destination against synced data and scopes the ID to its original computer.
 Missing items and inactive views open Home. A tap never submits an answer.
 
+The small **Botkin** widget shows only the Botkin, with the eyes for its state. VoiceOver says its
+name and state. On a clear or tinted Home Screen the Botkin keeps its own colors on the system's
+glass. In light and dark, iOS does not show the wallpaper through a widget.
+
 Widgets read a snapshot the app writes to its App Group (`group.app.botkins.mobile`,
 `widgets.json`). It holds each paired computer's Botkins (looks, states, the newest chats), plans
 and limits, and model names. Nothing in it leaves the phone. The computer is not involved.

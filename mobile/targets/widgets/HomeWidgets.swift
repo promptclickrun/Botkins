@@ -31,8 +31,8 @@ private func eyesFor(_ bot: Snapshot.Bot) -> String {
   }
 }
 
-private func face(_ bot: Snapshot.Bot, _ size: CGFloat) -> some View {
-  BotkinFace(look: Look(head: bot.head, palette: bot.palette, eyes: bot.eyes, colors: bot.colors ?? []), expression: eyesFor(bot), size: size)
+private func face(_ bot: Snapshot.Bot, _ size: CGFloat, pixels: CGFloat = 192) -> some View {
+  BotkinFace(look: Look(head: bot.head, palette: bot.palette, eyes: bot.eyes, colors: bot.colors ?? []), expression: eyesFor(bot), size: size, pixels: pixels)
 }
 
 // ── Choosing what a widget shows (Edit Widget) ─────────────────────────────────────────────────
@@ -195,7 +195,9 @@ struct BotkinWidgetView: View {
         empty
       }
     }
-    .containerBackground(for: .widget) { Color(.systemBackground) }
+    .containerBackground(for: .widget) {
+      if family == .systemSmall, found != nil { SmallBackdrop() } else { Color(.systemBackground) }
+    }
   }
 
   @ViewBuilder private var empty: some View {
@@ -239,52 +241,67 @@ struct BotkinWidgetView: View {
     case .systemMedium:
       MediumBotkin(host: host, computer: computer, bot: bot, plan: entry.configuration.plan)
     default:
-      SmallBotkin(computer: computer, bot: bot, opens: entry.configuration.opens, plan: entry.configuration.plan, date: entry.date)
+      SmallBotkin(bot: bot)
     }
   }
 }
 
+/// Only the Botkin, in the middle of the whole tile. VoiceOver says its name and state.
 @available(iOS 17.0, *)
 struct SmallBotkin: View {
-  let computer: Snapshot.Computer
   let bot: Snapshot.Bot
-  let opens: BotkinOpens
-  let plan: Bool
-  let date: Date
+  @Environment(\.widgetContentMargins) private var margins
+  @Environment(\.widgetRenderingMode) private var mode
+  @Environment(\.displayScale) private var displayScale
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      HStack(alignment: .top) {
-        face(bot, 64).padding(.leading, -6).padding(.top, -4)
-        Spacer(minLength: 0)
-        if bot.needsYou {
-          Image(systemName: "questionmark.circle").font(.system(size: 18, weight: .semibold)).foregroundStyle(amberInk)
-        } else if bot.working, let since = bot.chat?.startedAt {
-          Running(since: since).font(.system(size: 14, weight: .semibold)).frame(maxWidth: 52, alignment: .trailing)
-        } else if opens == .talk {
-          Image(systemName: "mic.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color(.systemBackground)).frame(width: 32, height: 32).background(Circle().fill(ink))
-        } else {
-          ProviderMark(id: bot.provider, size: 15).foregroundStyle(ink)
-        }
+    GeometryReader { tile in
+      // A head's picture has clear space around it: at 85% of the tile the Botkin itself covers about 72%.
+      art(min(tile.size.width, tile.size.height) * 0.85)
+        .frame(width: tile.size.width, height: tile.size.height)
+    }
+    // Measure the tile, not the area inside the system's margins.
+    .padding(EdgeInsets(top: -margins.top, leading: -margins.leading, bottom: -margins.bottom, trailing: -margins.trailing))
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(bot.name)
+    .accessibilityValue(bot.needsYou ? "Needs you" : bot.label)
+  }
+
+  @ViewBuilder private func art(_ side: CGFloat) -> some View {
+    // On a clear or tinted Home Screen iOS paints drawn shapes white, which hides the eyes and turns
+    // the shadow into a glow. One full-color picture keeps both, and the Botkin's own colors.
+    if #available(iOS 18.0, *), mode == .accented, let flat = flattened(side) {
+      Image(uiImage: flat).resizable().widgetAccentedRenderingMode(.fullColor).frame(width: side, height: side)
+    } else {
+      grounded(side)
+    }
+  }
+
+  private func grounded(_ side: CGFloat) -> some View {
+    face(bot, side, pixels: 448)
+      .background(alignment: .bottom) {
+        EllipticalGradient(colors: [.black.opacity(0.4), .clear])
+          .frame(width: side * 0.62, height: side * 0.1)
+          .offset(y: -side * 0.03)
       }
-      Spacer(minLength: 0)
-      Text(bot.name).font(.system(size: 17, weight: .semibold)).lineLimit(1)
-      if bot.needsYou {
-        Text("Needs you").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(amberInk)
-        if let ask = bot.ask { Text(ask).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1).privacySensitive() }
-      } else if bot.working {
-        HStack(spacing: 5) {
-          Circle().fill(okInk).frame(width: 7, height: 7)
-          Text(bot.label).lineLimit(1)
-        }
-        .font(.system(size: 12.5)).foregroundStyle(mutedInk)
-        if let title = bot.chat?.title { Text(title).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1).privacySensitive() }
-      } else if plan, let usage = computer.usage?.first(where: { $0.provider == bot.provider }), let limit = LimitWords.primary(usage), let left = limit.percentRemaining {
-        Text(LimitWords.percent(left) + " of " + LimitWords.noun(limit) + " left").font(.system(size: 11)).foregroundStyle(LimitWords.low(left) ? badInk : mutedInk).lineLimit(1).padding(.vertical, 3)
-        UsageBar(left: left)
-      } else {
-        Text(opens == .talk ? "Tap to talk" : bot.role).font(.system(size: 12.5)).foregroundStyle(mutedInk).lineLimit(1)
-      }
+  }
+
+  @MainActor private func flattened(_ side: CGFloat) -> UIImage? {
+    let renderer = ImageRenderer(content: grounded(side))
+    renderer.scale = displayScale
+    return renderer.uiImage
+  }
+}
+
+/// One sheet of glass, edge to edge. On a clear or tinted Home Screen iOS puts its own glass here
+/// instead. In full color a widget can't show the wallpaper, so the glass rests on the system background.
+@available(iOS 17.0, *)
+struct SmallBackdrop: View {
+  var body: some View {
+    if #available(iOS 26.0, *) {
+      Color(.systemBackground).overlay { Color.clear.glassEffect(.regular, in: ContainerRelativeShape()) }
+    } else {
+      Color(.systemBackground)
     }
   }
 }
