@@ -10,13 +10,14 @@
 use std::sync::{Arc, LazyLock};
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, now_ms};
-use bk_core::Workspace;
-use bk_state::Chat;
+use bk_core::{Workspace, queued};
+use bk_state::{Chat, State};
 use regex::Regex;
 use sha2::{Digest, Sha256};
+use tokio::time::Instant;
 
 use crate::{
-    manager::{ChannelManager, RemoteRow},
+    manager::{Asker, ChannelManager, RemoteRow},
     security::{frame_channel_message, frame_owner_message},
     types::{clean_string, normalize_inbound_event},
 };
@@ -65,11 +66,28 @@ fn snapshot(row: &RemoteRow) -> Value {
     if !row.turn_id.is_empty() {
         out.put("turnId", row.turn_id.clone());
     }
+    if row.asker.is_some() {
+        out.put("handOver", true);
+    }
     Value::Object(out)
 }
 
-fn active(row: &RemoteRow) -> bool {
+pub(crate) fn active(row: &RemoteRow) -> bool {
     matches!(row.status.as_str(), "pending" | "working")
+}
+
+/// How a turn that waits ended without anybody saying so: its chat was deleted, its message was taken back while it
+/// waited, or the message couldn't be sent. Gives the row's status and error, or nothing while it can still be answered.
+fn lost(state: &State, chat: &str, turn: &str) -> Option<(&'static str, String)> {
+    let Some(chat) = state.chat(chat) else { return Some(("cancelled", String::new())) };
+    if let Some(message) = chat.messages.iter().rev().find(|message| message.client_message_id.as_deref() == Some(turn)) {
+        let run = state.run(message.run_id.as_deref()?)?;
+        return (!run.is_working() && run.ending.as_deref() == Some("failed")).then(|| ("failed", run.detail.clone().unwrap_or_default()));
+    }
+    // While the chat works, the message may be on its way into the turn.
+    let waits = queued(state, &chat.id).iter().any(|item| item.text("clientMessageId") == Some(turn))
+        || state.runs().iter().any(|run| run.chat_id == chat.id && run.is_working());
+    (!waits).then(|| ("cancelled", String::new()))
 }
 
 struct Asked {
@@ -94,10 +112,10 @@ impl ChannelManager {
     fn prune_remote_turns(&self) {
         let cutoff = now_ms() - RETENTION_MS;
         let mut remote = self.remote.lock();
-        remote.rows.retain(|_, row| active(row) || row.updated_at >= cutoff);
+        remote.rows.retain(|_, row| active(row) || row.owes() || row.updated_at >= cutoff);
         while remote.rows.len() > MAX_TURNS {
             let Some((key, row)) = remote.rows.get_index(0) else { break };
-            if active(row) {
+            if active(row) || row.owes() {
                 break;
             }
             let key = key.clone();
@@ -266,10 +284,16 @@ impl ChannelManager {
         }
 
         if operation == "channel.status" {
-            return match self.remote.lock().rows.get(&key) {
-                Some(row) => Ok(snapshot(row)),
-                None => Err(Error::new("Unknown remote channel turn.")),
-            };
+            self.end_lost_turn(ws, &key);
+            let mut remote = self.remote.lock();
+            let Some(row) = remote.rows.get_mut(&key) else { return Err(Error::new("Unknown remote channel turn.")) };
+            if let Some(asker) = &mut row.asker {
+                asker.heard = Instant::now();
+            }
+            if payload.yes("got") && !active(row) {
+                row.asker = None;
+            }
+            return Ok(snapshot(row));
         }
 
         // channel.submit
@@ -303,10 +327,13 @@ impl ChannelManager {
 
         let fingerprint = digest(&json!([connection_id, bot_ref, conversation_id, thread_id, sender_id, text]));
         {
-            let remote = self.remote.lock();
-            if let Some(row) = remote.rows.get(&key) {
+            let mut remote = self.remote.lock();
+            if let Some(row) = remote.rows.get_mut(&key) {
                 if row.fingerprint.as_deref() != Some(fingerprint.as_str()) {
                     return Err(Error::new("This remote channel turn ID already identifies a different message."));
+                }
+                if let Some(asker) = &mut row.asker {
+                    asker.heard = Instant::now();
                 }
                 return Ok(snapshot(row));
             }
@@ -345,6 +372,8 @@ impl ChannelManager {
             later: payload.yes("later").then(|| turn_id.clone()),
         };
         let chat = self.find_or_create_remote_chat(ws, peer, &asked);
+        let asker =
+            (asked.later.is_some() && payload.yes("handOver")).then(|| Asker { host: peer.server_id.clone(), heard: Instant::now(), lines: 0, reply: false });
 
         let synthetic = json!({"id": connection_id, "kind": kind, "label": label, "policy": {"toolProfile": tool_profile}});
         let mut raw = Map::new();
@@ -368,6 +397,7 @@ impl ChannelManager {
             status: "working".into(),
             interim_messages,
             updated_at: now_ms(),
+            asker,
             ..RemoteRow::default()
         };
         let first = {
@@ -397,12 +427,28 @@ impl ChannelManager {
         Ok(first)
     }
 
+    fn end_lost_turn(&self, ws: &Arc<Workspace>, key: &str) {
+        let waiting = self.remote.lock().rows.get(key).filter(|row| active(row)).map(|row| (row.chat_id.clone(), row.id.clone()));
+        let Some((chat, turn)) = waiting else { return };
+        let ended = lost(&ws.read(), &chat, &turn);
+        match ended {
+            Some(("failed", why)) => self.fail_remote_row(key, &chat, &why),
+            Some((status, _)) => self.end_remote_row(key, &chat, status, ""),
+            None => {}
+        }
+    }
+
     /// A remote turn that could not start or ended in an error.
     fn fail_remote_row(&self, key: &str, chat: &str, message: &str) {
+        let error = self.scrub_text(if message.is_empty() { "Remote agent turn failed." } else { message });
+        self.end_remote_row(key, chat, "failed", &error);
+    }
+
+    fn end_remote_row(&self, key: &str, chat: &str, status: &str, error: &str) {
         let mut remote = self.remote.lock();
         let Some(row) = remote.rows.get_mut(key).filter(|row| active(row)) else { return };
-        row.status = "failed".into();
-        row.error = self.scrub_text(if message.is_empty() { "Remote agent turn failed." } else { message });
+        row.status = status.to_owned();
+        row.error = error.to_owned();
         row.updated_at = now_ms();
         if let Some(queue) = remote.queue.get_mut(chat) {
             queue.retain(|held| held != key);

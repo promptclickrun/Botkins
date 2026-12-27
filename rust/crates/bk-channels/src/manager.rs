@@ -115,6 +115,20 @@ pub(crate) struct RemoteRow {
     pub error: String,
     pub turn_id: String,
     pub updated_at: i64,
+    /// Set while the asking computer may still need the answer handed to it: it takes it that way, and hasn't said
+    /// that it has it.
+    pub asker: Option<Asker>,
+}
+
+/// The computer that asked for a turn and takes the answer with `channel.later` when it stops asking (`later.rs`).
+#[derive(Clone, Debug)]
+pub(crate) struct Asker {
+    pub host: String,
+    /// When it last asked.
+    pub heard: tokio::time::Instant,
+    /// How many interim lines, and whether the reply, are kept to be handed over.
+    pub lines: usize,
+    pub reply: bool,
 }
 
 #[derive(Default)]
@@ -123,8 +137,9 @@ pub(crate) struct Remote {
     pub rows: indexmap::IndexMap<String, RemoteRow>,
     /// The turns waiting in each chat, oldest first, by their key in `rows`.
     pub queue: HashMap<String, Vec<String>>,
-    /// Outgoing turns that are waiting for an answer, by connection.
-    pub outbound: HashMap<String, Vec<(u64, CancellationToken)>>,
+    /// Outgoing turns that are waiting for an answer, by connection: a number, what gives the turn up, and the ID of
+    /// its message.
+    pub outbound: HashMap<String, Vec<(u64, CancellationToken, String)>>,
     /// The IDs of the messages whose first answer from another computer isn't out yet.
     pub sending: HashSet<String>,
 }
@@ -1047,11 +1062,8 @@ impl ChannelManager {
         for (_, typing) in self.typing.lock().drain() {
             typing.task.abort();
         }
-        for (_, turns) in self.remote.lock().outbound.drain() {
-            for (_, cancel) in turns {
-                cancel.cancel();
-            }
-        }
+        // What this computer asked others for is not cancelled: they go on, and hand the replies over when it is back.
+        self.remote.lock().outbound.clear();
         let stop: Vec<String> = {
             let mut remote = self.remote.lock();
             let keys: Vec<String> = remote
@@ -1167,10 +1179,10 @@ impl ChannelManager {
 
     /// Stops one connection's adapter.
     pub async fn stop_connection(&self, id: &str) {
-        if let Some(turns) = self.remote.lock().outbound.remove(id) {
-            for (_, cancel) in turns {
-                cancel.cancel();
-            }
+        let given_up = self.remote.lock().outbound.remove(id);
+        for (_, cancel, turn) in given_up.into_iter().flatten() {
+            cancel.cancel();
+            self.give_up_asked(&turn);
         }
         let Some(live) = self.running.lock().remove(id) else { return };
         live.cancel.cancel();
