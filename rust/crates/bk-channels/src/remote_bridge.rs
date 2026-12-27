@@ -316,7 +316,7 @@ impl RemoteTurns for PeerRemoteTurns {
                 }
                 peers.call(&known.server_id, "channel.submit", body, known.pin.as_deref()).await
             } else {
-                peers.call(&known.server_id, "channel.status", json!({"id": id}), known.pin.as_deref()).await
+                peers.call(&known.server_id, "channel.status", json!({"id": id, "told": told}), known.pin.as_deref()).await
             };
             let state = match sent {
                 Ok(answer) => {

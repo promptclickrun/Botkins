@@ -20,6 +20,8 @@ struct Account {
     owner: Arc<Mutex<String>>,
     rows: Directory,
     offline: Arc<Mutex<bool>>,
+    /// How often the directory was read.
+    reads: Arc<Mutex<usize>>,
 }
 
 impl Profile for Account {
@@ -32,6 +34,7 @@ impl Profile for Account {
     }
 
     fn home(&self, _token: &str) -> BoxFuture<Result<Home>> {
+        *self.reads.lock() += 1;
         let (rows, owner, offline) = (self.rows.lock().clone(), self.owner.lock().clone(), *self.offline.lock());
         Box::pin(async move { if offline { Err(Error::new("offline")) } else { Ok(Home { profile_id: owner, hosts: rows }) } })
     }
@@ -89,8 +92,15 @@ impl Handlers for Answering {
         Box::pin(async { Err(Error::new("No node here.")) })
     }
 
-    fn channel(&self, _peer: Peer, _operation: String, _payload: Value) -> BoxFuture<Result<Value>> {
-        Box::pin(async { Err(Error::new("No channel here.")) })
+    fn channel(&self, _peer: Peer, operation: String, payload: Value) -> BoxFuture<Result<Value>> {
+        // A turn that has written two interim lines and still works, or none yet.
+        Box::pin(async move {
+            match (operation.as_str(), payload.text("id")) {
+                ("channel.status", Some("quiet")) => Ok(json!({"status": "working"})),
+                ("channel.status", _) => Ok(json!({"status": "working", "lines": ["Looking.", "Found it."]})),
+                _ => Err(Error::new("No channel here.")),
+            }
+        })
     }
 
     fn dispatch(&self, peer: Peer, verify: Verify, operation: String, payload: Value) -> BoxFuture<Result<Value>> {
@@ -110,6 +120,7 @@ struct Side {
     sent: Arc<Mutex<Vec<String>>>,
     tamper: Arc<Mutex<bool>>,
     asked: Arc<Mutex<Vec<(Peer, Verify)>>>,
+    reads: Arc<Mutex<usize>>,
 }
 
 fn row(name: &str, keys: &KeyPair) -> Row {
@@ -123,11 +134,11 @@ fn pair() -> (Side, Side) {
     let side = |own: Row, keys: KeyPair, rows: Directory| {
         let (owner, offline) = (Arc::new(Mutex::new("owner".to_owned())), Arc::new(Mutex::new(false)));
         let (other, sent, tamper) = (Arc::new(Mutex::new(None)), Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(false)));
-        let asked = Arc::new(Mutex::new(Vec::new()));
-        let account = Account { server: own.server_id.clone(), keys, owner: owner.clone(), rows: rows.clone(), offline: offline.clone() };
+        let (asked, reads) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(0)));
+        let account = Account { server: own.server_id.clone(), keys, owner: owner.clone(), rows: rows.clone(), offline: offline.clone(), reads: reads.clone() };
         let wire = Wire { other: other.clone(), sent: sent.clone(), tamper: tamper.clone() };
         let peers = LinkPeers::new(Arc::new(account), Arc::new(wire), Arc::new(Answering { peers: asked.clone() })).expect("a link");
-        (Side { peers, row: own, rows, owner, offline, sent, tamper, asked }, other)
+        (Side { peers, row: own, rows, owner, offline, sent, tamper, asked, reads }, other)
     };
     let ((a, to_b), (b, to_a)) = (side(ra, ka, rows.clone()), side(rb, kb, Arc::new(Mutex::new(rows.lock().clone()))));
     *to_b.lock() = Some(b.peers.clone());
@@ -202,4 +213,21 @@ async fn a_computer_that_stopped_belonging_is_refused_and_one_that_is_away_is_of
     assert!(a.peers.call(&b.row.server_id, "status", json!({}), None).await.is_err());
     *a.tamper.lock() = false;
     assert!(a.rows.lock().len() == 2);
+}
+
+#[tokio::test]
+async fn a_channels_interim_lines_arrive_while_the_turn_still_works() {
+    let (a, b) = pair();
+    let status = |id: &str, told: usize| a.peers.call(&b.row.server_id, "channel.status", json!({"id": id, "told": told}), None);
+    let lines = json!({"status": "working", "lines": ["Looking.", "Found it."]});
+    assert_eq!(status("busy", 0).await.expect("an answer"), lines);
+    assert_eq!(status("busy", 1).await.expect("an answer"), lines);
+    // Without news only the status travels, and neither computer reads the directory again.
+    let before = (*a.reads.lock(), *b.reads.lock());
+    assert_eq!(status("busy", 2).await.expect("an answer"), json!({"status": "working"}));
+    assert_eq!(status("quiet", 0).await.expect("an answer"), json!({"status": "working"}));
+    assert_eq!((*a.reads.lock(), *b.reads.lock()), before);
+    // What was written isn't given to a computer that stopped being the owner's.
+    b.rows.lock().iter_mut().for_each(|row| row.member = row.server_id == a.row.server_id);
+    assert!(status("busy", 0).await.is_err());
 }
