@@ -13,11 +13,11 @@ use std::{path::Path, sync::Arc, time::Duration};
 use bk_care::preview::{Files, Newest};
 use bk_service::{
     archive, fsx,
-    install::{self, Applied, Apply, DIED, Shape, Step, Switch, is_put_back},
+    install::{self, Applied, Apply, DIED, NOT_PUT_BACK, Shape, Step, Switch, is_put_back},
     release::{Gpgv, Http},
     tools::System,
 };
-use common::flow::*;
+use common::{flow::*, inode, kept_links, takes_names};
 
 struct Rig {
     _dir: tempfile::TempDir,
@@ -101,8 +101,11 @@ async fn a_release_signed_by_the_release_key_is_installed() {
     let Some(rig) = rig() else { return };
     publish(&rig.server, &rig.key, "1.1.0", tarball(&release_files("1.1.0")));
     let manager = Recorder::default();
+    let replaced = inode(&rig.old.install_root.join("current"));
     let done = apply(&rig, "1.1.0", Some(&manager), None, &rig.key.fingerprint).await.expect("installed");
     assert_eq!(done, Applied::Installed { current: "1.1.0".into(), previous: "1.0.0".into(), note: None });
+    // The replaced link outlives the update's own folder: its second name is in the version it led to.
+    assert_eq!(kept_links(&rig.old.install_root.join(folder("1.0.0"))), [replaced]);
     assert_eq!(current_version(&rig.old.install_root), folder("1.1.0"));
     // The version before it stays, so it can be put back.
     assert!(rig.old.install_root.join(folder("1.0.0")).join("bin/botkins").is_file());
@@ -313,21 +316,11 @@ async fn a_crash_after_any_step_leaves_a_version_that_starts() {
         assert_eq!(version, folder(if switched { "1.1.0" } else { "1.0.0" }), "after {step:?}");
         // A new start finds the old folder whole, whichever it is.
         assert!(rig.old.install_root.join(folder("1.0.0")).join("bin/botkins").is_file(), "the old version is whole after {step:?}");
-        // The link that was replaced is still there, so a lookup that was under way can't find it emptied.
+        // The link that was replaced is still there, outside the update's own folder.
         if switched {
-            assert_eq!(inode(&update_folder(&rig.old.install_root).join("replaced")), replaced, "after {step:?}");
+            assert_eq!(kept_links(&rig.old.install_root.join(folder("1.0.0"))), [replaced], "after {step:?}");
         }
     }
-}
-
-fn inode(path: &Path) -> u64 {
-    std::os::unix::fs::MetadataExt::ino(&std::fs::symlink_metadata(path).expect("it is there"))
-}
-
-/// The folder an update that ended midway left behind.
-fn update_folder(install_root: &Path) -> std::path::PathBuf {
-    let mut names = std::fs::read_dir(install_root).expect("root").map(|entry| entry.expect("entry"));
-    names.find(|entry| entry.file_name().to_string_lossy().starts_with(".update-")).expect("the update's folder").path()
 }
 
 #[tokio::test]
@@ -336,13 +329,61 @@ async fn a_new_version_that_does_not_stay_up_is_taken_back() {
     publish(&rig.server, &rig.key, "1.1.0", tarball(&release_files("1.1.0")));
     let manager = Recorder::default();
     *manager.dies_after.lock().expect("lock") = Some(2);
+    let replaced = inode(&rig.old.install_root.join("current"));
     let error = apply(&rig, "1.1.0", Some(&manager), None, &rig.key.fingerprint).await.expect_err("put back");
     assert!(is_put_back(&error), "{error}");
+    // Both links that were replaced stay, in the version that stays.
+    let kept = kept_links(&rig.old.install_root.join(folder("1.0.0")));
+    assert!(kept.len() == 2 && kept.contains(&replaced), "{kept:?}");
     assert!(error.message().ends_with("Botkins 1.0.0 was put back."), "{error}");
     assert_eq!(current_version(&rig.old.install_root), folder("1.0.0"));
     assert!(!rig.old.install_root.join(folder("1.1.0")).exists(), "the new folder is taken away");
     // The service was told to start the new one, and then the old one.
     assert_eq!(manager.calls.lock().expect("lock").as_slice(), ["restart", "restart"]);
+}
+
+/// Without a second name for the link in use there is no switch that is safe to make, so none is made.
+#[tokio::test]
+async fn an_update_that_cannot_keep_the_link_in_use_changes_nothing() {
+    let Some(rig) = rig() else { return };
+    publish(&rig.server, &rig.key, "1.1.0", tarball(&release_files("1.1.0")));
+    let manager = Recorder::default();
+    let prior = rig.old.install_root.join(folder("1.0.0"));
+    let replaced = inode(&rig.old.install_root.join("current"));
+    takes_names(&prior, false);
+    let result = apply(&rig, "1.1.0", Some(&manager), None, &rig.key.fingerprint).await;
+    takes_names(&prior, true);
+    let error = result.expect_err("refused");
+    assert!(error.message().starts_with("The version in use can't be kept while it is switched ("), "{error}");
+    assert!(!is_put_back(&error), "{error}");
+    assert_eq!(inode(&rig.old.install_root.join("current")), replaced, "current is the link it was");
+    assert_eq!(current_version(&rig.old.install_root), folder("1.0.0"));
+    assert!(!rig.old.install_root.join(folder("1.1.0")).exists(), "the new folder is taken away");
+    assert!(manager.calls.lock().expect("lock").is_empty(), "the service was left alone");
+}
+
+/// A switch back that fails leaves the new version in use, so it is not taken away.
+#[tokio::test]
+async fn a_switch_back_that_fails_keeps_the_version_in_use() {
+    let Some(rig) = rig() else { return };
+    publish(&rig.server, &rig.key, "1.1.0", tarball(&release_files("1.1.0")));
+    let manager = Recorder::default();
+    *manager.dies_after.lock().expect("lock") = Some(2);
+    let prior = rig.old.install_root.join(folder("1.0.0"));
+    // Once the switch is made, the version before takes no new name.
+    let lock = |step: Step| {
+        if step == Step::Switched {
+            takes_names(&prior, false);
+        }
+        true
+    };
+    let result = apply(&rig, "1.1.0", Some(&manager), Some(&lock), &rig.key.fingerprint).await;
+    takes_names(&prior, true);
+    let error = result.expect_err("it doesn't stay up");
+    assert_eq!(error.code(), Some(NOT_PUT_BACK), "{error}");
+    assert!(error.message().contains("Botkins 1.0.0 could not be put back, so Botkins 1.1.0 is still in use."), "{error}");
+    assert_eq!(current_version(&rig.old.install_root), folder("1.1.0"), "the version in use is whole");
+    assert_eq!(manager.calls.lock().expect("lock").as_slice(), ["restart"]);
 }
 
 /// Switching to a version is one rename: whoever looks at `current` while it is done sees the old
@@ -373,7 +414,7 @@ fn is_behind(path: &std::path::Path) -> std::io::Result<bool> {
 
 /// Whatever is asked of the link itself, a program starts through it at any moment of a switch: a service that is
 /// started just then runs one version or the other. On Linux's ext4 a lookup can read a link that is being freed as
-/// empty, so this switches as an update does, keeping each replaced link until the programs have started.
+/// empty, so each switch here is an update's: `next` is made in a folder of its own, which goes right after the switch.
 #[test]
 fn a_program_starts_through_current_while_it_is_switched() {
     use std::os::unix::fs::symlink;
@@ -392,16 +433,18 @@ fn a_program_starts_through_current_while_it_is_switched() {
         assert!(written.expect("a program").success());
     }
     symlink("one", &current).expect("a link");
-    let kept = root.path().join("kept");
-    std::fs::create_dir(&kept).expect("a folder");
     let going = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let switching = std::thread::spawn({
         let (going, root, current) = (going.clone(), root.path().to_path_buf(), current.clone());
         move || {
             let mut switches = 0;
             while going.load(std::sync::atomic::Ordering::SeqCst) {
-                symlink(if switches % 2 == 0 { "two" } else { "one" }, root.join("next")).expect("a link");
-                fsx::replace_link(&root.join("next"), &current, &kept.join(switches.to_string())).expect("one rename");
+                let (from, to) = if switches % 2 == 0 { ("one", "two") } else { ("two", "one") };
+                let staging = root.join(".update");
+                std::fs::create_dir(&staging).expect("a folder");
+                symlink(to, staging.join("next")).expect("a link");
+                fsx::replace_link(&staging.join("next"), &current, &root.join(from)).expect("one rename");
+                fsx::remove_all(&staging).expect("the update's folder goes");
                 switches += 1;
             }
             switches

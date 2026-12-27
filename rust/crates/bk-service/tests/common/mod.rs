@@ -45,6 +45,30 @@ pub fn sha(text: &str) -> String {
     Sha256::digest(text.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// The inode of what is at `path` itself: a link is not followed.
+#[cfg(unix)]
+pub fn inode(path: &std::path::Path) -> u64 {
+    std::os::unix::fs::MetadataExt::ino(&std::fs::symlink_metadata(path).expect("it is there"))
+}
+
+/// The links that updates replaced and gave a second name in `folder`.
+#[cfg(unix)]
+pub fn kept_links(folder: &std::path::Path) -> Vec<u64> {
+    std::fs::read_dir(folder)
+        .expect("a folder")
+        .map(|entry| entry.expect("an entry"))
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(".replaced-"))
+        .map(|entry| inode(&entry.path()))
+        .collect()
+}
+
+/// Whether `folder` takes new names. (Root is never refused.)
+#[cfg(unix)]
+pub fn takes_names(folder: &std::path::Path, on: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(if on { 0o755 } else { 0o555 })).expect("a mode");
+}
+
 /// Makes the folders and files a recipe names inside `base` (`["dir"|"file"|"exe"|"link", path, text-or-target]`);
 /// a link target that starts with `@/` is inside `base`.
 pub fn build_tree(base: &std::path::Path, ops: &Value) {

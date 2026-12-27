@@ -88,15 +88,17 @@ pub fn replace_file(path: &Path, text: &str, mode: u32) -> std::io::Result<()> {
     result
 }
 
-/// Renames the link `next` over the link `current`, and keeps the replaced link under a second name, `kept`, in a
-/// folder that is taken away later.
+/// Renames the link `next` over the link `current`. The replaced link first gets a second name in `keep_in`, a folder
+/// that stays installed until a later update. When it can't have one, `current` is left as it is.
 ///
 /// Linux's ext4 empties a link when its last name goes. A lookup that goes through the link at that very moment can
-/// read it as empty, and a program that is there is then "no such file". The rename alone doesn't prevent that.
-pub fn replace_link(next: &Path, current: &Path, kept: &Path) -> std::io::Result<()> {
-    // A second name for the link itself, not for what it points at. A filesystem without hard links has none to
-    // give, and the switch goes on as a plain rename.
-    let _ = std::fs::hard_link(current, kept);
+/// read it as empty, and a program that is there is then "no such file". So the last name goes long after the switch,
+/// and never with an update's own folder.
+pub fn replace_link(next: &Path, current: &Path, keep_in: &Path) -> std::io::Result<()> {
+    // A second name for the link itself, not for what it points at.
+    let kept = keep_in.join(format!(".replaced-{}", hex(&bk_base::random_bytes::<6>())));
+    std::fs::hard_link(current, kept)
+        .map_err(|error| std::io::Error::new(error.kind(), format!("The version in use can't be kept while it is switched ({error}).")))?;
     std::fs::rename(next, current)
 }
 

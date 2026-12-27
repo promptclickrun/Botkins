@@ -175,8 +175,8 @@ fn rename(from: &Path, to: &Path) -> Result<()> {
     std::fs::rename(from, to).map_err(|error| Error::new(error.to_string()))
 }
 
-fn replace_link(next: &Path, current: &Path, kept: &Path) -> Result<()> {
-    fsx::replace_link(next, current, kept).map_err(|error| Error::new(error.to_string()))
+fn replace_link(next: &Path, current: &Path, keep_in: &Path) -> Result<()> {
+    fsx::replace_link(next, current, keep_in).map_err(|error| Error::new(error.to_string()))
 }
 
 /// Unpacks a verified archive next to the version in use, makes it the one in use and restarts the
@@ -232,7 +232,7 @@ pub async fn perform_update(update: &Update<'_>) -> Result<()> {
         rename(&stage, &target)?;
         installed = true;
         step(update, Step::Placed)?;
-        replace_link(&temp.join("next"), update.current_link, &temp.join("replaced"))?;
+        replace_link(&temp.join("next"), update.current_link, &prior)?;
         switched = true;
         step(update, Step::Switched)?;
         call(update.runner, update.systemctl, &["restart", update.service]).await?;
@@ -267,7 +267,8 @@ pub async fn perform_update(update: &Update<'_>) -> Result<()> {
             return outcome;
         }
         if switched {
-            replace_link(&temp.join("previous"), update.current_link, &temp.join("failed"))?;
+            // When this fails the new version is still in use, so it ends here: nothing of it is taken away.
+            replace_link(&temp.join("previous"), update.current_link, &prior)?;
             let _ = update.runner.run(update.systemctl, &["reset-failed".to_owned(), update.service.to_owned()], None).await;
             call(update.runner, update.systemctl, &["restart", update.service]).await?;
         }

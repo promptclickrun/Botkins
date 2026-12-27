@@ -311,7 +311,10 @@ async fn the_desktop_helper_switches_with_one_rename_and_restarts_the_service() 
     let (_dir, root, archive) = desktop_rig();
     std::fs::write(&archive, tarball(&desktop_files("1.1.0"))).expect("an archive");
     let calls = Calls::default();
+    let replaced = common::inode(&root.join("current"));
     update(&root, &archive, "1.1.0", &calls, None).await.expect("updated");
+    // The replaced link outlives the update's own folder: its second name is in the version it led to.
+    assert_eq!(common::kept_links(&root.join("botkins-desktop-1.0.0")), [replaced]);
     assert_eq!(std::fs::canonicalize(root.join("current")).expect("current"), root.join("botkins-desktop-1.1.0"));
     assert_eq!(calls.0.lock().expect("lock").first().map(String::as_str), Some("systemctl restart botkins.service"));
     assert_eq!(common::listing(&root).iter().filter(|name| name.starts_with(".update-")).count(), 0);
@@ -325,7 +328,10 @@ async fn the_desktop_helper_puts_the_old_version_back_when_the_new_one_does_not_
     std::fs::write(&archive, tarball(&desktop_files("1.1.0"))).expect("an archive");
     let calls = Calls::default();
     *calls.1.lock().expect("lock") = Some(1);
+    let replaced = common::inode(&root.join("current"));
     let error = update(&root, &archive, "1.1.0", &calls, None).await.expect_err("put back");
+    let kept = common::kept_links(&root.join("botkins-desktop-1.0.0"));
+    assert!(kept.len() == 2 && kept.contains(&replaced), "{kept:?}");
     assert!(error.message().starts_with("Command failed: systemctl is-active"), "{error}");
     assert_eq!(std::fs::canonicalize(root.join("current")).expect("current"), root.join("botkins-desktop-1.0.0"));
     assert!(!root.join("botkins-desktop-1.1.0").exists());
@@ -381,22 +387,50 @@ async fn the_desktop_helper_leaves_a_version_that_starts_after_a_crash_at_any_st
         std::fs::write(&archive, tarball(&desktop_files("1.1.0"))).expect("an archive");
         let calls = Calls::default();
         let die = move |now: helper::Step| now != step;
-        let replaced = inode(&root.join("current"));
+        let replaced = common::inode(&root.join("current"));
         let _ = update(&root, &archive, "1.1.0", &calls, Some(&die)).await;
         let target = std::fs::canonicalize(root.join("current")).expect("current resolves");
         assert!(target.join("botkins-desktop").is_file(), "{step:?}: the program is there");
         let want = if matches!(step, helper::Step::Unpacked | helper::Step::Placed) { "botkins-desktop-1.0.0" } else { "botkins-desktop-1.1.0" };
         assert_eq!(target.file_name().expect("a name").to_string_lossy(), want, "{step:?}");
-        // The link that was replaced is still there, so a lookup that was under way can't find it emptied.
+        // The link that was replaced is still there, outside the update's own folder.
         if want == "botkins-desktop-1.1.0" {
-            let temp = common::listing(&root).into_iter().find(|name| name.starts_with(".update-")).expect("the update's folder");
-            assert_eq!(inode(&root.join(temp.trim_end_matches('/')).join("replaced")), replaced, "{step:?}");
+            assert_eq!(common::kept_links(&root.join("botkins-desktop-1.0.0")), [replaced], "{step:?}");
         }
     }
 }
 
-fn inode(path: &Path) -> u64 {
-    std::os::unix::fs::MetadataExt::ino(&std::fs::symlink_metadata(path).expect("it is there"))
+#[tokio::test]
+async fn the_desktop_helper_switches_only_when_it_can_keep_the_link_and_never_removes_the_version_in_use() {
+    // Without a second name for the link in use, none of it starts.
+    let (_dir, root, archive) = desktop_rig();
+    std::fs::write(&archive, tarball(&desktop_files("1.1.0"))).expect("an archive");
+    let calls = Calls::default();
+    let prior = root.join("botkins-desktop-1.0.0");
+    let replaced = common::inode(&root.join("current"));
+    common::takes_names(&prior, false);
+    let result = update(&root, &archive, "1.1.0", &calls, None).await;
+    common::takes_names(&prior, true);
+    let error = result.expect_err("refused");
+    assert!(error.message().starts_with("The version in use can't be kept while it is switched ("), "{error}");
+    assert_eq!(common::inode(&root.join("current")), replaced, "current is the link it was");
+    assert!(!root.join("botkins-desktop-1.1.0").exists());
+    assert!(calls.0.lock().expect("lock").is_empty(), "the service was left alone");
+
+    // A switch back that fails leaves the new version, which is the one in use.
+    *calls.1.lock().expect("lock") = Some(1);
+    let lock = |step: helper::Step| {
+        if step == helper::Step::Switched {
+            common::takes_names(&prior, false);
+        }
+        true
+    };
+    let result = update(&root, &archive, "1.1.0", &calls, Some(&lock)).await;
+    common::takes_names(&prior, true);
+    result.expect_err("it doesn't stay up");
+    let target = std::fs::canonicalize(root.join("current")).expect("current resolves");
+    assert_eq!(target, root.join("botkins-desktop-1.1.0"));
+    assert!(target.join("botkins-desktop").is_file(), "the program in use is there");
 }
 
 struct Redirect(String);

@@ -414,6 +414,9 @@ pub struct Switch<'a> {
 /// The code of the refusal of an update that put the old version back.
 pub const PUT_BACK: &str = "PUT_BACK";
 
+/// The code of an update that failed and couldn't put the old version back: the new one is still in use.
+pub const NOT_PUT_BACK: &str = "NOT_PUT_BACK";
+
 /// Whether an error says that the new version ran here and the old one had to come back: that, and
 /// not a download that failed, is what speaks against the release itself.
 pub fn is_put_back(error: &Error) -> bool {
@@ -502,7 +505,13 @@ pub async fn switch_to(options: &Switch<'_>) -> Result<Switched> {
         Err(error) if error.code() == Some(DIED) => return Err(error),
         Err(error) => {
             if run.switched {
-                let _ = fsx::replace_link(&temp.join("previous"), &current, &temp.join("failed"));
+                // A switch back that fails leaves the new version in use, and then nothing of it may be taken away.
+                if let Err(failure) = fsx::replace_link(&temp.join("previous"), &current, &prior) {
+                    let _ = fsx::remove_all(&temp);
+                    let said =
+                        format!("{} Botkins {prior_version} could not be put back, so Botkins {} is still in use. {failure}", error.message(), options.version);
+                    return Err(Error::coded(NOT_PUT_BACK, said));
+                }
                 // The old version runs under the files it had. When they can't be put back, that is said: it then runs under the newer ones.
                 if let (Some(manager), true) = (options.manager, run.saved.is_some())
                     && let Err(failure) = manager.restore(&run.saved, run.written.as_deref()).await
@@ -597,7 +606,7 @@ async fn proceed(options: &Switch<'_>, top: &str, target: &Path, current: &Path,
     run.placed = true;
     keep_going(options, Step::Placed)?;
     // One rename: `current` is the old version or the new one, never neither.
-    fsx::replace_link(&temp.join("next"), current, &temp.join("replaced"))?;
+    fsx::replace_link(&temp.join("next"), current, prior)?;
     run.switched = true;
     keep_going(options, Step::Switched)?;
     let to_javascript = options.back && is_javascript(options.version);
@@ -963,11 +972,13 @@ async fn install(options: &Apply<'_>, layout: Option<&Layout>, found: &mut Optio
         })
         .await
         .inspect_err(|error| {
-            if stays {
+            // A new version that couldn't be switched away from is still in use: what was made ready for it stays.
+            let in_use = error.code() == Some(NOT_PUT_BACK);
+            if stays && !in_use {
                 (options.stay)(false);
             }
             // Once the preview has run on the data, the copy stays. Otherwise each new try would leave another.
-            if let (Some(copy), Some(preview), false) = (&copied, &options.preview, is_put_back(error))
+            if let (Some(copy), Some(preview), false) = (&copied, &options.preview, in_use || is_put_back(error))
                 && let Err(problem) = (preview.discard)(copy)
             {
                 (options.say)(&format!("The copy of your data in {} was not removed: {}", copy.display(), problem.message()));
