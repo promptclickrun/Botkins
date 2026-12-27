@@ -484,8 +484,19 @@ async fn each_follow_is_paced_by_what_its_own_way_says_of_itself() {
     let device = world.add_device(0);
     let (direct, peer) = (world.open_session(&device, Via::Direct).await, world.open_session(&device, Via::Peer).await);
     let connection = connect(&world, 1, Options::default(), 4101);
-    world.host.send("a", "Write");
-    world.host.until("it is asked", |host| !host.harness.prompts().is_empty()).await;
+    // The harness records SEND before user.message sets eventId. A follow started in that gap
+    // can get a second piece for run:a before the other follow gets its first.
+    let accept = Arc::new(tokio::sync::Semaphore::new(0));
+    world.host.harness.waits.lock().insert(bk_proto::session::call::SEND, accept.clone());
+    let sent = world.host.send("a", "Write");
+    let accepted = || world.host.run(&sent).extra.text("eventId").is_some();
+    let release_send = async {
+        world.host.until("it is asked", |host| !host.harness.prompts().is_empty()).await;
+        assert!(!accepted(), "a recorded prompt alone must not start the follows");
+        accept.add_permits(1);
+    };
+    // connect spawns registration. A call taken before then has no peer to carry its pieces.
+    tokio::join!(release_send, until("the prompt is accepted and the edge is here", || accepted() && world.gate.edge.is_here()));
 
     // Call 1 comes on a way that is well, call 2 on one that says it is full up.
     *connection.standin.slow.lock() = Some(2);
