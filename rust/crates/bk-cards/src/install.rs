@@ -275,10 +275,7 @@ impl Cards {
         {
             let me = self.clone();
             registry.work("artifacts.list", move |call| {
-                let listed = {
-                    let state = call.ws.read();
-                    me.artifacts.list(&Ctx { ws: &call.ws, state: &state }, call.args.at(0))
-                };
+                let listed = me.artifacts.list(&call.ws, call.args.at(0));
                 me.artifacts.flush(&call.ws);
                 listed
             });

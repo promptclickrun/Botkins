@@ -77,3 +77,93 @@ fn each_new_send_of_a_page_is_a_version_the_apps_can_read() {
     artifacts.pages().versions.forget_chat("chat");
     assert!(read(&id, json!({"versions": true})).unwrap().list("versions").is_empty());
 }
+
+/// Saves still to come when their chat is deleted.
+#[cfg(unix)]
+mod deleted {
+    use bk_cards::{Cards, install};
+    use bk_core::{Feature, Registry};
+    use bk_state::Message;
+
+    use super::*;
+
+    /// Two chats whose bot sent the same page, both saves still waiting for `flush`.
+    struct Waiting {
+        _dir: tempfile::TempDir,
+        ws: Arc<Workspace>,
+        cards: Arc<Cards>,
+        page: String,
+    }
+
+    fn two_chats_send_a_page() -> Waiting {
+        let dir = tempfile::tempdir().expect("a temporary folder");
+        let ws = Workspace::open(Opening {
+            dir: dir.path().join("data"),
+            version: "test".into(),
+            host: Arc::new(Headless::default()),
+            scrub: None,
+            closing: CancellationToken::new(),
+        })
+        .expect("a workspace");
+        let cards = install(&ws, &mut Registry::default()).expect("the cards");
+        std::fs::write(dir.path().join("report.html"), "<p>out</p>").unwrap();
+        let page = bk_base::os::realpath(dir.path().join("report.html")).unwrap().to_string_lossy().into_owned();
+        {
+            let mut state = ws.write();
+            state.bots_mut().push(Bot { id: "bot".into(), name: "Bot".into(), ..Bot::default() });
+            for id in ["removed", "kept"] {
+                let mut chat = Chat { id: id.into(), bot_id: "bot".into(), time: now_ms(), ..Chat::default() };
+                let said = Message { role: "assistant".into(), text: Some(format!("MEDIA: {page}")), time: Some(now_ms()), ..Message::default() };
+                chat.messages.push(said);
+                state.push_chat(chat);
+                cards.events.messages(&ws, &mut state, id);
+            }
+        }
+        Waiting { _dir: dir, ws, cards, page }
+    }
+
+    impl Waiting {
+        fn delete(&self, chat: &str) {
+            let mut state = self.ws.write();
+            self.cards.chats_go(&self.ws, &mut state, &[chat.to_owned()]);
+            state.remove_chat(chat).expect("the chat");
+        }
+
+        /// The newest version of the deleted chat's page and of the other's, in memory and on disk.
+        fn kept(&self) -> [[u32; 2]; 2] {
+            let reopened = Artifacts::new(&self.ws).expect("the index");
+            [&*self.cards.artifacts, &reopened].map(|artifacts| ["removed", "kept"].map(|chat| artifacts.pages().versions.latest(chat, &self.page)))
+        }
+    }
+
+    #[test]
+    fn a_chat_deleted_before_its_save_runs_keeps_no_version() {
+        let waiting = two_chats_send_a_page();
+        waiting.delete("removed");
+        waiting.cards.artifacts.flush(&waiting.ws);
+        assert_eq!(waiting.kept(), [[0, 1], [0, 1]]);
+    }
+
+    #[test]
+    fn a_chat_deleted_while_its_page_is_read_keeps_no_version() {
+        use std::io::Write as _;
+
+        let waiting = two_chats_send_a_page();
+        let page = std::path::PathBuf::from(&waiting.page);
+        std::fs::remove_file(&page).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&page).status().unwrap().success());
+        std::thread::scope(|scope| {
+            let flush = scope.spawn(|| waiting.cards.artifacts.flush(&waiting.ws));
+            // Opening a pipe to write returns once its reader is there: the first save, the deleted chat's.
+            let mut pipe = std::fs::OpenOptions::new().write(true).open(&page).unwrap();
+            waiting.delete("removed");
+            // The next save finds a plain file.
+            std::fs::remove_file(&page).unwrap();
+            std::fs::write(&page, "<p>out</p>").unwrap();
+            pipe.write_all(b"<p>out</p>").unwrap();
+            drop(pipe);
+            flush.join().unwrap();
+        });
+        assert_eq!(waiting.kept(), [[0, 1], [0, 1]]);
+    }
+}

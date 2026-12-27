@@ -6,7 +6,7 @@
 //! The index keeps its rows in memory and writes the changed ones to the `artifact_index` table when
 //! `flush` is called, which is when the state is not held (the store must not be asked while it is).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -206,7 +206,8 @@ pub struct Record {
 
 #[derive(Default)]
 struct Inner {
-    rows: Vec<Value>,
+    /// Each row is replaced, never changed under a listing that still holds it.
+    rows: Vec<Arc<Value>>,
     by_path: HashMap<String, Vec<usize>>,
     position: HashMap<String, usize>,
     dirty: Vec<String>,
@@ -214,8 +215,9 @@ struct Inner {
     replace: bool,
     revision: u64,
     known: Option<Arc<Known>>,
-    /// Pages just sent, as (chat, path, when), whose content `flush` keeps as a version.
-    sent: Vec<(String, String, i64)>,
+    /// Pages just sent, as (chat, path, when, the chat's removals then), whose content `flush` keeps
+    /// as a version.
+    sent: Vec<(String, String, i64, u32)>,
     pages: Option<Arc<Pages>>,
 }
 
@@ -263,12 +265,12 @@ impl Inner {
         }
     }
 
-    fn row_by_id(&self, id: &str) -> Option<&Value> {
+    fn row_by_id(&self, id: &str) -> Option<&Arc<Value>> {
         self.position.get(id).and_then(|at| self.rows.get(*at))
     }
 
     fn rows_at(&self, path: &str) -> Vec<&Value> {
-        self.by_path.get(path).into_iter().flatten().map(|at| &self.rows[*at]).collect()
+        self.by_path.get(path).into_iter().flatten().map(|at| &*self.rows[*at]).collect()
     }
 
     fn save(&mut self, id: &str) {
@@ -279,7 +281,11 @@ impl Inner {
         self.revision += 1;
     }
 
-    fn describe(&self, cx: &Ctx, row: &Value, info: &Details) -> Value {
+    fn pages(&self) -> Option<&Pages> {
+        self.pages.as_deref()
+    }
+
+    fn describe(pages: Option<&Pages>, cx: &Ctx, row: &Value, info: &Details) -> Value {
         let mut out = row.as_object().cloned().unwrap_or_default();
         out.remove("identity");
         if let Some(chat) = row.filled("chatId").and_then(|id| cx.chat(id))
@@ -296,7 +302,7 @@ impl Inner {
         if let Some(url) = row.filled("url") {
             out.insert("url".into(), json!(url));
         }
-        if let Some(pages) = &self.pages
+        if let Some(pages) = pages
             && let Some(chat) = row.filled("chatId")
             && is_page(info)
         {
@@ -308,7 +314,7 @@ impl Inner {
         Value::Object(out)
     }
 
-    fn root(&self, cx: &Ctx, row: &Value) -> Option<Found> {
+    fn root(pages: Option<&Pages>, cx: &Ctx, row: &Value) -> Option<Found> {
         if !cx.has_bot(row.text("botId")?) || row.filled("chatId").is_some_and(|chat| cx.chat(chat).is_none()) {
             return None;
         }
@@ -323,12 +329,38 @@ impl Inner {
                 return None;
             }
         }
-        let artifact = self.describe(cx, row, &info);
+        let artifact = Self::describe(pages, cx, row, &info);
         Some((info, artifact))
     }
 
+    /// Takes out the rows whose file a listing found gone. A row written to since it was looked at
+    /// stays, and is given back to be looked at again.
+    fn prune(&mut self, looked_at: &[&Arc<Value>]) -> Vec<Arc<Value>> {
+        let mut gone: HashSet<String> = HashSet::new();
+        let mut written = Vec::new();
+        for row in looked_at {
+            let id = row.text("id").unwrap_or("");
+            match self.row_by_id(id) {
+                Some(held) if Arc::ptr_eq(held, row) => {
+                    gone.insert(id.to_owned());
+                }
+                Some(held) => written.push(held.clone()),
+                None => {}
+            }
+        }
+        if !gone.is_empty() {
+            self.rows.retain(|row| !gone.contains(row.text("id").unwrap_or("")));
+            self.dirty.retain(|dirty| !gone.contains(dirty));
+            self.deleted.extend(gone);
+            self.reindex();
+            self.known = None;
+            self.revision += 1;
+        }
+        written
+    }
+
     fn child(&self, cx: &Ctx, row: &Value, path: &Path) -> Option<Found> {
-        let root = self.root(cx, row)?;
+        let root = Self::root(self.pages(), cx, row)?;
         let base = PathBuf::from(row.text("path")?);
         if !root.0.is_folder() || !beneath(&base, path) {
             return None;
@@ -338,7 +370,7 @@ impl Inner {
         if Path::new(&info.path) != path {
             return None;
         }
-        let mut artifact = self.describe(cx, row, &info);
+        let mut artifact = Self::describe(self.pages(), cx, row, &info);
         artifact.put("id", json!(format!("child:{}", as_key(&json!([row.text("id"), relative(&base, path)])))));
         Some((info, artifact))
     }
@@ -375,7 +407,7 @@ impl Inner {
             if !allowed(row) {
                 continue;
             }
-            if let Some(found) = self.root(cx, row) {
+            if let Some(found) = Self::root(self.pages(), cx, row) {
                 return Some(found);
             }
         }
@@ -387,7 +419,7 @@ impl Inner {
             if chat_id.is_some() {
                 rows.sort_by(|a, b| priority(a, b));
             }
-            return rows.into_iter().find(|row| allowed(row)).and_then(|row| self.root(cx, row));
+            return rows.into_iter().find(|row| allowed(row)).and_then(|row| Self::root(self.pages(), cx, row));
         }
         // Shares that nest were visited in index order for open, in chat order for resolve.
         let mut parents: Vec<&Value> = Vec::new();
@@ -404,7 +436,7 @@ impl Inner {
         parents.into_iter().filter(|row| allowed(row)).find_map(|row| self.child(cx, row, &path))
     }
 
-    fn direct_artifact(&self, cx: &Ctx, info: &Details, chat: Option<&Chat>, bot: Option<&str>) -> Value {
+    fn direct_artifact(cx: &Ctx, info: &Details, chat: Option<&Chat>, bot: Option<&str>) -> Value {
         let resolved = bot
             .map(str::to_owned)
             .or_else(|| chat.map(|chat| chat.bot_id.clone()))
@@ -429,7 +461,7 @@ impl Inner {
 
     fn direct(&self, cx: &Ctx, raw: &str, chat: Option<&Chat>, bot: Option<&str>) -> Option<Found> {
         let info = file_details(&absolute_file_path(raw)?.to_string_lossy())?;
-        let artifact = self.direct_artifact(cx, &info, chat, bot);
+        let artifact = Self::direct_artifact(cx, &info, chat, bot);
         Some((info, artifact))
     }
 }
@@ -474,7 +506,7 @@ impl Artifacts {
             })
         })?;
         let pages = Arc::new(Pages::new(ws.dir()));
-        let mut inner = Inner { rows, replace, pages: Some(pages.clone()), ..Inner::default() };
+        let mut inner = Inner { rows: rows.into_iter().map(Arc::new).collect(), replace, pages: Some(pages.clone()), ..Inner::default() };
         inner.reindex();
         Ok(Self { inner: Mutex::new(inner), indexed, pages })
     }
@@ -498,8 +530,8 @@ impl Artifacts {
     pub fn flush(&self, ws: &Workspace) {
         let sent = std::mem::take(&mut self.inner.lock().sent);
         let mut kept = false;
-        for (chat, path, time) in sent {
-            kept |= self.pages.versions.keep(&chat, &path, time);
+        for (chat, path, time, removals) in sent {
+            kept |= self.pages.versions.keep_asked(&chat, &path, time, removals);
         }
         if kept {
             self.inner.lock().revision += 1;
@@ -574,8 +606,10 @@ impl Artifacts {
                 && row.filled("url") == record.url.as_deref().filter(|url| !url.is_empty())
                 && row.filled("title") == record.title.as_deref().filter(|title| !title.is_empty());
             if same {
-                let row = row.clone();
-                return Some(inner.describe(cx, &row, &info));
+                // A listing that found the file missing a moment ago must not drop this row.
+                let at = *inner.position.get(id)?;
+                Arc::make_mut(&mut inner.rows[at]);
+                return Some(Inner::describe(inner.pages(), cx, &inner.rows[at], &info));
             }
         }
         let (id, fresh) = match found {
@@ -592,12 +626,12 @@ impl Artifacts {
                     row.insert("messageIndex".into(), json!(index));
                 }
                 row.insert("source".into(), json!(record.source));
-                inner.rows.push(Value::Object(row));
+                inner.rows.push(Arc::new(Value::Object(row)));
                 (id, true)
             }
         };
         let at = if fresh { inner.rows.len() - 1 } else { *inner.position.get(&id)? };
-        let row = inner.rows[at].as_object_mut()?;
+        let row = Arc::make_mut(&mut inner.rows[at]).as_object_mut()?;
         for (key, value) in info.public() {
             row.insert(key, value);
         }
@@ -618,10 +652,11 @@ impl Artifacts {
             && is_page(&info)
             && now_ms() - time < NEW_VERSION_MS
         {
-            inner.sent.push((chat.to_owned(), info.path.clone(), time));
+            // Asked now, with the chat there: it may go before `flush` gets to the save.
+            inner.sent.push((chat.to_owned(), info.path.clone(), time, self.pages.versions.removals(chat)));
         }
         let row = inner.rows[at].clone();
-        Some(inner.describe(cx, &row, &info))
+        Some(Inner::describe(inner.pages(), cx, &row, &info))
     }
 
     /// Rows that tell a file this bot's own, by file: whether this bot has a row for the same file.
@@ -638,7 +673,7 @@ impl Artifacts {
     /// The ids of the rows of this chat that came in one of these ways, oldest row first. No file is read.
     pub fn ids_of_chat(&self, chat: &str, sources: &[&str]) -> Vec<String> {
         let inner = self.inner.lock();
-        let wanted = |row: &&Value| row.text("chatId") == Some(chat) && row.text("source").is_some_and(|source| sources.contains(&source));
+        let wanted = |row: &&Arc<Value>| row.text("chatId") == Some(chat) && row.text("source").is_some_and(|source| sources.contains(&source));
         inner.rows.iter().filter(wanted).filter_map(|row| row.text("id").map(str::to_owned)).collect()
     }
 
@@ -1019,7 +1054,10 @@ fn replace_markdown(info: &Details, markdown: &str, changed: &dyn Fn() -> Error)
 /// Lists the artifacts of a bot (and a chat), or one folder of them.
 impl Artifacts {
     /// The page of artifacts that the query asks for.
-    pub fn list(&self, cx: &Ctx, query: &Value) -> Result<Value> {
+    ///
+    /// Files are looked at with neither the state nor the index held: a large collection takes a
+    /// while, and whoever changes the state may be recording a file. The caller must not hold the state.
+    pub fn list(&self, ws: &Workspace, query: &Value) -> Result<Value> {
         let kind = query.get("kind");
         let valid_kind = kind.is_none_or(|kind| ["files", "media"].contains(&kind.as_str().unwrap_or("")));
         let Some(bot) = query.text("botId").filter(|_| valid_kind) else { refuse!("Choose a bot and a valid filter.") };
@@ -1027,33 +1065,9 @@ impl Artifacts {
         let kind = kind.and_then(Value::as_str).filter(|kind| !kind.is_empty());
         let allowed = |row: &Value| row.text("botId") == Some(bot) && chat_id.is_none_or(|chat| row.text("chatId") == Some(chat));
         if let Some(folder) = query.filled("folder") {
-            return self.folder_page(cx, bot, chat_id, kind, folder, query.filled("cursor"), &allowed);
+            return self.folder_page(ws, bot, chat_id, kind, folder, query.filled("cursor"), &allowed);
         }
-        let mut inner = self.inner.lock();
-        let mut items = Vec::new();
-        let mut gone: HashSet<String> = HashSet::new();
-        for row in &inner.rows {
-            if !allowed(row) {
-                continue;
-            }
-            match inner.root(cx, row) {
-                Some(found) => items.push(found.1),
-                None => {
-                    gone.insert(row.text("id").unwrap_or("").to_owned());
-                }
-            }
-        }
-        if !gone.is_empty() {
-            inner.rows.retain(|row| !gone.contains(row.text("id").unwrap_or("")));
-            for id in &gone {
-                inner.dirty.retain(|dirty| dirty != id);
-                inner.deleted.push(id.clone());
-            }
-            inner.reindex();
-            inner.known = None;
-            inner.revision += 1;
-        }
-        drop(inner);
+        let items = self.present(ws, &allowed);
         let scope = json!([bot, chat_id.unwrap_or(""), kind.unwrap_or(""), ""]);
         let mut after: Option<(f64, String)> = None;
         if let Some(cursor) = query.filled("cursor") {
@@ -1080,10 +1094,56 @@ impl Artifacts {
         Ok(json!({"items": sorted, "nextCursor": next}))
     }
 
+    /// The rows that [`Inner::entry`] can come to for `id`, in their order, as an index of their own:
+    /// a lookup looks at files, and does so with this index free. It knows no pages, so what turns out
+    /// to be a page has none of its versions read.
+    fn near(&self, id: &str) -> Inner {
+        // A child id names the row of its shared folder.
+        let named = match id.strip_prefix("child:") {
+            Some(key) => from_key(key).and_then(|key| key.get(0)?.as_str().map(str::to_owned)),
+            None => Some(id.to_owned()),
+        };
+        let path = absolute_file_path(id);
+        let real = path.as_ref().and_then(|path| file_details(&path.to_string_lossy()));
+        let mut near = Inner::default();
+        {
+            let inner = self.inner.lock();
+            let at = |path: &Path| inner.by_path.get(path.to_string_lossy().as_ref()).into_iter().flatten().copied();
+            let mut places: BTreeSet<usize> = named.and_then(|id| inner.position.get(&id).copied()).into_iter().collect();
+            places.extend(path.iter().flat_map(|path| path.ancestors()).flat_map(at));
+            places.extend(real.iter().flat_map(|real| at(Path::new(&real.path))));
+            near.rows = places.into_iter().map(|place| inner.rows[place].clone()).collect();
+        }
+        near.reindex();
+        near
+    }
+
+    /// The files of the rows asked for that are still there. The rows of the others leave the index.
+    fn present(&self, ws: &Workspace, allowed: &dyn Fn(&Value) -> bool) -> Vec<Value> {
+        // The rows before the state: what a row names existed when it was recorded, so what a later
+        // state lacks has been deleted.
+        let rows: Vec<Arc<Value>> = self.inner.lock().rows.iter().filter(|row| allowed(row)).cloned().collect();
+        let state = ws.snapshot();
+        let cx = Ctx { ws, state: &state };
+        let mut items = Vec::new();
+        let mut gone = Vec::new();
+        for row in &rows {
+            match Inner::root(Some(&self.pages), &cx, row) {
+                Some(found) => items.push(found.1),
+                None => gone.push(row),
+            }
+        }
+        if !gone.is_empty() {
+            let written = self.inner.lock().prune(&gone);
+            items.extend(written.iter().filter_map(|row| Inner::root(Some(&self.pages), &cx, row)).map(|found| found.1));
+        }
+        items
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn folder_page(
         &self,
-        cx: &Ctx,
+        ws: &Workspace,
         bot: &str,
         chat_id: Option<&str>,
         kind: Option<&str>,
@@ -1108,28 +1168,31 @@ impl Artifacts {
             let Some(parsed) = parsed else { refuse!("Invalid artifact cursor.") };
             after = Some(parsed);
         }
-        let inner = self.inner.lock();
+        // The rows before the state, as in `present`.
+        let near = self.near(folder);
+        let state = ws.snapshot();
+        let cx = &Ctx { ws, state: &state };
         let chat = chat_id.and_then(|id| cx.chat(id));
         enum Parent {
-            Row(Value),
+            Row(Arc<Value>),
             Direct,
         }
-        let (base, parent) = match inner.entry(cx, folder, allowed, None) {
+        let (base, parent) = match near.entry(cx, folder, allowed, None) {
             Some((info, artifact)) if info.is_folder() => {
                 let id = artifact.text("id").unwrap_or("");
                 let row_id = match id.strip_prefix("child:") {
                     Some(key) => from_key(key).and_then(|key| key.get(0).and_then(Value::as_str).map(str::to_owned)).unwrap_or_default(),
                     None => id.to_owned(),
                 };
-                let row = inner.row_by_id(&row_id).cloned();
+                let row = near.row_by_id(&row_id).cloned();
                 // The shared folder itself is checked once for the whole page, not for each entry.
-                let root = row.as_ref().and_then(|row| inner.root(cx, row));
+                let root = row.as_ref().and_then(|row| Inner::root(near.pages(), cx, row));
                 match (row, root) {
                     (Some(row), Some(root)) if root.0.is_folder() => (PathBuf::from(&info.path), Parent::Row(row)),
                     _ => return Err(unavailable()),
                 }
             }
-            _ => match inner.direct(cx, folder, chat, Some(bot)) {
+            _ => match near.direct(cx, folder, chat, Some(bot)) {
                 Some((info, _)) if info.is_folder() => (PathBuf::from(info.path), Parent::Direct),
                 _ => return Err(unavailable()),
             },
@@ -1162,12 +1225,12 @@ impl Artifacts {
             }
             items.push(match &parent {
                 Parent::Row(row) => {
-                    let mut item = inner.describe(cx, row, &info);
+                    let mut item = Inner::describe(Some(&self.pages), cx, row, &info);
                     let rel = relative(Path::new(row.text("path").unwrap_or("")), Path::new(&info.path));
                     item.put("id", json!(format!("child:{}", as_key(&json!([row.text("id"), rel])))));
                     item
                 }
-                Parent::Direct => inner.direct_artifact(cx, &info, chat, Some(bot)),
+                Parent::Direct => Inner::direct_artifact(cx, &info, chat, Some(bot)),
             });
         }
         let remaining = names.len().saturating_sub(from + page.len());
