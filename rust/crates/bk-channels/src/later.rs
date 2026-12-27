@@ -142,9 +142,12 @@ fn append(state: &mut State, host: &str, turn: &str, chat: &str, replies: Vec<Ke
 }
 
 /// Notes on the record of a message what of its first answer goes out: the interim line `line`, or the reply. False
-/// when it went out before, and nothing when there is no record.
+/// when it went out before or the message was given up, and nothing when there is no record.
 fn mark_first(state: &mut State, turn: &str, line: Option<u64>) -> Option<bool> {
     let held = list_mut(state, ASKED).iter_mut().find(|held| held.text("turn") == Some(turn))?;
+    if held.yes("dropped") {
+        return Some(false);
+    }
     Some(match line {
         Some(at) => {
             let fresh = held.whole("told").is_none_or(|told| at as i64 >= told);
@@ -187,6 +190,12 @@ fn mark_owed(state: &mut State, mark: &str, theirs: impl Fn(&Value) -> bool) {
     if list(state, OWED).iter().any(|held| theirs(held) && !held.yes(mark)) {
         for held in list_mut(state, OWED).iter_mut().filter(|held| theirs(held)) {
             held.put(mark, true);
+            // The lines are kept only while the first answer may still go out.
+            if mark != "accepted"
+                && let Some(held) = held.as_object_mut()
+            {
+                held.shift_remove("lines");
+            }
         }
     }
 }
@@ -232,8 +241,9 @@ fn goes_on_with(state: &State, chat: &Chat, run: &str) -> Option<String> {
     let mut run = state.run(run)?;
     // A result's turn can start a helper, whose result starts another turn.
     for _ in 0..16 {
-        // What the person wrote to a helper themself is new work of theirs.
-        if run.extra.truthy("childFollowUp") {
+        // What was stopped sends nothing, nor does what it had started. What the person wrote to a helper themself is
+        // new work of theirs.
+        if run.status == "Stopped" || run.extra.truthy("childFollowUp") {
             return None;
         }
         let written = run_messages(chat, &run.id).into_iter().rev().find(|(_, message)| message.role == "user" && is_framed(message.words()));
@@ -246,16 +256,26 @@ fn goes_on_with(state: &State, chat: &Chat, run: &str) -> Option<String> {
 }
 
 /// Notes on a run which of its lines the other computer has or will get.
-pub(crate) fn note_handed(ws: &Workspace, run: &str, places: &[usize]) {
-    note_handed_in(&mut ws.write(), run, places);
-}
-
-fn note_handed_in(state: &mut State, run: &str, places: &[usize]) {
+pub(crate) fn note_handed(state: &mut State, run: &str, places: &[usize]) {
     if places.is_empty() {
         return;
     }
     if let Some(run) = state.run_mut(run) {
         run.extra.list_mut(HANDED_LINES).extend(places.iter().map(|place| json!(place)));
+    }
+}
+
+/// Saves the new lines of a message's first answer on its record. A turn can answer several messages, each with lines
+/// of its own, and a restart gives each its own again, numbered as before.
+pub(crate) fn note_lines(state: &mut State, key: &str, fresh: &[String]) {
+    let theirs = |held: &Value| held.text("key") == Some(key) && !held.yes("answered");
+    if fresh.is_empty() || !list(state, OWED).iter().any(theirs) {
+        return;
+    }
+    for held in list_mut(state, OWED).iter_mut().filter(|held| theirs(held)) {
+        let mut lines = held.list("lines").to_vec();
+        lines.extend(fresh.iter().map(|line| json!(line)));
+        held.put("lines", Value::Array(lines));
     }
 }
 
@@ -324,7 +344,7 @@ impl ChannelManager {
                     run: Some(run_id.to_owned()),
                 })
                 .collect();
-            note_handed_in(&mut state, run_id, &fresh.iter().map(|said| said.index).collect::<Vec<_>>());
+            note_handed(&mut state, run_id, &fresh.iter().map(|said| said.index).collect::<Vec<_>>());
             self.keep_for(&mut state, &host, &turn, chat_id, lines);
         }
         self.wake_later();
@@ -334,6 +354,10 @@ impl ChannelManager {
     fn late_destination(&self, state: &State, chat_id: &str, run_id: &str, finished: &Finished) -> Option<(String, String)> {
         let host = finished.channel.text("remoteHostId")?.to_owned();
         let turn = goes_on_with(state, state.chat(chat_id)?, run_id)?;
+        let given_up = |held: &Value| held.yes("cancelled") && held.text("turn") == Some(&turn) && held.text("host") == Some(&host);
+        if list(state, OWED).iter().any(given_up) {
+            return None;
+        }
         // Not the message's own turn when the other computer gave that message up, nor a second turn of a message that
         // reached here twice (a restart while it was being taken in).
         let unwanted = finished.users.iter().any(|(id, _)| *id == turn)
@@ -419,6 +443,10 @@ impl ChannelManager {
         if row.asker.is_none() {
             record.put("answered", true);
         }
+        // Given up while it was on its way in.
+        if row.status == "cancelled" {
+            record.put("cancelled", true);
+        }
         let saved = list_mut(&mut state, OWED);
         saved.retain(|held| held.whole("at").is_some_and(|at| now - at < ASKED_KEEP_MS));
         saved.push(record);
@@ -436,10 +464,10 @@ impl ChannelManager {
         remove_where(&mut ws.write(), OWED, |held| held.text("key") == Some(key));
     }
 
-    /// The other computer gave this message up: nothing of it goes, and nothing is looked for after a restart.
+    /// The other computer gave this message up: nothing of it goes, and no result that comes for it later.
     pub(crate) fn drop_turn(&self, ws: &Workspace, host: &str, turn: &str, key: &str) {
         let mut state = ws.write();
-        remove_where(&mut state, OWED, |held| held.text("key") == Some(key));
+        mark_owed(&mut state, "cancelled", |held| held.text("key") == Some(key));
         remove_where(&mut state, WAITING, |held| held.text("host") == Some(host) && held.text("turn") == Some(turn));
         self.wake_later();
     }
@@ -488,17 +516,21 @@ impl ChannelManager {
             let mut remote = self.remote.lock();
             for held in &owed {
                 let (key, chat) = (text(held, "key"), text(held, "chat"));
+                let cancelled = held.yes("cancelled");
                 let row = RemoteRow {
                     id: text(held, "turn"),
                     fingerprint: held.text("fingerprint").map(str::to_owned),
                     chat_id: chat.clone(),
-                    status: "working".into(),
+                    status: if cancelled { "cancelled" } else { "working" }.into(),
+                    lines: held.list("lines").iter().filter_map(Value::as_str).map(str::to_owned).collect(),
                     interim_messages: held.yes("interim"),
                     updated_at: now,
-                    asker: Some(Asker { host: text(held, "host"), heard: unheard, lines: 0, reply: false }),
+                    asker: (!cancelled).then(|| Asker { host: text(held, "host"), heard: unheard, lines: 0, reply: false }),
                     ..RemoteRow::default()
                 };
-                remote.queue.entry(chat).or_default().push(key.clone());
+                if !cancelled {
+                    remote.queue.entry(chat).or_default().push(key.clone());
+                }
                 remote.rows.insert(key, row);
             }
         }

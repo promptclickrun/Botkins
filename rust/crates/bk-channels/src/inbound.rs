@@ -656,7 +656,8 @@ impl ChannelManager {
             let send_lines = async {
                 let mut at = 0;
                 while let Some(line) = arriving.recv().await {
-                    if !cancel.is_cancelled() && may_send() && manager.claim_first(&ws, &turn, Some(at)).await {
+                    // Looked at again after the claim: the message can be given up while that is saved.
+                    if !cancel.is_cancelled() && may_send() && manager.claim_first(&ws, &turn, Some(at)).await && !cancel.is_cancelled() {
                         manager.send_remote_text(&conn, &to, &line, "interim_sent", "").await;
                     }
                     at += 1;
@@ -678,7 +679,7 @@ impl ChannelManager {
                 Ok(answer) => {
                     hands_over = answer.hands_over;
                     let fresh = manager.claim_first(&ws, &turn, None).await;
-                    if fresh && !answer.silent && !js::trim(&answer.reply).is_empty() && may_send() {
+                    if fresh && !cancel.is_cancelled() && !answer.silent && !js::trim(&answer.reply).is_empty() && may_send() {
                         manager.send_remote_text(&conn, &to, &answer.reply, "reply_sent", &answer.turn_id).await;
                     }
                 }
@@ -806,23 +807,26 @@ impl ChannelManager {
     /// Keeps the new interim lines of a turn that runs here for another computer, which sends them
     /// when it asks how the turn is doing, or, when it no longer asks, gets them handed over.
     fn keep_remote_lines(&self, ws: &Arc<Workspace>, chat_id: &str, run_id: &str, finished: &Finished) {
-        let mut remote = self.remote.lock();
-        let matched = matching_rows(&remote, chat_id, finished);
-        if matched.is_empty() {
-            drop(remote);
+        let none = matching_rows(&self.remote.lock(), chat_id, finished).is_empty();
+        if none {
             self.keep_late_lines(ws, chat_id, run_id, finished);
             return;
         }
-        // The turn that gets the reply gets the lines too.
-        let Some(primary) = still_active(&remote, matched).pop() else { return };
-        let Some(row) = remote.rows.get_mut(&primary).filter(|row| row.interim_messages) else { return };
-        let fresh = self.take_fresh_interims(chat_id, run_id, &finished.said);
-        for said in &fresh {
-            row.lines.push(self.scrub_text(js::trim(&said.text)));
+        {
+            // The lines and whose they are are saved in one change.
+            let mut state = ws.write();
+            let mut remote = self.remote.lock();
+            // The turn that gets the reply gets the lines too.
+            let Some(primary) = still_active(&remote, matching_rows(&remote, chat_id, finished)).pop() else { return };
+            let Some(row) = remote.rows.get_mut(&primary).filter(|row| row.interim_messages) else { return };
+            let fresh = self.take_fresh_interims(chat_id, run_id, &finished.said);
+            let lines: Vec<String> = fresh.iter().map(|said| self.scrub_text(js::trim(&said.text))).collect();
+            row.lines.extend(lines.iter().cloned());
+            row.updated_at = now_ms();
+            drop(remote);
+            later::note_handed(&mut state, run_id, &fresh.iter().map(|said| said.index).collect::<Vec<_>>());
+            later::note_lines(&mut state, &primary, &lines);
         }
-        row.updated_at = now_ms();
-        drop(remote);
-        later::note_handed(ws, run_id, &fresh.iter().map(|said| said.index).collect::<Vec<_>>());
         self.wake_later();
     }
 
@@ -963,7 +967,7 @@ impl ChannelManager {
     }
 
     /// Brings a turn that was saved over a restart up to what its chat says: the lines the other computer has or will get
-    /// keep their places, and a turn that is over has its answer. Nothing to do while its message waits or is worked on.
+    /// are not said again, and a turn that is over has its answer. Nothing to do while its message waits.
     pub(crate) fn catch_up_remote_turn(&self, state: &mut State, key: &str) {
         let waiting = self.remote.lock().rows.get(key).filter(|row| row.status == "working").map(|row| (row.chat_id.clone(), row.id.clone()));
         let Some((chat_id, turn)) = waiting else { return };
@@ -977,21 +981,8 @@ impl ChannelManager {
         let Some(run_id) = run else { return };
         let works = state.run(&run_id).is_some_and(Run::is_working);
         let Some(finished) = self.finished_in(state, &chat_id, &run_id) else { return };
-        {
-            let mut remote = self.remote.lock();
-            if let Some(primary) = matching_rows(&remote, &chat_id, &finished).pop() {
-                let mut sent = self.sent_interims.lock();
-                let handed: Vec<String> = finished
-                    .said
-                    .iter()
-                    .filter(|said| finished.handed.contains(&said.index) && sent.insert((chat_id.clone(), run_id.clone(), said.index)))
-                    .map(|said| self.scrub_text(js::trim(&said.text)))
-                    .collect();
-                if let Some(row) = remote.rows.get_mut(&primary) {
-                    row.lines.extend(handed);
-                }
-            }
-        }
+        // What the other computer has or will get is in no reply.
+        self.sent_interims.lock().extend(finished.handed.iter().map(|place| (chat_id.clone(), run_id.clone(), *place)));
         if !works {
             self.answer_waiting(state, &chat_id, &run_id, &finished);
         }

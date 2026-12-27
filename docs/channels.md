@@ -94,9 +94,9 @@ If Messages runs on your Mac, you can assign a primary bot that runs on another 
 **Long turns.** A turn on the other computer has no time limit. While that computer says the bot is working, the Mac keeps asking, less often the longer it takes (every 15 seconds at most).
 
 - If the Mac can't reach that computer for 10 minutes, or restarts in the middle of a turn, it stops asking and cancels nothing. The bot's computer hands the reply over (`channel.later`) once the Mac hasn't asked for a minute, or a few minutes after the Mac can be reached again. It is sent once.
-- If the bot's computer restarts, it still knows which of the Mac's messages aren't answered yet, for up to 3 days. A reply that was ready is handed over when it starts, one written after that reaches the Mac too, and each is sent once.
+- If the bot's computer restarts, it still knows which of the Mac's messages aren't answered yet, for up to 3 days. A reply that was ready is handed over when it starts, and each is sent once. A turn that a crash or power cut interrupted goes on, and its reply reaches the Mac too. Quitting or updating Botkins there stops the turns it is working on for the Mac.
 - The replies of a conversation arrive in the order of its messages. A reply that is ready waits until the one before it has arrived.
-- Nothing more of a stopped turn is sent, including updates it wrote that hadn't gone out yet.
+- Nothing more of a stopped turn is sent, including updates it wrote that hadn't gone out yet and later results of work it had started. The same holds for a message the Mac gave up, for example because you paused the connection while it waited for the answer.
 - Stopping the turn, pausing the connection or removing it cancels it. A turn whose chat was deleted, or whose waiting message was taken back, ends too.
 - With an older version on the bot's computer, a Mac that restarts in the middle of a turn, or can't reach that computer for 10 minutes, doesn't get the reply.
 
