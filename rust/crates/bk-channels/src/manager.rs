@@ -1316,6 +1316,8 @@ pub(crate) fn same_bytes(a: &[u8], b: &[u8]) -> bool {
 impl Feature for ChannelManager {
     fn migrate(&self, state: &mut State) {
         self.refresh(state);
+        // Before any computer can ask after them.
+        self.restore_owed(state);
     }
 
     fn start(&self, ws: &Arc<Workspace>) {

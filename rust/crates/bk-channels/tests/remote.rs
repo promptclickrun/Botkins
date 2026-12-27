@@ -18,7 +18,7 @@ use bk_channels::{
     inbound::Outcome,
     remote_bridge::{OFFLINE_CODE, PeerHost, PeerRemoteTurns, Peers, Timing},
 };
-use bk_core::{Begin, Channels, Event as Host, QUEUES, Turn};
+use bk_core::{Begin, Channels, Event as Host, Feature, QUEUES, Turn};
 use bk_state::{Bot, Message, Run};
 use common::world::{Recording, World};
 use parking_lot::Mutex;
@@ -1086,6 +1086,134 @@ async fn replies_do_not_wait_for_ever_nor_without_end() {
     pair.to_mac.down.store(false, Ordering::SeqCst);
     assert_eq!(pair.sends(2).await, [FIRST, "Result 102."], "the ones that waited too long are dropped");
     assert_eq!(waiting(&pair.bot), 0);
+}
+
+// ── an answer that was ready when the agent's computer restarted ───────────────────────────────
+
+/// Waits until a turn's answer is taken in.
+async fn answered(world: &World, run: &str) {
+    until("the answer is taken in", || world.ws.read().run(run).is_some_and(|held| held.extra.truthy("channelSent"))).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_that_was_ready_when_the_agent_restarted_arrives_once_and_in_order() {
+    // The computer with the channel is still asking when the other one is back, or has stopped by then.
+    for still_asking in [true, false] {
+        let timing = Timing { offline_ms: if still_asking { 60_000 } else { 100 }, ..quick() };
+        let mut pair = Pair::timed(timing, json!({"interimMessages": true})).await;
+        let outcome = pair.say("u", None, "go").await;
+        let chat = chat_of(&pair.bot);
+        pair.cut(true);
+        line(&pair.bot, &chat, "run-1", "One.");
+        says(&pair.bot, &chat, "run-1", FIRST, false);
+        ends(&pair.bot, &chat, "run-1", "Completed");
+        answered(&pair.bot, "run-1").await;
+        let mut pending = outcome.pending;
+        if !still_asking {
+            pending.take().expect("a remote turn").await.expect("it gave up");
+        }
+        pair.restart_bot().await;
+        pair.cut(false);
+        // A result that comes after the restart goes after what was ready before it.
+        late(&pair.bot, &chat, "late-1", "run-1", "Here it is.");
+        assert_eq!(pair.sends(3).await, ["One.", FIRST, "Here it is."], "still asking: {still_asking}");
+        if let Some(pending) = pending {
+            pending.await.expect("it ended");
+        }
+        until("nothing waits", || waiting(&pair.bot) == 0).await;
+        // Once more, to find nothing left of it.
+        pair.restart_bot().await;
+        a_while().await;
+        assert_eq!((pair.sent().len(), waiting(&pair.bot)), (3, 0), "still asking: {still_asking}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_that_arrived_is_not_sent_again_after_the_agent_restarted() {
+    // The agent's computer hears that it arrived, or that word is lost.
+    for heard in [true, false] {
+        let mut pair = Pair::new(json!({})).await;
+        pair.to_bot.deaf.store(!heard, Ordering::SeqCst);
+        pair.exchange("u", None, "run-1", FIRST).await;
+        pair.restart_bot().await;
+        if !heard {
+            until("it was offered", || pair.to_mac.handed() == 1).await;
+        }
+        until("nothing waits", || waiting(&pair.bot) == 0).await;
+        a_while().await;
+        assert_eq!((pair.sent(), pair.to_mac.handed()), (vec![FIRST.to_owned()], usize::from(!heard)), "heard: {heard}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_was_stopped_or_given_up_is_not_answered_after_the_agent_restarted() {
+    for what in ["stopped", "given up", "cancelled when it was ready", "chat deleted"] {
+        let mut pair = Pair::timed(Timing { offline_ms: 60_000, ..quick() }, json!({})).await;
+        let outcome = pair.say("u", None, "go").await;
+        let chat = chat_of(&pair.bot);
+        pair.cut(true);
+        if what == "given up" {
+            // The cancel doesn't get there.
+            pair.mac.manager.pause(&pair.mac.ws, &json!(pair.connection)).await.expect("paused");
+            pair.mac.manager.resume(&pair.mac.ws, &json!(pair.connection)).await.expect("resumed");
+        }
+        says(&pair.bot, &chat, "run-1", FIRST, false);
+        ends(&pair.bot, &chat, "run-1", if what == "stopped" { "Stopped" } else { "Completed" });
+        if what != "stopped" {
+            answered(&pair.bot, "run-1").await;
+        }
+        if what == "cancelled when it was ready" {
+            let turn = pair.bot.ws.read().chat(&chat).and_then(|held| held.extra.at("channel").text("later").map(str::to_owned)).expect("the turn");
+            let cancel = json!({"id": turn});
+            pair.bot.manager.receive_remote_turn(&pair.bot.ws, &seen("mac", "bot"), "channel.cancel", &cancel).await.expect("cancelled");
+        }
+        if what == "chat deleted" {
+            let mut state = pair.bot.ws.write();
+            Feature::chats_go(&*pair.bot.manager, &pair.bot.ws, &mut state, std::slice::from_ref(&chat));
+            state.remove_chat(&chat);
+        }
+        pair.restart_bot().await;
+        pair.cut(false);
+        outcome.pending.expect("a remote turn").await.expect("it ended");
+        until("nothing waits", || waiting(&pair.bot) == 0).await;
+        a_while().await;
+        // Only the computer with the channel knows of the one that it gave up, so that one is offered and refused.
+        assert_eq!((pair.sent(), pair.to_mac.handed() > 0), (vec![], what == "given up"), "{what}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn answers_that_were_ready_keep_their_order_over_a_restart_of_the_agent() {
+    let mut pair = Pair::timed(soon(), json!({})).await;
+    let first = pair.say("u", None, "go").await;
+    let second = pair.say("u", None, "and then").await;
+    pair.cut(true);
+    for outcome in [first, second] {
+        outcome.pending.expect("a remote turn").await.expect("it gave up");
+    }
+    for (run, reply) in [("run-1", "One."), ("run-2", "Two.")] {
+        finish(&pair.bot, run, Some(reply)).await;
+        answered(&pair.bot, run).await;
+    }
+    pair.restart_bot().await;
+    pair.cut(false);
+    assert_eq!(pair.sends(2).await, ["One.", "Two."]);
+}
+
+#[tokio::test]
+async fn a_message_sent_again_after_a_restart_gets_the_saved_answer_and_no_second_turn() {
+    let world = World::new();
+    let mut payload = submit(ID, "hello");
+    payload.put("later", true);
+    payload.put("handOver", true);
+    ask(&world, "channel.submit", &payload).await.expect("accepted");
+    finish(&world, "run-1", Some(FIRST)).await;
+    let dir = world.stopped().await;
+    let again = World::on(dir, |_| {});
+    let answer = json!({"status": "done", "reply": FIRST, "turnId": "run-1", "handOver": true});
+    assert_eq!(ask(&again, "channel.submit", &payload).await, Ok(answer.clone()));
+    assert_eq!(ask(&again, "channel.status", &json!({"id": ID})).await, Ok(answer));
+    assert!(again.engine.submits.lock().is_empty());
 }
 
 // ── a turn that takes long, and a computer that goes away ──────────────────────────────────────

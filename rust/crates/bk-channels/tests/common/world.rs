@@ -218,6 +218,8 @@ impl World {
         change(&mut ports);
         let mut registry = bk_core::Registry::default();
         let manager = bk_channels::install(&ws, &mut registry, ports);
+        // As the host does: every feature goes through what it keeps before any starts.
+        manager.migrate(&mut ws.write());
         manager.start(&ws);
         Self { ws, manager, engine, vault, sent, alerts, dir, ticks: AtomicUsize::new(0) }
     }

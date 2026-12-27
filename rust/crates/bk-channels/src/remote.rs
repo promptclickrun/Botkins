@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
 use crate::{
+    later,
     manager::{Asker, ChannelManager, RemoteRow},
     security::{frame_channel_message, frame_owner_message},
     types::{clean_string, normalize_inbound_event},
@@ -249,6 +250,7 @@ impl ChannelManager {
 
         if operation == "channel.cancel" {
             let mut stop_chat = None;
+            let mut forgotten = false;
             let status = {
                 let mut remote = self.remote.lock();
                 match remote.rows.get_mut(&key) {
@@ -274,9 +276,16 @@ impl ChannelManager {
                         }
                         "cancelled".to_owned()
                     }
-                    Some(row) => row.status.clone(),
+                    // Over already, and given up over there: nothing of it is handed over.
+                    Some(row) => {
+                        forgotten = row.asker.take().is_some();
+                        row.status.clone()
+                    }
                 }
             };
+            if forgotten {
+                later::save_owed(&mut ws.write(), &self.remote.lock());
+            }
             if let Some(chat) = stop_chat {
                 let _ = ws.engine().stop(ws, &chat, Map::new()).await;
             }
@@ -285,15 +294,19 @@ impl ChannelManager {
 
         if operation == "channel.status" {
             self.end_lost_turn(ws, &key);
-            let mut remote = self.remote.lock();
-            let Some(row) = remote.rows.get_mut(&key) else { return Err(Error::new("Unknown remote channel turn.")) };
-            if let Some(asker) = &mut row.asker {
-                asker.heard = Instant::now();
+            let (answer, arrived) = {
+                let mut remote = self.remote.lock();
+                let Some(row) = remote.rows.get_mut(&key) else { return Err(Error::new("Unknown remote channel turn.")) };
+                if let Some(asker) = &mut row.asker {
+                    asker.heard = Instant::now();
+                }
+                let arrived = payload.yes("got") && !active(row) && row.asker.take().is_some();
+                (snapshot(row), arrived)
+            };
+            if arrived {
+                later::save_owed(&mut ws.write(), &self.remote.lock());
             }
-            if payload.yes("got") && !active(row) {
-                row.asker = None;
-            }
-            return Ok(snapshot(row));
+            return Ok(answer);
         }
 
         // channel.submit

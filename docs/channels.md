@@ -94,6 +94,7 @@ If Messages runs on your Mac, you can assign a primary bot that runs on another 
 **Long turns.** A turn on the other computer has no time limit. While that computer says the bot is working, the Mac keeps asking, less often the longer it takes (every 15 seconds at most).
 
 - If the Mac can't reach that computer for 10 minutes, or restarts in the middle of a turn, it stops asking and cancels nothing. The bot's computer hands the reply over (`channel.later`) once the Mac hasn't asked for a minute, or a few minutes after the Mac can be reached again. It is sent once.
+- If the bot's computer restarts before the Mac has a reply that was ready, it keeps the reply for up to 3 days and hands it over when it starts again. It is sent once.
 - Stopping the turn, pausing the connection or removing it cancels it. A turn whose chat was deleted, or whose waiting message was taken back, ends too.
 - With an older version on the bot's computer, a Mac that restarts in the middle of a turn, or can't reach that computer for 10 minutes, doesn't get the reply.
 

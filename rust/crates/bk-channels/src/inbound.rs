@@ -900,8 +900,13 @@ impl ChannelManager {
             if !self.finish_remote_turn(chat_id, run_id, &finished) {
                 self.keep_late_reply(ws, chat_id, run_id, &finished);
             } else {
-                if let Some(run) = ws.write().run_mut(run_id) {
-                    run.extra.put(later::ANSWERED, true);
+                {
+                    let mut state = ws.write();
+                    if let Some(run) = state.run_mut(run_id) {
+                        run.extra.put(later::ANSWERED, true);
+                    }
+                    // Saved until the other computer says that it has it: this one may restart first.
+                    later::save_owed(&mut state, &self.remote.lock());
                 }
                 self.wake_later();
             }

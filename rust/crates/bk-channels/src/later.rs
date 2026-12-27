@@ -8,8 +8,9 @@
 //! with, never a destination: the computer with the channel keeps its own record of the messages it gave out and sends
 //! to where that message came from, so a conversation that never wrote can't be written to.
 //!
-//! The first answer goes this way only when nobody has asked for it in a while, and the computer with the channel
-//! keeps what it has of it, so none of it is sent twice. It takes none while it still asks.
+//! The first answer goes this way only when nobody has asked for it in a while, or when the bot's computer restarted
+//! before it heard that the answer arrived. The computer with the channel keeps what it has of it, so none of it is
+//! sent twice. It takes none while it still asks.
 //!
 //! Nothing is asked of anybody while no reply waits. A version from before this neither says that it takes later
 //! replies (`later` of `channel.submit`) or the first answer (`handOver`) nor sends any.
@@ -31,8 +32,8 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     audit::Record,
     inbound::{Finished, run_messages},
-    manager::{ChannelManager, RemoteRow, Reply},
-    remote::{RemotePeer, TURN_ID},
+    manager::{Asker, ChannelManager, Remote, RemoteRow, Reply},
+    remote::{RemotePeer, TURN_ID, active},
     remote_bridge::{OFFLINE_CODE, RemoteTurns},
     security::is_framed,
     types::interim_sends_live,
@@ -42,6 +43,9 @@ use crate::{
 const WAITING: &str = "channelLater";
 const WAITING_KEEP_MS: i64 = 3 * 24 * 60 * 60_000;
 const MOST_WAITING: usize = 100;
+/// On the bot's computer, a key of the state: the turns that are over, whose first answer the computer with the channel
+/// hasn't said it has and that isn't in [`WAITING`] either. Saved, so that a restart here loses none of them.
+const OWED: &str = "channelOwed";
 
 /// On the computer with the channel, a key of the state: the messages it gave to bots elsewhere, oldest first.
 const ASKED: &str = "channelAsked";
@@ -124,6 +128,27 @@ fn append(state: &mut State, host: &str, turn: &str, chat: &str, replies: Vec<Ke
     }
     let over = waiting.len().saturating_sub(MOST_WAITING);
     waiting.drain(..over);
+}
+
+/// Brings [`OWED`] in line with the rows: a turn that is over and still owes its answer is saved, and one that no
+/// longer does is taken off. The state is taken before the rows.
+pub(crate) fn save_owed(state: &mut State, remote: &Remote) {
+    let owed = |row: &RemoteRow| !active(row) && row.owes();
+    let mut saved = list(state, OWED).to_vec();
+    saved.retain(|held| held.text("key").and_then(|key| remote.rows.get(key)).is_some_and(owed));
+    for (key, row) in &remote.rows {
+        let Some(asker) = row.asker.as_ref().filter(|_| owed(row)) else { continue };
+        if !saved.iter().any(|held| held.text("key") == Some(key)) {
+            saved.push(json!({
+                "key": key, "turn": row.id, "fingerprint": row.fingerprint, "chat": row.chat_id, "host": asker.host,
+                "status": row.status, "reply": row.reply, "lines": row.lines, "silent": row.silent, "error": row.error,
+                "turnId": row.turn_id, "handed": asker.lines as i64, "at": row.updated_at,
+            }));
+        }
+    }
+    if saved != list(state, OWED) {
+        *list_mut(state, OWED) = saved;
+    }
 }
 
 /// Notes on the record of a message what of its first answer goes out: the interim line `line`, or the reply. False
@@ -278,13 +303,15 @@ impl ChannelManager {
     fn keep_for(&self, ws: &Workspace, host: &str, turn: &str, chat: &str, replies: Vec<Kept>) {
         {
             let mut state = ws.write();
-            for row in self.remote.lock().rows.values_mut() {
+            let mut remote = self.remote.lock();
+            for row in remote.rows.values_mut() {
                 if row.id == turn && row.asker.as_ref().is_some_and(|asker| asker.host == host) {
                     let owed = row.take_owed();
                     append(&mut state, host, turn, &row.chat_id, owed);
                 }
             }
             append(&mut state, host, turn, chat, replies);
+            save_owed(&mut state, &remote);
         }
         self.wake_later();
     }
@@ -307,6 +334,7 @@ impl ChannelManager {
                 let owed = row.take_owed();
                 append(&mut state, &host, &row.id, &row.chat_id, owed);
             }
+            save_owed(&mut state, &remote);
         }
         let remote = self.remote.lock();
         remote.rows.values().filter(|row| row.owes()).filter_map(|row| row.asker.as_ref()).map(|asker| quiet.saturating_sub(asker.heard.elapsed())).min()
@@ -315,6 +343,43 @@ impl ChannelManager {
     /// Chats that are deleted take their waiting replies with them.
     pub(crate) fn forget_late_replies(&self, state: &mut State, chats: &[String]) {
         remove_where(state, WAITING, |held| chats.iter().any(|chat| held.text("chat") == Some(chat)));
+        let mut remote = self.remote.lock();
+        for row in remote.rows.values_mut().filter(|row| !active(row) && chats.contains(&row.chat_id)) {
+            row.asker = None;
+        }
+        save_owed(state, &remote);
+    }
+
+    /// Takes up [`OWED`] of the last run of this computer. The other one may have stopped asking, so each answer waits to
+    /// be handed over at once, in the order it was saved and before anything newer. Its row is back for a computer that
+    /// still asks, or that sends the message again.
+    pub(crate) fn restore_owed(&self, state: &mut State) {
+        let Some(saved) = state.remove_key(OWED) else { return };
+        let now = now_ms();
+        let mut remote = self.remote.lock();
+        for held in saved.as_array().into_iter().flatten() {
+            let Some(at) = held.whole("at").filter(|at| now - at < WAITING_KEEP_MS) else { continue };
+            let text = |key: &str| held.text(key).unwrap_or_default().to_owned();
+            let host = text("host");
+            let lines = held.whole("handed").and_then(|lines| usize::try_from(lines).ok()).unwrap_or(0);
+            let mut row = RemoteRow {
+                id: text("turn"),
+                fingerprint: held.text("fingerprint").map(str::to_owned),
+                chat_id: text("chat"),
+                status: text("status"),
+                reply: text("reply"),
+                lines: held.texts("lines").into_iter().map(str::to_owned).collect(),
+                silent: held.yes("silent"),
+                error: text("error"),
+                turn_id: text("turnId"),
+                updated_at: at,
+                asker: Some(Asker { host: host.clone(), heard: tokio::time::Instant::now(), lines, reply: false }),
+                ..RemoteRow::default()
+            };
+            let owed = row.take_owed();
+            append(state, &host, &row.id, &row.chat_id, owed);
+            remote.rows.insert(text("key"), row);
+        }
     }
 
     /// A computer just asked something: it is there, so what waits for it goes now.
