@@ -81,11 +81,21 @@ impl Versions {
         held.pages.entry(dir.to_path_buf()).or_insert(rows).clone()
     }
 
+    /// How often the chat's versions have been removed. Whoever puts a save off asks this while the
+    /// chat is still there, and gives it to [`Self::keep_asked`].
+    pub fn removals(&self, chat: &str) -> u32 {
+        self.held.lock().gone(&self.root.join(key(chat)))
+    }
+
     /// Keeps the file as the page's next version, unless it is the last one again, too large, or the
     /// chat is removed while it is at it. True when there is a new one.
     pub fn keep(&self, chat: &str, path: &str, time: i64) -> bool {
-        let chat_dir = self.root.join(key(chat));
-        let gone = self.held.lock().gone(&chat_dir);
+        self.keep_asked(chat, path, time, self.removals(chat))
+    }
+
+    /// [`Self::keep`] for a save asked for when the chat's [`Self::removals`] were these: nothing is
+    /// kept when the chat has gone since.
+    pub fn keep_asked(&self, chat: &str, path: &str, time: i64, removals: u32) -> bool {
         let Ok(file) = std::fs::File::open(path) else { return false };
         let mut bytes = Vec::new();
         if file.take(MAX_PAGE + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > MAX_PAGE {
@@ -96,7 +106,8 @@ impl Versions {
         // Read before taking the turn to write, which a chat that goes waits for.
         self.index(&dir);
         let _writing = self.writing.lock();
-        if self.held.lock().gone(&chat_dir) != gone {
+        // No chat goes while this has the turn to write.
+        if self.removals(chat) != removals {
             return false;
         }
         let mut rows = Vec::clone(&self.index(&dir));
@@ -273,6 +284,63 @@ mod tests {
             assert_eq!(versions.latest("chat", path), u32::from(kept));
             assert_eq!(Versions::new(root).latest("chat", path), u32::from(kept));
         }
+    }
+
+    #[test]
+    fn a_save_put_off_until_after_its_chat_went_keeps_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let page = dir.path().join("page.html");
+        let path = page.to_str().unwrap();
+        std::fs::write(&page, "<p>now</p>").unwrap();
+        let versions = Versions::new(dir.path().join("kept"));
+        let asked = versions.removals("chat");
+        versions.forget_chat("another");
+        assert!(versions.keep_asked("chat", path, 1, asked));
+        versions.forget_chat("chat");
+        assert!(!versions.keep_asked("chat", path, 2, asked));
+        assert_eq!(versions.latest("chat", path), 0);
+        // What is asked for afterwards is a new save.
+        assert!(versions.keep("chat", path, 3));
+    }
+
+    /// The write of the index stands on a pipe. Its second name, outside the chat's folder, lets the
+    /// test release the writer even if the folder has been taken from under it.
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_that_goes_while_its_version_is_written_keeps_nothing() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let page = dir.path().join("page.html");
+        let path = page.to_str().unwrap();
+        std::fs::write(&page, "<p>now</p>").unwrap();
+        let root = dir.path().join("kept");
+        let versions = Versions::new(root.clone());
+        let folder = versions.dir("chat", path);
+        std::fs::create_dir_all(&folder).unwrap();
+        let (partial, other) = (folder.join("index.partial"), dir.path().join("release"));
+        assert!(std::process::Command::new("mkfifo").arg(&partial).status().unwrap().success());
+        std::fs::hard_link(&partial, &other).unwrap();
+        std::thread::scope(|scope| {
+            let keeping = scope.spawn(|| versions.keep("chat", path, 1));
+            // The page's copy is written just before the index is.
+            while !folder.join("1.html").exists() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let (done, gone) = mpsc::channel();
+            let versions = &versions;
+            scope.spawn(move || {
+                versions.forget_chat("chat");
+                let _ = done.send(());
+            });
+            let early = gone.recv_timeout(Duration::from_millis(200));
+            std::io::copy(&mut std::fs::File::open(&other).unwrap(), &mut std::io::sink()).unwrap();
+            keeping.join().unwrap();
+            assert!(early.is_err(), "the chat went in the middle of a write");
+        });
+        assert_eq!(versions.latest("chat", path), 0);
+        assert_eq!(Versions::new(root).latest("chat", path), 0);
     }
 
     #[test]

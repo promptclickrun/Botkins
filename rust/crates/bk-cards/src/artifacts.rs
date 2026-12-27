@@ -215,8 +215,9 @@ struct Inner {
     replace: bool,
     revision: u64,
     known: Option<Arc<Known>>,
-    /// Pages just sent, as (chat, path, when), whose content `flush` keeps as a version.
-    sent: Vec<(String, String, i64)>,
+    /// Pages just sent, as (chat, path, when, the chat's removals then), whose content `flush` keeps
+    /// as a version.
+    sent: Vec<(String, String, i64, u32)>,
     pages: Option<Arc<Pages>>,
 }
 
@@ -529,8 +530,8 @@ impl Artifacts {
     pub fn flush(&self, ws: &Workspace) {
         let sent = std::mem::take(&mut self.inner.lock().sent);
         let mut kept = false;
-        for (chat, path, time) in sent {
-            kept |= self.pages.versions.keep(&chat, &path, time);
+        for (chat, path, time, removals) in sent {
+            kept |= self.pages.versions.keep_asked(&chat, &path, time, removals);
         }
         if kept {
             self.inner.lock().revision += 1;
@@ -651,7 +652,8 @@ impl Artifacts {
             && is_page(&info)
             && now_ms() - time < NEW_VERSION_MS
         {
-            inner.sent.push((chat.to_owned(), info.path.clone(), time));
+            // Asked now, with the chat there: it may go before `flush` gets to the save.
+            inner.sent.push((chat.to_owned(), info.path.clone(), time, self.pages.versions.removals(chat)));
         }
         let row = inner.rows[at].clone();
         Some(Inner::describe(inner.pages(), cx, &row, &info))

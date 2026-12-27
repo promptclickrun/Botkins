@@ -3,8 +3,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use bk_base::{Json, Value, json};
 use bk_cards::artifacts::{Artifacts, Ctx, Record};
 use bk_core::{Headless, Opening, Workspace};
@@ -97,6 +95,8 @@ mod stalled {
     use std::thread;
     use std::time::Duration;
 
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use sha2::{Digest as _, Sha256};
 
     use super::*;
@@ -255,7 +255,6 @@ mod stalled {
         let artifacts = Artifacts::new(&world.ws).unwrap();
         let shared = world.add(&artifacts, &world.dir.path().join("shared"), 1);
         let root = Path::new(shared.text("path").unwrap()).parent().unwrap().to_owned();
-        #[cfg(unix)]
         std::os::unix::fs::symlink(&root, root.join("alias")).unwrap();
         let only = |folder: &str| {
             let path = root.join(folder);
@@ -266,7 +265,6 @@ mod stalled {
         let through = URL_SAFE_NO_PAD.encode(json!([id(&shared), "inner/a.txt"]).to_string());
         assert_eq!(id(&only("shared/inner")), format!("child:{through}"));
         // Another name for where the shared folder is, as a system has for some, still finds it.
-        #[cfg(unix)]
         assert!(id(&only("alias/shared")).starts_with("child:"));
         assert_eq!(id(&only("loose")), root.join("loose/b.txt").to_string_lossy());
     }
