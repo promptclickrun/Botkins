@@ -35,3 +35,4 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }

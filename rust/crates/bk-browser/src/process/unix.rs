@@ -47,7 +47,7 @@ pub(crate) async fn spawn(executable: &Path, args: &[String], env: &[(String, St
         .envs(env.iter().map(|(key, value)| (key, value)))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true)
         .process_group(0);
     command
