@@ -117,11 +117,17 @@ impl RemoteRow {
 
 /// Adds to the replies that wait for the computer `host`, for the message `turn`.
 fn append(state: &mut State, host: &str, turn: &str, chat: &str, replies: Vec<Kept>) {
+    place(state, host, turn, chat, replies, |_, _| false);
+}
+
+/// The same, with each reply put before the first one that waits which it `precedes`.
+fn place(state: &mut State, host: &str, turn: &str, chat: &str, replies: Vec<Kept>, precedes: impl Fn(&Kept, &Value) -> bool) {
     let waiting = list_mut(state, WAITING);
     for reply in replies {
         if waiting.iter().any(|held| held.text("id") == Some(&reply.id)) {
             continue;
         }
+        let at = waiting.iter().position(|held| precedes(&reply, held)).unwrap_or(waiting.len());
         let mut row = json!({"id": reply.id, "host": host, "turn": turn, "chat": chat, "text": js::head(&reply.text, LONGEST_REPLY), "at": now_ms()});
         if reply.line {
             row.put("line", true);
@@ -135,7 +141,7 @@ fn append(state: &mut State, host: &str, turn: &str, chat: &str, replies: Vec<Ke
         if let Some(run) = reply.run {
             row.put("run", run);
         }
-        waiting.push(row);
+        waiting.insert(at, row);
     }
     let over = waiting.len().saturating_sub(MOST_WAITING);
     waiting.drain(..over);
@@ -253,6 +259,40 @@ fn goes_on_with(state: &State, chat: &Chat, run: &str) -> Option<String> {
         run = state.run(run.extra.text("childOf")?)?;
     }
     None
+}
+
+/// Where a piece of an answer goes among those of one message: the lines by their number, the reply, what came later.
+fn rank(first: bool, line: bool, number: usize) -> (u8, usize) {
+    match (first, line) {
+        (true, true) => (0, number),
+        (true, false) => (1, 0),
+        (false, _) => (2, 0),
+    }
+}
+
+/// Puts what a restart found of a message's first answer on the list before anything of a later message of its
+/// conversation, and before what came after it of its own. `asked` is the records of [`OWED`], oldest message first.
+fn place_recovered(state: &mut State, asked: &[Value], host: &str, turn: &str, chat: &str, replies: Vec<Kept>) {
+    let message = |turn: Option<&str>| asked.iter().position(|held| held.text("host") == Some(host) && held.text("turn") == turn);
+    let own = message(Some(turn));
+    place(state, host, turn, chat, replies, |reply, held| {
+        let number = held.whole("number").and_then(|number| usize::try_from(number).ok()).unwrap_or(0);
+        held.text("host") == Some(host)
+            && held.text("chat") == Some(chat)
+            && (message(held.text("turn")), rank(held.yes("first"), held.yes("line"), number)) > (own, rank(reply.first, reply.line, reply.number.unwrap_or(0)))
+    });
+}
+
+/// Notes that the reply of the turn `run`, which answered these messages too, went with a later one. They have their
+/// own lines and no reply of their own, also after a restart.
+pub(crate) fn note_joined(state: &mut State, keys: &[String], run: &str) {
+    let theirs = |held: &Value| held.text("key").is_some_and(|key| keys.iter().any(|joined| joined == key));
+    if keys.is_empty() || !list(state, OWED).iter().any(theirs) {
+        return;
+    }
+    for held in list_mut(state, OWED).iter_mut().filter(|held| theirs(held)) {
+        held.put("joined", run);
+    }
 }
 
 /// Notes on a run which of its lines the other computer has or will get.
@@ -517,18 +557,29 @@ impl ChannelManager {
             for held in &owed {
                 let (key, chat) = (text(held, "key"), text(held, "chat"));
                 let cancelled = held.yes("cancelled");
+                // Its turn is over, and the reply went with a later message.
+                let joined = held.text("joined");
+                let status = if cancelled {
+                    "cancelled"
+                } else if joined.is_some() {
+                    "done"
+                } else {
+                    "working"
+                };
                 let row = RemoteRow {
                     id: text(held, "turn"),
                     fingerprint: held.text("fingerprint").map(str::to_owned),
                     chat_id: chat.clone(),
-                    status: if cancelled { "cancelled" } else { "working" }.into(),
+                    status: status.into(),
+                    silent: joined.is_some(),
+                    turn_id: joined.unwrap_or_default().to_owned(),
                     lines: held.list("lines").iter().filter_map(Value::as_str).map(str::to_owned).collect(),
                     interim_messages: held.yes("interim"),
                     updated_at: now,
                     asker: (!cancelled).then(|| Asker { host: text(held, "host"), heard: unheard, lines: 0, reply: false }),
                     ..RemoteRow::default()
                 };
-                if !cancelled {
+                if status == "working" {
                     remote.queue.entry(chat).or_default().push(key.clone());
                 }
                 remote.rows.insert(key, row);
@@ -543,7 +594,7 @@ impl ChannelManager {
             for held in &owed {
                 let Some(row) = remote.rows.get_mut(&text(held, "key")).filter(|row| !active(row) && row.owes()) else { continue };
                 let replies = row.take_owed();
-                append(state, &text(held, "host"), &row.id, &row.chat_id, replies);
+                place_recovered(state, &saved, &text(held, "host"), &row.id, &row.chat_id, replies);
             }
         }
         self.take_up_results(state, &saved);

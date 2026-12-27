@@ -990,9 +990,8 @@ impl ChannelManager {
 
     /// [`Self::finish_remote_turn`] and what it means for what is saved, in one change.
     fn answer_waiting(&self, state: &mut State, chat_id: &str, run_id: &str, finished: &Finished) -> bool {
-        if !self.finish_remote_turn(chat_id, run_id, finished) {
-            return false;
-        }
+        let Some(joined) = self.finish_remote_turn(chat_id, run_id, finished) else { return false };
+        later::note_joined(state, &joined, run_id);
         if let Some(run) = state.run_mut(run_id) {
             run.extra.put(later::ANSWERED, true);
         }
@@ -1004,11 +1003,11 @@ impl ChannelManager {
 
     /// The turn of a chat that runs here for another computer's iMessage channel is over: its row
     /// takes the answer for the computer that asks after it. False when no message waits for it.
-    fn finish_remote_turn(&self, chat_id: &str, run_id: &str, finished: &Finished) -> bool {
+    fn finish_remote_turn(&self, chat_id: &str, run_id: &str, finished: &Finished) -> Option<Vec<String>> {
         let mut remote = self.remote.lock();
         let matched = matching_rows(&remote, chat_id, finished);
         if matched.is_empty() {
-            return false;
+            return None;
         }
         if let Some(queue) = remote.queue.get_mut(chat_id) {
             queue.retain(|key| !matched.contains(key));
@@ -1017,7 +1016,8 @@ impl ChannelManager {
             }
         }
         let active = still_active(&remote, matched);
-        let Some(primary) = active.last().cloned() else { return true };
+        let mut joined = Vec::new();
+        let Some(primary) = active.last().cloned() else { return Some(joined) };
         let now = now_ms();
         // One that a restart cut off and that doesn't go on has no answer.
         let failed = matches!(finished.status.as_str(), "Error" | "Interrupted") || !finished.error.is_empty();
@@ -1043,10 +1043,11 @@ impl ChannelManager {
                 } else {
                     row.status = "done".into();
                     row.silent = true;
+                    joined.push(key.clone());
                 }
             }
         }
-        let Some(row) = remote.rows.get_mut(&primary) else { return true };
+        let Some(row) = remote.rows.get_mut(&primary) else { return Some(joined) };
         let text = self.scrub_text(&self.reply_text(chat_id, run_id, &finished.said, row.interim_messages));
         row.turn_id = run_id.to_owned();
         row.updated_at = now;
@@ -1063,6 +1064,6 @@ impl ChannelManager {
             row.silent = text.is_empty();
             row.reply = text;
         }
-        true
+        Some(joined)
     }
 }
