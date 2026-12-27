@@ -13,7 +13,7 @@ mod session;
 pub use context::project_context;
 pub use harness::HARNESS_IDENTITY;
 pub use profile::{Family, ProgressStyle, PromptProfile, resolve_prompt_profile};
-pub use session::{SHELL_GUIDELINES, SHELL_SNIPPET, session_prompt, uses_patch};
+pub use session::{SHELL_GUIDELINES, SHELL_SNIPPET, native_session_prompt, session_prompt, uses_patch};
 
 /// Everything the prompt depends on. All text is used verbatim.
 #[derive(Clone, Debug, Default)]

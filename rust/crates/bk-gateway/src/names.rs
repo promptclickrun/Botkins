@@ -26,22 +26,42 @@ pub fn is_bridge_name(name: &str) -> bool {
     BRIDGE_NAME.is_match(name)
 }
 
-/// Renames `<from>_` to `<to>_` wherever a tool name can be: every string in the request.
-fn rename_strings(value: &mut Value, pattern: &Regex, from: &str, to: &str, code_mode: bool) {
-    match value {
-        Value::String(text) => {
-            if text.contains(&format!("{from}_")) {
-                *text = pattern.replace_all(text, format!("{to}_").as_str()).into_owned();
+/// Replace only this session's prefix, at a JavaScript (ASCII) word boundary. A literal match
+/// avoids building a new regular expression for each step of a chat.
+fn rename_prefix(text: &mut String, prefix: &str) {
+    if text.len() < prefix.len() {
+        return;
+    }
+    let mut renamed = String::new();
+    let mut at = 0;
+    for (start, _) in text.match_indices(prefix) {
+        if start > 0 {
+            let previous = text.as_bytes()[start - 1];
+            if previous.is_ascii_alphanumeric() || previous == b'_' {
+                continue;
             }
         }
-        Value::Array(items) => items.iter_mut().for_each(|item| rename_strings(item, pattern, from, to, code_mode)),
+        renamed.push_str(&text[at..start]);
+        renamed.push_str(STABLE_BRIDGE);
+        renamed.push('_');
+        at = start + prefix.len();
+    }
+    if at != 0 {
+        renamed.push_str(&text[at..]);
+        *text = renamed;
+    }
+}
+
+fn rename_strings(value: &mut Value, prefix: &str, execute: Option<&str>) {
+    match value {
+        Value::String(text) => rename_prefix(text, prefix),
+        Value::Array(items) => items.iter_mut().for_each(|item| rename_strings(item, prefix, execute)),
         Value::Object(fields) => {
-            let execute = format!("{from}_execute");
             for (key, field) in fields.iter_mut() {
-                if code_mode && key == "name" && field.as_str() == Some(execute.as_str()) {
+                if execute.is_some() && key == "name" && field.as_str() == execute {
                     *field = Value::from("execute");
                 } else {
-                    rename_strings(field, pattern, from, to, code_mode);
+                    rename_strings(field, prefix, execute);
                 }
             }
         }
@@ -54,9 +74,9 @@ pub fn to_model_names(body: &mut Value, bridge: &str, code_mode: bool) {
     if !is_bridge_name(bridge) {
         return;
     }
-    // The name is hex and a dash: it needs no escaping, and `\b` is JavaScript's (ASCII words).
-    let Ok(pattern) = Regex::new(&format!("(?-u:\\b){}_", regex::escape(bridge))) else { return };
-    rename_strings(body, &pattern, bridge, STABLE_BRIDGE, code_mode);
+    let prefix = format!("{bridge}_");
+    let execute = code_mode.then(|| format!("{prefix}execute"));
+    rename_strings(body, &prefix, execute.as_deref());
 }
 
 /// Splits `/b/<bridge>/<route>` into the bridge and the route; any other path has no bridge. A name

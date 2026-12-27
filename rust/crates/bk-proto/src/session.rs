@@ -130,7 +130,14 @@ pub mod ask {
     /// `{ accessToken, tokenType?, expiresIn? }` or null.
     pub const MCP_AUTH: &str = "mcp.auth";
     /// The chat's messages, for a session whose data is gone (`spec.history`): `{ sessionId }`.
+    /// With nativeHistory (bool), return the current prompt and, when true, the
+    /// authorized conversation since the workspace's compaction boundary.
+    /// Side questions and manual compaction include the last visible row (manual).
+    /// The reply is {messages, nativeSteps, truncated, access?, audience?, manual?, summary?, used?}. Steps are untrusted
+    /// candidates. An older peer returns just the original message array.
     pub const HISTORY: &str = "session.history";
+    /// Recheck a native snapshot before sending it: {sessionId, access}. Only true is permission.
+    pub const NATIVE_ACCESS: &str = "session.nativeAccess";
     /// Whether the turn's plugins may still run (`spec.pluginAuthorized`): `{ sessionId }`.
     pub const PLUGINS_ALLOWED: &str = "plugins.allowed";
     /// One MCP server's tools (its `tools/list`), for the `/` menu, through the workspace's own MCP
@@ -339,6 +346,10 @@ pub struct ToolCard {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Opened {
+    /// The session reconstructs earlier messages itself from the authorized workspace history.
+    /// Never also include the workspace's unverified transcript in the current user prompt.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub native_history: bool,
     /// Whether an earlier conversation was picked up.
     pub resumed: bool,
     /// The name runs record as their harness ("botkins").

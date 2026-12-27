@@ -1,10 +1,6 @@
-//! One chat on the engine: its engine session, its turns, and what a turn asks of the person.
-//!
-//! Follows `OpenCodeSession` of `providers/opencode/index.mjs` and `BotkinsSession` of
-//! `providers/botkins/default/index.mjs`, as one type. A turn has no time limit. It ends when the
-//! engine says it ended, when the person stops it, or when the engine or its session is really gone.
-//! Everything a turn shows goes out in the order it happened: [`Live::emit`](crate::turn::Live::emit)
-//! is a synchronous push into the workspace's ordered queue.
+//! A conversation and its turns, permissions, hooks and ordered workspace events.
+//! Botkins turns run in the native loop. The legacy session protocol is used only
+//! by callers that explicitly supply a separate engine.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -36,6 +32,14 @@ use crate::{
     wording::{BRAND, botkins_wording},
     workspace::Workspace,
 };
+
+#[path = "native/jobs.rs"]
+pub(crate) mod jobs;
+#[path = "native/mod.rs"]
+mod native;
+
+/// Synthesized by the Rust loop for receipt-verified context. Never a live tool id.
+pub(crate) const HISTORY_CALL_PREFIX: &str = "call_bk_history_";
 
 /// How long a stopped turn waits for the engine to say that it stopped.
 const STOP_WAIT: Duration = Duration::from_secs(10);
@@ -108,6 +112,8 @@ pub struct State {
     pub images: bool,
     pub plan_mode: bool,
     pub live: Live,
+    /// Accepted native follow-ups, drained between complete generations.
+    native_inbox: Option<Vec<Value>>,
     /// Botkins' tools that run now, by the engine's id for the call.
     pub running: HashMap<String, CancellationToken>,
     pub used: Instant,
@@ -177,6 +183,7 @@ impl Session {
                 images: true,
                 plan_mode: false,
                 live: Live::default(),
+                native_inbox: None,
                 running: HashMap::new(),
                 used: Instant::now(),
                 parked: None,
@@ -397,8 +404,16 @@ impl Session {
             }
             Value::Object(model)
         });
+        let native_history = self.host.upgrade().is_some_and(|host| host.rust_loop.is_some());
         Opened {
-            resumed: state.engine.is_some() && state.reused_warm || state.lost.is_empty() && state.engine.is_some(),
+            native_history,
+            resumed: if native_history {
+                state.spec.as_ref().is_some_and(|spec| {
+                    !spec.temporary && (spec.has_replies || spec.established || spec.more.get("nativeHistoryRequired").and_then(Value::as_bool) == Some(true))
+                })
+            } else {
+                state.engine.is_some() && (state.reused_warm || state.lost.is_empty())
+            },
             harness: "botkins".into(),
             model: model.unwrap_or(Value::Null),
             added: Some(state.added.clone()),
@@ -421,6 +436,17 @@ impl Session {
         self.lock().added = Added { skills, guidance, mode: mode.into() };
     }
 
+    // A session-end hook must run while the closing turn can still answer
+    // workspace calls. Keep only ordinary private chats in the native cache.
+    fn native_candidate(spec: &Spec) -> bool {
+        !spec.temporary
+            && !spec.sources_only
+            && !spec.unattended
+            && spec.bot_id.is_some()
+            && spec.more.get("sharedChat") != Some(&Value::Bool(true))
+            && !spec.plugin_hooks.iter().any(|name| name == "onSessionEnd")
+    }
+
     /// Whether a parked session can take the next turn's spec without being opened again.
     pub fn can_reuse(&self, next: &Spec, generation: Option<u64>) -> bool {
         let state = self.lock();
@@ -430,13 +456,25 @@ impl Session {
             && state.parked.is_some()
             && !state.sending
             && !state.release_after_turn
-            && state.engine.is_some()
             && spec.bot_id == next.bot_id
             && spec.folder == next.folder
             && spec.sources_only == next.sources_only
             && spec.code_mode == next.code_mode
-            && generation.is_some()
-            && state.generation == generation
+            && if self.host.upgrade().is_some_and(|host| host.rust_loop.is_some()) {
+                (next.established || next.has_replies)
+                    && Self::native_candidate(next)
+                    && spec.approval == next.approval
+                    && spec.profile_tools == next.profile_tools
+                    && spec.shell_home == next.shell_home
+                    && spec.native_plan == next.native_plan
+                    && spec.coding == next.coding
+                    && spec.autonomous == next.autonomous
+                    && spec.plugin_revision == next.plugin_revision
+                    && spec.plugin_hooks == next.plugin_hooks
+                    && spec.plugins == next.plugins
+            } else {
+                state.engine.is_some() && generation.is_some() && state.generation == generation
+            }
     }
 
     /// Binds a parked session to a follow-up turn's spec without rewriting what didn't change.
@@ -451,7 +489,8 @@ impl Session {
         }
         let policy = spec.claude_policy.clone();
         state.spec = Some(spec);
-        state.needs_sync = true;
+        state.needs_sync = state.engine.is_some();
+        state.stop_requested = false;
         state.reused_warm = true;
         state.resumed = true;
         state.used = Instant::now();
@@ -521,12 +560,29 @@ impl Session {
         let host = self.host()?;
         let _work = self.work.lock().await;
         let _busy = host.busy();
+        if host.rust_loop.is_some() {
+            return host.gateway_address().await.map(|_| ());
+        }
         self.ensure_engine_session(&host).await.map(|_| ())
     }
 
     /// The engine's session, opened on first need: a session that is only opened costs nothing.
     pub(crate) async fn ensure_engine_session(self: &Arc<Self>, host: &Arc<Host>) -> Outcome<String> {
-        let server = host.server().await?;
+        let (server, first) = self.server_for_session(host).await?;
+        self.ensure_on(host, &server, first).await
+    }
+
+    async fn server_for_session(&self, host: &Arc<Host>) -> Outcome<(Arc<Server>, Option<Vec<Connection>>)> {
+        if let Some(server) = host.running() {
+            return Ok((server, None));
+        }
+        let spec = self.spec().ok_or_else(|| Failure::new("This conversation isn't open."))?;
+        let first = host.gateway.connections(&self.selection(&spec.model)).await?;
+        let server = host.server_for(Some(&first)).await?;
+        Ok((server, Some(first)))
+    }
+
+    async fn ensure_on(self: &Arc<Self>, host: &Arc<Host>, server: &Arc<Server>, first: Option<Vec<Connection>>) -> Outcome<String> {
         let (ready, needs_sync) = {
             let state = self.lock();
             (state.generation == Some(server.generation) && state.engine.is_some(), state.needs_sync)
@@ -536,7 +592,7 @@ impl Session {
         }
         let spec = self.spec().ok_or_else(|| Failure::new("This conversation isn't open."))?;
         if ready && needs_sync {
-            match self.sync_warm(host, &server, &spec).await {
+            match self.sync_warm(host, server, &spec).await {
                 Ok(()) => return self.engine_id(),
                 Err(error) if is_missing_failure(&error) => {
                     self.forget_engine(host);
@@ -544,7 +600,11 @@ impl Session {
                 Err(error) => return Err(error),
             }
         }
-        self.prepare(host, &server, spec).await
+        let found = match first {
+            Some(found) => found,
+            None => host.gateway.connections(&self.selection(&spec.model)).await?,
+        };
+        self.prepare(host, server, spec, found).await
     }
 
     fn engine_id(&self) -> Outcome<String> {
@@ -680,7 +740,7 @@ impl Session {
     }
 
     /// The servers with the secrets their sign-ins need, and every secret they hold noted for scrubbing.
-    async fn resolve_servers(self: &Arc<Self>, spec: &Spec, plan_mode: bool) -> Map<String, Value> {
+    pub(crate) async fn resolve_servers(self: &Arc<Self>, spec: &Spec, plan_mode: bool) -> Map<String, Value> {
         if plan_mode || spec.sources_only {
             return Map::new();
         }
@@ -846,8 +906,9 @@ impl Session {
         } else {
             spec.profile_tools.clone()
         };
+        let local = host.rust_loop.as_ref().map(|_| native::local_schemas());
         let prompt_of = |words: &Words, added: &Added| {
-            bk_prompt::session_prompt(&bk_prompt::PromptInput {
+            let input = bk_prompt::PromptInput {
                 model: model_name.clone(),
                 transport: transport_label(spec.model.get("source").and_then(Value::as_str).unwrap_or_default()),
                 folder: spec.folder.clone(),
@@ -861,13 +922,25 @@ impl Session {
                 autonomous: added.mode == "autonomous",
                 code_mode,
                 profile_tools: profile_tools.clone(),
-            })
+            };
+            match &local {
+                Some(tools) => {
+                    let descriptions: Vec<_> = tools.iter().filter_map(|t| Some((t["name"].as_str()?, t["description"].as_str()?))).collect();
+                    bk_prompt::native_session_prompt(&input, &descriptions)
+                }
+                None => bk_prompt::session_prompt(&input),
+            }
         };
         // The start of the session's requests stays as it was when it began. What is current goes in with a compaction.
         let current = self.lock().added.clone();
         let began = Words { instructions: spec.instructions.clone(), context: spec.context.clone() };
         let prompt = prompt_of(&began, spec.added.as_ref().unwrap_or(&current));
-        self.lock().renewed = Some(prompt_of(spec.renewed.as_ref().unwrap_or(&began), &current));
+        let renewed = if spec.renewed.as_ref().is_none_or(|words| words == &began) && spec.added.as_ref().is_none_or(|added| added == &current) {
+            prompt.clone()
+        } else {
+            prompt_of(spec.renewed.as_ref().unwrap_or(&began), &current)
+        };
+        self.lock().renewed = Some(renewed);
         let denied = spec
             .profile_tools
             .as_ref()
@@ -931,8 +1004,7 @@ impl Session {
     }
 
     /// What the engine session is created and kept with.
-    async fn prepare(self: &Arc<Self>, host: &Arc<Host>, server: &Arc<Server>, spec: Spec) -> Outcome<String> {
-        let found = host.gateway.connections(&self.selection(&spec.model)).await?;
+    async fn prepare(self: &Arc<Self>, host: &Arc<Host>, server: &Arc<Server>, spec: Spec, found: Vec<Connection>) -> Outcome<String> {
         self.lock().connections.clone_from(&found);
         let model = config::engine_model_ref(&spec.model)?;
         let connection = spec.model.get("source").and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -993,11 +1065,7 @@ impl Session {
                 api.post(&format!("{path}/model"), Some(&json!({"model": model})), None, CALL).await?;
             }
         } else if !spec.temporary {
-            let mut record = host.store.get(&self.id).filter(Value::is_object).unwrap_or_else(|| json!({}));
-            if let Some(fields) = record.as_object_mut() {
-                fields.insert("ref".into(), json!(id));
-            }
-            host.store.set(&self.id, record);
+            host.store.set_fields(&self.id, [("ref", json!(id))]);
         }
         self.register(host, &id, &spec);
         if info.get("agent").and_then(Value::as_str) != Some(agent) {
@@ -1041,16 +1109,7 @@ impl Session {
     }
 
     fn forget_ref(&self, host: &Host) {
-        host.store.update(&self.id, |record| {
-            if let Some(record) = record.as_object_mut() {
-                record.shift_remove("ref");
-                record.shift_remove(HEARD);
-            }
-        });
-        let empty = host.store.get(&self.id).and_then(|record| record.as_object().map(serde_json::Map::is_empty)).unwrap_or(false);
-        if empty {
-            host.store.delete(&self.id);
-        }
+        host.store.remove_fields(&self.id, &["ref", HEARD]);
     }
 
     /// The conversation so far, from Botkins' own messages.
@@ -1156,7 +1215,7 @@ impl Session {
         let stop = cancel.child_token();
         {
             let mut state = self.lock();
-            if state.spec.is_none() {
+            if state.spec.is_none() || (host.rust_loop.is_some() && (state.closed || state.parked.is_some())) {
                 return Err(Failure::new("This conversation isn't open."));
             }
             state.sending = true;
@@ -1180,11 +1239,12 @@ impl Session {
                 }
             })
         });
+        let background = host.native_shells.guard(self.owner, &params.turn);
         let ended = self.run(&host, &params, &stop, done).await;
         if let Some(timer) = timer {
             timer.abort();
         }
-        let stopped = stop.is_cancelled() || self.lock().stop_requested;
+        let mut stopped = stop.is_cancelled() || self.lock().stop_requested;
         // A turn that failed leaves nothing of its commands running; one that ended well keeps only what runs in the background.
         self.end_native_jobs();
         if ended.is_err() {
@@ -1214,7 +1274,9 @@ impl Session {
                 quiet.stop();
             }
             state.live.emit_usage(&ctx);
+            stopped |= state.stop_requested || stop.is_cancelled();
             let turn = state.live.turn.take();
+            state.native_inbox = None;
             state.sending = false;
             state.used = Instant::now();
             state.reused_warm = false;
@@ -1233,8 +1295,10 @@ impl Session {
             let session = self.clone();
             tokio::spawn(async move { session.dispose().await });
         }
+        let truncated = text.is_empty() && !stopped && finish.as_deref() == Some("length");
+        background.finish(ended.is_ok() && !stopped && !truncated).await;
         ended?;
-        if text.is_empty() && !stopped && finish.as_deref() == Some("length") {
+        if truncated {
             return Err(Failure::formatted(failure::out_of_room()));
         }
         let message = &params.message;
@@ -1243,19 +1307,7 @@ impl Session {
         Ok(Sent { text, stop_reason })
     }
 
-    async fn run(self: &Arc<Self>, host: &Arc<Host>, params: &SendParams, cancel: &CancellationToken, mut done: oneshot::Receiver<Outcome<()>>) -> Outcome<()> {
-        let server = host.server().await?;
-        if self.stopped_or(cancel) {
-            return Ok(());
-        }
-        self.mark_timing("host");
-        let mut engine_id = self.ensure_engine_session(host).await?;
-        host.listen(&server).await?;
-        if self.stopped_or(cancel) {
-            return Ok(());
-        }
-        self.mark_timing("session");
-        let spec = self.spec().ok_or_else(|| Failure::new("This conversation isn't open."))?;
+    async fn start_meter(&self, spec: &Spec, params: &SendParams) -> Outcome<()> {
         let (wire, window, started) = {
             let state = self.lock();
             let source = spec.model.get("source").and_then(Value::as_str).unwrap_or_default();
@@ -1277,6 +1329,37 @@ impl Session {
         if let Some(turn) = self.lock().live.turn.as_mut() {
             turn.meter = Some(meter);
         }
+        Ok(())
+    }
+
+    async fn run(self: &Arc<Self>, host: &Arc<Host>, params: &SendParams, cancel: &CancellationToken, mut done: oneshot::Receiver<Outcome<()>>) -> Outcome<()> {
+        if let Some(client) = &host.rust_loop {
+            let work = self.native_turn(host, client, params, cancel);
+            tokio::pin!(work);
+            return tokio::select! {
+                biased;
+                result = &mut done => {
+                    cancel.cancel();
+                    // A supervisor or write in flight must settle before the next turn.
+                    let _ = work.await;
+                    result.unwrap_or_else(|_| Err(Failure::new("The turn ended early.")))
+                }
+                result = &mut work => result,
+            };
+        }
+        let (server, first) = self.server_for_session(host).await?;
+        if self.stopped_or(cancel) {
+            return Ok(());
+        }
+        self.mark_timing("host");
+        let mut engine_id = self.ensure_on(host, &server, first).await?;
+        host.listen(&server).await?;
+        if self.stopped_or(cancel) {
+            return Ok(());
+        }
+        self.mark_timing("session");
+        let spec = self.spec().ok_or_else(|| Failure::new("This conversation isn't open."))?;
+        self.start_meter(&spec, params).await?;
         let message = self.prepare_prompt(&spec, &params.message).await?;
         let Some(message) = message else { return Ok(()) };
         if self.stopped_or(cancel) {
@@ -1685,6 +1768,12 @@ impl Session {
                 }
                 After::Delivered => {}
                 After::LeftRunning { call, shell } => {
+                    if let Ok(host) = self.host()
+                        && host.rust_loop.is_some()
+                    {
+                        host.native_shells.announced(self, call);
+                        continue;
+                    }
                     let folder = self.lock().engine.as_ref().map(|engine| engine.folder.clone());
                     if let (Some(folder), Ok(host)) = (folder, self.host()) {
                         host.note_left(&self.id, call, shell, folder);
@@ -1876,6 +1965,9 @@ impl Session {
     pub async fn steer(self: &Arc<Self>, message: Message) -> Outcome<bool> {
         let host = self.host()?;
         let _order = self.steering.lock().await;
+        if host.rust_loop.is_some() {
+            return Ok(self.native_steer(message).await);
+        }
         let Some(server) = host.running() else { return Ok(false) };
         let spec = self.spec();
         let message = match &spec {
@@ -2193,8 +2285,15 @@ impl Session {
 
     /// The engine answers from the conversation's context without adding to it.
     pub async fn side_question(self: &Arc<Self>, question: &str) -> Outcome<String> {
+        self.side_question_cancel(question, &CancellationToken::new()).await
+    }
+
+    pub(crate) async fn side_question_cancel(self: &Arc<Self>, question: &str, cancel: &CancellationToken) -> Outcome<String> {
         let host = self.host()?;
         let _busy = host.busy();
+        if let Some(client) = &host.rust_loop {
+            return self.native_side(&host, client, question, cancel).await;
+        }
         let id = self.ensure_engine_session(&host).await?;
         let server = host.server().await?;
         let answer = server.api.post(&format!("{}/generate", session_path(&id)), Some(&json!({"prompt": question})), None, Duration::from_secs(180)).await?;
@@ -2206,9 +2305,16 @@ impl Session {
     }
 
     pub async fn compact(self: &Arc<Self>) -> Outcome<()> {
+        self.compact_cancel(&CancellationToken::new()).await
+    }
+
+    pub(crate) async fn compact_cancel(self: &Arc<Self>, cancel: &CancellationToken) -> Outcome<()> {
         let host = self.host()?;
         let _work = self.work.lock().await;
         let _busy = host.busy();
+        if let Some(client) = &host.rust_loop {
+            return self.native_compact(&host, client, None, cancel).await;
+        }
         let id = self.ensure_engine_session(&host).await?;
         let server = host.server().await?;
         server.api.post(&format!("{}/compact", session_path(&id)), Some(&json!({})), None, CALL).await?;
@@ -2228,10 +2334,7 @@ impl Session {
         if !spec.temporary
             && let Ok(host) = self.host()
         {
-            let mut record = host.store.get(&self.id).filter(Value::is_object).unwrap_or_else(|| json!({}));
-            record["folder"] = json!(spec.folder);
-            record["plan"] = plan.clone();
-            host.store.set(&self.id, record);
+            host.store.set_fields(&self.id, [("folder", json!(spec.folder)), ("plan", plan.clone())]);
         }
         self.emit("session.todos_changed", json!({}), None);
         Ok(ToolAnswer { content: vec![json!({"type": "text", "text": crate::plan::saved_text(&plan)})], is_error: false })
@@ -2261,7 +2364,12 @@ impl Session {
     /// Whether a running command or helper can be stopped alone.
     pub fn can_stop(&self, id: &str) -> bool {
         let state = self.lock();
-        state.live.turn.is_some() && state.live.calls.get(id).is_some_and(|call| call.shell.is_some() && !call.done && !call.cancelled)
+        state.live.turn.is_some()
+            && state
+                .live
+                .calls
+                .get(id)
+                .is_some_and(|call| (call.shell.is_some() || call.name == "shell" && state.running.contains_key(id)) && !call.done && !call.cancelled)
     }
 
     /// Ends one running tool call, so only it fails and the turn goes on.
@@ -2270,6 +2378,10 @@ impl Session {
             return false;
         }
         if self.cancel_bridge_tool(id, reason) {
+            // Stop can race admission, before a running call is published as a job.
+            if let Ok(host) = self.host() {
+                host.native_shells.stop(&self.id, id).await;
+            }
             return true;
         }
         let (shell, folder) = {
@@ -2293,18 +2405,34 @@ impl Session {
 
     /// Ends this use of the session. A session that can wait for the next turn is parked warm.
     pub async fn close(self: &Arc<Self>, discard: bool) {
+        let sending = self.is_sending();
+        if sending {
+            self.abort();
+        }
+        let _work = self.work.lock().await;
         let can_park = {
             let state = self.lock();
-            !discard && !state.closed && state.engine.is_some() && state.spec.as_ref().is_some_and(|spec| !spec.temporary) && !state.sending
+            let native = self.host.upgrade().is_some_and(|host| host.rust_loop.is_some());
+            !discard
+                && !sending
+                && !state.closed
+                && !state.release_after_turn
+                && !state.sending
+                && state.spec.as_ref().is_some_and(|spec| {
+                    if native {
+                        Self::native_candidate(spec) && !state.stop_requested && state.running.is_empty() && state.open_cards == 0
+                    } else {
+                        state.engine.is_some() && !spec.temporary
+                    }
+                })
         };
         if can_park {
             self.park();
             return;
         }
-        if self.is_sending() {
-            self.abort();
+        if discard && let Ok(host) = self.host() {
+            host.native_shells.cancel_session(&self.id).await;
         }
-        let _work = self.work.lock().await;
         self.dispose().await;
     }
 
@@ -2313,8 +2441,33 @@ impl Session {
         let Ok(host) = self.host() else { return };
         {
             let mut state = self.lock();
-            state.parked = Some(Instant::now());
             state.used = Instant::now();
+            state.parked = Some(state.used);
+            if host.rust_loop.is_some() {
+                // Preserve reusable skills and prompt renewal. Never retain
+                // previous result filters, credentials or grants across turns.
+                state.live = Live::default();
+                state.filtered.clear();
+                state.filtered_order.clear();
+                state.mcp_grants.clear();
+                state.mcp_resolved.clear();
+                state.mcp_secrets.clear();
+                state.mcp_listings.clear();
+                state.seen_tools = Default::default();
+                state.unavailable.clear();
+                state.scrubber = None;
+                state.connections.clear();
+                state.registered_id = None;
+                state.renewed = None;
+                if let Some(spec) = &mut state.spec {
+                    spec.mcp_servers.clear();
+                }
+            }
+        }
+        if host.rust_loop.is_some() {
+            host.gateway.clear_session(&self.id);
+            host.registries.delete_filter(&self.bridge, self.owner);
+            host.registries.delete_timing(&self.bridge, self.owner);
         }
         host.bridge.close(&self.bridge);
         host.park(self);
@@ -2334,6 +2487,9 @@ impl Session {
     async fn finish_dispose(self: &Arc<Self>, delete: bool) {
         let Ok(host) = self.host() else { return };
         self.end_native_jobs();
+        if delete {
+            host.native_shells.cancel_session(&self.id).await;
+        }
         let (engine, endpoint, temporary, hooked) = {
             let mut state = self.lock();
             if state.closed && state.engine.is_none() {
@@ -2390,6 +2546,21 @@ impl Session {
             .map(|name| crate::inventory::ServerView { name: name.clone(), status: "not started".into(), tools: self.seen_mcp_tools(name) })
             .collect();
         let running = self.lock().engine.is_some();
+        if list_tools && !wanted.is_empty() && self.host()?.rust_loop.is_some() {
+            let found = self.native_servers(&spec, &CancellationToken::new()).await;
+            for view in &mut servers {
+                if let Some(server) = found.iter().find(|s| s.name == view.name) {
+                    view.status = "connected".into();
+                    view.tools = server
+                        .tools
+                        .iter()
+                        .filter_map(|t| Some(json!({"name":t["name"].as_str()?,"description":t["description"].as_str().unwrap_or_default()})))
+                        .collect();
+                } else {
+                    view.status = "failed".into();
+                }
+            }
+        }
         if !wanted.is_empty()
             && running
             && let Ok(host) = self.host()

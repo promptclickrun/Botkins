@@ -1,7 +1,7 @@
 //! Replays the golden vectors of the tool schema measures (`tool-schema-size.mjs`).
 mod common;
 
-use bk_gateway::tool_schema::{payload_tools, request_context_breakdown, request_tool_schema};
+use bk_gateway::tool_schema::{payload_tools, request_context_breakdown, request_metrics, request_tool_schema};
 use common::{golden, recorded, same};
 use serde_json::{Value, json};
 
@@ -18,10 +18,13 @@ fn payloads() {
     for case in golden("tools-payload") {
         let payload = &case["i"];
         let tools = tools_of(payload);
+        let (schema, breakdown) = request_metrics(payload);
+        assert_eq!(schema, request_tool_schema(tools.as_deref()));
+        assert_eq!(breakdown, request_context_breakdown(payload));
         let got = json!({
             "tools": tools.as_ref().map_or_else(|| json!({"ok": null}), |tools| list(&Value::Array(tools.clone()))),
-            "breakdown": list(&request_context_breakdown(payload).unwrap_or(Value::Null)),
-            "schema": list(&request_tool_schema(tools.as_deref()).unwrap_or(Value::Null)),
+            "breakdown": list(&breakdown.unwrap_or(Value::Null)),
+            "schema": list(&schema.unwrap_or(Value::Null)),
         });
         same(&case["i"], &got, &case["o"]);
     }

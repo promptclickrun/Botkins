@@ -19,6 +19,51 @@ use tokio_util::sync::CancellationToken;
 
 use crate::failure::{Failure, Outcome};
 
+/// One workspace snapshot. Steps never come from fields on a chat message.
+/// They are only candidates until the harness verifies its own completed request.
+#[derive(Default)]
+pub struct NativeHistory {
+    pub messages: Vec<Value>,
+    pub truncated: bool,
+    /// The workspace includes the last row for compaction and side questions.
+    pub manual: bool,
+    /// The workspace's own previous compaction summary, when it has one.
+    pub summary: Option<String>,
+    pub used: Option<u64>,
+    /// Opaque authorization stamp. Never shown to the model.
+    pub access: Option<String>,
+    /// Stable audience and policy scope for saved summaries. Contains no member names.
+    pub audience: Option<String>,
+    pub steps: serde_json::Map<String, Value>,
+}
+
+impl NativeHistory {
+    fn from_reply(mut reply: Value) -> Outcome<Self> {
+        // Old chats on the current workspace are supported. An older workspace
+        // returning an unscoped array cannot attest to membership or policy.
+        if reply["truncated"] != true && reply["access"].as_str().is_none_or(str::is_empty) {
+            return Err(Failure::new("Could not verify access to conversation history."));
+        }
+        let Some(Value::Array(messages)) = reply.get_mut("messages").map(Value::take) else {
+            return Err(Failure::new("Could not read conversation history."));
+        };
+        let steps = match reply["nativeSteps"].take() {
+            Value::Object(map) => map,
+            _ => Default::default(),
+        };
+        Ok(Self {
+            messages,
+            truncated: reply["truncated"] == true,
+            manual: reply["manual"] == true,
+            summary: reply["summary"].as_str().map(str::to_owned),
+            used: reply["used"].as_u64(),
+            access: reply["access"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
+            audience: reply["audience"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
+            steps,
+        })
+    }
+}
+
 /// The workspace, as a session sees it.
 #[async_trait]
 pub trait Workspace: Send + Sync + 'static {
@@ -40,6 +85,20 @@ pub trait Workspace: Send + Sync + 'static {
     async fn mcp_auth(&self, session: &str, request: &Value) -> Outcome<Value>;
     /// The chat's messages (`session.history`).
     async fn history(&self, session: &str) -> Outcome<Vec<Value>>;
+    async fn native_history(&self, session: &str, _resumed: bool, _cancel: &CancellationToken) -> Outcome<NativeHistory> {
+        Ok(NativeHistory { messages: self.history(session).await?, ..NativeHistory::default() })
+    }
+    async fn native_history_for_side(&self, session: &str, cancel: &CancellationToken) -> Outcome<NativeHistory> {
+        let mut snapshot = self.native_history(session, true, cancel).await?;
+        snapshot.manual = true;
+        Ok(snapshot)
+    }
+    async fn validate_native(&self, _session: &str, access: Option<&str>, _cancel: &CancellationToken) -> Outcome<()> {
+        if access.is_some() {
+            return Err(Failure::new("The workspace cannot verify access to this conversation."));
+        }
+        Ok(())
+    }
     /// Whether the turn's plugins may still run (`plugins.allowed`).
     async fn plugins_allowed(&self, session: &str) -> bool;
     /// One MCP server's tools for the `/` menu (`ask::MCP_TOOLS`), or None when it can't be listed.
@@ -362,6 +421,29 @@ impl Workspace for PeerWorkspace {
         self.ask(ask::MCP_AUTH, json!({ "sessionId": session, "request": request }), &CancellationToken::new()).await
     }
 
+    async fn native_history(&self, session: &str, resumed: bool, cancel: &CancellationToken) -> Outcome<NativeHistory> {
+        let params = json!({"sessionId": session, "nativeHistory": resumed});
+        NativeHistory::from_reply(self.ask(ask::HISTORY, params, cancel).await?)
+    }
+
+    async fn native_history_for_side(&self, session: &str, cancel: &CancellationToken) -> Outcome<NativeHistory> {
+        let params = json!({"sessionId":session,"nativeHistory":true,"manual":true});
+        let history = NativeHistory::from_reply(self.ask(ask::HISTORY, params, cancel).await?)?;
+        if !history.manual || history.truncated {
+            return Err(Failure::new("Could not verify the side question's conversation history."));
+        }
+        Ok(history)
+    }
+
+    async fn validate_native(&self, session: &str, access: Option<&str>, cancel: &CancellationToken) -> Outcome<()> {
+        let Some(access) = access else { return Ok(()) };
+        let answer = self.ask(ask::NATIVE_ACCESS, json!({"sessionId": session, "access": access}), cancel).await?;
+        if answer != true {
+            return Err(Failure::new("Access to this conversation changed. Please try again."));
+        }
+        Ok(())
+    }
+
     async fn history(&self, session: &str) -> Outcome<Vec<Value>> {
         let answer = self.ask(ask::HISTORY, json!({ "sessionId": session }), &CancellationToken::new()).await?;
         Ok(match answer {
@@ -494,6 +576,8 @@ pub mod testing {
         pub on_hook: Mutex<Option<Answer<Value>>>,
         pub on_mcp_auth: Mutex<Option<Answer<Value>>>,
         pub history: Mutex<Vec<Value>>,
+        /// A scripted authorization stamp. Changing it withdraws a prior snapshot.
+        pub native_access: Mutex<Option<String>>,
         /// Questions and permissions wait for this when it is set, so a test can steer or stop first.
         pub hold: Mutex<Option<CancellationToken>>,
         /// What a call that is about to act waits for: its start being saved.
@@ -516,6 +600,7 @@ pub mod testing {
                 on_hook: Mutex::default(),
                 on_mcp_auth: Mutex::default(),
                 history: Mutex::default(),
+                native_access: Mutex::default(),
                 hold: Mutex::default(),
                 hold_started: Mutex::default(),
                 gone: Mutex::default(),
@@ -617,6 +702,19 @@ pub mod testing {
         async fn mcp_auth(&self, _session: &str, request: &Value) -> Outcome<Value> {
             self.note(Seen::McpAuth(request.clone()));
             Ok(lock(&self.on_mcp_auth).as_ref().map_or(Value::Null, |answer| answer(request)))
+        }
+
+        async fn native_history(&self, session: &str, _resumed: bool, _cancel: &CancellationToken) -> Outcome<NativeHistory> {
+            let messages = self.history(session).await?;
+            let access = lock(&self.native_access).clone();
+            Ok(NativeHistory { messages, audience: access.clone(), access, ..NativeHistory::default() })
+        }
+
+        async fn validate_native(&self, _session: &str, access: Option<&str>, _cancel: &CancellationToken) -> Outcome<()> {
+            if lock(&self.native_access).as_deref() != access {
+                return Err(Failure::new("Access to this conversation changed."));
+            }
+            Ok(())
         }
 
         async fn history(&self, _session: &str) -> Outcome<Vec<Value>> {

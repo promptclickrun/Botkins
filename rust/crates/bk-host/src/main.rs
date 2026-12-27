@@ -298,7 +298,10 @@ async fn supervise(paths: Paths, run: Run, mut serving: Option<launch::Serving>)
     if run.shell || run.tied {
         tokio::spawn(until_orphaned(supervisor.stopper()));
     }
-    let failed = supervisor.run(Duration::from_millis(300)).await;
+    // Both children already retry the private socket and wait for their role's
+    // authenticated hello. The native harness has no engine to contend with
+    // workspace startup, so let the hub tell it when it can start serving.
+    let failed = supervisor.run(Duration::ZERO).await;
     drop(watchdog);
     signals.abort();
     let _ = std::fs::remove_file(paths.run_dir().join("boot"));

@@ -756,6 +756,7 @@ impl AgentSession for AcpSession {
 
     fn opened(&self) -> Opened {
         Opened {
+            native_history: false,
             resumed: false,
             harness: self.shared.program.id.to_owned(),
             model: Value::Object(self.spec.lock().model.clone()),

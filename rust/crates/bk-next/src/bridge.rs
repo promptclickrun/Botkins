@@ -332,7 +332,7 @@ pub fn typed_schema(schema: &Value) -> Value {
     }
 }
 
-fn input_schema(tool: &ToolCard) -> Value {
+pub(crate) fn input_schema(tool: &ToolCard) -> Value {
     if tool.parameters.is_null() { json!({ "type": "object", "properties": {} }) } else { typed_schema(&tool.parameters) }
 }
 

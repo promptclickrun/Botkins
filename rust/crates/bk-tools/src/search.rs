@@ -437,6 +437,10 @@ pub fn search_deferred_tools(
 /// The line of the prompt that names the families and MCP servers found on demand. It changes only
 /// when that list does, so it keeps the prompt cache.
 pub fn format_deferred_prompt_line(items: &[Value], mcp_servers: &[String]) -> String {
+    deferred_prompt_line(items, mcp_servers, &[])
+}
+
+pub(crate) fn deferred_prompt_line(items: &[Value], mcp_servers: &[String], named: &[&str]) -> String {
     let mut families: IndexSet<String> = IndexSet::new();
     let mut display: IndexMap<String, String> = IndexMap::new();
     for name in mcp_servers {
@@ -489,7 +493,15 @@ pub fn format_deferred_prompt_line(items: &[Value], mcp_servers: &[String]) -> S
     if !servers.is_empty() {
         parts.push(format!("MCP servers: {}", servers.join(", ")));
     }
-    let line = format!("More tools, found on demand: {}. Use tool_search, then tool_get or tool_call.", parts.join("; "));
+    let line = if named.is_empty() {
+        format!("More tools, found on demand: {}. Use tool_search, then tool_get or tool_call.", parts.join("; "))
+    } else {
+        format!(
+            "Use tool_call directly for {}. Use tool_get for schemas and tool_search to find other tools by keyword or family. Available families: {}.",
+            named.join(", "),
+            parts.join("; ")
+        )
+    };
     if js::len(&line) > PROMPT_LINE_MAX_CHARS { format!("{}…", js::head(&line, PROMPT_LINE_MAX_CHARS - 1)) } else { line }
 }
 

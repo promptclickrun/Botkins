@@ -265,6 +265,10 @@ impl Engine for TurnEngine {
         TurnEngine::is_compacting(self, chat)
     }
 
+    fn prepare_project(&self, ws: &Arc<Workspace>, chat: &str) {
+        self.me().warm_project(ws, chat);
+    }
+
     fn effective_model(&self, ws: &Workspace, state: &State, chat: &Chat) -> Value {
         TurnEngine::effective_model(self, ws, state, chat)
     }

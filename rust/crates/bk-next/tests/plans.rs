@@ -270,7 +270,14 @@ async fn the_models_of_a_plan_the_gateway_does_not_list_come_from_its_source_and
             })
         }),
     );
+    let picked = json!({"provider": "claude", "model": "opus-x"});
+    let selection = picked.as_object().unwrap();
+    assert!(plans.cached_connections(selection).await.is_empty());
     let models = plans.models(false, false).await.expect("models");
+    let cached = plans.cached_connections(selection).await;
+    assert!(cached.iter().flat_map(|c| &c.models).any(|m| m.id == "opus-x" && m.reasoning));
+    assert!(plans.cached_connections(json!({"provider":"claude","model":"unknown"}).as_object().unwrap()).await.is_empty());
+    assert!(claude.told.lock().unwrap().is_empty(), "preparing the catalog must not warm a plan");
     let opus = models.as_array().expect("a list").iter().find(|model| model["id"] == "opus-x").expect("the Claude model");
     assert_eq!((opus["provider"].as_str(), opus["source"].as_str(), opus["available"].as_bool()), (Some("claude"), Some("claude"), Some(true)));
     let tier = tier.lock().expect("tier").clone().expect("setup ran");
@@ -720,5 +727,38 @@ async fn opening_a_chat_on_a_claude_model_starts_claude_code() {
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
     assert_eq!(*told.lock().expect("told"), ["warm haiku"]);
+    plans.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_headless_start_uses_the_configured_model_without_asking_a_server() {
+    let pipe = Pipe::default();
+    let plans = Plans::with_setup(
+        GatewayOptions::default(),
+        Keys::default(),
+        Billing::default(),
+        Arc::new(|setup: Setup<'_>| {
+            setup
+                .gateway
+                .keyed()
+                .settings
+                .configure(
+                    "openai-api",
+                    &json!({
+                        "baseUrl":"http://127.0.0.1:1/v1", "api":"responses",
+                        "models":[{"id":"local-test", "efforts":["medium"], "contextWindow": 65000}]
+                    }),
+                )
+                .unwrap();
+        }),
+    )
+    .with_http(Arc::new(pipe.clone()));
+    let selected = json!({"provider":"openai-api","model":"local-test"});
+    let catalog = plans.cached_connections(selected.as_object().unwrap()).await;
+    let found = catalog.iter().find(|connection| connection.wire == Some(bk_next::gateway::Wire::Responses)).unwrap();
+    assert_eq!(found.models[0].id, "local-test");
+    assert_eq!(found.models[0].context_window, Some(65000));
+    assert!(found.models[0].reasoning);
+    assert!(pipe.seen.lock().unwrap().is_empty());
     plans.shutdown().await;
 }

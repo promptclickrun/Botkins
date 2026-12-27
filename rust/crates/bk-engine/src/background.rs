@@ -35,7 +35,7 @@ use crate::{
 
 /// A chat's session is opened ahead at most this often.
 const WARM_AGAIN_MS: i64 = 60_000;
-/// How long after a start the first turn is made ready: what the person opened the app for comes first.
+/// Give the foreground chat a head start over servers and previous conversations.
 const LAUNCH_AFTER: Duration = Duration::from_millis(1500);
 /// How many bots get their last chat opened ahead then.
 const LAUNCH_BOTS: usize = 4;
@@ -361,28 +361,63 @@ impl TurnEngine {
     /// was looked at a moment ago, is left alone.
     pub fn prewarm(self: &Arc<Self>, ws: &Arc<Workspace>, id: &str) {
         let (engine, ws, id) = (self.clone(), ws.clone(), id.to_owned());
-        tokio::spawn(async move { engine.get_ready(&ws, &id).await });
+        tokio::spawn(async move { engine.get_ready(&ws, &id, false).await });
     }
 
-    async fn get_ready(self: &Arc<Self>, ws: &Arc<Workspace>, id: &str) {
+    /// Project creation is a hint even in the terminal, where there is no focus event.
+    pub(crate) fn warm_project(self: &Arc<Self>, ws: &Arc<Workspace>, id: &str) {
+        let (engine, ws, id) = (self.clone(), ws.clone(), id.to_owned());
+        tokio::spawn(async move { engine.get_ready(&ws, &id, true).await });
+    }
+
+    async fn get_ready(self: &Arc<Self>, ws: &Arc<Workspace>, id: &str, project_only: bool) {
         let now = now_ms();
-        let (turn, goes_on, coding) = {
+        let (turn, goes_on, request) = {
             let state = ws.read();
             let Some(chat) = state.chat(id) else { return };
             let special = ["helper", "hostDispatch", "isolated", "temporary"].iter().any(|key| chat.extra.truthy(key));
-            if ws.is_closing() || self.is_busy(ws, id) || special || rules::is_group(chat) || chat.is_archived() || state.bot(&chat.bot_id).is_none() {
+            let Some(bot) = state.bot(&chat.bot_id) else { return };
+            if ws.is_closing()
+                || self.is_busy(ws, id)
+                || special
+                || rules::is_group(chat)
+                || chat.is_archived()
+                || bk_core::ai_sharing::denied(state.settings())
+                || crate::isolated::is_isolated(ws, &state, chat, None)
+                || rules::assert_access(&state, chat, [bot]).is_err()
+            {
+                return;
+            }
+            let folder = rules::folder_for(&state, chat);
+            let goes_on = chat.established == Some(true);
+            if project_only && (goes_on || folder.is_none()) {
                 return;
             }
             let mut warmed = self.warmed.lock();
             warmed.retain(|_, at| now - *at < WARM_AGAIN_MS);
-            if warmed.insert(id.to_owned(), now).is_some() {
+            if warmed.contains_key(id) {
                 return;
             }
-            (self.quiet_turn(ws, chat, None), chat.established == Some(true), rules::folder_for(&state, chat).is_some())
+            // A subsequent focus can still warm the bot's own servers.
+            if !project_only {
+                warmed.insert(id.to_owned(), now);
+            }
+            drop(warmed);
+            let model = self.effective_model(ws, &state, chat);
+            let mut request = json!({"coding": folder.is_some(), "model": model, "compaction": crate::session::compaction_of(state.settings())});
+            if !goes_on && let Some(folder) = folder {
+                if model.filled("model").is_none() {
+                    return;
+                }
+                request["folder"] = json!(folder);
+            }
+            (self.quiet_turn(ws, chat, None), goes_on, request)
         };
-        ws.servers().warm(ws, &turn.bot_id);
+        if !project_only {
+            ws.servers().warm(ws, &turn.bot_id);
+        }
         // The turn reports whatever is wrong.
-        let _ = self.harness.call(call::WARM, json!({"coding": coding}), ws.closing().clone()).await;
+        let _ = self.harness.call(call::WARM, request, ws.closing().clone()).await;
         if !goes_on {
             return;
         }
@@ -406,10 +441,7 @@ impl TurnEngine {
     /// is sent to a model.
     pub(crate) async fn warm_up(self: Arc<Self>, ws: Arc<Workspace>) {
         let closing = ws.closing().clone();
-        tokio::select! {
-            () = closing.cancelled() => return,
-            () = tokio::time::sleep(LAUNCH_AFTER) => {}
-        }
+        let resume_at = tokio::time::Instant::now() + LAUNCH_AFTER;
         // A new workspace has no model yet. The engine comes once one is chosen, while the person still makes their bot.
         let mut changed = ws.notices.changes();
         while !ws.read().settings().truthy("model") {
@@ -418,11 +450,22 @@ impl TurnEngine {
                 more = changed.changed() => if more.is_err() { return },
             }
         }
+        let request = {
+            let state = ws.read();
+            json!({"get": true, "model": state.settings().at("model"), "compaction": crate::session::compaction_of(state.settings())})
+        };
+        if closing.is_cancelled() || ws.require_ai_sharing().is_err() {
+            return;
+        }
+        let _ = self.harness.call(call::WARM, request, closing.clone()).await;
+        tokio::select! {
+            () = closing.cancelled() => return,
+            () = tokio::time::sleep_until(resume_at) => {}
+        }
         ws.servers().warm(&ws, "");
-        let _ = self.harness.call(call::WARM, json!({"get": true}), closing).await;
         let last = last_written(&ws.read(), LAUNCH_BOTS);
         for id in last {
-            self.get_ready(&ws, &id).await;
+            self.get_ready(&ws, &id, false).await;
         }
     }
 

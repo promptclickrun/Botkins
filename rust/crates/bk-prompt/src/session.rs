@@ -15,13 +15,13 @@ pub const SHELL_GUIDELINES: [&str; 3] = [
 
 /// One tool as the model sees it in the prompt: name, summary and guidelines.
 struct FileTool {
-    name: &'static str,
+    name: String,
     summary: String,
     guidelines: Vec<String>,
 }
 
 fn tool(name: &'static str, summary: &str, guidelines: &[&str]) -> FileTool {
-    FileTool { name, summary: summary.to_string(), guidelines: guidelines.iter().map(|g| g.to_string()).collect() }
+    FileTool { name: name.to_owned(), summary: summary.to_string(), guidelines: guidelines.iter().map(|g| g.to_string()).collect() }
 }
 
 /// JS `FILE_TOOLS`: the engine's file and shell tools, with the engine's tool names (shell for
@@ -31,7 +31,7 @@ fn file_tools_all() -> Vec<FileTool> {
         SHELL_GUIDELINES.iter().map(|rule| rule.replace("bash", "shell").replacen("grep, find and ls", "grep and glob", 1)).collect();
     vec![
         tool("read", "Read file contents", &["Use read to examine files instead of cat or sed."]),
-        FileTool { name: "shell", summary: SHELL_SNIPPET.to_string(), guidelines: shell_rules },
+        FileTool { name: "shell".to_owned(), summary: SHELL_SNIPPET.to_string(), guidelines: shell_rules },
         tool(
             "edit",
             "Make precise file edits with exact text replacement, including multiple disjoint edits in one call",
@@ -70,7 +70,7 @@ fn file_tools(model_id: &str) -> Vec<FileTool> {
         return all;
     }
     all.into_iter()
-        .filter_map(|t| match t.name {
+        .filter_map(|t| match t.name.as_str() {
             "edit" => Some(patch_tool()),
             "write" => None,
             _ => Some(t),
@@ -108,10 +108,20 @@ const CODE_MODE_RULE: &str = "\n\nCode Mode is available. Use `execute` to combi
 /// JS `sessionPrompt(spec, { model, instructions, bridgeTools, toolPrefix, project, codeMode })`
 /// with `legacy = false`.
 pub fn session_prompt(input: &PromptInput) -> String {
+    render(input, file_tools(&input.model))
+}
+
+/// A native session describes only the exact tools implemented by its router.
+/// The external engine's patch format and shell arguments do not apply here.
+pub fn native_session_prompt(input: &PromptInput, tools: &[(&str, &str)]) -> String {
+    let available = tools.iter().map(|(name, summary)| FileTool { name: (*name).to_owned(), summary: (*summary).to_owned(), guidelines: Vec::new() }).collect();
+    render(input, available)
+}
+
+fn render(input: &PromptInput, available: Vec<FileTool>) -> String {
     let files = !input.sources_only;
-    let available = file_tools(&input.model);
     let tools: Vec<FileTool> = match &input.profile_tools {
-        Some(set) => available.into_iter().filter(|t| set.iter().any(|n| n == t.name)).collect(),
+        Some(set) => available.into_iter().filter(|t| set.iter().any(|n| n == &t.name)).collect(),
         None => available,
     };
     let tools_text = tools_block(files, &input.bridge_tools, &input.tool_prefix, &tools);

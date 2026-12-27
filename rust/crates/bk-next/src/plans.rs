@@ -51,6 +51,12 @@ pub struct Setup<'a> {
     pub tell_billing: TellBilling,
 }
 
+enum Catalog {
+    NameOnly,
+    Cached,
+    Opening,
+}
+
 /// How the reads of a source's models went.
 #[derive(Default)]
 struct SourceList {
@@ -164,14 +170,41 @@ impl Plans {
     }
 
     /// How a model is reached: the name of the connection it is on, and every connection that its
-    /// provider has. With `whole` these have all of the provider's models, so a chat can change to
-    /// another one of them; without, only the one that is asked for.
-    async fn reach(&self, selection: &Map<String, Value>, whole: bool) -> Outcome<(String, Vec<Connection>)> {
+    /// provider has. Only an opening chat may ask for an updated list.
+    async fn reach(&self, selection: &Map<String, Value>, list: Catalog) -> Outcome<(String, Vec<Connection>)> {
         let gateway = self.gateway().await?;
         let (owner, model) = (owner_of(selection), selection.get("model").and_then(Value::as_str).unwrap_or_default());
-        let mut catalog = if whole { self.entries(&gateway, owner, model).await } else { Vec::new() };
         // A key provider's models each speak the API that its settings say.
         let settings = KEYED_IDS.contains(&owner).then(|| gateway.keyed().settings.config(owner));
+        let mut catalog = match list {
+            Catalog::NameOnly => Vec::new(),
+            Catalog::Opening => self.entries(&gateway, owner, model).await,
+            Catalog::Cached => {
+                // Copilot's API selection can itself ask its runtime. Only a real chat does that.
+                if owner == plans::HOST {
+                    return Ok(Default::default());
+                }
+                let mut entries: Vec<_> = self
+                    .catalog
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .iter()
+                    .filter(|m| m.text("provider") == Some(owner) && m.yes("available"))
+                    .cloned()
+                    .collect();
+                let selected = |entry: &Value| entry.text("id") == Some(model);
+                if !entries.iter().any(selected)
+                    && let Some(config) = &settings
+                {
+                    // The model picker may never have been opened on a headless host.
+                    entries = bk_gateway::keyed::configured_chat_models(config).iter().map(|m| catalog_entry(owner, owner, true, &m.entry())).collect();
+                }
+                if !entries.iter().any(selected) {
+                    return Ok(Default::default());
+                }
+                entries
+            }
+        };
         let api_of = |config: &Value, id: &str| model_api(config, config.list("models").iter().find(|entry| entry.text("id") == Some(id))).to_owned();
         if let Some(config) = &settings {
             for entry in &mut catalog {
@@ -411,29 +444,30 @@ fn connection(provider: &Value) -> Connection {
 
 /// The models that the gateway lists of a connection itself, as catalog entries.
 fn entries_of(connection: &bk_gateway::Connection) -> Vec<Value> {
-    let (provider, provider_name) = provider_identity(&connection.id, &connection.name);
-    let entry = |model: &bk_gateway::ModelEntry| {
-        let mut entry = json!({
-            "id": model.id, "name": model.name, "efforts": model.efforts, "available": connection.signed_in,
-            "provider": provider, "providerName": provider_name, "source": connection.id,
-            "vision": model.vision, "tools": model.tools
-        });
-        for (key, value) in [
-            ("defaultEffort", model.default_effort.clone().map(Value::from)),
-            ("contextWindow", model.context_window.map(Value::from)),
-            ("maxPrompt", model.max_prompt.map(Value::from)),
-            ("maxOutput", model.max_output.map(Value::from)),
-        ] {
-            if let Some(value) = value {
-                entry[key] = value;
-            }
+    connection.models.iter().map(|model| catalog_entry(&connection.id, &connection.name, connection.signed_in, model)).collect()
+}
+
+fn catalog_entry(source: &str, name: &str, available: bool, model: &bk_gateway::ModelEntry) -> Value {
+    let (provider, provider_name) = provider_identity(source, name);
+    let mut entry = json!({
+        "id": model.id, "name": model.name, "efforts": model.efforts, "available": available,
+        "provider": provider, "providerName": provider_name, "source": source,
+        "vision": model.vision, "tools": model.tools
+    });
+    for (key, value) in [
+        ("defaultEffort", model.default_effort.clone().map(Value::from)),
+        ("contextWindow", model.context_window.map(Value::from)),
+        ("maxPrompt", model.max_prompt.map(Value::from)),
+        ("maxOutput", model.max_output.map(Value::from)),
+    ] {
+        if let Some(value) = value {
+            entry[key] = value;
         }
-        if model.recommended {
-            entry["recommended"] = Value::Bool(true);
-        }
-        entry
-    };
-    connection.models.iter().map(entry).collect()
+    }
+    if model.recommended {
+        entry["recommended"] = Value::Bool(true);
+    }
+    entry
 }
 
 fn provider_identity<'a>(id: &'a str, fallback: &'a str) -> (&'a str, &'a str) {
@@ -462,11 +496,15 @@ impl GatewayPort for Plans {
     }
 
     async fn connection_of(&self, model: &Map<String, Value>) -> Outcome<Option<String>> {
-        self.reach(model, false).await.map(|(source, _)| Some(source))
+        self.reach(model, Catalog::NameOnly).await.map(|(source, _)| Some(source))
+    }
+
+    async fn cached_connections(&self, selection: &Map<String, Value>) -> Vec<Connection> {
+        self.reach(selection, Catalog::Cached).await.map(|(_, found)| found).unwrap_or_default()
     }
 
     async fn connections(&self, selection: &Map<String, Value>) -> Outcome<Vec<Connection>> {
-        let (_, connections) = self.reach(selection, true).await?;
+        let (_, connections) = self.reach(selection, Catalog::Opening).await?;
         // A session on a Claude plan's model is opening: Claude Code is started now, so that it has
         // finished starting when the first message comes.
         if owner_of(selection) == "claude"

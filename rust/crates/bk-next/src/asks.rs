@@ -245,7 +245,7 @@ impl Session {
         self.base_permission(request).await;
     }
 
-    fn base_effect(&self, spec: &bk_proto::session::Spec, action: &str) -> Effect {
+    pub(crate) fn base_effect(&self, spec: &bk_proto::session::Spec, action: &str) -> Effect {
         let (plan, bridge) = {
             let state = self.lock();
             (state.plan_mode, state.endpoint.is_some())
@@ -484,6 +484,10 @@ impl Session {
         }
         match host.workspace.hook(&self.id, &turn, name, &full, &cancel).await {
             Ok(answer) => answer,
+            // Never turn a disconnected native filter into approval for an
+            // original prompt or publication of an unfiltered tool result.
+            Err(_) if host.rust_loop.is_some() && name == "onUserPromptSubmitted" => json!({"decision":"block"}),
+            Err(_) if host.rust_loop.is_some() && name == "onPostToolUse" => json!({"modifiedResult":"[Tool result unavailable]"}),
             Err(_) => fallback,
         }
     }
@@ -642,6 +646,14 @@ impl Session {
         self.scrub(&next)
     }
 
+    /// Native tools must publish the same scrubbed, capped and post-hook result to the
+    /// workspace and to the model. The gateway will see this text again on each model
+    /// round trip, so checked_result caches only the transformed value.
+    pub(crate) async fn native_result(self: &Arc<Self>, id: &str, name: &str, args: &Value, text: String) -> String {
+        let result = crate::registry::ResultCall { id: Some(id.into()), text: self.scrub(&text), last: false, call: Some((name.to_owned(), args.clone())) };
+        self.checked_result(result).await
+    }
+
     /// The filter the gateway runs on each tool result before the model sees it: the engine's read and
     /// shell are cut to the default caps, secrets are scrubbed, and for the engine's own tools and MCP
     /// tools the plugins' post-tool hooks run. Botkins' bridge tools ran their hooks already, so they are
@@ -657,7 +669,22 @@ impl Session {
             } else {
                 None
             };
-            if let Some(line) = self.host()?.gateway.meter_line(&self.bridge, id, line) {
+            let host = self.host()?;
+            let scoped;
+            let id = if host.rust_loop.is_some() {
+                // A provider may reuse an id across turns. Historical context
+                // has already been filtered and never starts a new meter line.
+                if id.starts_with(crate::session::HISTORY_CALL_PREFIX) {
+                    return Ok(out);
+                }
+                let state = self.lock();
+                let Some(turn) = &state.live.turn else { return Ok(out) };
+                scoped = format!("rust:{}:{}:{id}", turn.id.len(), turn.id);
+                scoped.as_str()
+            } else {
+                id
+            };
+            if let Some(line) = host.gateway.meter_line(&self.bridge, id, line) {
                 return Ok(format!("{out}\n\n{line}"));
             }
         }
@@ -667,6 +694,18 @@ impl Session {
     /// A result as the model may read it, without the meter's line.
     pub(crate) async fn checked_result(self: &Arc<Self>, result: crate::registry::ResultCall) -> String {
         let id = result.id.clone();
+        let native = self.host().is_ok_and(|host| host.rust_loop.is_some());
+        if let Some(id) = &id
+            && native
+        {
+            if id.starts_with(crate::session::HISTORY_CALL_PREFIX) {
+                return self.scrub(&result.text);
+            }
+            let cached = self.lock().filtered.get(&format!("{id}\0{}", result.text)).cloned();
+            if let Some(value) = cached {
+                return self.scrub(&value);
+            }
+        }
         let key_id = id.clone().unwrap_or_else(|| "undefined".into());
         let known = id.as_ref().and_then(|id| self.lock().live.calls.get(id).map(|call| (call.name.clone(), call.input.clone(), call.failed)));
         let failed = id.as_ref().is_some_and(|id| self.lock().live.failed_calls.contains(id));
@@ -683,7 +722,7 @@ impl Session {
         if let Some(cached) = cached {
             self.scrub(&cached)
         } else {
-            let name = known.as_ref().map(|(name, _, _)| name.clone());
+            let name = if native { called } else { known.as_ref().map(|(name, _, _)| name.clone()) };
             let out = match name {
                 Some(name) if !name.starts_with(&format!("{}_", self.bridge)) => {
                     let (tool, server) = {
@@ -695,12 +734,22 @@ impl Session {
                         Some(server) => format!("{server}-{tool}"),
                         None => tool,
                     };
-                    let args = known.as_ref().map(|(_, input, _)| input.clone()).filter(|input| !input.is_null()).unwrap_or_else(|| json!({}));
+                    let args = if native {
+                        input
+                    } else {
+                        known.as_ref().map(|(_, input, _)| input.clone()).filter(|input| !input.is_null()).unwrap_or_else(|| json!({}))
+                    };
                     self.post_tool_use(&shown, &args, &text, failed, &key_id).await
                 }
                 _ => self.scrub(&text),
             };
             let mut state = self.lock();
+            if native {
+                // The native loop clears this map at turn start. Evicting an
+                // earlier output mid-turn could execute a post-hook twice.
+                state.filtered.insert(format!("{key_id}\0{out}"), out.clone());
+                return out;
+            }
             if state.filtered.len() > 500
                 && let Some(oldest) = state.filtered_order.pop_front()
             {
@@ -796,6 +845,9 @@ impl Session {
                 return Err("Stopped by the user.".into());
             }
             let state = me.lock();
+            if state.plan_mode && host.rust_loop.is_some() {
+                return Err("Plan mode allows file inspection only.".into());
+            }
             if state.stop_requested || state.closed || state.live.turn.as_ref().is_none_or(|current| current.id != turn) {
                 return Err("Stopped by the user.".into());
             }
@@ -809,6 +861,10 @@ impl Session {
         }
         if pre.ask {
             let card = hook_ask_card(&tool, &pre.input, pre.reason.as_deref(), &tool);
+            let card = {
+                let mut state = me.lock();
+                crate::scrub::scrub_details(&me.ctx(&mut state).scrubber, &card)
+            };
             let answer = host.workspace.permission(&me.id, &turn, &card, &stop).await;
             admit(&me)?;
             if answer.ok().and_then(|answer| answer.get("allow").and_then(Value::as_bool)) != Some(true) {

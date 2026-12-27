@@ -36,10 +36,19 @@ async fn begun(events: Vec<(&'static str, Value)>, last: &'static str) -> Reply 
     let folder = tempfile::tempdir().unwrap();
     let gate = Arc::new(Semaphore::new(0));
     let held = gate.clone();
+    let opening: String = events.iter().filter_map(|(_, data)| data.text("deltaContent")).collect();
     let play = move |_: &str, _: &str| -> Play { says(last).after(events.clone()).when(&held).steerable() };
     let host = start(folder.path(), &["c"], play);
     let sent = host.send("c", "Choose red or blue.");
-    host.until("it takes messages", |host| host.ws.active.get("c").is_some_and(|turn| turn.state().steer.is_some())).await;
+    // The fixture announces STEERABLE before it sends the opening words. A steer
+    // at that instant would precede the very reply these cases are interrupting.
+    host.until("the opening words arrived and the turn takes messages", |host| {
+        host.ws.active.get("c").is_some_and(|turn| {
+            let state = turn.state();
+            state.steer.is_some() && state.live.stream == opening
+        })
+    })
+    .await;
     let turn = host.harness.called(call::SEND)[0].text("turn").unwrap().to_owned();
     Reply { host, gate, sent, turn, _folder: folder }
 }

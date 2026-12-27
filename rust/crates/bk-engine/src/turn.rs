@@ -669,6 +669,8 @@ impl TurnEngine {
         self.locations.lock().remove(&turn.run_id);
         ws.store().look_again();
         ws.mark("live");
+        // A harness may send only a final reply, or fail before its first word.
+        crate::start::start_pending_title(ws, turn);
         ws.tell(Event::Turn { chat: turn.chat_id.clone(), run: turn.run_id.clone() });
         if check.is_object() {
             // What a check of the bot's own was about, which the run doesn't keep.

@@ -1,4 +1,4 @@
-//! The Botkins "Next" harness: the pinned OpenCode engine, its loopback gateway and tool bridge,
+//! The native Botkins agent loop, its gateway, the tool router,
 //! and every session of the provider contract in `bk_proto::session`.
 // A failure carries its sentence, code and data: it is the one error of every call, and a turn ends with it once.
 #![allow(clippy::result_large_err)]

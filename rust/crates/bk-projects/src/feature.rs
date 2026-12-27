@@ -329,6 +329,7 @@ impl ProjectsFeature {
             if recheck {
                 (me.others.recheck_access)();
             }
+            call.ws.engine().prepare_project(&call.ws, &id);
             Ok(Value::from(id))
         });
 

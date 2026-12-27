@@ -723,27 +723,26 @@ impl Live {
                 input.insert("subagent_type".into(), kind);
             }
         }
+        tracing::debug!(order = call.order, child, "engine reported a tool call");
+        let helper = (!child && raw == "task").then(|| {
+            json!({
+                "toolCallId": id,
+                "agentName": call.input.get("subagent_type"),
+                "agentDescription": call.input.get("description"),
+                "prompt": call.input.get("prompt"),
+            })
+        });
         let input = call.input.clone();
         let (name, server) = self.tool_name(ctx, &raw);
-        let mut start = json!({"toolCallId": id, "toolName": name, "arguments": input});
+        let mut start = json!({"toolCallId": id, "toolName": name});
+        start["arguments"] = input;
         if let Some(server) = server {
             start["mcpServerName"] = json!(server);
             start["mcpToolName"] = json!(name);
         }
         self.emit(ctx, "tool.execution_start", start, None, agent);
-        if !child && raw == "task" {
-            self.emit(
-                ctx,
-                "subagent.started",
-                json!({
-                    "toolCallId": id,
-                    "agentName": input.get("subagent_type"),
-                    "agentDescription": input.get("description"),
-                    "prompt": input.get("prompt"),
-                }),
-                None,
-                None,
-            );
+        if let Some(helper) = helper {
+            self.emit(ctx, "subagent.started", helper, None, None);
         }
     }
 
@@ -751,8 +750,8 @@ impl Live {
         let id = data.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
         let mut had_shell = false;
         let mut name = String::new();
-        let mut input = Value::Null;
         if let Some(call) = self.calls.get_mut(&id) {
+            tracing::debug!(order = call.order, child, ok, "engine reported a tool result");
             call.done = true;
             call.failed = !ok;
             if let Some(watch) = call.watch.take() {
@@ -760,7 +759,6 @@ impl Live {
             }
             had_shell = call.shell.is_some();
             name.clone_from(&call.name);
-            input = call.input.clone();
         }
         if !ok {
             self.failed_calls.insert(id.clone());
@@ -788,6 +786,7 @@ impl Live {
             && turn.shells.launched.insert(shell.to_owned())
         {
             turn.shells.running.insert(shell.to_owned());
+            let input = self.calls.get(&id).map_or(&Value::Null, |call| &call.input);
             if let Some(command) = input.get("command").and_then(Value::as_str) {
                 turn.shells.commands.insert(shell.to_owned(), command.to_owned());
             }

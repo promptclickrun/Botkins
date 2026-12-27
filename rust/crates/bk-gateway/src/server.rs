@@ -48,7 +48,7 @@ use crate::{
     seams::{ClaudePlan, ClaudeRequest, Credentials, Pricing, ServedNote, SpeedRecord},
     sessions::{BotkinsSessions, SESSION_HEADER, Session, connection_route, is_warming_request, track_generation},
     timing::{BotkinsTimings, Timing, TimingHook},
-    tool_schema::{payload_tools, request_context_breakdown, request_tool_schema},
+    tool_schema::request_metrics,
     transform::Transformed,
 };
 
@@ -220,6 +220,7 @@ impl Work {
         if method != "POST" {
             return Err(plan(405, "invalid_request_error", "Method not allowed"));
         }
+        let received = Instant::now();
         let bytes = match to_bytes(body, MAX_BODY).await {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -234,18 +235,28 @@ impl Work {
                 );
             }
         };
-        let mut raw = Some(String::from_utf8_lossy(&bytes).into_owned());
-        let mut body: Value =
-            raw.as_deref().and_then(|text| serde_json::from_str(text).ok()).ok_or_else(|| plan(400, "invalid_request_error", "The request isn't JSON."))?;
-        if self.botkins {
-            self.prepare(&mut body, headers).await?;
+        let raw = String::from_utf8_lossy(&bytes);
+        let mut body: Value = serde_json::from_str(&raw).map_err(|_| plan(400, "invalid_request_error", "The request isn't JSON."))?;
+        let raw = if self.botkins {
+            // The original bytes are stale after preparation. Release them before running hooks.
+            let size = bytes.len();
+            drop(raw);
+            drop(bytes);
+            let parsed = Instant::now();
+            self.prepare(&mut body).await?;
             if let Some(answer) = self.said.take() {
                 return Ok(answer);
             }
-            // The original bytes are stale. Plan routes use the object directly, so only serialize
-            // when a route actually forwards JSON text.
-            raw = None;
-        }
+            tracing::debug!(
+                request_bytes = size,
+                read_and_parse_us = (parsed - received).as_micros(),
+                prepare_us = parsed.elapsed().as_micros(),
+                "gateway prepared model request"
+            );
+            None
+        } else {
+            Some(raw)
+        };
         let path = self.path.clone();
         // A key provider gets the person's key in place of this run's secret.
         if let Some(found) = KEY_ROUTE.captures(&path) {
@@ -304,7 +315,7 @@ impl Work {
 
     /// The Botkins harness's requests: cleaned of the engine's own text, results checked, older
     /// images left out, and the model's stable tool names put in.
-    async fn prepare(&mut self, body: &mut Value, headers: &HeaderMap) -> Result<(), Failure> {
+    async fn prepare(&mut self, body: &mut Value) -> Result<(), Failure> {
         let shared = self.shared.clone();
         let api = Api::of_path(&self.path);
         let warming = self.connection.is_some() && is_warming_request(body, api);
@@ -343,10 +354,12 @@ impl Work {
         // The engine's own tool results and MCP results get the session's secret scrubbing and
         // post-tool hooks before the model sees them.
         let filter = self.bridge.as_deref().and_then(|bridge| shared.filters.get(bridge));
-        if filter_results(body, api, filter.as_ref()).await.is_err() {
+        let checking = Instant::now();
+        let Ok(results) = filter_results(body, api, filter.as_ref()).await else {
             shared.log("gateway: refused a Botkins harness request: tool results with no session to check them.");
             return Err(plan(400, "invalid_request_error", UNCHECKED_MESSAGE));
-        }
+        };
+        tracing::debug!(results, filter_us = checking.elapsed().as_micros(), "gateway checked tool results");
         // What a compacted conversation starts with is the session's to say, and so is a summary it has already.
         if let Some(history) = self.session.as_ref().and_then(|session| session.route.history.clone()) {
             let answer = settle_history(body, api, &*history.0).await;
@@ -414,12 +427,13 @@ impl Work {
             hook(Timing::Request(bk_base::now_ms()));
             // For the Claude plan this is not the request that goes out: Claude Code writes its own,
             // and the plan tells the size of its tools once it is sent.
+            let (schema, breakdown) = request_metrics(body);
             if !self.path.starts_with("/claude")
-                && let Some(schema) = request_tool_schema(payload_tools(body).as_deref())
+                && let Some(schema) = schema
             {
                 hook(Timing::ToolSchema(schema));
             }
-            if let Some(breakdown) = request_context_breakdown(body) {
+            if let Some(breakdown) = breakdown {
                 hook(Timing::ContextBreakdown(breakdown));
             }
             post.timing = Some(hook.clone());
@@ -431,7 +445,6 @@ impl Work {
             }
             self.timing = Some(hook);
         }
-        let _ = headers;
         self.post = Some(post);
         Ok(())
     }
@@ -480,6 +493,7 @@ async fn keyed_request(
     headers: &HeaderMap,
     cancel: &CancellationToken,
 ) -> Result<Answer, Failure> {
+    let start = Instant::now();
     let name = keyed::spec(id).map_or("", |spec| spec.name);
     let config = shared.keyed.settings.config(id);
     let key = shared.credentials().key(id).await;
@@ -506,6 +520,7 @@ async fn keyed_request(
     request.headers.insert("content-type".into(), "application/json".into());
     request.headers.insert("accept".into(), headers.get("accept").and_then(|value| value.to_str().ok()).unwrap_or("application/json").to_owned());
     request.headers.extend(connection.headers.iter().cloned());
+    tracing::debug!(keyed_request_us = start.elapsed().as_micros(), "gateway sending keyed model request");
     let answer = send(shared, request, name, cancel).await?;
     if matches!(answer.status, 401 | 403) {
         shared.credentials().refused(id, answer.status);

@@ -521,13 +521,16 @@ impl TurnEngine {
     }
 
     /// The first word, thought or tool call: what a person waits for.
-    fn first_token(&self, ws: &Workspace, turn: &Turn) {
-        let sent = turn.state().more.whole("sentAt");
+    fn first_token(&self, ws: &Arc<Workspace>, turn: &Turn) {
+        // Take the timestamp just once. The key stays in place so later sends on the same
+        // turn don't restart the clock, and later deltas needn't look up the run.
+        let sent = turn.state().more.get_mut("sentAt").and_then(|at| at.take().as_i64());
         let Some(sent) = sent else { return };
-        if turn.run(&ws.read(), |run| run.first_token_ms.is_none()).unwrap_or(false) {
-            turn.change_run(&mut ws.write(), |run| run.first_token_ms = Some((now_ms() - sent) as f64));
-        }
         self.mark_time(turn, "firstToken");
+        turn.change_run(&mut ws.write(), |run| {
+            run.first_token_ms.get_or_insert_with(|| (now_ms() - sent) as f64);
+        });
+        crate::start::start_pending_title(ws, turn);
     }
 
     /// Thoughts, tools, helpers and what they used.

@@ -218,12 +218,10 @@ pub async fn filter_results(body: &mut Value, api: Api, filter: Option<&ResultFi
     let held = calls(body, api);
     let count = found.len();
     for (at, slot) in found.into_iter().enumerate() {
-        let Some(text) = at_path(body, &slot.path).and_then(|value| value.as_str().map(str::to_owned)) else { continue };
+        let Some(Value::String(text)) = at_path(body, &slot.path) else { continue };
         let call = slot.id.as_ref().map_or_else(|| held.get(""), |id| held.get(&js::string(id))).cloned();
-        let answer = filter(ToolResult { id: slot.id.clone(), text, is_last: at == count - 1, call }).await;
-        if let Some(value) = at_path(body, &slot.path) {
-            *value = Value::from(answer.unwrap_or_else(|| WITHHELD.to_owned()));
-        }
+        let answer = filter(ToolResult { id: slot.id, text: std::mem::take(text), is_last: at == count - 1, call }).await;
+        *text = answer.unwrap_or_else(|| WITHHELD.to_owned());
     }
     Ok(count)
 }

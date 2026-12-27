@@ -180,6 +180,27 @@ async fn a_chat_is_named_from_what_is_said_in_it() {
 }
 
 #[tokio::test]
+async fn a_persons_title_wins_even_while_the_first_title_is_being_written() {
+    struct Renamed;
+    impl Engine for Renamed {
+        fn ask(&self, ws: &Arc<Workspace>, ask: bk_core::Ask) -> bk_core::BoxFuture<bk_base::Result<bk_core::Reply>> {
+            let mut state = ws.write();
+            let chat = state.chat_mut("c1").unwrap();
+            chat.title = Some("Mine".into());
+            chat.extra.insert("titleSet".into(), true.into());
+            drop(state);
+            Naming("Generated").ask(ws, ask)
+        }
+    }
+    let (_dir, ws) = workspace();
+    ws.put_engine(Arc::new(Renamed));
+    say(&ws, "pip", "c1", None, &[("user", "What is here?", 1000)]);
+    let summaries = Summaries::default();
+    assert_eq!(summaries.first_title(&ws, "c1").await, None);
+    assert_eq!(ws.read().chat("c1").unwrap().title.as_deref(), Some("Mine"));
+}
+
+#[tokio::test]
 async fn a_first_title_is_tried_again_after_a_failure() {
     struct Flaky(parking_lot::Mutex<u32>);
     impl Engine for Flaky {

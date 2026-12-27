@@ -59,7 +59,7 @@ use std::{
     time::Duration,
 };
 
-use axum::Router;
+use axum::{Router, serve::ListenerExt};
 use bk_base::{Json, Value, json};
 use tokio::{
     net::TcpListener,
@@ -260,6 +260,13 @@ impl Gateway {
     pub async fn start_with(options: GatewayOptions, http: Arc<dyn HttpClient>, codex: Option<Arc<dyn CodexCli>>) -> Result<Gateway, GatewayError> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let address = listener.local_addr()?;
+        // On a reused connection the engine may delay its ACK for the response headers.
+        // Send small streaming events immediately instead of waiting for that ACK.
+        let listener = listener.tap_io(|socket| {
+            if let Err(error) = socket.set_nodelay(true) {
+                tracing::debug!(%error, "could not enable TCP_NODELAY on gateway loopback socket");
+            }
+        });
         let shutdown = CancellationToken::new();
         let options = hydrate(options);
         let codex = codex.unwrap_or_else(|| Arc::new(chatgpt::InstalledCodex { home: options.codex_home.clone(), version: options.version.clone() }));

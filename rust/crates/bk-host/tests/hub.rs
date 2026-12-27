@@ -151,7 +151,7 @@ async fn until(what: &str, mut fits: impl FnMut() -> bool) {
 }
 
 #[tokio::test]
-async fn a_hello_before_the_workspace_is_open_is_answered_when_it_is() {
+async fn an_early_hello_can_use_its_role_before_the_workspace_opens() {
     let rig = rig();
     // Two hellos of one connection, and one of a role that nobody will serve.
     let early = rig.bare().await;
@@ -168,7 +168,6 @@ async fn a_hello_before_the_workspace_is_open_is_answered_when_it_is() {
 
     let counted = Arc::new(Counted::default());
     rig.hub.serve(Role::Harness, Arc::new(Stub(counted.clone())));
-    rig.hub.open();
     let mut answers = Vec::new();
     for call in asked {
         answers.push(tokio::time::timeout(Duration::from_secs(5), call).await.expect("answered").unwrap());
@@ -178,6 +177,9 @@ async fn a_hello_before_the_workspace_is_open_is_answered_when_it_is() {
     let welcome: HelloReply = serde_json::from_value(answers[0].clone().expect("the first is let in")).unwrap();
     assert_eq!(welcome.epoch, rig.hub.epoch());
     assert_eq!(code(answers.remove(1)), "HELLO_AGAIN");
+    assert!(!*rig.hub.opened().borrow());
+    assert!(!unserved.is_finished());
+    rig.hub.open();
     let unserved = tokio::time::timeout(Duration::from_secs(5), unserved).await.expect("answered").unwrap();
     assert_eq!(code(unserved), "UNKNOWN_ROLE");
     until("it arrived", || counted.here.lock().len() == 1).await;

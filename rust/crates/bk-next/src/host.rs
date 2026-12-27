@@ -1,9 +1,6 @@
-//! The engine host: one engine for every chat, the sessions that use it, and what they share.
-//!
-//! Follows `providers/botkins/default/index.mjs` (`BotkinsEngine`) and `providers/opencode/index.mjs`
-//! (`OpenCodeProvider`). The engine starts when a chat first needs it and is followed over one event
-//! stream while a turn runs. Each chat is a [`Session`]; an event finds it by the engine's own
-//! session id, or by its parent's for a helper the engine started.
+//! Session management for the native Rust loop and external agent providers.
+//! Native turns share the gateway client and build a fresh tool catalog per turn.
+//! An explicitly injected engine fixture supports the older compatibility tests.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -58,11 +55,13 @@ pub trait Launcher: Send + Sync + 'static {
 
 /// What a host is made of: the folders, the workspace, the gateway and the engine's source.
 pub struct Options {
+    /// Run gateway turns inside the Rust harness. In this mode no path may launch or download an engine.
+    pub rust_loop: bool,
     /// `<data>/botkins-harness`.
     pub data_dir: PathBuf,
     pub workspace: Arc<dyn Workspace>,
     pub gateway: Arc<dyn GatewayPort>,
-    pub install: EngineInstall,
+    pub install: Option<EngineInstall>,
     /// Starts the engine another way than as the pinned program.
     pub launcher: Option<Arc<dyn Launcher>>,
     /// How long a session stays warm: `(warm cache, no warm cache)`. One hour and fifteen minutes.
@@ -84,11 +83,17 @@ pub struct Options {
 impl Options {
     /// The usual limits.
     pub fn new(data_dir: PathBuf, workspace: Arc<dyn Workspace>, gateway: Arc<dyn GatewayPort>, install: EngineInstall) -> Self {
+        Self { install: Some(install), rust_loop: false, ..Self::native(data_dir, workspace, gateway) }
+    }
+
+    /// Production gateway sessions have no installer or external runtime.
+    pub fn native(data_dir: PathBuf, workspace: Arc<dyn Workspace>, gateway: Arc<dyn GatewayPort>) -> Self {
         Self {
             data_dir,
             workspace,
             gateway,
-            install,
+            install: None,
+            rust_loop: true,
             launcher: None,
             warm_for: (Duration::from_secs(3600), Duration::from_secs(15 * 60)),
             idle: Duration::from_secs(15 * 60),
@@ -108,6 +113,8 @@ pub struct Server {
     /// The tool servers it was given, by folder and name.
     tools: Mutex<HashMap<(String, String), Value>>,
     stream: Mutex<Option<Follow>>,
+    /// Coalesce project creation with focus without retaining a list of visited folders.
+    last_folder: Mutex<Option<(String, Instant)>>,
     /// The commands that calls left running, by session and call. They can outlive the turn and its session.
     left: Mutex<HashMap<(String, String), Left>>,
 }
@@ -148,6 +155,13 @@ struct Written {
     text: Option<String>,
 }
 
+/// A launch hint, replaced by the first real session's settings.
+#[derive(Clone, Copy)]
+struct Initial<'a> {
+    connections: &'a [Connection],
+    compaction: Option<&'a Value>,
+}
+
 struct Activity {
     busy: usize,
     since: Instant,
@@ -166,6 +180,8 @@ impl Drop for Busy {
 
 /// The harness: the engine, the gateway's address, the bridge and every session.
 pub struct Host {
+    pub(crate) native_shells: crate::session::jobs::Jobs,
+    pub(crate) rust_loop: Option<reqwest::Client>,
     pub workspace: Arc<dyn Workspace>,
     pub gateway: Arc<dyn GatewayPort>,
     pub registries: Arc<Registries>,
@@ -175,7 +191,7 @@ pub struct Host {
     pub store: SessionStore,
     pub dirs: EngineDirs,
     data_dir: PathBuf,
-    install: EngineInstall,
+    install: Option<EngineInstall>,
     launcher: Option<Arc<dyn Launcher>>,
     options_warm: (Duration, Duration),
     idle: Duration,
@@ -238,11 +254,25 @@ impl Host {
     pub async fn new(options: Options) -> Outcome<Arc<Self>> {
         let base = config::engine_data_dir(&options.data_dir);
         let dirs = EngineDirs::new(&base);
-        dirs.ensure().map_err(|error| Failure::new(format!("{BRAND} couldn't prepare its folders: {error}")))?;
+        if !options.rust_loop {
+            dirs.ensure().map_err(|error| Failure::new(format!("{BRAND} couldn't prepare its folders: {error}")))?;
+        }
         options.billing.bind(options.workspace.clone());
         let calls = Arc::new(BridgeCalls(OnceLock::new()));
         let bridge = Bridge::start(calls.clone()).await.map_err(|error| Failure::new(format!("{BRAND} couldn't open its tool bridge: {error}")))?;
+        let rust_loop = options
+            .rust_loop
+            .then(|| {
+                // Only our own gateway may receive the per-run authorization header.
+                reqwest::Client::builder()
+                    .no_proxy()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .build()
+                    .map_err(|_| Failure::new("Could not prepare the local model connection."))
+            })
+            .transpose()?;
         let host = Arc::new(Self {
+            rust_loop,
             workspace: options.workspace,
             gateway: options.gateway,
             registries: Arc::new(Registries::default()),
@@ -261,6 +291,7 @@ impl Host {
             settings: Mutex::new(Settings::default()),
             secrets: Mutex::new(Vec::new()),
             secrets_version: AtomicU64::new(0),
+            native_shells: Default::default(),
             sessions: Mutex::new(HashMap::new()),
             attached: Mutex::new(HashMap::new()),
             children: Mutex::new(HashMap::new()),
@@ -367,16 +398,19 @@ impl Host {
                 sessions.values().filter(|session| session.is_parked()).count(),
             )
         };
-        let ready = self.install.available().await;
+        let Some(install) = self.install.as_ref().filter(|_| self.rust_loop.is_none()) else {
+            return bk_proto::session::Status { ready: true, version: Some("rust".into()), message: None, download: None, busy, warm };
+        };
+        let ready = install.available().await;
         let message = if self.installing.load(Ordering::SeqCst) {
             Some(format!("Installing {BRAND} engine…"))
-        } else if ready || self.install.can_download() {
+        } else if ready || install.can_download() {
             None
         } else {
-            self.install.locate().await.err().map(|failure| failure.message)
+            install.locate().await.err().map(|failure| failure.message)
         };
         bk_proto::session::Status {
-            ready: ready || self.install.can_download(),
+            ready: ready || install.can_download(),
             version: Some(crate::install::VERSION.to_owned()),
             message,
             download: None,
@@ -387,50 +421,93 @@ impl Host {
 
     /// The running engine, started if it isn't running.
     pub async fn server(self: &Arc<Self>) -> Outcome<Arc<Server>> {
+        self.server_for(None).await
+    }
+
+    /// Supply the first session's models before launch. If another caller started the engine
+    /// first, the session still checks for a changed config through ensure_model.
+    pub(crate) async fn server_for(self: &Arc<Self>, first: Option<&[Connection]>) -> Outcome<Arc<Server>> {
+        self.start(first.map(|connections| Initial { connections, compaction: None }), true)
+            .await?
+            .ok_or_else(|| Failure::new("The Botkins harness engine isn't installed yet."))
+    }
+
+    async fn start(self: &Arc<Self>, first: Option<Initial<'_>>, get: bool) -> Outcome<Option<Arc<Server>>> {
+        if self.rust_loop.is_some() {
+            return Err(Failure::new("This operation requires the OpenCode engine, which is disabled in native Rust mode."));
+        }
+        let install = self.install.as_ref().ok_or_else(|| Failure::new("No external engine configured."))?;
         let mut slot = self.server.lock().await;
         if let Some(server) = slot.as_ref().filter(|server| !server.process.has_exited()) {
-            return Ok(server.clone());
+            return Ok(Some(server.clone()));
         }
         let stopping = || Failure::new(format!("{BRAND} is stopping."));
         if self.is_stopping() {
             return Err(stopping());
         }
+        // Probe under the launch lock so a focus event racing startup cannot run --version twice.
+        let installed = if get {
+            None
+        } else {
+            let found = tokio::select! {
+                biased;
+                () = self.stopping.cancelled() => return Err(stopping()),
+                found = install.find_installed() => found,
+            };
+            let Some(found) = found else { return Ok(None) };
+            Some(found.file)
+        };
         let process = match &self.launcher {
             Some(launcher) => {
-                self.write_config(None).await?;
+                self.configure(None, first).await?;
                 launcher.launch(&self.dirs).await?
             }
             None => {
                 // The first time it is downloaded, which can take minutes: who stops doesn't wait for that.
-                let binary = tokio::select! {
-                    biased;
-                    () = self.stopping.cancelled() => return Err(stopping()),
-                    found = self.locate_engine() => found?,
+                let binary = match installed {
+                    Some(file) => file,
+                    None => tokio::select! {
+                        biased;
+                        () = self.stopping.cancelled() => return Err(stopping()),
+                        found = self.locate_engine() => found?,
+                    },
                 };
-                self.write_config(None).await?;
+                self.configure(None, first).await?;
                 EngineProcess::start_with(&binary, &self.dirs, self.compute.as_ref()).await?
             }
         };
         let generation = self.generations.fetch_add(1, Ordering::SeqCst) + 1;
-        let server =
-            Arc::new(Server { api: process.api.clone(), process, generation, tools: Mutex::default(), stream: Mutex::default(), left: Mutex::default() });
+        let server = Arc::new(Server {
+            api: process.api.clone(),
+            process,
+            generation,
+            tools: Mutex::default(),
+            stream: Mutex::default(),
+            last_folder: Mutex::default(),
+            left: Mutex::default(),
+        });
         tracing::info!(pid = server.process.pid, generation, "the engine is running");
         *slot = Some(server.clone());
         *lock(&self.running) = Some(server.clone());
         lock(&self.activity).since = Instant::now();
         tokio::spawn(watch_server(Arc::downgrade(self), server.clone()));
-        Ok(server)
+        Ok(Some(server))
     }
 
     async fn locate_engine(self: &Arc<Self>) -> Outcome<PathBuf> {
-        let installing = self.install.find_installed().await.is_none() && self.install.can_download();
+        let install = self.install.as_ref().ok_or_else(|| Failure::new("No external engine configured."))?;
+        // A probe starts a process. Use the verified result for this launch, never across restarts.
+        if let Some(found) = install.find_installed().await {
+            return Ok(found.file);
+        }
+        let installing = install.can_download();
         if installing {
             self.installing.store(true, Ordering::SeqCst);
             for session in self.working_sessions() {
                 session.intent("Installing the Botkins harness engine…");
             }
         }
-        let found = self.install.locate().await;
+        let found = install.locate().await;
         if installing {
             self.installing.store(false, Ordering::SeqCst);
             self.workspace.changed("status");
@@ -447,7 +524,7 @@ impl Host {
 
     /// Where the gateway listens. The gateway is given the registries (result filters, trusted prompts, timings) once, on
     /// the first ask, however many ask at the same time and even if `plans.models` bound it earlier.
-    async fn gateway_address(&self) -> Outcome<Address> {
+    pub(crate) async fn gateway_address(&self) -> Outcome<Address> {
         let mut attached = self.starting_gateway.lock().await;
         if *attached && let Some(address) = self.gateway.address() {
             return Ok(address);
@@ -460,6 +537,13 @@ impl Host {
     /// Adds connections to what the engine is given (its models are the union of every open
     /// session's) and writes the config if it changed. True when it did.
     pub async fn write_config(&self, more: Option<&[Connection]>) -> Outcome<bool> {
+        if self.rust_loop.is_some() {
+            return Ok(false);
+        }
+        self.configure(more, None).await
+    }
+
+    async fn configure(&self, more: Option<&[Connection]>, initial: Option<Initial<'_>>) -> Outcome<bool> {
         let mut written = self.config.lock().await;
         for connection in more.into_iter().flatten() {
             match written.connections.get_mut(&connection.name) {
@@ -481,9 +565,15 @@ impl Host {
             }
         }
         let Address { base_url, secret } = self.gateway_address().await?;
-        let list: Vec<Connection> = written.connections.values().cloned().collect();
+        // A speculative startup catalog may be stale. Render it for this launch only. The
+        // session's authoritative facts must win, even when the model has the same id.
+        let mut list: Vec<Connection> = written.connections.values().cloned().collect();
+        if let Some(initial) = initial {
+            list.extend(initial.connections.iter().filter(|c| !written.connections.contains_key(&c.name)).cloned());
+            list.sort_by(|a, b| a.name.cmp(&b.name));
+        }
         let (providers, _) = config::engine_providers(&base_url, &secret, &list);
-        let compaction = lock(&self.compactions).values().next_back().map(config::engine_compaction);
+        let compaction = lock(&self.compactions).values().next_back().or_else(|| initial.and_then(|hint| hint.compaction)).map(config::engine_compaction);
         let text = serde_json::to_string_pretty(&config::engine_config(&providers, compaction.as_ref(), lock(&self.settings).cache_warming))
             .map_err(|error| Failure::new(error.to_string()))?;
         if written.text.as_deref() == Some(&text) {
@@ -685,6 +775,9 @@ impl Host {
     }
 
     pub(crate) async fn jobs(&self, asked: &[Value]) -> Value {
+        if self.rust_loop.is_some() {
+            return self.native_shells.statuses(asked);
+        }
         let Some(server) = self.running() else { return Value::Array(vec![Value::Null; asked.len()]) };
         let text = |job: &Value, name: &str| job.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
         let asked: Vec<(String, String)> = asked.iter().map(|job| (text(job, "sessionId"), text(job, "id"))).collect();
@@ -692,6 +785,9 @@ impl Host {
     }
 
     pub(crate) async fn stop_job(&self, session: &str, call: &str) -> bool {
+        if self.rust_loop.is_some() {
+            return self.native_shells.stop(session, call).await;
+        }
         let Some(server) = self.running() else { return false };
         let Some(left) = lock(&server.left).get(&(session.to_owned(), call.to_owned())).cloned() else { return false };
         server.api.delete(&format!("/api/shell/{}", segment(&left.shell)), Some(&left.folder)).await.is_ok()
@@ -782,6 +878,7 @@ impl Host {
         for session in self.all_sessions() {
             session.abort();
         }
+        self.native_shells.shutdown().await;
         self.agents.stop().await;
         let server = self.server.lock().await.take();
         if let Some(server) = server {
@@ -793,7 +890,47 @@ impl Host {
     }
 
     pub async fn engine_is_installed(&self) -> bool {
-        self.install.find_installed().await.is_some()
+        match self.install.as_ref().filter(|_| self.rust_loop.is_none()) {
+            None => true,
+            Some(install) => install.find_installed().await.is_some(),
+        }
+    }
+
+    /// Warm-up never downloads the engine just because someone looked at a chat.
+    pub async fn warm(self: &Arc<Self>, get: bool) -> Outcome<()> {
+        self.warm_selected(get, None, None).await
+    }
+
+    pub(crate) async fn warm_selected(self: &Arc<Self>, get: bool, model: Option<&Map<String, Value>>, compaction: Option<&Value>) -> Outcome<()> {
+        if self.rust_loop.is_some() {
+            return self.gateway_address().await.map(|_| ());
+        }
+        if self.running().is_some() {
+            return Ok(());
+        }
+        let first = match model {
+            Some(model) => self.gateway.cached_connections(model).await,
+            None => Vec::new(),
+        };
+        self.start(Some(Initial { connections: &first, compaction }), get).await?;
+        Ok(())
+    }
+
+    /// Ask only for location metadata. The engine keeps its own per-directory services,
+    /// while credentials, tool bridges, permissions and prompts stay with the actual session.
+    pub(crate) async fn warm_folder(&self, folder: &str) {
+        let Some(server) = self.running() else { return };
+        if !std::path::Path::new(folder).is_absolute() || !server.servers_in(folder).is_empty() {
+            return;
+        }
+        {
+            let mut last = lock(&server.last_folder);
+            if last.as_ref().is_some_and(|(path, at)| path == folder && at.elapsed() < Duration::from_secs(60)) {
+                return;
+            }
+            *last = Some((folder.to_owned(), Instant::now()));
+        }
+        let _ = server.api.get("/api/location", Some(folder), Duration::from_secs(5)).await;
     }
 
     /// Whether an idle session's cache is kept warm.
@@ -856,14 +993,17 @@ impl Host {
         let existing = self.session(&spec.session_id);
         let generation = self.running().map(|server| server.generation);
         let session = match existing {
-            Some(found) if found.can_reuse(&spec, generation) => {
-                found.reopen(spec);
-                found.look_up_added().await;
-                return Ok(found);
-            }
             Some(found) => {
                 if found.is_working() {
                     return Err(Failure::new("This conversation is already working."));
+                }
+                // Reopening and idle eviction must never claim the same parked session.
+                let work = found.work.lock().await;
+                if found.can_reuse(&spec, generation) {
+                    found.reopen(spec);
+                    found.look_up_added().await;
+                    drop(work);
+                    return Ok(found);
                 }
                 // The session that held the conversation lets go of it; its engine session stays with the engine.
                 found.dispose().await;
@@ -876,32 +1016,37 @@ impl Host {
         Ok(session)
     }
 
+    async fn expire(session: Arc<Session>, parked_at: Instant) {
+        let _work = session.work.lock().await;
+        if session.lock().parked == Some(parked_at) {
+            tracing::debug!(session = %session.id, "a warm session went idle");
+            session.dispose().await;
+        }
+    }
+
     /// A session was closed and waits for the next turn. The ones that have waited longest go when
     /// there are more than [`MAX_WARM`], and each goes after its time (an hour with the cache warm, else a quarter).
     pub fn park(self: &Arc<Self>, session: &Arc<Session>) {
         let mut over = Vec::new();
         {
             let sessions = lock(&self.sessions);
-            let mut parked: Vec<Arc<Session>> = sessions.values().filter(|other| other.is_parked() && !Arc::ptr_eq(other, session)).cloned().collect();
-            parked.sort_by_key(|other| other.last_used());
+            let mut parked: Vec<_> =
+                sessions.values().filter(|other| !Arc::ptr_eq(other, session)).filter_map(|other| other.lock().parked.map(|at| (other.clone(), at))).collect();
+            parked.sort_by_key(|(_, at)| *at);
             while parked.len() >= MAX_WARM {
                 over.push(parked.remove(0));
             }
         }
-        for old in over {
-            tokio::spawn(async move { old.dispose().await });
+        for (old, at) in over {
+            tokio::spawn(Self::expire(old, at));
         }
         let after = self.warm_for(self.cache_warming());
-        let (weak, id) = (Arc::downgrade(session), session.id.clone());
+        let weak = Arc::downgrade(session);
         let parked_at = session.last_used();
         tokio::spawn(async move {
             sleep(after).await;
-            if let Some(session) = weak.upgrade()
-                && session.is_parked()
-                && session.last_used() == parked_at
-            {
-                tracing::debug!(session = %id, "a warm session went idle");
-                session.dispose().await;
+            if let Some(session) = weak.upgrade() {
+                Self::expire(session, parked_at).await;
             }
         });
         self.workspace.changed("status");

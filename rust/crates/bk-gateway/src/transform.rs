@@ -31,12 +31,13 @@ impl Transformed {
 }
 
 pub(crate) fn push_all(steps: &mut [Box<dyn Transform>], chunk: &[u8]) -> Vec<u8> {
-    let mut data = chunk.to_vec();
-    for step in steps {
-        data = step.push(&data);
+    let Some((first, rest)) = steps.split_first_mut() else { return chunk.to_vec() };
+    let mut data = first.push(chunk);
+    for step in rest {
         if data.is_empty() {
             break;
         }
+        data = step.push(&data);
     }
     data
 }

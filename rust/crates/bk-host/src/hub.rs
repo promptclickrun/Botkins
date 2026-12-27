@@ -97,6 +97,9 @@ impl Hub {
     /// From now on this serves a role.
     pub fn serve(&self, role: Role, serves: Arc<dyn Serves>) {
         self.serves.lock().insert(role, serves);
+        // An early hello might already be waiting. Recheck the registered
+        // roles without releasing commands that require the whole workspace.
+        self.open.send_modify(|_| {});
     }
 
     /// Everybody is served who can be. A role that nobody serves is refused from now on.

@@ -72,6 +72,25 @@ fn fingerprint(body: &Value) -> Value {
 }
 
 #[test]
+fn text_only_messages_do_not_shift_image_evictions() {
+    let mut input = Vec::new();
+    for at in 0..9 {
+        input.push(json!({"role":"user", "content":[{"type":"input_text", "text":format!("question {at}")}]}));
+        input.push(json!({"role":"user", "content":[{"type":"input_image", "image_url":"identical image"}]}));
+    }
+    let mut body = json!({"input":input});
+    let mut state = bk_gateway::context::ContextState::default();
+    let fitted = fit_botkins_request(&mut body, Api::Responses, Some(&mut state), 1, false);
+    assert_eq!(fitted.images_left_out, 5);
+    for at in 0..9 {
+        assert_eq!(body["input"][2 * at], input[2 * at]);
+        assert_eq!(body["input"][2 * at + 1]["content"][0]["type"], if at < 5 { "input_text" } else { "input_image" });
+    }
+    let mut only_images = json!({"input":input.iter().skip(1).step_by(2).collect::<Vec<_>>()});
+    assert_eq!(fit_botkins_request(&mut only_images, Api::Responses, Some(&mut state), 2, false).images_left_out, 5);
+}
+
+#[test]
 fn scenarios() {
     for scenario in golden("fit-scenarios") {
         let api = api_of(scenario["api"].as_str().unwrap_or(""));

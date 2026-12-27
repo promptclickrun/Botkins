@@ -664,16 +664,7 @@ impl KeyedModels {
             return self.openrouter_models(http).await;
         }
         let config = self.settings.config(id);
-        // Decision models and live-only models never hold a chat: they belong in their own pickers.
-        let configured: Vec<KeyedModel> = config
-            .list("models")
-            .iter()
-            .filter(|model| {
-                let id = model.text("id").unwrap_or_default();
-                !matches!(model.text("api"), Some("decisions" | "realtime")) && !DECISION.is_match(id) && !is_realtime_vision(id)
-            })
-            .map(|model| entry(model, &config))
-            .collect();
+        let configured = configured_chat_models(&config);
         if id == "foundry" {
             return Ok(configured);
         }
@@ -783,6 +774,20 @@ impl KeyedModels {
         *self.openrouter.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((Instant::now(), models.clone()));
         Ok(models)
     }
+}
+
+/// Only the configured chat models, without querying the server.
+pub fn configured_chat_models(config: &Value) -> Vec<KeyedModel> {
+    // Decision models and live-only models never hold a chat: they belong in their own pickers.
+    config
+        .list("models")
+        .iter()
+        .filter(|model| {
+            let id = model.text("id").unwrap_or_default();
+            !matches!(model.text("api"), Some("decisions" | "realtime")) && !DECISION.is_match(id) && !is_realtime_vision(id)
+        })
+        .map(|model| entry(model, config))
+        .collect()
 }
 
 /// One configured model as a picker has it.

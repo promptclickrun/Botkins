@@ -165,6 +165,84 @@ async fn a_fresh_turn_loads_the_core_tools_and_finds_the_rest_on_demand() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn coding_keeps_questions_and_delegation_direct_and_opens_other_schemas_by_name() {
+    let world = world(vec![chat(json!({}))], vec![run_of(json!({}))]);
+    let turn = turn_of(&world, "r1");
+    turn.state().more.put("route", json!({"runner": "botkins", "coding": true, "choice": {"provider": "openai-api"}}));
+    let mut tools = candidates(&world, &turn);
+    let schema = json!({"type": "object", "properties": {"layout": {"type": "object", "description": "x".repeat(8192)}}});
+    for (name, family) in [("ask_person", "core"), ("subagent_run", "teamwork"), ("render_ui", "a2ui")] {
+        let parameters = if name == "render_ui" { schema.clone() } else { json!({"type": "object"}) };
+        let description = if name == "render_ui" { "Show an interactive checklist in chat." } else { name };
+        tools.push(Tool::new(name, description, parameters, |used| async move { Ok(Answer::Json(used.args)) }).family(family));
+    }
+    let prepared = world.ws.policy().prepare(&world.ws, &turn, "pip", tools, &ServersReady::default(), None);
+    assert_eq!(names(&prepared.exposed), ["ask_person", "subagent_run", "tool_search", "tool_get", "tool_call"]);
+    assert!(prepared.deferred_line.contains("memory_read"));
+    assert!(prepared.deferred_line.contains("render_ui"));
+    assert!(!prepared.deferred_line.contains("payment_pay"));
+    let found = json_of(run_tool(&world, &turn, &prepared.exposed, "tool_search", json!({"query": "interactive checklist"})).await.expect("found"));
+    assert_eq!(found.at("results")[0].at("name"), "render_ui");
+    let found = json_of(run_tool(&world, &turn, &prepared.exposed, "tool_search", json!({"query": "remember something"})).await.expect("found"));
+    assert_eq!(found.at("results")[0].at("name"), "memory_save");
+    let got = json_of(run_tool(&world, &turn, &prepared.exposed, "tool_get", json!({"name": "render_ui"})).await.expect("schema"));
+    assert_eq!(got.at("parameters"), &schema);
+    let args = json!({"name": "render_ui", "args": {"layout": {"id": "abc"}}});
+    let ran = run_tool(&world, &turn, &prepared.exposed, "tool_call", args.clone()).await.expect("ran");
+    assert_eq!(json_of(ran), *args.at("args"));
+    call(&world, "setBotToolPolicy", vec![json!("pip"), json!("a2ui"), json!("off")]).await.expect("revoked");
+    assert!(run_tool(&world, &turn, &prepared.exposed, "tool_call", args).await.expect_err("blocked").contains("off"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_native_coding_with_automatic_loading_changes_the_defaults() {
+    let world = world(vec![chat(json!({}))], vec![run_of(json!({}))]);
+    let turn = turn_of(&world, "r1");
+    for (runner, coding, loading, choice) in [
+        ("grok", true, "auto", json!({"provider": "grok"})),
+        ("botkins", true, "auto", json!({"provider": "codex"})),
+        ("botkins", true, "auto", json!({"source": "botkins-chatgpt"})),
+        ("botkins", true, "auto", json!({"provider": " ", "source": "botkins-codex"})),
+        ("botkins", true, "auto", json!({})),
+        ("botkins", false, "auto", json!({"provider": "openai-api"})),
+        ("botkins", true, "deferred", json!({"provider": "openai-api"})),
+        ("botkins", true, "always", json!({"provider": "openai-api"})),
+    ] {
+        turn.state().more.put("route", json!({"runner": runner, "coding": coding, "choice": choice}));
+        world.ws.write().settings_mut().put("toolLoading", loading);
+        let prepared = prepare(&world, &turn);
+        assert_eq!(names(&prepared.always), ["memory_read", "memory_save", "wiki_search", "wiki_read"]);
+        assert_eq!(prepared.mode == "all", loading == "always");
+    }
+    world.ws.write().settings_mut().put("toolLoading", "auto");
+    turn.state().more.put("pluginProfile", json!(["memory_read", "wiki_search"]));
+    let prepared = prepare(&world, &turn);
+    assert_eq!(prepared.mode, "all");
+    assert_eq!(names(&prepared.exposed), ["memory_read", "wiki_search"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn coding_respects_explicit_preferences_and_preserves_a_resumed_sessions_loading() {
+    let world = world(vec![chat(json!({}))], vec![run_of(json!({}))]);
+    let turn = turn_of(&world, "r1");
+    turn.state().more.put("route", json!({"runner": "botkins", "coding": true, "choice": {"provider": "openai-api"}}));
+    call(&world, "setHostToolPolicy", vec![json!("wiki"), json!("always")]).await.expect("host choice");
+    call(&world, "setBotToolPolicy", vec![json!("pip"), json!("memory_read"), json!("always")]).await.expect("tool choice");
+    call(&world, "setBotToolPolicy", vec![json!("pip"), json!("wiki_search"), json!("off")]).await.expect("off");
+    let fresh = prepare(&world, &turn);
+    assert_eq!(names(&fresh.always), ["memory_read", "wiki_read"]);
+    assert!(!fresh.deferred_line.contains("wiki_search"));
+    let mut loading = bk_core::Loading::default();
+    loading.kept.put("memory_save", "always");
+    loading.kept.put("wiki_read", "deferred");
+    loading.kept.put("wiki_search", "always");
+    let resumed = world.ws.policy().prepare(&world.ws, &turn, "pip", candidates(&world, &turn), &ServersReady::default(), Some(&loading));
+    assert_eq!(names(&resumed.always), ["memory_read", "memory_save"]);
+    assert!(names(&resumed.deferred).contains(&"wiki_read"));
+    assert!(!names(&resumed.deferred).contains(&"wiki_search"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn loading_always_lists_every_allowed_tool_without_the_bridge() {
     let world = world(vec![chat(json!({}))], vec![run_of(json!({}))]);
     world.ws.write().settings_mut().put("toolLoading", "always");
@@ -209,6 +287,7 @@ async fn a_routine_turn_has_what_its_earlier_runs_used_and_nothing_a_routine_may
     let mut earlier = run_of(json!({"id": "r0", "scheduleId": "s1", "time": 5, "status": "Done"}));
     earlier.steps.push(Step { id: "st1".into(), name: Some("board_list".into()), ..Step::default() });
     earlier.steps.push(Step { id: "st2".into(), name: Some("tool_search".into()), ..Step::default() });
+    earlier.steps.push(Step { id: "st3".into(), name: Some("wiki_read".into()), ..Step::default() });
     let routine = chat(json!({"schedules": [{"id": "s1", "routine": true, "name": "Daily", "enabled": true}]}));
     let world = world(vec![routine], vec![run_of(json!({"scheduleId": "s1"})), earlier]);
     let turn = turn_of(&world, "r1");
@@ -218,7 +297,15 @@ async fn a_routine_turn_has_what_its_earlier_runs_used_and_nothing_a_routine_may
     // It saves nothing and sets no routines.
     let all: Vec<&str> = names(&prepared.always).into_iter().chain(names(&prepared.deferred)).collect();
     assert!(!all.contains(&"memory_save") && !all.contains(&"routine_create"), "{all:?}");
+    turn.state().more.put("route", json!({"runner": "botkins", "coding": true, "choice": {"provider": "openai-api"}}));
+    let coding = prepare(&world, &turn);
+    assert!(names(&coding.always).contains(&"wiki_read"), "prior uses stay pinned");
+    assert!(names(&coding.deferred).contains(&"wiki_search"));
     let state = world.ws.read();
+    for &(name, family, _) in TOOLS {
+        let allowed = matches!(world.ws.policy().of(&world.ws, &state, &turn, "pip", name, Some(family)), "always" | "deferred");
+        assert_eq!(coding.always.iter().chain(&coding.deferred).any(|tool| tool.name == name), allowed, "{name}");
+    }
     assert_eq!(world.ws.policy().of(&world.ws, &state, &turn, "pip", "routine_create", None), "denied");
     assert_eq!(world.ws.policy().of(&world.ws, &state, &turn, "pip", "memory_save", None), "denied");
     assert_eq!(world.ws.policy().of(&world.ws, &state, &turn, "pip", "wiki_read", None), "always");

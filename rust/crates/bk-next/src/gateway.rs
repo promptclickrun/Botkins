@@ -83,6 +83,10 @@ pub trait GatewayPort: Send + Sync + 'static {
     async fn connection_of(&self, _model: &Map<String, Value>) -> Outcome<Option<String>> {
         Ok(None)
     }
+    /// For startup only. Never fetch models, warm a plan or infer missing capabilities.
+    async fn cached_connections(&self, _selection: &Map<String, Value>) -> Vec<Connection> {
+        Vec::new()
+    }
     /// The connections that serve one model selection (`{ model, provider, source, fastMode? }`).
     async fn connections(&self, selection: &Map<String, Value>) -> Outcome<Vec<Connection>>;
     /// How the gateway loads tools for a Claude plan in one session (`gateway.setClaudeSessionPolicy`).

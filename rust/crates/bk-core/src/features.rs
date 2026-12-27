@@ -330,6 +330,8 @@ pub trait Engine: Send + Sync {
     fn is_compacting(&self, _chat: &str) -> bool {
         false
     }
+    /// Prepare a new project folder without opening a conversation or starting its tools.
+    fn prepare_project(&self, _ws: &Arc<Workspace>, _chat: &str) {}
     /// The model a chat answers with now.
     fn effective_model(&self, _ws: &Workspace, _state: &State, _chat: &Chat) -> Value {
         Value::Null

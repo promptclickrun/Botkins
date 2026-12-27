@@ -14,7 +14,7 @@ use std::{sync::Arc, time::Duration};
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, now_ms, refuse, uuid};
 use bk_core::{Ask, Begin, QUEUES, Sender, Sent, Turn, Workspace, queued, rules};
-use bk_proto::session::Told;
+use bk_proto::session::{Told, call};
 use bk_state::{Chat, Run, State};
 use futures_util::FutureExt;
 use regex::Regex;
@@ -423,10 +423,66 @@ impl TurnEngine {
     /// Summarizes a chat that rested for long before its next turn, when its conversation is large
     /// enough. A model that is slow or fails never holds up the person's turn.
     pub(crate) async fn compact_first(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>, prompt: &str) {
-        let Some((through, transcript, choice)) = self.worth_compacting(ws, turn, prompt) else { return };
+        let Some((through, choice, harness)) = self.worth_compacting(ws, turn, prompt) else { return };
         const INTENT: &str = "Compacting context…";
         let before = std::mem::replace(&mut turn.state().intent, INTENT.into());
         ws.mark("live");
+        // The native harness reconstructs only authorized history. Its summary
+        // and retained turns must stay together. Do not give it the UI's
+        // transcript or advance the workspace boundary past its kept suffix.
+        let version = async {
+            if !harness {
+                return Some(false);
+            }
+            let version = self.harness.call(call::VERSION, json!({}), turn.cancel.clone()).await.ok()?;
+            Some(version == "Botkins harness (Rust)")
+        };
+        match tokio::time::timeout(RESUME_TIMEOUT, version).await {
+            Ok(Some(true)) => self.compact_native_resume(ws, turn).await,
+            Ok(Some(false)) => self.compact_transcript(ws, turn, through, choice).await,
+            // An unavailable harness is no reason to disclose a raw transcript
+            // or keep this best-effort resume operation blocking the turn.
+            _ => {}
+        }
+        let mut held = turn.state();
+        if held.intent == INTENT {
+            held.intent = before;
+            drop(held);
+            ws.mark("live");
+        }
+    }
+
+    async fn compact_native_resume(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>) {
+        if !turn.is_live() || ws.is_closing() {
+            return;
+        }
+        let opening = Opening { bot: turn.bot_id.clone(), holder: Holder::Chat, speaks: true, compacts: true, hears: Hears::Context, apart: false };
+        let Ok(session) = within(RESUME_TIMEOUT, self.open_session(ws, turn, opening)).await else { return };
+        let done = turn.is_live() && !ws.is_closing() && within(RESUME_TIMEOUT, session.compact(None)).await.is_ok();
+        if !done {
+            session.abort().await;
+        }
+        session.close(false).await;
+        if done && turn.is_live() && !ws.is_closing() {
+            self.stale_prompts(ws, &turn.chat_id);
+            if let Some(chat) = ws.write().chat_mut(&turn.chat_id) {
+                chat.extra.shift_remove("context");
+            }
+        }
+    }
+
+    async fn compact_transcript(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>, through: usize, choice: Value) {
+        let transcript = {
+            let state = ws.snapshot();
+            let Some(chat) = state.chat(&turn.chat_id) else { return };
+            let told = bk_talk::canvas::runs_told(chat, through, bk_talk::canvas::COMPACTION_CAP);
+            let runs: Vec<&Run> = told.iter().filter(|id| **id != turn.run_id).filter_map(|id| state.run(id)).collect();
+            let name = state.bot(&chat.bot_id).map(|bot| bot.name.as_str()).unwrap_or_default();
+            bk_talk::canvas::compaction_transcript(chat, name, Some(through), &runs, bk_talk::canvas::COMPACTION_CAP)
+        };
+        if transcript.is_empty() || !turn.is_live() || ws.is_closing() {
+            return;
+        }
         let ask = Ask {
             purpose: "compact-resume",
             model: choice,
@@ -451,12 +507,6 @@ impl TurnEngine {
             if goes_on {
                 self.stale_prompts(ws, &turn.chat_id);
             }
-        }
-        let mut held = turn.state();
-        if held.intent == INTENT {
-            held.intent = before;
-            drop(held);
-            ws.mark("live");
         }
     }
 
@@ -484,13 +534,12 @@ impl TurnEngine {
         taken.is_ok()
     }
 
-    /// The transcript to summarize before a turn, how far it goes, and the model for it. Nothing
-    /// when the chat goes on as it is.
-    fn worth_compacting(&self, ws: &Workspace, turn: &Turn, prompt: &str) -> Option<(usize, String, Value)> {
+    /// The boundary, model and harness for a summary on resume. Do not read
+    /// the display transcript unless this provider actually needs one.
+    fn worth_compacting(&self, ws: &Workspace, turn: &Turn, prompt: &str) -> Option<(usize, Value, bool)> {
         static COMMAND: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"(?i)^/[a-z0-9_-]+(?:\s|$)").expect("a fixed pattern"));
-        // The runs whose work the transcript tells of. The messages are read with the state let go.
-        let (chat, bot_name, at, runs, choice) = {
-            let state = ws.read();
+        {
+            let state = ws.snapshot();
             let (chat, run) = (state.chat(&turn.chat_id)?, state.run(&turn.run_id)?);
             let minutes = state.settings().number("compactOnResumeMinutes").unwrap_or(RESUME_MINUTES);
             let special = ["helper", "temporary", "hostDispatch", "scheduleId"].iter().any(|key| chat.extra.truthy(key))
@@ -542,14 +591,10 @@ impl TurnEngine {
             if count < wanted.0 || chars < wanted.1 {
                 return None;
             }
-            let told = bk_talk::canvas::runs_told(chat, at, bk_talk::canvas::COMPACTION_CAP);
-            let runs: Vec<Run> = told.iter().filter(|id| **id != run.id).filter_map(|id| state.run(id)).cloned().collect();
+            let harness = self.runner(ws, model.text("provider")) == HARNESS;
             let choice = options::present(state.settings().at("compactionModel")).unwrap_or(model);
-            (chat.clone(), state.bot(&chat.bot_id).map(|bot| bot.name.clone()).unwrap_or_default(), at, runs, choice)
-        };
-        let runs: Vec<&Run> = runs.iter().collect();
-        let transcript = bk_talk::canvas::compaction_transcript(&chat, &bot_name, Some(at), &runs, bk_talk::canvas::COMPACTION_CAP);
-        (!transcript.is_empty()).then_some((at, transcript, choice))
+            Some((at, choice, harness))
+        }
     }
 }
 
