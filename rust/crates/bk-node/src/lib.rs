@@ -1,6 +1,9 @@
 //! This computer as a node of the owner's other computers: their bots run commands here under a
 //! policy, read and write the files of shared projects, and look at the screen.
 
+#[cfg(test)]
+extern crate self as bk_node;
+
 pub mod approvals;
 pub mod exec;
 pub mod files;

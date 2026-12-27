@@ -14,6 +14,9 @@ use futures_util::FutureExt;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
+#[cfg(test)]
+mod tests;
+
 use crate::{
     approvals::{COMPUTER_OPERATIONS, FILE_OPERATIONS, IMESSAGE_OPERATIONS, LIST_FILES_OPERATION, SCREEN_OPERATIONS, safe_text, valid_name},
     exec::{evaluate_exec_policy, prepare_exec_request},
@@ -174,6 +177,32 @@ impl NodeHost {
     /// Changes a job's row.
     pub(crate) fn edit<T>(&self, key: &str, change: impl FnOnce(&mut Value) -> T) -> Option<T> {
         self.data.lock().records.iter_mut().find(|row| row_key(row) == key).map(change)
+    }
+
+    /// A worker must not change the outcome if cancellation won the row while it was running.
+    pub(crate) fn edit_active(&self, key: &str, change: impl FnOnce(&mut Value)) -> bool {
+        self.edit(key, |row| {
+            if !active(row) {
+                return false;
+            }
+            change(row);
+            true
+        })
+        .unwrap_or(false)
+    }
+
+    /// Hold the row until the worker is visible to cancel. Only the winner takes the binding.
+    fn claim(&self, key: &str) -> Option<Arc<Task>> {
+        let data = self.data.lock();
+        let row = data.records.iter().find(|row| row_key(row) == key)?;
+        if row.text("status") != Some("pending") {
+            return None;
+        }
+        let mut live = self.live.lock();
+        let std::collections::hash_map::Entry::Vacant(slot) = live.entry(key.to_owned()) else { return None };
+        let task = Arc::new(Task { bound: self.take_bound(key).into(), ..Task::default() });
+        slot.insert(task.clone());
+        Some(task)
     }
 
     fn mode_now(&self) -> Result<String> {
@@ -703,26 +732,20 @@ impl NodeHost {
         }
         // The job goes on only when the reply is made: it says how the job stood when it was answered.
         let go_on = if operation == "job.answer" { Some(self.answer_source(&key, &payload)?) } else { None };
-        if operation == "job.cancel" && self.snapshot(&key).is_some_and(|row| active(&row)) {
+        if operation == "job.cancel" {
             self.cancel(&key, "Cancelled by caller.");
         }
-        let task = self.live.lock().get(&key).cloned();
-        if matches!(operation, "job.status" | "job.submit")
-            && let Some(task) = &task
-        {
-            task.source_is_ready();
-        }
-        let row = self.snapshot(&key).unwrap_or(row);
-        if row.text("status") == Some("pending") && !self.live.lock().contains_key(&key) {
-            let task = Arc::new(Task::default());
-            if let Some(bound) = self.take_bound(&key) {
-                *task.bound.lock() = Some(bound);
+        if matches!(operation, "job.status" | "job.submit") {
+            let task = self.live.lock().get(&key).cloned();
+            if let Some(task) = task {
+                task.source_is_ready();
+            } else if row.text("status") == Some("pending") {
+                #[cfg(test)]
+                tests::before_claim().await;
+                if let Some(task) = self.claim(&key) {
+                    run_until_it_waits(Box::pin(self.clone().process(key.clone(), task, peer))).await;
+                }
             }
-            self.live.lock().insert(key.clone(), task.clone());
-            let me = self.clone();
-            run_until_it_waits(Box::pin(me.process(key.clone(), task, peer))).await;
-            let waiting = self.live.lock().get(&key).cloned();
-            return Ok(self.answer_status(&key, operation, &payload, waiting).await);
         }
         let waiting = self.live.lock().get(&key).cloned();
         let answer = self.answer_status(&key, operation, &payload, waiting).await;
@@ -875,7 +898,9 @@ impl NodeHost {
                 ask.insert(name.into(), value.clone());
             }
         }
-        self.edit(key, |row| row.put("ask", Value::Object(ask)));
+        if !self.edit_active(key, |row| row.put("ask", Value::Object(ask))) {
+            return "cancel".into();
+        }
         task.wake();
         self.save();
         receiver.await.unwrap_or_else(|_| "cancel".into())

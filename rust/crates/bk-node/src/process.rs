@@ -117,6 +117,9 @@ impl NodeHost {
     async fn ask_owner(&self, id: &str, task: &Arc<Task>, view: Map) -> String {
         let asking = Asking { chat: format!("node-job-{id}"), view, cancel: task.controller.clone(), ..Asking::default() };
         let Some(ws) = self.ws.upgrade() else { return "cancel".into() };
+        if task.is_stopped() {
+            return "cancel".into();
+        }
         let answer = ws.asks.always_ask(&ws, asking, "another computer asks, and the node's own settings are the rule for that").await;
         answer.text("action").unwrap_or("cancel").to_owned()
     }
@@ -125,6 +128,9 @@ impl NodeHost {
     async fn wait_for_source(&self, task: &Arc<Task>) {
         let (sender, receiver) = oneshot::channel();
         *task.source_ready.lock() = Some(sender);
+        if task.is_stopped() {
+            return;
+        }
         task.wake();
         let Some(ws) = self.ws.upgrade() else { return };
         ws.mark(KEY);
@@ -159,6 +165,21 @@ impl NodeHost {
         }
     }
 
+    /// Publish the result and log it only if the worker still owns an active job.
+    fn finish_job(&self, key: &str, status: &str, result: Option<Value>, closing: Closing) {
+        if self.edit_active(key, |row| {
+            row.put("status", status);
+            if let Some(result) = result {
+                row.put("result", result);
+            }
+            if let Some(error) = &closing.error {
+                row.put("error", error.clone());
+            }
+        }) {
+            self.record_completion(key, closing);
+        }
+    }
+
     /// Does one job from asking to the end, and leaves its row in the state it ended in.
     pub(crate) async fn process(self: Arc<Self>, key: String, task: Arc<Task>, peer: Peer) {
         let started = now_ms();
@@ -166,12 +187,8 @@ impl NodeHost {
             && !task.is_stopped()
         {
             let message = if error.message().is_empty() { "The node host could not complete this request." } else { error.message() };
-            let message = js::head(message, 360).to_owned();
-            self.edit(&key, |row| {
-                row.put("status", "failed");
-                row.put("error", message);
-            });
-            self.record_completion(&key, Closing { duration_ms: Some(started_ms(started)), ..Closing::default() });
+            let error = Some(js::head(message, 360).to_owned());
+            self.finish_job(&key, "failed", None, Closing { error, duration_ms: Some(started_ms(started)), ..Closing::default() });
         }
         task.wake();
         self.edit(&key, |row| {
@@ -197,7 +214,7 @@ impl NodeHost {
 
     async fn run_job(self: &Arc<Self>, key: &str, task: &Arc<Task>, peer: &Peer, started: i64) -> Result<()> {
         self.available()?;
-        let Some(row) = self.snapshot(key) else { return Ok(()) };
+        let Some(row) = self.snapshot(key).filter(active) else { return Ok(()) };
         let (operation, scope, id) = (
             row.text("operation").unwrap_or_default().to_owned(),
             row.text("scope").unwrap_or_default().to_owned(),
@@ -230,11 +247,7 @@ impl NodeHost {
             };
             let decision = evaluate_exec_policy(&prepared, &mode, &allowlist, row.text("sourceBotId").unwrap_or_default());
             if decision.decision == "deny" {
-                self.edit(key, |row| {
-                    row.put("status", "denied");
-                    row.put("error", decision.reason.clone());
-                });
-                self.record_completion(key, Closing { error: Some(decision.reason), ..Closing::default() });
+                self.finish_job(key, "denied", None, Closing { error: Some(decision.reason), ..Closing::default() });
                 return Ok(());
             }
             auto = decision.decision == "allow";
@@ -267,13 +280,10 @@ impl NodeHost {
             }
             if chosen == "deny" || chosen == "cancel" {
                 let status = if chosen == "deny" { "denied" } else { "cancelled" };
-                self.edit(key, |row| row.put("status", status));
                 // Said in words, so the channel stops asking and shows why.
-                if chosen == "deny" && operation.starts_with("channel.imessage.") {
-                    let error = format!("iMessage access was denied on {node_label}. Pause and resume the channel to ask again.");
-                    self.edit(key, |row| row.put("error", error));
-                }
-                self.record_completion(key, Closing::default());
+                let error = (chosen == "deny" && operation.starts_with("channel.imessage."))
+                    .then(|| format!("iMessage access was denied on {node_label}. Pause and resume the channel to ask again."));
+                self.finish_job(key, status, None, Closing { error, ..Closing::default() });
                 return Ok(());
             }
             if chosen == "today" {
@@ -291,7 +301,9 @@ impl NodeHost {
         if revoked(self) {
             refuse!("The node host grant expired or was revoked.");
         }
-        self.edit(key, |row| row.put("status", "working"));
+        if !self.edit_active(key, |row| row.put("status", "working")) {
+            return Ok(());
+        }
         self.save();
         self.verify(peer).await?;
         if self.stopped(task) {
@@ -329,11 +341,7 @@ impl NodeHost {
         if self.stopped(task) {
             return Ok(());
         }
-        self.edit(key, |row| {
-            row.put("result", result);
-            row.put("status", "completed");
-        });
-        self.record_completion(key, Closing { exit_code, duration_ms: Some(started_ms(started)), ..Closing::default() });
+        self.finish_job(key, "completed", Some(result), Closing { exit_code, duration_ms: Some(started_ms(started)), ..Closing::default() });
         Ok(())
     }
 
@@ -595,10 +603,14 @@ impl NodeHost {
                 let watcher = Arc::new(Watcher { inner: first.into(), handle: Default::default() });
                 let sink =
                     Arc::new(Sink { watcher: watcher.clone(), host: Arc::downgrade(self), connection: connection.clone(), node_name: node_name.clone() });
+                if task.is_stopped() {
+                    refuse!("The channel stopped watching.");
+                }
                 let handle = messages.start_watch(&connection, &node_name, sink).await?;
                 let mut watchers = self.watchers.lock();
                 // Cancelled while it started. Looked at under the lock, so a stop can't slip in before the insert.
                 if task.is_stopped() {
+                    drop(watchers);
                     handle.stop();
                     refuse!("The channel stopped watching.");
                 }

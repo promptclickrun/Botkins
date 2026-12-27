@@ -480,6 +480,9 @@ pub struct NodeHost {
     pub(crate) bounds: Mutex<HashMap<String, Bound>>,
 }
 
+#[cfg(test)]
+tokio::task_local!(pub(crate) static BEFORE_CANCEL: Box<dyn Fn()>);
+
 impl NodeHost {
     /// Opens what the state holds. Nothing is started.
     pub fn open(ws: &Arc<Workspace>, peers: Arc<dyn Peers>, adapters: Adapters) -> Arc<Self> {
@@ -1016,26 +1019,29 @@ impl NodeHost {
     /// Cancels one job: it stops where it is, a process is killed with its children, and what waits
     /// for the person is closed.
     pub fn cancel(&self, key: &str, reason: &str) {
-        let task = self.live.lock().get(key).cloned();
-        let id = {
+        #[cfg(test)]
+        let _ = BEFORE_CANCEL.try_with(|run| run());
+        let (task, id) = {
             let mut data = self.data.lock();
             let Data { records, audit, .. } = &mut *data;
             let Some(row) = records.iter_mut().find(|row| row_key(row) == key) else { return };
-            let was_active = active(row);
+            if !active(row) {
+                return;
+            }
+            // Claim takes the same locks in this order. Mark the worker stopped before releasing the row.
+            let task = self.live.lock().get(key).cloned();
+            if let Some(task) = &task {
+                task.stopped.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
             row.put("status", "cancelled");
+            row.drop_field("ask");
             if !reason.is_empty() && !truthy(row.at("error")) {
                 row.put("error", reason);
             }
-            if task.is_some() {
-                row.drop_field("ask");
-            }
-            if was_active && row.text("operation").is_some_and(|operation| !operation.is_empty()) {
-                record_audit(audit, row, Closing { status: Some("cancelled".into()), error: Some(reason.to_owned()), ..Closing::default() });
-            }
-            row.text("id").unwrap_or_default().to_owned()
+            record_audit(audit, row, Closing { status: Some("cancelled".into()), error: Some(reason.to_owned()), ..Closing::default() });
+            (task, row.text("id").unwrap_or_default().to_owned())
         };
         if let Some(task) = task {
-            task.stopped.store(true, std::sync::atomic::Ordering::SeqCst);
             task.controller.cancel();
             task.wake();
             if let Some(killer) = task.kill.lock().take() {
