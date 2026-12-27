@@ -10,6 +10,7 @@ use std::{
         Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
+    task::{Context, Waker},
     time::{Duration, Instant},
 };
 
@@ -136,6 +137,13 @@ struct Connection {
 
 /// A connection with this number, as the hub makes it: the edge says hello and the gate serves it.
 fn connect(world: &World, number: u64, options: Options, port: u16) -> Connection {
+    let (connection, register) = before_registration(world, number, options, port);
+    tokio::spawn(register);
+    connection
+}
+
+/// The peers can exchange calls before the gate knows where to forward the pieces.
+fn before_registration(world: &World, number: u64, options: Options, port: u16) -> (Connection, impl Future<Output = ()> + 'static) {
     let (workspace_side, edge_side) = tokio::io::duplex(64 * 1024);
     let ((wr, ww), (er, ew)) = (tokio::io::split(workspace_side), tokio::io::split(edge_side));
     let workspace = Peer::connect(wr, ww, FromEdge::new(&world.gate, number), options);
@@ -143,8 +151,7 @@ fn connect(world: &World, number: u64, options: Options, port: u16) -> Connectio
     let edge = Peer::connect(er, ew, Edge(standin.clone()), options);
     let _ = standin.peer.set(edge.clone());
     let (process, served) = (world.gate.edge.clone(), workspace.clone());
-    tokio::spawn(async move { process.serve(served, number).await });
-    Connection { workspace, edge, standin }
+    (Connection { workspace, edge, standin }, async move { process.serve(served, number).await })
 }
 
 /// What a device asks: a call of its session, through the edge.
@@ -478,50 +485,91 @@ async fn write_reply(world: &World, words: usize) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn each_follow_is_paced_by_what_its_own_way_says_of_itself() {
+    check_follows(HeldBack::Send).await;
+    check_follows(HeldBack::Registration).await;
+}
+
+enum HeldBack {
+    Send,
+    Registration,
+}
+
+async fn check_follows(held_back: HeldBack) {
     let held = Arc::new(tokio::sync::Semaphore::new(0));
     let gate = held.clone();
     let world = world_saying(&["a"], move |_, _| says("never").when(&gate));
     let device = world.add_device(0);
     let (direct, peer) = (world.open_session(&device, Via::Direct).await, world.open_session(&device, Via::Peer).await);
-    let connection = connect(&world, 1, Options::default(), 4101);
+    let (connection, register) = before_registration(&world, 1, Options::default(), 4101);
     // The harness records SEND before user.message sets eventId. A follow started in that gap
     // can get a second piece for run:a before the other follow gets its first.
     let accept = Arc::new(tokio::sync::Semaphore::new(0));
     world.host.harness.waits.lock().insert(bk_proto::session::call::SEND, accept.clone());
     let sent = world.host.send("a", "Write");
     let accepted = || world.host.run(&sent).extra.text("eventId").is_some();
-    let release_send = async {
-        world.host.until("it is asked", |host| !host.harness.prompts().is_empty()).await;
-        assert!(!accepted(), "a recorded prompt alone must not start the follows");
-        accept.add_permits(1);
+    let start = async |phone: &Phone, call, pressure, via| {
+        until("the prompt is accepted and the edge is here", || accepted() && world.gate.edge.is_here()).await;
+        let seq = phone.next();
+        let follow = serve(&connection.edge, phone, call, seq, "link.follow", request_follow("a"), true, pressure, via);
+        (seq, follow)
     };
-    // connect spawns registration. A call taken before then has no peer to carry its pieces.
-    tokio::join!(release_send, until("the prompt is accepted and the edge is here", || accepted() && world.gate.edge.is_here()));
 
     // Call 1 comes on a way that is well, call 2 on one that says it is full up.
     *connection.standin.slow.lock() = Some(2);
-    let (first, second) = (direct.next(), peer.next());
-    let fast = serve(&connection.edge, &direct, 1, first, "link.follow", request_follow("a"), true, 0.0, edge::Via::Http);
-    let slow = serve(&connection.edge, &peer, 2, second, "link.follow", request_follow("a"), true, 1.0, edge::Via::Peer);
+    let mut fast = std::pin::pin!(start(&direct, 1, 0.0, edge::Via::Http));
+    let mut slow = std::pin::pin!(start(&peer, 2, 1.0, edge::Via::Peer));
+    // serve spawns the call and returns its handle without yielding. Poll the actual starts
+    // while one prerequisite is missing, then resume those same futures after releasing it.
+    let mut check_blocked = |why: &str| {
+        let mut cx = Context::from_waker(Waker::noop());
+        let direct = fast.as_mut().poll(&mut cx).is_ready();
+        let peer = slow.as_mut().poll(&mut cx).is_ready();
+        assert!(!direct && !peer, "follow started while {why}: direct={direct}, peer={peer}");
+    };
+    match held_back {
+        HeldBack::Send => {
+            tokio::spawn(register);
+            until("the edge is here and SEND is logged", || world.gate.edge.is_here() && !world.host.harness.prompts().is_empty()).await;
+            assert!(!accepted());
+            check_blocked("SEND was held");
+            accept.add_permits(1);
+        }
+        HeldBack::Registration => {
+            accept.add_permits(1);
+            until("the prompt is accepted", accepted).await;
+            assert!(!world.gate.edge.is_here());
+            check_blocked("the edge was not registered");
+            tokio::spawn(register);
+        }
+    }
+    let ((first, fast), (second, slow)) = tokio::join!(fast, slow);
     until("both follows are set", || world.sync.waiting() == 2 && pieces_of(&connection.standin, 1) == 1 && pieces_of(&connection.standin, 2) == 1).await;
-    write_reply(&world, 360).await;
+    assert_eq!(world.gate.edge.follows(), 2);
+    // Exercise both startup orders, but time the reply only once.
+    if matches!(held_back, HeldBack::Registration) {
+        check_pacing(&world, &connection.standin, (&direct, first), (&peer, second)).await;
+    }
+    fast.abort();
+    slow.abort();
+    held.add_permits(1);
+}
+
+async fn check_pacing(world: &World, standin: &Standin, (direct, first): (&Phone, u64), (peer, second): (&Phone, u64)) {
+    write_reply(world, 360).await;
     tokio::time::sleep(Duration::from_millis(800)).await;
 
     // When each piece with words of the reply reached the edge, by the call it is of.
     let words = |call: u64, seq: u64, phone: &Phone| -> Vec<Instant> {
-        let parts = connection.standin.parts.lock();
+        let parts = standin.parts.lock();
         let own = parts.iter().filter(|(of, ..)| *of == call).enumerate();
         own.filter(|(at, (.., piece))| phone.piece(seq, *at as u64 + 1, piece).to_string().contains("\"text:a\"")).map(|(_, (_, when, _))| *when).collect()
     };
-    let (fast_words, slow_words) = (words(1, first, &direct), words(2, second, &peer));
+    let (fast_words, slow_words) = (words(1, first, direct), words(2, second, peer));
     let gaps = |times: &[Instant]| -> Vec<u128> { times.windows(2).map(|two| two[1].duration_since(two[0]).as_millis()).collect() };
     assert!(slow_words.len() >= 2 && fast_words.len() >= 2 * slow_words.len(), "{} fast, {} slow", fast_words.len(), slow_words.len());
     // A full way is given 600 ms between two pieces, a good one 125 ms.
     assert!(gaps(&slow_words).iter().all(|gap| *gap >= 500), "{:?}", gaps(&slow_words));
     assert!(gaps(&fast_words).iter().any(|gap| *gap < 400), "{:?}", gaps(&fast_words));
-    fast.abort();
-    slow.abort();
-    held.add_permits(1);
 }
 
 /// The request of a wait for news, by a device that holds what it was sent before.
