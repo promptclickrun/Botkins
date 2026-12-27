@@ -33,7 +33,7 @@ const RATE_WINDOW_MS: i64 = 60_000;
 const TYPING_INTERVAL: Duration = Duration::from_secs(4);
 const PAIRING_ALPHABET: &[u8] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 /// The most messages of a chat looked at to find what one turn wrote.
-const MAX_SCAN: usize = 5000;
+pub(crate) const MAX_SCAN: usize = 5000;
 
 /// What the manager decided about one message.
 #[derive(Debug, Default)]

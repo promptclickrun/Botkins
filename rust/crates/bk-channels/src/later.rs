@@ -34,7 +34,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     audit::Record,
-    inbound::{Finished, run_messages},
+    inbound::{Finished, MAX_SCAN, run_messages},
     manager::{Asker, ChannelManager, Remote, RemoteRow, Reply},
     remote::{RemotePeer, TURN_ID, active},
     remote_bridge::{OFFLINE_CODE, RemoteTurns},
@@ -117,17 +117,11 @@ impl RemoteRow {
 
 /// Adds to the replies that wait for the computer `host`, for the message `turn`.
 fn append(state: &mut State, host: &str, turn: &str, chat: &str, replies: Vec<Kept>) {
-    place(state, host, turn, chat, replies, |_, _| false);
-}
-
-/// The same, with each reply put before the first one that waits which it `precedes`.
-fn place(state: &mut State, host: &str, turn: &str, chat: &str, replies: Vec<Kept>, precedes: impl Fn(&Kept, &Value) -> bool) {
     let waiting = list_mut(state, WAITING);
     for reply in replies {
         if waiting.iter().any(|held| held.text("id") == Some(&reply.id)) {
             continue;
         }
-        let at = waiting.iter().position(|held| precedes(&reply, held)).unwrap_or(waiting.len());
         let mut row = json!({"id": reply.id, "host": host, "turn": turn, "chat": chat, "text": js::head(&reply.text, LONGEST_REPLY), "at": now_ms()});
         if reply.line {
             row.put("line", true);
@@ -141,10 +135,47 @@ fn place(state: &mut State, host: &str, turn: &str, chat: &str, replies: Vec<Kep
         if let Some(run) = reply.run {
             row.put("run", run);
         }
-        waiting.insert(at, row);
+        waiting.push(row);
     }
     let over = waiting.len().saturating_sub(MOST_WAITING);
     waiting.drain(..over);
+    order_first_answers(state);
+}
+
+/// Where a piece of an answer goes among those of its message: the lines by their number, the reply, what came later.
+fn rank(held: &Value) -> (u8, u64) {
+    match (held.yes("first"), held.yes("line")) {
+        (true, true) => (0, held.at("number").as_u64().unwrap_or_default()),
+        (true, false) => (1, 0),
+        (false, _) => (2, 0),
+    }
+}
+
+/// Puts the parts of first answers that wait in the order of their messages, per computer and conversation, in whatever
+/// order their turns were heard of: each before anything of a later message, and before what came later of its own.
+/// Nothing else moves, so later results keep the order they came in.
+fn order_first_answers(state: &mut State) {
+    let sorted = {
+        // The records are kept in the order the messages were asked.
+        let asked: HashMap<(&str, &str), usize> =
+            list(state, OWED).iter().enumerate().filter_map(|(at, held)| Some(((held.text("host")?, held.text("turn")?), at))).collect();
+        let waiting = list(state, WAITING);
+        // Its message, and its place among that message's pieces. A message without a record is older than all that have one.
+        let keys: Vec<_> =
+            waiting.iter().map(|held| (held.text("host").zip(held.text("turn")).and_then(|message| asked.get(&message).copied()), rank(held))).collect();
+        let mut order: Vec<usize> = Vec::with_capacity(waiting.len());
+        for (at, held) in waiting.iter().enumerate() {
+            let follows = |other: &usize| {
+                waiting[*other].text("host") == held.text("host") && waiting[*other].text("chat") == held.text("chat") && keys[*other] > keys[at]
+            };
+            let before = if held.yes("first") { order.iter().position(follows) } else { None };
+            order.insert(before.unwrap_or(order.len()), at);
+        }
+        (!order.is_sorted()).then(|| order.iter().map(|at| waiting[*at].clone()).collect::<Vec<_>>())
+    };
+    if let Some(sorted) = sorted {
+        *list_mut(state, WAITING) = sorted;
+    }
 }
 
 /// Notes on the record of a message what of its first answer goes out: the interim line `line`, or the reply. False
@@ -219,16 +250,35 @@ pub(crate) fn held_back(state: &State, remote: &Remote, key: &str) -> bool {
     let Some((at, _, row)) = remote.rows.get_full(key) else { return false };
     let says = row.status != "cancelled" && (!row.reply.is_empty() || !row.lines.is_empty());
     let Some(asker) = row.asker.as_ref().filter(|_| says) else { return false };
-    let ready = remote.rows.values().take(at).any(|earlier| {
-        earlier.chat_id == row.chat_id && earlier.status == "done" && earlier.owes() && earlier.asker.as_ref().is_some_and(|theirs| theirs.host == asker.host)
-    });
     let later = |held: &Value| remote.rows.values().skip(at + 1).any(|later| held.text("turn") == Some(&later.id));
-    ready
+    coming(state, remote, &row.chat_id, at, &asker.host)
         || list(state, WAITING)
             .iter()
             .filter(|held| held.text("host") == Some(&asker.host) && held.text("chat") == Some(&row.chat_id))
             .take_while(|held| held.text("turn") != Some(&row.id))
             .any(|held| !later(held))
+}
+
+/// How long an answer waits for the handler of an earlier turn that has ended, so that one that never comes holds nothing
+/// for good.
+const HANDLER_MS: i64 = 60_000;
+
+/// Whether one of the first `before` rows has an answer for the conversation `chat` that is ready and not on the list yet:
+/// kept on its row, or of a turn that has just ended. The handlers of finished turns run on their own, so that of a later
+/// turn can come first.
+fn coming(state: &State, remote: &Remote, chat: &str, before: usize, host: &str) -> bool {
+    let ended = |earlier: &RemoteRow| {
+        let chat = state.chat(&earlier.chat_id);
+        let message = chat.and_then(|chat| chat.messages.iter().rev().take(MAX_SCAN).find(|held| held.client_message_id.as_deref() == Some(&earlier.id)));
+        let run = message.and_then(|held| held.run_id.as_deref().or_else(|| held.extra.at("steeredRunId").as_str()));
+        run.and_then(|run| state.run(run))
+            .is_some_and(|run| run.status == "Completed" && !run.extra.truthy(ANSWERED) && run.finished.is_none_or(|finished| now_ms() - finished < HANDLER_MS))
+    };
+    remote.rows.values().take(before).any(|earlier| {
+        earlier.chat_id == chat
+            && earlier.asker.as_ref().is_some_and(|asker| asker.host == host)
+            && (earlier.status == "done" && earlier.owes() || active(earlier) && ended(earlier))
+    })
 }
 
 /// The ID of what a run says at one place. It is the same when it is worked out again after a restart, so the other
@@ -259,28 +309,6 @@ fn goes_on_with(state: &State, chat: &Chat, run: &str) -> Option<String> {
         run = state.run(run.extra.text("childOf")?)?;
     }
     None
-}
-
-/// Where a piece of an answer goes among those of one message: the lines by their number, the reply, what came later.
-fn rank(first: bool, line: bool, number: usize) -> (u8, usize) {
-    match (first, line) {
-        (true, true) => (0, number),
-        (true, false) => (1, 0),
-        (false, _) => (2, 0),
-    }
-}
-
-/// Puts what a restart found of a message's first answer on the list before anything of a later message of its
-/// conversation, and before what came after it of its own. `asked` is the records of [`OWED`], oldest message first.
-fn place_recovered(state: &mut State, asked: &[Value], host: &str, turn: &str, chat: &str, replies: Vec<Kept>) {
-    let message = |turn: Option<&str>| asked.iter().position(|held| held.text("host") == Some(host) && held.text("turn") == turn);
-    let own = message(Some(turn));
-    place(state, host, turn, chat, replies, |reply, held| {
-        let number = held.whole("number").and_then(|number| usize::try_from(number).ok()).unwrap_or(0);
-        held.text("host") == Some(host)
-            && held.text("chat") == Some(chat)
-            && (message(held.text("turn")), rank(held.yes("first"), held.yes("line"), number)) > (own, rank(reply.first, reply.line, reply.number.unwrap_or(0)))
-    });
 }
 
 /// Notes that the reply of the turn `run`, which answered these messages too, went with a later one. They have their
@@ -594,10 +622,11 @@ impl ChannelManager {
             for held in &owed {
                 let Some(row) = remote.rows.get_mut(&text(held, "key")).filter(|row| !active(row) && row.owes()) else { continue };
                 let replies = row.take_owed();
-                place_recovered(state, &saved, &text(held, "host"), &row.id, &row.chat_id, replies);
+                append(state, &text(held, "host"), &row.id, &row.chat_id, replies);
             }
         }
         self.take_up_results(state, &saved);
+        order_first_answers(state);
     }
 
     /// A result that came later is saved before its turn is heard of as over, and this computer may stop between the two.
@@ -670,6 +699,16 @@ impl ChannelManager {
 
     /// Tries the oldest waiting reply of each chat that is due, so those of a chat arrive in order and one that isn't
     /// taken yet holds back no other chat's. Gives how long until the next one is due, or nothing when none waits.
+    /// Whether an answer is still to come that goes before this reply that waits: of an earlier message, and for what came
+    /// later also the first answer of its own.
+    fn waits_for_earlier(&self, ws: &Workspace, head: &Value) -> bool {
+        let state = ws.read();
+        let rows = self.remote.lock();
+        let chat = head.text("chat").unwrap_or_default();
+        let own = rows.rows.values().position(|row| head.text("turn") == Some(&row.id) && row.chat_id == chat);
+        own.is_some_and(|at| coming(&state, &rows, chat, at + usize::from(!head.yes("first")), head.text("host").unwrap_or_default()))
+    }
+
     async fn hand_over_due(&self, ws: &Arc<Workspace>, remote: &dyn RemoteTurns) -> Option<Duration> {
         let now = now_ms();
         let old = |held: &Value| held.whole("at").is_none_or(|at| now - at >= WAITING_KEEP_MS);
@@ -697,6 +736,8 @@ impl ChannelManager {
             };
             let pause = match left {
                 Some(left) => left,
+                // Tried again when that answer is on the list, which wakes this.
+                None if self.waits_for_earlier(ws, &head) => remote.later_pause(1),
                 None => {
                     let mut payload = json!({"id": head.at("id"), "turn": head.at("turn"), "text": head.at("text")});
                     for part in ["line", "first", "number"] {
