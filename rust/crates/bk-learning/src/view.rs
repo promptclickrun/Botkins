@@ -4,7 +4,7 @@
 //! Follows `view`, `set`, `undoCheck`, `undoChange`, `history`, `digest`, `maybePromote` and the skill
 //! methods of `hill-climber.mjs`.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use bk_base::{Error, Json, Map, Result, Value, js, json, time};
 use bk_core::Workspace;
@@ -14,7 +14,7 @@ use bk_memory::{
     memory::Memory,
     profile_files::{read_profile, write_profile},
 };
-use bk_state::{Bot, State};
+use bk_state::{Bot, Chat, Message, Run, State, Step};
 
 use crate::{
     climber::{Climber, max_changes_field},
@@ -25,6 +25,9 @@ use crate::{
     text::{clip, display, scrub},
     tools::{public_change, skill_hash},
 };
+
+/// How often a digest reads again a chat that was rewritten while it was read, before it holds the state for the reading.
+const DIGEST_READS: usize = 3;
 
 /// What a ready Undo runs.
 pub type Action = Box<dyn FnOnce(&Arc<Workspace>) -> Result<()> + Send>;
@@ -50,6 +53,33 @@ fn learning_of(bot: &Bot) -> Option<&Value> {
 
 fn learned_skills(bot: &Bot) -> Vec<Value> {
     bot.extra.get("learnedSkills").and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+/// Whether what was read of `chat` and its turns after the state was let go is what they held then. Their earlier rows are read
+/// from disk as they are reached, so a history that was cut or moved since, or a turn that was taken away, shows in them. `now`
+/// tells: new messages, new steps of a turn at work and changes in place move nothing.
+fn stands(chat: &Chat, turns: &[&Run], now: &State) -> bool {
+    let Some(held) = now.chat(&chat.id) else { return false };
+    let (then, rows) = (&chat.messages, &held.messages);
+    // Whatever is put in or taken out before the last message moves it.
+    let same = |last| then.get(last).zip(rows.get(last)).is_some_and(|(a, b)| a.time == b.time && a.role == b.role && a.run_id == b.run_id);
+    if then.version() != rows.version() && !then.len().checked_sub(1).is_none_or(same) {
+        return false;
+    }
+    let mut turns: HashMap<&str, &Run> = turns.iter().map(|run| (run.id.as_str(), *run)).collect();
+    for held in now.runs() {
+        if turns.is_empty() {
+            break;
+        }
+        // The steps of a turn that is over stay as they are, unless they are rewritten.
+        if let Some(run) = turns.remove(held.id.as_str())
+            && held.steps.version() != run.steps.version()
+            && (run.status != "Working" || held.steps.len() < run.steps.len())
+        {
+            return false;
+        }
+    }
+    turns.is_empty()
 }
 
 fn refs(source: &[Value]) -> Vec<Value> {
@@ -430,44 +460,65 @@ impl Climber {
     }
 
     /// The person's words, the bot's replies and failed tools of one chat of this bot, capped.
+    ///
+    /// Who changes the workspace waits while the state is held, and a long chat takes long to go through. So it is read and
+    /// worded with the state let go, and who may see it is asked again at the end.
     pub fn digest(&self, ws: &Arc<Workspace>, bot: &str, chat_id: &Value, max: &Value) -> Result<String> {
-        let state = ws.read();
-        let id = display(chat_id);
-        let chat = state.chat(&id);
-        let live = Live::new(ws, &state);
-        let policy = self.policy_on();
-        if policy
-            && (!self.enabled(&state, bot)
-                || !chat.is_some_and(|chat| is_owner_only_chat(&live, chat))
-                || chat.is_some_and(|chat| chat.bot_ids.is_some())
-                || chat.is_none_or(|chat| chat.bot_id != bot))
-        {
-            return Ok(String::new());
-        }
-        let reviewable = self.review_filter(&state, bot);
-        let chat = chat
-            .filter(|chat| {
-                !json::truthy(&chat.field("temporary")) && (chat.bot_id == bot || chat.bot_ids.as_ref().is_some_and(|ids| ids.iter().any(|id| id == bot)))
-            })
-            .ok_or_else(|| Error::new("No chat of yours with that id."))?;
+        bk_core::aside(|| self.digest_beside(ws, bot, &display(chat_id), max, || {}))
+    }
+
+    /// [`Climber::digest`]. `meanwhile` runs each time the state was let go to read: the tests change the workspace there.
+    fn digest_beside(&self, ws: &Arc<Workspace>, bot: &str, id: &str, max: &Value, mut meanwhile: impl FnMut()) -> Result<String> {
         let wanted = js::to_number(max);
         let cap = (if wanted.is_nan() || wanted == 0.0 { 6000.0 } else { wanted }).clamp(1000.0, 12_000.0) as usize;
-        let mut lines: Vec<String> = Vec::new();
-        for message in chat.messages.iter() {
-            if policy && !reviewable(chat, message) {
+        let policy = self.policy_on();
+        let mut reads = 0;
+        loop {
+            // A chat that was rewritten at every try is read with the state held, so that it is still answered.
+            let holding = (reads >= DIGEST_READS).then(|| ws.read());
+            reads += 1;
+            let seen = holding.as_ref().map_or_else(|| ws.snapshot(), |state| state.snapshot());
+            let epoch = policy.then(|| self.policy.epoch());
+            let Some(chat) = self.digest_chat(ws, &seen, bot, id)? else { return Ok(String::new()) };
+            if holding.is_none() {
+                meanwhile();
+            }
+            // Every message, with the failed tools of what the person asked. What is on disk of them is read here.
+            let mut runs: HashMap<&str, &Run> = HashMap::new();
+            if !policy {
+                // The first of an id, as a search from the front finds it.
+                for run in seen.runs().iter().filter(|run| run.chat_id == chat.id) {
+                    runs.entry(run.id.as_str()).or_insert(run);
+                }
+            }
+            let mut turns: Vec<&Run> = Vec::new();
+            let read: Vec<(&Message, Vec<&Step>)> = chat
+                .messages
+                .iter()
+                .map(|message| {
+                    let run = message.run_id.as_deref().filter(|_| message.role == "user").and_then(|run| runs.get(run).copied());
+                    turns.extend(run);
+                    let failed = run.into_iter().flat_map(|run| run.steps.iter()).filter(|step| step.status.as_deref() == Some("Failed"));
+                    (message, failed.collect())
+                })
+                .collect();
+            if holding.is_none() && !stands(chat, &turns, &ws.read()) {
                 continue;
             }
-            if message.role == "user" {
-                let other = json::truthy(&message.field("from")) || message.field("author").filled("memberId").is_some();
-                lines.push(format!("{}{}", if other { "OTHER: " } else { "PERSON: " }, scrub(&clip(message.words(), 1500))));
-            } else if message.role == "assistant" && !message.interim.unwrap_or(false) && !js::trim(message.words()).is_empty() {
-                lines.push(format!("BOT: {}", scrub(&clip(message.words(), 800))));
-            }
-            if !policy
-                && message.role == "user"
-                && let Some(run) = message.run_id.as_deref().and_then(|run| state.runs().iter().find(|r| r.id == run && r.chat_id == chat.id))
-            {
-                for step in run.steps.iter().filter(|step| step.status.as_deref() == Some("Failed")) {
+            drop(holding);
+            let reviewable = self.review_filter(&seen, bot);
+            let mut lines: Vec<String> = Vec::new();
+            for (message, failed) in read {
+                if policy && !reviewable(chat, message) {
+                    continue;
+                }
+                if message.role == "user" {
+                    let other = json::truthy(&message.field("from")) || message.field("author").filled("memberId").is_some();
+                    lines.push(format!("{}{}", if other { "OTHER: " } else { "PERSON: " }, scrub(&clip(message.words(), 1500))));
+                } else if message.role == "assistant" && !message.interim.unwrap_or(false) && !js::trim(message.words()).is_empty() {
+                    lines.push(format!("BOT: {}", scrub(&clip(message.words(), 800))));
+                }
+                for step in failed {
                     lines.push(format!(
                         "TOOL FAILED {}: {}",
                         clip(step.name.as_deref().unwrap_or("undefined"), 80),
@@ -475,14 +526,41 @@ impl Climber {
                     ));
                 }
             }
+            // Who may see the chat, and whether the bot learns at all, counts as it is when the answer is given.
+            if self.digest_chat(ws, &ws.read(), bot, id)?.is_none() {
+                return Ok(String::new());
+            }
+            // Learning that was turned off somewhere meanwhile dropped what may be learned from: it is looked at again.
+            if epoch != policy.then(|| self.policy.epoch()) {
+                continue;
+            }
+            let out = lines.join("\n");
+            if js::len(&out) <= cap {
+                return Ok(out);
+            }
+            let head = (cap as f64 * 0.4).floor() as usize;
+            let tail = (cap as f64 * 0.6).floor() as usize;
+            return Ok(format!("{}\n[... middle omitted ...]\n{}", js::head(&out, head), js::tail(&out, tail)));
         }
-        let out = lines.join("\n");
-        if js::len(&out) <= cap {
-            return Ok(out);
+    }
+
+    /// The chat a digest of this bot may be made of, as `state` has it: none when the learning policy shows nothing of it.
+    fn digest_chat<'a>(&self, ws: &Workspace, state: &'a State, bot: &str, id: &str) -> Result<Option<&'a Chat>> {
+        let chat = state.chat(id);
+        let live = Live::new(ws, state);
+        if self.policy_on()
+            && (!self.enabled(state, bot)
+                || !chat.is_some_and(|chat| is_owner_only_chat(&live, chat))
+                || chat.is_some_and(|chat| chat.bot_ids.is_some())
+                || chat.is_none_or(|chat| chat.bot_id != bot))
+        {
+            return Ok(None);
         }
-        let head = (cap as f64 * 0.4).floor() as usize;
-        let tail = (cap as f64 * 0.6).floor() as usize;
-        Ok(format!("{}\n[... middle omitted ...]\n{}", js::head(&out, head), js::tail(&out, tail)))
+        chat.filter(|chat| {
+            !json::truthy(&chat.field("temporary")) && (chat.bot_id == bot || chat.bot_ids.as_ref().is_some_and(|ids| ids.iter().any(|id| id == bot)))
+        })
+        .ok_or_else(|| Error::new("No chat of yours with that id."))
+        .map(Some)
     }
 
     // ── Settings and the summary the apps and the command line show ──
@@ -799,3 +877,6 @@ impl FilledText for Value {
         self.as_str().filter(|text| !text.is_empty())
     }
 }
+
+#[cfg(test)]
+mod tests;
