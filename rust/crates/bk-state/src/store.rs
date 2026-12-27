@@ -35,7 +35,7 @@ use crate::{
     rows::{Rows, Source, Touched},
     schema,
     state::{Changes, Docs, State},
-    waiting::{Row, Statement},
+    waiting::{Id, Row, Statement, Unit},
     writer::{self, Outbox},
 };
 
@@ -52,7 +52,8 @@ const GUEST_HELD: &str = "guestHeld";
 /// What a guest's turn under way is. Its row says that it was stopped, so that such a version doesn't go on with it.
 const GUEST_STATUS: &str = "guestStatus";
 
-/// Takes secrets out of a text. Nothing when there are none in it.
+/// Takes secrets out of a text. Nothing when there are none in it. It may take long: a step is cleaned by the thread that
+/// writes the database, when nobody holds the state.
 pub type Scrub = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 type Listener = Arc<dyn Fn(&Changes) + Send + Sync>;
 
@@ -341,7 +342,7 @@ impl Store {
             holds: AtomicU64::new(0),
         });
         let (state, saved) = load(&connection, &database).map_err(broken)?;
-        let outbox = Arc::new(Outbox::default());
+        let outbox = Arc::new(Outbox::cleaning(options.scrub.clone()));
         let thread = writer::start(&outbox, connection)?;
         Ok(Arc::new(Self {
             held: RwLock::new(Held { state: Arc::new(state), saved }),
@@ -751,7 +752,7 @@ impl Store {
         let state = Arc::make_mut(&mut held.state);
         let mut changes = state.take_changes();
         let batch = self.batch.fetch_add(1, Ordering::AcqRel) + 1;
-        let mut work = Work { statements: Vec::new(), scrub: self.options.scrub.as_ref(), database: &self.database, batch };
+        let mut work = Work { statements: Vec::new(), database: &self.database, batch };
         for chat in refused {
             held.saved.forget(state, &chat, &mut changes, &mut work);
         }
@@ -832,7 +833,6 @@ fn broken(error: rusqlite::Error) -> Error {
 
 struct Work<'a> {
     statements: Vec<Statement>,
-    scrub: Option<&'a Scrub>,
     database: &'a Arc<Database>,
     batch: u64,
 }
@@ -845,10 +845,6 @@ impl Work<'_> {
     /// A row that is saved with its chat, or not at all.
     fn row_of(&mut self, chat: &str, row: Row, sql: &'static str, values: Vec<Sql>) {
         self.statements.push(Statement::Row { row, unit: Some(chat.to_owned()), sql, values });
-    }
-
-    fn clean(&self, text: &str) -> String {
-        self.scrub.and_then(|scrub| scrub(text)).unwrap_or_else(|| text.to_owned())
     }
 }
 
@@ -1250,26 +1246,9 @@ impl Saved {
         if !rows.is_empty() {
             let ids = unique(run.steps.iter().map(|step| Some(step.id.as_str())), "step");
             for seq in rows {
-                let Some(step) = run.steps.get(seq) else { continue };
-                work.row_of(
-                    &run.chat_id,
-                    Row::named("run_steps", &run.id, &ids[seq], seq as i64),
-                    "INSERT INTO run_steps (run_id, id, seq, name, status, started_at, finished_at, input, output, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
-                     ON CONFLICT(run_id, id) DO UPDATE SET seq=excluded.seq, name=excluded.name, status=excluded.status, started_at=excluded.started_at, finished_at=excluded.finished_at, \
-                     input=excluded.input, output=excluded.output, data=excluded.data",
-                    vec![
-                        run.id.clone().into(),
-                        ids[seq].clone().into(),
-                        (seq as i64).into(),
-                        maybe(step.name.as_deref()),
-                        maybe(step.status.as_deref()),
-                        step.started.map_or(Sql::Null, Sql::from),
-                        step.finished.map_or(Sql::Null, Sql::from),
-                        step.input.as_deref().map_or(Sql::Null, |text| work.clean(text).into()),
-                        step.output.as_deref().map_or(Sql::Null, |text| work.clean(text).into()),
-                        step_row(step, work).into(),
-                    ],
-                );
+                let Some(step) = run.steps.shared(seq).cloned() else { continue };
+                let row = Row::named("run_steps", &run.id, &ids[seq], seq as i64);
+                work.statements.push(Statement::Step { row, unit: Some(run.chat_id.clone()), step });
             }
         }
         saved.steps = run.steps.len();
@@ -1335,15 +1314,43 @@ fn touched_rows(touched: &Touched, saved: usize, len: usize) -> Vec<usize> {
     }
 }
 
+/// A step's row as it is written, without the secrets in its words. `row` names the run, the step and its place.
+pub(crate) fn step_statement(row: &Row, unit: &Unit, step: &Step, scrub: Option<&Scrub>) -> Statement {
+    let clean = |text: &str| scrub.and_then(|scrub| scrub(text)).unwrap_or_else(|| text.to_owned());
+    let id = match &row.id {
+        Id::Name(name) => name.clone(),
+        Id::Number(number) => number.to_string(),
+    };
+    Statement::Row {
+        row: row.clone(),
+        unit: unit.clone(),
+        sql: "INSERT INTO run_steps (run_id, id, seq, name, status, started_at, finished_at, input, output, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+              ON CONFLICT(run_id, id) DO UPDATE SET seq=excluded.seq, name=excluded.name, status=excluded.status, started_at=excluded.started_at, finished_at=excluded.finished_at, \
+              input=excluded.input, output=excluded.output, data=excluded.data",
+        values: vec![
+            row.owner.clone().into(),
+            id.into(),
+            row.seq.into(),
+            maybe(step.name.as_deref()),
+            maybe(step.status.as_deref()),
+            step.started.map_or(Sql::Null, Sql::from),
+            step.finished.map_or(Sql::Null, Sql::from),
+            step.input.as_deref().map_or(Sql::Null, |text| clean(text).into()),
+            step.output.as_deref().map_or(Sql::Null, |text| clean(text).into()),
+            step_row(step, clean).into(),
+        ],
+    }
+}
+
 /// A step without what has columns of its own.
-fn step_row(step: &Step, work: &Work<'_>) -> String {
+fn step_row(step: &Step, clean: impl Fn(&str) -> String) -> String {
     let mut map = step.to_map();
     for key in ["input", "output", "more"] {
         map.shift_remove(key);
     }
     for key in ["label", "progress"] {
         if let Some(Value::String(text)) = map.get_mut(key) {
-            *text = work.clean(text);
+            *text = clean(text);
         }
     }
     Value::Object(map).to_string()

@@ -143,6 +143,11 @@ impl Children {
     }
 }
 
+/// Whether the people of the turn's chat changed: nothing more of what its work says is kept (`stop_for_access`).
+pub(crate) fn discarded(turn: &Turn) -> bool {
+    turn.state().more.truthy("discardPrivateOutput")
+}
+
 /// Whether a tool call made for `turn` in `chat` may still act: the chat's running turn, or a
 /// child still working for the chat after its parent turn ended. Every tool's guard asks this, so a
 /// child keeps the tools its parent turn gave it and nothing more.

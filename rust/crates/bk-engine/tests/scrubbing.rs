@@ -5,14 +5,14 @@ mod common;
 
 use std::{
     sync::{
-        Arc, OnceLock, Weak,
+        Arc, Mutex, OnceLock, Weak,
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
         mpsc,
     },
     time::Duration,
 };
 
-use bk_base::{Json, Value, json};
+use bk_base::{Json, JsonMut, Value, json};
 use bk_core::Workspace;
 use bk_proto::session::call;
 use common::{Host, Scripted, furnish, open, open_scrubbing, says};
@@ -115,11 +115,75 @@ async fn others_go_on_while_partial_and_completed_output_is_cleaned() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn others_go_on_while_a_saved_step_is_cleaned() {
+    // A result with nothing to hide is cleaned as it is recorded, and again as it is saved. A secret that is written into a
+    // step past the record is cleaned as it is saved alone.
+    for (words, kept, recorded) in [("nothing-to-hide", "nothing-to-hide", true), (SECRET, "[clean]", false)] {
+        let folder = tempfile::tempdir().unwrap();
+        let (enter, entered) = mpsc::channel();
+        let (release, wait) = mpsc::channel::<()>();
+        let (wait, seen, held) = (Mutex::new(wait), AtomicUsize::new(0), Arc::new(AtomicBool::new(false)));
+        let scrub = {
+            let held = held.clone();
+            cleaning(move |text| {
+                if text == words && seen.fetch_add(1, SeqCst) == usize::from(recorded) {
+                    held.store(bk_state::Store::is_held(), SeqCst);
+                    enter.send(()).unwrap();
+                    wait.lock().unwrap().recv_timeout(Duration::from_secs(10)).expect("let go");
+                }
+            })
+        };
+        let result = if recorded { json!({"content": words}) } else { Value::Null };
+        let events = vec![
+            ("tool.execution_start", json!({"toolCallId": "t1", "toolName": "shell", "arguments": {"command": "ls"}})),
+            ("tool.execution_complete", json!({"toolCallId": "t1", "success": true, "result": result})),
+        ];
+        let harness = Scripted::new(move |_, _| says("Done.").after(events.clone()));
+        let host = furnish(open_scrubbing(folder.path(), &harness, Some(scrub), |_, _| {}), &["c", "separate"]);
+        // The run's name comes with the answer: nothing here looks at the state while the scrubber may have it.
+        let run = host.send("c", "Read it").run.unwrap();
+        if !recorded {
+            host.quiet().await;
+            host.ws.store().flush().await.unwrap();
+            let (ws, run) = (host.ws.clone(), run.clone());
+            std::thread::spawn(move || ws.write().run_mut(&run).unwrap().steps.get_mut(0).unwrap().output = Some(words.into()));
+        }
+
+        entered.recv_timeout(Duration::from_secs(10)).expect("the step is saved");
+        let (ws, (done, edited)) = (host.ws.clone(), mpsc::channel());
+        std::thread::spawn(move || {
+            ws.write().chat_mut("separate").unwrap().title = Some("Updated".into());
+            let _ = done.send(());
+        });
+        assert!(edited.recv_timeout(Duration::from_millis(250)).is_ok(), "an unrelated edit waits for the scrubber: {words}");
+        assert!(!held.load(SeqCst));
+        // A later change of the same step is saved after the one that is being cleaned.
+        host.quiet().await;
+        host.ws.write().run_mut(&run).unwrap().steps.get_mut(0).unwrap().status = Some("Failed".into());
+        release.send(()).unwrap();
+
+        host.ws.store().flush().await.unwrap();
+        let copy = tempfile::tempdir().unwrap();
+        common::cut_off(&host, copy.path());
+        let stored = open(copy.path(), &harness).ws.read().run(&run).unwrap().steps.get(0).unwrap().clone();
+        assert_eq!((stored.output.as_deref(), stored.status.as_deref()), (Some(kept), Some("Failed")));
+        assert!(!format!("{stored:?}").contains(SECRET), "{stored:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_turn_stopped_while_a_step_is_cleaned_ends_with_that_step() {
+    // A plain stop keeps the step. When the people of the chat changed, nothing more of the turn is kept.
+    for discard in [false, true] {
+        stopped_while_cleaned(discard).await;
+    }
+}
+
+async fn stopped_while_cleaned(discard: bool) {
     let folder = tempfile::tempdir().unwrap();
     let (enter, entered) = mpsc::channel();
     let (release, wait) = mpsc::channel::<()>();
-    let (wait, once) = (std::sync::Mutex::new(wait), AtomicBool::new(true));
+    let (wait, once) = (Mutex::new(wait), AtomicBool::new(true));
     let scrub = cleaning(move |text| {
         if text.contains(SECRET) && once.swap(false, SeqCst) {
             enter.send(()).unwrap();
@@ -139,6 +203,9 @@ async fn a_turn_stopped_while_a_step_is_cleaned_ends_with_that_step() {
     let writing = tokio::task::spawn_blocking(move || engine.inner_event(&ws, &of, &event));
     entered.recv_timeout(Duration::from_secs(10)).unwrap();
     host.call("owner", "stop", json!(["c"])).await.unwrap();
+    if discard {
+        turn.state().more.put("discardPrivateOutput", true);
+    }
     host.until("the turn winds down", |_| turn.state().ended).await;
     let over = host.until("the turn is over", |host| !host.run(&sent).is_working());
     assert!(tokio::time::timeout(Duration::from_millis(250), over).await.is_err(), "the end waits for the step");
@@ -148,6 +215,7 @@ async fn a_turn_stopped_while_a_step_is_cleaned_ends_with_that_step() {
 
     let run = host.run(&sent);
     assert_eq!(run.status, "Stopped");
-    let step = run.steps.iter().find(|step| step.id == "t1").expect("the step");
-    assert_eq!((step.status.as_deref(), step.input.as_deref().unwrap().contains(SECRET)), (Some("Interrupted"), false));
+    let step = run.steps.iter().find(|step| step.id == "t1");
+    assert_eq!(step.map(|step| step.status.as_deref()), (!discard).then_some(Some("Interrupted")));
+    assert!(step.is_none_or(|step| !step.input.as_deref().unwrap().contains(SECRET)));
 }

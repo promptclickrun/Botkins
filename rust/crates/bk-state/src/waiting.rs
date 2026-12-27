@@ -3,11 +3,11 @@
 //! Only the newest version of a row waits: one that comes later takes the place of the one before
 //! it. So however long the disk is slow or full, what waits is no more than what changed.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use rusqlite::{Connection, params_from_iter, types::Value as Sql};
 
-use crate::schema;
+use crate::{model::Step, schema};
 
 /// Which row a statement writes. A row that belongs to a chat or a run names it as its owner, and
 /// its place among the owner's rows.
@@ -54,6 +54,9 @@ pub(crate) const WORDS: &str = "messages_fts";
 pub(crate) enum Statement {
     /// Writes a row, or takes away one that nothing belongs to. The last word on a row counts.
     Row { row: Row, unit: Unit, sql: &'static str, values: Vec<Sql> },
+    /// A step's row whose words still have secrets to be taken out. That can take long, so the thread that writes does
+    /// it, with the state long let go: [`Waiting::clean`] makes it a [`Statement::Row`] before anything is written.
+    Step { row: Row, unit: Unit, step: Arc<Step> },
     /// The words of a message for the search index: none to take them out.
     Words { chat: String, seq: i64, text: Option<String> },
     /// Takes away a chat or a run with everything that belongs to it.
@@ -66,7 +69,7 @@ impl Statement {
     /// The chat it is of.
     pub fn unit(&self) -> Option<&str> {
         match self {
-            Self::Row { unit, .. } | Self::Drop { unit, .. } | Self::Clear { unit, .. } => unit.as_deref(),
+            Self::Row { unit, .. } | Self::Step { unit, .. } | Self::Drop { unit, .. } | Self::Clear { unit, .. } => unit.as_deref(),
             Self::Words { chat, .. } => Some(chat),
         }
     }
@@ -79,6 +82,10 @@ impl Statement {
         };
         128 + match self {
             Self::Row { row, values, .. } => row.owner.len() + values.iter().map(text).sum::<usize>(),
+            Self::Step { row, step, .. } => {
+                let columns = [&step.input, &step.output, &step.label].into_iter().flatten().map(String::len).sum::<usize>();
+                row.owner.len() + columns + step.extra.get("progress").and_then(|progress| progress.as_str()).map_or(0, str::len)
+            }
             Self::Words { chat, text, .. } => chat.len() + text.as_ref().map_or(0, String::len),
             Self::Drop { id, .. } => id.len(),
             Self::Clear { owner, .. } => owner.len(),
@@ -88,6 +95,7 @@ impl Statement {
     pub fn run(&self, connection: &Connection) -> rusqlite::Result<()> {
         match self {
             Self::Row { sql, values, .. } => connection.prepare_cached(sql)?.execute(params_from_iter(values)).map(drop),
+            Self::Step { .. } => unreachable!("a step is cleaned before it is written"),
             Self::Words { chat, seq, text } => schema::index_message(connection, chat, *seq, text.as_deref()),
             Self::Drop { table: "chats", id, .. } => {
                 connection.prepare_cached("DELETE FROM chats WHERE id = ?1")?.execute([id])?;
@@ -146,6 +154,16 @@ impl Waiting {
         self.statements.iter().flatten()
     }
 
+    /// Makes each step that waits as it came into the row that is written, with `row`.
+    pub fn clean(&mut self, row: impl Fn(&Row, &Unit, &Step) -> Statement) {
+        for held in self.statements.iter_mut().flatten() {
+            let Statement::Step { row: of, unit, step } = held else { continue };
+            let made = row(of, unit, step);
+            self.bytes = self.bytes + made.size() - held.size();
+            *held = made;
+        }
+    }
+
     /// Adds everything that was changed after what is here.
     pub fn append(&mut self, later: Self) {
         self.latest = self.latest.max(later.latest);
@@ -156,7 +174,7 @@ impl Waiting {
 
     pub fn push(&mut self, statement: Statement) {
         match &statement {
-            Statement::Row { row, .. } => {
+            Statement::Row { row, .. } | Statement::Step { row, .. } => {
                 let row = row.clone();
                 self.write(row, statement);
             }

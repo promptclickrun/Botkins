@@ -420,6 +420,25 @@ async fn secrets_are_taken_out_of_steps_before_they_are_kept() {
     assert_eq!((step.label.as_deref(), step.input.as_deref(), step.output.as_deref()), (Some("use [hidden]"), Some("[hidden]"), Some("plain")));
 }
 
+/// The thread that writes cleans the steps: a scrubber that breaks must not stop it, or let words through as they came.
+#[tokio::test]
+async fn a_scrubber_that_breaks_costs_a_step_its_words_and_nothing_else() {
+    let folder = tempfile::tempdir().unwrap();
+    let options = Options { scrub: Some(Arc::new(|text: &str| (text == "s3cret").then(|| panic!("broken")))), ..Options::default() };
+    let store = Store::open(folder.path(), options).unwrap();
+    let mut run = Run { id: "r".into(), chat_id: "a".into(), ..Run::default() };
+    run.steps.push(Step { id: "s".into(), label: Some("plain".into()), output: Some("s3cret".into()), ..Step::default() });
+    store.write().add_run(run);
+    store.flush().await.unwrap();
+    store.write().add_chat(Chat { id: "later".into(), ..Chat::default() });
+    store.stop().await.unwrap();
+    let store = open(folder.path());
+    let state = store.read();
+    let step = state.run("r").unwrap().steps.first().unwrap();
+    assert_eq!((step.label.as_deref(), step.output.as_deref()), (Some(""), Some("")));
+    assert!(state.chat("later").is_some());
+}
+
 #[tokio::test]
 async fn what_was_answered_is_on_disk_and_a_busy_disk_holds_nobody_up() {
     let folder = tempfile::tempdir().unwrap();

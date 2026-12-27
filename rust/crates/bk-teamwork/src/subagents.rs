@@ -16,7 +16,7 @@ use tokio::sync::watch;
 
 use crate::{
     Hub,
-    children::{Parent, Starting, bounded, child_wait_signal, turn_live},
+    children::{Parent, Starting, bounded, child_wait_signal, discarded, turn_live},
     models::{
         ROUTER_PATTERNS, check_rules, default_model, model_name, only, override_parameter, resolve_subagent_model, with_effort, work_type_field,
         work_type_parameter,
@@ -1454,6 +1454,10 @@ impl Hub {
         told: Option<String>,
         completed: bool,
     ) {
+        let mut guard = ws.write();
+        let state = &mut *guard;
+        // The people of the chat may have changed while the answer was cleaned: it isn't kept then.
+        let reply = reply.filter(|_| !root.is_some_and(|turn| discarded(turn)));
         {
             let mut state = sub.state.lock();
             state.status = status;
@@ -1461,8 +1465,6 @@ impl Hub {
             state.reply = reply.clone();
             state.error = told.or_else(|| error.clone());
         }
-        let mut guard = ws.write();
-        let state = &mut *guard;
         if completed {
             let data = json!({"toolCallId": sub.id, "result": reply});
             self.canvas(state, root, &scene.run.id, "subagent.completed", &data, None);
@@ -1504,6 +1506,10 @@ impl Hub {
             let kind = event.text("type").unwrap_or_default();
             let data = event.at("data");
             let nested = event.filled("agentId").is_some();
+            let discard = || root.as_deref().is_some_and(discarded);
+            if discard() {
+                return;
+            }
             if kind.starts_with("tool.") {
                 // Secrets are taken out while nothing is held: every other chat goes on meanwhile.
                 let _recording = root.as_ref().map(|turn| turn.recording.lock());
@@ -1524,6 +1530,10 @@ impl Hub {
                     },
                     |record| {
                         let mut state = ws.write();
+                        // The people of the chat may have changed while the words were cleaned.
+                        if discard() {
+                            return;
+                        }
                         match &root {
                             Some(turn) => {
                                 let mut held = turn.state();
@@ -1546,6 +1556,9 @@ impl Hub {
             }
             let mut guard = ws.write();
             let state = &mut *guard;
+            if discard() {
+                return;
+            }
             if kind == "assistant.intent" && !nested {
                 hub.canvas(state, root.as_ref(), &run_id, kind, data, Some(&id));
             } else if kind == "assistant.usage" {

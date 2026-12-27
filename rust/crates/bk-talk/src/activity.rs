@@ -8,7 +8,6 @@
 
 use std::{
     borrow::Cow,
-    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
 };
 
@@ -93,7 +92,7 @@ struct PendingRail {
     input: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct Expanded {
     inner_ids: Vec<String>,
     home: bool,
@@ -546,14 +545,86 @@ fn step_position(run: &Run, id: &str) -> Option<usize> {
     run.steps.iter().rposition(|step| step.id == id)
 }
 
-/// [`record_activity`] for a run that others wait for. `scrub` can take long, and runs while nothing is held.
+fn step_of<'a>(run: &'a Run, id: &str) -> Option<&'a Step> {
+    run.steps.get(step_position(run, id)?)
+}
+
+/// Whether the event is of Botkins' `tool_call` wrapper, and at its start the calls it carries.
+fn unwrapped(kind: &str, data: &Value, expanded: bool) -> (bool, Vec<Inner>) {
+    let raw = first_text(data, &["mcpToolName", "toolName"]);
+    let wrapper = is_tool_call_wrapper(raw.as_deref().unwrap_or("undefined"), data.text("mcpServerName")) || expanded;
+    let inner = if wrapper && kind == "tool.execution_start" { unpack_tool_call_args(data.get("arguments")) } else { Vec::new() };
+    (wrapper, inner)
+}
+
+/// What the event starts to read that is private: `Some(true)` for Apple Home.
+fn private_start(kind: &str, data: &Value, inner: &[Inner]) -> Option<bool> {
+    let raw = first_text(data, &["mcpToolName", "toolName"]);
+    let home = is_home_tool(raw.as_deref().unwrap_or_default()) || inner.iter().any(|call| is_home_tool(&call.name));
+    (kind == "tool.execution_start" && (home || private_read(raw.as_deref().unwrap_or("undefined")))).then_some(home)
+}
+
+/// Code Mode can return a nested read through the outer execute step. It doesn't name its parent, so concurrent wrappers
+/// are redacted conservatively.
+fn redact_wrappers(run: &mut Run, live: &mut Live, home: bool) {
+    let wrappers: Vec<usize> = run
+        .steps
+        .iter()
+        .enumerate()
+        .filter(|(_, step)| step.status.as_deref() == Some("Running") && code_mode(step.name.as_deref().unwrap_or("undefined")))
+        .map(|(at, _)| at)
+        .collect();
+    for at in wrappers {
+        let Some(step) = run.steps.get_mut(at) else { continue };
+        live.track.private_wrappers.insert(step.id.clone());
+        step.output = None;
+        step.extra.shift_remove("progress");
+        if home {
+            step.input = None;
+            step.label = step.name.clone();
+        }
+    }
+}
+
+/// What an event reads of a run, copied while the run is held: what it writes holds for as long as this does.
+struct Seen {
+    /// The steps it may write, by id, each as it was: the call's own, and those unpacked from it.
+    steps: Vec<(String, Option<Step>)>,
+    bridge_managed: bool,
+    expanded: Option<Expanded>,
+    /// Those of the steps that read something private.
+    private: HashSet<String>,
+    owner: Option<String>,
+}
+
+impl Seen {
+    fn of(run: &Run, live: &Live, data: &Value, agent_id: Option<&str>) -> Self {
+        let id = data.filled("toolCallId").unwrap_or_default();
+        let expanded = live.track.expanded.get(id).cloned();
+        let inner = expanded.iter().flat_map(|expanded| expanded.inner_ids.iter().map(String::as_str));
+        let steps: Vec<(String, Option<Step>)> = std::iter::once(id).chain(inner).map(|id| (id.to_owned(), step_of(run, id).cloned())).collect();
+        let private = steps.iter().filter(|(id, _)| live.track.private_wrappers.contains(id)).map(|(id, _)| id.clone()).collect();
+        Self { steps, bridge_managed: live.track.bridge_managed, expanded, private, owner: owner_of(run, live, data, agent_id) }
+    }
+
+    fn holds(&self, run: &Run, live: &Live, data: &Value, agent_id: Option<&str>) -> bool {
+        let id = data.filled("toolCallId").unwrap_or_default();
+        self.bridge_managed == live.track.bridge_managed
+            && self.expanded.as_ref() == live.track.expanded.get(id)
+            && self.owner == owner_of(run, live, data, agent_id)
+            && self.steps.iter().all(|(id, step)| step_of(run, id) == step.as_ref() && self.private.contains(id) == live.track.private_wrappers.contains(id))
+    }
+}
+
+/// [`record_activity`] for a run that others wait for. Reading the event, formatting what is kept of it and `scrub` happen
+/// while nothing is held, on copies of the steps the event writes.
 ///
-/// `look` and `hold` take what guards the run, for a moment, and give it to what they are handed. The event is tried on a
-/// copy of the steps, which finds the words it keeps, and written once each of those is clean. It is written into the run
-/// as it is by then: what the person stopped meanwhile stays stopped, and words that are new by then are cleaned first.
+/// `look` and `hold` take what guards the run, for a moment, and give it to what they are handed. What was worked out is
+/// written only while those steps are as they were seen. Otherwise it is worked out again: what the person stopped
+/// meanwhile stays stopped, and no word is kept that `scrub` has not seen.
 #[allow(clippy::too_many_arguments)]
 pub fn record_activity_apart(
-    look: impl FnOnce(&mut dyn FnMut(&Run, &Live)),
+    mut look: impl FnMut(&mut dyn FnMut(&Run, &Live)),
     mut hold: impl FnMut(&mut dyn FnMut(&mut Run, &mut Live)),
     kind: &str,
     data: &Value,
@@ -561,29 +632,63 @@ pub fn record_activity_apart(
     notify: &mut dyn FnMut(),
     scrub: &dyn Fn(&str) -> String,
 ) {
-    let cleaned = RefCell::new(HashMap::<String, String>::new());
-    let missed = Cell::new(false);
-    let clean = |text: &str| cleaned.borrow_mut().entry(text.to_owned()).or_insert_with(|| scrub(text)).clone();
-    let known = |text: &str| {
-        cleaned.borrow().get(text).cloned().unwrap_or_else(|| {
-            missed.set(true);
-            String::new()
-        })
-    };
-    // What is kept depends on the steps and the track alone, not on the rest of the run.
-    let copied = |run: &Run, live: &Live| (Run { steps: run.steps.clone(), ..Run::default() }, Live { track: live.track.clone(), ..Live::default() });
-    let mut copy = None;
-    look(&mut |run, live| copy = Some(copied(run, live)));
-    while let Some((mut run, mut live)) = copy.take() {
-        record_activity(&mut run, &mut live, kind, data, agent_id, &mut || {}, Some(&clean));
-        hold(&mut |run, live| {
-            missed.set(false);
-            let (mut trial, mut beside) = copied(run, live);
-            record_activity(&mut trial, &mut beside, kind, data, agent_id, &mut || {}, Some(&known));
-            if missed.get() {
-                copy = Some(copied(run, live));
-            } else {
-                record_activity(run, live, kind, data, agent_id, notify, Some(&known));
+    let Some(id) = data.filled("toolCallId").filter(|_| kind.starts_with("tool.")) else { return hold(&mut |_, _| {}) };
+    let agent_id = agent_id.filter(|agent| !agent.is_empty());
+    let mut stale = true;
+    while std::mem::take(&mut stale) {
+        let mut seen = None;
+        look(&mut |run, live| seen = Some(Seen::of(run, live, data, agent_id)));
+        let Some(seen) = seen else { return };
+
+        // Nothing is held here. The event is recorded on a run that has its own steps and no others.
+        let there: Vec<Step> = seen.steps.iter().filter_map(|(_, step)| step.clone()).collect();
+        let mut run = Run { steps: Rows::from(there), ..Run::default() };
+        let mut live = Live::default();
+        live.track.bridge_managed = seen.bridge_managed;
+        live.track.private_wrappers.clone_from(&seen.private);
+        live.track.expanded.extend(seen.expanded.clone().map(|expanded| (id.to_owned(), expanded)));
+        live.track.owners.extend(agent_id.map(str::to_owned).zip(seen.owner.clone()));
+        let private = private_start(kind, data, &unwrapped(kind, data, seen.expanded.is_some()).1);
+        let mut changed = false;
+        record_activity(&mut run, &mut live, kind, data, agent_id, &mut || changed = true, Some(scrub));
+        let mut after: Vec<Step> = run.steps.iter().cloned().collect();
+        let mut used = run.extra.list("usedTools").to_vec();
+
+        hold(&mut |run, held| {
+            if !seen.holds(run, held, data, agent_id) {
+                stale = true;
+                return;
+            }
+            if let Some(home) = private {
+                redact_wrappers(run, held, home);
+            }
+            let mut after = std::mem::take(&mut after);
+            let new = after.split_off(seen.steps.iter().filter(|(_, step)| step.is_some()).count());
+            let were = seen.steps.iter().filter_map(|(id, step)| Some((id, step.as_ref()?)));
+            let mut written = Vec::new();
+            for ((id, was), step) in were.zip(after) {
+                if step != *was
+                    && let Some(at) = step_position(run, id)
+                    && let Some(kept) = run.steps.get_mut(at)
+                {
+                    *kept = step;
+                    written.push(at);
+                }
+            }
+            for step in new {
+                written.push(run.steps.len());
+                run.steps.push(step);
+            }
+            held.track.pending_owners.extend(live.track.pending_owners.drain());
+            held.track.expanded.extend(live.track.expanded.drain());
+            if kind == "tool.execution_start" {
+                written.into_iter().for_each(|at| resolve_pending_rail_entries(run, &mut held.track, at));
+            }
+            for name in used.drain(..) {
+                note_used_tool(run, &js::string(&name));
+            }
+            if changed {
+                notify();
             }
         });
     }
@@ -610,31 +715,11 @@ pub fn record_activity(
     // Raw `tool_call` wrapper steps are never recorded. When the live bridge is active on this run
     // it emits inner events with `via: "tool_call"`. Otherwise (replays, tests) single and batched
     // `tool_call` events are unpacked into one step per inner call here.
-    let raw_name = first_text(data, &["mcpToolName", "toolName"]);
-    let raw = raw_name.as_deref().unwrap_or("undefined");
-    let wrapper = is_tool_call_wrapper(raw, data.text("mcpServerName")) || live.track.expanded.contains_key(id);
-    let inner_calls = if wrapper && kind == "tool.execution_start" { unpack_tool_call_args(data.get("arguments")) } else { Vec::new() };
-    let home = is_home_tool(raw_name.as_deref().unwrap_or_default()) || inner_calls.iter().any(|call| is_home_tool(&call.name));
-    if kind == "tool.execution_start" && (home || private_read(raw)) {
-        // Code Mode can return a nested read through the outer execute step. It doesn't name its
-        // parent, so concurrent wrappers are redacted conservatively.
-        let wrappers: Vec<usize> = run
-            .steps
-            .iter()
-            .enumerate()
-            .filter(|(_, step)| step.status.as_deref() == Some("Running") && code_mode(step.name.as_deref().unwrap_or("undefined")))
-            .map(|(at, _)| at)
-            .collect();
-        for at in wrappers {
-            let Some(step) = run.steps.get_mut(at) else { continue };
-            live.track.private_wrappers.insert(step.id.clone());
-            step.output = None;
-            step.extra.shift_remove("progress");
-            if home {
-                step.input = None;
-                step.label = step.name.clone();
-            }
-        }
+    let (wrapper, inner_calls) = unwrapped(kind, data, live.track.expanded.contains_key(id));
+    let private = private_start(kind, data, &inner_calls);
+    let home = private == Some(true);
+    if let Some(home) = private {
+        redact_wrappers(run, live, home);
     }
     if wrapper {
         if live.track.bridge_managed {
@@ -875,6 +960,7 @@ pub fn record_activity(
 mod apart {
     use super::*;
     use bk_base::json;
+    use std::cell::{Cell, RefCell};
 
     /// Records `data` on a run with one running shell step, with `meanwhile` done once between the cleaning and the write.
     fn record(kind: &str, data: Value, meanwhile: impl Fn(&mut Step)) -> Run {
@@ -918,5 +1004,70 @@ mod apart {
         let run = record("tool.execution_complete", data, |step| step.status = Some("Stopped".into()));
         let step = run.steps.get(0).unwrap();
         assert_eq!((step.status.as_deref(), step.output.as_deref(), run.extra.list("usedTools").len()), (Some("Stopped"), Some("a "), 0));
+    }
+
+    #[test]
+    fn it_writes_what_record_activity_writes() {
+        let call = |kind: &str, id: &str, mut data: Value| {
+            data.put("toolCallId", id);
+            (kind.to_owned(), data)
+        };
+        let batch = json!({"calls": [{"name": "fetch", "args": {"url": "key"}}, {"name": "work_interject", "args": {"message": "key"}}]});
+        let answers = json!({"results": [{"name": "fetch", "ok": true, "result": "key"}, {"name": "work_interject", "ok": false, "error": "no"}]});
+        let events = [
+            call("tool.execution_start", "a", json!({"toolName": "tool_call", "arguments": batch})),
+            call("tool.execution_start", "b", json!({"toolName": "execute", "arguments": {"code": "key"}})),
+            call("tool.execution_partial_result", "b", json!({"partialOutput": "key"})),
+            call("tool.execution_progress", "b", json!({"progressMessage": "key"})),
+            call("tool.execution_start", "c", json!({"toolName": "shared_todos", "arguments": {}})),
+            call("tool.execution_complete", "a", json!({"success": true, "result": {"content": answers.to_string()}})),
+            call("tool.execution_start", "d", json!({"toolName": "shell"})),
+            call("tool.execution_start", "d", json!({"toolName": "shell", "arguments": {"command": "key", "mode": "async"}})),
+            call("tool.backgrounded", "d", json!({})),
+            call("tool.shell_output", "d", json!({"text": "key"})),
+            call("tool.execution_complete", "d", json!({"success": false, "error": {"message": "key"}})),
+            call("tool.execution_complete", "b", json!({"success": true, "result": {"content": "key"}})),
+            call("tool.execution_complete", "gone", json!({"success": true})),
+        ];
+        let recorded = |apart: bool| {
+            let run = RefCell::new(Run::default());
+            run.borrow_mut().extra.put("teamwork", json!([{}]));
+            let live = RefCell::new(Live::default());
+            bind_rail_step(&mut run.borrow_mut(), &mut live.borrow_mut(), "teamwork", 0, Binding { tool_name: Some("shell"), ..Binding::default() });
+            let mut said = 0;
+            let clean = |text: &str| text.replace("key", "[clean]");
+            for (kind, data) in &events {
+                let notify = &mut || said += 1;
+                if apart {
+                    record_activity_apart(
+                        |look| look(&run.borrow(), &live.borrow()),
+                        |write| write(&mut run.borrow_mut(), &mut live.borrow_mut()),
+                        kind,
+                        data,
+                        Some("helper"),
+                        notify,
+                        &clean,
+                    );
+                } else {
+                    record_activity(&mut run.borrow_mut(), &mut live.borrow_mut(), kind, data, Some("helper"), notify, Some(&clean));
+                }
+            }
+            let (run, live) = (run.into_inner(), live.into_inner());
+            let steps: Vec<Value> = run
+                .steps
+                .iter()
+                .map(|step| {
+                    let mut step = Value::Object(bk_state::Doc::to_map(step));
+                    ["started", "finished", "lastActivity"].into_iter().for_each(|time| _ = step.as_object_mut().unwrap().shift_remove(time));
+                    step
+                })
+                .collect();
+            let track = &live.track;
+            let kept = (&track.pending_owners, &track.private_wrappers, &track.expanded, track.pending_rail.len());
+            (steps, Value::Object(run.extra.clone()), format!("{kept:?}").len(), said)
+        };
+        let (apart, plain) = (recorded(true), recorded(false));
+        assert_eq!(apart, plain);
+        assert_eq!(apart.1.list("teamwork")[0].text("toolCallId"), Some("d"), "the card found its step");
     }
 }

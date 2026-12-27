@@ -29,7 +29,7 @@ use tokio::sync::oneshot;
 
 use crate::{
     Hub,
-    children::{Parent, Starting, bounded, child_wait_signal, turn_live},
+    children::{Parent, Starting, bounded, child_wait_signal, discarded, turn_live},
     models::{ROUTER_PATTERNS, dispatch_model, override_parameter, work_type_field, work_type_parameter},
     port::{ChildReply, ChildTurn, Dispatch, Holder, NOT_ACTIVE, NodeControl, NodeStep, Place, Plan, PreWork, Principal, Resolved, view_of},
     remote::{Scene, can_forward_ask, normalize_host_id, peer_capabilities, peer_roster, remote_teamwork_allowed},
@@ -125,9 +125,9 @@ fn step_version_of(found: &Value) -> Option<i64> {
         .next()
 }
 
-fn steps_in(entry: &Value) -> Run {
+fn steps_in(entry: &Value, wanted: impl Fn(&Value) -> bool) -> Run {
     let mut run = Run::default();
-    for step in entry.list("steps") {
+    for step in entry.list("steps").iter().filter(|step| wanted(step)) {
         run.steps.push(Step::from_map(step.as_object().cloned().unwrap_or_default()));
     }
     run
@@ -771,7 +771,9 @@ impl Hub {
             };
             let scrubbed = js::head(&(self.ports.scrub)(&reply), REPLY_MAX).to_owned();
             self.with_ask(ws, &job.owner, &id, |entry| {
-                entry.put("reply", scrubbed.as_str());
+                if !discarded(&job.owner) {
+                    entry.put("reply", scrubbed.as_str());
+                }
                 entry.put("status", "answered");
             });
             Ok(json_text(&json!({"teammate": job.helper.name, "reply": scrubbed})))
@@ -1066,6 +1068,10 @@ impl Hub {
         };
         let id = job.entry.text("id").unwrap_or_default().to_owned();
         let mut state = ws.write();
+        // The people of the chat may have changed while the words were cleaned.
+        if discarded(&job.owner) {
+            return safe_text;
+        }
         holder.update(&mut state, |record| {
             let messages = record.list_mut("messages");
             messages.push(json!({"role": "user", "text": safe_prompt, "time": started, "from": from, "askId": id}));
@@ -1102,6 +1108,9 @@ impl Hub {
             let kind = event.text("type").unwrap_or_default();
             let data = event.at("data");
             let nested = event.filled("agentId").is_some();
+            if discarded(&job.owner) {
+                return;
+            }
             if kind.starts_with("tool.") {
                 // The entry keeps its own steps, as a run does: record on a stand-in run and keep what it holds.
                 // Secrets are taken out while nothing is held: every other chat goes on meanwhile.
@@ -1109,16 +1118,25 @@ impl Hub {
                 record_activity_apart(
                     |look| {
                         let state = ws.read();
-                        let stand_in =
-                            job.owner.run(&state, |run| run.extra.list("teamwork").iter().find(|entry| entry.text("id") == Some(id.as_str())).map(steps_in));
+                        // The call's own steps and those unpacked from it: an event writes no others.
+                        let call = data.text("toolCallId").unwrap_or_default();
+                        let of_call = |step: &Value| step.text("id").is_some_and(|step| step.starts_with(call));
+                        let stand_in = job.owner.run(&state, |run| {
+                            run.extra.list("teamwork").iter().find(|entry| entry.text("id") == Some(id.as_str())).map(|entry| steps_in(entry, of_call))
+                        });
                         if let Some(stand_in) = stand_in.flatten() {
                             look(&stand_in, &live.lock());
                         }
                     },
                     |record| {
-                        job.owner.change_run(&mut ws.write(), |run| {
+                        let mut state = ws.write();
+                        // The people of the chat may have changed while the words were cleaned.
+                        if discarded(&job.owner) {
+                            return;
+                        }
+                        job.owner.change_run(&mut state, |run| {
                             if let Some(entry) = run.extra.list_mut("teamwork").iter_mut().find(|entry| entry.text("id") == Some(id.as_str())) {
-                                let mut stand_in = steps_in(entry);
+                                let mut stand_in = steps_in(entry, |_| true);
                                 record(&mut stand_in, &mut live.lock());
                                 entry.put("steps", steps_out(&stand_in));
                             }
@@ -1133,6 +1151,9 @@ impl Hub {
                 return;
             }
             let mut state = ws.write();
+            if discarded(&job.owner) {
+                return;
+            }
             if kind == "assistant.intent" && !nested {
                 let intent = js::head(&(hub.ports.scrub)(&js::string(data.at("intent"))), 200).to_owned();
                 job.owner.change_run(&mut state, |run| {

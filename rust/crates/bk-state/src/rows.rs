@@ -180,11 +180,15 @@ impl<T> Rows<T> {
     }
 
     pub fn get(&self, index: usize) -> Option<&T> {
+        self.shared(index).map(|row| &**row)
+    }
+
+    /// A row as it is held, for whoever keeps it after the state is let go: it is shared with them, not copied.
+    pub(crate) fn shared(&self, index: usize) -> Option<&std::sync::Arc<T>> {
         match index.checked_sub(self.base) {
             Some(held) => self.held.get(held),
             None => self.page(index).get(index % PAGE),
         }
-        .map(|row| &**row)
     }
 
     pub fn first(&self) -> Option<&T> {
