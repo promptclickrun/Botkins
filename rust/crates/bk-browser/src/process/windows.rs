@@ -65,7 +65,7 @@ pub(crate) async fn spawn(executable: &Path, args: &[String], env: &[(String, St
         .envs(env.iter().map(|(key, value)| (key, value)))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
     bk_base::os::complete_environment(command.as_std_mut());
     let child = command.spawn().map_err(system)?;

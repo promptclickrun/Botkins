@@ -351,6 +351,13 @@ impl Tab {
     }
 }
 
+/// How a start of Chromium went, when nothing else was wrong with it.
+enum Started {
+    Running,
+    /// The connection to it ended before its first page was ready. It is put away.
+    Closed,
+}
+
 struct Launched {
     display: chromium::DisplayMode,
     persistent: bool,
@@ -555,6 +562,20 @@ impl NativeBrowserEngine {
                 "No Chromium, Google Chrome, Edge, or Brave executable was found on this computer. Install Chrome or Chromium, or set BOTKINS_CHROMIUM_PATH.",
             ));
         };
+        // Chrome now and then closes its connection as it starts. Nothing was asked of a page yet, so a second
+        // one repeats nothing that a person or a bot did.
+        for again in [true, false] {
+            match self.start_chromium(&executable, cancel).await? {
+                Started::Running => return Ok(()),
+                Started::Closed if again => tracing::warn!("Starting Chromium once more."),
+                Started::Closed => {}
+            }
+        }
+        Err(Error::new("The browser closed while it was starting, also on the second try. Try again in a moment."))
+    }
+
+    /// Starts a Chromium and opens its first page.
+    async fn start_chromium(&self, executable: &Path, cancel: Option<&CancellationToken>) -> Result<Started, Error> {
         let persistent = self.is_persistent();
         let display = self.display();
         let profile_dir = match (&self.options.data_dir, persistent) {
@@ -578,7 +599,7 @@ impl NativeBrowserEngine {
             user_args: &user_args,
         });
         let env = chromium::build_chromium_env(&self.options.env, &self.options.platform);
-        let started = process::spawn(&executable, &args, &env).await;
+        let started = process::spawn(executable, &args, &env).await;
         let (child, reader, writer) = match started {
             Ok(started) => started,
             Err(error) => {
@@ -589,8 +610,7 @@ impl NativeBrowserEngine {
                 return Err(Error::new("Built-in Chromium could not be started."));
             }
         };
-        let me = self.me.clone();
-        let removing = (!persistent).then(|| profile_dir.clone());
+        let (mut exited, said) = (child.exited.clone(), child.said.clone());
         let cdp = CdpClient::from_pipe(reader, writer, Limits::default());
         {
             let mut core = self.core.lock();
@@ -603,12 +623,49 @@ impl NativeBrowserEngine {
             core.tab_by_target.clear();
             core.active_tab = None;
         }
-        let closing = cdp.clone();
+        let failed = match self.start_session(&cdp, cancel).await {
+            Ok(()) if !cdp.is_closed() => {
+                said.forget();
+                self.forget_when_closed(&cdp, (!persistent).then_some(profile_dir));
+                self.touch();
+                self.start_idle_reaper(&cdp);
+                return Ok(Started::Running);
+            }
+            Ok(()) => Error::new("Chromium CDP pipe closed."),
+            Err(error) => error,
+        };
+        // Only a connection that ended is worth a second try, and a stopped call wants none.
+        if !cdp.is_closed() || cancel.is_some_and(CancellationToken::is_cancelled) {
+            self.close_impl().await;
+            return Err(failed);
+        }
+        // How it ended by itself, before anything here ends it.
+        let ended = match tokio::time::timeout(Duration::from_secs(2), exited.wait_for(Option::is_some)).await {
+            Ok(Ok(how)) => how.clone(),
+            _ => None,
+        };
+        // Nothing can talk to it any more: end it and whatever it started.
+        if let Some(child) = self.core.lock().child.as_ref() {
+            child.signal(true);
+        }
+        let home = self.options.env.get("HOME").or_else(|| self.options.env.get("USERPROFILE")).map_or("", String::as_str);
+        let lines = said.last_lines(Duration::from_millis(500), &[(&profile_dir, "<profile>"), (Path::new(home), "~")]).await;
+        self.close_impl().await;
+        tracing::warn!(
+            "Chromium closed while it was starting. {failed} How it ended: {}. Its last lines: {lines}",
+            ended.as_deref().unwrap_or("it was still running")
+        );
+        Ok(Started::Closed)
+    }
+
+    /// From here on, a browser that goes away by itself is forgotten, and its private profile removed.
+    fn forget_when_closed(&self, cdp: &CdpClient, private_profile: Option<PathBuf>) {
+        let (me, closing) = (self.me.clone(), cdp.clone());
         std::mem::forget(cdp.on_close(move |_| {
             if let Some(engine) = me.upgrade() {
                 engine.forget_if_current(&closing);
             }
-            if let Some(dir) = removing.clone() {
+            if let Some(dir) = private_profile.clone() {
                 // Removing the folder may wait for the browser to let go of its files.
                 if let Ok(runtime) = tokio::runtime::Handle::try_current() {
                     drop(runtime.spawn_blocking(move || chromium::remove_private_profile_dir(&dir)));
@@ -617,17 +674,6 @@ impl NativeBrowserEngine {
                 }
             }
         }));
-        match self.start_session(&cdp, cancel).await {
-            Ok(()) => {
-                self.touch();
-                self.start_idle_reaper(&cdp);
-                Ok(())
-            }
-            Err(error) => {
-                self.close_impl().await;
-                Err(error)
-            }
-        }
     }
 
     async fn start_session(&self, cdp: &CdpClient, cancel: Option<&CancellationToken>) -> Result<(), Error> {
@@ -1071,7 +1117,7 @@ impl NativeBrowserEngine {
         if let Some(child) = child {
             let gone = |ms: u64| {
                 let mut exited = child.exited.clone();
-                async move { tokio::time::timeout(Duration::from_millis(ms), exited.wait_for(|done| *done)).await.is_ok() }
+                async move { tokio::time::timeout(Duration::from_millis(ms), exited.wait_for(Option::is_some)).await.is_ok() }
             };
             if !gone(2500).await {
                 child.signal(false);
