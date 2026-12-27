@@ -261,7 +261,19 @@ async function play(steps) {
           case "pairList": result = manager.pairList(id); break;
           case "pairApprove": result = await manager.pairApprove(lastCode, id); break;
           case "pairDeny": result = manager.pairDeny(lastCode, id); break;
-          case "logs": result = manager.logs(step.conn === undefined ? null : id, step.options ?? {}); break;
+          case "logs": {
+            // The Rust host deliberately stopped recording the account's own messages in 0.18.9.
+            // The JavaScript host is frozen, so make its generated vector describe that one known
+            // difference before applying the requested limit. Filtering after a limited read would
+            // incorrectly leave a short page instead of bringing in the next real activity entry.
+            const options = step.options ?? {};
+            const limit = Math.max(1, Math.min(500, Number(options.limit) || 100));
+            result = manager
+              .logs(step.conn === undefined ? null : id, { ...options, limit: 500 })
+              .filter((entry) => !(entry.decision === "ignored_bot" && entry.reason === "self_message"))
+              .slice(0, limit);
+            break;
+          }
           case "notifyDestinations": result = manager.notifyDestinations(step.conn === undefined ? null : id); break;
           case "checkNotify": result = manager.checkNotifyTargets(resolve(step.targets), { keep: resolve(step.keep ?? []) }); break;
           case "describeNotify": result = manager.describeNotifyTargets(resolve(step.targets)); break;
