@@ -78,7 +78,6 @@ private final class ManifestBox: NSObject {
 /// Resolves head artwork, eye geometry, and ink color for both bundled heads (including custom
 /// 4-color palettes) and installed faces mirrored into the shared App Group.
 private enum BotkinArt {
-  private static let renderSize: CGFloat = 192
   private static let imageCache: NSCache<NSString, UIImage> = {
     let cache = NSCache<NSString, UIImage>()
     cache.countLimit = 48
@@ -135,9 +134,9 @@ private enum BotkinArt {
     return Color(hex: head.ink)
   }
 
-  static func image(for look: Look) -> UIImage? {
+  static func image(for look: Look, pixels: CGFloat) -> UIImage? {
     if isDownloadedFace(look.head) {
-      let cacheKey = "\(look.head)|\(look.palette)|\(look.colors.joined(separator: ","))" as NSString
+      let cacheKey = "\(look.head)|\(look.palette)|\(look.colors.joined(separator: ","))|\(Int(pixels))" as NSString
       if let cached = imageCache.object(forKey: cacheKey) { return cached }
       guard let folder = faceFolder(look.head), let doc = manifest(for: look.head) else { return nil }
       let tintColors: [String]? =
@@ -146,22 +145,22 @@ private enum BotkinArt {
         : botkinPaletteColors[look.palette]
       let rendered: UIImage?
       if let tintColors, tintColors.count == 4 {
-        rendered = composite(colors: tintColors) { role in
+        rendered = composite(colors: tintColors, pixels: pixels) { role in
           guard let rel = doc.layers[role] else { return nil }
           let file = URL(fileURLWithPath: rel).lastPathComponent
-          return loadImage(at: folder.appendingPathComponent(file))
-        } ?? loadImage(at: folder.appendingPathComponent(URL(fileURLWithPath: doc.original).lastPathComponent))
+          return loadImage(at: folder.appendingPathComponent(file), pixels: pixels)
+        } ?? loadImage(at: folder.appendingPathComponent(URL(fileURLWithPath: doc.original).lastPathComponent), pixels: pixels)
       } else {
-        rendered = loadImage(at: folder.appendingPathComponent(URL(fileURLWithPath: doc.original).lastPathComponent))
+        rendered = loadImage(at: folder.appendingPathComponent(URL(fileURLWithPath: doc.original).lastPathComponent), pixels: pixels)
       }
       if let rendered { store(rendered, forKey: cacheKey) }
       return rendered
     }
 
     if look.palette == "custom", look.colors.count == 4 {
-      let cacheKey = "\(look.head)|custom|\(look.colors.joined(separator: ","))" as NSString
+      let cacheKey = "\(look.head)|custom|\(look.colors.joined(separator: ","))|\(Int(pixels))" as NSString
       if let cached = imageCache.object(forKey: cacheKey) { return cached }
-      if let rendered = composite(colors: look.colors, layer: { role in
+      if let rendered = composite(colors: look.colors, pixels: pixels, layer: { role in
         UIImage(named: "\(look.head)-layer-\(role).png")
       }) {
         store(rendered, forKey: cacheKey)
@@ -178,7 +177,7 @@ private enum BotkinArt {
     imageCache.setObject(image, forKey: key, cost: cost)
   }
 
-  private static func loadImage(at url: URL) -> UIImage? {
+  private static func loadImage(at url: URL, pixels: CGFloat) -> UIImage? {
     let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
     guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary) else {
       return UIImage(contentsOfFile: url.path)
@@ -187,7 +186,7 @@ private enum BotkinArt {
       kCGImageSourceCreateThumbnailFromImageAlways: true,
       kCGImageSourceCreateThumbnailWithTransform: true,
       kCGImageSourceShouldCacheImmediately: true,
-      kCGImageSourceThumbnailMaxPixelSize: Int(renderSize),
+      kCGImageSourceThumbnailMaxPixelSize: Int(pixels),
     ]
     guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) else {
       return UIImage(contentsOfFile: url.path)
@@ -196,13 +195,13 @@ private enum BotkinArt {
   }
 
   /// Composites the 5 Botkin layers (shell, accent, paper tinted with colors[0..2]; shade and rest untinted).
-  private static func composite(colors: [String], layer: (String) -> UIImage?) -> UIImage? {
+  private static func composite(colors: [String], pixels: CGFloat, layer: (String) -> UIImage?) -> UIImage? {
     guard colors.count == 4, let shell = layer("shell") else { return nil }
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     format.opaque = false
     format.preferredRange = .standard
-    let canvas = CGRect(x: 0, y: 0, width: renderSize, height: renderSize)
+    let canvas = CGRect(x: 0, y: 0, width: pixels, height: pixels)
     let renderer = UIGraphicsImageRenderer(size: canvas.size, format: format)
     return renderer.image { _ in
       drawContained(shell.withTintColor(UIColor(hex: colors[0]), renderingMode: .alwaysOriginal), in: canvas)
@@ -289,11 +288,14 @@ struct BotkinFace: View {
   let look: Look
   let expression: String
   let size: CGFloat
+  /// How finely an installed or recolored head is drawn. 192 is 64 points at 3x.
+  private let pixels: CGFloat
 
-  init(look: Look, expression: String, size: CGFloat) {
+  init(look: Look, expression: String, size: CGFloat, pixels: CGFloat = 192) {
     self.look = look
     self.expression = expression
     self.size = size
+    self.pixels = pixels
   }
 
   /// A chat's card: the eyes for the turn's phase.
@@ -305,7 +307,7 @@ struct BotkinFace: View {
     let about = look
     let fallbackHex = about.palette == "custom" && about.colors.count == 4 ? about.colors[0] : "#d7984b"
     ZStack {
-      if let picture = BotkinArt.image(for: about) {
+      if let picture = BotkinArt.image(for: about, pixels: pixels) {
         if #available(iOS 18.0, *) {
           // On a tinted or clear Home Screen a Botkin draws desaturated, so its face still reads.
           Image(uiImage: picture).resizable().interpolation(.high).widgetAccentedRenderingMode(.desaturated).scaledToFit()
