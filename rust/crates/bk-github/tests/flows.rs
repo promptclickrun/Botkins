@@ -301,24 +301,26 @@ async fn the_first_look_remembers_and_the_next_fires_what_is_new() {
     let workflow = world.github_workflow("Polled", json!({"repos": [REPO], "events": ["pr.opened"], "pollMinutes": 7})).await;
     timer_look_done(&world, &listing, &workflow, 0.0).await;
     assert!(world.runs().is_empty(), "the first look fired {:?}", world.runs());
-    world.github.poll_once(&workflow, "t").await.expect("the second look");
-    let rows = world.deliveries(&workflow);
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0].text("event"), Some("pr.opened"));
-    assert_eq!(rows[0].at("number"), &json!(2));
-    assert_eq!(*listing.looks.lock(), 2);
-    // The cursor outlives a restart. Every trigger is due at once then, so the poller is in before the features start and the
-    // timer's own look is the one checked: what was there is not fired again, and what is new is fired once.
+    assert_eq!(*listing.looks.lock(), 1);
+    // The next looks are the timer's own too. A saved cursor doesn't say that its look let go of the trigger, and `poll_once`
+    // skips until it has. After a restart every trigger is due at once with no look under way, and the poller is in before
+    // the features start. So each restart makes the one look that is checked: the new pull request is fired once, and no old
+    // one again.
+    let (old, new, newer) = (pr(1, "Old"), pr(2, "New"), pr(3, "Newer"));
+    let looks =
+        [(json!([old, new]), vec![json!(2)]), (json!([old, new, newer]), vec![json!(3), json!(2)]), (json!([old, new, newer]), vec![json!(3), json!(2)])];
     let mut world = world;
-    for restart in ["the first restart", "the next one"] {
+    for (there, fired) in looks {
         let before = saved_at(&world, &workflow);
-        let after = Arc::new(Listing { batches: Mutex::new(vec![Ok(json!({"prs": [pr(1, "Old"), pr(2, "New"), pr(3, "Newer")]}))]), looks: Mutex::new(0) });
+        let after = Arc::new(Listing { batches: Mutex::new(vec![Ok(json!({"prs": there}))]), looks: Mutex::new(0) });
         world = world.restart_polling(after.clone()).await;
         timer_look_done(&world, &after, &workflow, before).await;
-        assert_eq!(*after.looks.lock(), 1, "{restart}");
-        let fired: Vec<Value> = world.deliveries(&workflow).iter().map(|row| row.at("number").clone()).collect();
-        assert_eq!(fired, [json!(3), json!(2)], "{restart}");
+        assert_eq!(*after.looks.lock(), 1, "{there}");
+        let rows = world.deliveries(&workflow);
+        assert_eq!(rows.iter().map(|row| row.at("number").clone()).collect::<Vec<_>>(), fired, "{there}");
+        assert!(rows.iter().all(|row| row.text("event") == Some("pr.opened")), "{rows:?}");
     }
+    assert_eq!(*listing.looks.lock(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
