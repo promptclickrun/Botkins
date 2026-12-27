@@ -992,9 +992,12 @@ impl Saved {
     /// Turns the changes into statements, and leaves in `changes` only what really differs.
     fn settle(&mut self, state: &mut State, changes: &mut Changes, work: &mut Work<'_>) {
         self.bots(state, changes, work);
-        let one_at_a_time = std::mem::take(&mut changes.doc_ids);
+        let task_rows = std::mem::take(&mut changes.task_rows_from_end);
         for docs in std::mem::take(&mut changes.docs) {
-            let differ = one_at_a_time.get(&docs).and_then(|ids| self.changed_docs(state, docs, ids, work));
+            let differ = match docs {
+                Docs::Tasks if !task_rows.is_empty() => self.changed_tasks(state, &task_rows, work),
+                _ => None,
+            };
             if differ.unwrap_or_else(|| self.docs(state, docs, work)) {
                 changes.docs.insert(docs);
             }
@@ -1072,42 +1075,27 @@ impl Saved {
         differ
     }
 
-    /// Like [`Self::docs`] for documents that were changed or added one at a time: the others aren't turned into text to
-    /// be compared, which in a large collection takes long with the state held. `None` when that isn't enough, and the
-    /// whole collection is to be looked at.
-    fn changed_docs(&mut self, state: &State, docs: Docs, ids: &BTreeSet<String>, work: &mut Work<'_>) -> Option<bool> {
-        // Workflow runs are numbered by the order of all of them.
-        if docs == Docs::WorkflowRuns || self.empty.contains(&docs) {
+    /// Save individual tasks only if each id is its row's database key. Otherwise let [`Self::docs`] assign keys
+    /// and positions from the original order, before changing any saved marks.
+    fn changed_tasks(&mut self, state: &State, rows_from_end: &BTreeSet<usize>, work: &mut Work<'_>) -> Option<bool> {
+        if self.empty.contains(&Docs::Tasks) {
             return None;
         }
-        let items = state.docs(docs);
-        // All of them are found before one is written: what is written here the whole look would not report again.
-        let found: Vec<(&str, usize, i64)> = if docs == Docs::Tasks {
-            // A new task goes in front of the others, which keep their numbers: it alone is numbered.
-            let all: Vec<&str> = items.iter().map(|item| item.text("id")).collect::<Option<_>>()?;
-            let saved = self.docs.get(&docs)?;
-            if self.task_order.follow(&all).gone || all.iter().any(|id| !saved.contains_key(*id) && !ids.contains(*id)) {
-                return None;
-            }
-            ids.iter()
-                .map(|id| {
-                    let at = all.iter().position(|held| held == id)?;
-                    Some((id.as_str(), at, *self.task_order.0.get(id)?))
-                })
-                .collect::<Option<_>>()?
-        } else {
-            let saved = self.docs.get(&docs)?;
-            ids.iter()
-                .map(|id| {
-                    let at = items.iter().position(|item| item.text("id") == Some(id)).filter(|_| saved.contains_key(id))?;
-                    Some((id.as_str(), at, i64::try_from(at).ok()?))
-                })
-                .collect::<Option<_>>()?
-        };
-        let saved = self.docs.get_mut(&docs)?;
+        let tasks = state.docs(Docs::Tasks);
+        let ids: Vec<&str> = tasks.iter().map(|task| task.text("id").filter(|id| !id.is_empty())).collect::<Option<_>>()?;
+        // `added` rejects duplicates and requires every saved key in order. Only a new prefix keeps those keys
+        // at the same positions from the end. Unlike `follow`, this check leaves the order alone on failure.
+        let added = self.task_order.added(&ids)?;
+        if ids[..added.len()].iter().any(|id| !added.contains_key(*id)) {
+            return None;
+        }
+        let saved = self.docs.get_mut(&Docs::Tasks)?;
+        self.task_order.0.extend(added);
         let mut differ = false;
-        for (id, at, number) in found {
-            differ |= write_doc(docs, &items[at], id, number, saved.entry(id.to_owned()).or_default(), work);
+        for &from_end in rows_from_end {
+            let at = tasks.len() - 1 - from_end;
+            let id = ids[at];
+            differ |= write_doc(Docs::Tasks, &tasks[at], id, self.task_order.0[id], saved.entry(id.to_owned()).or_default(), work);
         }
         Some(differ)
     }

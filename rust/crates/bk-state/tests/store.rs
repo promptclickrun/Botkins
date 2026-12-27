@@ -823,6 +823,84 @@ async fn a_change_copies_what_it_changes_and_only_for_a_snapshot() {
     assert_eq!(one.chat("a").unwrap().title.as_deref(), Some("Tea"));
 }
 
+/// Compare the reopened documents and their database keys and positions with a full save of the same edit.
+async fn check_document_edit(docs: Docs, initial: &[Value], edit: impl Fn(&mut State)) {
+    let mut full = None;
+    for reconcile in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        *store.write().docs_mut(docs) = initial.to_vec();
+        store.flush().await.unwrap();
+        {
+            let mut state = store.write();
+            edit(&mut state);
+            if reconcile {
+                state.docs_mut(docs);
+            }
+        }
+        let expected = store.read().docs(docs).to_vec();
+        store.stop().await.unwrap();
+        drop(store);
+        let reopened = open(dir.path());
+        assert_eq!(reopened.read().docs(docs), expected, "{docs:?}, full save: {reconcile}");
+        let sql = format!("SELECT id, sort_order, data FROM {} ORDER BY sort_order, rowid", docs.key());
+        let rows = reopened.query(&sql, &[]).unwrap();
+        reopened.stop().await.unwrap();
+        if let Some(saved) = &full {
+            assert_eq!(&rows, saved, "{docs:?}: {initial:?}");
+        } else {
+            full = Some(rows);
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_edit_keeps_the_row_whose_generated_key_matches_the_id() {
+    for (docs, id) in [(Docs::Panels, "panel-0"), (Docs::Tasks, "task-0")] {
+        let initial = [json!({"name": "kept"}), json!({"id": id, "name": "before"})];
+        check_document_edit(docs, &initial, |state| state.doc_mut(docs, id).unwrap()["name"] = json!("after")).await;
+    }
+}
+
+#[tokio::test]
+async fn duplicate_ids_and_a_literal_suffix_survive_an_edit() {
+    let initial = [json!({"id": "a", "name": "first"}), json!({"id": "a", "name": "second"}), json!({"id": "a#2", "name": "before"})];
+    for docs in [Docs::Tasks, Docs::Panels] {
+        check_document_edit(docs, &initial, |state| state.doc_mut(docs, "a#2").unwrap()["name"] = json!("after")).await;
+    }
+}
+
+#[tokio::test]
+async fn repairing_duplicate_task_ids_saves_every_edited_row() {
+    let initial = [json!({"id": "a"}), json!({"id": "a"}), json!({"id": "a#2"})];
+    check_document_edit(Docs::Tasks, &initial, |state| {
+        // Give each task its existing database key. The last row was never looked up by its final id.
+        for (old, new) in [("a#2", "a#2#2"), ("a", "a#2"), ("a", "a#2"), ("a#2", "a")] {
+            state.doc_mut(Docs::Tasks, old).unwrap()["id"] = json!(new);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn adding_an_empty_or_duplicate_task_id_uses_the_same_keys_as_a_full_save() {
+    let initial = [json!({"id": "task-0"}), json!({"id": "task-0#2"})];
+    for id in ["", "task-0"] {
+        check_document_edit(Docs::Tasks, &initial, |state| state.add_doc_front(Docs::Tasks, json!({"id": id, "name": "new"}))).await;
+    }
+}
+
+#[tokio::test]
+async fn a_task_edit_stays_with_its_row_when_other_tasks_are_added_in_front() {
+    let initial = [json!({"id": "a"}), json!({"id": "b"})];
+    check_document_edit(Docs::Tasks, &initial, |state| {
+        state.doc_mut(Docs::Tasks, "a").unwrap()["status"] = json!("done");
+        state.add_doc_front(Docs::Tasks, json!({"id": "new"}));
+        state.add_doc_front(Docs::Tasks, json!({"id": "newer"}));
+    })
+    .await;
+}
+
 /// A board changes one task of a large collection again and again: only that one is turned into text and written. Anything
 /// else about the collection looks at all of it, and what is on disk is the same either way.
 #[cfg(debug_assertions)]

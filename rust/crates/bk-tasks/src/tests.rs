@@ -771,12 +771,15 @@ async fn a_turn_that_ends_in_a_long_chat_finds_its_answer_without_reading_the_hi
             if let Some(stage) = task.filled("stageId") {
                 run.extra.put("pipelineStageId", Value::from(stage));
             }
+            #[cfg(debug_assertions)]
             let before = world.ws.store().message_page_reads();
             world.tasks.with(&world.ws, |cx| cx.finished(&run));
+            #[cfg(debug_assertions)]
             let read = world.ws.store().message_page_reads() - before;
             let found = case.answer.is_some() && case.status == "Completed";
             assert_eq!(world.task(&id).text("result").unwrap_or_default(), if found { "Done." } else { "" }, "{what}");
             // Only an answer that is no longer in memory has its own page read, and nothing else has.
+            #[cfg(debug_assertions)]
             assert_eq!(read, u64::from(found && case.later > 0), "{what}: pages read back with the state held");
             if let (true, Some(at), true) = (found, answer_at, pipeline.is_some()) {
                 let state = world.ws.read();
@@ -804,6 +807,7 @@ async fn a_turn_that_ends_on_a_large_board_writes_only_its_own_task() {
         state.chat_mut(&chat).expect("its chat").messages.push(reply);
         state.add_run(Run { id: "run-report".into(), chat_id: chat.clone(), status: "Completed".into(), task_id: Some(id.clone()), ..Run::default() });
     }
+    #[cfg(debug_assertions)]
     let before = world.ws.store().document_texts();
     let sent = world.sent().len();
     // The turn's end, as the engine tells of it.
@@ -811,6 +815,9 @@ async fn a_turn_that_ends_on_a_large_board_writes_only_its_own_task() {
     assert_eq!(world.status(&id), "review");
     assert_eq!(world.task(&id).text("result"), Some("Done."));
     assert_eq!(world.sent().len(), sent + 1, "the reviewer is told with a turn");
-    let written = world.ws.store().document_texts() - before;
-    assert!(written <= 2, "{written} documents of ten thousand were turned into text with the state held");
+    #[cfg(debug_assertions)]
+    {
+        let written = world.ws.store().document_texts() - before;
+        assert!(written <= 2, "{written} documents of ten thousand were turned into text with the state held");
+    }
 }

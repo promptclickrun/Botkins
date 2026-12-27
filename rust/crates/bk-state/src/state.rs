@@ -56,9 +56,9 @@ pub struct Changes {
     pub run_list: bool,
     pub runs: BTreeSet<String>,
     pub docs: BTreeSet<Docs>,
-    /// Those of [`Self::docs`] of which only these documents were changed, one at a time: which there are and their
-    /// order stayed. A collection that isn't here changed in any way.
-    pub doc_ids: BTreeMap<Docs, BTreeSet<String>>,
+    /// Tasks edited individually, counted from the end so that inserting at the front doesn't shift earlier edits.
+    /// Empty when the whole board needs checking. An edit can change the id, so track the row, not the lookup key.
+    pub task_rows_from_end: BTreeSet<usize>,
     /// The other keys of the state.
     pub keys: BTreeSet<String>,
 }
@@ -235,30 +235,29 @@ impl State {
 
     pub fn docs_mut(&mut self, docs: Docs) -> &mut Vec<Value> {
         self.changes.docs.insert(docs);
-        self.changes.doc_ids.remove(&docs);
+        if docs == Docs::Tasks {
+            self.changes.task_rows_from_end.clear();
+        }
         Arc::make_mut(self.docs.entry(docs).or_default())
     }
 
     pub fn doc_mut(&mut self, docs: Docs, id: &str) -> Option<&mut Value> {
         let at = self.docs(docs).iter().position(|doc| doc.text("id") == Some(id))?;
-        self.one_doc_changed(docs, id);
+        self.one_doc_changed(docs, at);
         Arc::make_mut(self.docs.entry(docs).or_default()).get_mut(at)
     }
 
     /// Puts a new document in front of the others, which stay as they are.
     pub fn add_doc_front(&mut self, docs: Docs, doc: Value) {
-        match doc.text("id") {
-            Some(id) => self.one_doc_changed(docs, id),
-            None => _ = self.docs_mut(docs),
-        }
         Arc::make_mut(self.docs.entry(docs).or_default()).insert(0, doc);
+        self.one_doc_changed(docs, 0);
     }
 
-    fn one_doc_changed(&mut self, docs: Docs, id: &str) {
-        if self.changes.docs.insert(docs) {
-            self.changes.doc_ids.insert(docs, BTreeSet::from([id.to_owned()]));
-        } else if let Some(ids) = self.changes.doc_ids.get_mut(&docs) {
-            ids.insert(id.to_owned());
+    fn one_doc_changed(&mut self, docs: Docs, at: usize) {
+        let first = self.changes.docs.insert(docs);
+        if docs == Docs::Tasks && (first || !self.changes.task_rows_from_end.is_empty()) {
+            let from_end = self.docs(docs).len() - 1 - at;
+            self.changes.task_rows_from_end.insert(from_end);
         }
     }
 
