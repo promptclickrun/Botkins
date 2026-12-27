@@ -17,6 +17,7 @@ use bk_core::{Args, BoxFuture, Call, Caller, Engine, Headless, Opening, Registry
 use bk_github::{
     feature::{GithubFeature, install_with},
     gh::{GhCall, GhExec, GhExit, GhResult},
+    poll::Poller,
     relay::{Claim, GithubRelay, Token},
 };
 use bk_state::{Bot, Chat, Message, Run};
@@ -242,6 +243,11 @@ impl World {
 
     /// Opens (or opens again) the workspace in a folder. The starter bots are added to a new one only.
     pub async fn open(dir: PathBuf, fresh: bool) -> Self {
+        Self::open_polling(dir, fresh, None).await
+    }
+
+    /// The same with a poller in place before the features start.
+    async fn open_polling(dir: PathBuf, fresh: bool, poller: Option<Arc<dyn Poller>>) -> Self {
         let ws = Workspace::open(Opening {
             dir: dir.clone(),
             version: "0.0.0-test".into(),
@@ -271,6 +277,9 @@ impl World {
         *relay.token.lock() = Some("ghs_madeUpInstallationToken1234567890".into());
         github.set_relay(relay.clone());
         github.set_api_base(&server.base);
+        if let Some(poller) = poller {
+            github.set_poller(poller);
+        }
         for feature in ws.every_feature() {
             feature.migrate(&mut ws.write());
         }
@@ -282,10 +291,19 @@ impl World {
 
     /// The host stops and starts again on the same folder: what was written stays, what was in memory does not.
     pub async fn restart(self) -> Self {
+        self.restart_with(None).await
+    }
+
+    /// The same with a poller in place before the features start, so it makes the look that is due at once after a restart.
+    pub async fn restart_polling(self, poller: Arc<dyn Poller>) -> Self {
+        self.restart_with(Some(poller)).await
+    }
+
+    async fn restart_with(self, poller: Option<Arc<dyn Poller>>) -> Self {
         let dir = self.dir.clone();
         let temp = self._temp;
         self.ws.store().stop().await.expect("the state saved");
-        let mut world = Self::open(dir, false).await;
+        let mut world = Self::open_polling(dir, false, poller).await;
         world._temp = temp;
         world
     }

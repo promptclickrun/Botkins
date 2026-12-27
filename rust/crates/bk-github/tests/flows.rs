@@ -273,14 +273,20 @@ fn pr(number: i64, title: &str) -> Value {
     json!({"number": number, "title": title, "url": format!("https://github.com/acme/app/pull/{number}"), "author": {"login": "alice"}, "updatedAt": "2026-01-01T00:00:00Z", "state": "OPEN", "headRefName": "feature", "baseRefName": "main"})
 }
 
-async fn first_look_done(world: &World, listing: &Listing, workflow: &str) {
+/// When the look that saved the trigger's cursor was made, or 0 before any did.
+fn saved_at(world: &World, workflow: &str) -> f64 {
+    world.ws.read().key("workflowGithubCursors").at(&format!("{workflow}:t:{REPO}")).number("lastPollAt").unwrap_or(0.0)
+}
+
+/// Waits until the timer's look through `listing` is over: it saved a cursor newer than `before`.
+async fn timer_look_done(world: &World, listing: &Listing, workflow: &str, before: f64) {
     for _ in 0..300 {
-        if *listing.looks.lock() >= 1 && world.ws.read().key("workflowGithubCursors").at(&format!("{workflow}:t:{REPO}")).is_object() {
+        if *listing.looks.lock() >= 1 && saved_at(world, workflow) > before {
             return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
-    panic!("the timer never made the first look");
+    panic!("the timer made no look");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -293,7 +299,7 @@ async fn the_first_look_remembers_and_the_next_fires_what_is_new() {
     world.github.set_poller(listing.clone());
     // A new trigger is due at once: the timer makes the first look, which only remembers what is there.
     let workflow = world.github_workflow("Polled", json!({"repos": [REPO], "events": ["pr.opened"], "pollMinutes": 7})).await;
-    first_look_done(&world, &listing, &workflow).await;
+    timer_look_done(&world, &listing, &workflow, 0.0).await;
     assert!(world.runs().is_empty(), "the first look fired {:?}", world.runs());
     world.github.poll_once(&workflow, "t").await.expect("the second look");
     let rows = world.deliveries(&workflow);
@@ -301,15 +307,18 @@ async fn the_first_look_remembers_and_the_next_fires_what_is_new() {
     assert_eq!(rows[0].text("event"), Some("pr.opened"));
     assert_eq!(rows[0].at("number"), &json!(2));
     assert_eq!(*listing.looks.lock(), 2);
-    // The cursor outlives a restart: the same pull request is not fired again.
-    let again = world.restart().await;
-    // After a restart every trigger is looked at at once: the timer's look may come before the poller is put in, and fail quietly.
-    let same = || Ok(json!({"prs": [pr(1, "Old"), pr(2, "New")]}));
-    let after = Arc::new(Listing { batches: Mutex::new(vec![same(), same()]), looks: Mutex::new(0) });
-    again.github.set_poller(after.clone());
-    again.github.poll_once(&workflow, "t").await.expect("a look after the restart");
-    assert!(*after.looks.lock() >= 1);
-    assert_eq!(again.deliveries(&workflow).len(), 1, "the pull request fired again after the restart");
+    // The cursor outlives a restart. Every trigger is due at once then, so the poller is in before the features start and the
+    // timer's own look is the one checked: what was there is not fired again, and what is new is fired once.
+    let mut world = world;
+    for restart in ["the first restart", "the next one"] {
+        let before = saved_at(&world, &workflow);
+        let after = Arc::new(Listing { batches: Mutex::new(vec![Ok(json!({"prs": [pr(1, "Old"), pr(2, "New"), pr(3, "Newer")]}))]), looks: Mutex::new(0) });
+        world = world.restart_polling(after.clone()).await;
+        timer_look_done(&world, &after, &workflow, before).await;
+        assert_eq!(*after.looks.lock(), 1, "{restart}");
+        let fired: Vec<Value> = world.deliveries(&workflow).iter().map(|row| row.at("number").clone()).collect();
+        assert_eq!(fired, [json!(3), json!(2)], "{restart}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
