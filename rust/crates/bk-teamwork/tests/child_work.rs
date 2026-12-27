@@ -4,7 +4,12 @@
 
 mod common;
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::HashSet,
+    sync::{Arc, mpsc},
+    thread,
+    time::{Duration, Instant},
+};
 
 use bk_base::{Json, JsonMut, Value, json};
 use bk_core::{Begin, Turn, Workspace};
@@ -302,34 +307,126 @@ impl Board for EndsTheTurn {
             run.status = "Completed".into();
             run.extra.list_mut("calls")[0]["status"] = "done".into();
             assert!(ws.active.end(&mut state, &turn));
+            let mut held = turn.state();
+            held.live.speaker = None;
+            held.intent.clear();
         }
         Vec::new()
     }
 }
 
-/// The list made while others go on is of one moment: the state, and the turns that ran then. A bot that was called into a
-/// turn which ends meanwhile was at work, and was not stopped.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_turn_that_ends_while_the_list_is_made_reads_as_it_was() {
-    let dir = tempfile::tempdir().expect("a folder");
-    let ws = workspace(dir.path());
+fn group_call(ws: &Arc<Workspace>) -> Arc<Turn> {
     load(
-        &ws,
+        ws,
         &json!({
             "settings": {},
-            "bots": [{"id": "ada", "name": "Ada"}, {"id": "bob", "name": "Bob"}],
-            "chats": [{"id": "c", "botId": "ada", "messages": []}],
+            "bots": [{"id": "ada", "name": "Ada"}, {"id": "bob", "name": "Bob"}, {"id": "cy", "name": "Cy"}],
+            "chats": [{"id": "c", "botId": "ada", "messages": []}, {"id": "other", "botId": "ada", "messages": []}],
             "runs": [{"id": "r", "chatId": "c", "botId": "ada", "status": "Working", "time": NOW - 1000,
                 "calls": [{"id": "call", "botId": "bob", "status": "running", "started": NOW - 1000}]}],
         }),
     );
-    let turn = Turn::new(&ws, Begin { chat_id: "c".into(), run_id: "r".into(), bot_id: "ada".into(), ..Begin::default() });
+    let turn = Turn::new(ws, Begin { chat_id: "c".into(), run_id: "r".into(), bot_id: "ada".into(), ..Begin::default() });
     assert!(ws.active.begin(&mut ws.write(), &turn));
+    {
+        let mut held = turn.state();
+        held.live.speaker = Some("bob".into());
+        held.intent = "Bob work".into();
+    }
+    turn
+}
+
+/// The board ends the group turn before the list reaches the call. Only the next list should see the change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_that_ends_while_the_list_is_made_reads_as_it_was() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let ws = workspace(dir.path());
+    let turn = group_call(&ws);
     let hub = Hub::new(Ports { board: Arc::new(EndsTheTurn(Mutex::new(Some(turn)))), ..Ports::default() });
-    let status = || hub.child_work_now(&ws, NOW)[0].text("status").map(str::to_owned);
-    assert_eq!(status().as_deref(), Some("running"));
+    let rows = hub.child_work_now(&ws, NOW);
+    assert_eq!(rows[0].text("status"), Some("running"));
+    assert_eq!(rows[0].text("intent"), Some("Bob work"));
     assert!(!ws.active.has("c"));
-    assert_eq!(status().as_deref(), Some("done"));
+    let next = hub.child_work_now(&ws, NOW);
+    assert_eq!(next[0].text("status"), Some("done"));
+    assert!(!next[0].has("intent"));
+}
+
+/// The newer helper fills first. Pause while redacting either its intent or the group speaker's.
+fn pause_at(ws: Arc<Workspace>, intent: &'static str) -> (mpsc::Sender<()>, thread::JoinHandle<Vec<Value>>) {
+    ws.write().run_mut("r").unwrap().extra.list_mut("agents").push(json!({
+        "id": "h", "status": "Working", "name": "Helper", "intent": "gate", "started": NOW - 800
+    }));
+    let (seen, reached) = mpsc::channel();
+    let (resume, wait) = mpsc::channel();
+    let wait = Mutex::new(wait);
+    let hub = Hub::new(Ports {
+        scrub: Arc::new(move |text| {
+            if text != intent {
+                return text.to_owned();
+            }
+            seen.send(()).unwrap();
+            wait.lock().recv_timeout(Duration::from_secs(8)).expect("resume the list");
+            "[hidden]".into()
+        }),
+        ..Ports::default()
+    });
+    let listing = thread::spawn(move || hub.child_work_now(&ws, NOW));
+    reached.recv_timeout(Duration::from_secs(8)).expect("redacting the intent");
+    (resume, listing)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn speaker_changes_during_fill() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = workspace(dir.path());
+    let turn = group_call(&ws);
+    let (resume, listing) = pause_at(ws.clone(), "gate");
+    ws.write().run_mut("r").unwrap().extra.list_mut("calls")[0]["status"] = "done".into();
+    {
+        let mut held = turn.state();
+        held.live.speaker = Some("cy".into());
+        held.intent.clear();
+    }
+    ws.write().run_mut("r").unwrap().extra.list_mut("calls").push(json!({"id": "cy1", "botId": "cy", "status": "running", "started": NOW - 600}));
+    turn.state().intent = "Cy work".into();
+    resume.send(()).unwrap();
+    let rows = listing.join().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!((rows[0].text("id"), rows[0].text("intent")), (Some("h"), Some("[hidden]")));
+    assert_eq!((rows[1].text("workerBotId"), rows[1].text("intent")), (Some("bob"), Some("Bob work")));
+}
+
+/// A writer that holds the workspace needs the turn to commit an update. If the scrubber holds that turn, every chat waits.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn intent_scrub_does_not_hold_turn_behind_workspace_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = workspace(dir.path());
+    let turn = group_call(&ws);
+    let (resume, listing) = pause_at(ws.clone(), "Bob work");
+    let (held, taken) = mpsc::channel();
+    let writer = ws.clone();
+    let progress = thread::spawn(move || {
+        let mut state = writer.write();
+        held.send(()).unwrap();
+        turn.commit_interim_in(&mut state);
+    });
+    taken.recv_timeout(Duration::from_secs(4)).expect("the interim writer holds the workspace");
+    let (wrote, done) = mpsc::channel();
+    let other = thread::spawn(move || {
+        let start = Instant::now();
+        ws.write().chat_mut("other").unwrap().title = Some("other changed".into());
+        wrote.send(start.elapsed()).unwrap();
+    });
+    let before = done.recv_timeout(Duration::from_millis(700));
+    resume.send(()).unwrap();
+    let rows = listing.join().unwrap();
+    progress.join().unwrap();
+    other.join().unwrap();
+    let took = before.expect("the other chat waited for the scrubber");
+    eprintln!("the other chat wrote in {took:?} before the scrubber resumed");
+    assert!(took < Duration::from_millis(250), "the write took {took:?}");
+    assert_eq!((rows[1].text("workerBotId"), rows[1].text("intent")), (Some("bob"), Some("[hidden]")));
 }
 
 /// Ada's chat, where she gave Bob a task, with what is given laid over the task. `runs` are the turns he had on it.
