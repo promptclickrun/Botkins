@@ -7,7 +7,11 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 use bk_base::{Json, Map, Value, json};
 use bk_channels::{ChannelManager, Ports, RemotePeer};
-use bk_core::{Feature, queued};
+use bk_core::{BoxFuture, Feature, Use, queued};
+use bk_teamwork::{
+    Hub,
+    port::{ChildEngine, ChildReply, ChildTurn, Ports as TeamPorts},
+};
 use common::*;
 use parking_lot::Mutex;
 use tokio::sync::Semaphore;
@@ -51,6 +55,23 @@ fn waiting(host: &Host) -> Vec<(String, String)> {
     held.map(|held| (held.text("turn").unwrap_or_default().to_owned(), held.text("text").unwrap_or_default().to_owned())).collect()
 }
 
+/// As the computer with the channel does: asks until there is an answer, and says that it has it.
+async fn take(manager: &Arc<ChannelManager>, host: &Host, id: &str) -> (Option<String>, Option<String>) {
+    for _ in 0..500 {
+        if ask(manager, host, "channel.status", json!({"id": id})).await.text("status") != Some("working") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let answer = ask(manager, host, "channel.status", json!({"id": id})).await;
+    ask(manager, host, "channel.status", json!({"id": id, "got": true})).await;
+    (answer.text("status").map(str::to_owned), answer.text("reply").map(str::to_owned))
+}
+
+fn done(reply: &str) -> (Option<String>, Option<String>) {
+    (Some("done".to_owned()), Some(reply.to_owned()))
+}
+
 /// The computer with the channel shows its typing sign for as long as the turn is "working". So a stop must not leave a
 /// waiting message "working" with nothing at work on it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -73,6 +94,7 @@ async fn stopping_a_typed_turn_sends_the_waiting_channel_message_which_is_then_a
     gate.add_permits(1);
     ask(&manager, &host, "channel.submit", message(FIRST, "hello")).await;
     host.quiet().await;
+    assert_eq!(take(&manager, &host, FIRST).await, done("For the channel."));
     let chat = host.ws.read().chats()[0].id.clone();
 
     host.send(&chat, "typed here");
@@ -87,14 +109,7 @@ async fn stopping_a_typed_turn_sends_the_waiting_channel_message_which_is_then_a
 
     gate.add_permits(1);
     host.quiet().await;
-    for _ in 0..500 {
-        if ask(&manager, &host, "channel.status", json!({"id": SECOND})).await.text("status") != Some("working") {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    let answer = ask(&manager, &host, "channel.status", json!({"id": SECOND})).await;
-    assert_eq!((answer.text("status"), answer.text("reply")), (Some("done"), Some("For the channel.")));
+    assert_eq!(take(&manager, &host, SECOND).await, done("For the channel."));
     // Hearing that the turns ended adds no second copy of an answer as a result that came later.
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(waiting(&host), []);
@@ -131,8 +146,11 @@ async fn an_answer_is_on_disk_in_the_change_that_ends_its_turn() {
             continue;
         }
         assert_eq!(waiting(&again), [(FIRST.to_owned(), "One.".to_owned()), (SECOND.to_owned(), "Two.".to_owned())]);
-        let answer = ask(&manager, &again, "channel.status", json!({"id": SECOND})).await;
-        assert_eq!((answer.text("status"), answer.text("reply")), (Some("done"), Some("Two.")));
+        // The second waits for the first, which the computer with the channel doesn't have yet.
+        assert_eq!(ask(&manager, &again, "channel.status", json!({"id": SECOND})).await.text("status"), Some("working"));
+        assert_eq!(take(&manager, &again, FIRST).await, done("One."));
+        assert_eq!(take(&manager, &again, SECOND).await, done("Two."));
+        assert_eq!(waiting(&again), []);
     }
 }
 
@@ -163,19 +181,62 @@ async fn messages_at_work_or_in_line_at_a_cut_off_are_each_answered_once() {
     }
     again.engine.resume(&again.ws);
     again.quiet().await;
-    let mut answers = Vec::new();
     for (id, expected) in [(FIRST, "One."), (SECOND, "Two.")] {
-        for _ in 0..500 {
-            if ask(&manager, &again, "channel.status", json!({"id": id})).await.text("status") != Some("working") {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        let answer = ask(&manager, &again, "channel.status", json!({"id": id})).await;
-        answers.push((answer.text("status").map(str::to_owned), answer.text("reply").map(str::to_owned)));
-        assert_eq!(answers.last().unwrap().1.as_deref(), Some(expected));
+        assert_eq!(take(&manager, &again, id).await, done(expected));
     }
     let state = again.ws.read();
     let asked = state.chats()[0].messages.iter().filter(|message| message.role == "user").count();
     assert_eq!(asked, 2, "neither was taken in twice");
+}
+
+/// A helper that answers when it is let.
+struct Helper(Arc<Semaphore>);
+
+impl ChildEngine for Helper {
+    fn run_child(&self, _ws: &Arc<bk_core::Workspace>, _child: ChildTurn) -> BoxFuture<bk_base::Result<ChildReply>> {
+        let gate = self.0.clone();
+        Box::pin(async move {
+            gate.acquire().await.expect("open").forget();
+            Ok(ChildReply { text: "Found it.".into(), ..ChildReply::default() })
+        })
+    }
+}
+
+/// A helper's result is told in a turn of its own. It is found after a restart though nobody heard that turn end, after
+/// the first answer of the message it goes back to.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_helpers_result_is_found_though_nobody_heard_its_turn_end() {
+    let folder = tempfile::tempdir().unwrap();
+    let (helpers, turns) = (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0)));
+    let hub = Hub::new(TeamPorts { engine: Arc::new(Helper(helpers.clone())), ..TeamPorts::default() });
+    hub.children.set_wait(10);
+    let held = turns.clone();
+    let harness = Scripted::new(move |_, prompt| if prompt.contains("look into it") { says("Looking.").when(&held) } else { says("Told.") });
+    let channels: Arc<Mutex<Option<Arc<ChannelManager>>>> = Arc::default();
+    let (installed, team) = (channels.clone(), hub.clone());
+    let host = open_with(folder.path(), &harness, move |ws, registry| {
+        *installed.lock() = Some(bk_channels::install(ws, registry, Ports::default()));
+        team.install(ws, registry);
+    });
+    let host = furnish(host, &[]);
+    let manager = channels.lock().clone().unwrap();
+    ask(&manager, &host, "channel.submit", message(FIRST, "look into it")).await;
+    let chat = host.ws.read().chats()[0].id.clone();
+    host.until("the model has it", |_| !harness.prompts().is_empty()).await;
+
+    let turn = host.ws.active.get(&chat).expect("a turn");
+    let tool = hub.subagent_tools(&host.ws, &turn).into_iter().find(|tool| tool.name == "subagent_run").expect("the tool");
+    let (ws, cancel) = (host.ws.clone(), turn.cancel.clone());
+    let args = json!({"task": "Look it up", "async": true});
+    tool.run(Use { ws, turn, call_id: "call-1".into(), args, cancel }).await.expect("it starts");
+    turns.add_permits(1);
+    host.quiet().await;
+    helpers.add_permits(1);
+    host.until("the result's turn is over", |host| host.ws.read().runs().iter().any(|run| run.extra.truthy("childOf") && !run.is_working())).await;
+    host.ws.store().flush().await.unwrap();
+    let after = tempfile::tempdir().unwrap();
+    cut_off(&host, after.path());
+
+    let (again, _manager) = computer(after.path(), &harness);
+    assert_eq!(waiting(&again), [(FIRST.to_owned(), "Looking.".to_owned()), (FIRST.to_owned(), "Told.".to_owned())]);
 }

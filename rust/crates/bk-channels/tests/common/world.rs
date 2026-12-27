@@ -67,6 +67,23 @@ pub struct Recorder {
     pub submits: Mutex<Vec<Submitted>>,
     pub runs: Mutex<HashMap<String, String>>,
     pub refuse: Mutex<Option<String>>,
+    /// Runs once: before the next message is taken in, or right after.
+    pub before: Mutex<Option<Hook>>,
+    pub after: Mutex<Option<Hook>>,
+}
+
+pub type Hook = Box<dyn FnOnce(&Arc<Workspace>) + Send>;
+
+/// What is on disk at this moment, as a computer finds it that was cut off. For a [`Hook`] on a runtime of many threads.
+pub fn on_disk(ws: &Arc<Workspace>) -> tempfile::TempDir {
+    tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(ws.store().flush())).expect("saved");
+    copy(ws)
+}
+
+fn copy(ws: &Arc<Workspace>) -> tempfile::TempDir {
+    let into = tempfile::tempdir().expect("a temporary folder");
+    ws.store().execute("VACUUM INTO ?1", &[into.path().join("workspace.db").to_string_lossy().into()]).expect("copied");
+    into
 }
 
 impl Engine for Recorder {
@@ -84,6 +101,9 @@ impl Recorder {
         if let Some(refusal) = self.refuse.lock().clone() {
             return Err(Error::new(refusal));
         }
+        if let Some(before) = self.before.lock().take() {
+            before(ws);
+        }
         let run = format!("run-{}", self.submits.lock().len() + 1);
         {
             let mut state = ws.write();
@@ -98,6 +118,9 @@ impl Recorder {
                     ..Message::default()
                 });
             }
+        }
+        if let Some(after) = self.after.lock().take() {
+            after(ws);
         }
         self.runs.lock().insert(chat.to_owned(), run.clone());
         self.submits.lock().push(Submitted { chat: chat.into(), text: text.into(), options, owner });
@@ -227,8 +250,7 @@ impl World {
     /// Stops this computer as it is, and gives a folder with what it had saved by then.
     pub async fn stopped(&self) -> tempfile::TempDir {
         self.ws.store().flush().await.expect("saved");
-        let into = tempfile::tempdir().expect("a temporary folder");
-        self.ws.store().execute("VACUUM INTO ?1", &[into.path().join("workspace.db").to_string_lossy().into()]).expect("copied");
+        let into = copy(&self.ws);
         self.ws.closing().cancel();
         into
     }

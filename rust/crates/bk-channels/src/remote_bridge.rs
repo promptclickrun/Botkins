@@ -331,8 +331,9 @@ impl RemoteTurns for PeerRemoteTurns {
                 }
                 Err(error) => return Err(error),
             };
-            // Every answer has all the lines so far. A computer on an older version gives none.
-            let so_far = state.texts("lines");
+            // Every answer has all the lines so far. A computer on an older version gives none. Nothing more of a turn that
+            // was stopped goes out.
+            let so_far = if state.text("status") == Some("cancelled") { Vec::new() } else { state.texts("lines") };
             for line in so_far.iter().skip(told) {
                 let _ = lines.send((*line).to_owned());
             }

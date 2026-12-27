@@ -95,12 +95,14 @@ If Messages runs on your Mac, you can assign a primary bot that runs on another 
 
 - If the Mac can't reach that computer for 10 minutes, or restarts in the middle of a turn, it stops asking and cancels nothing. The bot's computer hands the reply over (`channel.later`) once the Mac hasn't asked for a minute, or a few minutes after the Mac can be reached again. It is sent once.
 - If the bot's computer restarts, it still knows which of the Mac's messages aren't answered yet, for up to 3 days. A reply that was ready is handed over when it starts, one written after that reaches the Mac too, and each is sent once.
+- The replies of a conversation arrive in the order of its messages. A reply that is ready waits until the one before it has arrived.
+- Nothing more of a stopped turn is sent, including updates it wrote that hadn't gone out yet.
 - Stopping the turn, pausing the connection or removing it cancels it. A turn whose chat was deleted, or whose waiting message was taken back, ends too.
 - With an older version on the bot's computer, a Mac that restarts in the middle of a turn, or can't reach that computer for 10 minutes, doesn't get the reply.
 
 **Results that come later.** When the bot answers first and a helper, teammate or MCP task finishes afterwards, the bot's computer hands that reply to the Mac too (`channel.later`). It arrives once, in the conversation and thread that asked, after the first reply.
 
-- The bot's computer keeps it while the Mac is away, across restarts of either one, for up to 3 days and 100 replies. It asks the Mac nothing while no reply waits.
+- The bot's computer keeps it while the Mac is away, across restarts of either one, for up to 3 days and 100 replies. It asks the Mac nothing while no reply waits. A result that was finished just before the bot's computer stopped is found when it starts again, for messages up to 7 days old.
 - The Mac sends it only while the connection is on, not paused and still set to that bot, and only to where a message it gave out in the last 7 days came from. Otherwise it is dropped.
 - The interim setting, message splitting, secret removal and the activity list work as for any reply.
 - What you type into that chat in Botkins, and what routines write there, stays in Botkins. (With the bot and the channel on one computer, those replies are sent to the channel.)

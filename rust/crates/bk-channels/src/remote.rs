@@ -17,7 +17,8 @@ use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
 use crate::{
-    manager::{Asker, ChannelManager, RemoteRow},
+    later,
+    manager::{Asker, ChannelManager, Remote, RemoteRow},
     security::{frame_channel_message, frame_owner_message},
     types::{clean_string, normalize_inbound_event},
 };
@@ -54,7 +55,8 @@ fn snapshot(row: &RemoteRow) -> Value {
     if !row.reply.is_empty() {
         out.put("reply", row.reply.clone());
     }
-    if !row.lines.is_empty() {
+    // Nothing more of a stopped turn goes out.
+    if !row.lines.is_empty() && row.status != "cancelled" {
         out.put("lines", json!(row.lines));
     }
     if row.silent {
@@ -70,6 +72,15 @@ fn snapshot(row: &RemoteRow) -> Value {
         out.put("handOver", true);
     }
     Value::Object(out)
+}
+
+/// What the computer that asks is told of a message. While an earlier one of its conversation still has its answer to
+/// deliver, this one is still working.
+fn told(state: &State, remote: &Remote, key: &str) -> Value {
+    if later::held_back(state, remote, key) {
+        return json!({"status": "working", "handOver": true});
+    }
+    snapshot(&remote.rows[key])
 }
 
 pub(crate) fn active(row: &RemoteRow) -> bool {
@@ -254,8 +265,9 @@ impl ChannelManager {
                 let mut remote = self.remote.lock();
                 match remote.rows.get_mut(&key) {
                     None => {
-                        remote.rows.insert(key, RemoteRow { id: turn_id, status: "cancelled".into(), updated_at: now_ms(), ..RemoteRow::default() });
-                        return Ok(json!({"status": "cancelled"}));
+                        let row = RemoteRow { id: turn_id.clone(), status: "cancelled".into(), updated_at: now_ms(), ..RemoteRow::default() };
+                        remote.rows.insert(key.clone(), row);
+                        "cancelled".to_owned()
                     }
                     Some(row) if active(row) => {
                         row.status = "cancelled".into();
@@ -283,7 +295,7 @@ impl ChannelManager {
                 }
             };
             // Given up over there, over or not: nothing of it is kept for later.
-            self.forget_owed(ws, &key);
+            self.drop_turn(ws, &peer.server_id, &turn_id, &key);
             if let Some(chat) = stop_chat {
                 let _ = ws.engine().stop(ws, &chat, Map::new()).await;
             }
@@ -293,19 +305,20 @@ impl ChannelManager {
         if operation == "channel.status" {
             self.end_lost_turn(ws, &key);
             let (answer, arrived) = {
+                let state = ws.read();
                 let mut remote = self.remote.lock();
                 let Some(row) = remote.rows.get_mut(&key) else { return Err(Error::new("Unknown remote channel turn.")) };
                 if let Some(asker) = &mut row.asker {
                     asker.heard = Instant::now();
                 }
-                let arrived = payload.yes("got") && !active(row);
-                if arrived {
+                let arrived = (payload.yes("got") && !active(row)).then(|| row.chat_id.clone());
+                if arrived.is_some() {
                     row.asker = None;
                 }
-                (snapshot(row), arrived)
+                (told(&state, &remote, &key), arrived)
             };
-            if arrived {
-                self.forget_owed(ws, &key);
+            if let Some(chat) = arrived {
+                self.answer_arrived(ws, &peer.server_id, &turn_id, &chat);
             }
             return Ok(answer);
         }
@@ -341,6 +354,7 @@ impl ChannelManager {
 
         let fingerprint = digest(&json!([connection_id, bot_ref, conversation_id, thread_id, sender_id, text]));
         {
+            let state = ws.read();
             let mut remote = self.remote.lock();
             if let Some(row) = remote.rows.get_mut(&key) {
                 if row.fingerprint.as_deref() != Some(fingerprint.as_str()) {
@@ -349,7 +363,7 @@ impl ChannelManager {
                 if let Some(asker) = &mut row.asker {
                     asker.heard = Instant::now();
                 }
-                return Ok(snapshot(row));
+                return Ok(told(&state, &remote, &key));
             }
         }
 
@@ -424,11 +438,14 @@ impl ChannelManager {
         let mut options = Map::new();
         options.put("title", js::head(&format!("{label}: {sender_display}"), 100));
         options.put("clientMessageId", turn_id);
+        if asked.later.is_some() {
+            self.keep_owed(ws, &key, &peer.server_id);
+        }
         let engine = ws.engine();
         let sent = if owner { engine.submit_from_owner(ws, &chat, &framed, options) } else { engine.submit(ws, &chat, &framed, options) };
         match sent {
             Ok(sent) => {
-                self.keep_owed(ws, &key);
+                self.owed_accepted(ws, &key);
                 if let Some(manager) = self.me() {
                     tokio::spawn(async move {
                         if let Err(error) = sent.finished().await {
@@ -437,7 +454,10 @@ impl ChannelManager {
                     });
                 }
             }
-            Err(error) => self.fail_remote_row(&key, &chat, error.message()),
+            Err(error) => {
+                self.forget_owed(ws, &key);
+                self.fail_remote_row(&key, &chat, error.message());
+            }
         }
         Ok(first)
     }

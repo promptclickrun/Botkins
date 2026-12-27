@@ -749,7 +749,7 @@ impl ChannelManager {
     }
 
     /// [`Self::read_finished`], for who has the state.
-    fn finished_in(&self, state: &State, chat_id: &str, run_id: &str) -> Option<Finished> {
+    pub(crate) fn finished_in(&self, state: &State, chat_id: &str, run_id: &str) -> Option<Finished> {
         let chat = state.chat(chat_id)?;
         let channel = chat.extra.at("channel").clone();
         if !json::truthy(channel.at("connectionId")) {
@@ -902,13 +902,11 @@ impl ChannelManager {
         }
         self.stop_typing(chat_id);
         if json::truthy(finished.channel.at("remoteHostId")) {
-            if !self.finish_remote_turn(chat_id, run_id, &finished) {
-                self.keep_late_reply(ws, chat_id, run_id, &finished);
-            } else {
-                if let Some(run) = ws.write().run_mut(run_id) {
-                    run.extra.put(later::ANSWERED, true);
-                }
+            let waited = self.answer_waiting(&mut ws.write(), chat_id, run_id, &finished);
+            if waited {
                 self.wake_later();
+            } else {
+                self.keep_late_reply(ws, chat_id, run_id, &finished);
             }
             return;
         }
@@ -994,12 +992,23 @@ impl ChannelManager {
                 }
             }
         }
-        if !works
-            && self.finish_remote_turn(&chat_id, &run_id, &finished)
-            && let Some(run) = state.run_mut(&run_id)
-        {
+        if !works {
+            self.answer_waiting(state, &chat_id, &run_id, &finished);
+        }
+    }
+
+    /// [`Self::finish_remote_turn`] and what it means for what is saved, in one change.
+    fn answer_waiting(&self, state: &mut State, chat_id: &str, run_id: &str, finished: &Finished) -> bool {
+        if !self.finish_remote_turn(chat_id, run_id, finished) {
+            return false;
+        }
+        if let Some(run) = state.run_mut(run_id) {
             run.extra.put(later::ANSWERED, true);
         }
+        if finished.status == "Stopped" {
+            self.forget_stopped(state, run_id);
+        }
+        true
     }
 
     /// The turn of a chat that runs here for another computer's iMessage channel is over: its row
