@@ -10,6 +10,7 @@ use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use bk_base::{Error, Json, Result, Value, js, json, json::number, now_ms};
+use parking_lot::Mutex;
 use tokio::{sync::mpsc::UnboundedSender, time::Instant};
 use tokio_util::sync::CancellationToken;
 
@@ -405,11 +406,13 @@ pub struct PeerNodeBridge {
     retry_base_ms: u64,
     max_retry_ms: u64,
     timeout_ms: u64,
+    /// The watches that haven't come back, as `(connection, job)`. One that was given up may still be on its way.
+    unanswered: Mutex<Vec<(String, String)>>,
 }
 
 impl PeerNodeBridge {
     pub fn new(peers: Arc<dyn Peers>, bots: BotNames) -> Self {
-        Self { peers, bots, poll_ms: 500, retry_base_ms: 1000, max_retry_ms: 5000, timeout_ms: 30_000 }
+        Self { peers, bots, poll_ms: 500, retry_base_ms: 1000, max_retry_ms: 5000, timeout_ms: 30_000, unanswered: Mutex::default() }
     }
 
     async fn resolve(&self, node: &str, deadline: i64) -> Result<PeerHost> {
@@ -436,11 +439,11 @@ impl PeerNodeBridge {
         }
     }
 
-    async fn run_job(&self, node: &str, operation: &str, bot: &str, params: Value) -> Result<Value> {
+    /// Runs `job` on the node, after taking back the ones in `given_up`.
+    async fn run_job(&self, node: &str, operation: &str, bot: &str, job: &str, mut given_up: Vec<String>, params: Value) -> Result<Value> {
         let deadline = now_ms() + self.timeout_ms as i64;
         let host = self.resolve(node, deadline).await?;
         let known = if bot.is_empty() { None } else { (self.bots)(bot) };
-        let job = bk_base::uuid();
         let submit = json!({
             "id": job,
             "sourceBotId": known.as_ref().map(|(id, _)| id.clone()).filter(|id| !id.is_empty()).unwrap_or_else(|| if bot.is_empty() { "channel-imessage".to_owned() } else { bot.to_owned() }),
@@ -458,8 +461,17 @@ impl PeerNodeBridge {
                 let _ = self.peers.call(&host.server_id, "job.cancel", json!({"id": job}), host.pin.as_deref()).await;
                 return Err(Error::new(format!("Timed out waiting for {operation} on node {name}.")));
             }
-            let payload = if step == "job.submit" { submit.clone() } else { json!({"id": job}) };
-            match self.peers.call(&host.server_id, step, payload, host.pin.as_deref()).await {
+            // What was given up goes first: the node then refuses it, also when it gets there after this.
+            let (call, payload) = match given_up.last() {
+                Some(earlier) => ("job.cancel", json!({"id": earlier})),
+                None if step == "job.submit" => (step, submit.clone()),
+                None => (step, json!({"id": job})),
+            };
+            match self.peers.call(&host.server_id, call, payload, host.pin.as_deref()).await {
+                Ok(_) if call == "job.cancel" => {
+                    retry = 0;
+                    given_up.pop();
+                }
                 Ok(answer) => {
                     retry = 0;
                     if matches!(answer.text("status"), Some("pending" | "working")) {
@@ -499,15 +511,29 @@ impl PeerNodeBridge {
 #[async_trait]
 impl NodeBridge for PeerNodeBridge {
     async fn watch(&self, node: &str, connection: &str, bot: &str, action: &str, cursor: f64) -> Result<Value> {
-        self.run_job(node, "channel.imessage.watch", bot, json!({"action": action, "connectionId": connection, "cursor": number(cursor)})).await
+        let job = bk_base::uuid();
+        // A watch is listed before anything is awaited, so that it can be taken back wherever it is when it is given up.
+        let given_up = if action == "stop" {
+            self.unanswered.lock().extract_if(.., |(held, _)| held == connection).map(|(_, job)| job).collect()
+        } else {
+            self.unanswered.lock().push((connection.to_owned(), job.clone()));
+            Vec::new()
+        };
+        let params = json!({"action": action, "connectionId": connection, "cursor": number(cursor)});
+        let answer = self.run_job(node, "channel.imessage.watch", bot, &job, given_up, params).await;
+        // It came to an end. One that is dropped on the way never gets here, and stays listed for the stop.
+        self.unanswered.lock().retain(|(_, held)| *held != job);
+        answer
     }
 
     async fn send(&self, node: &str, connection: &str, bot: &str, chat: &str, text: &str) -> Result<Value> {
-        self.run_job(node, "channel.imessage.send", bot, json!({"connectionId": connection, "chatId": chat, "text": text})).await
+        let params = json!({"connectionId": connection, "chatId": chat, "text": text});
+        self.run_job(node, "channel.imessage.send", bot, &bk_base::uuid(), Vec::new(), params).await
     }
 
     async fn presence(&self, node: &str, connection: &str, bot: &str, chat: &str, action: &str) -> Result<Value> {
-        self.run_job(node, "channel.imessage.presence", bot, json!({"connectionId": connection, "chatId": chat, "action": action})).await
+        let params = json!({"connectionId": connection, "chatId": chat, "action": action});
+        self.run_job(node, "channel.imessage.presence", bot, &bk_base::uuid(), Vec::new(), params).await
     }
 
     async fn check_node(&self, node: &str) -> Result<Value> {

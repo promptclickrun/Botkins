@@ -124,6 +124,9 @@ impl Mac {
 struct Wire {
     mac: Arc<bk_node::host::NodeHost>,
     away: AtomicBool,
+    /// The next watch of this action stays on its way, and what was sent is kept here.
+    hold: Mutex<Option<&'static str>>,
+    held: Mutex<Option<Value>>,
 }
 
 #[async_trait]
@@ -144,13 +147,19 @@ impl Peers for Wire {
         if self.away.load(Ordering::SeqCst) {
             return Err(Error::coded(OFFLINE_CODE, "The computer is unreachable."));
         }
+        let held = operation == "job.submit" && self.hold.lock().is_some_and(|action| payload.at("params").text("action") == Some(action));
+        if held {
+            *self.hold.lock() = None;
+            *self.held.lock() = Some(payload);
+            return std::future::pending().await;
+        }
         self.mac.receive(peer(), operation, payload).await
     }
 }
 
 /// The computer with the channel, which polls the Mac often.
 async fn channels(mac: &Mac) -> (World, Arc<Wire>, Arc<PeerNodeBridge>) {
-    let wire = Arc::new(Wire { mac: mac.rig.host.clone(), away: AtomicBool::new(false) });
+    let wire = Arc::new(Wire { mac: mac.rig.host.clone(), away: AtomicBool::new(false), hold: Mutex::default(), held: Mutex::default() });
     let bridge = Arc::new(PeerNodeBridge::new(wire.clone(), Arc::new(|id: &str| Some((id.to_owned(), "Alpha".to_owned())))));
     let node = bridge.clone();
     let world = World::with(|ports| {
@@ -261,6 +270,47 @@ async fn a_channel_watches_sends_and_tests_through_the_mac_and_reconnects() {
     until("no watch is left", || mac.watches() == [false, false]).await;
     let now = mac.asked.lock().clone();
     assert_eq!(now.len(), asked, "{now:?}");
+}
+
+/// A look can be on its way to the Mac while its channel is removed, and get there afterwards. It must not ask for
+/// anything or start a watch then, whether or not the Mac still allows one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_look_that_arrives_after_its_channel_was_removed_does_nothing() {
+    for (action, allowed) in [("start", true), ("start", false), ("poll", true), ("poll", false)] {
+        let case = format!("{action}, allowed: {allowed}");
+        let mac = Mac::new();
+        let (world, wire, _bridge) = channels(&mac).await;
+        // The first look is held before the owner was asked anything.
+        if action == "start" && allowed {
+            mac.rig.ws.write().settings_mut().put("approval", "all");
+        }
+        if !allowed && action == "start" {
+            *mac.answer.lock() = "hold";
+        }
+        *wire.hold.lock() = Some(action);
+        // Adding waits for the first look, so the channel is removed beside it.
+        tokio::join!(add(&world), async {
+            until("a look is on its way", || wire.held.lock().is_some()).await;
+            if !allowed {
+                *mac.answer.lock() = "hold";
+                mac.rig.host.revoke_grant(None).unwrap();
+            }
+            let id = world.manager.list_in(&world.ws.read()).as_array().unwrap()[0].at("id").clone();
+            world.manager.remove(&world.ws, &id).await.unwrap();
+        });
+        let asked = mac.asked.lock().len();
+        let ran = usize::from(action == "poll");
+        until("no watch is left", || mac.watches() == vec![false; ran]).await;
+
+        // It gets there after all.
+        let late = wire.held.lock().take().unwrap();
+        let answer = mac.rig.host.receive(peer(), "job.submit", late).await.unwrap();
+        assert_eq!(answer.text("status"), Some("cancelled"), "{case}: {answer}");
+        let cards = mac.rig.ws.asks.views();
+        assert!(cards.is_empty(), "{case}: {cards:?}");
+        assert_eq!(mac.asked.lock().len(), asked, "{case}");
+        assert_eq!(mac.watches(), vec![false; ran], "{case}");
+    }
 }
 
 /// An `imsg` that takes a while to start: its watch is there when `go` says so.
