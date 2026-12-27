@@ -161,6 +161,8 @@ impl Hub {
         registry.show("childWork", &["runs", "chats", "bots", "tasks", "childWork"], move |ws, state| Value::Array(hub.child_work_list(ws, state, now_ms())));
         let hub = self.clone();
         registry.ready("childWork", move |ws| hub.child_work_ready(ws, now_ms()));
+        let hub = self.clone();
+        registry.asked("childWork", move |ws| Value::Array(hub.child_work_now(ws, now_ms())));
 
         registry.tools(Arc::new(TeamworkTools(self.clone())));
         registry.tools(Arc::new(SubagentTools(self.clone())));

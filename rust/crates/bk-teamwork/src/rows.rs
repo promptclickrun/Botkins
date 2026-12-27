@@ -269,6 +269,9 @@ struct Context<'a> {
     scrub: &'a dyn Fn(&str) -> String,
     chats: HashMap<&'a str, &'a Chat>,
     runs: OnceCell<Runs<'a>>,
+    /// The turns that ran when `state` was taken, by chat, for rows that are made after it was let go. Without them a
+    /// turn that ends meanwhile would be gone for a state that still has it at work.
+    turns: Option<HashMap<String, Arc<bk_core::Turn>>>,
     /// The runs whose steps a row was made of.
     glanced: Mutex<HashSet<String>>,
     /// Where the runs go whose steps aren't read yet, when only they are wanted and not the rows.
@@ -290,7 +293,7 @@ impl<'a> Context<'a> {
         for chat in state.chats() {
             chats.entry(chat.id.as_str()).or_insert(chat);
         }
-        Self { hub, ws, state, scrub, chats, runs: OnceCell::new(), glanced: Mutex::default(), unread: None }
+        Self { hub, ws, state, scrub, chats, runs: OnceCell::new(), turns: None, glanced: Mutex::default(), unread: None }
     }
 
     fn runs(&self) -> &Runs<'a> {
@@ -331,7 +334,10 @@ impl<'a> Context<'a> {
     }
 
     fn active_run(&self, chat: &str) -> Option<(Arc<bk_core::Turn>, &'a Run)> {
-        let turn = self.ws.active.get(chat)?;
+        let turn = match &self.turns {
+            Some(turns) => turns.get(chat).cloned()?,
+            None => self.ws.active.get(chat)?,
+        };
         let run = self.state.run(&turn.run_id)?;
         Some((turn, run))
     }
@@ -812,8 +818,24 @@ impl Hub {
     /// the tasks that nobody works on now, and the finished ones by when they ended, a day at most, and 40 at most.
     pub fn child_work_list(&self, ws: &Workspace, state: &State, now: i64) -> Vec<Value> {
         let scrub = self.ports.scrub.clone();
-        let cx = Context::new(self, ws, state, &*scrub);
-        let rows = self.child_work_rows(&cx, now);
+        self.child_work_kept(&Context::new(self, ws, state, &*scrub), now)
+    }
+
+    /// [`Self::child_work_list`] for who asks once and doesn't hold the state (`botkins workers list`). The state is held to
+    /// take it and the turns that run at one moment, and is free while the rows are made: their steps can be on disk.
+    pub fn child_work_now(&self, ws: &Workspace, now: i64) -> Vec<Value> {
+        let (state, turns) = {
+            let held = ws.read();
+            (held.snapshot(), ws.active.all())
+        };
+        let turns = turns.into_iter().map(|turn| (turn.chat_id.clone(), turn)).collect();
+        let scrub = self.ports.scrub.clone();
+        self.child_work_kept(&Context { turns: Some(turns), ..Context::new(self, ws, &state, &*scrub) }, now)
+    }
+
+    /// The rows, keeping what was read of steps for the next list.
+    fn child_work_kept(&self, cx: &Context, now: i64) -> Vec<Value> {
+        let rows = self.child_work_rows(cx, now);
         self.glances.keep(&cx.glanced.lock());
         rows
     }

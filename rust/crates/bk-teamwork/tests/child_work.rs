@@ -4,11 +4,16 @@
 
 mod common;
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use bk_base::{Json, JsonMut, Value, json};
-use bk_state::Docs;
-use bk_teamwork::{Hub, port::Ports};
+use bk_core::{Begin, Turn, Workspace};
+use bk_state::{Docs, State};
+use bk_teamwork::{
+    Hub,
+    port::{Board, Ports},
+};
+use parking_lot::Mutex;
 
 use common::{golden, load, norm, workspace};
 
@@ -284,6 +289,47 @@ async fn what_ends_while_the_list_is_made_is_in_it_or_in_the_next() {
     worker.join().expect("the turn");
     let row = task(&hub.child_work_list(&ws, &ws.read(), NOW));
     assert_eq!((row.text("status"), row.whole("steps"), row.at("latest").text("label")), (Some("done"), Some(400), Some("Step 399")), "after {lists} lists");
+}
+
+/// Ends a turn while the list is being made: the list asks for the tasks of MCP servers first.
+struct EndsTheTurn(Mutex<Option<Arc<Turn>>>);
+
+impl Board for EndsTheTurn {
+    fn mcp_rows(&self, ws: &Workspace, _: &State) -> Vec<Value> {
+        if let Some(turn) = self.0.lock().take() {
+            let mut state = ws.write();
+            let run = state.run_mut("r").expect("its turn");
+            run.status = "Completed".into();
+            run.extra.list_mut("calls")[0]["status"] = "done".into();
+            assert!(ws.active.end(&mut state, &turn));
+        }
+        Vec::new()
+    }
+}
+
+/// The list made while others go on is of one moment: the state, and the turns that ran then. A bot that was called into a
+/// turn which ends meanwhile was at work, and was not stopped.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_ends_while_the_list_is_made_reads_as_it_was() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let ws = workspace(dir.path());
+    load(
+        &ws,
+        &json!({
+            "settings": {},
+            "bots": [{"id": "ada", "name": "Ada"}, {"id": "bob", "name": "Bob"}],
+            "chats": [{"id": "c", "botId": "ada", "messages": []}],
+            "runs": [{"id": "r", "chatId": "c", "botId": "ada", "status": "Working", "time": NOW - 1000,
+                "calls": [{"id": "call", "botId": "bob", "status": "running", "started": NOW - 1000}]}],
+        }),
+    );
+    let turn = Turn::new(&ws, Begin { chat_id: "c".into(), run_id: "r".into(), bot_id: "ada".into(), ..Begin::default() });
+    assert!(ws.active.begin(&mut ws.write(), &turn));
+    let hub = Hub::new(Ports { board: Arc::new(EndsTheTurn(Mutex::new(Some(turn)))), ..Ports::default() });
+    let status = || hub.child_work_now(&ws, NOW)[0].text("status").map(str::to_owned);
+    assert_eq!(status().as_deref(), Some("running"));
+    assert!(!ws.active.has("c"));
+    assert_eq!(status().as_deref(), Some("done"));
 }
 
 /// Ada's chat, where she gave Bob a task, with what is given laid over the task. `runs` are the turns he had on it.

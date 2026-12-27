@@ -44,4 +44,6 @@ libc = "0.2"
 bk-host = { path = "../bk-host" }
 bk-following = { path = "../bk-following" }
 bk-proactive = { path = "../bk-proactive" }
+bk-teamwork = { path = "../bk-teamwork" }
 tempfile = "3"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
