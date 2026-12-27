@@ -85,10 +85,8 @@ pub(crate) struct Finished {
     run_known: bool,
     /// A turn Botkins started itself to tell the bot something, which has no message in the chat.
     told: bool,
-    /// Of a chat that runs here for another computer: the lines of the run it has or will get ([`later::note_handed`]),
-    /// and whether the run's reply was seen to.
+    /// Of a chat that runs here for another computer: the lines of the run it has or will get ([`later::note_handed`]).
     pub(crate) handed: Vec<usize>,
-    pub(crate) answered: bool,
 }
 
 /// The waiting turns of other computers that a run answers, oldest first, by their key in `rows`.
@@ -761,7 +759,6 @@ impl ChannelManager {
         if let Some(run) = run {
             out.told = run.extra.truthy("reaction");
             out.handed = later::handed_lines(&run.extra);
-            out.answered = run.extra.truthy(later::ANSWERED);
             out.status = run.status.clone();
             out.detail = run.detail.clone().unwrap_or_default();
             out.error = if json::truthy(run.extra.at("error")) { js::string(run.extra.at("error")) } else { String::new() };
