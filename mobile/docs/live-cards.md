@@ -253,7 +253,8 @@ Missing items and inactive views open Home. A tap never submits an answer.
 
 The small **Botkin** widget shows only the Botkin, with the eyes for its state. VoiceOver says its
 name and state. On a clear or tinted Home Screen the Botkin keeps its own colors on the system's
-glass. In light and dark, iOS does not show the wallpaper through a widget.
+glass. In Light and Dark modes the glass has a dark backing because iOS doesn’t show the wallpaper
+through the widget. **Show its plan** applies only to the medium size.
 
 Widgets read a snapshot the app writes to its App Group (`group.app.botkins.mobile`,
 `widgets.json`). It holds each paired computer's Botkins (looks, states, the newest chats), plans

@@ -280,9 +280,16 @@ struct SmallBotkin: View {
   private func grounded(_ side: CGFloat) -> some View {
     face(bot, side, pixels: 448)
       .background(alignment: .bottom) {
-        EllipticalGradient(colors: [.black.opacity(0.4), .clear])
-          .frame(width: side * 0.62, height: side * 0.1)
-          .offset(y: -side * 0.03)
+        // A faint wash of the shell color just below the contact shadow.
+        let colors = bot.palette == "custom" ? bot.colors : botkinPaletteColors[bot.palette]
+        let reflection = colors?.first.map { Color(hex: $0) } ?? .white
+        ZStack {
+          EllipticalGradient(colors: [reflection.opacity(0.24), .clear])
+            .frame(width: side * 0.56, height: side * 0.09)
+          EllipticalGradient(colors: [.black.opacity(0.65), .clear])
+            .frame(width: side * 0.68, height: side * 0.065)
+            .offset(y: -side * 0.035)
+        }
       }
   }
 
@@ -293,16 +300,23 @@ struct SmallBotkin: View {
   }
 }
 
-/// One sheet of glass, edge to edge. On a clear or tinted Home Screen iOS puts its own glass here
-/// instead. In full color a widget can't show the wallpaper, so the glass rests on the system background.
+/// WidgetKit replaces this with its own glass on clear and tinted Home Screens. In full color the
+/// wallpaper isn't available, so give the glass a dark backing and a little reflected light.
 @available(iOS 17.0, *)
 struct SmallBackdrop: View {
   var body: some View {
-    if #available(iOS 26.0, *) {
-      Color(.systemBackground).overlay { Color.clear.glassEffect(.regular, in: ContainerRelativeShape()) }
-    } else {
-      Color(.systemBackground)
-    }
+    LinearGradient(colors: [Color(hex: "#26222c"), Color(hex: "#141218"), .black, Color(hex: "#26222c")],
+                   startPoint: .topLeading, endPoint: .bottomTrailing)
+      .overlay {
+        if #available(iOS 26.0, *) {
+          Color.clear.glassEffect(.clear, in: ContainerRelativeShape())
+        }
+      }
+      .overlay {
+        ContainerRelativeShape().strokeBorder(
+          LinearGradient(colors: [.white.opacity(0.26), .clear, .white.opacity(0.16)],
+                         startPoint: .top, endPoint: .bottom), lineWidth: 1)
+      }
   }
 }
 
