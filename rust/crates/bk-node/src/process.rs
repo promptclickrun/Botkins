@@ -549,7 +549,7 @@ impl NodeHost {
                 }
                 ok(json!({"delivered": true, "title": params.at("title")}))
             }
-            "channel.imessage.watch" => self.imessage_watch(params).await.map(Some),
+            "channel.imessage.watch" => self.imessage_watch(task, row, params).await.map(Some),
             "channel.imessage.send" => self.imessage_send(params).await.map(Some),
             "channel.imessage.presence" => self.imessage_presence(params).await.map(Some),
             _ => refuse!("Unsupported node operation."),
@@ -563,12 +563,23 @@ impl NodeHost {
         self.adapters.messages.clone().ok_or_else(|| Error::new("iMessage channel operations are only available on a Mac node host."))
     }
 
-    async fn imessage_watch(self: &Arc<Self>, params: &Value) -> Result<Value> {
+    async fn imessage_watch(self: &Arc<Self>, task: &Task, row: &Value, params: &Value) -> Result<Value> {
         let messages = self.imessage_allowed()?;
         let node_name = self.node_name();
         let connection = js::string(params.at("connectionId"));
         let cursor = params.at("cursor").as_u64().unwrap_or(0);
         if params.text("action") == Some("stop") {
+            // A look that is still under way is over too: its card is taken back, and a watch it is starting won't run.
+            self.cancel_where(
+                |other| {
+                    active(other)
+                        && other.at("host") == row.at("host")
+                        && other.at("operation") == row.at("operation")
+                        && other.at("params").at("connectionId") == params.at("connectionId")
+                        && other.at("params").text("action") != Some("stop")
+                },
+                "The channel stopped watching.",
+            );
             let existing = self.watchers.lock().remove(&connection);
             if let Some(handle) = existing.and_then(|watcher| watcher.handle.lock().take()) {
                 handle.stop();
@@ -585,8 +596,15 @@ impl NodeHost {
                 let sink =
                     Arc::new(Sink { watcher: watcher.clone(), host: Arc::downgrade(self), connection: connection.clone(), node_name: node_name.clone() });
                 let handle = messages.start_watch(&connection, &node_name, sink).await?;
+                let mut watchers = self.watchers.lock();
+                // Cancelled while it started. Looked at under the lock, so a stop can't slip in before the insert.
+                if task.is_stopped() {
+                    handle.stop();
+                    refuse!("The channel stopped watching.");
+                }
                 *watcher.handle.lock() = Some(handle);
-                self.watchers.lock().insert(connection.clone(), watcher.clone());
+                watchers.insert(connection.clone(), watcher.clone());
+                drop(watchers);
                 watcher
             }
         };

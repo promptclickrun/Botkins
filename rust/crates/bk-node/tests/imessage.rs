@@ -18,7 +18,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use bk_base::{Error, Json, Result, Value, json};
+use bk_base::{Error, Json, JsonMut as _, Result, Value, json};
 use bk_channels::{
     adapter::{Adapter, NodeBridge as _},
     adapters::imessage::{IMessage, Options},
@@ -26,7 +26,10 @@ use bk_channels::{
     remote_bridge::{OFFLINE_CODE, PeerHost, PeerNodeBridge, Peers},
 };
 use bk_core::{BoxFuture, Event as Told, Responder, Workspace};
-use bk_node::{messages::ImsgMessages, ports::Adapters};
+use bk_node::{
+    messages::ImsgMessages,
+    ports::{Adapters, Messages, WatchSink, Watching},
+};
 use bk_state::Message;
 use common::{Rig, peer};
 use parking_lot::Mutex;
@@ -84,8 +87,10 @@ impl Mac {
         tokio::spawn(async move {
             let owner = Responder { local: true, human: true, ..Responder::host() };
             loop {
-                for view in ws.asks.views() {
-                    let answer = json!({"action": *says.lock()});
+                let says = *says.lock();
+                // "hold" is an owner who hasn't answered yet: the card stays up.
+                for view in ws.asks.views().into_iter().filter(|_| says != "hold") {
+                    let answer = json!({"action": says});
                     if ws.asks.respond(&ws, view.text("id").unwrap(), answer, &owner).is_ok() {
                         asks.lock().push(view.text("operation").unwrap_or_default().to_owned());
                     }
@@ -243,13 +248,82 @@ async fn a_channel_watches_sends_and_tests_through_the_mac_and_reconnects() {
     let again = bridge.watch("host-b", id.as_str().unwrap(), "bot_a", "start", 0.0).await.unwrap();
     assert_eq!(again.list("events"), [] as [Value; 0], "{again}");
 
-    // Removing the connection ends the watch, and asks nothing even with the grants gone.
+    // The grants are gone while the channel still looks, so its next look waits for the owner.
+    *mac.answer.lock() = "hold";
     mac.rig.host.revoke_grant(None).unwrap();
+    until("the next look asks", || !mac.rig.ws.asks.views().is_empty()).await;
     let asked = mac.asked.lock().len();
+
+    // Removing the connection with that look under way takes its card back, ends the watch and asks nothing.
     world.manager.remove(&world.ws, &id).await.unwrap();
+    let left = mac.rig.ws.asks.views();
+    assert!(left.is_empty(), "{left:?}");
     until("no watch is left", || mac.watches() == [false, false]).await;
     let now = mac.asked.lock().clone();
     assert_eq!(now.len(), asked, "{now:?}");
+}
+
+/// An `imsg` that takes a while to start: its watch is there when `go` says so.
+#[derive(Default)]
+struct Slow {
+    go: tokio::sync::Notify,
+    stopped: Arc<AtomicBool>,
+}
+
+struct Running(Arc<AtomicBool>);
+
+impl Watching for Running {
+    fn stop(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+struct SlowMessages(Arc<Slow>);
+
+impl Messages for SlowMessages {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn status(&self) -> Value {
+        json!({})
+    }
+
+    fn ensure_status(&self) -> BoxFuture<Value> {
+        Box::pin(async { json!({}) })
+    }
+
+    fn start_watch(&self, _connection: &str, _node_name: &str, _sink: Arc<dyn WatchSink>) -> BoxFuture<Result<Arc<dyn Watching>>> {
+        let slow = self.0.clone();
+        Box::pin(async move {
+            slow.go.notified().await;
+            Ok(Arc::new(Running(slow.stopped.clone())) as Arc<dyn Watching>)
+        })
+    }
+
+    fn send(&self, _chat_id: &str, _text: &str, _node_name: &str) -> BoxFuture<Result<Value>> {
+        unimplemented!()
+    }
+
+    fn presence(&self, _action: &str, _chat_id: &str, _status: Value) -> BoxFuture<Result<Value>> {
+        unimplemented!()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watch_that_is_stopped_while_it_starts_does_not_run_on() {
+    let slow = Arc::new(Slow::default());
+    let rig = Rig::with(Adapters { messages: Some(Arc::new(SlowMessages(slow.clone()))), ..Adapters::default() });
+    rig.host.setup(&json!("Studio")).unwrap();
+    rig.ws.write().settings_mut().put("approval", "all");
+    let watch = |n, action| rig.ask("channel.imessage.watch", n, json!({"params": {"action": action, "connectionId": "ch_1", "cursor": 0}}));
+
+    assert_eq!(watch(1, "start").await.unwrap().text("status"), Some("working"));
+    assert_eq!(watch(2, "stop").await.unwrap().text("status"), Some("completed"));
+    slow.go.notify_one();
+
+    common::until(|| slow.stopped.load(Ordering::SeqCst)).await;
+    assert_eq!(rig.status(1).await.unwrap().text("status"), Some("cancelled"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -504,6 +504,8 @@ impl Shared {
         };
         let (node, id, bot) = (text_of(connection.at("nodeHostId")), text_of(connection.at("id")), text_of(connection.at("botId")));
         let answer = tokio::select! {
+            // Cancel is looked at first, so a channel that is being stopped asks the node for nothing new.
+            biased;
             () = cancel.cancelled() => return None,
             answer = bridge.watch(&node, &id, &bot, action, *cursor) => answer,
         };

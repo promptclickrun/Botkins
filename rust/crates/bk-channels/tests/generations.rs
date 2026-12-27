@@ -14,11 +14,15 @@ use std::{
 
 use async_trait::async_trait;
 use bk_base::{Error, Json, Result, Value, json};
-use bk_channels::adapter::{Adapter, Capabilities, Delivery, NodeBridge, Outgoing, Secrets, StartContext, Status, Tested};
+use bk_channels::{
+    adapter::{Adapter, Capabilities, Delivery, NodeBridge, Outgoing, Secrets, StartContext, Status, Tested},
+    adapters::imessage::{IMessage, Options},
+};
 use bk_core::Workspace;
 use common::world::World;
 use parking_lot::Mutex;
 use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
 
 /// An adapter whose start waits for the test to let it go, and then fails or succeeds.
 struct Slow {
@@ -195,4 +199,45 @@ async fn a_late_success_after_a_pause_does_not_stay_running() {
     first.await.expect("joined").expect("the old start ended well");
     assert!(old.stopped.load(Ordering::SeqCst), "a start that finishes after a pause is stopped again");
     assert_eq!(state_of(&world, &id), "paused");
+}
+
+/// A node that records the watches it is asked for.
+#[derive(Default)]
+struct Watched(Mutex<Vec<String>>);
+
+#[async_trait]
+impl NodeBridge for Watched {
+    async fn watch(&self, _node: &str, _connection: &str, _bot: &str, action: &str, _cursor: f64) -> Result<Value> {
+        self.0.lock().push(action.to_owned());
+        Ok(json!({"cursor": 0, "events": []}))
+    }
+    async fn send(&self, _node: &str, _connection: &str, _bot: &str, _chat: &str, _text: &str) -> Result<Value> {
+        unimplemented!()
+    }
+    async fn presence(&self, _node: &str, _connection: &str, _bot: &str, _chat: &str, _action: &str) -> Result<Value> {
+        unimplemented!()
+    }
+    async fn check_node(&self, _node: &str) -> Result<Value> {
+        unimplemented!()
+    }
+}
+
+#[tokio::test]
+async fn a_start_that_was_cancelled_asks_the_node_for_no_watch() {
+    let node = Arc::new(Watched::default());
+    // Without a fixed order, the pick between the cancel and the watch is random: one start wouldn't show it.
+    for _ in 0..64 {
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let context = StartContext {
+            connection: json!({"id": "ch_1", "botId": "bot_a", "transport": "imsg_node", "nodeHostId": "host-b"}),
+            secrets: Secrets::default(),
+            cancel,
+            on_status: Arc::new(|_| {}),
+            on_message: Arc::new(|_| Box::pin(async {})),
+            node: Some(node.clone()),
+        };
+        IMessage::new(Options::system(), None).start(context).await.unwrap();
+    }
+    assert_eq!(*node.0.lock(), [] as [&str; 0]);
 }
