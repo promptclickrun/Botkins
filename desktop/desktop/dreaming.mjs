@@ -16,7 +16,7 @@ import {
   validateSource,
 } from "./continuity-guard.mjs";
 import { botWritten, fold, repairLabel, scrub } from "./hill-climber.mjs";
-import { ownerLines, ownerTyped } from "./memory-evidence.mjs";
+import { holdsUp, ownerLines, ownerTyped } from "./memory-evidence.mjs";
 import { isRoutineChat } from "./link/routine-chat.mjs";
 import { parseModelJson } from "./model-json.mjs";
 
@@ -703,6 +703,7 @@ function readLiveDailyEntries(ws, botId, dateStr, erasedHashes, hostKey = "") {
   const rel = join("memory", botId, "daily", `${dateStr}.jsonl`);
   const raw = safeReadUtf8(ws, rel);
   if (!raw) return [];
+  const reviewable = ws.hillClimber?.reviewFilter?.(botId);
   const entries = [];
   for (const line of raw.split("\n")) {
     const trimmed = line.trim();
@@ -711,6 +712,7 @@ function readLiveDailyEntries(ws, botId, dateStr, erasedHashes, hostKey = "") {
       const rec = JSON.parse(trimmed);
       if (!rec || rec.tombstone) continue;
       if (ws.learningPolicy?.enabled && rec.learningEpoch !== ws.learningPolicy.epoch) continue;
+      if (!holdsUp(ws, rec, reviewable)) continue;
       if (rec.source?.type === "chat") {
         const chat = (ws.state?.chats ?? []).find((c) => c.id === rec.source.chatId);
         if (!chat || !isPersonalOwnerChatForBot(ws, chat, botId)) continue;
@@ -749,7 +751,9 @@ function collectOwnerChatTurnsForDay(ws, botId, dateStr, timeZone, erasedHashes,
       if (msg.role === "user") {
         const run = (msg.runId && runsById.get(msg.runId)) || { id: msg.runId ?? "archived" };
         if (botWritten(chat, run, msg, run?.recovery?.proactiveCheck) !== null) continue;
-        if (!ownerTyped(msg) || !ownerLines(text).length) continue;
+        if (!ownerTyped(msg)) continue;
+        const own = ownerLines(text).join("\n");
+        if (!own) continue;
         const ref = {
           type: "chat",
           chatId: chat.id,
@@ -758,7 +762,7 @@ function collectOwnerChatTurnsForDay(ws, botId, dateStr, timeZone, erasedHashes,
           botId,
         };
         chatOwnerRefs.push(ref);
-        chatDayMessages.push({ role: "owner", index: i, time: msg.time, text: scrub(text).slice(0, 600), ref });
+        chatDayMessages.push({ role: "owner", index: i, time: msg.time, text: scrub(own).slice(0, 600), ref });
       } else if (msg.role === "assistant") {
         if (msg.botId && msg.botId !== botId) continue;
         chatDayMessages.push({ role: "bot", index: i, time: msg.time, text: scrub(text).slice(0, 500) });

@@ -20,7 +20,7 @@ use super::{
     files::{daily_records, erased_hashes, safe_read},
 };
 use crate::{
-    memory::{Env, owner_lines, owner_typed, with_env},
+    memory::{Env, holds_up_for, owner_lines, owner_typed, with_env},
     runner::{Upkeep, bot_written},
 };
 
@@ -76,11 +76,15 @@ fn is_personal_owner_chat(env: &Env, chat: &Chat, bot_id: &str) -> bool {
 
 fn live_daily(env: &Env, bot_id: &str, day: &str, erased: &HashSet<String>, host_key: &str) -> Vec<Value> {
     let mut out = Vec::new();
+    let reviewable = std::cell::OnceCell::new();
     for rec in daily_records(&env.dir(), bot_id, day) {
         if set(rec.at("tombstone")) {
             continue;
         }
         if env.policy_on() && rec.number("learningEpoch") != Some(env.links.policy.epoch() as f64) {
+            continue;
+        }
+        if !holds_up_for(env, &rec, &|chat, msg| reviewable.get_or_init(|| env.links.hill.review_filter(env.state, bot_id))(chat, msg)) {
             continue;
         }
         if rec.at("source").text("type") == Some("chat") {
@@ -160,8 +164,11 @@ struct Lines {
 
 /// What the dream shows of a message: without secrets, and cut.
 fn shown_text(message: &Message) -> String {
-    let text = scrub(js::trim(message.text.as_deref().unwrap_or_default()));
-    js::head(&text, if message.role == "user" { 600 } else { 500 }).to_owned()
+    let text = js::trim(message.text.as_deref().unwrap_or_default());
+    if message.role == "user" {
+        return js::head(&scrub(&owner_lines(text).join("\n")), 600).to_owned();
+    }
+    js::head(&scrub(text), 500).to_owned()
 }
 
 impl Lately {
@@ -221,11 +228,15 @@ fn owner_chat_turns(env: &Env, bot_id: &str, day: &str, zone: &str, erased: &Has
                     .and_then(|id| runs.get_or_init(|| env.state.runs().iter().rev().map(|run| (run.id.as_str(), run)).collect::<HashMap<_, _>>()).get(id))
                     .map(|run| (*run).clone())
                     .unwrap_or_else(|| bk_state::Run { id: message.run_id.clone().unwrap_or_else(|| "archived".into()), ..bk_state::Run::default() });
-                if bot_written(chat, &run, message, false).is_some() || !owner_typed(message) || owner_lines(text).is_empty() {
+                if bot_written(chat, &run, message, false).is_some() || !owner_typed(message) {
+                    continue;
+                }
+                let text = shown.unwrap_or_else(|| shown_text(message));
+                if text.is_empty() {
                     continue;
                 }
                 owner_refs.push(json!({"type": "chat", "chatId": chat.id.as_str(), "message": index, "messageTime": time, "botId": bot_id}));
-                messages.push(DayMessage { owner: true, index, time, text: shown.unwrap_or_else(|| shown_text(message)) });
+                messages.push(DayMessage { owner: true, index, time, text });
             } else if message.role == "assistant" {
                 if message.bot_id.as_deref().is_some_and(|id| !id.is_empty() && id != bot_id) {
                     continue;

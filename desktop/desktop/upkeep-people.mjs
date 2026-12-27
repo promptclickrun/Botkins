@@ -22,7 +22,7 @@ import {
   normalizeContinuityText,
 } from "./continuity-guard.mjs";
 import { botWritten } from "./hill-climber.mjs";
-import { ownerLines, ownerTyped } from "./memory-evidence.mjs";
+import { holdsUp, ownerLines, ownerTyped } from "./memory-evidence.mjs";
 import {
   botMemoryDir,
   buildForgottenSuppressionIndex,
@@ -153,7 +153,6 @@ function collectOwnerInputs(ws, sinceMs = 0) {
       if (reviewable && !reviewable(chat, m)) continue;
       if (m.automatic || m.proactiveRunId || m.proactive || m.scheduled) continue;
       if (m.author?.memberId && m.author.memberId !== "owner") continue;
-      if (m.sender && m.sender !== "owner" && m.sender !== "local" && m.sender !== "me") continue;
       if (m.from && m.from !== "owner") continue;
       // Old messages are skipped before anything else is looked up for them.
       const msgTime = Number(m.time);
@@ -179,6 +178,7 @@ function collectOwnerInputs(ws, sinceMs = 0) {
     if (localBotIds.size > 0 && !localBotIds.has(botId)) continue;
     if (ws.learningPolicy?.enabled && !ws.upkeep.enabledFor(botId, 'people')) continue;
     const suppression = buildForgottenSuppressionIndex(allBank, botId, ws);
+    if (!filters.has(botId)) filters.set(botId, ws.hillClimber?.reviewFilter?.(botId));
     for (const entry of readBotDailyEntries(ws.dir, botId)) {
       if (ws.learningPolicy?.enabled && entry?.learningEpoch !== ws.learningPolicy.epoch) continue;
       if (!isLiveEntry(entry)) continue;
@@ -186,6 +186,7 @@ function collectOwnerInputs(ws, sinceMs = 0) {
       const ts = Number(entry.observedAt ?? entry.createdAt ?? 0);
       if (!Number.isFinite(ts) || ts <= 0) continue;
       if (sinceMs > 0 && ts <= sinceMs) continue;
+      if (!holdsUp(ws, entry, filters.get(botId))) continue;
       inputs.push({
         kind: "daily",
         botId,

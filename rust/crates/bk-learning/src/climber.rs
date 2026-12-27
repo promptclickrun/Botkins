@@ -102,8 +102,8 @@ struct Facts {
     epoch: i64,
     /// The owner's own words: the turn is counted.
     counts: bool,
-    /// What the review may later check the text against (the learning policy): chat, time and fingerprint.
-    input: Option<Value>,
+    /// The destination list and the chat, time and fingerprint it may later check against.
+    input: Option<(&'static str, Value)>,
     rows: Vec<Value>,
     /// The batch a local review reads (the learning policy).
     ready: Option<Vec<Value>>,
@@ -331,6 +331,15 @@ impl Climber {
     /// A positive list, not a cursor: opted-out, unmarked legacy, forked and interrupted messages can never
     /// be mined by a later nightly or forced pass.
     pub fn review_filter<'a>(&'a self, state: &'a State, bot: &'a str) -> Filter<'a> {
+        self.input_filter(state, bot, false)
+    }
+
+    /// Only local memory extraction and its quiet trigger may use classified preferences.
+    pub fn memory_filter<'a>(&'a self, state: &'a State, bot: &'a str) -> Filter<'a> {
+        self.input_filter(state, bot, true)
+    }
+
+    fn input_filter<'a>(&'a self, state: &'a State, bot: &'a str, memory: bool) -> Filter<'a> {
         if !self.policy_on() {
             return Box::new(|_, _| true);
         }
@@ -338,15 +347,16 @@ impl Climber {
             return Box::new(|_, _| false);
         }
         let saved = self.store.state(bot);
-        let inputs = saved.at("inputs").clone();
         let epoch = json::whole(saved.at("inputEpoch"));
-        if !inputs.is_object() || epoch != Some(self.policy.epoch()) {
+        if epoch != Some(self.policy.epoch()) {
             return Box::new(|_, _| false);
         }
+        let memory = memory && json::whole(saved.at("memoryInputEpoch")) == epoch;
         Box::new(move |chat, message| {
             let Some(run) = message.run_id.as_deref().filter(|run| !run.is_empty()) else { return false };
             let flag = |key: &str| json::truthy(&message.field(key));
-            let Some(input) = inputs.get(run).and_then(Value::as_array) else { return false };
+            let input = saved.at("inputs").get(run).or_else(|| saved.at("memoryInputs").get(run).filter(|_| memory));
+            let Some(input) = input.and_then(Value::as_array) else { return false };
             chat.bot_id == bot
                 && chat.bot_ids.is_none()
                 && !json::truthy(&chat.field("projectChat"))
@@ -451,8 +461,10 @@ impl Climber {
             let intent = if policy { preference(&folded) } else { None };
             let kind = classify(text).or(intent.as_ref().map(|_| "preference"));
             let costly = crate::jsre::test(&COSTLY, &folded);
-            if policy && kind.is_none() && !costly {
-                input = Some(json!([chat.id, message_row.and_then(|m| m.time), fingerprint(&json!([run_id, text]))]));
+            // Typed lessons have their own Undo. Never duplicate one as an automatic memory.
+            if policy && !costly && intent.is_none() && matches!(kind, None | Some("preference")) {
+                let target = if kind.is_some() { "memoryInputs" } else { "inputs" };
+                input = Some((target, json!([chat.id, message_row.and_then(|m| m.time), fingerprint(&json!([run_id, text]))])));
             }
             if kind.is_some() || costly {
                 let signal_kind = kind.unwrap_or("correction");
@@ -568,16 +580,22 @@ impl Climber {
             if let Some(turns) = saved["turns"].as_object_mut() {
                 turns.retain(|d, _| d.as_str() >= cutoff.as_str());
             }
-            if let Some(input) = input {
+            if let Some((target, input)) = input {
                 if json::whole(saved.at("inputEpoch")) != Some(epoch) {
                     saved["inputEpoch"] = epoch.into();
                     saved["inputs"] = json!({});
                 }
-                if !saved.at("inputs").is_object() {
-                    saved["inputs"] = json!({});
+                // An older host can advance inputEpoch without knowing about memoryInputs.
+                if json::whole(saved.at("memoryInputEpoch")) != Some(epoch) {
+                    saved["memoryInputEpoch"] = epoch.into();
+                    saved["memoryInputs"] = json!({});
                 }
-                saved["inputs"][run.as_str()] = input;
-                if let Some(inputs) = saved["inputs"].as_object_mut() {
+                if !saved.at(target).is_object() {
+                    saved[target] = json!({});
+                }
+                saved[target][run.as_str()] = input;
+                for inputs in ["inputs", "memoryInputs"] {
+                    let Some(inputs) = saved.get_mut(inputs).and_then(Value::as_object_mut) else { continue };
                     inputs.retain(|_, input| !input.get(1).and_then(Value::as_f64).is_some_and(|t| t < (now - SIGNAL_DAYS * DAY) as f64));
                 }
             }
@@ -690,8 +708,18 @@ impl Climber {
     /// Applies one turn, and in the earlier mode lets the gate look soon.
     fn finish(self: &Arc<Self>, ws: &Arc<Workspace>, facts: Facts) {
         let now = facts.now;
+        // The turn listener runs before this worker writes the input. Only wake the quiet
+        // scheduler once it can check the fingerprint. No message text leaves the recorder.
+        let recorded = facts.policy.then(|| (facts.chat.clone(), facts.epoch));
         match self.apply(ws, facts) {
             Ok(Some(bot)) if !self.policy_on() => self.schedule(ws, &bot, now),
+            Ok(Some(_)) => {
+                if let Some((chat, epoch)) = recorded
+                    && epoch == self.policy.epoch()
+                {
+                    ws.tell(bk_core::Event::Told { name: "learning.turnRecorded", about: json!({"chat":chat}) });
+                }
+            }
             Ok(_) => {}
             Err(error) => tracing::error!("Hill Climber: {}", error.message()),
         }

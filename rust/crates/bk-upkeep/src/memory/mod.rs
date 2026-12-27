@@ -37,7 +37,7 @@ mod evidence;
 pub use consolidate::Consolidate;
 pub use curate::BankCurate;
 use evidence::{holds_up, lasting_sentences};
-pub(crate) use evidence::{owner_lines, owner_typed};
+pub(crate) use evidence::{holds_up_for, owner_lines, owner_typed};
 
 /// How many candidates one run takes from the chats.
 const MAX_CHAT_CANDIDATES_PER_RUN: usize = 12;
@@ -266,8 +266,13 @@ fn clean_sentence(raw: &str) -> String {
     if js::len(&cleaned) < 8 || js::len(&cleaned) > ENTRY_MAX { String::new() } else { cleaned }
 }
 
-fn chat_includes_bot(chat: &bk_state::Chat, bot_id: &str) -> bool {
-    chat.bot_id == bot_id || chat.bot_ids.as_ref().is_some_and(|ids| ids.iter().any(|id| id == bot_id))
+/// Check the same chat and bot on extraction and on later promotion. The owner-only guard runs separately.
+fn memory_chat(chat: &bk_state::Chat, bot_id: &str) -> bool {
+    !bot_id.is_empty()
+        && (chat.bot_id == bot_id || chat.bot_ids.as_ref().is_some_and(|ids| ids.iter().any(|id| id == bot_id)))
+        && !["taskId", "scheduleId", "panelId", "workflowId", "temporary", "helper", "subagent", "hostDispatch", "channel", "proactiveCheck", "routineId"]
+            .iter()
+            .any(|key| set(&chat.field(key)))
 }
 
 /// A sentence the owner said that is worth keeping, with where it was said.
@@ -288,18 +293,12 @@ fn set(value: &Value) -> bool {
 /// and tool results never count.
 pub(crate) fn extract_chat_candidates(env: &Env, bot_id: &str, chat_id: Option<&str>, now: i64) -> Vec<Candidate> {
     let mut candidates = Vec::new();
-    let review = env.links.hill.review_filter(env.state, bot_id);
+    let review = env.links.hill.memory_filter(env.state, bot_id);
     for chat in env.ground.chats() {
-        if !chat_includes_bot(chat, bot_id) || chat_id.is_some_and(|id| chat.id != id) {
+        if chat_id.is_some_and(|id| chat.id != id) || !memory_chat(chat, bot_id) {
             continue;
         }
         if !bk_memory::guard::is_owner_only_chat(env.ground, chat) {
-            continue;
-        }
-        if ["taskId", "scheduleId", "panelId", "workflowId", "temporary", "helper", "subagent", "hostDispatch", "channel"]
-            .iter()
-            .any(|key| set(&chat.field(key)))
-        {
             continue;
         }
         let cursor = env.cursors.get(&chat.id);
@@ -327,13 +326,6 @@ pub(crate) fn extract_chat_candidates(env: &Env, bot_id: &str, chat_id: Option<&
                 continue;
             }
             if message.extra.at("author").filled("memberId").is_some_and(|member| member != "owner") {
-                continue;
-            }
-            let other = |key: &str, allowed: &[&str]| {
-                let value = message.field(key);
-                set(&value) && !value.as_str().is_some_and(|text| allowed.contains(&text))
-            };
-            if other("sender", &["owner", "local", "me"]) || other("from", &["owner"]) {
                 continue;
             }
             let run = message

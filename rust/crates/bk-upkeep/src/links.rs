@@ -93,6 +93,10 @@ pub trait Hill: Send + Sync {
     fn review_filter<'a>(&'a self, _state: &'a State, _bot_id: &'a str) -> ReviewFilter<'a> {
         Box::new(|_, _| true)
     }
+    /// The narrower-purpose admission for memory extraction and quiet scheduling.
+    fn memory_filter<'a>(&'a self, state: &'a State, bot_id: &'a str) -> ReviewFilter<'a> {
+        self.review_filter(state, bot_id)
+    }
     /// `ws.hillClimber.signals(botId)`: what was noticed of a bot's chats (`{chat, t, kind, costly, epoch}`).
     fn signals(&self, _bot_id: &str) -> Vec<Value> {
         Vec::new()

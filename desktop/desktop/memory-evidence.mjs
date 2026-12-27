@@ -5,26 +5,44 @@ import { resolveChatSource } from "./continuity-guard.mjs";
 
 // ── Who wrote it ──
 
+// Check the same chat and bot on extraction and on later promotion. The owner-only guard runs separately.
+export function memoryChat(chat, botId) {
+  return !!botId && (chat.botId === botId || (Array.isArray(chat.botIds) && chat.botIds.includes(botId))) &&
+    !chat.taskId && !chat.scheduleId && !chat.panelId && !chat.workflowId && !chat.temporary && !chat.helper &&
+    !chat.subagent && !chat.hostDispatch && !chat.channel && !chat.proactiveCheck && !chat.routineId;
+}
+
 // Marks Botkins puts on a user message that is not the owner talking. They stay on the message after its run is gone.
 const GENERATED = ["automatic", "proactive", "proactiveRunId", "taskUpdate", "taskResult", "taskCardId", "taskId", "taskReviewId",
-  "workflowRunId", "externalRequestId", "recipeEvent", "reaction", "receipt"];
+  "workflowRunId", "externalRequestId", "recipeEvent", "reaction", "receipt", "agent", "scheduled"];
 
 /** Whether nothing on the message says Botkins, a task or a bot made it. */
-export const ownerTyped = (message) => !!message && !GENERATED.some((key) => message[key]);
+export const ownerTyped = (message) => !!message && !GENERATED.some((key) => message[key]) &&
+  (!message.sender || ["owner", "local", "me"].includes(message.sender));
 
 const RELAYED_UPDATE_RE = /^\[(task|live) update from /i;
 const FENCE_RE = /^(```|~~~)/;
 /** A line that says what follows is someone else's. */
-const RELAY_HEADER_RE = /^(-{2,} ?(forwarded|original) message|begin forwarded message|on .{4,100} wrote:$|.{0,80}\b(said|says|wrote|writes|replied|posted|sent|asked|answered|reported)( (this|that|the following|me|us|back))? ?:$)/i;
-const ATTRIBUTED_RE = /^(?!(i|as i|like i|what i)\b)[^:]{0,60}\b(said|says|wrote|writes|replied|posted)( this| that)?: ?\S/i;
-const QUOTED_RE = /^["“].*["”][.!?]?$/;
+const RELAY_HEADER_RE = /^(-{2,} ?(forwarded|original) message|begin forwarded message|on .{4,100} wrote:$|.{0,80}\b(said|says|wrote|writes|replied|posted|sent|asked|answered|reported|told)( (this|that|the following|me|us|back))? ?:$)/i;
+const ATTRIBUTED_RE = /^(?!(i|as i|like i|what i)\b)[^:]{0,60}\b(said|says|wrote|writes|replied|posted|told me|told us|asked|reported)( this| that)?[:,] *\S/i;
+const QUOTED_RE = /(?<![a-z0-9])(?:(prefer|use|called|named|call me)\s+)?("[^"]*"|“[^”]*”|‘[^’]*’|`[^`]*`|'(?:[^']|'(?=[a-z]))*')/gi;
+
+// Hide speech before splitting into lines or sentences: one quote can span several of either.
+// Discard the whole containing sentence rather than splice a new claim out of fragments.
+function maskQuotes(text) {
+  if (!/["'“‘`]/.test(text)) return text;
+  return text.replace(QUOTED_RE, (whole, verb, quote) => {
+    if (verb && !/[.!?\n]/.test(whole) && !SIGNAL_RE.test(quote.toLowerCase())) return whole;
+    return /[.!?].$/.test(quote) ? "\0." : "\0";
+  });
+}
 
 /** The lines of a message that are the sender's own: no quotes, code blocks, relayed text or task updates. */
 export function ownerLines(text) {
   const lines = String(text ?? "").split("\n").map((line) => line.trim());
   // An update runs over many lines, and nothing marks where it ends.
   if (lines.some((line) => RELAYED_UPDATE_RE.test(line))) return [];
-  const own = [];
+  const prose = [];
   let fenced = false;
   for (const line of lines) {
     if (FENCE_RE.test(line)) {
@@ -32,9 +50,24 @@ export function ownerLines(text) {
       continue;
     }
     if (fenced || !line || line.startsWith(">")) continue;
+    prose.push(line);
+  }
+  const own = [];
+  for (const line of maskQuotes(prose.join("\n")).split("\n")) {
+    if (!line) continue;
     if (RELAY_HEADER_RE.test(line)) break;
-    if (ATTRIBUTED_RE.test(line) || QUOTED_RE.test(line)) continue;
-    own.push(line);
+    if (!/[\0:,]/.test(line)) {
+      own.push(line);
+      continue;
+    }
+    const keep = [];
+    for (const sentence of sentences(line)) {
+      if (sentence.includes("\0")) continue;
+      // Without a closing quote there is no reliable end to a relay.
+      if (ATTRIBUTED_RE.test(sentence)) return keep.length ? [...own, keep.join(" ")] : own;
+      keep.push(sentence);
+    }
+    if (keep.length) own.push(keep.join(" "));
   }
   return own;
 }
@@ -42,7 +75,7 @@ export function ownerLines(text) {
 // ── Whether it lasts ──
 
 const SIGNAL_RE = /\b(always|never|prefer|don't|do not|call me|my name is|i live in|i moved to|i work at|i am allergic|allergic to|remember that|from now on|make sure|please don't|stop doing)\b/;
-const SENTENCE_END_RE = /(?<=[?!])\s+|(?<=\.)\s+(?=["'“(A-Z])/;
+const SENTENCE_END_RE = /(?<=[?!])\s+|(?<=\.)\s+(?=[\0"'“‘`(A-Z])/;
 const ABBREVIATION_RE = /\b(mr|mrs|ms|dr|prof|st|vs|e\.g|i\.e|approx)\.$/i;
 const LIST_MARKER_RE = /^([-*+•]|\d{1,2}[.)]) +/;
 const FILLERS_RE = /^((ok|okay|also|and|oh|hey|so|yes|yeah|no|nope|sure|please|pls|thanks|thank you|fyi|btw|by the way|note|one more thing|actually)\b[,:.!]* *)+/;
@@ -109,16 +142,14 @@ const collapse = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
 /**
  * Whether a note or bank entry that upkeep cut out of a chat on its own still holds up: the owner wrote it, and it was meant
  * to last. Earlier versions asked less, so what they left is asked again before it is passed on. Nothing is removed.
- * Not looked at: what someone saved on purpose, and text that is not the message's own words (a save put in other words).
+ * Explicit saves keep their own authorship. A daily note must not bypass the original message's review permissions.
  */
-export function holdsUp(ws, entry) {
-  if (entry?.by !== "upkeep:consolidate" || entry.source?.type !== "chat") return true;
+export function holdsUp(ws, entry, reviewable) {
+  if (entry?.by !== "upkeep:consolidate") return true;
   const source = resolveChatSource(ws, entry.source);
-  if (!source.ok) return false;
+  if (!source.ok || !memoryChat(source.chat, entry.source.botId) || !ownerTyped(source.message)) return false;
+  if (reviewable && !reviewable(source.chat, source.message)) return false;
   const raw = typeof source.message.text === "string" ? source.message.text : source.message.content;
   const text = collapse(entry.text);
-  if (!collapse(raw).includes(text)) return true;
-  if (!ownerTyped(source.message) || !ownerLines(raw).some((line) => collapse(line).includes(text))) return false;
-  const parts = sentences(text).map(plain);
-  return parts.some(isLasting) && !parts.some(asks);
+  return lastingSentences(raw).some((sentence) => collapse(sentence) === text);
 }

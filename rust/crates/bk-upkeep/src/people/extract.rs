@@ -15,7 +15,7 @@ use fancy_regex::Regex;
 
 use crate::{
     jsre::{re, test},
-    memory::{Env, owner_lines, owner_typed},
+    memory::{Env, holds_up_for, owner_lines, owner_typed},
     runner::bot_written,
 };
 
@@ -367,13 +367,6 @@ pub(crate) fn owner_page(env: &Env, chat: &bk_state::Chat, range: std::ops::Rang
         if message.extra.at("author").filled("memberId").is_some_and(|member| member != "owner") {
             continue;
         }
-        let other = |key: &str, allowed: &[&str]| {
-            let value = message.field(key);
-            set(&value) && !value.as_str().is_some_and(|text| allowed.contains(&text))
-        };
-        if other("sender", &["owner", "local", "me"]) || other("from", &["owner"]) {
-            continue;
-        }
         let time = message.time.unwrap_or(0);
         if time <= 0 || (since > 0 && time <= since) {
             continue;
@@ -409,6 +402,7 @@ pub(crate) fn daily_inputs(env: &Env, since: i64) -> Vec<Input> {
             continue;
         }
         let suppression = build_forgotten_suppression_index(&all_bank, &bot_id, Some(env.ground));
+        let reviewable = env.links.hill.review_filter(env.state, &bot_id);
         for entry in read_bot_daily_entries(&env.dir(), &bot_id, None, None) {
             if policy && entry.number("learningEpoch") != Some(env.links.policy.epoch() as f64) {
                 continue;
@@ -418,6 +412,9 @@ pub(crate) fn daily_inputs(env: &Env, since: i64) -> Vec<Input> {
             }
             let stamp = ["observedAt", "createdAt"].iter().find_map(|key| entry.get(key).filter(|value| !value.is_null())).map_or(0.0, js::to_number);
             if !stamp.is_finite() || stamp <= 0.0 || (since > 0 && stamp <= since as f64) {
+                continue;
+            }
+            if !holds_up_for(env, &entry, &reviewable) {
                 continue;
             }
             inputs.push(Input {

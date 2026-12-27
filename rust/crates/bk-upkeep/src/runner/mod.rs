@@ -175,8 +175,17 @@ impl Upkeep {
         });
         let weak = Arc::downgrade(&me);
         let listening = ws.events.on(move |ws, event| {
-            let (Some(me), Event::Turn { chat, run }) = (weak.upgrade(), event) else { return };
-            me.turn_over(ws, chat, run);
+            let Some(me) = weak.upgrade() else { return };
+            match event {
+                Event::Turn { chat, run } if !me.links.policy.enabled() => me.turn_over(ws, chat, run),
+                // With consent tracking, the worker persists admission after the turn ends.
+                Event::Told { name: "learning.turnRecorded", about } if me.links.policy.enabled() => {
+                    if let Some(chat) = about.filled("chat") {
+                        me.on_turn(chat);
+                    }
+                }
+                _ => {}
+            }
         });
         *me.listening.lock() = Some(listening);
         me

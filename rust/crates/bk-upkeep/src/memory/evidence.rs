@@ -13,7 +13,7 @@ use crate::jsre::{re, test};
 // ── Who wrote it ────────────────────────────────────────────────────────────────────────────────
 
 /// Marks Botkins puts on a user message that is not the owner talking. They stay on the message after its run is gone.
-const GENERATED: [&str; 13] = [
+const GENERATED: &[&str] = &[
     "automatic",
     "proactive",
     "proactiveRunId",
@@ -27,11 +27,15 @@ const GENERATED: [&str; 13] = [
     "recipeEvent",
     "reaction",
     "receipt",
+    "agent",
+    "scheduled",
 ];
 
 /// Whether nothing on the message says Botkins, a task or a bot made it.
 pub(crate) fn owner_typed(message: &bk_state::Message) -> bool {
-    !GENERATED.iter().any(|key| bk_base::json::truthy(&message.field(key)))
+    let sender = message.field("sender");
+    (!bk_base::json::truthy(&sender) || matches!(sender.as_str(), Some("owner" | "local" | "me")))
+        && !GENERATED.iter().any(|key| bk_base::json::truthy(&message.field(key)))
 }
 
 static RELAYED_UPDATE: LazyLock<Regex> = LazyLock::new(|| re(r"^\[(task|live) update from ", "i"));
@@ -39,22 +43,39 @@ static FENCE: LazyLock<Regex> = LazyLock::new(|| re(r"^(```|~~~)", ""));
 /// A line that says what follows is someone else's.
 static RELAY_HEADER: LazyLock<Regex> = LazyLock::new(|| {
     re(
-        r"^(-{2,} ?(forwarded|original) message|begin forwarded message|on .{4,100} wrote:$|.{0,80}\b(said|says|wrote|writes|replied|posted|sent|asked|answered|reported)( (this|that|the following|me|us|back))? ?:$)",
+        r"^(-{2,} ?(forwarded|original) message|begin forwarded message|on .{4,100} wrote:$|.{0,80}\b(said|says|wrote|writes|replied|posted|sent|asked|answered|reported|told)( (this|that|the following|me|us|back))? ?:$)",
         "i",
     )
 });
-static ATTRIBUTED: LazyLock<Regex> =
-    LazyLock::new(|| re(r"^(?!(i|as i|like i|what i)\b)[^:]{0,60}\b(said|says|wrote|writes|replied|posted)( this| that)?: ?\S", "i"));
-static QUOTED: LazyLock<Regex> = LazyLock::new(|| re(r#"^["“].*["”][.!?]?$"#, ""));
+static ATTRIBUTED: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?!(i|as i|like i|what i)\b)[^:]{0,60}\b(said|says|wrote|writes|replied|posted|told me|told us|asked|reported)( this| that)?[:,] *\S", "i")
+});
+static QUOTED: LazyLock<Regex> =
+    LazyLock::new(|| re(r#"(?<![a-z0-9])(?:(prefer|use|called|named|call me)\s+)?("[^"]*"|“[^”]*”|‘[^’]*’|`[^`]*`|'(?:[^']|'(?=[a-z]))*')"#, "i"));
+
+/// Hide speech before splitting into lines or sentences: one quote can span several of either.
+/// Drop the containing sentence rather than splice a new claim out of fragments.
+fn mask_quotes(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains(['"', '\'', '“', '‘', '`']) {
+        return text.into();
+    }
+    QUOTED.replace_all(text, |caps: &fancy_regex::Captures<'_>| {
+        let quote = &caps[2];
+        if caps.get(1).is_some() && !caps[0].contains(['.', '!', '?', '\n']) && !test(&SIGNAL, &quote.to_lowercase()) {
+            return caps[0].to_owned();
+        }
+        if matches!(quote.chars().rev().nth(1), Some('.' | '!' | '?')) { "\0.".to_owned() } else { "\0".to_owned() }
+    })
+}
 
 /// The lines of a message that are the sender's own: no quotes, code blocks, relayed text or task updates.
-pub(crate) fn owner_lines(text: &str) -> Vec<&str> {
+pub(crate) fn owner_lines(text: &str) -> Vec<String> {
     let lines: Vec<&str> = text.split('\n').map(js::trim).collect();
     // An update runs over many lines, and nothing marks where it ends.
     if lines.iter().any(|line| test(&RELAYED_UPDATE, line)) {
         return Vec::new();
     }
-    let mut own = Vec::new();
+    let mut prose = Vec::new();
     let mut fenced = false;
     for line in lines {
         if test(&FENCE, line) {
@@ -66,13 +87,34 @@ pub(crate) fn owner_lines(text: &str) -> Vec<&str> {
         if fenced || line.is_empty() || line.starts_with('>') {
             continue;
         }
+        prose.push(line);
+    }
+    let mut own = Vec::new();
+    for line in mask_quotes(&prose.join("\n")).lines() {
         if test(&RELAY_HEADER, line) {
             break;
         }
-        if test(&ATTRIBUTED, line) || test(&QUOTED, line) {
+        if !line.contains(['\0', ':', ',']) {
+            own.push(line.to_owned());
             continue;
         }
-        own.push(line);
+        let mut keep = Vec::new();
+        for sentence in sentences(line) {
+            if sentence.contains('\0') {
+                continue;
+            }
+            // Without a closing quote there is no reliable end to a relay.
+            if test(&ATTRIBUTED, &sentence) {
+                if !keep.is_empty() {
+                    own.push(keep.join(" "));
+                }
+                return own;
+            }
+            keep.push(sentence);
+        }
+        if !keep.is_empty() {
+            own.push(keep.join(" "));
+        }
     }
     own
 }
@@ -87,7 +129,7 @@ macro_rules! patterns {
 
 patterns! {
     SIGNAL = r"\b(always|never|prefer|don't|do not|call me|my name is|i live in|i moved to|i work at|i am allergic|allergic to|remember that|from now on|make sure|please don't|stop doing)\b", "";
-    SENTENCE_END = r#"(?<=[?!])\s+|(?<=\.)\s+(?=["'“(A-Z])"#, "";
+    SENTENCE_END = r#"(?<=[?!])\s+|(?<=\.)\s+(?=[\x00"'“‘`(A-Z])"#, "";
     ABBREVIATION = r"\b(mr|mrs|ms|dr|prof|st|vs|e\.g|i\.e|approx)\.$", "i";
     SPACES = r"\s+", "";
     LIST_MARKER = r"^([-*+•]|\d{1,2}[.)]) +", "";
@@ -179,7 +221,7 @@ fn is_lasting(said: &str) -> bool {
 
 /// The sentences of a message's own lines that are worth keeping, as they were written.
 pub(crate) fn lasting_sentences(text: &str) -> Vec<String> {
-    owner_lines(text).into_iter().flat_map(sentences).filter(|sentence| is_lasting(&plain(sentence))).collect()
+    owner_lines(text).iter().flat_map(|line| sentences(line)).filter(|sentence| is_lasting(&plain(sentence))).collect()
 }
 
 // ── What was taken before ───────────────────────────────────────────────────────────────────────
@@ -190,23 +232,24 @@ fn collapse(text: &str) -> String {
 
 /// Whether a note or bank entry that upkeep cut out of a chat on its own still holds up: the owner wrote it, and it was meant
 /// to last. Earlier versions asked less, so what they left is asked again before it is passed on. Nothing is removed.
-/// Not looked at: what someone saved on purpose, and text that is not the message's own words (a save put in other words).
+/// Explicit saves keep their own authorship.
 pub(crate) fn holds_up(env: &Env, entry: &Value) -> bool {
-    let source = entry.at("source");
-    if entry.text("by") != Some("upkeep:consolidate") || source.text("type") != Some("chat") {
+    holds_up_for(env, entry, &|_, _| true)
+}
+
+/// A daily note must not bypass the original message's review permissions.
+pub(crate) fn holds_up_for(env: &Env, entry: &Value, reviewable: &dyn Fn(&bk_state::Chat, &bk_state::Message) -> bool) -> bool {
+    if entry.text("by") != Some("upkeep:consolidate") {
         return true;
     }
-    let Ok(said) = resolve_chat_source(env.ground, source) else { return false };
-    let raw = said.message.text.as_deref().or_else(|| said.message.extra.text("content")).unwrap_or_default();
-    let text = collapse(entry.text("text").unwrap_or_default());
-    if !collapse(raw).contains(&text) {
-        return true;
-    }
-    if !owner_typed(said.message) || !owner_lines(raw).iter().any(|line| collapse(line).contains(&text)) {
+    let Ok(said) = resolve_chat_source(env.ground, entry.at("source")) else { return false };
+    let Some(bot) = entry.at("source").filled("botId") else { return false };
+    if !super::memory_chat(said.chat, bot) || !owner_typed(said.message) || !reviewable(said.chat, said.message) {
         return false;
     }
-    let parts: Vec<String> = sentences(&text).iter().map(|sentence| plain(sentence)).collect();
-    parts.iter().any(|part| is_lasting(part)) && !parts.iter().any(|part| asks(part))
+    let raw = said.message.text.as_deref().or_else(|| said.message.extra.text("content")).unwrap_or_default();
+    let text = collapse(entry.text("text").unwrap_or_default());
+    lasting_sentences(raw).iter().any(|sentence| collapse(sentence) == text)
 }
 
 #[cfg(test)]

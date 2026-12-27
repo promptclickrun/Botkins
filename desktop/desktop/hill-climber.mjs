@@ -594,14 +594,24 @@ export class HillClimber {
   // A positive list, not a cursor: opted-out, unmarked legacy, forked and
   // interrupted messages can never be mined by a later nightly or forced pass.
   reviewFilter(botId) {
+    return this.inputFilter(botId, false);
+  }
+  // Only local memory extraction and its quiet trigger may use classified preferences.
+  memoryFilter(botId) {
+    return this.inputFilter(botId, true);
+  }
+  inputFilter(botId, memory) {
     if (!this.policy) return () => true;
     if (!this.enabled(botId)) return () => false;
-    const { inputs, inputEpoch } = this.state(botId);
-    if (!inputs || inputEpoch !== this.policy.epoch) return () => false;
-    return (chat, m) => chat.botId === botId && !chat.botIds && !chat.projectChat && !m.from && !m.automatic &&
-      m.role === 'user' && !m.author?.memberId && !m.also?.length && !!m.runId && Object.hasOwn(inputs, m.runId) &&
-      inputs[m.runId][0] === chat.id && inputs[m.runId][1] === m.time && this.current(botId, { epoch: inputEpoch }) &&
-      inputs[m.runId][2] === fingerprint([m.runId, m.text]);
+    const { inputs, memoryInputs, inputEpoch, memoryInputEpoch } = this.state(botId);
+    if (inputEpoch !== this.policy.epoch) return () => false;
+    return (chat, m) => {
+      if (!m.runId) return false;
+      const input = inputs?.[m.runId] ?? (memory && memoryInputEpoch === inputEpoch && memoryInputs?.[m.runId]);
+      return Array.isArray(input) && chat.botId === botId && !chat.botIds && !chat.projectChat && !m.from && !m.automatic &&
+        m.role === 'user' && !m.author?.memberId && !m.also?.length && input[0] === chat.id && input[1] === m.time &&
+        this.current(botId, { epoch: inputEpoch }) && input[2] === fingerprint([m.runId, m.text]);
+    };
   }
 
   // ── Files of one bot ──
@@ -758,13 +768,22 @@ export class HillClimber {
       const intent = this.policy && preference(folded);
       const kind = classify(message.text) ?? (intent ? 'preference' : null);
       const costly = COSTLY.test(folded);
-      if (this.policy && !kind && !costly) {
+      // Typed lessons have their own Undo. Never duplicate one as an automatic memory.
+      if (this.policy && !costly && !intent && (!kind || kind === 'preference')) {
         if (state.inputEpoch !== this.policy.epoch) {
           state.inputEpoch = this.policy.epoch;
           state.inputs = {};
         }
-        state.inputs[run.id] = [chat.id, message.time, fingerprint([run.id, message.text])];
-        for (const [id, [, time]] of Object.entries(state.inputs)) if (time < now - SIGNAL_DAYS * DAY) delete state.inputs[id];
+        // An older host can advance inputEpoch without knowing about memoryInputs.
+        if (state.memoryInputEpoch !== this.policy.epoch) {
+          state.memoryInputEpoch = this.policy.epoch;
+          state.memoryInputs = {};
+        }
+        const target = kind ? 'memoryInputs' : 'inputs';
+        (state[target] ??= {})[run.id] = [chat.id, message.time, fingerprint([run.id, message.text])];
+        for (const inputs of [state.inputs, state.memoryInputs]) {
+          for (const [id, [, time]] of Object.entries(inputs ?? {})) if (time < now - SIGNAL_DAYS * DAY) delete inputs[id];
+        }
       }
       this.saveState(botId, state);
       if (kind || costly) {

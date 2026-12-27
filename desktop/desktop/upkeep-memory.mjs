@@ -18,7 +18,7 @@ import {
   STORE_CAPS,
 } from "./continuity-guard.mjs";
 import { botWritten } from "./hill-climber.mjs";
-import { holdsUp, lastingSentences, ownerTyped } from "./memory-evidence.mjs";
+import { holdsUp, lastingSentences, memoryChat, ownerTyped } from "./memory-evidence.mjs";
 import { MEMORY_MAX } from "./memory.mjs";
 import {
   BANK_KINDS,
@@ -126,28 +126,20 @@ function cleanCandidateSentence(raw) {
   return cleaned;
 }
 
-function chatIncludesBot(chat, botId) {
-  return Boolean(chat && (chat.botId === botId || (Array.isArray(chat.botIds) && chat.botIds.includes(botId))));
-}
-
 /**
  * Extracts lasting owner-stated sentences from unconsolidated owner-only chat turns.
  * Only reads owner-written user messages; assistant replies, bot/routine/task/workflow/proactive/panel
  * prompts, task updates, quoted text, tool results, and member messages are excluded (§6.1).
  */
 function extractChatCandidates(ws, botId, chatId, now) {
-  const reviewable = ws.hillClimber?.reviewFilter?.(botId);
+  const reviewable = ws.hillClimber?.memoryFilter?.(botId) ?? ws.hillClimber?.reviewFilter?.(botId);
   const chats = Array.isArray(ws?.state?.chats) ? ws.state.chats : [];
-  const targets = chatId
-    ? chats.filter((c) => c.id === chatId && chatIncludesBot(c, botId))
-    : chats.filter((c) => chatIncludesBot(c, botId));
   const cursors = ws?.upkeep?.state?.chatCursors ?? {};
   const runs = Array.isArray(ws?.state?.runs) ? ws.state.runs : [];
   const candidates = [];
 
-  for (const chat of targets) {
-    if (!isOwnerOnlyChat(ws, chat)) continue;
-    if (chat.taskId || chat.scheduleId || chat.panelId || chat.workflowId || chat.temporary || chat.helper || chat.subagent || chat.hostDispatch || chat.channel) continue;
+  for (const chat of chats) {
+    if ((chatId && chat.id !== chatId) || !memoryChat(chat, botId) || !isOwnerOnlyChat(ws, chat)) continue;
     const messages = Array.isArray(chat.messages) ? chat.messages : [];
     const cursor = cursors[chat.id] ?? { lastConsolidatedTime: 0, lastConsolidatedIndex: 0 };
     const sinceTime = Number(cursor.lastConsolidatedTime) || 0;
@@ -161,7 +153,6 @@ function extractChatCandidates(ws, botId, chatId, now) {
       if (!isNew) continue;
       if (!ownerTyped(m)) continue;
       if (m.author?.memberId && m.author.memberId !== "owner") continue;
-      if (m.sender && m.sender !== "owner" && m.sender !== "local" && m.sender !== "me") continue;
       if (m.from && m.from !== "owner") continue;
       const run = (m.runId && runs.find((r) => r.id === m.runId)) || { id: m.runId ?? "msg" };
       if (botWritten(chat, run, m, run?.recovery?.proactiveCheck) !== null) continue;

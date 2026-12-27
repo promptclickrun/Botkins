@@ -16,6 +16,7 @@ use fancy_regex::Regex;
 use super::{Debounced, QUIET_MAX_RUNS_PER_DAY, QUIET_OWNER_CHARS, QUIET_OWNER_MESSAGES, Upkeep, run::RunOptions, state::pass_key};
 use crate::{
     jsre::{re, test},
+    memory::owner_typed,
     passes::Cadence,
 };
 
@@ -139,12 +140,12 @@ impl Upkeep {
             last_time = last_time.max(fresh.iter().filter_map(|m| m.time).max().unwrap_or(0));
             let candidates: Vec<_> = {
                 let state = ws.read();
-                let reviewable = self.links.hill.review_filter(&state, &bot);
+                let reviewable = self.links.hill.memory_filter(&state, &bot);
                 fresh
                     .iter()
                     .rev()
                     .filter(|m| {
-                        if m.role != "user" || !reviewable(&chat, m) {
+                        if m.role != "user" || !owner_typed(m) || !reviewable(&chat, m) {
                             return false;
                         }
                         let run = m.run_id.as_deref().and_then(|id| state.run(id)).unwrap_or(&empty);
