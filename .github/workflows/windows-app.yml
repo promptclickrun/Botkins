@@ -1,8 +1,9 @@
 # The packaged Windows app, proven on a Windows machine: built the way the release builds it, unsigned, then
 # unpacked, started and driven from outside as a person meets it (rust/tests/windows/app.test.mjs): a chat
-# with the engine the host downloads, a command, Stop, Quit, a killed host, and the update from the last
+# through the native harness, a command, Stop, Quit, a killed host, and the update from the last
 # JavaScript version and back. Screenshots and logs are kept, also when a step fails.
 name: Windows app
+run-name: Verify 0.18.11 native chat against the original Windows artifact
 
 on:
   workflow_dispatch:
@@ -23,6 +24,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: windows-app-${{ github.ref }}
@@ -34,6 +36,8 @@ env:
 
 jobs:
   package:
+    # This one-off proof must use the original v0.18.11 package, never rebuild it.
+    if: ${{ false }}
     name: Build the Windows package
     # The release builds it on a Mac or Linux computer, with the host cross-built by cargo-xwin.
     runs-on: ubuntu-latest
@@ -78,8 +82,7 @@ jobs:
           if-no-files-found: error
 
   app:
-    name: The app on Windows
-    needs: package
+    name: Native Windows suite on artifact 18034125933
     runs-on: windows-latest
     timeout-minutes: 120
     env:
@@ -100,10 +103,20 @@ jobs:
       - name: Install Playwright
         working-directory: desktop
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - uses: actions/download-artifact@v8
-        with:
-          name: botkins-windows
-          path: package
+      - name: Verify the original Windows artifact from efcb506a6
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          artifact="repos/$GITHUB_REPOSITORY/actions/artifacts/18034125933"
+          test "$(gh api "$artifact" --jq '.workflow_run.head_sha')" = efcb506a6093264b9c1e968fd284b8d3ed0a7849
+          gh api "$artifact/zip" > original.zip
+          echo 'a5267d01a0644c2545ca72ef8cdfe7045c067a598c38d5a591ea09650e3e2ed4  original.zip' | sha256sum -c -
+          unzip -q original.zip -d package
+          shopt -s globstar nullglob
+          files=(package/**/Botkins-*-win.zip)
+          test "${#files[@]}" = 1 && test "${files[0]##*/}" = Botkins-0.18.11-win.zip || exit 1
+          sha256sum "${files[0]}"
       # GitHub's machines have it off. A person's computer has it on.
       - name: Turn on Defender's real-time protection
         shell: pwsh

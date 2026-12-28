@@ -1,6 +1,6 @@
 // The packaged Windows app on a real Windows machine, as a person meets it: the zip unpacked into a folder
-// with a space and a non-ASCII letter in its path, a profile of its own, the engine the host downloads
-// itself, a stand-in model on 127.0.0.1, and the update from the last JavaScript version and back.
+// with a space and a non-ASCII letter in its path, a profile of its own, the native Rust harness,
+// a stand-in model on 127.0.0.1, and the update from the last JavaScript version and back.
 //
 //   BOTKINS_ZIP=<Botkins-<version>-win.zip>  the package to prove
 //   BOTKINS_PROOF_DIR=<folder>                where it is unpacked and runs (default: in the temporary folder)
@@ -270,18 +270,17 @@ step("a", "it installs from the zip and starts, the window draws, and the host's
   keep("a", data);
 });
 
-step("b", "a chat gets a reply from the stand-in model through the OpenCode engine that the host downloaded", 18, async () => {
+step("b", "a chat gets a reply through the native harness without downloading an engine", 18, async () => {
   const { page, data } = running ?? (await start(installNew, newUser));
   await newBot(page, ADA);
   await say(page, "Good morning");
   await replies(page, "You said: Good morning", 12 * 60_000);
   await picture(page, "b-reply");
   assert.equal(askedWith(), "Bearer " + KEY, "the model was asked with the key that was saved");
-  const engines = findFiles(data, "opencode.exe");
-  assert.ok(engines.length, "the engine was downloaded into the data folder " + data);
-  console.log("engine:", engines.join(", "));
-  const engine = processes().filter((p) => p.name?.toLowerCase() === "opencode.exe");
-  assert.ok(engine.some((p) => p.path?.toLowerCase().startsWith(data.toLowerCase())), "the engine that runs is the downloaded one: " + describe(engine));
+  const active = processes();
+  assert.ok(hostRoles(active, data).harness, "the native harness is running for this profile");
+  assert.deepEqual(findFiles(data, "opencode.exe"), [], "no separate engine was downloaded");
+  assert.ok(!from(active, installNew, data).some((p) => p.name?.toLowerCase() === "opencode.exe"), "this app runs no separate engine");
 });
 
 step("c", "a bot runs a real shell command and its output comes back", 8, async () => {
