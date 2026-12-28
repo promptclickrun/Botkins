@@ -38,11 +38,15 @@ When the conversation can receive callbacks, its named-agent tool is `delegate_t
 | Action | Arguments |
 | --- | --- |
 | Start | `{"teammate":"Rowan","message":"Check the dates in the project plan"}` |
+| Start and wait | `{"teammate":"Rowan","message":"Check the dates in the project plan","wait":true}` |
+| Wait | `{"action":"wait","job_id":"…"}`, or no `job_id` for every pending job in the chat |
 | Inspect | `{"action":"inspect","job_id":"…"}` |
 | Continue | `{"action":"continue","thread_id":"…","message":"Check the second milestone too"}` |
 | Cancel | `{"action":"cancel","job_id":"…"}` |
 
 A successful local start returns a `thread_id`, `job_id`, teammate and status after the host saves the job. The caller can keep working or finish its turn. Inspect can show `needs_input` while an approval is outstanding. Direct the person to the request in the originating chat or specialist thread. There is no need to poll. Completion, failure and cancellation use the existing child-work queue. An idle caller gets a follow-up turn. A busy caller receives it after its active turn. The host checks the original identity, chat, fork, audience, project, authorization and policy before sharing work. A revoked or changed scope can make the thread unavailable.
+
+A start never holds the caller unless it sets `wait`. That is for a person who asks the bot to wait for a teammate. A wait returns the reply in the same turn. It ends after four minutes or as soon as the person writes in the chat, and the job goes on. To wait for several teammates, start each one and then use one `wait` without a `job_id`. A result that the caller reads by waiting, by inspecting or by sending the same request again leaves the queue, so it does not start another turn. The `subagent_*` tools know only subagents. Given a teammate's job, they answer with the call to use.
 
 Use `session` only to select an initial scope. Omit it or choose `fresh` for separate threads, including simultaneous requests to the same bot. An explicit `chat`, `task`, `epic` or `project` can reuse a permitted session. Continue uses the thread ID and resolves the specialist on the host. A restart can deliver a pending result. A job interrupted before completion is reported as failed instead of automatically running its actions again.
 
@@ -50,9 +54,9 @@ Some callers have no independent follow-up turn. Task executions, scheduled jobs
 
 ## Code Mode
 
-Use the Code Mode switch in Settings or run `botkins preferences set codeMode on`. It is off by default. The native loop offers one tool, `execute`, and rejects direct provider calls to hidden tools. A plain text reply can still go straight to the person. Plan and sources-only turns keep their restricted tool sets. External agent runtimes manage their own tool choices.
+Use the Code Mode switch in Settings or run `botkins preferences set codeMode on`. It is off by default. The native loop offers one tool, `execute`, and refuses direct calls to hidden tools. Nothing runs and no approval is asked. The model is told to use `execute`, and the turn goes on. A plain text reply can still go straight to the person. Plan and sources-only turns keep their restricted tool sets. External agent runtimes manage their own tool choices.
 
-Inside a program, use `search('keyword').items` for signatures. Call allowed tools through `tools`, including `tools.read`, `tools.shell` and `tools.botkins_delegate_teammate`. For deferred tools, discover them with `tools.botkins_tool_search`, check arguments with `tools.botkins_tool_get` and invoke them with `tools.botkins_tool_call`. Verify the result of each call before reducing it. A batch entry may contain JSON text in its `result` field.
+Inside a program, use `search('keyword').items` for signatures. Call allowed tools through `tools`, including `tools.read`, `tools.shell` and `tools.botkins_delegate_teammate`. For deferred tools, discover them with `tools.botkins_tool_search`, check arguments with `tools.botkins_tool_get` and invoke them with `tools.botkins_tool_call`. Verify the result of each call before reducing it. A batch entry may contain JSON text in its `result` field. A program that fails returns the error with the last 4 KiB it printed through `console`.
 
 ```js
 const job = await tools.botkins_delegate_teammate({
