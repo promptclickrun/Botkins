@@ -61,10 +61,11 @@ function teammate([name, description, parameters], asynchronous) {
   assert.deepEqual(fields.required, ["teammate", "message"]);
   delete fields.required;
   properties.session.description = "Start only. Omit or use fresh for a new independent thread. Chat, task, epic or project reuses that scope, subject to the current chat and access permissions.";
-  properties.action = { type: "string", enum: ["start", "inspect", "continue", "cancel"], description: "Default start. Inspect or cancel by job_id. Continue by thread_id and message." };
-  properties.job_id = { type: "string", description: "The job to inspect or cancel." };
+  properties.action = { type: "string", enum: ["start", "wait", "inspect", "continue", "cancel"], description: "Default start. Wait for job_id, or for every pending job without one. Inspect or cancel by job_id. Continue by thread_id and message." };
+  properties.wait = { type: "boolean", description: "Default false. True holds this turn until the reply, as ask_teammate did. Only when the person asks you to wait." };
+  properties.job_id = { type: "string", description: "The job to wait for, inspect or cancel." };
   properties.thread_id = { type: "string", description: "The existing thread to continue." };
-  return ["delegate_teammate", "Delegate work to a teammate. Start with teammate and message. Returns job_id and thread_id immediately. Continue independent work while replies arrive. They see only your message and their thread. Include the goal, facts and expected result. Local teammates: " + roster[1] + ".", fields];
+  return ["delegate_teammate", "Delegate work to a teammate. Start with teammate and message. Returns job_id and thread_id immediately, so you stay free while they work. The reply starts a new turn. They see only your message and their thread. Include the goal, facts and expected result. Local teammates: " + roster[1] + ".", fields];
 }
 
 export function nativeCards(given, asynchronous) {

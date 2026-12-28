@@ -55,7 +55,10 @@ async fn a_workspace_tool_runs_in_a_program_and_only_its_reduction_reaches_the_p
 #[tokio::test]
 async fn fabricated_direct_calls_never_prompt_or_run_in_code_mode() {
     for native in [false, true] {
-        let replay = Replay::start(move |_, body| {
+        let replay = Replay::start(move |step, body| {
+            if step > 1 {
+                return answer("Not ", "run.");
+            }
             let hidden = entry(body).replace("_execute", "_probe");
             if native { tool("shell", json!({"command":"echo denied"})) } else { tool(&hidden, json!({})) }
         })
@@ -66,7 +69,9 @@ async fn fabricated_direct_calls_never_prompt_or_run_in_code_mode() {
         // A bot that may not use the shell isn't given it by Code Mode either.
         spec.profile_tools = Some(vec!["read".into()]);
         rig.open_spec(spec).await;
-        rig.send("chat", "turn", "Test unavailable route.").await.expect_err("unavailable");
+        assert_eq!(rig.send("chat", "turn", "Test unavailable route.").await.unwrap().text, "Not run.");
+        let requests = replay.requests();
+        assert!(output(&requests[1]).contains("can't be called directly. Call execute"), "{}", output(&requests[1]));
         assert!(rig.workspace.events("tool.execution_start").is_empty());
         assert!(!rig.workspace.log().iter().any(|entry| matches!(entry, Seen::Permission(_) | Seen::Started { .. } | Seen::Tool { .. })));
     }
@@ -146,4 +151,39 @@ async fn nested_files_keep_real_approval_checks_and_redact_before_javascript() {
     assert!(!out.contains("fixture-secret"));
     assert!(!rig.dir.path().join("work/denied").exists());
     assert!(rig.workspace.log().iter().any(|entry| matches!(entry, Seen::Permission(p) if p["kind"]=="write")));
+}
+
+#[tokio::test]
+async fn a_result_over_the_limit_is_reduced_by_the_next_program_without_running_the_tools_again() {
+    let replay = Replay::start(|step, body| {
+        let mut frames = match step {
+            1 => execute(body, "return await Promise.all(Array.from({length: 6}, () => tools.botkins_probe({})))"),
+            2 => execute(body, "return previous.map(row => row.data.length)"),
+            // Another turn starts with nothing kept.
+            4 => execute(body, "return previous"),
+            _ => return answer("Six", " rows."),
+        };
+        frames[0]["item"]["call_id"] = json!(format!("c{step}"));
+        frames[1]["response"]["output"][0]["call_id"] = json!(format!("c{step}"));
+        frames
+    })
+    .await;
+    let rig = &replay.rig;
+    let mut spec = replay.spec();
+    spec.code_mode = true;
+    spec.tools[0].read_only = Some(true);
+    *rig.workspace.on_tool.lock().unwrap() = Some(Box::new(|_| ToolAnswer {
+        content: vec![json!({"type":"text", "text":json!({"id":"row", "data":"x".repeat(4500)}).to_string()})],
+        is_error: false,
+    }));
+    rig.open_spec(spec).await;
+    rig.send("chat", "one", "Measure the rows.").await.unwrap();
+    let requests = replay.requests();
+    let first: Value = serde_json::from_str(output(&requests[1])).unwrap();
+    assert_eq!((first["value"].as_array().unwrap().len(), &first["value"][5]["id"]), (6, &json!("row")));
+    assert_eq!(serde_json::from_str::<Value>(output(&requests[2])).unwrap(), json!([4500, 4500, 4500, 4500, 4500, 4500]));
+    let ran = || rig.workspace.log().iter().filter(|entry| matches!(entry, Seen::Tool { name, .. } if name == "probe")).count();
+    assert_eq!(ran(), 6);
+    rig.send("chat", "two", "And now?").await.unwrap();
+    assert_eq!((output(&replay.requests()[4]), ran()), ("", 6));
 }

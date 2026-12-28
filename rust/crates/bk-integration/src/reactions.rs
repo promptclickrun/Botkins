@@ -19,9 +19,9 @@ pub const REACT: &str = "react";
 pub const EMOTE: &str = "emote";
 
 const FAMILY: &str = "reactions";
-const REACTION_ASKED: &str = "Optionally react once to the person's latest message if natural. Never mirror automatically. You may then finish with [SILENT].";
-const REACTION_ANSWERED: &str =
-    "React once to the most recent person message in this turn. Choose after other tools. Never announce it or replace an owed answer or task.";
+/// One text for every turn. The tools come first in a request, so a text that followed the kind of
+/// turn made the provider read the whole conversation again. What a turn owes is in its prompt.
+const REACT_DESCRIPTION: &str = "React once to the person's latest message, if natural. Choose after other tools. Never mirror automatically, announce it or replace an owed answer or task.";
 const EMOTE_DESCRIPTION: &str = "Animate your Botkins avatar in this chat with an expressive action or emote (for example wave, happy, like, love, laugh, sad, completed, thinking, sleeping, listening, working, coding, browsing, planning, retrying, needs-input, waiting, pending, error).";
 const INACTIVE: &str = "This turn is no longer active.";
 
@@ -38,13 +38,14 @@ pub fn install(registry: &mut Registry, engine: &Arc<TurnEngine>) {
 
 impl ToolSource for Reactions {
     fn tools(&self, ws: &Arc<Workspace>, turn: &Arc<Turn>) -> Vec<Tool> {
-        let Some(reaction) = offered(ws, turn) else { return Vec::new() };
+        if !offered(ws, turn) {
+            return Vec::new();
+        }
         // The bot is the one who speaks as the tools are offered: the engine refuses it for any other.
         let bot = turn.speaking();
         let (react_as, emote_as) = (bot.clone(), bot);
         let (react_engine, emote_engine) = (self.engine.clone(), self.engine.clone());
-        let description = if reaction { REACTION_ASKED } else { REACTION_ANSWERED };
-        let react = Tool::new(REACT, description, react_parameters(), move |used: Use| {
+        let react = Tool::new(REACT, REACT_DESCRIPTION, react_parameters(), move |used: Use| {
             let (engine, bot) = (react_engine.clone(), react_as.clone());
             async move {
                 let engine = live(&engine, &used)?;
@@ -64,18 +65,15 @@ impl ToolSource for Reactions {
     }
 }
 
-/// Whether the tools are offered in this turn, and if so whether the turn answers a reaction.
-/// Not for a helper's chat, a panel's, a task's or a routine's run, nor for a turn without a run.
-fn offered(ws: &Arc<Workspace>, turn: &Arc<Turn>) -> Option<bool> {
+/// Whether the tools are offered in this turn. Not for a helper's chat, a panel's, a task's or a
+/// routine's run, nor for a turn without a run.
+fn offered(ws: &Arc<Workspace>, turn: &Arc<Turn>) -> bool {
     let state = ws.read();
     let helper = turn.see(&state, |chat| chat.extra.truthy("helper"));
-    let run = turn.run(&state, |run| {
-        let alone = run.panel_id.as_deref().is_some_and(|id| !id.is_empty())
-            || run.task_id.as_deref().is_some_and(|id| !id.is_empty())
-            || run.extra.truthy("scheduleId");
-        (!alone).then(|| run.extra.truthy("reaction"))
+    let alone = turn.run(&state, |run| {
+        run.panel_id.as_deref().is_some_and(|id| !id.is_empty()) || run.task_id.as_deref().is_some_and(|id| !id.is_empty()) || run.extra.truthy("scheduleId")
     });
-    if helper { None } else { run.flatten() }
+    !helper && alone == Some(false)
 }
 
 /// The engine, unless the use was taken back or the engine is gone.
@@ -170,7 +168,7 @@ mod tests {
             assert_eq!(tool.read_only, None);
             assert!(tool.about.is_empty());
         }
-        assert_eq!(tools[0].description, REACTION_ANSWERED);
+        assert_eq!(tools[0].description, REACT_DESCRIPTION);
         assert_eq!(
             tools[0].parameters,
             json!({"type": "object", "properties": {"emoji": {"type": "string"}}, "required": ["emoji"], "additionalProperties": false})
@@ -186,11 +184,15 @@ mod tests {
     }
 
     #[test]
-    fn a_reactions_own_turn_may_react_or_not() {
-        let world = world(json!({}), json!({"reaction": true}));
-        let tools = source(Weak::new()).tools(&world.ws, &world.turn);
-        assert_eq!(tools[0].description, REACTION_ASKED);
-        assert_eq!(tools[1].description, EMOTE_DESCRIPTION);
+    fn a_turn_that_the_person_did_not_start_has_the_very_same_tools() {
+        let shown = |run| {
+            let world = world(json!({}), run);
+            let tools = source(Weak::new()).tools(&world.ws, &world.turn);
+            tools.iter().map(|tool| json!([tool.name, tool.description, tool.parameters]).to_string()).collect::<Vec<_>>()
+        };
+        let own = shown(json!({}));
+        assert_eq!(shown(json!({"reaction": true})), own);
+        assert_eq!(shown(json!({"reaction": true, "childOf": "r0", "childJobId": "j"})), own);
     }
 
     #[test]

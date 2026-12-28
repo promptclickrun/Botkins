@@ -46,6 +46,27 @@ fn route_id(base: &std::path::Path, chat: &str) -> String {
     hex::encode(digest)
 }
 
+/// How the part with the lines of one turn begins, after the person's words.
+const TURN_LINES: &str = "\n\n";
+
+/// Puts the person's words before the lines that Botkins adds for this turn alone: who speaks, the
+/// time, what was recalled. History sends just the words again, so whatever stood before them would
+/// end the cached prefix at the last prompt of every new turn.
+fn words_first(message: &mut Value, said: &str) {
+    let Some(prompt) = message["content"][0]["text"].as_str() else { return };
+    let whole_lines = |at: usize| {
+        let (before, after) = (&prompt[..at], &prompt[at + said.len()..]);
+        (before.is_empty() || before.ends_with('\n')) && (after.is_empty() || after.starts_with('\n'))
+    };
+    let Some(at) = prompt.match_indices(said).map(|(at, _)| at).find(|at| whole_lines(*at)) else { return };
+    let lines: Vec<&str> = [&prompt[..at], &prompt[at + said.len()..]].into_iter().map(str::trim).filter(|lines| !lines.is_empty()).collect();
+    let lines = (!lines.is_empty()).then(|| format!("{TURN_LINES}{}", lines.join("\n\n")));
+    message["content"][0]["text"] = json!(said);
+    if let (Some(lines), Some(parts)) = (lines, message["content"].as_array_mut()) {
+        parts.insert(1, json!({"type":"input_text","text":lines}));
+    }
+}
+
 // A stopped generation can still have reached the model. Preserve only
 // the vetted prompt digest for a retry. Never infer a completed tool or
 // authorize an interrupted effect from a partial response.
@@ -116,13 +137,38 @@ impl Decoder {
     }
 }
 
+/// How many replies in a row may have no call that can run.
+const MAX_ASTRAY: usize = 3;
+/// The pauses before a model request is sent again.
+const PAUSES: [std::time::Duration; 3] = [std::time::Duration::from_millis(500), std::time::Duration::from_secs(2), std::time::Duration::from_secs(5)];
+/// Marks a failure of the connection or the provider that may pass. It never leaves this module.
+const PASSING: &str = "passing";
+
+fn passing(message: impl Into<String>) -> Failure {
+    Failure::coded(PASSING, message)
+}
+
+/// A failure as the rest of Botkins is told it.
+fn settled(mut failure: Failure) -> Failure {
+    if failure.code.as_deref() == Some(PASSING) {
+        failure.code = None;
+    }
+    failure
+}
+
+/// Statuses of a provider in trouble. A limit (429) isn't one: a backup model can answer at once.
+fn may_pass(status: reqwest::StatusCode) -> bool {
+    matches!(status.as_u16(), 500 | 502 | 503 | 504 | 529)
+}
+
 // A gateway error body can contain upstream credentials or request data.
 // Name the plan only for the built-in routes, without copying that body.
 fn gateway_failure(source: &str, status: reqwest::StatusCode) -> Failure {
     if status == reqwest::StatusCode::UNAUTHORIZED && matches!(source, "botkins-copilot" | "botkins-copilot-chat" | "botkins-copilot-claude") {
         return Failure::coded("401", "GitHub Copilot isn't signed in. Sign in again in Settings › Model providers.");
     }
-    Failure::new(format!("The model request failed (HTTP {}).", status.as_u16()))
+    let message = format!("The model request failed (HTTP {}).", status.as_u16());
+    if may_pass(status) { passing(message) } else { Failure::new(message) }
 }
 
 impl Route<'_> {
@@ -130,7 +176,13 @@ impl Route<'_> {
         let base = config::connection_url(&self.address.base_url, &self.source);
         let (request, decoder) = match self.wire {
             Wire::Responses => (self.client.post(format!("{base}/responses")).json(body), Decoder::Responses(Default::default())),
-            Wire::ChatCompletions => (self.client.post(format!("{base}/chat/completions")).json(&chat::request(body)?), Decoder::Chat(Default::default())),
+            Wire::ChatCompletions => {
+                let mut request = chat::request(body)?;
+                if self.source == "botkins-openrouter" {
+                    chat::mark_prefix(&mut request);
+                }
+                (self.client.post(format!("{base}/chat/completions")).json(&request), Decoder::Chat(Default::default()))
+            }
             Wire::AnthropicMessages => {
                 let mut request = anthropic::request(body)?;
                 if matches!(self.source.as_str(), "botkins-claude" | "botkins-copilot-claude") {
@@ -151,7 +203,7 @@ impl Route<'_> {
             .header("accept", "text/event-stream")
             .send()
             .await
-            .map_err(|_| Failure::new("Could not reach the Botkins model gateway."))?;
+            .map_err(|_| passing("Could not reach the Botkins model gateway."))?;
         if !reply.status().is_success() {
             return Err(gateway_failure(&self.source, reply.status()));
         }
@@ -289,6 +341,27 @@ impl Session {
         Ok(route)
     }
 
+    /// Waits before a model request is sent again, when it failed for a reason that may pass and
+    /// showed nothing. No tool runs before a reply is whole, so asking again repeats no action.
+    async fn ask_again(&self, tries: &mut usize, failure: Failure, cancel: &CancellationToken) -> Outcome<()> {
+        let pause = PAUSES.get(*tries).filter(|_| failure.code.as_deref() == Some(PASSING));
+        let Some(pause) = pause else { return Err(settled(failure)) };
+        *tries += 1;
+        self.emit("assistant.intent", json!({"intent":"Retrying…"}), None);
+        tokio::select! {
+            () = cancel.cancelled() => {},
+            () = tokio::time::sleep(*pause) => {},
+        }
+        Ok(())
+    }
+
+    /// The request went through: the next one has all its tries again.
+    fn asked_again(&self, tries: &mut usize) {
+        if std::mem::take(tries) > 0 {
+            self.emit("assistant.intent", json!({"intent":""}), None);
+        }
+    }
+
     /// A successful end of the SSE response commits one generation to this turn's input.
     async fn sample(self: &Arc<Self>, route: &Route<'_>, body: &Value, heard: &mut Heard<'_>) -> Outcome<Option<(Vec<Value>, Value)>> {
         let (mut reply, mut decoder) = route.request(body).await?;
@@ -312,9 +385,11 @@ impl Session {
             let chunk = tokio::select! {
                 biased;
                 () = wake.notified(), if !text.is_empty() => continue,
-                result = reply.chunk() => result.map_err(|_| Failure::new("The model connection was interrupted."))?,
+                result = reply.chunk() => result.map_err(|_| passing("The model connection was interrupted.")),
             };
-            let events = decoder.read(chunk.as_deref())?;
+            // Words the person has seen can't be taken back, so that reply isn't asked for again.
+            let shown = !text.is_empty() || reasoning.id.is_some();
+            let events = chunk.and_then(|chunk| decoder.read(chunk.as_deref())).map_err(|failure| if shown { settled(failure) } else { failure })?;
             for event in events {
                 heard.received = true;
                 if !text.is_empty() && interrupted() {
@@ -382,6 +457,7 @@ impl Session {
             let prepare = async {
                 let mut input = Vec::new();
                 let mut fingerprint = None;
+                let mut said = None;
                 let mut access = None;
                 let mut router = if stateless { Router::default() } else { Router::new(self, &spec)? };
                 if !spec.temporary
@@ -426,6 +502,8 @@ impl Session {
                         && last["text"].as_str().is_some_and(|text| current.prompt.contains(text))
                     {
                         fingerprint = receipt(last);
+                        // An attributed message comes back with its speaker's label, never as it is here.
+                        said = last["text"].as_str().filter(|_| fingerprint.is_some() && last["speaker"].is_null()).map(str::to_owned);
                     }
                     self.emit(
                         "turn.timing",
@@ -445,12 +523,12 @@ impl Session {
                 if crate::codemode_enabled(&spec, self.lock().plan_mode) {
                     router.enforce_code_mode(&self.bridge)?;
                 }
-                Ok::<_, Failure>((input, router, fingerprint, access))
+                Ok::<_, Failure>((input, router, (fingerprint, said), access))
             };
-            let ((), (input, router, fingerprint, access)) = tokio::try_join!(self.start_meter(&spec, params), prepare)?;
-            Ok::<_, Failure>((route, message, input, router, fingerprint, access))
+            let ((), (input, router, heard, access)) = tokio::try_join!(self.start_meter(&spec, params), prepare)?;
+            Ok::<_, Failure>((route, message, input, router, heard, access))
         };
-        let (route, Some(message), mut input, mut router, fingerprint, access) = (tokio::select! {
+        let (route, Some(message), mut input, mut router, (fingerprint, said), access) = (tokio::select! {
             biased;
             _ = cancel.cancelled() => return Ok(()),
             setup = setup => setup?,
@@ -468,7 +546,11 @@ impl Session {
                 message.prompt
             );
         }
-        input.push(self.native_message(&message, true).await?);
+        let mut asked = self.native_message(&message, true).await?;
+        if let Some(said) = &said {
+            words_first(&mut asked, said);
+        }
+        input.push(asked);
         recovery.append(&mut input);
         let mut body = json!({
             "model":model["id"],"stream":true,"store":false,"instructions":PROMPT_PLACEHOLDER,
@@ -496,6 +578,7 @@ impl Session {
             state.native_inbox = Some(Vec::new());
         }
         host.workspace.steerable(&self.id, &params.turn, true);
+        let (mut tries, mut astray) = (0, 0);
         loop {
             if let Some(scope) = &access {
                 let steered = self.lock().live.turn.as_mut().is_some_and(|turn| std::mem::take(&mut turn.steers.checkpoint));
@@ -509,11 +592,20 @@ impl Session {
             if compacted.is_some() && access.is_some() {
                 host.workspace.validate_native(&self.id, access.as_deref(), cancel).await?;
             }
-            let Some((items, response)) = (tokio::select! {
+            let sampled = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Ok(()),
-                result = self.sample(&route, compacted.as_ref().unwrap_or(&body), &mut heard) => result?,
-            }) else {
+                result = self.sample(&route, compacted.as_ref().unwrap_or(&body), &mut heard) => result,
+            };
+            let sampled = match sampled {
+                Err(failure) => {
+                    self.ask_again(&mut tries, failure, cancel).await?;
+                    continue;
+                }
+                Ok(sampled) => sampled,
+            };
+            self.asked_again(&mut tries);
+            let Some((mut items, response)) = sampled else {
                 body["input"].as_array_mut().expect("Responses input is an array").extend(self.native_messages(false));
                 continue;
             };
@@ -523,7 +615,12 @@ impl Session {
             if spec.more.get("helper") == Some(&Value::Bool(true)) {
                 host.workspace.validate_native(&self.id, access.as_deref(), cancel).await?;
             }
-            let mut calls = router.calls(&items, &mut seen)?;
+            let mut calls = router.calls(&mut items, &mut seen)?;
+            // A model that keeps calling what isn't there is not getting anywhere.
+            astray = if !calls.is_empty() && calls.iter().all(router::Call::refused) { astray + 1 } else { 0 };
+            if astray > MAX_ASTRAY {
+                return Err(Failure::new("The model called a tool unavailable in this conversation."));
+            }
             self.received("session.step.ended", &step_usage(&response, !calls.is_empty()), false).await;
             let input = body["input"].as_array_mut().expect("Responses input is an array");
             input.extend(items);
@@ -549,7 +646,9 @@ impl Session {
                     if self.stopped_or(cancel) {
                         return Ok(());
                     }
-                    let output = if let Some(previous) = recovery.previous(&call.name, &call.args)? {
+                    let output = if call.refused() {
+                        call.execute(self, host, &spec, &params.turn, cancel).await
+                    } else if let Some(previous) = recovery.previous(&call.name, &call.args)? {
                         host.workspace.validate_native(&self.id, access.as_deref(), cancel).await?;
                         let output = self.scrub(previous);
                         self.lock().filtered.insert(format!("{}\0{output}", call.provider_id), output.clone());
@@ -614,6 +713,27 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_prompt_starts_with_exactly_what_history_will_send_again() {
+        let split = |prompt: &str, said: &str| {
+            let mut message = user_message(prompt);
+            words_first(&mut message, said);
+            message["content"].as_array().unwrap().iter().map(|part| part["text"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        let line = "[Botkins: you are talking with Al (person id owner).]";
+        let time = "[Time zone: UTC; local time: 4:40 AM]";
+        assert_eq!(split(&format!("{line}\nCheck it\n\n{time}"), "Check it"), ["Check it".to_owned(), format!("\n\n{line}\n\n{time}")]);
+        assert_eq!(split("Check it", "Check it"), ["Check it"]);
+        // Words that also stand inside a line of Botkins' own are not taken for the message.
+        assert_eq!(split(&format!("{line}\nAl\n\n{time}"), "Al")[0], "Al");
+        assert_eq!(split(&format!("{line}\nchanged"), "Al"), [format!("{line}\nchanged")]);
+        // An image keeps its place behind the text.
+        let mut message = user_message(&format!("{line}\nLook"));
+        message["content"].as_array_mut().unwrap().push(json!({"type":"input_image"}));
+        words_first(&mut message, "Look");
+        assert_eq!((&message["content"][0]["text"], &message["content"][2]["type"]), (&json!("Look"), &json!("input_image")));
+    }
 
     #[test]
     fn thinking_streams_before_completion_without_exposing_split_secrets() {

@@ -110,6 +110,11 @@ pub(super) fn completed(spec: &Spec, prompt: &str, items: &[Value], router: &Rou
             continue;
         };
         let text = output["output"].as_str()?;
+        // The workspace offers finished steps alone. Vouching for a failed one here would leave a
+        // receipt that nothing matches, and the turn's other results would be read all over again.
+        if text.starts_with(router::FAILED) {
+            continue;
+        }
         count += 1;
         if filtered.get(&format!("{id}\0{text}")).is_none_or(|s| s != text) {
             return None;
@@ -297,6 +302,24 @@ mod tests {
         *filtered.values_mut().next().unwrap() = "replacement".to_owned();
         assert!(completed(&spec, "one", &items, &router, &filtered).is_none());
         assert!(completed(&spec, "one", &items, &router, &HashMap::new()).is_none());
+    }
+
+    #[test]
+    fn a_failed_call_does_not_cost_the_turn_its_other_results() {
+        let spec = coding();
+        let router = Router::catalog(&spec, false, "bridge", vec![]).unwrap();
+        let (mut items, steps, mut filtered) = evidence();
+        let failed = "Tool failed: This file does not exist.";
+        items.splice(0..0, [json!({"type":"function_call","name":"read","arguments":r#"{"filePath":"gone"}"#,"call_id":"f"}), tool_result("f", failed)]);
+        filtered.insert(format!("f\0{failed}"), failed.into());
+        // The workspace offers finished steps only, so `steps` has no row for the failure.
+        let digest = completed(&spec, "one", &items, &router, &filtered).unwrap();
+        let replay = Replay { spec: &spec, router: &router, prompts: Default::default(), tools: HashSet::from([digest]), scrubber: &Scrubber::default() };
+        let restored = replay.verified("one", &steps, &Catalog::default()).expect("the result that did arrive");
+        assert_eq!(restored.len(), 2);
+        assert_eq!(restored[1]["output"], "result-1");
+        // A failure alone leaves nothing to vouch for.
+        assert!(completed(&spec, "one", &items[..2], &router, &filtered).is_none());
     }
 
     #[test]

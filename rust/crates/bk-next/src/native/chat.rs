@@ -128,6 +128,14 @@ pub(super) fn request(body: &Value) -> Outcome<Value> {
     Ok(chat)
 }
 
+/// OpenRouter caches a Claude model's prompt only when it is asked to. Its own mark on the request
+/// moves with the conversation. A request with no tools is a single one, and has nothing to read later.
+pub(super) fn mark_prefix(request: &mut Value) {
+    if request["model"].as_str().is_some_and(|model| model.starts_with("anthropic/")) && request.get("tools").is_some() {
+        request["cache_control"] = json!({"type":"ephemeral"});
+    }
+}
+
 #[derive(Default)]
 struct Call {
     id: String,
@@ -209,7 +217,7 @@ impl Decoder {
         let frames = self.sse.finish()?;
         let output = self.decode(frames)?;
         if !self.done {
-            return Err(Failure::new("The model connection ended before the response was complete."));
+            return Err(super::passing("The model connection ended before the response was complete."));
         }
         self.failed = false;
         Ok(output)
@@ -457,6 +465,19 @@ mod tests {
             assert!(decoder.push(END.as_bytes()).is_err());
             assert!(!decoder.is_done());
         }
+    }
+
+    #[test]
+    fn only_a_claude_model_with_tools_is_marked_for_openrouter() {
+        let marked = |model: &str, tools: Value| {
+            let mut request = request(&json!({"model":model,"input":[user_message("go")],"tools":tools})).unwrap();
+            mark_prefix(&mut request);
+            request.get("cache_control").cloned()
+        };
+        let tools = json!([{"type":"function","name":"read","parameters":{"type":"object"}}]);
+        assert_eq!(marked("anthropic/claude-x", tools.clone()), Some(json!({"type":"ephemeral"})));
+        assert_eq!(marked("anthropic/claude-x", json!([])), None);
+        assert_eq!(marked("openai/gpt-x", tools), None);
     }
 
     #[test]

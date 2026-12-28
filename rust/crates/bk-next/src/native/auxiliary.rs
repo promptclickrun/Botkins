@@ -30,12 +30,12 @@ impl Session {
         if let Some(effort) = model.get("variant") {
             body["reasoning"] = json!({"effort":effort});
         }
-        let read = async {
+        let read = || async {
             let (mut reply, mut decoder) = route.request(&body).await?;
             let mut output = String::new();
             let mut complete = false;
             while !decoder.is_done() {
-                let chunk = reply.chunk().await.map_err(|_| Failure::new("The model connection was interrupted."))?;
+                let chunk = reply.chunk().await.map_err(|_| passing("The model connection was interrupted."))?;
                 for event in decoder.read(chunk.as_deref())? {
                     match event {
                         Event::Text(delta) => output.push_str(&delta),
@@ -55,10 +55,20 @@ impl Session {
             }
             Ok(self.scrub(output.trim()))
         };
-        tokio::select! {
-            biased;
-            _ = cancel.cancelled() => Err(Failure::new("The request was cancelled.")),
-            answer = read => answer,
+        let mut tries = 0;
+        loop {
+            let answer = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Err(Failure::new("The request was cancelled.")),
+                answer = read() => answer,
+            };
+            match answer {
+                Err(failure) => self.ask_again(&mut tries, failure, cancel).await?,
+                answer => {
+                    self.asked_again(&mut tries);
+                    return answer;
+                }
+            }
         }
     }
 

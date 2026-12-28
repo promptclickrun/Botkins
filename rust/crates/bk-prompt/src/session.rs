@@ -133,7 +133,7 @@ pub fn native_session_prompt(input: &PromptInput, tools: &[(&str, &str)]) -> Str
         "\n\nCode Mode is on. {when} Inside its JavaScript body use search('keyword').items for signatures, await tools.NAME({{...}}) using the names above, group independent reads with Promise.all and return only the needed fields. Answer directly when no tools are needed."
     );
     if input.bridge_tools.iter().any(|name| name == "tool_call") {
-        rule.push_str(" Discover deferred names with tools.botkins_tool_search({query}) and tools.botkins_tool_get({name}). To run them use await tools.botkins_tool_call({calls:[{name, args}, ...]}) with up to 10 calls. Check each entry in .results for .ok and JSON.parse(entry.result) if it is JSON text. Respect scope and report errors.");
+        rule.push_str(" Discover deferred names with tools.botkins_tool_search({query}) and tools.botkins_tool_get({name}). Call them as tools.botkins_NAME({...}) like the others, or up to 10 at once with tools.botkins_tool_call({calls:[{name, args}, ...]}), whose .results each have .ok and a decoded .result. Respect scope and report errors.");
     }
     render(input, available, &rule)
 }

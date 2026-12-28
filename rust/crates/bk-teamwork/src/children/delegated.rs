@@ -33,7 +33,7 @@ pub(crate) fn delegation_report(entry: &Value) -> Value {
     result
 }
 
-fn terminal(entry: &Value) -> bool {
+pub(crate) fn terminal(entry: &Value) -> bool {
     matches!(entry.text("status"), Some("answered" | "completed" | "stopped" | "cancelled" | "failed"))
 }
 
