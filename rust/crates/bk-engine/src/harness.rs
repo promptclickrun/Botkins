@@ -278,11 +278,12 @@ fn native_message(message: &Message) -> Value {
 
 /// The transcript supplies words, never authority. Preserve speaker distinctions without
 /// forwarding the original author, guest, agent or channel objects to the harness.
-fn projected_message(message: &Message, chat: &Chat) -> Value {
+fn projected_message(message: &Message, chat: &Chat, holder: &Holder) -> Value {
     let mut row = native_message(message);
     let extra = &message.extra;
     if message.role == "assistant" {
-        if let Some(bot) = message.bot_id.as_deref().filter(|bot| *bot != chat.bot_id) {
+        let speaker = if let Holder::Member(bot) = holder { bot } else { &chat.bot_id };
+        if let Some(bot) = message.bot_id.as_deref().filter(|bot| *bot != speaker.as_str()) {
             row["otherBot"] = json!(bot);
         }
         return row;
@@ -387,6 +388,15 @@ fn native_access(ws: &Workspace, state: &State, chat: &Chat, open: &Open) -> Opt
         Some(turn.child_id.as_deref()?)
     } else {
         if !chat.bots().any(|bot| bot == open.bot) {
+            return None;
+        }
+        if let Holder::Member(bot) = &open.holder
+            && (bot != &open.bot
+                || !rules::is_group(chat)
+                || (matches!(open.hears, Hears::Turn)
+                    && (state.run(&turn.run_id).is_none_or(|run| run.chat_id != chat.id || !run.is_working())
+                        || turn.view().is_none_or(|view| view.id != chat.id || view.bot_id != *bot))))
+        {
             return None;
         }
         None
@@ -613,7 +623,7 @@ fn native_tail(
         if text.len() + message.run_id.as_ref().map_or(0, String::len) > room.0 {
             return Err(too_large());
         }
-        let row = projected_message(&message, chat);
+        let row = projected_message(&message, chat, holder);
         room.json(&row)?;
         messages.push(row);
         if tools && let Some(prompt) = previous.as_deref() {
@@ -741,7 +751,12 @@ fn native_history(ws: &Workspace, open: &Open, full: bool, side: bool) -> Result
                 && crate::start::told_again(chat, run).is_some()
         });
     let manual = side || (matches!(open.hears, Hears::Context) && open.turn.own_run.is_some());
-    let current = (!manual && !told).then_some(open.turn.run_id.as_str());
+    // A group's current input is a speaker-attributed catch-up (or scoped
+    // Inbox request) built by member_reply. It isn't a user row belonging
+    // to this bot. Keep the member filter on *all* prior rows and never
+    // issue a receipt for the last row on behalf of the synthetic input.
+    let member = matches!(open.holder, Holder::Member(_)) && matches!(open.hears, Hears::Turn);
+    let current = (!manual && !told && !member).then_some(open.turn.run_id.as_str());
     let mut tail = native_tail(&state, chat, &open.holder, current, full, tools, Some((&access.0, &access.1)), FrameRoom(bk_proto::MAX_FRAME))?;
     if !manual && open.turn.recovering && matches!(open.hears, Hears::Turn) {
         tail["nativeRecovery"] = recovery_steps(ws, &state, chat, open, &access.0)?;
@@ -1213,6 +1228,52 @@ mod tests {
         let exact = serde_json::to_vec(&envelope).unwrap().len();
         assert_eq!(read(exact).unwrap(), reply);
         assert_eq!(read(exact - 1).unwrap_err().code(), Some("NATIVE_HISTORY_TOO_LARGE"));
+    }
+
+    #[tokio::test]
+    async fn native_group_input_is_not_a_user_receipt() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = Workspace::open(Opening {
+            dir: dir.path().into(),
+            version: "1.0.0".into(),
+            host: Arc::new(Headless::default()),
+            scrub: None,
+            closing: CancellationToken::new(),
+        })
+        .unwrap();
+        let mut chat = Chat { id: "g".into(), bot_id: "a".into(), bot_ids: Some(vec!["a".into(), "b".into()]), ..Chat::default() };
+        chat.messages.push(Message { bot_id: Some("b".into()), ..message("assistant", "old", "own") });
+        chat.messages.push(Message { bot_id: Some("a".into()), ..message("assistant", "old", "another bot") });
+        chat.messages.push(message("user", "now", "@b please answer"));
+        {
+            let mut state = ws.write();
+            for id in ["a", "b"] {
+                state.bots_mut().push(Bot { id: id.into(), name: id.into(), ..Bot::default() });
+            }
+            state.add_chat(chat);
+            state.add_run(Run { id: "now".into(), chat_id: "g".into(), status: "Working".into(), ..Run::default() });
+        }
+        let open = Open {
+            id: "g-b".into(),
+            bot: "b".into(),
+            turn: Turn::new(&ws, Begin { chat_id: "g".into(), run_id: "now".into(), bot_id: "a".into(), ..Begin::default() }),
+            holder: Holder::Member("b".into()),
+            tools: Default::default(),
+            hears: Hears::Turn,
+            begun: Begun::default(),
+            renews: Default::default(),
+        };
+        assert_eq!(native_history(&ws, &open, true, false).unwrap(), empty_tail(true));
+        open.turn.set_view(Some(Chat { id: "g".into(), bot_id: "b".into(), ..Chat::default() }));
+        let first = native_history(&ws, &open, false, false).unwrap();
+        assert!(first["access"].is_string() && first["manual"] == true);
+        assert_eq!(first["messages"], json!([]));
+        let resumed = native_history(&ws, &open, true, false).unwrap();
+        assert_eq!(resumed["manual"], true);
+        assert_eq!(resumed["nativeSteps"], json!({}));
+        assert_eq!(resumed["messages"], json!([{"role":"assistant","runId":"old","text":"own"}]));
+        ws.write().chat_mut("g").unwrap().bot_ids = Some(vec!["a".into()]);
+        assert_eq!(native_history(&ws, &open, true, false).unwrap(), empty_tail(true));
     }
 
     #[tokio::test]

@@ -46,6 +46,26 @@ fn route_id(base: &std::path::Path, chat: &str) -> String {
     hex::encode(digest)
 }
 
+// A stopped generation can still have reached the model. Preserve only
+// the vetted prompt digest for a retry. Never infer a completed tool or
+// authorize an interrupted effect from a partial response.
+struct Heard<'a> {
+    host: &'a Host,
+    session: &'a str,
+    prompt: Option<String>,
+    received: bool,
+}
+
+impl Drop for Heard<'_> {
+    fn drop(&mut self) {
+        if self.received
+            && let Some(prompt) = self.prompt.take()
+        {
+            self.host.store.append_turn_receipts(self.session, prompt, None, Vec::new());
+        }
+    }
+}
+
 struct Route<'a> {
     client: &'a reqwest::Client,
     address: Address,
@@ -270,17 +290,36 @@ impl Session {
     }
 
     /// A successful end of the SSE response commits one generation to this turn's input.
-    async fn sample(self: &Arc<Self>, route: &Route<'_>, body: &Value) -> Outcome<(Vec<Value>, Value)> {
+    async fn sample(self: &Arc<Self>, route: &Route<'_>, body: &Value, heard: &mut Heard<'_>) -> Outcome<Option<(Vec<Value>, Value)>> {
         let (mut reply, mut decoder) = route.request(body).await?;
         let mut items = Vec::new();
         let mut text = String::new();
         let mut reasoning = Reasoning::default();
         let mut completed = None;
-        while !decoder.is_done() {
+        let wake = {
+            let mut state = self.lock();
+            state.live.turn.as_mut().map(|turn| turn.shells.wake.get_or_insert_with(Default::default).clone()).unwrap_or_default()
+        };
+        // A steer commits the visible prefix in the workspace. Drop the
+        // obsolete stream before it can append another section or run
+        // calls the user interrupted. Never use an incomplete generation.
+        let interrupted = || self.lock().native_inbox.as_ref().is_some_and(|queue| !queue.is_empty());
+        'stream: while !decoder.is_done() {
             self.workspace.ready().await;
-            let chunk = reply.chunk().await.map_err(|_| Failure::new("The model connection was interrupted."))?;
+            if !text.is_empty() && interrupted() {
+                break;
+            }
+            let chunk = tokio::select! {
+                biased;
+                () = wake.notified(), if !text.is_empty() => continue,
+                result = reply.chunk() => result.map_err(|_| Failure::new("The model connection was interrupted."))?,
+            };
             let events = decoder.read(chunk.as_deref())?;
             for event in events {
+                heard.received = true;
+                if !text.is_empty() && interrupted() {
+                    break 'stream;
+                }
                 match event {
                     Event::Text(delta) => {
                         if text.is_empty() {
@@ -307,11 +346,14 @@ impl Session {
         if !text.is_empty() {
             self.received("session.text.ended", &json!({"text":text}), false).await;
         }
+        if !text.is_empty() && interrupted() {
+            return Ok(None);
+        }
         let done = completed.ok_or_else(|| Failure::new("The model returned no final response."))?;
         if text.is_empty() && !items.iter().any(|item| item["type"] == "function_call") {
             return Err(Failure::new("The model returned no text or tool calls."));
         }
-        Ok((items, done))
+        Ok(Some((items, done)))
     }
 
     pub(super) async fn native_turn(
@@ -346,7 +388,10 @@ impl Session {
                     && let Some(current) = &message
                 {
                     host.note_heard(&self.id).await;
-                    let resumed = spec.established || spec.has_replies || spec.more.get("nativeHistoryRequired").and_then(Value::as_bool) == Some(true);
+                    let resumed = spec.established
+                        || spec.has_replies
+                        || spec.more.get("nativeHistoryRequired").and_then(Value::as_bool) == Some(true)
+                        || !host.store.receipts(&self.id).is_empty();
                     let asking = bk_base::now_ms();
                     let snapshot = host.workspace.native_history_for_turn(&self.id, &params.turn, resumed, cancel).await?;
                     let received = bk_base::now_ms();
@@ -412,6 +457,7 @@ impl Session {
         }) else {
             return Ok(());
         };
+        let mut heard = Heard { host, session: &self.id, prompt: fingerprint, received: false };
         let model = config::engine_model_ref(&spec.model)?;
         let mut seen: HashSet<_> = input.iter().filter_map(|item| item["call_id"].as_str().map(str::to_owned)).collect();
         let start = input.len();
@@ -463,10 +509,13 @@ impl Session {
             if compacted.is_some() && access.is_some() {
                 host.workspace.validate_native(&self.id, access.as_deref(), cancel).await?;
             }
-            let (items, response) = tokio::select! {
+            let Some((items, response)) = (tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Ok(()),
-                result = self.sample(&route, compacted.as_ref().unwrap_or(&body)) => result?,
+                result = self.sample(&route, compacted.as_ref().unwrap_or(&body), &mut heard) => result?,
+            }) else {
+                body["input"].as_array_mut().expect("Responses input is an array").extend(self.native_messages(false));
+                continue;
             };
             compactor.observe(&response);
             // A helper's delegation can end while the provider streams. Never
@@ -474,24 +523,42 @@ impl Session {
             if spec.more.get("helper") == Some(&Value::Bool(true)) {
                 host.workspace.validate_native(&self.id, access.as_deref(), cancel).await?;
             }
-            let calls = router.calls(&items, &mut seen)?;
+            let mut calls = router.calls(&items, &mut seen)?;
             self.received("session.step.ended", &step_usage(&response, !calls.is_empty()), false).await;
             let input = body["input"].as_array_mut().expect("Responses input is an array");
             input.extend(items);
 
-            for call in &calls {
-                if self.stopped_or(cancel) {
-                    return Ok(());
+            // A sequential wait for the first decision hid every later
+            // card until the first command finished. Limit the number of
+            // concurrent decisions. Never bypass recovery or reorder effects.
+            if spec.approval == "ask"
+                && calls.len() > 1
+                && calls.iter().all(|c| c.can_review_together() && matches!(recovery.previous(&c.name, &c.args), Ok(None)))
+            {
+                for batch in calls.chunks_mut(4) {
+                    if self.stopped_or(cancel) {
+                        return Ok(());
+                    }
+                    let replies = router::Call::review_batch(batch, self, host, &spec, &params.turn, cancel).await;
+                    for (call, output) in batch.iter().zip(replies) {
+                        input.push(tool_result(&call.provider_id, &output));
+                    }
                 }
-                let output = if let Some(previous) = recovery.previous(&call.name, &call.args)? {
-                    host.workspace.validate_native(&self.id, access.as_deref(), cancel).await?;
-                    let output = self.scrub(previous);
-                    self.lock().filtered.insert(format!("{}\0{output}", call.provider_id), output.clone());
-                    output
-                } else {
-                    call.execute(self, host, &spec, &params.turn, cancel).await
-                };
-                input.push(tool_result(&call.provider_id, &output));
+            } else {
+                for call in &calls {
+                    if self.stopped_or(cancel) {
+                        return Ok(());
+                    }
+                    let output = if let Some(previous) = recovery.previous(&call.name, &call.args)? {
+                        host.workspace.validate_native(&self.id, access.as_deref(), cancel).await?;
+                        let output = self.scrub(previous);
+                        self.lock().filtered.insert(format!("{}\0{output}", call.provider_id), output.clone());
+                        output
+                    } else {
+                        call.execute(self, host, &spec, &params.turn, cancel).await
+                    };
+                    input.push(tool_result(&call.provider_id, &output));
+                }
             }
             let mut follow_up = self.native_messages(false);
             if calls.is_empty() && follow_up.is_empty() && self.native_background(&spec, &params.turn, access.as_deref(), cancel, input).await? {
@@ -526,7 +593,7 @@ impl Session {
                     }
                 }
                 if follow_up.is_empty() {
-                    if let Some(prompt) = fingerprint
+                    if let Some(prompt) = heard.prompt.take()
                         && !self.stopped_or(cancel)
                     {
                         let tools = {

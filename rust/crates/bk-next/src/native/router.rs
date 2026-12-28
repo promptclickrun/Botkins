@@ -41,6 +41,7 @@ pub(super) struct Call {
     pub(super) name: String,
     pub(super) args: Value,
     handler: Handler,
+    after: Option<CancellationToken>,
 }
 
 /// Private dispatch table for a single turn. The interpreter has no authority of
@@ -82,7 +83,7 @@ impl Program {
         if matches!(handler, Handler::Mcp(_)) || args["background"] == true {
             self.external_call();
         }
-        let call = Call { provider_id: id.clone(), id, name: name.clone(), handler: handler.clone(), args };
+        let call = Call { provider_id: id.clone(), id, name: name.clone(), handler: handler.clone(), args, after: None };
         call.run(session, host, spec, turn, stop, true).await
     }
 }
@@ -244,6 +245,7 @@ impl Router {
                     name: name.to_owned(),
                     args,
                     handler: handler.clone(),
+                    after: None,
                 })
             })
             .collect()
@@ -251,6 +253,33 @@ impl Router {
 }
 
 impl Call {
+    /// Only independent decisions may wait together. Commands still run
+    /// in model order, with a fresh workspace check at the point of use.
+    pub(super) fn can_review_together(&self) -> bool {
+        matches!(self.handler, Handler::Shell) && self.args["background"] != true
+    }
+
+    pub(super) async fn review_batch(
+        batch: &mut [Self],
+        session: &Arc<Session>,
+        host: &Arc<Host>,
+        spec: &Spec,
+        turn: &str,
+        cancel: &CancellationToken,
+    ) -> Vec<String> {
+        let mut previous = None;
+        let mut pending = Vec::with_capacity(batch.len());
+        for call in batch {
+            let done = CancellationToken::new();
+            call.after = previous.replace(done.clone());
+            pending.push(async move {
+                let _finished = done.drop_guard();
+                call.execute(session, host, spec, turn, cancel).await
+            });
+        }
+        futures_util::future::join_all(pending).await
+    }
+
     fn hook_name(&self) -> String {
         match &self.handler {
             Handler::Mcp(tool) => format!("{}-{}", tool.server, self.name.strip_prefix(&format!("{}_", tool.server)).unwrap_or(&tool.raw)),
@@ -364,6 +393,12 @@ impl Call {
             };
             if !host.desk().allows(&session.id, turn, &card, stop).await {
                 return Err(denied());
+            }
+        }
+        if let Some(earlier) = &self.after {
+            tokio::select! {
+                () = earlier.cancelled() => {},
+                () = stop.cancelled() => return Err(denied()),
             }
         }
         if !host.desk().on_record(&session.id, turn, &self.id, name, read, stop).await

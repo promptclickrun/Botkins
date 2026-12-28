@@ -317,6 +317,52 @@ async fn entering_plan_mode_during_admission_blocks_the_pending_workspace_tool()
 }
 
 #[tokio::test]
+async fn shell_decisions_are_visible_together_but_actions_wait_for_their_own_approval() {
+    let replay = Replay::start(|step, _| {
+        if step != 1 {
+            return answer("Both ", "closed.");
+        }
+        let first = tool("shell", json!({"command":"echo first"}))[0]["item"].clone();
+        let mut second = tool("shell", json!({"command":"echo second"}))[0]["item"].clone();
+        second["id"] = json!("fc2");
+        second["call_id"] = json!("c2");
+        let mut done = completed(&first);
+        done["response"]["output"] = json!([first, second]);
+        vec![
+            json!({"type":"response.output_item.done","output_index":0,"item":first}),
+            json!({"type":"response.output_item.done","output_index":1,"item":second}),
+            done,
+        ]
+    })
+    .await;
+    let rig = &replay.rig;
+    let mut spec = replay.spec();
+    spec.approval = "ask".into();
+    rig.open_spec(spec).await;
+    let hold = CancellationToken::new();
+    *rig.workspace.hold.lock().unwrap() = Some(hold.clone());
+    *rig.workspace.on_permission.lock().unwrap() = Some(Box::new(|_| json!({"allow":false})));
+    let decide = async {
+        eventually("both decisions", || rig.workspace.log().iter().filter(|entry| matches!(entry, Seen::Permission(_))).count() == 2).await;
+        rig.call(call::STOP_HELPER, json!({"sessionId":"chat","id":"c2"})).await.unwrap();
+        eventually("one cancelled call", || rig.workspace.events("tool.execution_complete").len() == 1).await;
+        hold.cancel();
+    };
+    let (sent, ()) = timeout(Duration::from_secs(10), async { tokio::join!(rig.send("chat", "t1", "Check."), decide) }).await.unwrap();
+    assert_eq!(sent.unwrap().text, "Both closed.");
+    assert!(!rig.workspace.log().iter().any(|entry| matches!(entry, Seen::Started { .. })));
+    let requests = replay.requests();
+    let ids: Vec<_> = requests[1]["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["type"] == "function_call_output")
+        .map(|entry| entry["call_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["c1", "c2"]);
+}
+
+#[tokio::test]
 async fn stopping_a_shell_call_at_permission_leaves_the_turn_running() {
     let replay = Replay::start(|step, _| if step == 1 { tool("shell", json!({"command":"echo test"})) } else { answer("Call ", "stopped.") }).await;
     let rig = &replay.rig;

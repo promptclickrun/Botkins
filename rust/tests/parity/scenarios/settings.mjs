@@ -1,4 +1,6 @@
 // Settings, models, providers, usage, updates, telemetry, caches, computer use, Mac tools, the node host.
+import assert from "node:assert/strict";
+import { capacity } from "../../../../desktop/desktop/compute/host.mjs";
 import { MODEL } from "../model.mjs";
 import { memberPhone, scene } from "../team-lib.mjs";
 
@@ -15,7 +17,7 @@ const win = async (h, method, ...args) => {
 };
 
 /** Columns of an export that hold a measured time, or a part of the prompt (the turn's own, another area). */
-const MEASURED = /_ms$|^(system|tools|median_tool_schema)_tokens$|^overhead_pct$/;
+const MEASURED = /_ms$|^(system|tools|subagents|median_tool_schema)_tokens$|^overhead_pct$/;
 /** An export's text without what two runs can't agree on. A page keeps its whole shape, its numbers blanked. */
 const steady = (text) => {
   // A bot's color comes from its id, which is random.
@@ -89,11 +91,35 @@ const SETTINGS = [
   ["notFound", [], [1]],
 ];
 
+// The two hosts sample a live machine at different instants. Check the
+// capacity each actually offered against its own load, including pressure.
+const checkResources = (view) => {
+  if (view) assert.equal(view.capacity, capacity(view.metrics));
+};
+
+// System, tools and subagent definitions share the model's context budget.
+// Their proportions depend on the tools exposed by the host. Verify the
+// arithmetic on each host, and still compare totals and conversation tokens.
+const checkContext = (row, aggregate) => {
+  if (!row?.contextTurns) return;
+  const parts = ["system", "tools", "subagents", "conversation"];
+  const total = parts.reduce((sum, key) => sum + row.sums[key], 0);
+  assert.ok(total > 0);
+  assert.equal(row.avgContext, Math.round(total / row.contextTurns));
+  for (const key of parts) {
+    const sum = row.sums[key];
+    assert.ok(Number.isSafeInteger(sum) && sum >= 0);
+    assert.equal(row[key], Math.round(sum / row.contextTurns));
+    if (aggregate) assert.ok(Math.abs(row.shares[key] - sum / total) < 1e-12);
+  }
+};
+
 /** What differs on purpose or is measured; shared by the scenarios that read these. */
 const COMMON = {
   "appInfo\\.ok\\.node$": "Botkins in Rust runs no Node, so it has no Node version to tell",
   "harnesses\\.ok\\[0\\]\\.(description|version)$": "JavaScript shows the legacy Pi's version and an empty description (a class field hides the getter); Rust has the one harness, with its own",
   "(workspaceStats|workspacePrune)\\.ok\\.(bytes|beforeBytes|afterBytes)$": "The size on disk is measured and differs by what each host writes",
+  "hostResources\\.ok\\.capacity$": "Capacity uses the sampled load and is checked against it on each host",
   "hostResources\\.ok\\.metrics\\.(load1|pressure|runnable)$": "The load of the computer is measured",
   "bot [^.]*\\.look": "The look of a new bot is picked at random",
   "last\\.harness(Engine)?Picked$": "A harness that an app sends is heard here and changes nothing: there is one",
@@ -104,7 +130,10 @@ const SCENARIOS = [
     name: "reads at first",
     ignore: COMMON,
     async run(h) {
-      for (const method of ["appInfo", "models", "providers", "harnesses", "decisionModels", "modelHolds", "usage", "usagePrices", "telemetryStatus", "workspaceStats", "nodeStatus", "appUpdateStatus", "providerUsage", "hostResources", "usageTurns", "nodeAuditLog", "providerServices"]) await h.try(method);
+      for (const method of ["appInfo", "models", "providers", "harnesses", "decisionModels", "modelHolds", "usage", "usagePrices", "telemetryStatus", "workspaceStats", "nodeStatus", "appUpdateStatus", "providerUsage", "hostResources", "usageTurns", "nodeAuditLog", "providerServices"]) {
+        const result = await h.try(method);
+        if (method === "hostResources") checkResources(result);
+      }
       for (const method of ["macToolsStatus", "computerUseStatus", "nativeBrowserStatus", "jobUsage"]) await win(h, method);
       await h.part("settings");
     },
@@ -353,8 +382,8 @@ const SCENARIOS = [
       "\\.samples\\.firstTokenMs\\[\\d+\\]$": "How long the first words took is measured",
       "\\.(avgFirstTokenMs|p\\d+FirstTokenMs|ttftSumMs|ttftMs|medianMs|firstTokenMs|durationMs)$": "How long a turn took is measured",
       "\\.performance\\.(samples\\.)?toolSchemaTokens(\\[\\d+\\])?$": "The tool that searches chats says nothing of several harnesses here, which is a few tokens less",
-      "\\.context\\.(sums\\.|shares\\.)?(tools|system)$": "The size of the prompt and of the tools offered is the turn's own (another area)",
-      "\\.byChatContext\\[\\d+\\]\\.(sums\\.)?(tools|system)$": "The size of the prompt and of the tools offered is the turn's own (another area)",
+      "\\.context\\.(sums\\.|shares\\.)?(tools|system|subagents)$": "The prompt and tool definitions are measured per host and checked by checkContext",
+      "\\.byChatContext\\[\\d+\\]\\.(sums\\.)?(tools|system|subagents)$": "The prompt and tool definitions are measured per host and checked by checkContext",
     },
     // A tool turn is left out: the turn that uses one doesn't end in a trial, on either host.
     model: (text) => (/title/i.test(text) ? "A title" : "Done."),
@@ -438,6 +467,11 @@ const SCENARIOS = [
       await h.try("setPreferences", { pricing: { overrides: { [MODEL]: { input: 3, output: 15, cacheRead: 0.3 } } } });
       await h.try("usagePrices", MODEL);
       await h.try("usage", 7);
+      for (const [method, result] of h.transcript) {
+        if (method !== "usage" || !result?.ok) continue;
+        checkContext(result.ok.context, true);
+        for (const row of result.ok.byChatContext ?? []) checkContext(row, false);
+      }
       await h.try("usageTurns", { chatId: chats[0].id });
       await h.try("chatUsage", chats[0].id);
       // Exports. A picture (PNG) is not asked for: it needs a browser drawing the page.
@@ -577,7 +611,7 @@ const SCENARIOS = [
       await h.try("clearNativeBrowserProfile");
       await win(h, "nativeBrowserStatus");
       await win(h, "computerUseStatus");
-      await h.try("hostResources");
+      checkResources(await h.try("hostResources"));
       await h.part("settings");
     },
   },
@@ -691,6 +725,7 @@ const SCENARIOS = [
       for (const [label, phone] of [["few", few], ["many", many]]) {
         for (const [method, ...args] of calls) {
           const said = await Promise.race([phone.client.call(method, ...args).then((ok) => ({ ok: ok ?? null }), (error) => ({ error: error?.message ?? String(error) })), h.sleep(8000).then(() => ({ error: "(no answer)" }))]);
+          if (method === "hostResources") checkResources(said.ok);
           h.keep(label + " " + method, said);
         }
       }

@@ -9,6 +9,7 @@ import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { phone, startJs, startRust } from "../lib.mjs";
 import { MODEL, resultOf } from "../model.mjs";
+import { nativeResult, offeredLine, sameLoading } from "../tool-contract.mjs";
 import { STDIO, startOAuthMcp } from "../mcp-fixture.mjs";
 
 const title = (text) => text.startsWith("<conversation>") && text.endsWith("Reply with the title.");
@@ -105,6 +106,7 @@ const setUp = async (h) => {
   await h.raw("setPreferences", { approval: "all" });
   await h.raw("addBot", { name: "Robin", role: "Assistant", instructions: "Answer.", color: "blue" });
   const bot = await h.until(() => h.parts.bots?.find((one) => one.name === "Robin"), "the new bot");
+  await sameLoading(h, bot);
   await h.raw("saveMcpServer", { name: "fixture", bots: "all", command: process.execPath, args: [STDIO, "stdio"], enabled: true });
   const server = await h.until(() => h.parts.mcp?.find((one) => one.name === "fixture"), "the server");
   await h.raw("testMcpServer", server.id);
@@ -122,11 +124,13 @@ const look = async (h, label, chat, text) => {
   const before = h.model.asked.length;
   const messages = await h.turn(chat, text);
   const asked = h.model.asked.slice(before).filter((one) => !title(one.last));
+  const lines = asked.length ? told(asked[0].body) : null;
+  const reply = messages.at(-1)?.text;
   h.keep(label, {
     offered: asked.length ? offered(asked[0].body) : null,
-    told: asked.length ? told(asked[0].body) : null,
-    result: asked.map((one) => resultOf(one.body)).filter((one) => one !== null),
-    reply: messages.at(-1)?.text,
+    told: h.host.kind === "js" && lines ? lines.map(offeredLine).sort() : lines,
+    result: asked.map((one) => nativeResult(h, resultOf(one.body))).filter((one) => one !== null),
+    reply: reply?.startsWith("Result: ") ? "Result: " + nativeResult(h, reply.slice(8)) : reply,
   });
 };
 
@@ -216,7 +220,7 @@ export default [
         await h.until(() => h.model.asked.length > before, "the model to be asked", 60000);
         await h.until(() => h.parts.runs?.some((run) => run.chatId === chatId && run.status !== "Working") && !Object.hasOwn(h.parts.live?.streams ?? {}, chatId), "the end of the turn", 60000);
         const asked = h.model.asked.slice(before).filter((one) => !title(one.last));
-        h.keep(label, { offered: offered(asked[0].body), result: asked.map((one) => resultOf(one.body)).filter((one) => one !== null) });
+        h.keep(label, { offered: offered(asked[0].body), result: asked.map((one) => nativeResult(h, resultOf(one.body))).filter((one) => one !== null) });
       };
       await h.raw("setSpaceToolScope", space, "mcp:fixture", "read");
       await ask("read only");
@@ -317,6 +321,7 @@ export default [
         await h.raw("setPreferences", { approval: "all", toolLoading: "always" });
         await h.raw("addBot", { name: "Robin", role: "Assistant", instructions: "Answer.", color: "blue" });
         const bot = await h.until(() => h.parts.bots?.find((one) => one.name === "Robin"), "the new bot");
+        await sameLoading(h, bot);
         const chat = async () => {
           const made = await h.raw("createChat", bot.id);
           const id = made.id ?? made;
@@ -547,7 +552,7 @@ export default [
         await h.until(replied, "the answer after " + answer, 30000);
         await h.idle(chat);
         h.keep("round " + round + " recipient offered", [asked.recipient ?? null, asked.recipientGrant ?? null, asked.review ?? null]);
-        h.keep("what the bot was told after " + answer, resultOf(asks().at(-1).body));
+        h.keep("what the bot was told after " + answer, nativeResult(h, resultOf(asks().at(-1).body)));
         h.keep("what was sent after " + answer, existsSync(sent) ? readFileSync(sent, "utf8").trim().split("\n").length : 0);
       }
       // "Approve all" sends to anyone without asking.
