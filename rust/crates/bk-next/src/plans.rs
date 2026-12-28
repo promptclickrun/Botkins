@@ -15,6 +15,7 @@ use bk_gateway::{
     sessions::Callback,
 };
 use bk_ipc::BoxFuture;
+use bk_proto::session::Settings;
 use futures_util::StreamExt as _;
 use serde_json::{Map, Value, json};
 use tokio::{
@@ -626,13 +627,19 @@ impl GatewayPort for Plans {
         }))
     }
 
-    async fn models(&self, _computer_use: bool, refresh: bool) -> Outcome<Value> {
+    async fn models(&self, _computer_use: bool, refresh: bool, settings: Settings) -> Outcome<Value> {
         let gateway = self.gateway().await?;
         if refresh {
             gateway.keyed().refresh();
         }
         let mut models = Vec::new();
+        // Merely registering the OpenCode relay does not opt the person into running
+        // its server. The workspace also refreshes this catalog in the background.
+        let opencode = settings.enabled.iter().any(|id| id == "opencode") && !settings.disabled.iter().any(|id| id == "opencode");
         for connection in gateway.connections().await {
+            if connection.id == "opencode" && !opencode {
+                continue;
+            }
             let (provider, provider_name) = provider_identity(&connection.id, &connection.name);
             if connection.models.is_empty()
                 && connection.signed_in

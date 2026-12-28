@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use bk_proto::session::Settings;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -114,7 +115,7 @@ pub trait GatewayPort: Send + Sync + 'static {
         None
     }
     /// `plans.models`: every model of the plans that are on and connected.
-    async fn models(&self, computer_use: bool, refresh: bool) -> Outcome<Value>;
+    async fn models(&self, computer_use: bool, refresh: bool, settings: Settings) -> Outcome<Value>;
     /// `plans.status`: how each plan does.
     async fn plans(&self, refresh: bool) -> Outcome<Value>;
     /// These providers were signed in or out: a chat waits for their models anew.
@@ -204,7 +205,7 @@ impl GatewayPort for Scripted {
         self.note(format!("clear {session_id}"));
     }
 
-    async fn models(&self, _computer_use: bool, _refresh: bool) -> Outcome<Value> {
+    async fn models(&self, _computer_use: bool, _refresh: bool, _settings: Settings) -> Outcome<Value> {
         Ok(json!([]))
     }
 

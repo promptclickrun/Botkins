@@ -1324,6 +1324,15 @@ sudo botkins update --back
 
 `--back` installs the latest stable release. It opens your data as it is now and does not restore the copy. If that release is not known to open the data, the command says so before you confirm. Without a terminal, add `--yes`.
 
+### Return to the previous release after the native harness upgrade
+
+Ordinary Botkins chats use the built-in Rust harness. You can still select external agents and model providers. To return to the earlier harness, reinstall the previous release. After a stable upgrade, `update --back` cannot select an older stable version.
+
+1. **Before upgrading**, note your version with `botkins --version`. Finish or cancel active turns, specialist work and pending approvals. Stop the host and back up the entire data folder securely, including its databases and keys. Keep access to the original system key store.
+2. **If you need to roll back**, pause automatic updates, stop the host and preserve the upgraded workspace separately. Keep it offline while testing the old version. Older builds may lack the access checks for new specialist threads.
+3. Install the previous signed [release](https://github.com/promptclickrun/Botkins/releases). For a terminal service, use the installer with `--version X.Y.Z --no-start` and the same installation options as before. For Docker, pin `BOTKINS_VERSION` and use a separate volume. For desktop, use the matching installer with the app closed.
+4. Restore a copy of the **pre-upgrade** backup before starting that release. Check the version, accounts and chat history in isolation before reconnecting devices or restarting routines. Changes made after the backup stay in the preserved newer workspace. Rolling back cannot undo external actions.
+
 ## Docker
 
 ```sh

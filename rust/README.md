@@ -33,6 +33,8 @@ target/release/botkins pair
 
 Start the host with the usual `target/release/botkins serve`. The Botkins harness runs its agent loop in Rust. It needs no OpenCode binary, download or environment switch. A separately selected external agent still uses its own runtime. Model accounts, including OpenCode accounts, are independent of the agent loop.
 
+To roll back, follow [the previous release instructions](../desktop/docs/terminal.md#return-to-the-previous-release-after-the-native-harness-upgrade). Save a full offline backup before upgrading.
+
 The harness sends streaming Responses, Chat Completions or Messages requests through the gateway. A turn advertises the tools allowed by the current profile and routes completed calls through Botkins approvals, hooks, and process supervision. Shell commands run with the user’s privileges. The built-in file tools use Linux `openat2` or directory capabilities on other platforms. MCP servers are connected for the current turn.
 
 The workspace owns conversation history. Before sending a continuation the harness checks current access and rebuilds context from the authorized transcript. A completed prompt or filtered local result can be restored when its fingerprint still matches. Unverified prompts from legacy sessions are marked as omitted. Remote results, one-time grants, changed tool outputs and material no longer authorized for this audience cannot be restored automatically. Keep your normal approval settings.

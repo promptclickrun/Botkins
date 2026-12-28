@@ -248,6 +248,40 @@ async fn a_session_policy_is_set_and_cleared_on_the_claude_plan() {
 }
 
 #[tokio::test]
+async fn listing_models_only_starts_the_opencode_provider_after_opt_in() {
+    struct Relay;
+    impl bk_gateway::OpenCodeRelay for Relay {
+        fn turn(&self, _: Value, _: bk_gateway::opencode::Emit, _: CancellationToken) -> BoxFuture<Result<(), PlanError>> {
+            panic!("catalog discovery must never run a turn")
+        }
+    }
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = calls.clone();
+    let plans = Plans::with_setup(
+        GatewayOptions::default(),
+        Keys::default(),
+        Billing::default(),
+        Arc::new(|setup: Setup<'_>| setup.gateway.set_opencode(Some(Arc::new(Relay)))),
+    )
+    .with_models(
+        "opencode",
+        Arc::new(move |refresh| {
+            seen.lock().unwrap().push(refresh);
+            Box::pin(async { vec![json!({"id": "explicit-model"})] })
+        }),
+    );
+    let rig = Rig::with(|options| options.gateway = Arc::new(plans)).await;
+    for (settings, enabled) in [(json!({}), false), (json!({"enabled": ["opencode"]}), true), (json!({"disabled": ["opencode"]}), false)] {
+        rig.call(call::SETTINGS, settings).await.unwrap();
+        for refresh in [false, true] {
+            let models = rig.call(call::MODELS, json!({"refresh": refresh})).await.unwrap();
+            assert_eq!(models.as_array().unwrap().iter().any(|m| m["id"] == "explicit-model"), enabled);
+        }
+    }
+    assert_eq!(*calls.lock().unwrap(), [false, true]);
+}
+
+#[tokio::test]
 async fn the_models_of_a_plan_the_gateway_does_not_list_come_from_its_source_and_carry_their_fast_modes() {
     let claude = Arc::new(Claude::default());
     let seam = claude.clone();
@@ -273,7 +307,7 @@ async fn the_models_of_a_plan_the_gateway_does_not_list_come_from_its_source_and
     let picked = json!({"provider": "claude", "model": "opus-x"});
     let selection = picked.as_object().unwrap();
     assert!(plans.cached_connections(selection).await.is_empty());
-    let models = plans.models(false, false).await.expect("models");
+    let models = plans.models(false, false, Default::default()).await.expect("models");
     let cached = plans.cached_connections(selection).await;
     assert!(cached.iter().flat_map(|c| &c.models).any(|m| m.id == "opus-x" && m.reasoning));
     assert!(plans.cached_connections(json!({"provider":"claude","model":"unknown"}).as_object().unwrap()).await.is_empty());
@@ -542,16 +576,16 @@ async fn a_tool_continuation_is_checked_and_sent(order: Order) {
     };
     match order {
         Order::ModelsFirst => {
-            plans.models(false, false).await.expect("models");
+            plans.models(false, false, Default::default()).await.expect("models");
             assert!(plans.address().is_some(), "the models bound the gateway");
             chat.await;
         }
         Order::ChatFirst => {
             chat.await;
-            plans.models(false, false).await.expect("models");
+            plans.models(false, false, Default::default()).await.expect("models");
         }
         Order::TogetherAtOnce => {
-            let (models, ()) = tokio::join!(plans.models(false, false), chat);
+            let (models, ()) = tokio::join!(plans.models(false, false, Default::default()), chat);
             models.expect("models");
         }
     }

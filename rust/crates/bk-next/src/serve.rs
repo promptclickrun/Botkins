@@ -411,7 +411,7 @@ async fn answer(host: &Arc<Host>, method: &str, params: Value, cancel: Cancellat
         }
         call::VERSION if host.rust_loop.is_some() => Ok(json!("Botkins harness (Rust)")),
         call::VERSION => Ok(json!(format!("Botkins harness {VERSION}"))),
-        call::MODELS => Ok(host.agents.listed(host.gateway.models(ids.computer_use, ids.refresh).await?).await),
+        call::MODELS => Ok(host.agents.listed(host.gateway.models(ids.computer_use, ids.refresh, host.settings()).await?).await),
         call::PLANS => Ok(host.agents.connected(host.gateway.plans(ids.refresh).await?).await),
         call::INFERENCE_OPEN => host.inferences.open(&*host.gateway, &params, cancel).await,
         call::INFERENCE_READ => host.inferences.read(&ids.id, cancel).await,
