@@ -117,13 +117,19 @@ pub fn looks_dangerous(request: &Value) -> bool {
     DANGER.is_match(&words.join("\n"))
 }
 
+/// Worker prompts can contain secrets in free text or nested questions. Keep them in the app,
+/// where the person can review the whole request with its original device and access checks.
+pub(crate) fn private_worker(request: &Value) -> bool {
+    request.truthy("worker")
+}
+
 /// What a request's buttons are away from the app: "approve", "risky", "question", or "open" (open the app).
 pub fn ask_of(request: &Value) -> Option<&'static str> {
     if request.is_null() {
         return None;
     }
     // A request whose words are the whole point is read in the app, never answered from here.
-    if request.truthy("dispatch") || request.truthy("review") || request.truthy("group") {
+    if request.truthy("dispatch") || request.truthy("review") || request.truthy("group") || private_worker(request) {
         return Some("open");
     }
     if request.text("kind") == Some("permission") {
@@ -149,6 +155,9 @@ pub fn ask_of(request: &Value) -> Option<&'static str> {
 
 /// A request as a card and a notification carry it (sealed): its words, its command, its choices.
 pub fn ask_detail(request: &Value) -> Value {
+    if private_worker(request) {
+        return json!({"id":request.at("id"),"k":"open","t":"Open Botkins to respond."});
+    }
     let ask = ask_of(request);
     let kind = request.text("kind");
     let free = kind == Some("question") && (request.truthy("freeform") || request.list("choices").is_empty());
@@ -280,6 +289,10 @@ pub struct Look<'a> {
 /// A Botkin's chats as its card shows them (every Botkin's when `bot_id` is none), in order: one with an open request first, then
 /// working ones (the newest start first), then ended ones (the newest end first).
 pub fn card_rows<'a>(state: &'a Value, bot_id: Option<&str>, look: &Look) -> Vec<Row<'a>> {
+    rows_for(state, bot_id, look, None)
+}
+
+fn rows_for<'a>(state: &'a Value, bot_id: Option<&str>, look: &Look, member: Option<&str>) -> Vec<Row<'a>> {
     let mut latest: HashMap<String, &Value> = HashMap::new();
     for run in state.list("runs") {
         if run.is_null() || !own_run(run) {
@@ -304,7 +317,9 @@ pub fn card_rows<'a>(state: &'a Value, bot_id: Option<&str>, look: &Look) -> Vec
             continue;
         }
         let run = latest.get(&coerce_opt(chat.get("id"))).copied();
-        let asked = requests.iter().position(|request| request.get("chatId") == chat.get("id"));
+        let asked = requests
+            .iter()
+            .position(|request| request.get("chatId") == chat.get("id") && member.is_none_or(|person| bk_team::authorize::member_request(request, person)));
         let request = asked.map(|at| &requests[at]);
         if run.is_none() && request.is_none() {
             continue;
@@ -624,6 +639,8 @@ pub struct Card {
     pub expires: Option<f64>,
     /// Each row's whole title before any cut to fit (never sent), for [`card_marks`].
     titles: Vec<(String, String)>,
+    /// A new request may replace another in the same chat without changing its phase.
+    worker_requests: Vec<String>,
 }
 
 /// What a card is made with.
@@ -785,7 +802,11 @@ impl Draw<'_, '_> {
                 if let Some(model) = model.text("model").filter(|model| !model.is_empty()) {
                     out.insert("m".into(), clip_text(model, 60).into());
                 }
-                if single && let Some(run) = row.run {
+                let show_run = !row.request.is_some_and(private_worker);
+                if show_run
+                    && single
+                    && let Some(run) = row.run
+                {
                     let steps: Vec<Value> = card_steps(Some(run))
                         .iter()
                         .rev()
@@ -829,7 +850,8 @@ impl Draw<'_, '_> {
                     }
                 }
                 // The card for all Botkins says how each ended chat ended, in the reply's first line.
-                if all
+                if show_run
+                    && all
                     && !single
                     && let (Some(run), false) = (row.run, row.working)
                 {
@@ -857,7 +879,13 @@ impl Draw<'_, '_> {
         } else {
             10
         };
-        Some(Card { state: plain, detail, relevance, expires: next_expiry(self.rows, make.linger), titles })
+        let worker_requests = shown
+            .iter()
+            .filter_map(|row| row.request)
+            .filter(|request| request.truthy("worker"))
+            .filter_map(|request| request.text("id").map(str::to_owned))
+            .collect();
+        Some(Card { state: plain, detail, relevance, expires: next_expiry(self.rows, make.linger), titles, worker_requests })
     }
 }
 
@@ -872,7 +900,11 @@ fn fail_or_error(status: &str) -> bool {
 
 /// A Botkin's card now (the card for all Botkins when `bot_id` is none), or none when it has no chat to show (then it ends).
 pub fn bot_card(state: &Value, bot_id: Option<&str>, make: &Make) -> Option<Card> {
-    let rows = card_rows(state, bot_id, &Look { now: make.now, linger: make.linger, heartbeat: make.heartbeat, visible: make.visible });
+    bot_card_for(state, bot_id, make, None)
+}
+
+pub(crate) fn bot_card_for(state: &Value, bot_id: Option<&str>, make: &Make, member: Option<&str>) -> Option<Card> {
+    let rows = rows_for(state, bot_id, &Look { now: make.now, linger: make.linger, heartbeat: make.heartbeat, visible: make.visible }, member);
     if rows.is_empty() {
         return None;
     }
@@ -922,7 +954,11 @@ pub fn card_marks(card: &Card) -> String {
         })
         .collect();
     let more = if card.state.at("more").is_null() { "0".to_owned() } else { coerce(card.state.at("more")) };
-    format!("{}+{more}", marks.join(","))
+    let mut marks = format!("{}+{more}", marks.join(","));
+    if !card.worker_requests.is_empty() {
+        marks.push_str(&js::stringify(&json!(card.worker_requests)));
+    }
+    marks
 }
 
 /// Whether every chat on a card has ended (the card says done, and stays a while).
@@ -945,5 +981,35 @@ impl Length for Value {
             Value::String(text) => !text.is_empty(),
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_requests_advance_in_place_without_showing_an_unrelated_members_card() {
+        let make = Make::new(1000.0, true, &|_| true, &|_| None);
+        let request = |id: &str, member: &str| {
+            json!({"id":id, "chatId":"c", "kind":"question",
+            "title":"Which one?", "worker":{"jobId":id}, "askedBy":{"memberId":member}})
+        };
+        let mut state = json!({
+            "chats":[{"id":"c","title":"Work","botId":"lead"}],
+            "bots":[{"id":"lead","name":"Pip"}],
+            "requests":[request("hidden","b"), request("one","a"),request("two","a")]
+        });
+        let card = |state: &Value| bot_card_for(state, None, &make, Some("a"));
+        let first = card(&state).unwrap();
+        let id = |card: &Card| card.detail.as_ref().unwrap()["c"][0]["q"]["id"].clone();
+        assert_eq!(id(&first), "one");
+        state["requests"].as_array_mut().unwrap().remove(1);
+        let second = card(&state).unwrap();
+        assert_eq!(id(&second), "two");
+        assert_ne!(card_marks(&first), card_marks(&second), "the stale answer button must not wait for the status timer");
+        state["requests"].as_array_mut().unwrap().remove(1);
+        assert!(card(&state).is_none());
+        assert!(bot_card_for(&state, None, &make, Some("b")).is_some());
     }
 }

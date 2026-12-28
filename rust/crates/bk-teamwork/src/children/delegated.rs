@@ -47,6 +47,50 @@ enum Target<'a> {
 }
 
 impl Hub {
+    // Never infer ownership from the current speaker, a job ID supplied by
+    // a tool, or a bot name. Two requests to the same bot may overlap.
+    pub(crate) fn request_worker(&self, ws: &Workspace, state: &State, turn: &Arc<Turn>) -> bk_base::Result<Option<Value>> {
+        let Some(id) = turn.child_id.as_deref() else { return Ok(None) };
+        let Some((run, entry)) = state.run(&turn.run_id).and_then(|run| entry_of(run, id).map(|entry| (run, entry))) else {
+            // Removing a job cannot turn its next prompt into an unscoped
+            // chat request. The ephemeral marker can only *deny* access.
+            if turn.view().is_some_and(|view| view.extra.yes("delegatedWorker")) {
+                return Err(bk_base::Error::new("That worker request is no longer available."));
+            }
+            return Ok(None);
+        };
+        if run.chat_id != turn.chat_id
+            || terminal(entry)
+            || turn.cancel.is_cancelled()
+            || !self.children.get(id).is_some_and(|live| live.chat == turn.chat_id && Arc::ptr_eq(&live.turn, turn))
+            || !entry.object("delegationSender").is_some_and(|sender| self.delegation_authorized(ws, state, run, &Sender::of(sender), entry))
+        {
+            return Err(bk_base::Error::new("That worker request is no longer available."));
+        }
+        Ok(Some(json!({
+            "jobId": id, "threadId": entry.at("threadId"), "parentBotId": entry.at("fromBotId"),
+            "name": entry.at("teammate"), "title": entry.at("title")
+        })))
+    }
+
+    /// An ephemeral cue on the next turn, never the private question,
+    /// choices, answer, or an extra persistent message that can go stale.
+    pub fn waiting_for_person(&self, ws: &Workspace, turn: &Arc<Turn>) -> bool {
+        if turn.child_id.is_some() || !ws.asks.has_chat(&turn.chat_id) {
+            return false;
+        }
+        let state = ws.read();
+        let (Some(chat), Some(run)) = (state.chat(&turn.chat_id), state.run(&turn.run_id)) else { return false };
+        if !async_teammate_eligible(chat, run, turn) || turn.speaking() != chat.bot_id {
+            return false;
+        }
+        ws.asks.views_in_chat(&turn.chat_id).into_iter().any(|(card, owner)| {
+            card.has("worker")
+                && card.at("askedBy").text("memberId") == turn.sender.member()
+                && owner.is_some_and(|owner| owner.is_live() && self.request_worker(ws, &state, &owner).ok().flatten().as_ref() == Some(card.at("worker")))
+        })
+    }
+
     /// An approval card belongs to the live child. Don't persist "needs_input":
     /// once answered or cancelled that state is obsolete.
     pub(crate) fn delegation_status(&self, ws: &Workspace, entry: &Value) -> Value {

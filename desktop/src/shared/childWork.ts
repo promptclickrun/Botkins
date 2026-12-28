@@ -101,14 +101,55 @@ export const CHILD_WORK_CAP = "child-work-v1";
 /** The computer takes a person's message to a subagent (`messageWorker`); a worker that takes one says `messageable`. */
 export const WORKER_MESSAGE_CAP = "worker-message-v1";
 
+/** The host includes this on delegated requests even before the worker list refreshes. */
+export type RequestWorker = { jobId: string; threadId: string; name: string; title?: string; parentBotId: string };
+type RequestRef = { id: string; chatId: string; worker?: RequestWorker };
+
+/** A single live record owns the response, including edits to grouped questions.
+ * Never reconstruct a decision from a worker's status, title or previous request. */
+export function chatRequests<T extends RequestRef>(live: readonly T[] | undefined, chatId: string): T[] {
+  if (!live?.length) return [];
+  const requests = new Map<string, T>();
+  for (const request of live) if (request.chatId === chatId) requests.set(request.id, request);
+  return [...requests.values()];
+}
+
+export function requestsForWorker<T extends RequestRef>(live: readonly T[] | undefined, row: ChildWorkRow): T[] {
+  if (!row.requests?.length) return [];
+  return chatRequests(live, row.chatId).filter(({ id, worker }) => row.requests?.includes(id) &&
+    (!worker || (worker.jobId === row.id && worker.threadId === row.threadId)));
+}
+
+/** Match only an explicit request reference in the same conversation. Two
+ * jobs can have the same name and different owners or instructions. */
+export function requestWorker(request: RequestRef, rows: readonly ChildWorkRow[]): RequestWorker | undefined {
+  if (request.worker?.name && request.worker.threadId) return request.worker;
+  let match: RequestWorker | undefined;
+  for (const row of rows) {
+    if (!row.delegated || !row.threadId || row.chatId !== request.chatId || !row.requests?.includes(request.id)) continue;
+    if (match && match.threadId !== row.threadId) return undefined;
+    match = { jobId: row.id, threadId: row.threadId, name: row.label, title: row.title, parentBotId: row.botId ?? "" };
+  }
+  return match;
+}
+
+/** Keep private fields and the task brief out of a secure request's launcher. */
+export function requestThread(worker: RequestWorker | undefined, privateFields: boolean): string | undefined {
+  if (!worker?.threadId) return undefined;
+  const title = !privateFields && worker.title?.trim();
+  return title || "Thread " + worker.threadId.slice(-8);
+}
+
 /** A request from a helper (including one from an earlier turn) is not a pause of the
  * foreground speaker. Its own launcher still opens the request. Pass only this chat's rows. */
-export function foregroundRequests<T extends { id: string; detached?: boolean }>(
+export function foregroundRequests<T extends { id: string; chatId?: string; detached?: boolean; worker?: RequestWorker }>(
   requests: readonly T[],
-  workers: readonly Pick<ChildWorkRow, "kind" | "requests">[],
+  workers: readonly Pick<ChildWorkRow, "chatId" | "kind" | "requests">[],
 ): readonly T[] {
-  if (!requests.length || !workers.length) return requests;
-  return requests.map(request => !request.detached && workers.some(worker => worker.kind !== "agent" && worker.requests?.includes(request.id))
+  if (!requests.length) return requests;
+  // This copy is only for auto-opening and progress. The form itself reads the live record.
+  return requests.map(request => !request.detached && (request.worker || workers.some(worker =>
+    worker.kind !== "agent" && (!request.chatId || worker.chatId === request.chatId) && worker.requests?.includes(request.id)))
     ? { ...request, detached: true } : request);
 }
 

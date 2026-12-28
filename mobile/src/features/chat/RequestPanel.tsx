@@ -15,6 +15,7 @@ import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { Badge, BotAvatar, Button, DecisionModal, Field, FrostLayer, haptic, ReviewSheet, radius, space, switchColors, T, Tap, useTheme } from "@/ui";
 import { shownText } from "@/ui/shownText";
+import { requestThread, type RequestWorker } from "./childWork";
 import {
   choicesOf,
   countLabel,
@@ -682,8 +683,8 @@ function Unknown({ request, room }: { request: AgentRequest; room: number }) {
  * The card for a bot's request. `count` is how many requests wait in the chat ("1 of 3" beside the
  * heading). `maxHeight` is the most room the card may take; past it, its body scrolls.
  */
-export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal, folded, source, close }: {
-  request: AgentRequest; bot?: Bot; maxHeight: number; count?: number;
+export function RequestPanel({ request, bot, worker = request.worker, maxHeight, count, onFold, onReveal, folded, source, close }: {
+  request: AgentRequest; bot?: Bot; worker?: RequestWorker; maxHeight: number; count?: number;
   onFold?: () => void; folded?: boolean; source?: React.RefObject<ComponentRef<typeof View> | null>;
   onReveal?: () => void; close?: () => void;
 }) {
@@ -708,8 +709,9 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal,
   const danger = kind === "permission" && !request.dispatch && looksDangerous(request);
   const secure = kind === "secure";
   const secureFields = secure ? secureFieldsOf(request) : [];
-  const title = request.group ? `${bot?.name || "Your bot"} asks for ${request.group.items.length} responses`
-    : kind === "permission" ? approvalHeading(request, bot?.name, danger) : heading(kind, bot?.name, danger);
+  const name = worker?.name || bot?.name;
+  const title = request.group ? `${name || "Your bot"} asks for ${request.group.items.length} responses`
+    : kind === "permission" ? approvalHeading(request, name, danger) : heading(kind, name, danger);
   const of = countLabel(count);
   const tone = danger ? "danger" : "accentText";
   // The card's room under its heading.
@@ -744,6 +746,7 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal,
 
   const privateDraft = secure || (kind === "question" && looksSecret(request.title, request.label)) ||
     (kind === "form" && Object.entries(request.schema?.properties ?? {}).some(([key, field]) => isSecretField(key, field)));
+  const thread = requestThread(worker, privateDraft);
   if (folded && privateDraft) return null;
   // Drawn in a page that scrolls, the request is as tall as it needs: a limit would cut off its Respond button.
   const inline = !onFold && !close && !privateDraft;
@@ -758,7 +761,7 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal,
           sink={1}
           hitSlop={0}
           accessibilityRole="button"
-          accessibilityLabel={headerLabel(request, { bot: bot?.name, danger, count })}
+          accessibilityLabel={[headerLabel(request, { bot: name, danger, count }), thread].filter(Boolean).join(" · ")}
           accessibilityHint={foldHint(true)}
           accessibilityState={{ expanded: true }}
           style={{ minHeight: Math.max(52, theme.control.row), flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.lg, paddingRight: space.sm, paddingVertical: space.xs, backgroundColor: danger ? colors.dangerSoft : secure ? colors.infoSoft : undefined }}
@@ -766,6 +769,7 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal,
           {mark}
           <View style={{ flex: 1 }}>
             <T variant="subhead" weight="600" color={tone} numberOfLines={2}>{title}</T>
+            {!!thread && <T variant="footnote" color="muted" numberOfLines={2}>{thread}</T>}
             {!!hostName && <T variant="footnote" color="muted">{hostName}</T>}
           </View>
           {!!of && (
@@ -781,7 +785,7 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal,
         <View style={{ flexShrink: 1 }}>
           {request.group ? <GroupCard key={request.id} request={request} group={request.group} room={room} /> : kind === "permission" || kind === "question" ? (
             <A2uiSurface key={request.id} rich chatId={request.chatId} surface={requestSurface({ ...request, kind })}
-              decision={{ mode: "direct", request, danger, room, bot: bot?.name, onPrivate: () => setSent("Sent privately"), onSent: () => setSent("Sent") }} />
+              decision={{ mode: "direct", request, danger, room, bot: name, onPrivate: () => setSent("Sent privately"), onSent: () => setSent("Sent") }} />
           ) : kind === "form" ? (
             <Form key={request.id} request={request} room={room} onPrivate={() => setSent("Sent privately")} />
           ) : secure && secureFields.length > 0 ? (
@@ -793,7 +797,7 @@ export function RequestPanel({ request, bot, maxHeight, count, onFold, onReveal,
       </View>
   );
   if (onFold) return body;
-  const headingText = [title, hostName, !privateDraft && shownText(request.title)].filter(Boolean).join(" · ");
+  const headingText = [title, thread, hostName, !privateDraft && shownText(request.title)].filter(Boolean).join(" · ");
   if (close) return <DecisionModal framed title={headingText} close={close}>{body}</DecisionModal>;
   if (privateDraft) return <ReviewSheet title={headingText} framed>{body}</ReviewSheet>;
   return <RequestRow.Provider value={headingText}>{body}</RequestRow.Provider>;

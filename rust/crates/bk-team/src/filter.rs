@@ -18,7 +18,7 @@ use bk_base::{Error, Map, Result, Value};
 use regex::Regex;
 
 use crate::{
-    authorize::role_sees_chat,
+    authorize::{member_request, role_sees_chat},
     dynamic::{D, fields_of, find_id, greater, ident, put_defined, spread, spread_without},
     roles::{MEMBER_PREFERENCE_FIELDS, actions_of, allows, role_for, role_limits, visible_d},
     routine_chat::{is_routine_chat, is_unread},
@@ -97,7 +97,10 @@ pub fn owner_approval_chats(live: Option<&Value>) -> HashSet<String> {
         .g("requests")
         .list()
         .iter()
-        .filter(|request| D::of(request).g("kind").is_str("permission") || D::of(request).g("kind").is_str("secure"))
+        .filter(|request| {
+            let request = D::of(request);
+            request.g("kind").is_str("permission") || request.g("kind").is_str("secure") || (request.g("worker").truthy() && request.g("ownerOnly").truthy())
+        })
         .map(|request| ident(D::of(request).g("chatId")))
         .collect()
 }
@@ -893,13 +896,7 @@ pub fn filter_parts(parts: &Value, principal: &Value, team: &Value, extra: &Extr
     // No approval and no secure input reaches a member's device: see `authorize` ("The owner needs to approve that request.").
     out.insert(
         "live".into(),
-        live_for(live, Map::new(), &own_chats, &|request| {
-            let request = D::of(request);
-            own_chats.contains(&ident(request.g("chatId")))
-                && !request.g("ownerOnly").truthy()
-                && !request.g("kind").is_str("permission")
-                && !request.g("kind").is_str("secure")
-        }),
+        live_for(live, Map::new(), &own_chats, &|request| own_chats.contains(&ident(D::of(request).g("chatId"))) && member_request(request, me)),
     );
     out.insert(
         "runs".into(),
@@ -925,7 +922,21 @@ pub fn filter_parts(parts: &Value, principal: &Value, team: &Value, extra: &Extr
     }
     // Subagents and teammate workers ("child-work-v1") go with their parent chat.
     if let Some(child_work) = parts_d.g("childWork").arr() {
-        out.insert("childWork".into(), Value::Array(child_work.iter().filter(|child| own_chats.contains(&ident(D::of(child).g("chatId")))).cloned().collect()));
+        let allowed = D(out.get("live")).g("requests");
+        let children = child_work
+            .iter()
+            .filter(|child| own_chats.contains(&ident(D::of(child).g("chatId"))))
+            .cloned()
+            .map(|mut child| {
+                if D::of(&child).g("delegated").truthy()
+                    && let Some(Value::Array(ids)) = child.get_mut("requests")
+                {
+                    ids.retain(|id| allowed.list().iter().any(|ask| ask.get("id") == Some(id)));
+                }
+                child
+            })
+            .collect();
+        out.insert("childWork".into(), Value::Array(children));
     }
     for name in parts.as_object().map(|fields| fields.keys().cloned().collect::<Vec<_>>()).unwrap_or_default() {
         let chat = after_prefix(&name, "chat:");

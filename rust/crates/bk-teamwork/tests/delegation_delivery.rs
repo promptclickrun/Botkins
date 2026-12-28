@@ -194,12 +194,22 @@ async fn needs_input_tracks_only_the_waiting_worker_without_answering_its_permis
         });
         let f = Fixture::new(engine.clone());
         let sink = listen(&f.ws);
+        f.hub.install(&f.ws, &mut Registry::default());
         let job = start(&f).await;
         until(|| f.ws.asks.views().len() == 1).await;
         let card = f.ws.asks.views().remove(0);
         let id = card.filled("id").unwrap();
         assert_eq!(card.at("preview"), "private preview");
+        assert_eq!(card.at("chatId"), f.chat.as_str());
+        assert_eq!(card.at("worker").at("threadId"), job.at("thread_id"));
+        assert_eq!(card.at("worker").at("jobId"), job.at("job_id"));
+        assert_eq!(card.at("worker").at("name"), "Scout");
+        assert_eq!(f.ws.asks.visible(&f.ws, &f.ws.read()), std::slice::from_ref(&card));
+        let stranger = Responder { person: "someone_else".into(), human: true, ..Responder::host() };
+        assert!(f.ws.asks.respond(&f.ws, id, json!({"action":"approve"}), &stranger).is_err());
+        assert!(f.ws.asks.respond(&f.ws, id, json!({"action":"approve"}), &Responder::host()).is_err());
         assert!(f.ws.asks.of_turn(&f.turn).is_empty());
+        assert!(f.hub.waiting_for_person(&f.ws, &f.turn));
         assert_eq!(f.ws.asks.of_turn(&engine.seen.lock()[0].turn), std::slice::from_ref(&card));
         let other = f.call("delegate_teammate", json!({"teammate":"Scout","message":"other job"})).await.unwrap();
         let other: Value = serde_json::from_str(&other).unwrap();
@@ -220,6 +230,7 @@ async fn needs_input_tracks_only_the_waiting_worker_without_answering_its_permis
         }
         until(|| ready(&f)).await;
         assert!(f.ws.asks.views().is_empty());
+        assert!(!f.hub.waiting_for_person(&f.ws, &f.turn));
         assert!(f.ws.asks.respond(&f.ws, id, json!({"action":"approve"}), &person).is_err());
         finish_parent(&f);
         f.hub.deliver_child(&f.ws, &f.chat);
@@ -292,4 +303,98 @@ async fn a_claimed_result_still_needs_its_original_audience_before_a_model_retry
     assert!(allowed());
     f.ws.set_team(json!({"chats":{(f.chat.clone()):["another-reader"]}}));
     assert!(!allowed());
+}
+
+#[tokio::test]
+async fn parent_and_worker_share_one_question_then_form_and_scope_is_rechecked() {
+    for revoke in [false, true] {
+        let engine = Scripted::new(|seen| {
+            Box::pin(async move {
+                let turn = seen.turn;
+                let ws = turn.workspace().unwrap();
+                let question = json!({"question":"Which variety?", "choices":["Pink", "Blue"]});
+                let answer = ws.asks.question(&ws, &turn, question, &turn.cancel).await?;
+                assert_eq!(answer.at("answer"), "Blue");
+                let form = ws.asks.form(&ws, &turn, json!({"message":"Review details","requestedSchema":{"type":"object"}}), &turn.cancel).await;
+                assert_eq!(form.at("content").at("count"), 2);
+                Ok("confirmed".into())
+            })
+        });
+        let f = Fixture::new(engine.clone());
+        f.hub.install(&f.ws, &mut Registry::default());
+        let sink = listen(&f.ws);
+        let job = start(&f).await;
+        let person = Responder { human: true, local: true, ..Responder::host() };
+        let open = || f.ws.asks.visible(&f.ws, &f.ws.read());
+        until(|| open().len() == 1).await;
+        let card = open().remove(0);
+        let child = engine.seen.lock()[0].turn.clone();
+        assert_eq!(card.at("kind"), "question");
+        assert_eq!(card.at("worker").at("jobId"), job.at("job_id"));
+        assert_eq!(f.ws.asks.of_turn(&child), std::slice::from_ref(&card));
+        let id = card.filled("id").unwrap();
+        let reply = json!({"action":"answer","value":"Blue"});
+        if revoke {
+            f.ws.write().chat_mut(&f.chat).unwrap().session_id = Some("other-chat".into());
+            assert!(open().is_empty());
+            assert!(!f.hub.waiting_for_person(&f.ws, &f.turn));
+            assert!(f.ws.asks.respond(&f.ws, id, reply, &person).is_err());
+            until(|| f.ws.asks.views().is_empty() && child.cancel.is_cancelled()).await;
+            continue;
+        }
+        finish_parent(&f);
+        f.ws.asks.respond(&f.ws, id, reply.clone(), &person).unwrap();
+        until(|| open().iter().any(|c| c.text("kind") == Some("form"))).await;
+        assert!(f.ws.asks.respond(&f.ws, id, reply, &person).is_err());
+        let mut left = open();
+        assert_eq!(left.len(), 1);
+        let form = left.remove(0);
+        assert_eq!(form.at("worker"), card.at("worker"));
+        assert_eq!(f.ws.asks.of_turn(&child), std::slice::from_ref(&form));
+        f.ws.asks.respond(&f.ws, form.filled("id").unwrap(), json!({"action":"accept","content":{"count":2}}), &person).unwrap();
+        until(|| ready(&f)).await;
+        assert!(open().is_empty() && f.ws.asks.of_turn(&child).is_empty());
+        assert!(!f.ws.read().chat(&f.chat).unwrap().messages.iter().any(|msg| msg.text.as_deref().is_some_and(|text| text.contains("Blue"))));
+        f.hub.deliver_child(&f.ws, &f.chat);
+        assert_eq!(sink.results.lock()[0].at("reply"), "confirmed");
+    }
+}
+
+#[tokio::test]
+async fn worker_group_is_claimed_once_and_never_recovered_as_a_parent_group() {
+    let engine = Scripted::new(|seen| {
+        Box::pin(async move {
+            let turn = seen.turn;
+            let ws = turn.workspace().unwrap();
+            let items =
+                ["Variety?", "Quantity?"].map(|question| bk_core::Item { permission: false, request: json!({"question": question, "choices":["A","B"]}) });
+            let replies = ws.asks.stage(&ws, &turn, items.into(), bk_core::Stage::default()).await?;
+            assert_eq!(replies[0].at("answer"), "A");
+            assert_eq!(replies[1].at("answer"), "B");
+            Ok("done".into())
+        })
+    });
+    let f = Fixture::new(engine.clone());
+    f.hub.install(&f.ws, &mut Registry::default());
+    let job = start(&f).await;
+    until(|| f.ws.asks.views().len() == 1).await;
+    let card = f.ws.asks.views().remove(0);
+    let id = card.filled("id").unwrap();
+    assert_eq!(card.at("worker").at("jobId"), job.at("job_id"));
+    assert!(f.ws.read().key("interactionGroups").list("pending").is_empty());
+    let responses: Vec<_> = card
+        .at("group")
+        .list("items")
+        .iter()
+        .zip(["A", "B"])
+        .map(|(item, value)| json!({"requestId": item.at("id"), "action":"answer", "value":value}))
+        .collect();
+    assert_eq!(responses.len(), 2);
+    let person = Responder { human: true, local: true, ..Responder::host() };
+    let submit = json!({"action":"submitGroup","groupId":id,"revision":card.at("group").at("revision"),"responses":responses,"submissionId":"same"});
+    let first = f.ws.asks.respond(&f.ws, id, submit.clone(), &person).unwrap();
+    assert_eq!(f.ws.asks.respond(&f.ws, id, submit, &person).unwrap(), first);
+    until(|| ready(&f)).await;
+    assert!(f.ws.asks.views().is_empty() && !f.hub.waiting_for_person(&f.ws, &f.turn));
+    assert_eq!(engine.seen.lock().len(), 1);
 }

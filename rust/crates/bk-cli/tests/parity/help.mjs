@@ -15,6 +15,22 @@ const DOCK = [
 // So is the Home screen, which follows the avatar animations.
 const HOME = "  " + "appearance.homeScreen".padEnd(34) + "What Home shows in the app's window: your bots' faces, or the Bots list\n" + " ".repeat(36) + "takes: faces | bots\n";
 const WORKER_STATUS = "STATUS is working, waiting on you, waiting for review, waiting for another task, queued, finished, failed or stopped. TIME is how long it worked. The time a task waited isn't in it.";
+// Delegated cards in this host use the existing chat responses. These two
+// commands let a person find the right request and answer a simple question.
+const REQUESTS = [
+  {
+    command: "chats pending", path: ["chats", "pending"],
+    summary: "List pending requests, including those from a chat's workers", usage: "botkins chats pending [--chat <id>]",
+    arguments: [], options: [{ name: "--chat", takes: "id", about: "Only requests for this exact chat id" }],
+    details: "Use a request id with chats approve or chats answer. Open the app for forms, groups and private requests.",
+  },
+  {
+    command: "chats answer", path: ["chats", "answer"],
+    summary: "Answer one pending question at a terminal", usage: "botkins chats answer <request-id>",
+    arguments: [{ name: "request-id", required: true }], options: [],
+    details: "Use the exact id from chats pending. Your answer is read at a terminal. An empty line leaves the question open.",
+  },
+];
 /** What the JavaScript command line says, and what this one says there. */
 const WORDS = [
   ["Checks Node.js, the data folder", "Checks the data folder"],
@@ -32,6 +48,7 @@ const WORDS = [
   ["Count turns by harness ID: botkins, legacy (Botkins legacy), copilot, pi, claude, codex, opencode, an ACP agent ID or unknown", "Count only the turns of one harness, by its ID: botkins, or one that an older version ran (legacy, copilot, pi, claude, codex, opencode, an agent's ID or unknown)"],
   ["steers it live into the assignee's active turn on harnesses that support steering (Botkins, Copilot, native ChatGPT) in arrival order. When idle, between stages, waiting at a gate, or on a harness without live steering, it queues", "steers it live into the assignee's active turn in arrival order. When idle, between stages or waiting at a gate, it queues"],
   ["Search the messages of every chat, on every harness", "Search the messages of every chat"],
+  [/(?=^  approve +Approve or deny a pending request)/m, REQUESTS.map(({ path, summary }) => "  " + path[1].padEnd(18) + summary + "\n").join("")],
   // The Rust list includes tasks and background commands and explains the extra states.
   ["See, message and stop subagents, teammates and MCP tasks", "See, message and stop subagents, teammates, tasks and background commands"],
   ["List the workers that run now or ended lately", "List the workers and background commands that work now or ended lately"],
@@ -53,7 +70,7 @@ const words = (text) => WORDS.reduce((said, [js, here]) => (typeof js === "strin
 const left = (item) => item?.name === "pi" || item?.name === "--exposure" || item?.command === "preferences harnesses";
 const ours = (value) => {
   if (typeof value === "string") return words(value);
-  if (Array.isArray(value)) return value.filter((item) => !left(item)).map(ours);
+  if (Array.isArray(value)) return value.filter((item) => !left(item)).flatMap(item => item?.command === "chats approve" ? [...REQUESTS, ours(item)] : [ours(item)]);
   if (value?.command === "workers list" && !("details" in value)) return ours({ ...value, details: WORKER_STATUS });
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, ours(item)]));
   return value;

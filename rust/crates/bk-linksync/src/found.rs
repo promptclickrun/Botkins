@@ -47,7 +47,7 @@ impl<'a> Found<'a> {
             "bot" => state.bot(id).map(|bot| Value::Object(bot.to_map())),
             "chat" => state.chat(id).map(|chat| Value::Object(self.engine.chat_shown(self.ws, state, chat))),
             "run" => state.run(id).map(|run| self.engine.run_shown(self.ws, run)),
-            "request" => self.ws.asks.views().into_iter().find(|ask| ask.text("id") == Some(id)),
+            "request" => self.ws.asks.visible(self.ws, state).into_iter().find(|ask| ask.text("id") == Some(id)),
             "scriptCommand" => state.key("skills").at("scripts").as_object()?.contains_key(id).then_some(Value::Bool(true)),
             "mcpServer" => self.shown("mcpServers", id),
             "card" => self.shown("board", id),

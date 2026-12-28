@@ -15,6 +15,22 @@ botkins workers stop JOB_ID
 
 The thread ID follows the conversation. Each follow-up starts a new job unless the worker takes the message live. To stop one job, use that job's ID. A stopped job leaves the thread and its history available subject to access checks.
 
+## Resolve requests from the main chat
+
+Stay in the chat that started the work. A specialist can ask you a question or request approval there. Each card shows its specialist and thread. Open the card to answer, approve or deny. You can also use the card in that worker’s thread. Both places show the same request. Answering in either place removes it from both and resumes the waiting job. Other requests stay open, even when they came from the same bot. Sending an ordinary chat message does not answer a pending card.
+
+The primary agent gets a reminder while a worker needs you. The agent can point you to the card. It cannot make the decision for you. The request and your answer stay out of the reminder. The worker can still use the answer in the work it returns. Private entry, grouped requests and forms retain their full in-app review. Use the required device when a card asks for one.
+
+At a terminal, use the request ID, which identifies one decision rather than a whole chat, job or thread.
+
+```sh
+botkins chats pending --chat CHAT_ID
+botkins chats answer QUESTION_REQUEST_ID
+botkins chats approve PERMISSION_REQUEST_ID
+```
+
+A question stays with its waiting specialist until you answer, dismiss or stop the work. Reconnecting to the running host reopens outstanding requests. A host crash can interrupt a worker. An interrupted job cannot turn its old approval into permission for a new job. In a channel that cannot authenticate an approval, open the request in Botkins.
+
 ## What an agent sees
 
 When the conversation can receive callbacks, its named-agent tool is `delegate_teammate`. A start defaults to a new independent thread. A local specialist has its own model, instructions, tools, memory and thread history. The caller sends only the brief and retains its own chat transcript. Include the facts and the expected output in the brief.
@@ -26,7 +42,7 @@ When the conversation can receive callbacks, its named-agent tool is `delegate_t
 | Continue | `{"action":"continue","thread_id":"…","message":"Check the second milestone too"}` |
 | Cancel | `{"action":"cancel","job_id":"…"}` |
 
-A successful local start returns a `thread_id`, `job_id`, teammate and status after the host saves the job. The caller can keep working or finish its turn. Inspect can show `needs_input` while an approval is outstanding. Answer the approval in the originating chat. There is no need to poll. Completion, failure and cancellation use the existing child-work queue. An idle caller gets a follow-up turn. A busy caller receives it after its active turn. The host checks the original identity, chat, fork, audience, project, authorization and policy before sharing work. A revoked or changed scope can make the thread unavailable.
+A successful local start returns a `thread_id`, `job_id`, teammate and status after the host saves the job. The caller can keep working or finish its turn. Inspect can show `needs_input` while an approval is outstanding. Direct the person to the request in the originating chat or specialist thread. There is no need to poll. Completion, failure and cancellation use the existing child-work queue. An idle caller gets a follow-up turn. A busy caller receives it after its active turn. The host checks the original identity, chat, fork, audience, project, authorization and policy before sharing work. A revoked or changed scope can make the thread unavailable.
 
 Use `session` only to select an initial scope. Omit it or choose `fresh` for separate threads, including simultaneous requests to the same bot. An explicit `chat`, `task`, `epic` or `project` can reuse a permitted session. Continue uses the thread ID and resolves the specialist on the host. A restart can deliver a pending result. A job interrupted before completion is reported as failed instead of automatically running its actions again.
 

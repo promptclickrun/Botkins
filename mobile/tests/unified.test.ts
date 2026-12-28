@@ -8,6 +8,7 @@ import { mergeUsageReports } from "../src/features/usage/view";
 import type { BotTask, Parts, Run } from "../src/link/types";
 import { isStepCoveredByRail } from "../src/features/chat/activityModel";
 import { buildTaskHandoffRail } from "../src/features/chat/agentRailModel";
+import { requestsForWorker } from "../src/features/chat/childWork";
 import {
   buildUnifiedHostsStatus,
   combineMergedSpaceContent,
@@ -223,6 +224,35 @@ test("a section on a second computer scopes its agent choices and matching chats
   }, "remote", "Studio", "primary");
   assert.deepEqual(secondary.chatSections, [{ id: scopeId("remote", "s"), name: "Work", filters: { keywords: ["launch"], botIds: [scopeId("remote", "b")] } }]);
   assert.deepEqual((secondary.chats as { matchedSectionIds: string[] }[])[0]!.matchedSectionIds, [scopeId("remote", "s")]);
+});
+
+test("two computers can have identical worker and decision IDs without sharing answers", () => {
+  const row = { id: "job", threadId: "thread", delegated: true, chatId: "chat", runId: "run", botId: "parent", workerBotId: "bot", requests: ["r"] };
+  const worker = { jobId: row.id, threadId: row.threadId, name: "Rowan", parentBotId: row.botId };
+  const incoming = { childWork: [row], live: { requests: [{ id: "r", chatId: "chat", botId: "bot", worker }] } };
+  const hosts = ["a", "b"].map((id): PooledHostSnapshot => ({
+    pairing: { serverId: id, name: id } as PooledHostSnapshot["pairing"], link: "online", synced: true,
+    parts: scopePartsForHost(incoming, id, id, "a"),
+  }));
+  const merged = mergeUnifiedParts(hosts, "a", "b");
+  const [one, two] = merged.childWork!;
+  assert.deepEqual(requestsForWorker(merged.live?.requests, one!).map(r => r.id), ["r"]);
+  const pending = requestsForWorker(merged.live?.requests, two!);
+  assert.deepEqual(pending.map(r => r.id), [scopeId("b", "r")]);
+  assert.equal(pending[0]?.worker?.parentBotId, scopeId("b", "parent"));
+  assert.deepEqual(rescopeMobileResult("childWorkDetail", row, "b", "a"), two);
+  assert.equal(two!.workerBotId, scopeId("b", "bot"));
+  assert.equal(two!.id, row.id);
+  assert.equal(two!.threadId, row.threadId);
+  const ctx = { primaryId: "a", settingsHostId: "b", poolIds: ["a", "b"] };
+  const answer = { action: "answer", value: scopeId("b", "answer") };
+  assert.deepEqual(routeMobileCall("respond", [pending[0]!.id, answer], ctx), { kind: "single", hostId: "b", args: ["r", answer] });
+  for (const method of ["childWorkDetail", "messageWorker", "stopHelper"]) {
+    const args = method === "messageWorker" ? [row.id, answer.value] : [row.id];
+    assert.deepEqual(routeMobileCall(method, [one!.chatId, ...args], ctx), { kind: "single", hostId: "a", args: ["chat", ...args] });
+    assert.deepEqual(routeMobileCall(method, [two!.chatId, ...args], ctx), { kind: "single", hostId: "b", args: ["chat", ...args] });
+    assert.equal(routeMobileCall(method, [scopeId("missing", "chat"), ...args], ctx).kind, "unavailable");
+  }
 });
 
 test("only the owning chat selects the computer for an MCP App, never the page's arguments", () => {

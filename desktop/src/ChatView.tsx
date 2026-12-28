@@ -156,7 +156,7 @@ import { UpdateList, UpdatesPanel } from "./ChatUpdates";
 import { CHAT_UPDATES_CAP, chatUpdates, deliveryName, panelUpdates, tucksUpdates, updatesLabel } from "./shared/chatUpdates";
 import { NOTHING_WAITS, type WaitingCount } from "./shared/faceAttention";
 import { AGENTS_LIST, OpenWorkerChat, showsWorkers } from "./ChildWork";
-import { backgroundLabel, backgroundOf, foregroundRequests, workersOf, workOf, type ChildWorkRow } from "./shared/childWork";
+import { backgroundLabel, backgroundOf, chatRequests, foregroundRequests, requestWorker, workersOf, workOf, type ChildWorkRow } from "./shared/childWork";
 import { foregroundStep, teammateThreads } from "./shared/contextRail";
 import ComputerScreen from "./ComputerScreen";
 import { chatDefault, ModelBadge, modelLabel, useDefaultProvider } from "./ModelPicker";
@@ -714,7 +714,7 @@ function ChatViewBody({
   };
   const latest = chat.main ? chatRuns.find(run => run.forkId === chat.activeFork) : chatRuns[0];
   // A question whose turn went on without an answer waits behind the ones a turn is waiting on, and is not "waiting" for the turn.
-  const requests = state.requests.filter((r) => r.chatId === chat.id).sort((a, b) => Number(!!a.detached) - Number(!!b.detached));
+  const requests = chatRequests(state.requests, chat.id).sort((a, b) => Number(!!a.detached) - Number(!!b.detached));
   const todos = sessionTodos(latest?.todos, chat.todos ?? chatRuns.find((run) => run.todos)?.todos) ?? [];
   const hasTodos = showTodoPill(todos, latest?.status);
   // Each turn's messages, by turn: the same list for a turn while its messages are the same, so its row holds still.
@@ -3110,6 +3110,7 @@ function ChatViewBody({
           <RequestPanel
             key={request.id}
             req={request}
+            worker={requestWorker(request, chatWorkers)}
             count={requests.length}
             bot={state.bots.find((b) => b.id === request.botId)?.name ?? bot.name}
             botInfo={state.bots.find((b) => b.id === request.botId) ?? bot}

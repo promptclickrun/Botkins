@@ -209,6 +209,8 @@ pub fn decide(event: &Value, inputs: &Inputs) -> Option<Value> {
             };
             let body = if request.text("kind") == Some("secure") {
                 "Open Botkins for secure input.".to_owned()
+            } else if crate::cards::private_worker(request) {
+                "Open Botkins to respond.".to_owned()
             } else {
                 or(line(request.at("title")), "Open Botkins to respond.")
             };

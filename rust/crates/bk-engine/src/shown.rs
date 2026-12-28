@@ -283,7 +283,9 @@ impl TurnEngine {
         // The people named with "@" in the last minutes, for the alerts of their phones.
         let engine = self.clone();
         registry.show("mentions", &["chats"], move |_, _| Value::Array(engine.recent_mentions()));
-        registry.show("requests", &["asks"], move |ws, _| Value::Array(ws.asks.views()));
+        registry.show("requests", &["asks", "team", "bots", "settings", "projects", "hostToolPolicy", "toolPolicies", "chats", "tasks"], move |ws, state| {
+            Value::Array(ws.asks.visible(ws, state))
+        });
         registry.show("replyLimits", &["settings"], move |_, state| bk_core::work::reply_limits(state.settings(), bk_core::work::replies_env().as_deref()));
     }
 }

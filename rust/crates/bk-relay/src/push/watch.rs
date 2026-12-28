@@ -14,7 +14,7 @@ use bk_team::{
     task_roles::TaskContext,
 };
 
-use super::build::{ActivityOptions, AlertOptions, activity_state, is_creator_reviewed_worker_run};
+use super::build::{ActivityOptions, AlertOptions, activity_for, is_creator_reviewed_worker_run};
 use super::{ACTIVITY_GAP_MS, ACTIVITY_LINGER_MS, ACTIVITY_STALE_S, ACTIVITY_TYPE, Held, Item, Last, Push, PushHost, Stamp, UNSEEN_FINISH_MS, person_of};
 use crate::cards::{ALL_CARD, BOT_NAME_MAX, ask_detail, default_look};
 use crate::text::{TEXT, banner_line, clip_text_of, coerce};
@@ -303,6 +303,9 @@ impl<H: PushHost> Push<H> {
                 continue;
             }
             let owner_only = request.truthy("ownerOnly") || matches!(request.text("kind"), Some("permission" | "secure"));
+            if device.filled("memberId").is_some_and(|person| !bk_team::authorize::member_request(request, person)) {
+                continue;
+            }
             if if owner_only { device.truthy("memberId") } else { !self.may_see_chat(device, chat) } {
                 continue;
             }
@@ -312,7 +315,7 @@ impl<H: PushHost> Push<H> {
             }
             let record = self.record_of(device);
             let previews = record.at("prefs").truthy("previews");
-            let line = if previews { line_of(request.get("title")) } else { String::new() };
+            let line = if previews && !crate::cards::private_worker(request) { line_of(request.get("title")) } else { String::new() };
             let text = if line.is_empty() { "Open Botkins to answer.".to_owned() } else { line };
             // What the notification's buttons are. With previews off they would show the bot's words, so the notification only opens the app.
             let content = fields(vec![
@@ -596,7 +599,7 @@ impl<H: PushHost> Push<H> {
                 let key = format!("{device_id}:{chat_id}");
                 let activity = record.at("activities").filled(&chat_id).map(str::to_owned);
                 if let Some(activity) = activity {
-                    let done = activity_state(state, &chat_id, Some(run), record.at("prefs").truthy("previews"), self.now());
+                    let done = activity_for(state, &chat_id, Some(run), record.at("prefs").truthy("previews"), self.now(), device.filled("memberId"));
                     let now = self.now();
                     self.sent.insert(key.clone(), Last { at: now, text: js::stringify(&done), over: Some(true), ..Default::default() });
                     let item = self.activity(
@@ -802,7 +805,7 @@ impl<H: PushHost> Push<H> {
                             "eyes": or("eyes", "oval".into()),
                             "colors": or("colors", Value::Array(Vec::new())),
                         },
-                        "content-state": activity_state(state, &chat_id, Some(run), record.at("prefs").truthy("previews"), now),
+                        "content-state": activity_for(state, &chat_id, Some(run), record.at("prefs").truthy("previews"), now, device.filled("memberId")),
                         "stale-date": now.div_euclid(1000) + ACTIVITY_STALE_S,
                         "alert": {"title": name, "body": "Working on it"},
                     }})),
@@ -824,7 +827,7 @@ impl<H: PushHost> Push<H> {
             if !record.at("prefs").truthy("activities") {
                 continue;
             }
-            let next = activity_state(state, &chat_id, Some(run), record.at("prefs").truthy("previews"), self.now());
+            let next = activity_for(state, &chat_id, Some(run), record.at("prefs").truthy("previews"), self.now(), device.filled("memberId"));
             let key = format!("{device_id}:{chat_id}");
             let text = js::stringify(&next);
             let last = self.sent.get(&key);

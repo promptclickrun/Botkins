@@ -19,6 +19,7 @@ import type {
   ChatDetail,
   ChatSection,
   ChatSummary,
+  ChildWork,
   DeviceAsk,
   Live,
   MergedSpaceSource,
@@ -311,6 +312,20 @@ export function scopeReasoningView(view: ReasoningView, hostId: string, primaryI
   };
 }
 
+// Job and thread IDs belong to the chat. Its decisions, like live.requests,
+// need the computer's prefix so a sibling on another computer cannot match.
+function scopeWorker(row: ChildWork, s: (id: string) => string): ChildWork {
+  return {
+    ...row,
+    chatId: s(row.chatId),
+    runId: s(row.runId),
+    ...(row.botId && { botId: s(row.botId) }),
+    ...(row.workerBotId && { workerBotId: s(row.workerBotId) }),
+    ...(row.taskId && { taskId: s(row.taskId) }),
+    ...(row.requests && { requests: row.requests.map(s) }),
+  };
+}
+
 export function scopePartsForHost(
   incoming: Record<string, unknown>,
   hostId: string,
@@ -369,6 +384,8 @@ export function scopePartsForHost(
       }));
     } else if (name === "runs" && Array.isArray(value)) {
       out.runs = (value as RunSummary[]).map((r) => ({ ...scopeRun(r, hostId, primaryId), ...tag }));
+    } else if (name === "childWork" && Array.isArray(value)) {
+      out.childWork = (value as ChildWork[]).map(row => scopeWorker(row, s));
     } else if (name === "live" && value && typeof value === "object") {
       const live = value as Live;
       const scopeMap = <V>(rec: Record<string, V> | undefined): Record<string, V> => {
@@ -402,6 +419,7 @@ export function scopePartsForHost(
           id: s(r.id),
           chatId: s(r.chatId),
           botId: s(r.botId),
+          ...(r.worker && { worker: { ...r.worker, parentBotId: s(r.worker.parentBotId) } }),
           ...tag,
         })),
         active: (live.active ?? []).map((cid) => s(cid)),
@@ -583,6 +601,7 @@ export function mergeUnifiedParts(
   const chatSections: ChatSection[] = [];
   const chats: ChatSummary[] = [];
   const runs: RunSummary[] = [];
+  const childWork: ChildWork[] = [];
   const tasks: BotTask[] = [];
   const workflows: Workflow[] = [];
   const workflowRuns: WorkflowRun[] = [];
@@ -624,6 +643,7 @@ export function mergeUnifiedParts(
     if (p.chatSections) chatSections.push(...p.chatSections);
     if (p.chats) chats.push(...p.chats);
     if (p.runs) runs.push(...p.runs);
+    if (p.childWork) childWork.push(...p.childWork);
     if (p.tasks) tasks.push(...p.tasks);
     if (p.workflows) workflows.push(...p.workflows);
     if (p.workflowRuns) workflowRuns.push(...p.workflowRuns);
@@ -679,6 +699,7 @@ export function mergeUnifiedParts(
   merged.chatSections = chatSections;
   merged.chats = chats;
   merged.runs = runs;
+  merged.childWork = childWork;
   merged.tasks = tasks;
   merged.workflows = workflows;
   merged.workflowRuns = workflowRuns;
@@ -1206,6 +1227,8 @@ export function scopeChannelAnswer(method: string, result: any, s: (id: string) 
 }
 
 const FIRST_ID_ONLY_ROUTED_METHODS = new Set([
+  // The chat selects the computer. Job IDs and user messages are opaque.
+  "childWorkDetail", "messageWorker", "stopHelper",
   "botProfile", "setBotProfile", ...PERSONALITY_CALLS,
   "changeChatGoal",
   "chat.saveWidget",
@@ -1680,6 +1703,7 @@ export function routeMobileCall(
 export function rescopeMobileResult<T>(method: string, result: T, hostId: string, primaryId: string | null): T {
   if (!result || hostId === primaryId) return result;
   const s = (id: string) => idForHost(hostId, id, primaryId);
+  if (method === "childWorkDetail") return scopeWorker(result as unknown as ChildWork, s) as T;
   if (CHANNEL_WORK_METHODS.includes(method)) return scopeChannelAnswer(method, result, s) as T;
   if (typeof result === "string") {
     return (STRING_ID_METHODS.has(method) ? s(result) : result) as unknown as T;

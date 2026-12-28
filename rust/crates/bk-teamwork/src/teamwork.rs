@@ -819,7 +819,14 @@ impl Hub {
         if let Some(effort) = model.as_ref().and_then(|model| model.filled("reasoningEffort")) {
             agent.insert("reasoningEffort".into(), effort.into());
         }
-        let view = holder.as_ref().map(|holder| self.helper_view(&chat, &helper, holder, selection.as_ref(), &policy));
+        let view = holder.as_ref().map(|holder| {
+            let mut view = self.helper_view(&chat, &helper, holder, selection.as_ref(), &policy);
+            if delegated {
+                view.extra.put("delegatedWorker", true);
+                view.extra.put("extraInstructions", "\n\nWork independently on this brief. Reply to the teammate who asked. If a decision is essential, use ask_person when available. The person can answer in the original chat or your thread. Do not ask for secrets or request approval through free text. You cannot delegate to another teammate.");
+            }
+            view
+        });
         let child = self.begin_child(
             ws,
             &Parent::of(turn),

@@ -29,7 +29,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    call::{CallHost, CallOptions, Floor, IDLE, Sending, Told, View, VoiceCall, Waiting, ask_wait, asks_of, call_instructions, call_tools, is_update},
+    call::{CallHost, CallOptions, Floor, IDLE, Sending, Told, View, VoiceCall, Waiting, ask_wait, asks_for_person, call_instructions, call_tools, is_update},
     history::VoiceTurns,
     live::{About, LiveRequest, Preview, PreviewRequest},
     providers::{Reading, Recording, Spoken},
@@ -961,7 +961,8 @@ impl CallHost for Holder {
         if self.member().is_some_and(|member| !ws.people(&state).in_chat(&self.chat, member)) {
             return;
         }
-        let asks = asks_of(&ws.asks.views(), &self.chat, self.author.is_some());
+        let member = self.author.as_ref().map(|_| self.member().unwrap_or_default());
+        let asks = asks_for_person(&ws.asks.visible(&ws, &state), &self.chat, member);
         // What the apps are shown of the turns that run: a quiet reaction to an emoji is not work the person knows of.
         let shown = |name: &str| ws.registry().shown().iter().find(|shown| shown.name == name).map(|shown| (shown.make)(&ws, &state));
         let turn = ws.active.get(&self.chat);

@@ -600,6 +600,12 @@ pub trait Children: Send + Sync {
 }
 
 pub trait Teammates: Send + Sync {
+    /// Display metadata for the actual, still-authorized owner of a worker card.
+    /// None for ordinary turns. Reject stale worker turns before sharing or answering.
+    fn request_worker(&self, _ws: &Workspace, _state: &State, _turn: &Arc<Turn>) -> Result<Option<Value>> {
+        Ok(None)
+    }
+
     /// Recheck the named helper and caller of a saved result, including after a restart.
     fn allows_delegated_result(&self, _ws: &Workspace, _state: &State, _turn: &Arc<Turn>, _run: &Run) -> bool {
         false

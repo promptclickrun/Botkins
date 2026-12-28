@@ -3,7 +3,7 @@
 use crate::args::Opt;
 use crate::tree::Node;
 use crate::{
-    commands::workspace::approval_action,
+    commands::workspace::{approval_action, question_answer, worker_label},
     context::Context,
     input::{confirm, read_all},
     jsv::{self, field, get, items, show, yes},
@@ -33,6 +33,11 @@ pub fn commands() -> Vec<(&'static str, Node)> {
                 ("search", Node::leaf("Search the messages of every chat", "botkins chats search <words>… [--bot <bot>] [--chat <chat>] [--since <date>] [--before <date>] [--role user|assistant] [--limit <n>]", chats_search)
                     .options(vec![Opt::text("bot", "bot", "Only this bot's chats"), Opt::text("chat", "chat", "Only this chat"), Opt::text("since", "date", "Only messages from this ISO 8601 date on"), Opt::text("before", "date", "Only messages before this ISO 8601 date"), Opt::text("role", "user|assistant", "Only the person's messages, or only the bots'"), Opt::text("limit", "n", "How many results (1 to 30, default 10)")])
                     .details("Every word must appear in a message; put a phrase in quotes to keep it whole. Results are best and newest first, with the chat, the message's index and a snippet.")),
+                ("pending", Node::leaf("List pending requests, including those from a chat's workers", "botkins chats pending [--chat <id>]", chats_pending)
+                    .options(vec![Opt::text("chat", "id", "Only requests for this exact chat id")])
+                    .details("Use a request id with chats approve or chats answer. Open the app for forms, groups and private requests.")),
+                ("answer", Node::leaf("Answer one pending question at a terminal", "botkins chats answer <request-id>", chats_answer)
+                    .details("Use the exact id from chats pending. Your answer is read at a terminal. An empty line leaves the question open.")),
                 ("approve", Node::leaf("Approve or deny a pending request by chat id, node-job id or request id", "botkins chats approve <id>", chats_approve)),
                 ("show", Node::leaf("Show one chat", "botkins chats show <chat>", chats_show)),
                 ("goal", Node::leaf("Show or change the goal of one chat", "botkins chats goal <chat> [show|start|edit|pause|resume|stop] [--title <title>] [--description <text>] [--link <url>]… [--yes]", chats_goal)
@@ -376,6 +381,9 @@ fn worker_text(child: &Value) -> String {
     let thread = get(child, "threadId").and_then(Value::as_str).filter(|_| yes(get(child, "delegated")));
     if thread.is_some() {
         lines.push(Some(format!("Thread: {}", safe(get(child, "threadId")))));
+        for id in items(get(child, "requests")) {
+            lines.push(Some(format!("Pending request {}  (botkins chats pending --chat {})", safe(Some(id)), safe(get(child, "chatId")))));
+        }
         lines.push(yes(get(child, "title")).then(|| format!("Title: {}", safe(get(child, "title")))));
         for message in items(get(child, "messages")) {
             let speaker = if get(message, "role").and_then(Value::as_str) == Some("assistant") {
@@ -569,6 +577,47 @@ fn chats_search(context: &mut Context) -> Result<i32> {
     Ok(Exit::OK)
 }
 
+fn chats_pending(context: &mut Context) -> Result<i32> {
+    if !context.args.is_empty() {
+        return Err(usage("Use --chat <id> to see one chat's pending requests."));
+    }
+    let mut pending = context.call("interactions.list", [])?;
+    if let Some(chat) = context.opt("chat") {
+        let rows = pending.as_array_mut().ok_or_else(|| CliError::new("The service did not return a list of requests."))?;
+        rows.retain(|entry| get(entry, "chatId").and_then(Value::as_str) == Some(chat));
+    }
+    context.print_with(&pending, |pending| {
+        let rows = items(Some(pending))
+            .iter()
+            .map(|entry| {
+                let kind = if yes(get(entry, "appOnly")) { "open app".to_owned() } else { safe(get(entry, "kind")) };
+                vec![safe(get(entry, "id")), safe(get(entry, "chatId")), worker_label(entry).unwrap_or_default(), kind, safe(get(entry, "title"))]
+            })
+            .collect::<Vec<_>>();
+        if rows.is_empty() {
+            return "No pending requests.".to_owned();
+        }
+        table(&["REQUEST", "CHAT", "WORKER", "KIND", "TITLE"], &rows)
+    });
+    Ok(Exit::OK)
+}
+
+fn chats_answer(context: &mut Context) -> Result<i32> {
+    let id = one(context, "Give the request id from botkins chats pending.")?;
+    let pending = context.call("interactions.list", [])?;
+    let mut matches = items(Some(&pending)).iter().filter(|entry| get(entry, "id").and_then(Value::as_str) == Some(id.as_str()));
+    let Some(request) = matches.next().filter(|entry| get(entry, "kind").and_then(Value::as_str) == Some("question") && !id.is_empty()) else {
+        return Err(usage("No pending question has that request id. Use botkins chats pending."));
+    };
+    if matches.next().is_some() {
+        return Err(usage("More than one request has this id. Open Botkins to respond."));
+    }
+    let answer = question_answer(context, request)?;
+    let result = context.call("chat.respond", [json!(id), answer])?;
+    context.print(&result, "Answer sent.");
+    Ok(Exit::OK)
+}
+
 fn chats_approve(context: &mut Context) -> Result<i32> {
     let target = one(context, "Give the chat id, node-job id or request id.")?;
     // A pending list that can't be had is no reason to stop: the chat itself can say.
@@ -580,7 +629,13 @@ fn chats_approve(context: &mut Context) -> Result<i32> {
             || (yes(get(entry, "nodeJob")) && text("chatId") == Some(format!("node-job-{target}").as_str()))
     };
     let listed = pending.as_ref().and_then(Value::as_array);
-    let mut request: Option<Value> = listed.and_then(|list| list.iter().find(matches).cloned());
+    // A chat can have simultaneous cards from several workers. Never choose
+    // a sibling by position, including when a noninteractive caller denies.
+    let mut candidates = items(pending.as_ref()).iter().filter(matches);
+    let mut request = candidates.next().cloned();
+    if candidates.next().is_some() {
+        return Err(usage("Several requests match. Use the exact request id from botkins chats pending."));
+    }
     if request.is_none() && !target.starts_with("node-job-") {
         match context.call("chat.read", [json!(target)]) {
             Ok(view) => request = get(&view, "request").cloned(),

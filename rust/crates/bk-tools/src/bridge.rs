@@ -183,9 +183,12 @@ impl Bridge {
         stage_id: Option<String>,
         restoring: Option<&Value>,
     ) -> Result<Vec<Prepared>> {
+        let delegate = self.turn.child_id.is_some()
+            && restoring.is_none()
+            && matches!(self.ws.teammates().request_worker(&self.ws, &self.ws.read(), &self.turn), Ok(Some(_)));
         let allowed = self.turn.sender.author.is_none()
-            && self.turn.child_id.is_none()
-            && self.turn.with_chat(&self.ws, |chat| !chat.extra.truthy("helper") && !chat.extra.truthy("channel"));
+            && (delegate
+                || (self.turn.child_id.is_none() && self.turn.with_chat(&self.ws, |chat| !chat.extra.truthy("helper") && !chat.extra.truthy("channel"))));
         if !allowed {
             return Ok(Vec::new());
         }
@@ -197,7 +200,7 @@ impl Bridge {
             let args = call.at("args");
             let args = if args.is_null() { json!({}) } else { args.clone() };
             let Some(scope) = tool.about.get(INTERACTION_SCOPE).and_then(Value::as_str).filter(|scope| !scope.is_empty()) else { break };
-            if scopes.iter().any(|seen| seen == scope) || !args.is_object() {
+            if (delegate && scope != "question") || scopes.iter().any(|seen| seen == scope) || !args.is_object() {
                 break;
             }
             if scope == "question" && bk_talk::ask::private_question(&bk_talk::ask::question_view(&args)) {

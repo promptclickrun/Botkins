@@ -35,6 +35,8 @@ import {
   waitingReasonWords,
   foldsInThreads,
   workerTitle,
+  requestsForWorker,
+  requestWorker,
   workerHistory,
   workerSpecWords,
   workerStatusWords,
@@ -591,7 +593,7 @@ function WorkerDetailBody({ state, row, back }: { state: State; row: ChildWorkRo
   const { stop, node, error, stopping } = useStopWorker();
   const parent = state.chats.find((c) => c.id === row.chatId);
   const parentBot = state.bots.find((b) => b.id === (row.botId ?? parent?.botId));
-  const requests = state.requests.filter((r) => row.requests?.includes(r.id));
+  const requests = requestsForWorker(state.requests, row);
   const parentName = parentBot?.name ?? "The bot";
   const effort = reasoningWords(row.reasoningEffort);
   const steps = detail?.log ?? [];
@@ -644,7 +646,7 @@ function WorkerDetailBody({ state, row, back }: { state: State; row: ChildWorkRo
             ))}
             {requests.map((req) => (
               <li key={req.id} className="cw-ev request">
-                <RequestPanel req={req} count={1} bot={row.label} />
+                <RequestPanel req={req} count={1} bot={row.label} worker={requestWorker(req, [row])} />
               </li>
             ))}
             {detail && working && !requests.length && (

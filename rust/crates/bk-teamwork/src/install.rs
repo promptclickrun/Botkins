@@ -106,6 +106,10 @@ impl Children for Teamwork {
 }
 
 impl Teammates for Teamwork {
+    fn request_worker(&self, ws: &Workspace, state: &State, turn: &Arc<Turn>) -> Result<Option<Value>> {
+        self.0.request_worker(ws, state, turn)
+    }
+
     fn allows_delegated_result(&self, ws: &Workspace, state: &State, turn: &Arc<Turn>, run: &Run) -> bool {
         self.0.allows_delegated_result(ws, state, turn, run)
     }
@@ -171,7 +175,7 @@ impl Hub {
         let hub = self.clone();
         registry.show(
             "childWork",
-            &["runs", "chats", "bots", "tasks", "childWork", "team", "settings", "projects", "hostToolPolicy", "toolPolicies"],
+            &["runs", "chats", "bots", "tasks", "childWork", "team", "settings", "projects", "hostToolPolicy", "toolPolicies", "asks"],
             move |ws, state| Value::Array(hub.child_work_list(ws, state, now_ms())),
         );
         let hub = self.clone();
@@ -187,9 +191,15 @@ impl Hub {
         registry.says("team", move |prompting| hub.brief(prompting.ws, prompting.state, prompting.bot, prompting.chat));
         // Activity changes all the time, so it stays out of the roster and the tools that a session keeps.
         let hub = self.clone();
-        registry.adds("teamHint", move |sending| match hub.active_hint(sending.ws, sending.turn) {
-            hint if hint.is_empty() => hint,
-            hint => format!("\n\n{hint}"),
+        registry.adds("teamHint", move |sending| {
+            let mut hint = hub.active_hint(sending.ws, sending.turn);
+            if !hint.is_empty() {
+                hint.insert_str(0, "\n\n");
+            }
+            if hub.waiting_for_person(sending.ws, sending.turn) {
+                hint.push_str("\n\n[Botkins: A specialist is waiting for the person. Direct them to the pending request in this chat or the specialist thread. Never answer, approve, or request secrets on their behalf.]");
+            }
+            hint
         });
         let hub = self.clone();
         registry.says("subagents", move |prompting| {

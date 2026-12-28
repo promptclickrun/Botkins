@@ -256,6 +256,16 @@ pub fn member_in_chat(team: &Value, chat: &Value, person: &str) -> bool {
     in_chat_d(D::of(team), D::of(chat), person) && (person == OWNER || role_sees_chat(D(crate::roles::role_of_member(team, person)), D::of(chat)))
 }
 
+/// In addition to the usual role and chat checks, a worker's question is for the
+/// person who delegated the work. An absent author means it is the owner's.
+pub fn member_request(request: &Value, person: &str) -> bool {
+    let request = D::of(request);
+    !request.g("ownerOnly").truthy()
+        && !request.g("kind").is_str("permission")
+        && !request.g("kind").is_str("secure")
+        && (!request.g("worker").truthy() || (!person.is_empty() && request.g("askedBy").g("memberId").is_str(person)))
+}
+
 fn is_mark_read_only(patch: D) -> bool {
     // Marking a chat or its updates seen asks for no more than seeing the chat.
     patch.obj().is_some_and(|fields| fields.len() == 1 && (fields.get("unread") == Some(&Value::Bool(false)) || fields.contains_key("updatesSeenAt")))
@@ -905,6 +915,9 @@ pub fn authorize(principal: &Value, team: &Value, method: &str, args: &[Value], 
     // owner answers one. The cut in `filter_parts` holds the same line.
     if request.truthy() && (request.g("ownerOnly").truthy() || request.g("kind").is_str("permission") || request.g("kind").is_str("secure")) {
         return "The owner needs to approve that request.";
+    }
+    if request.0.is_some_and(|request| !member_request(request, me)) {
+        return "That request is no longer available.";
     }
     if method == "setBotFlags" && !crate::views::shared_bot_flags(args.get(1)).is_empty() && !allows(perms, "agents", "manage") {
         return "Your team role can't do that.";

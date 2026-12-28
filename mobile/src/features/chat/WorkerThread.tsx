@@ -27,7 +27,7 @@ import { hostOfId } from "@/state/unified";
 import { Badge, Button, EmptyState, IconButton, Page, radius, space, T, Tap, useOnShow, useTheme } from "@/ui";
 import { faceColors } from "../../../../desktop/src/shared/face";
 import { sendColors } from "../../../../desktop/src/shared/faceTokens";
-import { isWorking, kindWords, modelWords, reasoningWords, stateLine, stateOf, statusWords, stepDurationWords, WORKER_MESSAGE_CAP, workerChat, workerForThread, workerTitle, type WorkerChatItem } from "./childWork";
+import { isWorking, kindWords, modelWords, reasoningWords, requestsForWorker, requestWorker, stateLine, stateOf, statusWords, stepDurationWords, WORKER_MESSAGE_CAP, workerChat, workerForThread, workerTitle, type WorkerChatItem } from "./childWork";
 import { confirmStop } from "./CrewCard";
 import { FEED } from "./feedModel";
 import { openChat } from "./navigate";
@@ -162,7 +162,7 @@ export default function WorkerThread() {
   };
 
   const parentName = parentBot?.name ?? "The bot";
-  const requests = useMemo(() => (row ? (liveRequests ?? []).filter((request) => row.requests?.includes(request.id)) : []), [liveRequests, row]);
+  const requests = useMemo(() => (row ? requestsForWorker(liveRequests, row) : []), [liveRequests, row]);
   const items = useMemo(() => (detail && row ? workerChat({ ...detail, status: row.status, ...(row.detail && { detail: row.detail }) }) : []), [detail, row]);
   const steps = detail?.log ?? [];
   const toolSteps = steps.filter((s) => !!s.name || !!s.more);
@@ -214,7 +214,7 @@ export default function WorkerThread() {
 
   const renderEntry = ({ item: entry }: { item: Entry }): ReactElement => {
     let body: ReactElement;
-    if (entry.kind === "request") body = <RequestPanel request={entry.request} bot={parentBot} maxHeight={420} />;
+    if (entry.kind === "request") body = <RequestPanel request={entry.request} worker={requestWorker(entry.request, [row])} bot={row.delegated ? chatBot : parentBot} maxHeight={420} />;
     else if (entry.kind === "note")
       body = (
         <T variant="footnote" color="muted">

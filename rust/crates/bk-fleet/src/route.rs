@@ -18,7 +18,7 @@ use crate::ids::{LEARNING_POLICY_METHODS, LOCAL_HOST_ID, host_of_id, parse_scope
 use crate::js::has_text;
 use crate::owner_calls::{owner_calls, owner_route};
 use crate::rescope::{find_host_in_value, unscope_value_for_host};
-use crate::scope::scope_channel_bots;
+use crate::scope::{scope_channel_bots, scope_request};
 use crate::tables::{FIRST_ID_ONLY_ROUTED, HOST_SCOPED_CALLS, PEOPLE_GRAPH_CALLS, SETTINGS_ONLY};
 
 /// One call to one computer.
@@ -729,7 +729,9 @@ pub fn remote_notifications(prev: Replaced<'_>, next: &Map, host_id: &str, host_
         if let Some(chat) = chat {
             event.insert("chat".into(), with_scoped(chat, &["id", "botId"]));
         }
-        event.insert("request".into(), with_scoped(request, &["id", "chatId", "botId"]));
+        let mut card = request.as_object().cloned().unwrap_or_default();
+        scope_request(&mut card, &s_fn);
+        event.insert("request".into(), Value::Object(card));
         events.push(Value::Object(event));
     }
 

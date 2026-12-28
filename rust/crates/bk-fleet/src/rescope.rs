@@ -151,6 +151,14 @@ pub fn rescope_result(name: &str, host_id: &str, result: &Value) -> Value {
     };
     let meta = meta_of(host_id);
 
+    if name == "childWorkDetail"
+        && result.yes("delegated")
+        && let Some(mut child) = result.as_object().cloned()
+    {
+        crate::scope::scope_child(&mut child, s);
+        return Value::Object(child);
+    }
+
     if name == "market.recipeDraftPreview" && result.at("existingPreferences").at("botIds").is_array() {
         let mut out = result.clone();
         if let Some(Value::Object(preferences)) = out.as_object_mut().and_then(|object| object.get_mut("existingPreferences")) {

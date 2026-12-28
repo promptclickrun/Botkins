@@ -23,7 +23,7 @@ use bk_base::json::{Json, JsonMut, Map, Value};
 use bk_base::{Error, Result, js, json};
 use bk_core::BoxFuture;
 use bk_state::Message;
-use bk_voice::call::{CallHost, CallOptions, Sending, Snapshot, Told, VOICE_CALL, VOICE_PLACE, View, VoiceCall, ask_wait, asks_of, is_update};
+use bk_voice::call::{CallHost, CallOptions, Sending, Snapshot, Told, VOICE_CALL, VOICE_PLACE, View, VoiceCall, ask_wait, asks_for_person, is_update};
 use bk_voice::history::VoiceTurns;
 use parking_lot::Mutex;
 use tokio::runtime::Handle;
@@ -408,7 +408,7 @@ impl CallHost for Holder {
             return;
         }
         let mut snapshot = Snapshot::from_value(work);
-        snapshot.asks = asks_of(work.list("requests"), &self.chat_id, self.bound.member_id().is_some());
+        snapshot.asks = asks_for_person(work.list("requests"), &self.chat_id, self.bound.member_id().as_deref());
         then(&snapshot.view());
     }
 

@@ -22,7 +22,7 @@ import { teamCan } from "./teamAccess";
 import { UpdateHost } from "./UpdateHost";
 import { observeVisibleAnimation } from "./visibleAnimation";
 import { WorkStory } from "./WorkStory";
-import { elapsedWords, isWorking, kindWords, modelWords, reasoningWords, stateOf, statusWords, WORKER_MESSAGE_CAP, workerChat, workerComposerWords, workersOf, workerTitle, type ChildWorkRow, type WorkerChatItem } from "./shared/childWork";
+import { elapsedWords, isWorking, kindWords, modelWords, reasoningWords, requestsForWorker, requestWorker, stateOf, statusWords, WORKER_MESSAGE_CAP, workerChat, workerComposerWords, workersOf, workerTitle, type ChildWorkRow, type WorkerChatItem } from "./shared/childWork";
 import type { Run, State } from "./types";
 
 /** What the person was writing to each worker, kept while the window is open: leaving its chat and coming back loses nothing. */
@@ -109,7 +109,7 @@ export function WorkerChat({ state, row, menu, back, open }: { state: State; row
   const parentName = parentBot?.name ?? "The bot";
   const parentTitle = parent?.title || (parent?.main ? parentName : "Parent chat");
   const siblings = useMemo(() => workersOf(state.childWork ?? [], row.chatId), [state.childWork, row.chatId]);
-  const requests = state.requests.filter((request) => row.requests?.includes(request.id));
+  const requests = requestsForWorker(state.requests, row);
   const effort = reasoningWords(row.reasoningEffort);
   // The newest row's status and words win over a detail read a moment ago.
   const items = useMemo(() => (detail ? workerChat({ ...detail, status: row.status, state: row.state, ...(row.detail && { detail: row.detail }) }) : []), [detail, row.status, row.state, row.detail]);
@@ -327,7 +327,7 @@ export function WorkerChat({ state, row, menu, back, open }: { state: State; row
               ) : (
                 <>
                   {items.map(draw)}
-                  {requests.map((request) => <div className="worker-request" key={request.id}><RequestPanel req={request} count={1} bot={row.label} /></div>)}
+                  {requests.map((request) => <div className="worker-request" key={request.id}><RequestPanel req={request} count={1} bot={row.label} worker={requestWorker(request, [row])} /></div>)}
                   {detail && !items.length && !working && <p className="worker-ended stopped" role="status">Nothing was recorded for this helper.</p>}
                 </>
               )}

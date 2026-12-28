@@ -157,6 +157,79 @@ fn secret_commands() -> Vec<(Vec<&'static str>, Replies)> {
     ]
 }
 
+fn worker_cards() -> Value {
+    json!([
+        {"id":"q1","chatId":"primary","kind":"question","title":"Which accent?","choices":["Amber","Teal"],"freeform":false,
+         "worker":{"name":"Rowan\u{1b}[2J","threadId":"one","jobId":"a","title":"Sidebar"}},
+        {"id":"p1","chatId":"primary","kind":"permission","title":"Run command?","preview":"printf test",
+         "worker":{"name":"Rowan","threadId":"two","jobId":"b","title":"Keyboard"}},
+        {"id":"q2","chatId":"other","kind":"question","title":"Other private prompt","appOnly":true}
+    ])
+}
+
+#[test]
+fn workers_in_one_chat_use_their_own_request_ids() {
+    let service = Service::new([("interactions.list", worker_cards()), ("chat.respond", json!({}))]);
+    let shown = botkins(&service, Typed::pipe(""), &["chats", "pending", "--chat", "primary"]);
+    assert_eq!(shown.code, 0, "{}", shown.err);
+    assert!(
+        shown.out.contains("q1") && shown.out.contains("p1") && shown.out.contains("Rowan") && !shown.out.contains('\u{1b}') && !shown.out.contains("Other")
+    );
+    let json = botkins(&service, Typed::pipe(""), &["chats", "pending", "--chat", "primary", "--json"]);
+    let pending: Value = serde_json::from_str(&json.out).unwrap();
+    assert_eq!(pending.as_array().unwrap().len(), 2);
+    assert_eq!(pending[0]["worker"]["jobId"], "a");
+    let ambiguous = botkins(&service, Typed::pipe(""), &["chats", "approve", "primary"]);
+    assert_ne!(ambiguous.code, 0);
+    let unattended = botkins(&service, Typed::pipe(""), &["chats", "approve", "p1"]);
+    assert_ne!(unattended.code, 0);
+    assert!(!service.called().contains(&"chat.respond".to_owned()));
+    let answered = botkins(&service, Typed::terminal(&["Teal"]), &["chats", "answer", "q1"]);
+    assert_eq!(answered.code, 0, "{}", answered.err);
+    assert!(answered.err.contains("Rowan") && answered.err.contains("Which accent?") && answered.err.contains("Amber") && !answered.err.contains('\u{1b}'));
+    assert_eq!(service.calls.lock().unwrap().last().unwrap().1, vec![json!("q1"), json!({"action":"answer","value":"Teal"})]);
+    let denied = botkins(&service, Typed::terminal(&["n"]), &["chats", "approve", "p1"]);
+    assert_eq!(denied.code, 0, "{}", denied.err);
+    assert!(denied.err.contains("Keyboard") && denied.err.contains("printf test"));
+    assert_eq!(service.calls.lock().unwrap().last().unwrap().1, vec![json!("p1"), json!({"action":"deny"})]);
+}
+
+#[test]
+fn a_worker_question_stays_pending_without_a_person_or_an_exact_safe_match() {
+    let service = Service::new([("interactions.list", worker_cards()), ("chat.respond", json!({}))]);
+    for (input, words) in [
+        (Typed::pipe("Teal"), vec!["chats", "answer", "q1"]),
+        (Typed::terminal(&["Teal"]), vec!["chats", "answer", "q1", "--json"]),
+        (Typed::terminal(&[""]), vec!["chats", "answer", "q1"]),
+        (Typed::terminal(&["yes"]), vec!["chats", "answer", "p1"]),
+        (Typed::terminal(&["Teal"]), vec!["chats", "answer", "q2"]),
+        (Typed::terminal(&["Teal"]), vec!["chats", "answer", "primary"]),
+        (Typed::terminal(&["Teal"]), vec!["chats", "answer", "stale"]),
+    ] {
+        let result = botkins(&service, input, &words);
+        assert_ne!(result.code, 0, "{words:?}");
+        assert!(!result.err.contains("Other private prompt"));
+    }
+    assert!(!service.called().contains(&"chat.respond".to_owned()));
+}
+
+#[test]
+fn a_noninteractive_parent_does_not_dismiss_an_active_worker_request() {
+    for request in worker_cards().as_array().unwrap().iter().take(2) {
+        let service = Service::new([
+            ("chat.main", json!({"chatId":"primary","bot":{"name":"Robin"}})),
+            ("chat.scriptCommand", Value::Null),
+            ("chat.send", json!({"chatId":"primary","after":0})),
+            ("chat.read", json!({"request":request,"working":false,"messages":[],"run":{"status":"Done"}})),
+        ]);
+        let outcome = botkins(&service, Typed::pipe(""), &["chat", "Robin", "-m", "Start two checks", "--json"]);
+        let view: Value = serde_json::from_str(&outcome.out).unwrap();
+        assert_eq!(view["status"], "Needs you", "{}", outcome.out);
+        assert_eq!(view["requestId"], request["id"]);
+        assert!(!service.called().contains(&"chat.respond".to_owned()));
+    }
+}
+
 const SECRET: &str = "made-up-secret-7f3a";
 
 #[test]

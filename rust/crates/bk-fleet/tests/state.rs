@@ -99,6 +99,37 @@ fn every_bot_and_task_a_turn_names_is_found_in_the_one_view() {
 }
 
 #[test]
+fn a_remote_workers_card_and_its_answer_keep_the_originating_host() {
+    let card = json!({"id": "question", "chatId": "chat", "botId": "worker", "kind": "question",
+        "worker": {"parentBotId": "lead", "threadId": "thread", "jobId": "job"}});
+    let child = json!({"id": "job", "threadId": "thread", "chatId": "chat", "botId": "lead",
+        "workerBotId": "worker", "delegated": true, "requests": ["question"]});
+    let snapshot = json!({"chats": [{"id":"chat", "botId":"lead"}], "requests": [card], "childWork":[child]});
+    let scoped = scope_remote_snapshot(&snapshot, &RemoteMeta { host_id: "desk", ..RemoteMeta::default() });
+    let request = &scoped.list("requests")[0];
+    let row = &scoped.list("childWork")[0];
+    assert_eq!(request.at("id"), &scope_id("desk", "question"));
+    assert_eq!(request.at("worker").at("parentBotId"), &scope_id("desk", "lead"));
+    assert_eq!(request.at("chatId"), row.at("chatId"));
+    assert_eq!(request.at("worker").at("jobId"), row.at("id"));
+    assert_eq!(request.at("worker").at("threadId"), row.at("threadId"));
+    assert_eq!(request.at("botId"), row.at("workerBotId"));
+    assert_eq!(&row.list("requests")[0], request.at("id"));
+    let detail = rescope_result("childWorkDetail", "desk", &child);
+    assert_eq!(detail.at("requests"), row.at("requests"));
+    let events = diff_remote_notifications(&json!({"live":{"requests":[]}}), &json!({"live":{"requests":[card]}}), "desk", "Desk");
+    let notice = events[0].at("request");
+    assert_eq!(notice.at("worker"), request.at("worker"));
+    assert_eq!(notice.at("id"), request.at("id"));
+    let answer = json!({"action":"answer", "value":scope_id("other", "typed")});
+    let args = [request.at("id").clone(), answer.clone()];
+    let route = route_unified_call("respond", &args, &RouteOptions { settings_host: "other", available_host_ids: None }).unwrap();
+    assert_eq!(route, Route::Remote { host_id: "desk".into(), name: "respond".into(), args: vec![json!("question"), answer] });
+    let offline = RouteOptions { settings_host: "other", available_host_ids: Some(&[]) };
+    assert!(matches!(route_unified_call("respond", &args, &offline).unwrap(), Route::Unavailable { .. }));
+}
+
+#[test]
 fn the_unified_state_is_composed_as_the_javascript_does() {
     let golden = load("snapshots");
     for (index, case) in golden.list("compose").iter().enumerate() {

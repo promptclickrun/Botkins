@@ -20,7 +20,7 @@ use bk_methods::{
 };
 use bk_state::{Doc, Docs};
 use bk_team::{
-    authorize::{authorize, member_in_chat},
+    authorize::{authorize, member_in_chat, member_request},
     filter::{filter_parts, without_proactive_alerts},
     roles::{page_allowed, role_of_member},
     space_rules::{panel_of_frame, space_can},
@@ -561,6 +561,15 @@ impl Dispatch {
         let nothing = json!({});
         let role = role_of_member(&team, member).unwrap_or(&nothing);
         Ok(match method {
+            "childWorkDetail" if answer.yes("delegated") && answer.has("requests") => {
+                let mut answer = answer;
+                let requests = self.ws.asks.visible(&self.ws, &self.ws.read());
+                let chat = answer.at("chatId").clone();
+                if let Some(Value::Array(ids)) = answer.get_mut("requests") {
+                    ids.retain(|id| requests.iter().any(|ask| ask.at("id") == id && ask.at("chatId") == &chat && member_request(ask, member)));
+                }
+                answer
+            }
             "workflowsList" => {
                 let state = self.ws.read();
                 let reads =
@@ -682,7 +691,8 @@ impl Backend for Host {
     }
 
     fn answered_chat(&self, request: &Value) -> Option<Value> {
-        self.dispatch.ws.asks.views().iter().find(|ask| ask.at("id") == request).map(|ask| ask.at("chatId").clone())
+        let ws = &self.dispatch.ws;
+        ws.asks.visible(ws, &ws.read()).iter().find(|ask| ask.at("id") == request).map(|ask| ask.at("chatId").clone())
     }
 
     fn workflows(&self) -> Option<Vec<Value>> {

@@ -172,12 +172,21 @@ impl Ask {
 /// What waits for the person in a chat, among the requests that are open. A member isn't told what only the owner may
 /// see, just that it waits.
 pub fn asks_of(requests: &[Value], chat_id: &str, member: bool) -> Vec<Ask> {
+    asks_for_person(requests, chat_id, member.then_some(""))
+}
+
+/// A delegated wait is announced in its parent chat, never answered or read aloud by the voice model.
+pub fn asks_for_person(requests: &[Value], chat_id: &str, member: Option<&str>) -> Vec<Ask> {
     requests
         .iter()
         .filter(|request| request.text("chatId") == Some(chat_id))
+        .filter(|request| !request.truthy("worker") || member.is_none_or(|person| !person.is_empty() && request.at("askedBy").text("memberId") == Some(person)))
         .map(|request| {
             let mut ask = Ask::of(request);
-            if member && (request.truthy("ownerOnly") || ask.kind == "permission" || ask.kind == "secure") {
+            if request.truthy("worker") {
+                ask.title.clear();
+            }
+            if member.is_some() && (request.truthy("ownerOnly") || ask.kind == "permission" || ask.kind == "secure") {
                 ask = Ask { id: ask.id, kind: "permission".to_owned(), title: String::new(), owner: true };
             }
             ask
@@ -1106,7 +1115,14 @@ impl VoiceCall {
     /// What became of the words the voice waits on.
     fn find_outcomes(&self, inner: &mut Inner, view: &View) {
         let name = &self.name;
-        let also = view.asks.first().map_or_else(String::new, |ask| format!(" {}", needs(ask, name, self.drives)));
+        let also = match view.asks.as_slice() {
+            [] => String::new(),
+            [ask] => format!(" {}", needs(ask, name, self.drives)),
+            _ => format!(
+                " Several requests are waiting. {}",
+                if self.drives { "They can wait until the drive is over." } else { "Open the chat to review each one." }
+            ),
+        };
         let outcomes: Vec<(u64, String)> = inner
             .waiters
             .iter()
