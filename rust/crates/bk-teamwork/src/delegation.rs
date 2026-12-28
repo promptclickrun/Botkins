@@ -116,8 +116,9 @@ impl Hub {
                 return Err(Error::new("No teammate reply is pending in this chat."));
             }
             self.job_ends(&jobs, &signal).await;
-            let jobs = jobs.iter().map(|id| self.read_job(ws, turn, call, id)).collect::<Result<Vec<_>>>()?;
-            return Ok(json_text(&json!({"jobs": jobs})));
+            // One that may no longer be read must not take the others along: they count as read now.
+            let jobs: Vec<Value> = jobs.iter().filter_map(|id| self.read_job(ws, turn, call, id).ok()).collect();
+            return if jobs.is_empty() { Err(unavailable()) } else { Ok(json_text(&json!({"jobs": jobs}))) };
         }
         let (key, id) = match action {
             "continue" => ("threadId", args.filled("thread_id")),

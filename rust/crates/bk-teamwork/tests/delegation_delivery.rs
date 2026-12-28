@@ -561,3 +561,23 @@ async fn access_lost_during_a_wait_withholds_the_reply() {
     let error = reply.unwrap_err();
     assert!(!error.contains("found it"), "{error}");
 }
+
+#[tokio::test]
+async fn one_withheld_reply_does_not_cost_a_wait_the_others() {
+    let (f, gate) = waiting();
+    let sink = listen(&f.ws);
+    let kept = start(&f).await;
+    f.call("delegate_teammate", json!({"teammate":"Patch","message":"find it too"})).await.unwrap();
+    let revoke = async {
+        until(|| f.asks().iter().all(|ask| ask.text("status") == Some("working"))).await;
+        f.ws.write().bot_mut("patch").unwrap().hidden = Some(true);
+        gate.notify_waiters();
+    };
+    let (reply, ()) = tokio::join!(f.call("delegate_teammate", json!({"action":"wait"})), revoke);
+    let reply = parsed(&reply.unwrap());
+    assert_eq!(reply.list("jobs").len(), 1);
+    assert_eq!((reply.list("jobs")[0].at("job_id"), reply.list("jobs")[0].text("reply")), (kept.at("job_id"), Some("found it")));
+    finish_parent(&f);
+    f.hub.deliver_child(&f.ws, &f.chat);
+    assert!(sink.results.lock().is_empty());
+}
