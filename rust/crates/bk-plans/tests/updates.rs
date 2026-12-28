@@ -10,6 +10,18 @@ use serde_json::{Value, json};
 
 const LATEST: &str = "https://registry.npmjs.org/-/package/@openai%2Fcodex/dist-tags";
 
+#[tokio::test]
+async fn a_general_update_check_leaves_opencode_alone_until_enabled() {
+    let world = World::new(&["opencode", "openai-api"]);
+    let marker = world.home.join("opencode-probed");
+    world.program("opencode", &format!("echo probed >> '{}'\nexit 1", marker.display()));
+    world.plans.updates().check_all(true).await;
+    assert!(!marker.exists());
+    world.plans.set_provider_enabled(&json!("opencode"), &json!(true)).await.expect("enable OpenCode");
+    world.plans.updates().check_all(true).await;
+    assert!(marker.is_file());
+}
+
 /// A computer whose `codex` is an npm package in its own prefix, at the version in a file; its `npm` writes the new one.
 fn computer(installed: &str, new_version: &str) -> (World, std::path::PathBuf) {
     let prefix = std::fs::canonicalize(tempfile::tempdir().expect("a folder").keep()).expect("its real path");
