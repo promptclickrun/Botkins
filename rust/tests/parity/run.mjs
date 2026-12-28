@@ -41,6 +41,19 @@ const WORDS = [
     "Search past chats for words or a \"quoted phrase\" and get {results: Message[], matches: number, chats: number}.",
   ],
   ["your past chats with the person, on every harness;", "your past chats with the person;"],
+  // Keep the new reaction and batched plan guidance explicit against the frozen host.
+  [
+    "React once to the most recent person message in this turn. Choose after other tools. Never announce it or replace an owed answer or task.",
+    "React once to the person's latest message, if natural. Choose after other tools. Never mirror automatically, announce it or replace an owed answer or task.",
+  ],
+  [
+    "React once to the most recent person message in this turn.",
+    "React once to the person's latest message, if natural.",
+  ],
+  [
+    "Update it as you finish steps. An empty list clears the plan.",
+    "Send it in the same reply as the next step's tool calls. An empty list clears the plan.",
+  ],
   [
     "The Botkins harness loads skills, slash commands and subagent profiles. Both built-in harnesses and Pi support plugin hooks and MCP servers. Copilot loads skills, agents and commands and can run command hooks and MCP servers. Direct Claude, Codex, OpenCode and ACP sessions use plugin skills only.",
     "Bots use its skills, slash commands and subagent profiles, and Botkins runs its hooks and MCP servers.",
