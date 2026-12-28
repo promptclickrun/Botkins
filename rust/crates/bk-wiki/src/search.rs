@@ -574,7 +574,7 @@ impl ToolSource for SearchTools {
         vec![
             describe(
                 "session_search",
-                "Search your past chats with the person (every chat you are in, and the chats of tasks you handed out) for words or a \"quoted phrase\". Returns matching messages with chatId, title, index, time and a snippet, newest and best first. Use it before saying something doesn't exist or asking for context given before.".into(),
+                "Search past chats for words or a \"quoted phrase\" and get {results: Message[], matches: number, chats: number}. Read rows from result.results (chatId, title, bot, index, role, time, snippet), best and newest first. Totals count matching messages (matches) and distinct chats (chats) before limits. Includes your chats and tasks you handed out. Use it before saying something doesn't exist or asking for context given before.".into(),
                 json!({
                     "query": {"type": "string", "description": "Words that must all appear, or a \"quoted phrase\"."},
                     "limit": {"type": "integer", "minimum": 1, "maximum": LIMIT_MAX, "description": limit},
