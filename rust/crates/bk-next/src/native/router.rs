@@ -21,6 +21,9 @@ use crate::{
     turn::content_text,
 };
 
+/// How the answer to a call that failed begins.
+pub(super) const FAILED: &str = "Tool failed: ";
+
 #[derive(Clone)]
 enum Handler {
     Shell,
@@ -334,7 +337,7 @@ impl Call {
                     session.post_tool_use(&self.hook_name(), &self.args, &error.message, true, &self.id).await
                 };
                 session.received("session.tool.failed", &json!({"id":self.id,"error":{"message":message}}), false).await;
-                format!("Tool failed: {message}")
+                format!("{FAILED}{message}")
             }
         };
         // On failure, and for a background call with a job-specific id, the
