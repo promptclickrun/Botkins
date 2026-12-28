@@ -1,7 +1,7 @@
 {
   "license": "MIT",
   "name": "botkins",
-  "version": "1.0.15",
+  "version": "1.0.16",
   "private": true,
   "main": "index.js",
   "expo": {
