@@ -257,14 +257,16 @@ test("incomingCallLine names who called this chat's bot", () => {
   assert.equal(incomingCallLine({ kind: "bot", botId: "alfie" }, "glory", bots, "run-1"), "Live update from Alfie");
 });
 
-test("desktop keeps call dividers, work in the transcript, and only unrelated context in the rail", async () => {
+test("desktop keeps work and call dividers in the transcript and opens delegated threads from the rail", async () => {
   const { readFileSync } = await import("node:fs");
   const view = readFileSync(new URL("../src/ChatView.tsx", import.meta.url), "utf8");
   assert.equal(/AgentMessageRail|IncomingAgentRail|buildTurnDispatches/.test(view), false, "no agent rail in ChatView");
   assert.match(view, /callDividers\(run, state\.bots, "You", shown\)/, "agent calls are dividers, except in shared chats");
   assert.match(view, /<ChatDivider key=\{"call-"/, "drawn with the shared ChatDivider");
   assert.doesNotMatch(view, /<WorkerLedger\b/);
-  assert.match(view, /<ComposerDockContext\.Provider value=\{[^]*?<ContextRail[^]*?own=\{\[\]\}/);
+  assert.match(view, /const teammate = teammateThreads\(chatWorkers\)/, "only this chat's delegated work supplies a shortcut");
+  assert.match(view, /<ComposerDockContext\.Provider value=\{[^]*?<ContextRail[^]*?own=\{teammate \? \[\{ [^}]*openWorker\(teammate\.id \?\? AGENTS_LIST\) \}\] : \[\]\}/,
+    "one thread opens directly, several open the list and ordinary work adds nothing");
   assert.match(view, /<LiveSegment[^]*?<Ripple /);
   const route = readFileSync(new URL("../src/TurnRoute.tsx", import.meta.url), "utf8");
   assert.match(route, /export function HandoffDivider[^]*<ChatDivider /, "model handoffs share the same divider");

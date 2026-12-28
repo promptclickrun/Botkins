@@ -57,6 +57,19 @@ fn scope_fields_in(object: &mut Map, key: &str, keys: &[&str], s: Scope) {
     }
 }
 
+/// A reply routes by request id. A worker opens by chat id and an opaque, chat-local job id.
+pub(crate) fn scope_request(request: &mut Map, s: Scope) {
+    scope_fields(request, &["id", "chatId", "botId"], s);
+    scope_fields_in(request, "worker", &["parentBotId"], s);
+}
+
+pub(crate) fn scope_child(child: &mut Map, s: Scope) {
+    scope_fields(child, &["chatId", "runId", "botId", "workerBotId"], s);
+    if child.yes("delegated") {
+        scope_list(child, "requests", s);
+    }
+}
+
 /// The bots a turn names besides its own. The window finds each by its id in the one view, and calls one it can't find "A bot".
 fn scope_run_bots(run: &mut Map, s: Scope) {
     scope_list(run, "speakers", s);
@@ -389,7 +402,7 @@ pub fn scope_remote_snapshot(snapshot: &Value, remote: &RemoteMeta) -> Value {
 
     let mut requests = each_item(snap, "requests");
     for request in &mut requests {
-        scope_fields(request, &["id", "chatId", "botId"], s);
+        scope_request(request, s);
         put_meta(request, &meta);
     }
 
@@ -397,7 +410,7 @@ pub fn scope_remote_snapshot(snapshot: &Value, remote: &RemoteMeta) -> Value {
     let child_work = is_list(snap, "childWork").then(|| {
         let mut list = each_item(snap, "childWork");
         for child in &mut list {
-            scope_fields(child, &["chatId", "runId", "botId", "workerBotId"], s);
+            scope_child(child, s);
             put_meta(child, &meta);
         }
         list

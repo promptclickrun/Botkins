@@ -327,7 +327,7 @@ pub struct Compacting {
     /// The summary of the compaction after a rest.
     pub(crate) rested: Option<String>,
     /// The next request is the first one after a compaction.
-    renews: bool,
+    pub(crate) renews: bool,
 }
 
 /// The bytes of text for one token of a chat: what is likely, and what is safe to reckon a limit with.
@@ -631,10 +631,20 @@ impl Session {
     /// Has the engine compact this chat with a summary that is there already, so that no model is asked. One that
     /// the engine wrote ahead of time serves as well, and then it takes its own.
     pub async fn compact_with(self: &Arc<Self>, summary: &str) -> Outcome<()> {
+        self.compact_with_cancel(summary, &tokio_util::sync::CancellationToken::new()).await
+    }
+
+    pub(crate) async fn compact_with_cancel(self: &Arc<Self>, summary: &str, cancel: &tokio_util::sync::CancellationToken) -> Outcome<()> {
+        let host = self.host()?;
+        if let Some(client) = &host.rust_loop {
+            let _work = self.work.lock().await;
+            let _busy = host.busy();
+            return self.native_compact(&host, client, Some(summary), cancel).await;
+        }
         // The engine takes a summary only with one of its template's headings in it.
         self.lock().compacting.handed = Some(format!("## Important Context\n{}", self.scrub(summary.trim())));
         let started = bk_base::now_ms();
-        let done = self.compact().await;
+        let done = self.compact_cancel(cancel).await;
         self.lock().compacting.handed = None;
         done?;
         let host = self.host()?;

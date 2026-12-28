@@ -236,7 +236,7 @@ fn answer(registry: &mut Registry, engine: &Arc<TurnEngine>) {
     });
     quick!("stepDetail", |_engine, call| {
         let place = |at: usize| call.args.string(at);
-        Ok(step_detail(&call.ws, &call.ws.read(), &place(0), &place(1), &place(2), STEP_CHARS))
+        Ok(step_detail(&call.ws, &place(0), &place(1), &place(2), STEP_CHARS))
     });
     waits!("catalog", |engine, call| {
         let person = person(&call, 3);

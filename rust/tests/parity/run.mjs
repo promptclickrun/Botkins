@@ -31,8 +31,29 @@ const MEANT = {
 };
 /** What JavaScript says about several harnesses, and what the Rust host says there. */
 const WORDS = [
-  ["(every harness, every chat you are in,", "(every chat you are in,"],
+  // Both the one-line catalog and the full session_search definition now describe the return value.
+  [
+    "Search your past chats with the person (every harness, every chat you are in, and the chats of tasks you handed out) for words or a \"quoted phrase\". Returns matching messages with chatId, title, index, time and a snippet, newest and best first. Use it before saying something doesn't exist or asking for context given before.",
+    "Search past chats for words or a \"quoted phrase\" and get {results: Message[], matches: number, chats: number}. Read rows from result.results (chatId, title, bot, index, role, time, snippet), best and newest first. Totals count matching messages (matches) and distinct chats (chats) before limits. Includes your chats and tasks you handed out. Use it before saying something doesn't exist or asking for context given before.",
+  ],
+  [
+    "Search your past chats with the person (every harness, every chat you are in, and the chats of tasks you handed out) for words or a \"quoted phrase\".",
+    "Search past chats for words or a \"quoted phrase\" and get {results: Message[], matches: number, chats: number}.",
+  ],
   ["your past chats with the person, on every harness;", "your past chats with the person;"],
+  // Keep the new reaction and batched plan guidance explicit against the frozen host.
+  [
+    "React once to the most recent person message in this turn. Choose after other tools. Never announce it or replace an owed answer or task.",
+    "React once to the person's latest message, if natural. Choose after other tools. Never mirror automatically, announce it or replace an owed answer or task.",
+  ],
+  [
+    "React once to the most recent person message in this turn.",
+    "React once to the person's latest message, if natural.",
+  ],
+  [
+    "Update it as you finish steps. An empty list clears the plan.",
+    "Send it in the same reply as the next step's tool calls. An empty list clears the plan.",
+  ],
   [
     "The Botkins harness loads skills, slash commands and subagent profiles. Both built-in harnesses and Pi support plugin hooks and MCP servers. Copilot loads skills, agents and commands and can run command hooks and MCP servers. Direct Claude, Codex, OpenCode and ACP sessions use plugin skills only.",
     "Bots use its skills, slash commands and subagent profiles, and Botkins runs its hooks and MCP servers.",

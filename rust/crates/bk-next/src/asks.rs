@@ -245,7 +245,7 @@ impl Session {
         self.base_permission(request).await;
     }
 
-    fn base_effect(&self, spec: &bk_proto::session::Spec, action: &str) -> Effect {
+    pub(crate) fn base_effect(&self, spec: &bk_proto::session::Spec, action: &str) -> Effect {
         let (plan, bridge) = {
             let state = self.lock();
             (state.plan_mode, state.endpoint.is_some())
@@ -484,6 +484,10 @@ impl Session {
         }
         match host.workspace.hook(&self.id, &turn, name, &full, &cancel).await {
             Ok(answer) => answer,
+            // Never turn a disconnected native filter into approval for an
+            // original prompt or publication of an unfiltered tool result.
+            Err(_) if host.rust_loop.is_some() && name == "onUserPromptSubmitted" => json!({"decision":"block"}),
+            Err(_) if host.rust_loop.is_some() && name == "onPostToolUse" => json!({"modifiedResult":"[Tool result unavailable]"}),
             Err(_) => fallback,
         }
     }
@@ -642,6 +646,14 @@ impl Session {
         self.scrub(&next)
     }
 
+    /// Native tools must publish the same scrubbed, capped and post-hook result to the
+    /// workspace and to the model. The gateway will see this text again on each model
+    /// round trip, so checked_result caches only the transformed value.
+    pub(crate) async fn native_result(self: &Arc<Self>, id: &str, name: &str, args: &Value, text: String) -> String {
+        let result = crate::registry::ResultCall { id: Some(id.into()), text: self.scrub(&text), last: false, call: Some((name.to_owned(), args.clone())) };
+        self.checked_result(result).await
+    }
+
     /// The filter the gateway runs on each tool result before the model sees it: the engine's read and
     /// shell are cut to the default caps, secrets are scrubbed, and for the engine's own tools and MCP
     /// tools the plugins' post-tool hooks run. Botkins' bridge tools ran their hooks already, so they are
@@ -657,7 +669,22 @@ impl Session {
             } else {
                 None
             };
-            if let Some(line) = self.host()?.gateway.meter_line(&self.bridge, id, line) {
+            let host = self.host()?;
+            let scoped;
+            let id = if host.rust_loop.is_some() {
+                // A provider may reuse an id across turns. Historical context
+                // has already been filtered and never starts a new meter line.
+                if id.starts_with(crate::session::HISTORY_CALL_PREFIX) {
+                    return Ok(out);
+                }
+                let state = self.lock();
+                let Some(turn) = &state.live.turn else { return Ok(out) };
+                scoped = format!("rust:{}:{}:{id}", turn.id.len(), turn.id);
+                scoped.as_str()
+            } else {
+                id
+            };
+            if let Some(line) = host.gateway.meter_line(&self.bridge, id, line) {
                 return Ok(format!("{out}\n\n{line}"));
             }
         }
@@ -667,6 +694,18 @@ impl Session {
     /// A result as the model may read it, without the meter's line.
     pub(crate) async fn checked_result(self: &Arc<Self>, result: crate::registry::ResultCall) -> String {
         let id = result.id.clone();
+        let native = self.host().is_ok_and(|host| host.rust_loop.is_some());
+        if let Some(id) = &id
+            && native
+        {
+            if id.starts_with(crate::session::HISTORY_CALL_PREFIX) {
+                return self.scrub(&result.text);
+            }
+            let cached = self.lock().filtered.get(&format!("{id}\0{}", result.text)).cloned();
+            if let Some(value) = cached {
+                return self.scrub(&value);
+            }
+        }
         let key_id = id.clone().unwrap_or_else(|| "undefined".into());
         let known = id.as_ref().and_then(|id| self.lock().live.calls.get(id).map(|call| (call.name.clone(), call.input.clone(), call.failed)));
         let failed = id.as_ref().is_some_and(|id| self.lock().live.failed_calls.contains(id));
@@ -683,7 +722,7 @@ impl Session {
         if let Some(cached) = cached {
             self.scrub(&cached)
         } else {
-            let name = known.as_ref().map(|(name, _, _)| name.clone());
+            let name = if native { called } else { known.as_ref().map(|(name, _, _)| name.clone()) };
             let out = match name {
                 Some(name) if !name.starts_with(&format!("{}_", self.bridge)) => {
                     let (tool, server) = {
@@ -695,12 +734,22 @@ impl Session {
                         Some(server) => format!("{server}-{tool}"),
                         None => tool,
                     };
-                    let args = known.as_ref().map(|(_, input, _)| input.clone()).filter(|input| !input.is_null()).unwrap_or_else(|| json!({}));
+                    let args = if native {
+                        input
+                    } else {
+                        known.as_ref().map(|(_, input, _)| input.clone()).filter(|input| !input.is_null()).unwrap_or_else(|| json!({}))
+                    };
                     self.post_tool_use(&shown, &args, &text, failed, &key_id).await
                 }
                 _ => self.scrub(&text),
             };
             let mut state = self.lock();
+            if native {
+                // The native loop clears this map at turn start. Evicting an
+                // earlier output mid-turn could execute a post-hook twice.
+                state.filtered.insert(format!("{key_id}\0{out}"), out.clone());
+                return out;
+            }
             if state.filtered.len() > 500
                 && let Some(oldest) = state.filtered_order.pop_front()
             {
@@ -737,7 +786,7 @@ impl Session {
         let work = {
             let (me, stop, turn, call_id, host, spec) = (self.clone(), stop.clone(), turn.clone(), call_id.clone(), host.clone(), spec.clone());
             let (tool, original) = (call.tool.clone(), call.input.clone());
-            async move { me.hooked_tool(&host, &spec, &turn, &call_id, &tool, &original, &stop).await }
+            async move { me.hooked_tool(&host, &spec, &turn, &call_id, &tool, &original, &stop, None).await }
         };
         tokio::pin!(work);
         let result = tokio::select! {
@@ -769,10 +818,11 @@ impl Session {
         tool: &str,
         original: &Value,
         stop: &CancellationToken,
+        program: Option<Arc<crate::session::Program>>,
     ) -> bk_ipc::BoxFuture<Result<ToolAnswer, String>> {
         let (me, host, spec, turn, call_id, tool, original, stop) =
             (self.clone(), host.clone(), spec.clone(), turn.to_owned(), call_id.to_owned(), tool.to_owned(), original.clone(), stop.clone());
-        Box::pin(async move { me.hooked_tool_inner(&host, &spec, &turn, &call_id, &tool, &original, &stop).await })
+        Box::pin(async move { me.hooked_tool_inner(&host, &spec, &turn, &call_id, &tool, &original, &stop, program).await })
     }
 
     /// One Botkins tool call through the hooks: the pre-tool hook (which may deny, ask or rewrite), the
@@ -787,6 +837,7 @@ impl Session {
         tool: &str,
         original: &Value,
         stop: &CancellationToken,
+        program: Option<Arc<crate::session::Program>>,
     ) -> Result<ToolAnswer, String> {
         let me = self.clone();
         let (tool, original, turn, call_id) = (tool.to_owned(), original.clone(), turn.to_owned(), call_id.to_owned());
@@ -796,6 +847,9 @@ impl Session {
                 return Err("Stopped by the user.".into());
             }
             let state = me.lock();
+            if state.plan_mode && host.rust_loop.is_some() {
+                return Err("Plan mode allows file inspection only.".into());
+            }
             if state.stop_requested || state.closed || state.live.turn.as_ref().is_none_or(|current| current.id != turn) {
                 return Err("Stopped by the user.".into());
             }
@@ -809,6 +863,10 @@ impl Session {
         }
         if pre.ask {
             let card = hook_ask_card(&tool, &pre.input, pre.reason.as_deref(), &tool);
+            let card = {
+                let mut state = me.lock();
+                crate::scrub::scrub_details(&me.ctx(&mut state).scrubber, &card)
+            };
             let answer = host.workspace.permission(&me.id, &turn, &card, &stop).await;
             admit(&me)?;
             if answer.ok().and_then(|answer| answer.get("allow").and_then(Value::as_bool)) != Some(true) {
@@ -824,7 +882,7 @@ impl Session {
         } else if tool == "update_plan" && !spec.temporary && !spec.sources_only {
             me.save_plan(spec, &pre.input)
         } else if tool == "execute" && crate::codemode_enabled(spec, me.lock().plan_mode) {
-            me.run_program(host, spec, &turn, &pre.input, &stop).await
+            me.run_program(host, spec, &turn, &pre.input, &stop, program).await
         } else {
             // A call the engine's events don't have yet wasn't told: its start can't be waited for by name.
             let told = call_id.starts_with(PROGRAM_CALL) || me.lock().live.calls.get(&call_id).is_some_and(|call| call.started);
@@ -879,13 +937,14 @@ impl Session {
         turn: &str,
         input: &Value,
         stop: &CancellationToken,
+        program: Option<Arc<crate::session::Program>>,
     ) -> crate::failure::Outcome<ToolAnswer> {
         let code = input.get("code").and_then(Value::as_str).unwrap_or_default();
         if crate::js_blank(code) {
             return Err(Failure::new("Give execute a JavaScript program in code."));
         }
         let cards: Vec<bk_proto::session::ToolCard> = self.bridge_tools_for(spec).into_iter().filter(|card| card.name != "execute").collect();
-        let tools: Vec<crate::codemode::ToolDef> = cards
+        let mut tools: Vec<crate::codemode::ToolDef> = cards
             .iter()
             .map(|card| crate::codemode::ToolDef {
                 name: format!("botkins_{}", card.name),
@@ -898,18 +957,26 @@ impl Session {
             .filter(|card| card.read_only == Some(true) && card.name != "tool_call" && !card.name.eq_ignore_ascii_case("COMPOSIO_MULTI_EXECUTE_TOOL"))
             .map(|card| card.name.clone())
             .collect();
+        if let Some(native) = &program {
+            tools.extend_from_slice(&native.tools);
+        }
         let me = self.clone();
-        let (host, spec, turn) = (host.clone(), spec.clone(), turn.to_owned());
-        let known: std::collections::HashSet<String> = cards.iter().map(|card| card.name.clone()).collect();
-        let call: crate::codemode::Caller = Arc::new(move |name, args, token| {
-            let (me, host, spec, turn, known) = (me.clone(), host.clone(), spec.clone(), turn.clone(), known.clone());
+        let (host, spec, turn) = (host.clone(), Arc::new(spec.clone()), turn.to_owned());
+        let dispatch = program.clone();
+        let call: crate::codemode::Caller = Arc::new(move |key, args, token| {
+            let (me, host, spec, turn, dispatch) = (me.clone(), host.clone(), spec.clone(), turn.clone(), dispatch.clone());
             Box::pin(async move {
-                if !known.contains(&name) {
-                    return Err("Expected an available tool and an argument object.".to_owned());
+                let Some(name) = key.strip_prefix("botkins_") else {
+                    let native = dispatch.ok_or("Unknown program tool.")?;
+                    return native.invoke(&me, &host, &spec, &turn, (key, args), &token).await;
+                };
+                if let Some(native) = &dispatch {
+                    native.external_call();
                 }
                 let id = format!("{PROGRAM_CALL}{}", bk_base::uuid());
-                me.emit("tool.execution_start", json!({"toolCallId": id, "toolName": name, "arguments": args, "via": "execute"}), None);
-                match me.hooked_tool(&host, &spec, &turn, &id, &name, &args, &token).await {
+                let shown = crate::scrub::scrub_details(&me.ctx(&mut me.lock()).scrubber, &args);
+                me.emit("tool.execution_start", json!({"toolCallId": id, "toolName": name, "arguments": shown, "via": "execute"}), None);
+                match me.hooked_tool(&host, &spec, &turn, &id, name, &args, &token, None).await {
                     Ok(answer) => {
                         let text = answer.content.iter().filter_map(|part| part.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n");
                         if answer.is_error {
@@ -928,6 +995,7 @@ impl Session {
                         Ok(text)
                     }
                     Err(message) => {
+                        let message = me.scrub(&message);
                         me.emit(
                             "tool.execution_complete",
                             json!({"toolCallId": id, "toolName": name, "success": false, "error": {"message": message}, "via": "execute"}),
@@ -938,7 +1006,17 @@ impl Session {
                 }
             })
         });
-        let value = crate::codemode::execute(code, tools, move |name| reads.contains(name), call, stop.clone()).await.map_err(Failure::new)?;
+        let parallel = |key: &str| match key.strip_prefix("botkins_") {
+            Some(name) => reads.contains(name),
+            None => program.as_ref().is_some_and(|native| native.parallel(key)),
+        };
+        let previous = program.as_ref().map(|native| crate::host::lock(&native.previous).clone().unwrap_or_default());
+        let ran = crate::codemode::execute_named(code, tools, previous.as_deref(), parallel, call, stop.clone()).await;
+        // A program that failed before its first call leaves what the one before it kept.
+        if let (Some(native), Some(kept)) = (&program, ran.kept) {
+            *crate::host::lock(&native.previous) = Some(kept.into());
+        }
+        let value = ran.answer.map_err(Failure::new)?;
         let text = match value {
             Value::String(text) => text,
             Value::Null => String::new(),

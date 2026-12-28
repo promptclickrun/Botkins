@@ -5,7 +5,13 @@
 //! token that ends when the caller goes away. Nearly every call looks a thing up by the words a
 //! person typed and then makes one of the workspace's calls ([`Req::handler`]).
 
-use std::{collections::BTreeMap, future::Future, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    panic::Location,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use bk_base::{Error, Json, Result, Value, js, json};
 use bk_core::{Args, BoxFuture, Call, Caller, Workspace};
@@ -30,6 +36,9 @@ pub struct Req {
 }
 
 static NOTHING: Value = Value::Null;
+
+/// How long a field may take to make before the log says which one, and who asked for it.
+const LONG_FIELD: Duration = Duration::from_millis(250);
 
 impl Req {
     /// The argument at this place; null when there is none.
@@ -70,9 +79,26 @@ impl Req {
     }
 
     /// What the app shows under this name (`snapshot().<name>` of the JavaScript host), when a feature shows it.
+    ///
+    /// It is made as the window and the Link make it: what changes with every word of a turn with the state held, beside
+    /// those turns, and everything else while others go on. A list of workers can take seconds: it reads steps from disk.
+    #[track_caller]
     pub fn shown(&self, name: &str) -> Option<Value> {
-        let state = self.ws.read();
-        self.ws.registry().shown().iter().find(|shown| shown.name == name).map(|shown| (shown.make)(&self.ws, &state))
+        let field = self.ws.registry().shown().iter().find(|shown| shown.name == name)?;
+        if field.from.iter().any(|from| matches!(*from, "live" | "stream")) {
+            return Some((field.make)(&self.ws, &self.ws.read()));
+        }
+        let began = Instant::now();
+        let made = match &field.asked {
+            Some(asked) => asked(&self.ws),
+            None => (field.make)(&self.ws, &self.ws.snapshot()),
+        };
+        let took = began.elapsed();
+        if took >= LONG_FIELD {
+            let at = Location::caller();
+            tracing::warn!("[slow] {name} took {} ms to make for {}:{}, with the state free", took.as_millis(), at.file(), at.line());
+        }
+        Some(made)
     }
 
     /// Whether a call of this name is there to make.

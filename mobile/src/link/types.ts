@@ -35,7 +35,7 @@ export type { A2uiRecipeEnvelope, MarketRecipeDraftPreview, MarketRecipeDraftIns
 import type { InboxTodoRequest, InboxTodoView } from "../../../desktop/src/shared/inboxTodos";
 export type { InboxTodo, InboxTodoRequest, InboxTodoView } from "../../../desktop/src/shared/inboxTodos";
 import type { RouteStep, RouterModelEdit, RouterRun, RouterSetting, RouterStatus, RouterTrace, TurnMode } from "../../../desktop/src/shared/modelRouter";
-import type { ChildWorkDetailView, ChildWorkRow, ChildWorkStepView } from "../../../desktop/src/shared/childWork";
+import type { ChildWorkDetailView, ChildWorkRow, ChildWorkStepView, RequestWorker } from "../../../desktop/src/shared/childWork";
 import type { PullRequestCheck, PullRequestMore } from "../../../desktop/src/shared/pullRequest";
 import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
 export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "../../../desktop/src/shared/projectCoordinator";
@@ -1533,6 +1533,8 @@ export type CredentialAuditEntry = {
   reason?: string;
 };
 export type AgentRequest = {
+  /** Attribution only. All answers use the original request id. */
+  worker?: RequestWorker;
   restored?: true;
   group?: import("../../../desktop/src/shared/interactionGroup").Group;
   ownerOnly?: boolean;

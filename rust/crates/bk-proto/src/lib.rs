@@ -23,7 +23,7 @@ pub mod role;
 pub mod session;
 pub mod shell;
 
-pub use bk_ipc::RpcError;
+pub use bk_ipc::{MAX_FRAME, RpcError};
 
 /// Bumped when a message changes shape in a way an older peer cannot read.
 pub const PROTOCOL: u32 = 1;

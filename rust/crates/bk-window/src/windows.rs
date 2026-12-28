@@ -318,6 +318,9 @@ impl Windows {
 
     /// What the shell needs to know for its own part.
     pub fn facts(&self) -> Facts {
+        // The computers are asked while the state is free: they are held for as long as taking in what one of them sent
+        // takes, and who waited for them with the state would keep every change waiting that long.
+        let selection = json!(self.hosts.selection());
         let state = self.ws.read();
         let settings = state.settings();
         Facts {
@@ -328,7 +331,7 @@ impl Windows {
             hold_dictate: settings.at("holdDictate").clone(),
             dock: settings.at("dock").clone(),
             busy: has_work(&self.ws, &state),
-            selection: json!(self.hosts.selection()),
+            selection,
         }
     }
 

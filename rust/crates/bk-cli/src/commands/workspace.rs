@@ -83,9 +83,51 @@ pub fn commands() -> Vec<(&'static str, Node)> {
     ]
 }
 
+/// The workspace supplies the origin. The request text is untrusted.
+pub(super) fn worker_label(request: &Value) -> Option<String> {
+    let worker = get(request, "worker")?.as_object()?;
+    Some(format!("{} · {} ({})", jsv::safe(worker.get("name")), jsv::safe(worker.get("title")), jsv::safe(worker.get("threadId"))))
+}
+
+/// Only a person at a terminal can send an answer. Complex cards retain
+/// their original id and stay open for review in the app.
+pub(super) fn question_answer(context: &mut Context, request: &Value) -> Result<Value> {
+    if ["appOnly", "group", "questions"].iter().any(|key| yes(get(request, key))) {
+        return Err(CliError::new("Open the complete request in Botkins to respond."));
+    }
+    if !context.stdin.is_tty() || context.json {
+        return Err(CliError::new("This question is still pending. Answer at a terminal or in the app."));
+    }
+    if let Some(worker) = worker_label(request) {
+        context.stderr.write(&format!("{worker}\n"));
+    }
+    context.stderr.write(&format!("{}\n", jsv::safe(get(request, "title"))));
+    for choice in items(get(request, "choices")) {
+        context.stderr.write(&format!("  {}\n", jsv::safe(Some(choice))));
+    }
+    let value = ask(context, "> ", false)?;
+    let value = js::trim(&value);
+    if value.is_empty() {
+        return Err(CliError::new("Nothing sent. The question is still pending."));
+    }
+    Ok(json!({"action":"answer","value":value}))
+}
+
 /// What the person says to a request the bot makes: "approve", "today", "remember" or "deny". Without a terminal the
 /// answer is no, and it goes to standard error why. Everything the request says is written as `shown_text` writes it.
 pub fn approval_action(context: &mut Context, request: &Value) -> Result<&'static str> {
+    if yes(get(request, "appOnly")) {
+        return Err(CliError::new("Open the complete request in Botkins to respond."));
+    }
+    if let Some(worker) = worker_label(request) {
+        if !context.stdin.is_tty() || context.json {
+            return Err(CliError::new("This worker request is still pending. Review it at a terminal or in the app."));
+        }
+        context.stderr.write(&format!("{worker}\n"));
+        if yes(get(request, "preview")) {
+            context.stderr.write(&format!("{}\n", jsv::safe(get(request, "preview"))));
+        }
+    }
     if yes(get(request, "group")) {
         return Err(CliError::new("Open the complete group in Botkins to respond."));
     }
@@ -1513,11 +1555,33 @@ fn turn(context: &mut Context, chat_id: &Value, message: &str, live: bool, typed
         if let Some(request) = get(&view, "request").filter(|request| yes(Some(request))) {
             let id = show(get(request, "id"));
             if !answered.contains(&id) {
-                answered.insert(id);
+                answered.insert(id.clone());
                 if live && !printed.is_empty() && !printed.ends_with('\n') {
                     context.stdout.write("\n");
                 }
                 printed.clear();
+                let worker = worker_label(request);
+                let app = yes(get(request, "appOnly"));
+                if app || (worker.is_some() && (!context.stdin.is_tty() || context.json || external || yes(get(request, "external")))) {
+                    let command = match get(request, "kind").and_then(Value::as_str) {
+                        Some("permission") if !app => Some("approve"),
+                        Some("question") if !app => Some("answer"),
+                        _ => None,
+                    };
+                    let detail = command.map_or_else(
+                        || "Open the complete request in Botkins to respond.".to_owned(),
+                        |command| format!("A worker is waiting. At a terminal, use botkins chats {command} {}.", shown_text(&id)),
+                    );
+                    if live {
+                        context.note(&detail);
+                    }
+                    return Ok(Turn {
+                        reply: String::new(),
+                        status: "Needs you".to_owned(),
+                        detail: Some(json!(detail)),
+                        request: get(request, "id").cloned(),
+                    });
+                }
                 if let Some(group) = get(request, "group").filter(|group| yes(Some(group))) {
                     let group_items = items(get(group, "items"));
                     let pending = Turn {
@@ -1601,6 +1665,8 @@ fn turn(context: &mut Context, chat_id: &Value, message: &str, live: bool, typed
                         });
                     }
                     answer = json!({ "action": crate::commands::workspace::approval_action(context, request)? });
+                } else if worker.is_some() && get(request, "kind").and_then(Value::as_str) == Some("question") {
+                    answer = question_answer(context, request)?;
                 } else if !context.stdin.is_tty() || context.json {
                     // Nobody to ask: a question is left unanswered.
                     answer = json!({ "action": "cancel" });

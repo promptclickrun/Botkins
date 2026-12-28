@@ -111,7 +111,7 @@ pub(crate) fn note_ended(run: &mut Run, id: &str, output: &str) {
         run.extra.shift_remove(OPEN_CALLS);
     }
     if run.extra.at("recovery").is_object() {
-        let ended = json!({"label": call.at("label"), "output": js::tail(output, 1200)});
+        let ended = json!({"id":id, "label": call.at("label"), "output": js::tail(output, 1200)});
         run.extra.object_mut("recovery").list_mut(ENDED_JOBS).push(ended);
     }
 }

@@ -87,19 +87,27 @@ fn engine_date_frame(item: &Value, next: Option<&Value>) -> bool {
 pub fn set_request_prompt(body: &mut Value, api: Api, prompt: &str, remove_date_frames: bool) -> Result<()> {
     let responses = api == Api::Responses;
     let key = if responses { "input" } else { "messages" };
-    let items = body.get(key).cloned();
-    // `history` is what the request keeps: not a system message, and not an engine date frame.
-    let history: Option<Value> = match &items {
-        Some(Value::Array(items)) => Some(Value::Array(
-            items
-                .iter()
-                .enumerate()
-                .filter(|(at, item)| !(is_system(item) || remove_date_frames && !responses && engine_date_frame(item, items.get(at + 1))))
-                .map(|(_, item)| item.clone())
-                .collect(),
-        )),
-        other => other.clone(),
-    };
+    // This runs on every tool continuation. Move the authorized history,
+    // keeping its place in the request object. A real user message after a
+    // date frame must be inspected in the original sequence, before filtering.
+    let mut history = body.get_mut(key).map(Value::take);
+    let mut system_role = "developer";
+    if let Some(Value::Array(items)) = &mut history {
+        if responses {
+            if items.iter().find(|item| is_system(item)).is_some_and(|item| item.text("role") == Some("system")) {
+                system_role = "system";
+            }
+            items.retain(|item| !is_system(item));
+        } else {
+            let mut input = std::mem::take(items).into_iter().peekable();
+            items.reserve(input.len());
+            while let Some(item) = input.next() {
+                if !(is_system(&item) || remove_date_frames && engine_date_frame(&item, input.peek())) {
+                    items.push(item);
+                }
+            }
+        }
+    }
     let instructions = body.at("instructions").is_string();
     let system = body.get("system").cloned();
     body.drop_field("system");
@@ -107,26 +115,17 @@ pub fn set_request_prompt(body: &mut Value, api: Api, prompt: &str, remove_date_
     if responses {
         body.drop_field("messages");
         body.drop_field("prompt"); // A Responses prompt template could supply another set of instructions.
-        let history_list = history.as_ref().and_then(Value::as_array);
-        if instructions || history_list.is_none() {
-            body.put("instructions", prompt);
-            if let Some(history) = history {
-                body.put("input", history);
+        match history {
+            Some(Value::Array(mut input)) if !instructions => {
+                input.insert(0, json!({"type": "message", "role": system_role, "content": prompt}));
+                body.put("input", input);
             }
-        } else {
-            let role = if items
-                .as_ref()
-                .and_then(Value::as_array)
-                .and_then(|items| items.iter().find(|item| is_system(item)))
-                .is_some_and(|item| item.text("role") == Some("system"))
-            {
-                "system"
-            } else {
-                "developer"
-            };
-            let mut input = vec![json!({"type": "message", "role": role, "content": prompt})];
-            input.extend(history_list.cloned().unwrap_or_default());
-            body.put("input", input);
+            other => {
+                body.put("instructions", prompt);
+                if let Some(input) = other {
+                    body.put("input", input);
+                }
+            }
         }
         return Ok(());
     }
@@ -154,8 +153,8 @@ pub fn set_request_prompt(body: &mut Value, api: Api, prompt: &str, remove_date_
         }
     } else {
         let mut messages = vec![json!({"role": "system", "content": prompt})];
-        match history.as_ref() {
-            Some(Value::Array(list)) => messages.extend(list.iter().cloned()),
+        match history {
+            Some(Value::Array(list)) => messages.extend(list),
             Some(Value::String(text)) => messages.extend(text.chars().map(|char| Value::from(char.to_string()))),
             _ => refuse!("history is not iterable"),
         }

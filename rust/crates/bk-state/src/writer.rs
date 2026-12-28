@@ -12,6 +12,7 @@
 
 use std::{
     collections::HashSet,
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -25,7 +26,10 @@ use parking_lot::{Condvar, Mutex};
 use rusqlite::{Connection, ErrorCode};
 use tokio::sync::{Notify, oneshot};
 
-use crate::waiting::{Statement, Waiting};
+use crate::{
+    store::{Scrub, step_statement},
+    waiting::{Statement, Waiting},
+};
 
 /// How long it waits for more to come before it writes.
 const GATHER: Duration = Duration::from_millis(200);
@@ -60,9 +64,27 @@ pub(crate) struct Outbox {
     /// Chats with a row that the database refused.
     refused: Mutex<HashSet<String>>,
     emptied: Notify,
+    /// Takes the secrets out of the steps, on this side of the state.
+    scrub: Option<Scrub>,
 }
 
 impl Outbox {
+    pub fn cleaning(scrub: Option<Scrub>) -> Self {
+        Self { scrub, ..Self::default() }
+    }
+
+    /// Takes the secrets out of the steps that wait, before the database is held for writing. A scrubber that breaks
+    /// leaves a step without its words: they are never written as they came, and the thread goes on writing the rest.
+    fn clean(&self, waiting: &mut Waiting) {
+        waiting.clean(|row, unit, step| {
+            catch_unwind(AssertUnwindSafe(|| step_statement(row, unit, step, self.scrub.as_ref()))).unwrap_or_else(|_| {
+                tracing::error!("secrets could not be taken out of a step, so it is saved without its words");
+                let blank: Scrub = Arc::new(|_| Some(String::new()));
+                step_statement(row, unit, step, Some(&blank))
+            })
+        });
+    }
+
     pub fn push(&self, batch: u64, statements: Vec<Statement>) {
         let mut queue = self.queue.lock();
         if queue.closed {
@@ -134,7 +156,7 @@ impl Outbox {
     fn work(&self, connection: &mut Connection, again_after: Duration) {
         let (mut again, mut failures): (Option<Instant>, u32) = (None, 0);
         loop {
-            let (waiting, asked, stop) = {
+            let (mut waiting, asked, stop) = {
                 let mut queue = self.queue.lock();
                 let mut due = None;
                 while !queue.stop && queue.asked.is_empty() {
@@ -152,6 +174,7 @@ impl Outbox {
                 self.writing.store(queue.waiting.bytes(), Ordering::Release);
                 (std::mem::take(&mut queue.waiting), std::mem::take(&mut queue.asked), queue.stop)
             };
+            self.clean(&mut waiting);
             let saved = if waiting.is_empty() { Ok(()) } else { write(connection, &waiting) };
             self.failing.store(saved.is_err(), Ordering::Relaxed);
             let saved = match saved {

@@ -91,7 +91,7 @@ impl Default for RunOptions {
     fn default() -> Self {
         Self {
             connect_patience: Duration::from_secs(30),
-            download_engine: true,
+            download_engine: false,
             keys: Keys::default(),
             billing: Billing::default(),
             supervise_commands: false,
@@ -139,10 +139,18 @@ pub async fn run_with_launcher(
     }
     let _connected = Connected(peer.clone());
     let data_dir = ctx.paths.engine_dir();
-    let base = crate::config::engine_data_dir(&data_dir);
-    let install = EngineInstall::new(crate::config::EngineDirs::new(&base).bin())?.downloading(options.download_engine);
-    let mut host_options = Options::new(data_dir, PeerWorkspace::new(peer.clone()), gateway, install);
-    host_options.launcher = launcher;
+    let workspace = PeerWorkspace::new(peer.clone());
+    // Only an explicitly injected integration-test launcher can select the
+    // old engine. A production role never constructs its download client.
+    let mut host_options = if let Some(launcher) = launcher {
+        let base = crate::config::engine_data_dir(&data_dir);
+        let install = EngineInstall::new(crate::config::EngineDirs::new(&base).bin())?.downloading(options.download_engine);
+        let mut legacy = Options::new(data_dir, workspace, gateway, install);
+        legacy.launcher = Some(launcher);
+        legacy
+    } else {
+        Options::native(data_dir, workspace, gateway)
+    };
     host_options.billing = options.billing.clone();
     host_options.agents = crate::agents::Agents::new(options.agents);
     let compute = options
@@ -379,7 +387,16 @@ async fn answer(host: &Arc<Host>, method: &str, params: Value, cancel: Cancellat
             let (host, get) = (host.clone(), params["get"] == json!(true));
             // A failure is in the status, and a chat that needs the engine tries again.
             tokio::spawn(async move {
-                let _ = host.warm(get).await;
+                if let Some(model) = params["model"].as_object()
+                    && host.agents.of(model).await.is_some()
+                {
+                    return;
+                }
+                if host.warm_selected(get, params["model"].as_object(), params.get("compaction")).await.is_ok()
+                    && let Some(folder) = params["folder"].as_str()
+                {
+                    host.warm_folder(folder).await;
+                }
             });
             Ok(json!(true))
         }
@@ -392,8 +409,9 @@ async fn answer(host: &Arc<Host>, method: &str, params: Value, cancel: Cancellat
             host.set_secrets(strings(params.get("texts")));
             Ok(Value::Null)
         }
+        call::VERSION if host.rust_loop.is_some() => Ok(json!("Botkins harness (Rust)")),
         call::VERSION => Ok(json!(format!("Botkins harness {VERSION}"))),
-        call::MODELS => Ok(host.agents.listed(host.gateway.models(ids.computer_use, ids.refresh).await?).await),
+        call::MODELS => Ok(host.agents.listed(host.gateway.models(ids.computer_use, ids.refresh, host.settings()).await?).await),
         call::PLANS => Ok(host.agents.connected(host.gateway.plans(ids.refresh).await?).await),
         call::INFERENCE_OPEN => host.inferences.open(&*host.gateway, &params, cancel).await,
         call::INFERENCE_READ => host.inferences.read(&ids.id, cancel).await,
@@ -420,7 +438,7 @@ async fn answer(host: &Arc<Host>, method: &str, params: Value, cancel: Cancellat
         }
         call::STEER => {
             let Some(session) = host.session(&ids.session_id) else { return Ok(json!(false)) };
-            Ok(json!(session.steer(Message::from_map(&ids.message)).await?))
+            Ok(json!(session.steer_for(Message::from_map(&ids.message), params["turn"].as_str()).await?))
         }
         call::ABORT => {
             if let Some(session) = host.session(&ids.session_id) {
@@ -431,6 +449,8 @@ async fn answer(host: &Arc<Host>, method: &str, params: Value, cancel: Cancellat
         call::CLOSE => {
             if let Some(session) = host.session(&ids.session_id) {
                 session.close(ids.discard).await;
+            } else if ids.discard && host.rust_loop.is_some() {
+                host.native_shells.cancel_session(&ids.session_id).await;
             }
             Ok(Value::Null)
         }
@@ -446,8 +466,8 @@ async fn answer(host: &Arc<Host>, method: &str, params: Value, cancel: Cancellat
         call::COMPACT => {
             let session = known(&ids.session_id)?;
             match params.get("summary").and_then(Value::as_str) {
-                Some(summary) => session.compact_with(summary).await?,
-                None => session.compact().await?,
+                Some(summary) => session.compact_with_cancel(summary, &cancel).await?,
+                None => session.compact_cancel(&cancel).await?,
             }
             Ok(Value::Null)
         }
@@ -456,7 +476,7 @@ async fn answer(host: &Arc<Host>, method: &str, params: Value, cancel: Cancellat
             Ok(Value::Null)
         }
         call::SET_MODE => Ok(json!(known(&ids.session_id)?.set_mode(&ids.mode).await?)),
-        call::SIDE_QUESTION => Ok(json!(known(&ids.session_id)?.side_question(&ids.question).await?)),
+        call::SIDE_QUESTION => Ok(json!(known(&ids.session_id)?.side_question_cancel(&ids.question, &cancel).await?)),
         call::INVENTORY => known(&ids.session_id)?.inventory(params.get("tools").cloned()).await,
         call::TODOS => Ok(host.session(&ids.session_id).map_or(Value::Null, |session| session.todos())),
         call::CURRENT_MODEL => Ok(host.session(&ids.session_id).map_or(Value::Null, |session| session.current_model())),
@@ -549,18 +569,17 @@ async fn agent_answer(host: &Arc<Host>, method: &str, params: &Value, ids: &Ids,
 }
 
 impl Host {
-    /// Starts what the first turn would start: the engine. One that isn't on this computer yet is downloaded only to `get` it.
-    pub async fn warm(self: &Arc<Self>, get: bool) -> Outcome<()> {
-        if get || self.running().is_some() || self.engine_is_installed().await {
-            self.server().await?;
-        }
-        Ok(())
-    }
-
     /// Forgets a session and its data. A session that isn't known is fine.
     pub async fn delete_session(self: &Arc<Self>, id: &str) {
         if let Some(session) = self.session(id) {
             session.delete().await;
+        }
+        if self.rust_loop.is_some() {
+            self.native_shells.cancel_session(id).await;
+            self.bridge.forget(id);
+            self.store.delete(id);
+            self.gateway.delete_context(&crate::session::Session::bridge_name(id));
+            return;
         }
         let Some(reference) = self.store.reference(id) else { return };
         self.bridge.forget(id);
@@ -573,6 +592,11 @@ impl Host {
 
     /// Copies a conversation into a new session. `to_event` is the message the copy stops before.
     pub async fn fork_session(self: &Arc<Self>, id: &str, to_event: Option<&str>) -> Outcome<Option<String>> {
+        // Native forks take their history from the workspace copy. A fresh
+        // session must never inherit a reference to the source engine.
+        if self.rust_loop.is_some() {
+            return Ok(None);
+        }
         let Some(record) = self.store.get(id) else { return Ok(None) };
         let Some(reference) = record.get("ref").and_then(Value::as_str).filter(|reference| !reference.is_empty()) else { return Ok(None) };
         let server = self.server().await?;
@@ -592,6 +616,10 @@ impl Host {
 
     /// Forgets the goal of a session.
     pub async fn clear_goal(self: &Arc<Self>, id: &str) -> Outcome<()> {
+        // The workspace owns the native goal revision and cancels its turn.
+        if self.rust_loop.is_some() {
+            return Ok(());
+        }
         let Some(reference) = self.store.reference(id) else { return Ok(()) };
         let server = self.server().await?;
         match server.api.get(&session_path(&reference), None, CALL).await {

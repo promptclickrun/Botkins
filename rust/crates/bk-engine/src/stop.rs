@@ -395,7 +395,9 @@ fn timed_out(ws: &Workspace, run: &Run, now: i64, limit: i64) -> Option<String> 
         for ask in run.extra.list("teamwork") {
             let working = matches!(ask.text("status"), Some("working" | "waiting"));
             let bound = ask.filled("toolCallId");
-            let own = bound == Some(&step.id) || (bound.is_none() && working && name == "ask_teammate");
+            // A later call can wait for a job that another one started.
+            let own =
+                bound == Some(&step.id) || (bound.is_none() && working && name == "ask_teammate") || (ask.yes("delegated") && name == "delegate_teammate");
             if own && working {
                 last = ask.list("steps").iter().map(nested).fold(last, i64::max);
             }

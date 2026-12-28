@@ -78,7 +78,7 @@ impl AgentSession for Talk {
         "own"
     }
     fn opened(&self) -> Opened {
-        Opened { resumed: false, harness: "botkins".into(), model: json!({"model": "grok-code"}), added: None }
+        Opened { native_history: false, resumed: false, harness: "botkins".into(), model: json!({"model": "grok-code"}), added: None }
     }
     fn is_working(&self) -> bool {
         self.working.load(Ordering::SeqCst)
@@ -268,4 +268,20 @@ async fn the_list_of_plans_does_not_wait_on_a_stuck_agent() {
     let before = json!([{"id": "codex", "name": "ChatGPT", "connected": false, "message": "Not signed in."}]);
     let listed = tokio::time::timeout(std::time::Duration::from_secs(16), agents.connected(before.clone())).await;
     assert_eq!(listed.expect("the list, within the fifteen seconds that a list of models has"), before);
+}
+
+#[tokio::test]
+async fn warming_a_model_an_agent_owns_leaves_the_native_engine_asleep() {
+    let log = Arc::new(Log::default());
+    let codex = Own::new("codex", &log);
+    let rig = Rig::with(|options| options.agents = Agents::new(vec![codex.clone()])).await;
+    let hint = json!({"get":true,"model":{"provider":"codex","model":"gpt"},"folder":rig.folder()});
+    rig.call(call::WARM, hint.clone()).await.unwrap();
+    tokio::task::yield_now().await;
+    assert!(rig.host.running().is_none());
+    assert!(log.take().is_empty());
+    *codex.signed_in_with.lock().unwrap() = None;
+    rig.call(call::WARM, hint).await.unwrap();
+    support::eventually("native fallback", || !rig.fake.requests_to("GET", "/api/location").is_empty()).await;
+    assert!(rig.host.running().is_some());
 }

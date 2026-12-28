@@ -225,6 +225,28 @@ impl Asks {
         self.open.lock().values().map(|entry| entry.view.clone()).collect()
     }
 
+    /// The app, Link and CLI all point at the same open request. Recheck
+    /// the audience before projection, even when only team membership changed.
+    pub fn visible(&self, ws: &Workspace, state: &State) -> Vec<Value> {
+        let cards: Vec<_> = self.open.lock().values().map(|e| (e.view.clone(), e.turn.clone())).collect();
+        cards.into_iter().filter_map(|(view, turn)| Self::visible_to_chat(ws, state, &view, turn.as_ref()).then_some(view)).collect()
+    }
+
+    pub fn visible_to_chat(ws: &Workspace, state: &State, view: &Value, turn: Option<&Arc<Turn>>) -> bool {
+        !view.has("worker")
+            || turn.is_some_and(|turn| {
+                turn.is_live()
+                    && view.text("chatId") == Some(&turn.chat_id)
+                    && ws.teammates().request_worker(ws, state, turn).ok().flatten().as_ref() == Some(view.at("worker"))
+            })
+    }
+
+    /// The cards and the turns waiting on them, sampled together so a caller
+    /// needn't infer who asked from the display text or a later lookup by id.
+    pub fn views_in_chat(&self, chat: &str) -> Vec<(Value, Option<Arc<Turn>>)> {
+        self.open.lock().values().filter(|entry| entry.view.text("chatId") == Some(chat)).map(|entry| (entry.view.clone(), entry.turn.clone())).collect()
+    }
+
     pub fn view(&self, id: &str) -> Option<Value> {
         self.open.lock().get(id).map(|entry| entry.view.clone())
     }
@@ -245,7 +267,7 @@ impl Asks {
     fn keep(&self, ws: &Workspace) {
         let detached: Vec<Value> = self.open.lock().values().filter(|entry| entry.detached).map(|entry| entry.view.clone()).collect();
         let mut pending: Vec<Value> = self.interrupted.lock().values().cloned().collect();
-        pending.extend(self.open.lock().values().filter(|entry| entry.view.truthy("group")).map(checkpoint));
+        pending.extend(self.open.lock().values().filter(|entry| entry.view.truthy("group") && !entry.view.has("worker")).map(checkpoint));
         let mut state = ws.write();
         self.accepted.lock().retain(|_, record| record.text("chatId").is_some_and(|chat| state.chat(chat).is_some()));
         let accepted: Vec<Value> = self.accepted.lock().values().cloned().collect();
@@ -322,6 +344,20 @@ impl Asks {
         let mut shown = Map::new();
         shown.put("botId", bot);
         shown.extend(view.clone());
+        // Worker metadata belongs to the host. The model must not be able to
+        // attach another job's approval or change who may answer it.
+        shown.remove("worker");
+        if let Some(turn) = &turn
+            && let Some(worker) = ws.teammates().request_worker(ws, &ws.read(), turn)?
+        {
+            if chat != turn.chat_id {
+                refuse!("A worker request must stay in its original chat.");
+            }
+            shown.remove("askedBy");
+            shown.put("worker", worker);
+            shown.put("botId", turn.asking_bot());
+        }
+        let worker = shown.contains_key("worker");
         if dispatched {
             shown.put("ownerOnly", true);
         }
@@ -344,6 +380,7 @@ impl Asks {
         let grouped = shown.truthy("group");
         let mut resume = raise.previous.as_ref().is_some_and(|previous| previous.truthy("resume"));
         if grouped
+            && !worker
             && !resume
             && let (Some(batch), false) = (&raise.batch, ws.vault().is_locked())
         {
@@ -355,7 +392,9 @@ impl Asks {
         // Whoever stops waiting takes the card away with them.
         let mut guard = Guard { asks: self.clone(), ws: ws.clone(), id: id.clone(), over: false };
         // After a restart the turn goes on whenever that is: it waits for the person, and the call that asks hasn't run.
-        if let Some(turn) = &turn {
+        // The worker shares a run ID with the initiating turn. Its card is
+        // never restored into that turn, including interrupted batches.
+        if let Some(turn) = turn.as_ref().filter(|_| !worker) {
             let waits = json!({"id": id, "call": call});
             turn.change_run(&mut ws.write(), |run| run.extra.object_mut("recovery").list_mut("asks").push(waits));
         }
@@ -375,13 +414,41 @@ impl Asks {
             }
         };
         // A dispatched chat can't take a new turn: its question stays with the request that waits.
-        let let_go = (detach && !dispatched).then_some(DETACH_AFTER);
+        // A detached answer would start a new parent turn instead of
+        // unblocking the original worker. Wait with the job until stopped.
+        let let_go = (detach && !dispatched && !worker).then_some(DETACH_AFTER);
         let mut answer = answer;
+        let revoked = async {
+            let Some(turn) = turn.as_ref().filter(|_| worker) else { return std::future::pending::<()>().await };
+            // Watch access only while this card is open. A change before
+            // registration is caught by the first check. Dropping the wait
+            // unregisters the reader even on cancellation or task abort.
+            let mut watch = WorkerAccess(ws, ws.notices.follow());
+            loop {
+                if !matches!(ws.teammates().request_worker(ws, &ws.read(), turn), Ok(Some(_))) {
+                    turn.cancel.cancel();
+                    return;
+                }
+                loop {
+                    if !watch.1.changed().await {
+                        return;
+                    }
+                    let changes = ws.notices.take_all(&mut watch.1);
+                    if changes.state.chats.contains(&turn.chat_id)
+                        || changes.state.chat_list
+                        || ["team", "bots", "settings", "projects", "hostToolPolicy", "toolPolicies", "tasks"].iter().any(|name| changes.has(name))
+                    {
+                        break;
+                    }
+                }
+            }
+        };
         let (answered, withdrawn) = tokio::select! {
             biased;
             answered = &mut answer => (answered.unwrap_or_else(|_| cancelled()), false),
             () = cancel.cancelled() => (cancelled(), true),
             () = stopped.cancelled() => (cancelled(), true),
+            () = revoked => (cancelled(), true),
             () = after(timeout) => (cancelled(), false),
             () = after(let_go) => {
                 self.detach(ws, &id);
@@ -389,7 +456,7 @@ impl Asks {
             }
         };
         guard.over = self.open.lock().get(&id).is_none_or(|entry| entry.detached);
-        if let Some(turn) = turn.as_ref().filter(|_| !ws.is_closing()) {
+        if let Some(turn) = turn.as_ref().filter(|_| !ws.is_closing() && !worker) {
             turn.change_run(&mut ws.write(), |run| {
                 let recovery = run.extra.object_mut("recovery");
                 recovery.list_mut("asks").retain(|ask| ask.text("id") != Some(&id));
@@ -482,12 +549,23 @@ impl Asks {
             let has = |key| chat.extra.truthy(key);
             (has("channel"), has("helper"), has("hostDispatch"), chat.extra.at("activeFork").clone(), chat.bot_id.clone())
         });
-        if turn.sender.author.is_some() || channel || helper || turn.sender.agent().is_some() || !turn.is_live() || ws.is_closing() || cancel.is_cancelled() {
+        // Group only independent questions for a live named specialist.
+        // Keep writes, credential challenges and other approvals separate.
+        let worker = helper && !items.iter().any(|item| item.permission) && matches!(ws.teammates().request_worker(ws, &ws.read(), turn), Ok(Some(_)));
+        if turn.sender.author.is_some()
+            || channel
+            || (helper && !worker)
+            || turn.sender.agent().is_some()
+            || !turn.is_live()
+            || ws.is_closing()
+            || cancel.is_cancelled()
+        {
             refuse!("This turn cannot open a response group.");
         }
         if items.is_empty() {
             refuse!("Expected independent permissions or questions.");
         }
+        let stage_id = if worker { format!("{}:{stage_id}", turn.child_id.as_deref().unwrap_or_default()) } else { stage_id };
         let matches = |record: &Value| record.text("stageId") == Some(&stage_id) && record.text("runId") == Some(&turn.run_id);
         let accepted = self.accepted.lock().values().any(|record| matches(record) && record.text("chatId") == Some(&turn.chat_id));
         if accepted || self.views().iter().any(|view| matches(view.at("group")) && view.text("chatId") == Some(&turn.chat_id)) {
@@ -709,7 +787,7 @@ impl Asks {
             self.accepted.lock().insert(id.to_owned(), record);
             (entry, responses, receipt, receipt_message(text, about))
         };
-        if let Some(turn) = &entry.turn {
+        if let Some(turn) = entry.turn.as_ref().filter(|_| !entry.view.has("worker")) {
             turn.add_message(ws, message);
         }
         self.keep(ws);
@@ -790,6 +868,18 @@ impl Asks {
     /// receipt.
     pub fn respond(&self, ws: &Arc<Workspace>, id: &str, answer: Value, by: &Responder) -> Result<Value> {
         let action = answer.text("action").unwrap_or_default().to_owned();
+        if by.human || action != "cancel" {
+            // Do not acquire the workspace lock under the cards lock. The
+            // ordinary response paths below still claim the request once.
+            let worker = self.open.lock().get(id).filter(|e| e.view.has("worker")).map(|e| (e.view.clone(), e.turn.clone()));
+            if let Some((view, turn)) = worker
+                && (!by.human
+                    || (!by.is_owner() && view.at("askedBy").text("memberId") != Some(&by.person))
+                    || !Self::visible_to_chat(ws, &ws.read(), &view, turn.as_ref()))
+            {
+                refuse!("That worker request is no longer available.");
+            }
+        }
         if by.human && action == "draftGroup" {
             return self.draft(ws, id, &answer, by).map(|()| Value::Null);
         }
@@ -813,7 +903,7 @@ impl Asks {
         }
         if view.truthy("group") {
             let Some(mut entry) = self.open.lock().shift_remove(id) else { return Ok(Value::Null) };
-            if ws.is_closing() {
+            if ws.is_closing() && !view.has("worker") {
                 self.interrupted.lock().insert(id.to_owned(), checkpoint(&entry));
             } else if entry.resume {
                 ws.vault().remove(&vault_id(id));
@@ -855,7 +945,9 @@ impl Asks {
             return Ok(Value::Null);
         }
         let Some(mut entry) = self.open.lock().shift_remove(id) else { refuse!("This request has already closed.") };
-        if let Some(turn) = entry.turn.as_ref().filter(|_| by.human) {
+        // Do not put a worker's private answer in the leader's transcript.
+        // The card closes for both surfaces and only the waiting call resumes.
+        if let Some(turn) = entry.turn.as_ref().filter(|_| by.human && !view.has("worker")) {
             turn.commit_interim(ws);
             let about = json!({"runId": turn.run_id, "requestId": id, "kind": view.at("kind"), "title": view.at("title")});
             turn.add_message(ws, receipt_message(bk_talk::transcript::answer_receipt(&view, &answer).unwrap_or_default(), about));
@@ -953,6 +1045,15 @@ struct Raise {
     batch: Option<Value>,
     /// The id the asker chose for its card.
     id: Option<String>,
+}
+
+/// The changes that can withdraw access to a pending worker request.
+struct WorkerAccess<'a>(&'a Workspace, crate::Following);
+
+impl Drop for WorkerAccess<'_> {
+    fn drop(&mut self) {
+        self.0.notices.unfollow(&self.1);
+    }
 }
 
 /// Takes a card away when nobody waits for its answer any more.

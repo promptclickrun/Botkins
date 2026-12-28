@@ -926,6 +926,7 @@ impl AgentSession for Session {
     fn opened(&self) -> Opened {
         let state = self.state.lock();
         Opened {
+            native_history: false,
             resumed: self.spec.established && self.shared.store.get(&self.id).is_some(),
             harness: "botkins".into(),
             model: json!({"model": state.model.get("model"), "reasoningEffort": state.model.get("reasoningEffort")}),

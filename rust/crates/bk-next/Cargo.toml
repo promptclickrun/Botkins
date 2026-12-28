@@ -1,6 +1,6 @@
 [package]
 name = "bk-next"
-description = "The Botkins Next harness: the pinned engine, its model gateway and tool bridge, and every session of the provider contract."
+description = "The native Botkins agent loop, model gateway, tool router, and provider sessions."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -20,6 +20,7 @@ bk-base = { path = "../bk-base" }
 bk-compute = { path = "../bk-compute", default-features = false }
 bk-gateway = { path = "../bk-gateway", optional = true }
 bk-ipc = { path = "../bk-ipc" }
+bk-mcp = { path = "../bk-mcp" }
 bk-models = { path = "../bk-models" }
 bk-prompt = { path = "../bk-prompt" }
 bk-proto = { path = "../bk-proto" }
@@ -51,5 +52,11 @@ zip = { version = "2.4", default-features = false, features = ["deflate"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+cap-std = "4.0.2"
+cap-fs-ext = "4.0.2"
+
 [dev-dependencies]
+cap-std = "4.0.2"
+cap-fs-ext = "4.0.2"
 tokio = { workspace = true, features = ["test-util"] }

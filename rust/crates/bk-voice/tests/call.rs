@@ -21,6 +21,28 @@ use bk_voice::{
 use parking_lot::Mutex;
 use tokio::sync::oneshot;
 
+#[test]
+fn worker_requests_are_announced_without_reading_their_contents_or_guessing_an_answer() {
+    use bk_voice::call::asks_for_person;
+    let worker = json!({"jobId":"job", "parentBotId":"parent"});
+    let requests = [
+        json!({"chatId":"c","id":"q","kind":"question","worker":worker,"askedBy":{"memberId":"caller"},"title":"private question"}),
+        json!({"chatId":"c","id":"p","kind":"permission","worker":worker,"title":"private command"}),
+    ];
+    assert!(asks_for_person(&requests, "c", Some("other")).is_empty());
+    let mine = asks_for_person(&requests, "c", Some("caller"));
+    assert_eq!(mine.len(), 1);
+    assert_eq!(mine[0].id, "q");
+    assert!(mine[0].title.is_empty());
+    let owner = Snapshot { asks: asks_for_person(&requests, "c", None), ..Snapshot::default() };
+    assert_eq!(owner.asks.len(), 2);
+    let spoken = describe_call(&owner.view(), "Pip");
+    assert!(!spoken.contains("private"));
+    assert!(spoken.contains("approval"));
+    assert!(spoken.contains("question"));
+    assert!(asks_for_person(&[], "c", None).is_empty());
+}
+
 fn golden() -> Value {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../contracts/voice-call-v1.json");
     serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()

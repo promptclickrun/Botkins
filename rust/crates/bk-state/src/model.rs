@@ -101,6 +101,7 @@ document! {
 
 document! {
     /// A tool call, or a note, of a turn.
+    #[derive(PartialEq)]
     pub struct Step {
         pub id: String = "id",
         pub name: Option<String> = "name",

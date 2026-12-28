@@ -3,6 +3,7 @@ import { DecisionCode, DecisionPages, RequestDetails } from "./DecisionPages";
 import { FrostCard } from "./FrostSheet";
 import A2uiSurface from "./A2uiSurface";
 import { groupSurface, requestSurface, type Group } from "./shared/interactionGroup";
+import { requestThread, type RequestWorker } from "./shared/childWork";
 import { statusSurface } from "./shared/statusSurface";
 import { decisionText } from "./pluginStarts";
 import { DETACHED_LINE } from "./keep";
@@ -150,12 +151,16 @@ function richCard(req: AgentRequest): "question" | "approval" | null {
   return null;
 }
 
-export default function RequestPanel({ req, count, bot, botInfo, embedded, autoOpen }: { req: AgentRequest; count: number; bot: string; botInfo?: Bot; embedded?: boolean; autoOpen?: boolean }) {
+export default function RequestPanel({ req, count, bot: fallback, worker = req.worker, botInfo, embedded, autoOpen }: { req: AgentRequest; count: number; bot: string; worker?: RequestWorker; botInfo?: Bot; embedded?: boolean; autoOpen?: boolean }) {
+  const bot = worker?.name || fallback;
   if (!embedded) {
     const privateFields = req.kind === "secure" || (req.kind === "question" && looksSecret(req.title, req.label)) ||
       (req.kind === "form" && Object.entries(req.schema?.properties ?? {}).some(([name, field]) => isSecretField(name, field)));
-    return <FrostCard key={req.id} liveId={`request:${req.id}`} title={`${bot} · ${privateFields ? "Secure input" : decisionText(req.title)}`} autoOpen={autoOpen} keepDraft={!privateFields}>
-      <RequestPanel embedded req={req} count={count} bot={bot} botInfo={botInfo} />
+    const thread = requestThread(worker, privateFields);
+    const title = [bot, privateFields ? "Secure input" : decisionText(req.title), thread].filter(Boolean).join(" · ");
+    return <FrostCard key={req.id} liveId={`request:${req.id}`} title={title} autoOpen={autoOpen} keepDraft={!privateFields}>
+      {thread && <div className="decision-context">{bot} · {thread}</div>}
+      <RequestPanel embedded req={req} count={count} bot={bot} botInfo={botInfo} worker={worker} />
     </FrostCard>;
   }
   if (req.group) return <GroupCard key={req.id} req={req} group={req.group} bot={botInfo} botName={bot} />;

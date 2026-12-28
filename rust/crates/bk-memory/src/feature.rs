@@ -517,10 +517,9 @@ impl Feature for Remembers {
 }
 
 impl Personal for Remembers {
-    fn ready(&self) {
-        crate::patterns::ready();
-    }
-
+    // start() already warms the guard. Context reads use a workspace
+    // snapshot. Each actual check still waits for its own LazyLock, but a
+    // turn needn't join the whole credential and feed pattern warmup.
     fn context(&self, prompting: &Prompting) -> Known {
         let live = Live::new(prompting.ws, prompting.state);
         let build = Build { owner_only: prompting.owner_only, light: prompting.light, window: prompting.window.map(|window| window as f64), parts: None };

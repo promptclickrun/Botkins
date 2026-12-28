@@ -330,6 +330,8 @@ pub trait Engine: Send + Sync {
     fn is_compacting(&self, _chat: &str) -> bool {
         false
     }
+    /// Prepare a new project folder without opening a conversation or starting its tools.
+    fn prepare_project(&self, _ws: &Arc<Workspace>, _chat: &str) {}
     /// The model a chat answers with now.
     fn effective_model(&self, _ws: &Workspace, _state: &State, _chat: &Chat) -> Value {
         Value::Null
@@ -598,6 +600,17 @@ pub trait Children: Send + Sync {
 }
 
 pub trait Teammates: Send + Sync {
+    /// Display metadata for the actual, still-authorized owner of a worker card.
+    /// None for ordinary turns. Reject stale worker turns before sharing or answering.
+    fn request_worker(&self, _ws: &Workspace, _state: &State, _turn: &Arc<Turn>) -> Result<Option<Value>> {
+        Ok(None)
+    }
+
+    /// Recheck the named helper and caller of a saved result, including after a restart.
+    fn allows_delegated_result(&self, _ws: &Workspace, _state: &State, _turn: &Arc<Turn>, _run: &Run) -> bool {
+        false
+    }
+
     /// Whether the text is written to an outside agent by name.
     fn is_external_address(&self, _ws: &Workspace, _state: &State, _chat: &Chat, _text: &str, _options: &Map) -> bool {
         false

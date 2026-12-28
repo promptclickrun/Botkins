@@ -129,6 +129,8 @@ impl Tasks {
     }
 
     /// Holds the state for `work`, lets it go, then does what `work` left to be done.
+    /// A long hold is logged at the caller's place: this line alone says nothing about which work was slow.
+    #[track_caller]
     pub(crate) fn with<R>(&self, ws: &Arc<Workspace>, work: impl FnOnce(&mut Cx) -> R) -> R {
         let mut fx = Fx::default();
         let result = {

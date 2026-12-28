@@ -14,7 +14,7 @@ use bk_core::{Said, Turn, Workspace, rules};
 use bk_proto::session::{Sent, Told};
 use bk_state::State;
 use bk_talk::{
-    activity::{is_reaction_call, record_activity},
+    activity::{is_reaction_call, record_activity_apart},
     canvas::{record_canvas, record_progress},
 };
 use regex::Regex;
@@ -91,7 +91,7 @@ impl TurnEngine {
         // sent.
         let mut checkpoint = if recovering && checkpoint.is_null() { json!({"input": input, "botId": bot, "route": route}) } else { checkpoint };
         if recovering && checkpoint.at("input").is_object() && checkpoint.text("botId") == Some(bot) {
-            match self.go_on(ws, turn, bot, &checkpoint).await? {
+            match self.go_on(ws, turn, bot, &checkpoint, session.open.begun.native.get().is_some()).await? {
                 GoesOn::Finished(text) => {
                     turn.state().live.stream.clear();
                     return Ok(Sent { text, ..Sent::default() });
@@ -150,7 +150,7 @@ impl TurnEngine {
     }
 
     /// What a turn that was cut off goes on with, or the reply it had finished after all.
-    async fn go_on(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>, bot: &str, checkpoint: &Value) -> Result<GoesOn, Failure> {
+    async fn go_on(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>, bot: &str, checkpoint: &Value, native: bool) -> Result<GoesOn, Failure> {
         let recovered = ws.asks.recover(ws, turn).await?;
         if let Some(terminal) = recovered.as_ref().and_then(|recovered| recovered.text("terminal")) {
             return Ok(GoesOn::Finished(terminal.to_owned()));
@@ -179,7 +179,9 @@ impl TurnEngine {
         if checkpoint.truthy("waitingShells") {
             told.push("The reply was waiting for background work. A launch receipt is not completion. Verify the existing job and its output before taking further action.".into());
         }
-        for job in checkpoint.list(crate::cut_off::ENDED_JOBS) {
+        // Native recovery restores results only after verifying a receipt.
+        // Never smuggle a restricted display string in through the user prompt.
+        for job in checkpoint.list(crate::cut_off::ENDED_JOBS).iter().filter(|_| !native) {
             let (label, output) = (job.text("label").unwrap_or("a command"), job.text("output").unwrap_or_default());
             told.push(format!("This background work has ended. Do not start it again: {label}\n{output}"));
         }
@@ -193,6 +195,9 @@ impl TurnEngine {
             .filter(|step| !step.id.starts_with("plugin-note-") && !step.id.starts_with("botkins-note-"))
             .filter(|step| step.extra.text("botId").is_none_or(|of| of == bot))
             .map(|step| {
+                if native {
+                    return format!("{}: {}", step.status.as_deref().unwrap_or_default(), step.name.as_deref().unwrap_or("tool"));
+                }
                 let output = step.output.as_deref().filter(|output| !output.is_empty()).map(|output| format!(" — {}", js::tail(output, 300)));
                 format!("{}: {}{}", step.status.as_deref().unwrap_or("undefined"), step.label.as_deref().unwrap_or("undefined"), output.unwrap_or_default())
             })
@@ -313,6 +318,11 @@ impl TurnEngine {
         }
         if own && matches!(kind, "assistant.message_delta" | "assistant.reasoning_delta" | "tool.execution_start" | "assistant.message") {
             self.first_token(ws, turn);
+            if matches!(kind, "assistant.message_delta" | "assistant.message")
+                && data.filled(if kind == "assistant.message_delta" { "deltaContent" } else { "content" }).is_some()
+            {
+                self.mark_time(turn, "firstText");
+            }
         }
         match kind {
             "assistant.message_delta" => {
@@ -353,6 +363,18 @@ impl TurnEngine {
                 }
             }
             "session.goal" => self.goal_moved(ws, turn, data),
+            "native.receipt" if own && open.begun.native.get().is_some() && told.turn == turn.run_id => {
+                if let (Some(access), Some(id), Some(digest)) = (open.begun.access.get(), data.filled("toolCallId"), data.filled("digest"))
+                    && digest.len() == 64
+                    && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+                {
+                    turn.change_run(&mut ws.write(), |run| {
+                        if run.extra.at("recovery").is_object() {
+                            run.extra.object_mut("recovery").object_mut("nativeReceipts").put(id, json!({"digest":digest,"access":access}));
+                        }
+                    });
+                }
+            }
             // The harness says it before the call's own receipt, so the call is never seen as done in between.
             "job.left_running" => {
                 turn.change_run(&mut ws.write(), |run| crate::cut_off::note_left_running(run, data.text("toolCallId").unwrap_or_default()));
@@ -521,13 +543,16 @@ impl TurnEngine {
     }
 
     /// The first word, thought or tool call: what a person waits for.
-    fn first_token(&self, ws: &Workspace, turn: &Turn) {
-        let sent = turn.state().more.whole("sentAt");
+    fn first_token(&self, ws: &Arc<Workspace>, turn: &Turn) {
+        // Take the timestamp just once. The key stays in place so later sends on the same
+        // turn don't restart the clock, and later deltas needn't look up the run.
+        let sent = turn.state().more.get_mut("sentAt").and_then(|at| at.take().as_i64());
         let Some(sent) = sent else { return };
-        if turn.run(&ws.read(), |run| run.first_token_ms.is_none()).unwrap_or(false) {
-            turn.change_run(&mut ws.write(), |run| run.first_token_ms = Some((now_ms() - sent) as f64));
-        }
         self.mark_time(turn, "firstToken");
+        turn.change_run(&mut ws.write(), |run| {
+            run.first_token_ms.get_or_insert_with(|| (now_ms() - sent) as f64);
+        });
+        crate::start::start_pending_title(ws, turn);
     }
 
     /// Thoughts, tools, helpers and what they used.
@@ -551,20 +576,41 @@ impl TurnEngine {
             }
             return ws.mark("live");
         }
-        let scrub = |text: &str| ws.scrub(text);
-        let member = matches!(open.holder, Holder::Member(_)).then(|| open.bot.clone());
-        let step = data.text("toolCallId").map(str::to_owned);
+        let member = matches!(open.holder, Holder::Member(_)).then_some(open.bot.as_str());
+        let step = data.text("toolCallId");
         let mut changed = false;
         {
-            let mut state = ws.write();
-            let Some(run) = state.run_mut(&turn.run_id) else { return };
-            record_activity(run, &mut turn.state().live, kind, &data, agent, &mut || changed = true, Some(&scrub));
-            if let (Some(bot), Some(step)) = (member, &step)
-                && let Some(step) = run.steps.find_last_mut(|held| held.id == *step)
-                && !step.extra.has("botId")
-            {
-                step.extra.put("botId", bot);
-            }
+            // Secrets are taken out while nothing is held: every other chat goes on meanwhile.
+            let _recording = turn.recording.lock();
+            record_activity_apart(
+                |look| {
+                    let state = ws.read();
+                    if let Some(run) = state.run(&turn.run_id) {
+                        look(run, &turn.state().live);
+                    }
+                },
+                |record| {
+                    let mut state = ws.write();
+                    // The people of the chat may have changed while the words were cleaned.
+                    let mut held = turn.state();
+                    if held.more.truthy("discardPrivateOutput") {
+                        return;
+                    }
+                    let Some(run) = state.run_mut(&turn.run_id) else { return };
+                    record(run, &mut held.live);
+                    if let (Some(bot), Some(step)) = (member, step)
+                        && let Some(step) = run.steps.find_last_mut(|held| held.id == step)
+                        && !step.extra.has("botId")
+                    {
+                        step.extra.put("botId", bot);
+                    }
+                },
+                kind,
+                &data,
+                agent,
+                &mut || changed = true,
+                &|text| ws.scrub(text),
+            );
         }
         if changed {
             let mut held = turn.state();

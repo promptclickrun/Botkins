@@ -300,7 +300,7 @@ struct Steps {
 
 static STEPS: LazyLock<Steps> = LazyLock::new(|| Steps {
     retry: js_regex("retry|reconnect|recover"),
-    teammate: js_regex(r"\b(ask_teammate|subagent_\w+|read_agent|read_bash|list_agents)\b"),
+    teammate: js_regex(r"\b(ask_teammate|delegate_teammate|subagent_\w+|read_agent|read_bash|list_agents)\b"),
     reading: js_regex(
         r"\b(web_search|web_fetch|exa\w*|browser_\w+|search_\w+|grep|glob|view|wiki_read|wiki_search|session_search|session_read|vault_search|vault_read|vault_list|how_to_botkins|node_read_file|node_search_files|node_list\w*|node_stat\w*|gmail\w*|calendar\w*|mail\w*|outlook\w*|get_events|get_live_context|get_logs|get_history)\b",
     ),

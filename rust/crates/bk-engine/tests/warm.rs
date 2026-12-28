@@ -40,7 +40,11 @@ async fn a_start_opens_the_last_chat_of_the_bots_used_last_and_asks_no_model() {
         .collect();
     let expected = [(call::OPEN, "last"), (call::GET_READY, "last"), (call::OPEN, "of-bo"), (call::GET_READY, "of-bo")];
     assert_eq!(calls, expected.map(|(method, session)| (method.to_owned(), session.to_owned())));
-    assert_eq!(host.harness.called(call::WARM)[0], json!({"get": true}), "the engine comes first, also when it isn't here yet");
+    assert_eq!(
+        host.harness.called(call::WARM)[0],
+        json!({"get": true, "model": {"provider":"codex","model":"m"}, "compaction":{"triggerPercent":50.0,"keepPercent":20.0}}),
+        "the engine comes first, also when it isn't here yet"
+    );
 }
 
 #[tokio::test]
@@ -54,4 +58,33 @@ async fn a_new_workspace_gets_the_engine_once_a_model_is_chosen() {
     host.ws.write().settings_mut().put("model", json!({"provider": "codex", "model": "m"}));
     host.until("the engine", |host| !host.harness.called(call::WARM).is_empty()).await;
     assert!(host.harness.called(call::OPEN).is_empty());
+}
+
+#[tokio::test]
+async fn a_new_project_prepares_only_its_folder_and_keeps_the_first_turn_fresh() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = start(dir.path(), &["new", "empty", "isolated", "revoked"], |_, _| says("OK"));
+    {
+        let mut state = host.ws.write();
+        for id in ["new", "isolated"] {
+            state.chat_mut(id).unwrap().extra.put("worktree", json!({"path":dir.path()}));
+        }
+        state.chat_mut("isolated").unwrap().extra.put("isolated", true);
+        state.settings_mut().put("access", json!({"allBots": false}));
+        state.docs_mut(bk_state::Docs::Projects).push(json!({"id": "private","folder":dir.path()}));
+        state.chat_mut("revoked").unwrap().project_id = Some("private".into());
+    }
+    for id in ["empty", "isolated", "revoked", "new"] {
+        host.ws.engine().prepare_project(&host.ws, id);
+    }
+    host.until("the directory", |host| !host.harness.called(call::WARM).is_empty()).await;
+    let warm = host.harness.called(call::WARM);
+    assert_eq!(warm.len(), 1);
+    assert_eq!(warm[0].at("folder"), &json!(dir.path()));
+    assert_eq!(warm[0].at("model").text("model"), Some("m"));
+    assert!(host.harness.called(call::OPEN).is_empty());
+    assert!(host.harness.called(call::SEND).is_empty());
+    assert!(!host.chat("new").truthy("established"));
+    host.send("new", "hi").finished().await.unwrap();
+    assert_eq!(host.harness.called(call::OPEN)[0].at("spec").at("established"), &json!(false));
 }

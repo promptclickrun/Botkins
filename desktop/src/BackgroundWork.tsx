@@ -5,7 +5,7 @@ import { Bot as BotIcon, ChevronRight, SquareTerminal } from "lucide-react";
 import { useEffect } from "react";
 import { PillPanel } from "./ChatUpdates";
 import { Elapsed, useStopWorker } from "./ChildWork";
-import { backgroundLine, kindWords, statusWords, stateOf, type ChildWorkRow } from "./shared/childWork";
+import { backgroundLine, kindWords, statusWords, stateOf, workerTitle, type ChildWorkRow } from "./shared/childWork";
 import "./backgroundWork.css";
 
 export function BackgroundPill({ label, open, toggle }: { label: string; open: boolean; toggle: () => void }) {
@@ -24,7 +24,7 @@ function BackgroundRow({ row, open, stop, stopping }: { row: ChildWorkRow; open?
     <>
       <span className="update-mark" aria-hidden="true"><Icon size={15} /></span>
       <span className="update-text">
-        <strong>{row.label}</strong>
+        <strong>{workerTitle(row)}</strong>
         <small>
           <span className="visually-hidden">{kindWords(row)}, </span>
           <span className={waits ? "waits" : undefined}>{statusWords[stateOf(row)]}</span>
@@ -40,7 +40,7 @@ function BackgroundRow({ row, open, stop, stopping }: { row: ChildWorkRow; open?
     <li className="background-row">
       {open ? <button type="button" className="update-row" title={backgroundLine(row)} onClick={open}>{said}</button> : <div className="update-row">{said}</div>}
       {stop && (
-        <button type="button" className="background-stop" aria-label={"Stop " + row.label} disabled={stopping} onClick={stop}>
+        <button type="button" className="background-stop" aria-label={"Stop " + workerTitle(row)} disabled={stopping} onClick={stop}>
           {stopping ? "Stopping…" : "Stop"}
         </button>
       )}

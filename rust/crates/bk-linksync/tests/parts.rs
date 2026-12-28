@@ -351,6 +351,39 @@ async fn a_question_is_in_the_next_parts_and_gone_after_its_answer() {
     assert_eq!(waiting(), [second.as_str()], "an answered question is still shown");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_worker_card_is_removed_on_authority_change_even_without_an_asks_mark() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = open_with(folder.path(), &Scripted::new(|_, _| says("Hello.")), |_, registry| {
+        // Stand in for the engine's projection when policy changes during a live wait.
+        registry.show("requests", &["asks", "settings"], |_, state| {
+            if state.settings().yes("revoked") {
+                json!([])
+            } else {
+                json!([{"id":"q","chatId":"a","kind":"question","botId":"bo","worker":{"jobId":"job","parentBotId":"ada"}}])
+            }
+        });
+    });
+    let host = furnish(host, &["a"]);
+    let desk = Desk::default();
+    let mut following = host.ws.notices.follow();
+    let mut kept = fresh(&host, &desk, &["a"]);
+    assert_eq!(kept.values["live"]["requests"][0]["worker"]["jobId"], "job");
+    let mut views = Views::default();
+    let principal = Principal::owner(false);
+    let look = Look { principal: &principal, watching: &[], reasoning_watch: &[], quiet: true, reasoning: false, light: false };
+    let mut requests = |parts: &mut Parts| {
+        let view = views.cut(parts, &desk, &look).unwrap();
+        serde_json::from_str::<Value>(&view.parts["quietLive"].json).unwrap()["requests"].clone()
+    };
+    assert_eq!(requests(&mut kept)[0]["id"], "q");
+    host.ws.write().settings_mut()["revoked"] = json!(true);
+    build(&mut kept, &host, &desk, host.ws.notices.take_all(&mut following), &["a"]);
+    assert_eq!(kept.values["live"]["requests"], json!([]));
+    assert_eq!(requests(&mut kept), json!([]));
+    assert_eq!(shown(&kept), shown(&fresh(&host, &desk, &["a"])));
+}
+
 /// A Connect card whose sign-in page expired is counted for the chat. Closed, by the person or by its bot, it no longer is, and every
 /// device is sent a state that an older app draws without a button.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

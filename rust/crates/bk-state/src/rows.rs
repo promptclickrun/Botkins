@@ -28,6 +28,12 @@ pub trait Source<T>: Send + Sync {
 
     /// The caller kept a page. Transient reads such as search and export skip this.
     fn retained(&self) {}
+
+    /// The places below `below` of the saved rows that may be what is looked for under `key`, the last first, found without
+    /// reading what comes between them. For messages these are the answers of the run `key`. A source that can't tell gives all.
+    fn filed(&self, _key: &str, below: usize) -> Vec<usize> {
+        (0..below).rev().collect()
+    }
 }
 
 /// Which rows were changed since they were last saved.
@@ -180,11 +186,15 @@ impl<T> Rows<T> {
     }
 
     pub fn get(&self, index: usize) -> Option<&T> {
+        self.shared(index).map(|row| &**row)
+    }
+
+    /// A row as it is held, for whoever keeps it after the state is let go: it is shared with them, not copied.
+    pub(crate) fn shared(&self, index: usize) -> Option<&std::sync::Arc<T>> {
         match index.checked_sub(self.base) {
             Some(held) => self.held.get(held),
             None => self.page(index).get(index % PAGE),
         }
-        .map(|row| &**row)
     }
 
     pub fn first(&self) -> Option<&T> {
@@ -200,6 +210,20 @@ impl<T> Rows<T> {
             return index < self.len();
         }
         self.pages.get().and_then(|pages| pages[index / PAGE].get()).is_some()
+    }
+
+    /// The place of the last row that `fits`, where only rows that [`Source::filed`] names under `key` can fit. The rows in
+    /// memory are looked at, and of those on disk alone only the named ones are read: a long history isn't read back to
+    /// find one far behind, or that there is none.
+    pub fn rposition_filed(&self, key: &str, fits: impl Fn(&T) -> bool) -> Option<usize> {
+        if let Some(at) = self.held.iter().rposition(|row| fits(row)) {
+            return Some(self.base + at);
+        }
+        // A page in memory may have changes the database doesn't have yet.
+        let read = self.loaded().take_while(|(at, _)| *at < self.base).filter(|(_, row)| fits(row)).last().map(|(at, _)| at);
+        let filed = self.source.as_ref().filter(|_| self.base > 0).map(|source| source.filed(key, self.base)).unwrap_or_default();
+        let saved = filed.into_iter().take_while(|&at| read.is_none_or(|read| at > read)).find(|&at| self.get(at).is_some_and(&fits));
+        saved.or(read)
     }
 
     /// The rows in order. The earlier ones are read as they are reached, from either end.
@@ -514,6 +538,32 @@ mod tests {
     fn rows(count: usize) -> (Rows<usize>, Arc<Counting>) {
         let source = Arc::new(Counting::default());
         (Rows::stored(count, vec![count - 2, count - 1], source.clone()), source)
+    }
+
+    /// Files the rows 7 and 300, and says which rows were read.
+    #[derive(Default)]
+    struct Filing(Counting);
+    impl Source<usize> for Filing {
+        fn read(&self, from: usize, to: usize) -> Vec<usize> {
+            self.0.read(from, to)
+        }
+        fn filed(&self, _key: &str, below: usize) -> Vec<usize> {
+            [300, 7].into_iter().filter(|at| *at < below).collect()
+        }
+    }
+
+    #[test]
+    fn a_filed_row_is_found_without_reading_the_rows_between() {
+        let source = Arc::new(Filing::default());
+        let mut rows = Rows::stored(1000, vec![998, 999], source.clone());
+        assert_eq!(rows.rposition_filed("run", |row| *row == 999), Some(999));
+        assert_eq!(rows.rposition_filed("run", |row| *row == 5), None, "none of the filed ones fits");
+        assert_eq!(source.0.seen(), vec![(256, 384), (0, 128)], "only the pages of the filed rows");
+        assert_eq!(rows.rposition_filed("run", |row| *row == 300 || *row == 7), Some(300), "the last first");
+        // A change that isn't saved yet counts, wherever the source thinks the last one is.
+        *rows.get_mut(310).expect("a row") = 5000;
+        assert_eq!(rows.rposition_filed("run", |row| *row == 5000 || *row == 7), Some(310));
+        assert_eq!(source.0.seen().len(), 2);
     }
 
     #[test]

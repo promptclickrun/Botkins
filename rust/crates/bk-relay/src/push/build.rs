@@ -55,7 +55,16 @@ fn hidden_step(step: &Value) -> bool {
 
 /// What a chat's Live Activity shows now. `previews` off keeps step names out of it.
 pub fn activity_state(state: &Value, chat_id: &str, run: Option<&Value>, previews: bool, now: i64) -> Value {
-    let asked = state.list("requests").iter().any(|request| request.at("chatId").as_str() == Some(chat_id));
+    activity_for(state, chat_id, run, previews, now, None)
+}
+
+pub(super) fn activity_for(state: &Value, chat_id: &str, run: Option<&Value>, previews: bool, now: i64, member: Option<&str>) -> Value {
+    // Older chat activities show only a generic waiting phase for ordinary approvals.
+    // Worker requests also restrict that indication to the originating person.
+    let asked = state.list("requests").iter().any(|request| {
+        request.text("chatId") == Some(chat_id)
+            && (!request.truthy("worker") || member.is_none_or(|person| bk_team::authorize::member_request(request, person)))
+    });
     let steps: Vec<&Value> = run.map_or_else(Vec::new, |run| run.list("steps").iter().filter(|step| !hidden_step(step)).collect());
     let current = steps.iter().rev().find(|step| step.text("status") == Some("Running")).or(steps.last()).copied();
     let started_ms = run.map(|run| run.at("time")).filter(|time| !time.is_null()).map_or(now as f64, js::to_number);
@@ -379,7 +388,7 @@ impl<H: PushHost> Push<H> {
         let now = self.now();
         let visible = |chat: &Value| self.may_see_chat(device, Some(chat));
         let look = |_: &Value| None;
-        let card = cards::bot_card(state, bot.text("id"), &Make::new(now as f64, previews, &visible, &look));
+        let card = cards::bot_card_for(state, bot.text("id"), &Make::new(now as f64, previews, &visible, &look), device.filled("memberId"));
         let Some(card) = card else { return };
         self.started.add(key);
         // A Botkin with no saved look starts its card with the character the apps give it, not a blank face.
@@ -468,8 +477,12 @@ impl<H: PushHost> Push<H> {
                         state.list("bots").iter().find(|bot| bot.at("id") == bot_id).map(|bot| bot.at("look").clone()).filter(|look| !look.is_null());
                     from_bot.or_else(|| Some(self.saved_look(bot_id)).filter(|look| !look.is_null()))
                 };
-                let card =
-                    cards::bot_card(state, if card_key == ALL_CARD { None } else { Some(&card_key[4..]) }, &Make::new(now as f64, previews, &visible, &look));
+                let card = cards::bot_card_for(
+                    state,
+                    if card_key == ALL_CARD { None } else { Some(&card_key[4..]) },
+                    &Make::new(now as f64, previews, &visible, &look),
+                    device.filled("memberId"),
+                );
                 if let Some(expires) = card.as_ref().and_then(|card| card.expires) {
                     later(expires as i64 + 100, &mut next);
                 }

@@ -42,7 +42,7 @@ pattern!(BRIDGE_WRAPPER_TOOL, i, r"^tool_call$");
 pattern!(
     RAIL_COVERED_TEAMWORK_TOOL,
     i,
-    r"^(ask_teammate|list_node_files|node_read_file|node_write_file|node_mkdir|node_move_file|node_delete_file|node_stat_file|node_search_files|node_exec|node_which|node_screen_info|node_screen_capture|node_screen_input|node_notify)$"
+    r"^(ask_teammate|delegate_teammate|list_node_files|node_read_file|node_write_file|node_mkdir|node_move_file|node_delete_file|node_stat_file|node_search_files|node_exec|node_which|node_screen_info|node_screen_capture|node_screen_input|node_notify)$"
 );
 pattern!(RAIL_COVERED_TASK_TOOL, i, r"^task_create$");
 

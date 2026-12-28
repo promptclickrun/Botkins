@@ -140,7 +140,7 @@ mod tests {
         }
         fn claude_policy(&self, _session_id: &str, _policy: Option<&Value>) {}
         fn clear_session(&self, _session_id: &str) {}
-        async fn models(&self, _computer_use: bool, _refresh: bool) -> Outcome<Value> {
+        async fn models(&self, _computer_use: bool, _refresh: bool, _settings: bk_proto::session::Settings) -> Outcome<Value> {
             Ok(Value::Null)
         }
         async fn plans(&self, _refresh: bool) -> Outcome<Value> {

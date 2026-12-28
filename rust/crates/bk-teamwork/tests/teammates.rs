@@ -20,7 +20,7 @@ async fn a_teammate_answers_in_its_own_session_and_the_ask_is_recorded() {
     let engine = Scripted::new(|seen| {
         Box::pin(async move { Ok(format!("Scout found 3 sources for: {}", seen.prompt.split('\n').nth(1).unwrap_or_default())) }) as BoxFuture<_>
     });
-    let fixture = Fixture::new(engine.clone());
+    let fixture = Fixture::new(engine.clone()).scheduled();
     let said = fixture.call("ask_teammate", json!({"teammate": "@scout", "message": "Find sources on tide tables", "expecting": "three links"})).await;
     let said = parsed(&said.expect("an answer"));
     assert_eq!(said, json!({"teammate": "Scout", "reply": "Scout found 3 sources for: Find sources on tide tables"}));
@@ -62,7 +62,7 @@ async fn an_expired_wait_says_pending_once_and_the_late_answer_is_kept_for_the_c
             }) as BoxFuture<_>
         })
     };
-    let fixture = Fixture::new(engine.clone());
+    let fixture = Fixture::new(engine.clone()).scheduled();
     fixture.hub.children.set_wait(20);
     let args = json!({"teammate": "Scout", "message": "Inspect"});
     let pending = fixture.call("ask_teammate", args.clone()).await.expect("an answer");
@@ -97,7 +97,7 @@ async fn asks_are_limited_deduplicated_and_independently_stoppable() {
             }) as BoxFuture<_>
         })
     };
-    let fixture = Fixture::new(engine.clone());
+    let fixture = Fixture::new(engine.clone()).scheduled();
     let err = |said: Result<String, String>| said.expect_err("a refusal");
     assert_eq!(
         err(fixture.call("ask_teammate", json!({"teammate": "Nobody", "message": "x"})).await),
@@ -115,7 +115,7 @@ async fn asks_are_limited_deduplicated_and_independently_stoppable() {
     // A teammate that fails or says nothing is reported to the asker.
     for (kind, said) in [("fail", "Scout couldn't answer: model overloaded"), ("empty", "Scout couldn't answer: no reply came back")] {
         *mode.lock() = kind;
-        let fresh = Fixture::new(engine.clone());
+        let fresh = Fixture::new(engine.clone()).scheduled();
         let refusal = err(fresh.call("ask_teammate", json!({"teammate": "Scout", "message": kind})).await);
         assert!(refusal.contains(said), "{refusal}");
         assert_eq!(fresh.asks()[0].text("status"), Some("failed"));
@@ -123,7 +123,7 @@ async fn asks_are_limited_deduplicated_and_independently_stoppable() {
 
     // The person can stop the teammate on its own.
     *mode.lock() = "hang";
-    let hanging = Arc::new(Fixture::new(engine));
+    let hanging = Arc::new(Fixture::new(engine).scheduled());
     let asking = {
         let hanging = hanging.clone();
         tokio::spawn(async move { hanging.call("ask_teammate", json!({"teammate": "Scout", "message": "Slow one"})).await })
@@ -140,7 +140,7 @@ async fn asks_are_limited_deduplicated_and_independently_stoppable() {
 #[tokio::test]
 async fn a_fresh_ask_keeps_nothing_and_makes_no_chat() {
     let engine = Scripted::saying("Reviewed");
-    let fixture = Fixture::new(engine.clone());
+    let fixture = Fixture::new(engine.clone()).scheduled();
     let chats = fixture.ws.read().chats().len();
     let said =
         fixture.call("ask_teammate", json!({"teammate": "Scout", "message": "Look again with fresh eyes", "session": "fresh"})).await.expect("an answer");

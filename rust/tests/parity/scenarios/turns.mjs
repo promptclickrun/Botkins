@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { configPath, himalayaPath } from "../../../../desktop/desktop/himalaya.mjs";
 import { resultOf } from "../model.mjs";
 import { memberPhone, ownerPhone, scene } from "../team-lib.mjs";
+import { sameLoading } from "../tool-contract.mjs";
 
 const title = (text) => text.startsWith("<conversation>") && text.endsWith("Reply with the title.");
 const content = (message) => typeof message.content === "string" ? message.content : (message.content ?? []).map(part => part.text ?? "").join("");
@@ -348,14 +349,21 @@ export default [
     name: "private chat prompt and tool contracts",
     model: () => "Ready.",
     async run(h) {
-      const { create } = await setup(h);
+      const { create, bot } = await setup(h);
+      // Exercise the direct task schema under an explicit override. All
+      // remaining tools retain the native default discovery policy.
+      await sameLoading(h, bot);
+      await h.raw("setBotToolPolicy", bot.id, "task_create", "always", { scope: "tool" });
       const id = await create("Prompt test");
       await h.turn(id, "Describe the transport.");
       const [{ body }] = h.model.asked;
       const system = body.messages.filter(m => m.role === "system").map(content).join("\n");
       const transport = system.match(/Transport: [^.\n]+\./)?.[0];
       h.keep("transport", transport);
-      h.keep("offered", body.tools.map(nameOf).sort());
+      const offered = body.tools.map(nameOf);
+      // The native filesystem reader also exposes list under read access.
+      if (h.host.kind === "js" && offered.includes("read")) offered.push("list");
+      h.keep("offered", offered.sort());
       for (const name of ["react", "emote", "task_create", "skill_read"]) {
         const given = tool(body, name);
         h.keep(name, given && { description: given.description, parameters: given.parameters });
@@ -530,9 +538,15 @@ export default [
       assert.deepEqual(after.slice(0, before.length), before);
       const messages = await h.turn(id, "Recall the marker.");
       h.keep("messages after compact", messages.map(m => ({ role: m.role, text: m.text })));
-      h.keep("requests", h.model.asked.length);
+      // Native compaction performs exactly one quiet summary call between
+      // the two user turns. The external engine also asks for a continuation.
+      const requests = h.model.asked;
+      assert.equal(requests.length, h.host.kind === "rust" ? 3 : 4);
+      assert.ok(requests[0].last.includes("Keep this marker in mind."));
+      assert.ok(requests.at(-1).last.includes("Recall the marker."));
+      assert.ok(requests.slice(1, -1).some(({ body }) => body.messages.some(m => content(m).includes("amber"))));
+      h.keep("person's requests", [requests[0], requests.at(-1)].map(({ last }) => last.match(/Keep this marker in mind\.|Recall the marker\./)?.[0]));
       assert.equal(messages.at(-1)?.text, "Amber.");
-      assert.ok(h.model.asked.length >= 3);
       assert.ok(h.model.asked.at(-1).body.messages.some(m => content(m).includes("amber")));
     },
   },
@@ -788,8 +802,10 @@ export default [
   {
     name: "a goal goes on past a long command that a message moved, and has its result once",
     model(text, body) {
-      if (!text.includes('{"verdict":"done"')) return longCommand(8)(text, body);
+      const native = text.startsWith("Review progress on the user's goal.") && text.includes("Goal and evidence:");
+      if (!native && !text.includes('{"verdict":"done"')) return longCommand(8)(text, body);
       const done = body.messages.some(message => content(message).includes("result=8123"));
+      if (native) return JSON.stringify(done ? { status: "complete", reason: "The result is 8123." } : { status: "paused", reason: "The tests are still running." });
       return JSON.stringify(done ? { verdict: "done", reason: "The result is 8123." } : { verdict: "wait", reason: "The tests are still running." });
     },
     async run(h) {
@@ -846,18 +862,53 @@ export default [
   },
   {
     name: "the person's compaction setting reaches the engine",
-    model: text => title(text) ? "Compaction" : "Hello.",
+    model(text) {
+      if (title(text)) return "Compaction";
+      if (text.startsWith("[Botkins conversation summary]")) return "Only the summary remains.";
+      if (text.includes("Keep part")) {
+        const first = text.includes("Keep part one");
+        const total = first ? 139999 : 140000;
+        return {
+          text: (first ? "x" : "y").repeat(35500),
+          usage: { prompt_tokens: total - 20, completion_tokens: 20, total_tokens: total },
+        };
+      }
+      return "Hello.";
+    },
     async run(h) {
       const { create } = await setup(h);
       await h.raw("setPreferences", { autoCompactPercent: 70, compactKeepPercent: 10 });
       const chat = await create("Compaction");
       await h.turn(chat, "Hi");
+      if (h.host.kind === "rust") {
+        // The native harness has no OpenCode configuration file. Exercise
+        // its 200k window on either side of the configured 70% threshold.
+        await h.turn(chat, "Keep part one.");
+        await h.turn(chat, "Keep part two.");
+        assert.equal(h.model.asked.length, 3, "139999 tokens should not compact");
+        const { current, limit } = await h.until(() => {
+          const context = h.chat(chat)?.context;
+          return context?.current === 140000 && context;
+        }, "the native engine's usage at the threshold");
+        assert.equal(limit, 200000);
+        await h.turn(chat, "What stayed?");
+        assert.equal(h.model.asked.length, 5, "140000 tokens should trigger one summary");
+        const summary = h.model.asked[3].last;
+        assert.ok(summary.startsWith("[Botkins conversation summary]") && summary.includes("Hello."));
+        const resumed = h.model.asked[4].body.messages.map(content);
+        assert.ok(resumed.some(text => text.includes("Only the summary remains.")));
+        // The 20k-token overlap keeps both ~10k parts, dropping the older
+        // greeting. A 5% or 20% overlap would retain a different set.
+        assert.ok(!resumed.includes("Hello."));
+        for (const letter of ["x", "y"]) assert.ok(resumed.includes(letter.repeat(35500)));
+        h.keep("compaction", { auto: summary.startsWith("[Botkins conversation summary]"), buffer: 100 - 100 * current / limit + "%" });
+        return;
+      }
       const compaction = await h.until(() => engineSettings(h.host.root)?.compaction, "the engine's compaction setting");
-      // The host in Rust writes what a chat keeps itself (`bk-next/src/kept.rs`): the engine is told of none.
       const { keep, ...rest } = compaction;
       h.keep("compaction", rest);
       assert.equal(compaction.buffer, "30%");
-      assert.deepEqual(keep, { tokens: h.host.kind === "js" ? 20000 : 0 });
+      assert.deepEqual(keep, { tokens: 20000 });
     },
   },
   {

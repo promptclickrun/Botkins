@@ -49,10 +49,13 @@ pub fn prepare(used: Use) -> Result<Prepared> {
     Ok(Prepared { permission: false, request, binding: None, validate: None, finish: Arc::new(|reply| Box::pin(async move { Ok(finish(&reply)) })) })
 }
 
-/// Only where the person can answer: not in a helper's or a channel's chat, not in a panel's run.
+/// A delegated specialist can reach the person through its original chat.
+/// Detached helpers, channel bots and panel runs still have no such route.
 fn offered(ws: &Arc<Workspace>, turn: &Arc<Turn>) -> bool {
     let state = ws.read();
-    let blocked = turn.see(&state, |chat| chat.extra.truthy("helper") || chat.extra.truthy("channel"));
+    let blocked = turn.see(&state, |chat| {
+        chat.extra.truthy("channel") || (chat.extra.truthy("helper") && !matches!(ws.teammates().request_worker(ws, &state, turn), Ok(Some(_))))
+    });
     let panel = turn.run(&state, |run| run.panel_id.as_deref().is_some_and(|id| !id.is_empty()));
     !blocked && panel == Some(false)
 }

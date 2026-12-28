@@ -24,6 +24,25 @@ const PRIVATE: [&str; 6] = ["savedForks", "compacted", "forkContext", "sessions"
 /// What the host has alone of any chat.
 const NEVER_SHOWN: [&str; 4] = ["sessions", "savedForks", "pendingReactions", "turnModel"];
 
+/// Child mailboxes and helper routes are internal. In particular a chat
+/// shared tomorrow cannot publish a private worker's earlier transcript.
+fn hide_delegated_sessions(shown: &mut Map) {
+    if let Some(held) = shown.get_mut("childWork").and_then(Value::as_array_mut) {
+        held.retain(|row| !row.yes("delegated"));
+        if held.is_empty() {
+            shown.shift_remove("childWork");
+        }
+    }
+    if let Some(helpers) = shown.get_mut("helpers").and_then(Value::as_object_mut) {
+        helpers.retain(|_, helper| {
+            if let Some(routes) = helper.get_mut("routes").and_then(Value::as_object_mut) {
+                routes.retain(|slug, route| !slug.starts_with("thread-") && !route.has("threadId"));
+            }
+            !helper.has("threadId")
+        });
+    }
+}
+
 /// A turn that did nothing but react to a message: nobody is told of it.
 fn is_ambient(run: &Run, turn: Option<&Turn>) -> bool {
     hangs_on_steps(run, turn) && run.steps.known(only_reacted)
@@ -143,6 +162,7 @@ impl TurnEngine {
         // The transcripts of forks that are not looked at, and what the sessions keep, stay here.
         // Another chat than a bot's main one says of itself that it was summarized.
         let mut shown = chat.to_map_without(if chat.is_main() { &PRIVATE } else { &NEVER_SHOWN });
+        hide_delegated_sessions(&mut shown);
         if supports_goal(chat) {
             shown.put("canGoal", true);
         }
@@ -263,25 +283,20 @@ impl TurnEngine {
         // The people named with "@" in the last minutes, for the alerts of their phones.
         let engine = self.clone();
         registry.show("mentions", &["chats"], move |_, _| Value::Array(engine.recent_mentions()));
-        registry.show("requests", &["asks"], move |ws, _| Value::Array(ws.asks.views()));
+        registry.show("requests", &["asks", "team", "bots", "settings", "projects", "hostToolPolicy", "toolPolicies", "chats", "tasks"], move |ws, state| {
+            Value::Array(ws.asks.visible(ws, state))
+        });
         registry.show("replyLimits", &["settings"], move |_, state| bk_core::work::reply_limits(state.settings(), bk_core::work::replies_env().as_deref()));
     }
 }
 
 /// One step's input and output, whole up to `most` characters. Null when it is gone.
-pub fn step_detail(ws: &Workspace, state: &State, chat: &str, run: &str, step: &str, most: usize) -> Value {
-    let Some(run) = state.run(run).filter(|run| run.chat_id == chat) else { return Value::Null };
-    let found = run.steps.iter().find(|each| each.id == step).map(|each| {
-        let of = |text: &Option<String>| text.clone().map_or(Value::Null, Value::from);
-        (each.name.clone().unwrap_or_default(), of(&each.input), of(&each.output), each.status.clone())
-    });
-    let of_teammate = || {
-        let each = run.extra.list("teamwork").iter().flat_map(|ask| ask.list("steps")).find(|each| each.text("id") == Some(step))?;
-        Some((each.text("name").unwrap_or_default().to_owned(), each.at("input").clone(), each.at("output").clone(), each.text("status").map(str::to_owned)))
-    };
-    let Some((name, input, output, status)) = found.or_else(of_teammate) else { return Value::Null };
+///
+/// The state is held to find the step and not to clean it of secrets, which can take long.
+pub fn step_detail(ws: &Workspace, chat: &str, run: &str, step: &str, most: usize) -> Value {
+    let Some((name, input, output, status)) = step_words(&ws.read(), chat, run, step) else { return Value::Null };
     let mut detail = Map::new();
-    if bk_talk::activity::is_home_tool(&name) {
+    if bk_talk::activity::private_step_text(&name) {
         return Value::Object(detail);
     }
     if bk_talk::time_location::is_location_tool_name(&name) {
@@ -297,4 +312,28 @@ pub fn step_detail(ws: &Workspace, state: &State, chat: &str, run: &str, step: &
     detail.set("input", cut(&input));
     detail.set("output", cut(&output));
     json!(detail)
+}
+
+/// A step's name, input, output and status, as they are kept.
+fn step_words(state: &State, chat: &str, run: &str, step: &str) -> Option<(String, Value, Value, Option<String>)> {
+    let run = state.run(run).filter(|run| run.chat_id == chat)?;
+    let private = bk_talk::activity::delegated_ids(&run.extra);
+    if private.contains(step) {
+        return None;
+    }
+    let found = run.steps.iter().find(|each| each.id == step).filter(|each| !each.extra.filled("agentId").is_some_and(|id| private.contains(id))).map(|each| {
+        let of = |text: &Option<String>| text.clone().map_or(Value::Null, Value::from);
+        (each.name.clone().unwrap_or_default(), of(&each.input), of(&each.output), each.status.clone())
+    });
+    let of_teammate = || {
+        let each = run
+            .extra
+            .list("teamwork")
+            .iter()
+            .filter(|ask| !ask.yes("delegated"))
+            .flat_map(|ask| ask.list("steps"))
+            .find(|each| each.text("id") == Some(step))?;
+        Some((each.text("name").unwrap_or_default().to_owned(), each.at("input").clone(), each.at("output").clone(), each.text("status").map(str::to_owned)))
+    };
+    found.or_else(of_teammate)
 }

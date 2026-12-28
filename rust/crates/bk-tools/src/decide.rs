@@ -383,7 +383,18 @@ pub fn is_denied_by_turn(scene: &Scene, tool_name: &str, family: &str) -> bool {
             && !is_task
             && !run.list("workflowCredentials").is_empty()
             && matches!(tool_name, "use_credential" | "find_saved_credentials");
-        if !allow_credential_tool && (UNATTENDED_DENIED_TOOLS.contains(&tool_name) || UNATTENDED_DENIED_FAMILIES.contains(&family)) {
+        // A live, authorized local delegate has a person in its parent
+        // chat. Only its question card can cross this unattended boundary.
+        let delegated_question = is_helper
+            && tool_name == "ask_person"
+            && family == "help"
+            && !is_panel_refresh
+            && !is_task
+            && !is_workflow
+            && !is_routine
+            && !inbox
+            && task.turn.as_ref().is_some_and(|turn| matches!(scene.ws.teammates().request_worker(scene.ws, scene.state, turn), Ok(Some(_))));
+        if !allow_credential_tool && !delegated_question && (UNATTENDED_DENIED_TOOLS.contains(&tool_name) || UNATTENDED_DENIED_FAMILIES.contains(&family)) {
             return true;
         }
     }

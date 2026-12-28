@@ -471,6 +471,8 @@ struct Wire {
     /// The computer at the other end, and who it sees asking.
     to: Mutex<Option<(Arc<World>, RemotePeer)>>,
     down: AtomicBool,
+    /// A status poll has observed the simulated disconnection.
+    offline_poll: tokio::sync::Notify,
     /// One end is a version that knows nothing of later replies.
     old: AtomicBool,
     /// How many answers get lost on their way back.
@@ -546,7 +548,11 @@ impl Peers for End {
             self.0.release.notified().await;
         }
         let lost = self.0.lost.lock().as_deref().is_some_and(|id| payload.text("id") == Some(id));
-        if lost || self.0.down.load(Ordering::SeqCst) || (self.0.deaf.load(Ordering::SeqCst) && payload.truthy("got")) {
+        let down = self.0.down.load(Ordering::SeqCst);
+        if down && operation == "channel.status" && !payload.truthy("got") {
+            self.0.offline_poll.notify_one();
+        }
+        if lost || down || (self.0.deaf.load(Ordering::SeqCst) && payload.truthy("got")) {
             return Err(unreachable_computer());
         }
         if self.0.old.load(Ordering::SeqCst)
@@ -1177,6 +1183,9 @@ async fn a_turn_that_was_stopped_or_given_up_is_not_answered_after_the_agent_res
         let outcome = pair.say("u", None, "go").await;
         let chat = chat_of(&pair.bot);
         pair.cut(true);
+        // A poll already past the wire's connectivity check could still
+        // deliver the answer. Establish the partition before completing it.
+        tokio::time::timeout(Duration::from_secs(3), pair.to_bot.offline_poll.notified()).await.expect("the caller lost contact");
         if what == "given up" {
             // The cancel doesn't get there.
             pair.mac.manager.pause(&pair.mac.ws, &json!(pair.connection)).await.expect("paused");
@@ -1291,6 +1300,40 @@ async fn an_answer_nobody_has_taken_stays_the_answer_of_its_message_over_every_r
             assert_eq!(waiting(&world), usize::from(over), "{how}");
         }
     }
+}
+
+#[tokio::test]
+async fn a_cancelled_unclaimed_answer_stays_silent_before_and_after_restart() {
+    let world = World::new();
+    let mut payload = submit_with(Some(json!(true)));
+    payload.put("later", true);
+    payload.put("handOver", true);
+    ask(&world, "channel.submit", &payload).await.expect("accepted");
+    interim(&world, "run-1", "Checking.");
+    finish(&world, "run-1", Some(FIRST)).await;
+    answered(&world, "run-1").await;
+    let id = json!({"id":ID});
+    let ready = ask(&world, "channel.status", &id).await.unwrap();
+    assert_eq!(ready["reply"], FIRST);
+    assert_eq!(ready["lines"], json!(["Checking."]));
+    assert_eq!(ready["handOver"], true);
+    assert_eq!(ask(&world, "channel.cancel", &id).await.unwrap(), json!({"status":"cancelled"}));
+
+    async fn silent(world: &World, payload: &Value) {
+        for operation in ["channel.status", "channel.submit"] {
+            let result = ask(world, operation, payload).await.unwrap();
+            assert_eq!(result["status"], "cancelled", "{operation}: {result}");
+            for key in ["reply", "lines", "handOver"] {
+                assert!(result.get(key).is_none(), "{operation}: {result}");
+            }
+        }
+        assert_eq!(waiting(world), 0);
+    }
+    silent(&world, &payload).await;
+    assert_eq!(world.engine.submits.lock().len(), 1);
+    let again = World::on(world.stopped().await, |_| {});
+    silent(&again, &payload).await;
+    assert!(again.engine.submits.lock().is_empty());
 }
 
 #[tokio::test]

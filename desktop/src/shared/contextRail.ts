@@ -209,6 +209,24 @@ export function agentsRailSegment(rows: readonly RailWorker[], activeRunId?: str
   };
 }
 
+/** A persistent way back to named teammates, including after their last job. */
+export function teammateThreads(rows: readonly (RailWorker & { id: string; label: string; delegated?: boolean })[]) {
+  const threads = rows.filter((row) => row.delegated);
+  if (!threads.length) return null;
+  const single = threads.length === 1 ? threads[0] : undefined;
+  const waiting = threads.some((row) => row.status === "waiting");
+  const working = threads.some(isWorking);
+  const words: RailSegmentWords = {
+    key: "agents", order: RAIL_ORDER.agents, icon: "agents",
+    text: single ? single.label : threads.length + " agents",
+    spoken: (single ? single.label + " thread" : threads.length + " agent threads") + (waiting ? ", needs you" : working ? ", working" : ""),
+    hint: single ? "Opens the teammate thread" : "Opens this chat's agents",
+    tone: waiting ? "attention" : working ? "active" : "muted",
+    busy: working,
+  };
+  return { words, id: single?.id };
+}
+
 /** A side pane tab as the rail reads it. */
 export type RailPanel = { id: string; kind: string; title?: string };
 

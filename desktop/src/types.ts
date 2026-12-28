@@ -72,7 +72,7 @@ import type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSen
 export type { CoordinatorSetting, DecisionModel, DecisionModelEntry, DecisionSensitivity, ProjectBrief, ProjectCard, RoutedTrace, RoutingTest } from "./shared/projectCoordinator";
 import type { RouteStep, RouterModelEdit, RouterRun, RouterSetting, RouterStatus, RouterTrace, TurnMode } from "./shared/modelRouter";
 export type { RouterSetting, RouterStatus, RouterTrace } from "./shared/modelRouter";
-import type { ChildWorkDetailView, ChildWorkRow, ChildWorkStepView } from "./shared/childWork";
+import type { ChildWorkDetailView, ChildWorkRow, ChildWorkStepView, RequestWorker } from "./shared/childWork";
 import type { RoutineRunDetail, RoutineRunList } from "./shared/routineRuns";
 import type { FileListing, FilePlace } from "./shared/fileTree";
 import type { AskLink, AskOption, AskQuestion, AskSection, Risk } from "./shared/askCard";
@@ -4982,6 +4982,8 @@ export type RequestAnswer = {
   reviewed?: true;
 };
 export type AgentRequest = {
+  /** Attribution only. All answers use the original request id. */
+  worker?: RequestWorker;
   restored?: true;
   group?: import("./shared/interactionGroup").Group;
   ownerOnly?: boolean;

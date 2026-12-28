@@ -18,6 +18,18 @@ fn to_model() {
 }
 
 #[test]
+fn replaces_only_the_session_prefix_at_ascii_word_boundaries() {
+    let bridge = "botkins-0123456789abcdef";
+    let mut body = json!({
+        "name": format!("{bridge}_execute"),
+        "text": format!("a{bridge}_read _{bridge}_b 2{bridge}_c é{bridge}_d /{bridge}_e botkins-deadbeefdeadbeef_x")
+    });
+    to_model_names(&mut body, bridge, true);
+    assert_eq!(body["name"], "execute");
+    assert_eq!(body["text"], format!("a{bridge}_read _{bridge}_b 2{bridge}_c ébotkins_d /botkins_e botkins-deadbeefdeadbeef_x"));
+}
+
+#[test]
 fn routes() {
     for case in golden("names-route") {
         let (bridge, path) = bridge_route(case["i"].as_str().unwrap_or(""));

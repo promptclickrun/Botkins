@@ -90,7 +90,10 @@ impl EngineDirs {
             private(folder, 0o700)?;
         }
         std::fs::create_dir_all(self.config.join("opencode"))?;
-        private(&self.root, 0o700)
+        private(&self.root, 0o700)?;
+        // All supported models and their limits are supplied by the gateway. Give this private
+        // engine an empty upstream catalog so it needn't decode the bundled one at first use.
+        write_private(&self.root.join("models.json"), "{}")
     }
 }
 
@@ -132,8 +135,9 @@ pub fn engine_env(base: &BTreeMap<String, String>, dirs: &EngineDirs, password: 
         ("XDG_STATE_HOME".to_owned(), folder(&dirs.state)),
         ("XDG_CACHE_HOME".to_owned(), folder(&dirs.cache)),
         ("OPENCODE_SERVER_PASSWORD".to_owned(), password.to_owned()),
+        ("OPENCODE_MODELS_PATH".to_owned(), folder(&dirs.root.join("models.json"))),
     ]);
-    for switch in ["PROJECT_CONFIG", "CLAUDE_CODE", "AUTOUPDATE", "FREE_MODELS", "SHARE", "LSP_DOWNLOAD"] {
+    for switch in ["PROJECT_CONFIG", "CLAUDE_CODE", "AUTOUPDATE", "FREE_MODELS", "SHARE", "LSP_DOWNLOAD", "MODELS_FETCH"] {
         env.insert(format!("OPENCODE_DISABLE_{switch}"), "1".into());
     }
     env
@@ -299,11 +303,15 @@ pub fn engine_config(providers: &Map<String, Value>, compaction: Option<&Value>,
 /// run's gateway secret. Written whole to a temporary file first, so the engine never reads half
 /// a file.
 pub fn write_engine_config(dirs: &EngineDirs, text: &str) -> std::io::Result<()> {
-    use std::io::Write as _;
     if let Some(parent) = dirs.file.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let temporary = PathBuf::from(format!("{}.tmp-{}", dirs.file.display(), std::process::id()));
+    write_private(&dirs.file, text)
+}
+
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let temporary = PathBuf::from(format!("{}.tmp-{}", path.display(), std::process::id()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -312,7 +320,7 @@ pub fn write_engine_config(dirs: &EngineDirs, text: &str) -> std::io::Result<()>
     private(&temporary, 0o600)?;
     file.write_all(text.as_bytes())?;
     drop(file);
-    std::fs::rename(&temporary, &dirs.file)
+    std::fs::rename(&temporary, path)
 }
 
 /// Removes the generated config (the engine stopped): no secret stays on disk.
@@ -411,6 +419,8 @@ mod tests {
         let own = Path::new("/data").join("engine").join("home").display().to_string();
         assert_eq!((env["HOME"].as_str(), env["PATH"].as_str(), env["OPENCODE_DISABLE_SHARE"].as_str()), (own.as_str(), "/bin", "1"));
         assert_eq!(env["USERPROFILE"], own);
+        assert_eq!(env["OPENCODE_DISABLE_MODELS_FETCH"], "1");
+        assert_eq!(Path::new(&env["OPENCODE_MODELS_PATH"]), dirs.root.join("models.json"));
         assert!(!env.contains_key("OPENAI_API_KEY") && !env.values().any(|value| value.contains("person")));
         let shell = shell_env(&base, Some("bot"), &json!({"HOME": "/member"}));
         assert_eq!((shell["HOME"].as_str(), shell["BOTKINS_BOT_ID"].as_str()), (Some("/member"), Some("bot")));
@@ -426,5 +436,7 @@ mod tests {
         let dirs = EngineDirs::new(&folder.path().join("default"));
         assert_eq!(dirs.file, folder.path().join("default/engine/config/opencode/opencode.json"));
         assert_eq!(dirs.bin(), folder.path().join("default/bin"));
+        dirs.ensure().unwrap();
+        assert_eq!(std::fs::read_to_string(dirs.root.join("models.json")).unwrap(), "{}");
     }
 }

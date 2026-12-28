@@ -2,7 +2,7 @@
 
 The host is the part of Botkins that runs on your computer: it keeps your chats and files, runs your bots, and answers the desktop window, your phone and the `botkins` command. This is that host written in Rust. The desktop window and the phone app are the same as before and don't know the difference. It opens the data of the JavaScript host in `desktop/desktop/`, and that host can open what this one leaves.
 
-Bots run on the Botkins harness, the one built on OpenCode V2. There is no other harness here. Your plans and keys give it its models: ChatGPT, Claude, GitHub Copilot, OpenCode, OpenRouter, Foundry and services that speak the OpenAI API.
+Bots use the native Rust Botkins harness by default. Your plans and keys give it its models, including ChatGPT, Claude, GitHub Copilot, OpenCode, OpenRouter, Foundry and services that speak the OpenAI API.
 
 ## Run it
 
@@ -29,7 +29,19 @@ target/release/botkins pair
 
 `botkins help` lists the commands. They are the ones that [the terminal guide](../desktop/docs/terminal.md) describes.
 
-The first message downloads the engine of the harness, a pinned release that is checked against its SHA-256.
+### Native turns
+
+Start the host with the usual `target/release/botkins serve`. The Botkins harness runs its agent loop in Rust. It needs no OpenCode binary, download or environment switch. A separately selected external agent still uses its own runtime. Model accounts, including OpenCode accounts, are independent of the agent loop.
+
+To roll back, follow [the previous release instructions](../desktop/docs/terminal.md#return-to-the-previous-release-after-the-native-harness-upgrade). Save a full offline backup before upgrading.
+
+The harness sends streaming Responses, Chat Completions or Messages requests through the gateway. A turn advertises the tools allowed by the current profile and routes completed calls through Botkins approvals, hooks, and process supervision. Shell commands run with the user’s privileges. The built-in file tools use Linux `openat2` or directory capabilities on other platforms. MCP servers are connected for the current turn.
+
+The workspace owns conversation history. Before sending a continuation the harness checks current access and rebuilds context from the authorized transcript. A completed prompt or filtered local result can be restored when its fingerprint still matches. Unverified prompts from legacy sessions are marked as omitted. Remote results, one-time grants, changed tool outputs and material no longer authorized for this audience cannot be restored automatically. Keep your normal approval settings.
+
+Automatic compaction follows the configured context threshold and keeps recent exchanges together. Manual and idle-resume compaction use the same access checks. A failed summary leaves the existing transcript alone. Timing events record `historyRequested`, `historyReceived` and `contextReady` relative to the workspace turn.
+
+Run `cargo test -p bk-engine --lib harness::tests` and `cargo test -p bk-next --features gateway --lib --test native` for the workspace checks and local protocol tests. The legacy engine fixture remains available to dedicated compatibility tests.
 
 ## How it is built
 
@@ -39,7 +51,7 @@ Each part is a process of its own. When one ends, it is started again and the ot
 | --- | --- |
 | Supervisor | Starts the others and starts one again that ended |
 | Workspace | Chats, bots, tasks, routines, files and settings. Holds the keys. The only one that writes the database |
-| Harness | Runs a turn on the engine, a server process that it starts and stops. Stands between the engine and the model service |
+| Harness | Runs Botkins turns in Rust and routes model requests through the gateway |
 | Link | Every network socket: phones on your network, the relay, direct connections. It has no key, and can't read what it carries |
 
 They talk over one private socket (`bk-ipc`), each after a hello with a secret that is new at every start. Messages on it keep their order: what a reply shows always comes before the reply ends.
@@ -78,7 +90,7 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-These run the whole host. Build it first, and give them the engine so that none of them downloads it:
+The following parity checks also exercise the legacy JavaScript host, which needs its engine fixture.
 
 ```sh
 cargo build -p bk-host -p bk-compute -p bk-cli --bins

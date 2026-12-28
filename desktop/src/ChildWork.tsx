@@ -33,6 +33,10 @@ import {
   statusWords,
   stepDurationWords,
   waitingReasonWords,
+  foldsInThreads,
+  workerTitle,
+  requestsForWorker,
+  requestWorker,
   workerHistory,
   workerSpecWords,
   workerStatusWords,
@@ -103,9 +107,9 @@ export function useStopWorker() {
  * "N finished" line that opens them.
  */
 export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots, selected, open }: { rows: ChildWorkRow[]; bots: Bot[]; selected?: string; open: (row: ChildWorkRow) => void }) {
-  const finished = rows.filter(isOver);
+  const finished = rows.filter(foldsInThreads);
   const [unfolded, setUnfolded] = useState(() => finished.some((row) => row.id === selected));
-  const shown = unfolded ? rows : rows.filter((row) => !isOver(row));
+  const shown = unfolded ? rows : rows.filter((row) => !foldsInThreads(row));
   return (
     <ul className="cw-thread-kids" aria-label={chatWorkersLine(rows)}>
       {shown.map((row) => {
@@ -116,14 +120,14 @@ export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots, selected,
               type="button"
               className={"cw-kid" + (row.id === selected ? " selected" : "")}
               aria-current={row.id === selected ? "true" : undefined}
-              aria-label={[row.label, statusWords[stateOf(row)], reason].filter(Boolean).join(", ")}
-              title={reason ? row.label + " · " + reason : undefined}
+              aria-label={[workerTitle(row), statusWords[stateOf(row)], reason].filter(Boolean).join(", ")}
+              title={reason ? workerTitle(row) + " · " + reason : row.delegated ? workerTitle(row) : undefined}
               onClick={() => open(row)}
             >
               <Dot row={row} />
               <WorkerMark row={row} bots={bots} size={18} />
               <span className="cw-kid-text">
-                <span className="cw-kid-name">{row.label}</span>
+                <span className="cw-kid-name">{workerTitle(row)}</span>
                 {reason && <span className="cw-kid-reason">{reason}</span>}
               </span>
               {row.status === "waiting" ? <span className="badge cw-badge tone-warning">{statusWords.waiting}</span> : <span className="cw-kid-time">{elapsedWords(row)}</span>}
@@ -221,7 +225,7 @@ function AgentCard({ id, row, place, task, parentName }: { id: string; row: Chil
   const answer = isOver(row) && (row.status === "failed" || row.status === "stopped") ? row.detail : row.resultPreview;
   return createPortal(
     <div id={id} role="tooltip" className="cw-agent-card" style={{ top: place.top, left: place.left, width: place.width }}>
-      <strong className="cw-agent-card-title">{row.label}</strong>
+      <strong className="cw-agent-card-title">{workerTitle(row)}</strong>
       <dl>
         {facts.map(([k, v]) => (
           <div key={k}>
@@ -300,7 +304,7 @@ function AgentRow({ node, bots, parentName, open, stop, stopping }: { node: Work
         type="button"
         className="cw-agent-open"
         aria-describedby={card ? cardId : undefined}
-        aria-label={[row.label, words.status, words.elapsed].filter(Boolean).join(", ") + ". " + previewWords(row)}
+        aria-label={[workerTitle(row), words.status, words.elapsed].filter(Boolean).join(", ") + ". " + previewWords(row)}
         onClick={() => {
           hide();
           open(row);
@@ -318,7 +322,7 @@ function AgentRow({ node, bots, parentName, open, stop, stopping }: { node: Work
         <AgentMark row={row} bots={bots} />
         <span className="cw-agent-main">
           <span className="cw-agent-l1">
-            <span className="cw-agent-title">{row.label}</span>
+            <span className="cw-agent-title">{workerTitle(row)}</span>
             {node.children > 0 && (
               <span className="cw-agent-kids" title={node.children === 1 ? "Started 1 helper" : "Started " + node.children + " helpers"}>
                 <GitFork size={11} aria-hidden="true" />
@@ -589,7 +593,7 @@ function WorkerDetailBody({ state, row, back }: { state: State; row: ChildWorkRo
   const { stop, node, error, stopping } = useStopWorker();
   const parent = state.chats.find((c) => c.id === row.chatId);
   const parentBot = state.bots.find((b) => b.id === (row.botId ?? parent?.botId));
-  const requests = state.requests.filter((r) => row.requests?.includes(r.id));
+  const requests = requestsForWorker(state.requests, row);
   const parentName = parentBot?.name ?? "The bot";
   const effort = reasoningWords(row.reasoningEffort);
   const steps = detail?.log ?? [];
@@ -607,7 +611,7 @@ function WorkerDetailBody({ state, row, back }: { state: State; row: ChildWorkRo
       <div className="cw-thread-head" role="group" aria-label="Helper">
         <WorkerMark row={row} bots={state.bots} size={28} />
         <div className="cw-thread-title">
-          <h2>{row.label}</h2>
+          <h2>{workerTitle(row)}</h2>
           <div className="cw-specs">
             <StatusBadge row={row} />
             <span className="cw-spec-elapsed">{elapsedWords(row, now)}</span>
@@ -642,7 +646,7 @@ function WorkerDetailBody({ state, row, back }: { state: State; row: ChildWorkRo
             ))}
             {requests.map((req) => (
               <li key={req.id} className="cw-ev request">
-                <RequestPanel req={req} count={1} bot={row.label} />
+                <RequestPanel req={req} count={1} bot={row.label} worker={requestWorker(req, [row])} />
               </li>
             ))}
             {detail && working && !requests.length && (
@@ -696,9 +700,10 @@ function WorkerDetailBody({ state, row, back }: { state: State; row: ChildWorkRo
  * changes it. Rows are the chat's workers (workersOf).
  */
 export function WorkerInspectorPanel({ state, rows, selectedId, select }: { state: State; rows: ChildWorkRow[]; selectedId?: string; select: (id: string | undefined) => void }) {
+  const openChat = useContext(OpenWorkerChat);
   const row = selectedId ? rows.find((r) => r.id === selectedId) : undefined;
   if (row) return <WorkerDetailBody key={row.id} state={state} row={row} back={() => select(AGENTS_LIST)} />;
-  return <AgentsList state={state} rows={rows} open={(picked) => select(picked.id)} />;
+  return <AgentsList state={state} rows={rows} open={(picked) => picked.delegated && openChat ? openChat(picked) : select(picked.id)} />;
 }
 
 /* ------------------------------------------------------------------ Activity */
@@ -775,7 +780,7 @@ function WorkerTableRow({ row, bots, now, chat, open, stop, stopping }: { row: C
         <span className="cw-who">
           <WorkerMark row={row} bots={bots} size={20} />
           <span>
-            <span className="cw-name">{row.label}</span>
+            <span className="cw-name">{workerTitle(row)}</span>
             <span className="cw-sub">{chat}</span>
           </span>
         </span>

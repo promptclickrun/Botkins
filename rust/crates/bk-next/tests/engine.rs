@@ -680,3 +680,39 @@ async fn the_workspace_is_told_the_keys_of_a_run() {
     let told = told.expect("the keys");
     assert!(told.contains(&"gateway-secret".to_owned()) && told.len() > 1, "the bridge's key is missing");
 }
+
+#[tokio::test]
+async fn the_first_selection_is_configured_at_launch_and_a_late_selection_still_checks_reload() {
+    let rig = Rig::new().await;
+    rig.open("first").await;
+    assert!(rig.host.running().is_none());
+    rig.call(call::GET_READY, json!({"sessionId":"first"})).await.unwrap();
+    let config: serde_json::Value = serde_json::from_slice(&std::fs::read(&rig.host.dirs.file).unwrap()).unwrap();
+    assert_eq!(config["providers"]["chatgpt"]["models"]["m1"]["limit"]["context"], 200_000);
+    assert!(rig.fake.requests_to("GET", "/api/model").is_empty());
+    assert!(rig.fake.requests_to("POST", "/prompt").is_empty());
+
+    let later = Rig::new().await;
+    later.host.warm(true).await.unwrap();
+    later.open("late").await;
+    later.fake.answer("/api/model", json!({"data":[{"providerID":"chatgpt","modelID":"m1"}]}));
+    later.call(call::GET_READY, json!({"sessionId":"late"})).await.unwrap();
+    assert_eq!(later.fake.requests_to("GET", "/api/model").len(), 1);
+}
+
+#[tokio::test]
+async fn warming_a_project_only_reads_its_location_once_and_a_failure_does_not_block_the_turn() {
+    let rig = Rig::new().await;
+    rig.host.warm(true).await.unwrap();
+    rig.fake.refuse("/api/location");
+    for _ in 0..2 {
+        rig.call(call::WARM, json!({"folder":rig.folder(),"coding":true})).await.unwrap();
+    }
+    eventually("location read", || !rig.fake.requests().is_empty()).await;
+    rig.open("chat").await;
+    assert!(rig.fake.session_ids().is_empty());
+    rig.fake.script(reply("hello"));
+    assert_eq!(rig.send("chat", "t1", "hi").await.unwrap().text, "hello");
+    assert_eq!(rig.fake.requests_to("GET", "/api/location").len(), 1);
+    assert_eq!(rig.fake.requests_to("POST", "/prompt").len(), 1);
+}

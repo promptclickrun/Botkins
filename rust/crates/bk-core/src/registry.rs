@@ -16,6 +16,7 @@ pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 type Handler = Arc<dyn Fn(Call) -> BoxFuture<Result<Value>> + Send + Sync>;
 type Shows = Arc<dyn Fn(&Arc<Workspace>, &State) -> Value + Send + Sync>;
 type Readies = Arc<dyn Fn(&Arc<Workspace>) + Send + Sync>;
+type Asked = Arc<dyn Fn(&Arc<Workspace>) -> Value + Send + Sync>;
 type Says = Arc<dyn Fn(&Prompting) -> String + Send + Sync>;
 type Adds = Arc<dyn Fn(&Sending) -> String + Send + Sync>;
 
@@ -65,6 +66,9 @@ pub struct Shown {
     pub make: Shows,
     /// Called before it is made for the first time, while the state is free.
     pub ready: Option<Readies>,
+    /// Makes it for one who asks once and doesn't hold the state, when a snapshot of the state isn't enough for that:
+    /// what is read of the turns that run has to be of the same moment.
+    pub asked: Option<Asked>,
 }
 
 /// Filled once, when the host starts.
@@ -113,7 +117,14 @@ impl Registry {
     /// Shows a field to the apps, made again when something in `from` changes.
     pub fn show(&mut self, name: &'static str, from: &'static [&'static str], make: impl Fn(&Arc<Workspace>, &State) -> Value + Send + Sync + 'static) {
         self.shown.retain(|shown| shown.name != name);
-        self.shown.push(Shown { name, from, make: Arc::new(make), ready: None });
+        self.shown.push(Shown { name, from, make: Arc::new(make), ready: None, asked: None });
+    }
+
+    /// Gives a field its [`Shown::asked`].
+    pub fn asked(&mut self, name: &'static str, make: impl Fn(&Arc<Workspace>) -> Value + Send + Sync + 'static) {
+        if let Some(shown) = self.shown.iter_mut().find(|shown| shown.name == name) {
+            shown.asked = Some(Arc::new(make));
+        }
     }
 
     /// Reads what a field needs of the disk before the state is held to make it for the first time: everyone waits meanwhile.

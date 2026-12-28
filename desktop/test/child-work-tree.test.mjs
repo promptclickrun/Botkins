@@ -9,6 +9,15 @@ import assert from "node:assert/strict";
 import {
   WORKER_TREE_DEPTH_CAP,
   agoWords,
+  backgroundOf,
+  chatRequests,
+  foldsInThreads,
+  foregroundRequests,
+  requestsForWorker,
+  requestThread,
+  requestWorker,
+  workerForThread,
+  workerTitle,
   endedWords,
   kindWords,
   modelWords,
@@ -25,6 +34,45 @@ const S = 1000;
 const MIN = 60 * S;
 const row = (over) => ({ kind: "subagent", label: over.id, chatId: "c1", runId: "r1", botId: "alfie", status: "running", started: T0, steps: 0, ...over });
 const ids = (tree) => tree.map((node) => node.row.id);
+
+test("the chat and its worker share one live decision across group revisions and clearing", () => {
+  const worker = { jobId: "j", threadId: "thread-12345678", name: "Rowan", title: "Review the sidebar", parentBotId: "alfie" };
+  const request = { id: "q", chatId: "c1", worker, group: { groupId: "g", revision: 1 } };
+  const edited = { ...request, group: { ...request.group, revision: 2 } };
+  const sibling = { id: "s", chatId: "c1", worker: { ...worker, jobId: "k", threadId: "right" } };
+  const other = { ...request, chatId: "c2" };
+  const ordinary = { id: "o", chatId: "c1" };
+  const job = row({ kind: "teammate", delegated: true, id: "j", threadId: worker.threadId, label: worker.name, title: worker.title, requests: ["q"] });
+  const stale = { ...job, id: "k", threadId: "right", requests: ["q", "s"] };
+  const live = [request, edited, other, sibling, ordinary];
+  const parent = chatRequests(live, "c1");
+  assert.deepEqual(parent, [edited, sibling, ordinary]);
+  assert.strictEqual(requestsForWorker(live, job)[0], parent[0]);
+  assert.deepEqual(requestsForWorker(live, stale), [sibling]);
+  // New request metadata can arrive before the worker list, and only the
+  // progress indicator treats those decisions as detached.
+  const progress = foregroundRequests(parent, []);
+  assert.ok(progress[0].detached && progress[1].detached);
+  assert.strictEqual(progress[2], ordinary);
+  assert.equal(edited.detached, undefined);
+  assert.equal(requestWorker(edited, []), worker);
+  assert.equal(requestThread(worker, false), "Review the sidebar");
+  assert.equal(requestThread(worker, true), "Thread 12345678");
+  const cleared = [other, sibling, ordinary];
+  assert.deepEqual(requestsForWorker(cleared, job), []);
+  assert.deepEqual(requestsForWorker(cleared, stale), [sibling]);
+  assert.deepEqual(chatRequests(cleared, "c1"), [sibling, ordinary]);
+});
+
+test("a legacy worker request matches only an explicit reference in its own chat", () => {
+  const job = row({ id: "j", kind: "teammate", delegated: true, threadId: "thread", label: "Rowan", requests: ["q"] });
+  const question = { id: "q", chatId: "c1" };
+  const other = { ...job, chatId: "c2" };
+  assert.equal(requestWorker(question, [other]), undefined);
+  assert.equal(foregroundRequests([question], [other])[0], question);
+  assert.equal(requestWorker(question, [other, job]).name, "Rowan");
+  assert.equal(requestWorker(question, [job, { ...job, id: "s", threadId: "sibling" }]), undefined);
+});
 
 test('MCP work shows server progress instead of inventing an agent model or a step count', () => {
   const job = row({ id: 'j', kind: 'mcp', intent: 'Stopping' });
@@ -280,4 +328,32 @@ test("a worker's chat: work between messages is one piece, the live turn is last
   const done = workerChat({ ...detail, status: "done", finished: T0 + 40 * S, result: "Docs are current.", queued: undefined });
   assert.equal(done.some((item) => item.kind === "work" && item.live), false);
   assert.deepEqual({ kind: done.at(-1).kind, text: done.at(-1).text }, { kind: "said", text: "Docs are current." });
+});
+
+test("delegations open by chat and thread, even after a follow-up replaces the original job", () => {
+  const old = row({ kind: "teammate", id: "one", label: "Scout", title: "Review patch", delegated: true, threadId: "A", status: "done" });
+  const latest = { ...old, id: "two", status: "running", started: T0 + S };
+  const other = { ...latest, id: "three", threadId: "B", title: "Run tests" };
+  const privateJob = { ...latest, chatId: "private" };
+  const legacy = { ...old, delegated: false, id: "old", status: "running" };
+  const rows = [legacy, privateJob, other, latest];
+  assert.equal(workerForThread(rows, "c1", old.id, "A"), latest);
+  assert.equal(workerForThread([privateJob, other], "c1", old.id, "A"), undefined);
+  assert.equal(workerForThread(rows, "c1", legacy.id), legacy);
+  assert.equal(workerTitle(latest), "Scout · Review patch");
+  assert.equal(workerTitle(legacy), "Scout");
+  assert.equal(foldsInThreads(old), false);
+  assert.equal(foldsInThreads({ ...legacy, status: "done" }), true);
+  assert.deepEqual(backgroundOf(rows, "c1"), [other, latest]);
+});
+
+test("a teammate's chat separates the parent bot's requests from a person's messages", () => {
+  const detail = row({ kind: "teammate", id: "two", delegated: true, status: "done", prompt: "Check", result: "OK", messages: [
+    { role: "user", text: "Check" }, { role: "assistant", text: "OK" },
+    { role: "user", text: "Verify" }, { role: "user", text: "Look again", fromPerson: true, steered: true },
+    { role: "user", text: "Show me", fromPerson: true }, { role: "assistant", text: "OK" },
+  ] });
+  assert.deepEqual(workerChat(detail).map((m) => [m.kind, m.text]), [
+    ["task", "Check"], ["said", "OK"], ["task", "Verify"], ["said", "Look again"], ["said", "Show me"], ["said", "OK"],
+  ]);
 });

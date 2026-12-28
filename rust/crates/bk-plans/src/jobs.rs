@@ -337,12 +337,14 @@ impl ProviderCliUpdates {
         }
         let (done, watching) = watch::channel(false);
         *self.checking.lock() = Some(watching);
-        // A provider that is off is not looked at when looking means starting to search for its runtime.
+        // An update scan must not run opt-in commands (including OpenCode's
+        // version and serve --help probes) or look for a disabled runtime.
         let wanted: Vec<Arc<dyn Provider>> = self
             .providers
             .list()
             .iter()
-            .filter(|provider| provider.cli_info().is_some() && (!provider.has_runtime() || self.providers.is_enabled(provider.as_ref())))
+            .filter(|provider| provider.cli_info().is_some())
+            .filter(|provider| (provider.default_enabled() && !provider.has_runtime()) || self.providers.is_enabled(provider.as_ref()))
             .cloned()
             .collect();
         crate::join::all(wanted.iter().map(|provider| async move { self.check_one(provider.id(), force).await }).collect()).await;

@@ -168,11 +168,12 @@ const drafts = new Map<string, string>();
 /** The message box of a worker's chat. A message steers it while it works and continues it after. Resolves to whether it went. */
 export function WorkerMessageBox({ row, working, colors: button, send }: { row: ChildWorkRow; working: boolean; /** Send in the bot's color (faceTokens sendColors). */ colors?: { send: string; onSend: string }; send: (text: string) => Promise<boolean> }) {
   const { colors, dark, type } = useTheme();
-  const [text, setText] = useState(() => drafts.get(row.id) ?? "");
+  const draftId = row.threadId ?? row.id;
+  const [text, setText] = useState(() => drafts.get(draftId) ?? "");
   const [sending, setSending] = useState(false);
   const change = (next: string) => {
-    if (next) drafts.set(row.id, next);
-    else drafts.delete(row.id);
+    if (next) drafts.set(draftId, next);
+    else drafts.delete(draftId);
     setText(next);
   };
   const ready = !!text.trim() && !sending;
@@ -181,7 +182,7 @@ export function WorkerMessageBox({ row, working, colors: button, send }: { row: 
     setSending(true);
     const went = await send(text);
     setSending(false);
-    if (went && drafts.get(row.id) === text) change("");
+    if (went && drafts.get(draftId) === text) change("");
   };
   const Icon = working ? CornerUpRight : ArrowUp;
   return (

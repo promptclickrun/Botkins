@@ -16,12 +16,8 @@ static SUBAGENT_HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:###
 static SECTION_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:#{1,2}[ \t]|<[A-Za-z_])").expect("a fixed pattern"));
 
 /// The tool's wire name across Anthropic, OpenAI chat/responses, and Google schemas.
-fn tool_name_of(tool: &Value) -> String {
-    if !tool.is_object() {
-        return String::new();
-    }
-    let raw = tool.text("name").or_else(|| tool.at("function").text("name")).unwrap_or_default();
-    js::trim(raw).to_owned()
+fn tool_name_of(tool: &Value) -> &str {
+    tool.text("name").or_else(|| tool.at("function").text("name")).unwrap_or_default()
 }
 
 /// JavaScript's `typeof value === "object"` once `null` is out: a list is one too.
@@ -35,29 +31,53 @@ fn is_subagent_tool_name(name: &str) -> bool {
 
 /// The tools list of a provider payload: `tools`, or Google's `config.tools` / function declarations.
 pub fn payload_tools(payload: &Value) -> Option<Vec<Value>> {
-    if !payload.is_object() {
-        return None;
-    }
-    if let Some(tools) = payload.at("tools").as_array() {
-        // Google nests declarations: [{ functionDeclarations: [...] }].
-        let nested: Vec<Value> = tools.iter().flat_map(|tool| tool.list("functionDeclarations").iter().cloned()).collect();
-        return Some(if nested.is_empty() { tools.clone() } else { nested });
-    }
-    let config = if payload.at("config").is_null() { payload.at("generationConfig") } else { payload.at("config") };
-    config.at("tools").as_array().and_then(|tools| payload_tools(&json!({"tools": tools})))
+    tool_refs(payload).map(|tools| tools.cloned().collect())
+}
+
+/// Google nests declarations. If any are present they replace the ordinary top-level list.
+fn tool_refs(payload: &Value) -> Option<impl Iterator<Item = &Value>> {
+    let tools = payload.at("tools").as_array().or_else(|| {
+        let config = if payload.at("config").is_null() { payload.at("generationConfig") } else { payload.at("config") };
+        config.at("tools").as_array()
+    })?;
+    let mut declarations = tools.iter().flat_map(|tool| tool.list("functionDeclarations")).peekable();
+    let direct = if declarations.peek().is_none() { tools.as_slice() } else { &[] };
+    Some(direct.iter().chain(declarations))
 }
 
 /// The tool schemas a request's `tools` carry in full: every entry but those marked
 /// `defer_loading: true` (the model sees only their names until a search loads them).
 /// `{ tools, chars, tokens }` with `tokens` an estimate, or none when the request has no tool list.
 pub fn request_tool_schema(tools: Option<&[Value]>) -> Option<Value> {
-    let tools = tools?;
-    let (mut count, mut chars) = (0usize, 0usize);
-    for tool in tools.iter().filter(|tool| is_js_object(tool) && !tool.yes("defer_loading")) {
-        count += 1;
-        chars += js::len(&js::stringify(tool));
+    Some(ToolCounts::measure(tools?.iter()).schema())
+}
+
+#[derive(Default)]
+struct ToolCounts {
+    count: usize,
+    chars: usize,
+    subagent_count: usize,
+    subagent_chars: usize,
+}
+
+impl ToolCounts {
+    fn measure<'a>(tools: impl Iterator<Item = &'a Value>) -> Self {
+        let mut totals = Self::default();
+        for tool in tools.filter(|tool| is_js_object(tool) && !tool.yes("defer_loading")) {
+            let length = js::len(&js::stringify(tool));
+            totals.count += 1;
+            totals.chars += length;
+            if is_subagent_tool_name(tool_name_of(tool)) {
+                totals.subagent_chars += length;
+                totals.subagent_count += 1;
+            }
+        }
+        totals
     }
-    Some(json!({"tools": count, "chars": chars, "tokens": js::round(chars as f64 / SCHEMA_CHARS_PER_TOKEN)}))
+
+    fn schema(&self) -> Value {
+        json!({"tools": self.count, "chars": self.chars, "tokens": js::round(self.chars as f64 / SCHEMA_CHARS_PER_TOKEN)})
+    }
 }
 
 fn text_blocks(value: &Value) -> String {
@@ -134,7 +154,10 @@ fn truthy(value: &Value) -> bool {
 /// Splits the `## Subagents` prompt section out of the system text. Continues through subsections
 /// (`### `) and list items, stopping at the next top-level heading, XML block tag, or unrelated
 /// paragraph after a blank line. Gives the section's text.
-fn subagents_section(system_text: &str) -> String {
+fn subagents_section(system_text: &str) -> &str {
+    if !system_text.contains("## Subagents") {
+        return "";
+    }
     // The heading: a line of its own (a line ends at \n, \r, U+2028 or U+2029).
     let is_end = |c: char| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}');
     let mut start = None;
@@ -161,7 +184,7 @@ fn subagents_section(system_text: &str) -> String {
         let ch = system_text[line_start + at..].chars().next().unwrap_or('\n');
         line_start += at + ch.len_utf8();
     }
-    let Some((start, after_heading)) = start else { return String::new() };
+    let Some((start, after_heading)) = start else { return "" };
     // The rest split into lines with their line endings kept apart: [line, ending, line, ending, ..].
     let rest = &system_text[after_heading..];
     let mut lines: Vec<&str> = Vec::new();
@@ -201,7 +224,7 @@ fn subagents_section(system_text: &str) -> String {
         end = offset;
         i += 2;
     }
-    system_text[start..end].to_owned()
+    &system_text[start..end]
 }
 
 fn custom_agents(source: &Value) -> (usize, usize) {
@@ -229,28 +252,28 @@ fn to_tokens(chars: usize) -> usize {
 /// Estimates non-overlapping token counts for the system prompt, the tool definitions and the
 /// subagent definitions of one outgoing request, or none when it has none of them.
 pub fn request_context_breakdown(payload: &Value) -> Option<Value> {
-    let tools = payload_tools(payload);
+    context_breakdown(payload, tool_refs(payload).map(ToolCounts::measure))
+}
+
+/// Both timing records for an outgoing request, measuring each borrowed schema only once.
+pub fn request_metrics(payload: &Value) -> (Option<Value>, Option<Value>) {
+    let tools = tool_refs(payload).map(ToolCounts::measure);
+    (tools.as_ref().map(ToolCounts::schema), context_breakdown(payload, tools))
+}
+
+fn context_breakdown(payload: &Value, tools: Option<ToolCounts>) -> Option<Value> {
     let system_text = payload_system_text(payload);
     let (custom_count, custom_chars) = custom_agents(payload);
     if system_text.is_empty() && tools.is_none() && custom_count == 0 {
         return None;
     }
     let section = subagents_section(&system_text);
-    let subagent_prompt_chars = js::len(&section);
+    let subagent_prompt_chars = js::len(section);
     let system_chars = js::len(&system_text).saturating_sub(subagent_prompt_chars);
-    let (mut tool_count, mut tool_chars, mut subagent_tool_chars) = (0usize, 0usize, 0usize);
-    for tool in tools.iter().flatten().filter(|tool| is_js_object(tool)) {
-        if tool.yes("defer_loading") {
-            continue;
-        }
-        let length = js::len(&js::stringify(tool));
-        if is_subagent_tool_name(&tool_name_of(tool)) {
-            subagent_tool_chars += length;
-        } else {
-            tool_count += 1;
-            tool_chars += length;
-        }
-    }
+    let tool_count = tools.as_ref().map(|tools| tools.count - tools.subagent_count);
+    let totals = tools.unwrap_or_default();
+    let subagent_tool_chars = totals.subagent_chars;
+    let tool_chars = totals.chars - subagent_tool_chars;
     let mut out = Map::new();
     out.insert("system".into(), to_tokens(system_chars).into());
     out.insert("tools".into(), to_tokens(tool_chars).into());
@@ -258,7 +281,7 @@ pub fn request_context_breakdown(payload: &Value) -> Option<Value> {
     out.insert("subagentPrompt".into(), to_tokens(subagent_prompt_chars).into());
     out.insert("subagentTools".into(), to_tokens(subagent_tool_chars).into());
     out.insert("subagentCustom".into(), to_tokens(custom_chars).into());
-    if tools.is_some() {
+    if let Some(tool_count) = tool_count {
         out.insert("toolCount".into(), tool_count.into());
     }
     if custom_count > 0 {

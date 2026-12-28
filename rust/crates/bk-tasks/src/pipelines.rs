@@ -3,6 +3,7 @@
 //! Follows desktop/desktop/pipelines.mjs (the parts that do not wait for jobs; those are in `ships.rs`).
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, now_ms};
+use bk_core::rules::answer_of_run;
 use bk_state::{Docs, Run, State};
 use bk_team::task_roles::{Actor, TaskContext, default_person_id, evaluate_review_state, normalize_actor, same_actor, task_assignee, task_orchestrator};
 
@@ -361,14 +362,6 @@ impl Cx<'_> {
             return;
         }
         let Some(stage) = self.stage_of_task(task) else { return };
-        let answer: Option<(String, bool)> = self.st.chat(&run.chat_id).and_then(|chat| {
-            chat.messages
-                .iter()
-                .filter(|m| m.run_id.as_deref() == Some(run.id.as_str()) && m.role == "assistant" && m.interim != Some(true))
-                .last()
-                .map(|m| (m.text.clone().unwrap_or_default(), m.extra.truthy("actionCard") || !m.extra.list("a2uiSurfaces").is_empty()))
-        });
-        let reply = answer.as_ref().map(|(text, _)| text.clone()).unwrap_or_default();
         if run.status == "Stopped" || run.ending.as_deref() == Some("stopped") {
             if task.at("stoppedAt").is_null() {
                 task.put("stoppedAt", now_ms());
@@ -381,15 +374,20 @@ impl Cx<'_> {
             self.block(task, &problem, &system());
             return;
         }
+        // Found by the run, as for any task's turn (`finished`).
+        let at = self.st.chat(&run.chat_id).and_then(|chat| answer_of_run(chat, &run.id));
+        let answer: Option<(String, bool)> = at.and_then(|at| {
+            let message = self.st.chat(&run.chat_id)?.messages.get(at)?;
+            Some((message.text.clone().unwrap_or_default(), message.extra.truthy("actionCard") || !message.extra.list("a2uiSurfaces").is_empty()))
+        });
+        let reply = answer.as_ref().map(|(text, _)| text.clone()).unwrap_or_default();
         if stage.text("id") == Some("spec")
             && run.extra.text("pipelineStageId") == Some("spec")
             && !js::trim(&reply).is_empty()
             && answer.as_ref().is_some_and(|(_, has_card)| !has_card)
         {
             let sender = run.bot_id.as_deref().and_then(|id| self.bot_name(id));
-            if let Some(message) = self.st.chat_mut(&run.chat_id).and_then(|chat| {
-                chat.messages.find_last_mut(|m| m.run_id.as_deref() == Some(run.id.as_str()) && m.role == "assistant" && m.interim != Some(true))
-            }) {
+            if let Some(message) = at.and_then(|at| self.st.chat_mut(&run.chat_id)?.messages.get_mut(at)) {
                 message.extra.insert("taskSpec".into(), json!({"title": task.at("title").clone(), "sender": sender}));
             }
         }

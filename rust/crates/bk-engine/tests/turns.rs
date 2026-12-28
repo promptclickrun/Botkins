@@ -5,7 +5,7 @@ mod common;
 use std::sync::Arc;
 
 use bk_base::{Json, Value, json};
-use bk_core::{Tool, Turn, Workspace};
+use bk_core::{Titles, Tool, Turn, Workspace};
 use bk_proto::{RpcError, session::call};
 use bk_state::{Chat, Run, State};
 use common::{Play, Scripted, open_with, pairs, says, start};
@@ -15,11 +15,92 @@ fn delta(message: &str, text: &str) -> (&'static str, Value) {
     ("assistant.message_delta", json!({"messageId": message, "deltaContent": text}))
 }
 
+#[derive(Default)]
+struct Names(parking_lot::Mutex<Vec<String>>);
+
+impl Titles for Names {
+    fn started(&self, _ws: &Arc<Workspace>, chat: &str) {
+        self.0.lock().push(chat.to_owned());
+    }
+}
+
+#[tokio::test]
+async fn a_project_chat_starts_naming_once_the_model_answers_even_after_a_retry() {
+    let folder = tempfile::tempdir().unwrap();
+    let gate = Arc::new(Semaphore::new(0));
+    let wait = gate.clone();
+    let host = start(folder.path(), &["project", "plain"], move |session, prompt| {
+        if session == "project" && prompt.starts_with("Try") {
+            return Play { error: Some(RpcError::disconnected()), ..Play::default() };
+        }
+        says("Done.").after(vec![delta("1", "Done"), delta("1", ".")]).when(&wait)
+    });
+    let names = Arc::new(Names::default());
+    host.ws.put_titles(names.clone());
+    host.ws.write().chat_mut("project").unwrap().project_id = Some("p".into());
+    let sent = host.send("project", "Try");
+    assert!(names.0.lock().is_empty());
+    host.until("first output starts naming", |_| !names.0.lock().is_empty()).await;
+    assert_eq!(host.harness.prompts().len(), 2);
+    assert!(host.run(&sent).first_token_ms.is_some());
+    gate.add_permits(3);
+    sent.clone().finished().await.unwrap();
+    assert!(host.run(&sent).extra.at("timing").has("firstToken"));
+    host.send("project", "Continue").finished().await.unwrap();
+    let plain = host.send("plain", "Hello");
+    assert_eq!(&*names.0.lock(), &["project", "plain"]);
+    plain.finished().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_project_chat_without_streamed_output_is_named_at_the_end_unless_archived() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = start(folder.path(), &["quiet", "archived"], |_, _| says("Done."));
+    let names = Arc::new(Names::default());
+    host.ws.put_titles(names.clone());
+    for id in ["quiet", "archived"] {
+        host.ws.write().chat_mut(id).unwrap().project_id = Some("p".into());
+        let sent = host.send(id, "Try");
+        if id == "archived" {
+            host.ws.write().chat_mut(id).unwrap().archived = Some(true);
+        }
+        sent.finished().await.unwrap();
+    }
+    assert_eq!(&*names.0.lock(), &["quiet"]);
+}
+
 fn tool(id: &str, name: &str) -> Vec<(&'static str, Value)> {
     vec![
         ("tool.execution_start", json!({"toolCallId": id, "toolName": name, "arguments": {"command": "ls"}})),
         ("tool.execution_complete", json!({"toolCallId": id, "success": true, "result": {"content": "a.txt"}})),
     ]
+}
+
+#[tokio::test]
+async fn timing_records_the_current_session_and_separates_text_from_first_activity() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = start(folder.path(), &["c"], |_, _| {
+        let mut events = tool("t1", "shell");
+        events.push(delta("1", "Done."));
+        says("Done.").after(events)
+    });
+    let sent = host.send("c", "Look.");
+    sent.clone().finished().await.unwrap();
+    let run = host.run(&sent);
+    let timing = run.extra.at("timing");
+    for phase in ["modelChecked", "toolsPrepared", "promptReady", "opening", "firstToken", "firstText"] {
+        assert!(timing.has(phase), "{phase}: {timing}");
+    }
+    assert!(timing.whole("firstToken").unwrap() <= timing.whole("firstText").unwrap());
+    let path = std::fs::read_dir(host.ws.dir().join("spans"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.file_name().unwrap().to_string_lossy().starts_with("turn-timing-"))
+        .unwrap();
+    let line = std::fs::read_to_string(path).unwrap();
+    let span: Value = serde_json::from_str(line.trim()).unwrap();
+    assert_eq!(span.at("resumed"), &json!(false));
+    assert_eq!(span.at("phases"), timing);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -94,7 +175,14 @@ async fn a_message_joins_the_reply_under_way_when_it_can() {
     let held = gate.clone();
     let host = start(folder.path(), &["c"], move |_, _| says("done").after(vec![delta("1", "Working")]).when(&held).steerable());
     let sent = host.send("c", "Start");
-    host.until("it takes messages", |host| host.ws.active.get("c").is_some_and(|turn| turn.state().steer.is_some())).await;
+    // STEERABLE precedes the first delta. This test expects the partial reply to be saved before the added message.
+    host.until("the reply is under way and takes messages", |host| {
+        host.ws.active.get("c").is_some_and(|turn| {
+            let state = turn.state();
+            state.steer.is_some() && state.live.stream == "Working"
+        })
+    })
+    .await;
     host.send_with("c", "Also this", json!({"delivery": "steer"}));
     host.until("it was added", |host| host.said("c").len() == 3).await;
     gate.add_permits(1);
@@ -114,7 +202,14 @@ async fn words_said_into_a_live_display_go_in_now_whatever_way_of_sending_they_n
     let held = gate.clone();
     let host = start(folder.path(), &["c"], move |_, _| says("done").after(vec![delta("1", "Working")]).when(&held).steerable());
     let sent = host.send("c", "Start");
-    host.until("it takes messages", |host| host.ws.active.get("c").is_some_and(|turn| turn.state().steer.is_some())).await;
+    // STEERABLE precedes the first delta. This test expects the partial reply to be saved before the added message.
+    host.until("the reply is under way and takes messages", |host| {
+        host.ws.active.get("c").is_some_and(|turn| {
+            let state = turn.state();
+            state.steer.is_some() && state.live.stream == "Working"
+        })
+    })
+    .await;
     let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
     let (turn, hears) = (host.ws.active.get("c").unwrap(), heard.clone());
     let correct: bk_core::Corrects = Arc::new(move |text| {

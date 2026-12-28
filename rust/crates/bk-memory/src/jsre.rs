@@ -8,7 +8,7 @@
 //! engine, which reads a text once. Only one with a look-around needs the engine that backtracks, about
 //! forty times slower: it is asked only about a text the pattern could match without its look-arounds.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::OnceLock};
 
 /// What `\s` matches in JavaScript, as the inside of a class.
 const SPACE: &str = r"\t-\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}";
@@ -22,8 +22,23 @@ pub enum Regex {
     /// One with a look-around. `loose` is the pattern without them: it matches wherever `exact` does.
     Around {
         loose: Option<regex::Regex>,
-        exact: fancy_regex::Regex,
+        exact: Exact,
     },
+}
+
+/// The background warmup and the first candidate share one compilation. A non-candidate
+/// never waits on the backtracking engine, even when the engine is being initialized.
+pub struct Exact {
+    source: String,
+    compiled: OnceLock<fancy_regex::Regex>,
+}
+
+impl Exact {
+    fn get(&self) -> &fancy_regex::Regex {
+        self.compiled.get_or_init(|| {
+            fancy_regex::RegexBuilder::new(&self.source).backtrack_limit(5_000_000).build().unwrap_or_else(|error| panic!("pattern {}: {error}", self.source))
+        })
+    }
 }
 
 /// The groups of a match. Group 0 is the whole match.
@@ -37,6 +52,12 @@ impl<'t> Groups<'t> {
 
 /// A pattern with a look-around that gives up (too much backtracking) does not match.
 impl Regex {
+    pub(crate) fn ready(&self) {
+        if let Regex::Around { exact, .. } = self {
+            exact.get();
+        }
+    }
+
     /// Whether the pattern may match: `exact` has to be asked.
     fn near(loose: Option<&regex::Regex>, text: &str) -> bool {
         loose.is_none_or(|loose| loose.is_match(text))
@@ -45,7 +66,7 @@ impl Regex {
     pub fn is_match(&self, text: &str) -> bool {
         match self {
             Regex::Plain(regex) => regex.is_match(text),
-            Regex::Around { loose, exact } => Self::near(loose.as_ref(), text) && exact.is_match(text).unwrap_or(false),
+            Regex::Around { loose, exact } => Self::near(loose.as_ref(), text) && exact.get().is_match(text).unwrap_or(false),
         }
     }
 
@@ -53,7 +74,7 @@ impl Regex {
         match self {
             Regex::Plain(regex) => regex.captures(text).map(|found| Groups(found.iter().map(|group| group.map(|group| group.as_str())).collect())),
             Regex::Around { loose, exact } => Self::near(loose.as_ref(), text)
-                .then(|| exact.captures(text).ok().flatten())
+                .then(|| exact.get().captures(text).ok().flatten())
                 .flatten()
                 .map(|found| Groups(found.iter().map(|group| group.map(|group| group.as_str())).collect())),
         }
@@ -63,7 +84,7 @@ impl Regex {
     pub fn find_all<'t>(&self, text: &'t str) -> Vec<&'t str> {
         match self {
             Regex::Plain(regex) => regex.find_iter(text).map(|found| found.as_str()).collect(),
-            Regex::Around { loose, exact } if Self::near(loose.as_ref(), text) => exact.find_iter(text).flatten().map(|found| found.as_str()).collect(),
+            Regex::Around { loose, exact } if Self::near(loose.as_ref(), text) => exact.get().find_iter(text).flatten().map(|found| found.as_str()).collect(),
             Regex::Around { .. } => Vec::new(),
         }
     }
@@ -72,7 +93,7 @@ impl Regex {
     pub fn replace_all<'t>(&self, text: &'t str, with: &str) -> Cow<'t, str> {
         match self {
             Regex::Plain(regex) => regex.replace_all(text, with),
-            Regex::Around { loose, exact } if Self::near(loose.as_ref(), text) => exact.replace_all(text, with),
+            Regex::Around { loose, exact } if Self::near(loose.as_ref(), text) => exact.get().replace_all(text, with),
             Regex::Around { .. } => Cow::Borrowed(text),
         }
     }
@@ -177,20 +198,16 @@ fn without_arounds(pattern: &str) -> String {
     out
 }
 
-/// Compiles a JavaScript pattern. The flags are the letters of the literal: `i`, `m`, `g` (ignored).
-///
-/// # Panics
-/// A pattern of this crate that no engine can read: they are all fixed, and tested.
+/// Prepares a JavaScript pattern. The flags are the letters of the literal: `i`, `m`, `g` (ignored).
 pub fn re(source: &str, flags: &str) -> Regex {
     let prefix = format!("{}{}", if flags.contains('i') { "(?i)" } else { "" }, if flags.contains('m') { "(?m)" } else { "" });
     let plain = translate(source, BOUND);
     if let Ok(regex) = regex::Regex::new(&format!("{prefix}{plain}")) {
         return Regex::Plain(regex);
     }
-    let exact = fancy_regex::RegexBuilder::new(&format!("{prefix}{}", translate(source, BOUND_AROUND))).backtrack_limit(5_000_000).build();
     Regex::Around {
         loose: regex::Regex::new(&format!("{prefix}{}", without_arounds(&plain))).ok(),
-        exact: exact.unwrap_or_else(|error| panic!("pattern {source}: {error}")),
+        exact: Exact { source: format!("{prefix}{}", translate(source, BOUND_AROUND)), compiled: OnceLock::new() },
     }
 }
 
@@ -212,6 +229,17 @@ mod tests {
     fn a_pattern_without_look_arounds_keeps_the_rest() {
         assert_eq!(without_arounds(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)"), r"(?:\d[ -]?){13,19}");
         assert_eq!(without_arounds(r"a(?!(?:1st|[)(]|\))\b)[(]b(?<=x(y)z)c\("), r"a[(]bc\(");
+    }
+
+    #[test]
+    fn only_a_candidate_waits_for_the_exact_matcher() {
+        let pattern = re(r"\bbar\b(?!-)", "i");
+        let Regex::Around { exact, .. } = &pattern else { panic!("expected a look-around") };
+        assert!(!pattern.is_match("foo"));
+        assert!(exact.compiled.get().is_none());
+        assert!(!pattern.is_match("bar-"));
+        assert!(exact.compiled.get().is_some());
+        assert!(pattern.is_match("bar"));
     }
 
     #[test]

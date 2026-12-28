@@ -169,7 +169,7 @@ async fn a_harness_that_gets_its_engine_ends_at_once_when_it_is_told_to() {
     let hour = Duration::from_secs(3600);
     let install = EngineInstall::new(bin.path().to_owned()).unwrap().with_backends(engine.clone(), engine.clone(), "https://engine.invalid/v", hour, hour);
     let rig = Rig::with(|options| {
-        options.install = install;
+        options.install = Some(install);
         options.launcher = None;
     })
     .await;

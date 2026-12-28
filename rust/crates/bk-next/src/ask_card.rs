@@ -164,8 +164,7 @@ pub fn hook_ask_card(name: &str, input: &Value, reason: Option<&str>, hook_name:
     let said = reason.map(|reason| js::head(&shown_text(&js::one_line(js::trim(reason))), 300).to_owned()).unwrap_or_default();
     let command = input.is_object().then(|| input.text("command").map(str::to_owned)).flatten();
     let preview = command.unwrap_or_else(|| if input.is_null() { String::new() } else { display_value(input, None) });
-    let request = json!({ "kind": "hook", "toolName": name, "toolArgs": input, "hookMessage": reason });
-    let mut card = Card {
+    Card {
         kind: "hook".into(),
         tool_name: Some(name.to_owned()),
         tool_args: input.is_object().then(|| input.clone()),
@@ -173,15 +172,13 @@ pub fn hook_ask_card(name: &str, input: &Value, reason: Option<&str>, hook_name:
         title: Some(format!("A plugin asks before {} runs", if name.is_empty() { "a tool" } else { name })),
         label: Some(if said.is_empty() { "A plugin's hook asks you first".to_owned() } else { format!("The plugin's hook says: {said}") }),
         preview,
-        detail: display_value(&request, None),
+        detail: display_value(&json!({ "toolName": hook_name, "input": input }), None),
+        // An explicit hook ask needs a decision even under "all" or YOLO. The workspace
+        // skips automatic approval for managed requests, and the card offers no standing grant.
+        managed: true,
         ..Card::default()
     }
-    .build();
-    card["detail"] = display_value(&json!({ "toolName": hook_name, "input": input }), None).into();
-    card["managed"] = false.into();
-    card["sandboxEscape"] = false.into();
-    card["remember"] = Value::Null;
-    card
+    .build()
 }
 
 #[cfg(test)]
@@ -207,8 +204,19 @@ mod tests {
         let card = hook_ask_card("shell", &json!({ "command": "rm x" }), Some("sure?\nreally"), "shell");
         assert_eq!(card["label"], "The plugin's hook says: sure? really");
         assert_eq!(card["preview"], "rm x");
+        assert_eq!(card["managed"], true);
         assert_eq!(card["remember"], Value::Null);
         assert_eq!(card["title"], "A plugin asks before shell runs");
+    }
+
+    #[test]
+    fn a_hook_ask_without_a_reason_still_requires_explicit_approval() {
+        let card = hook_ask_card("lookup", &json!({"managed": false, "remember": ["lookup"]}), None, "server-lookup");
+        assert_eq!(card["kind"], "hook");
+        assert_eq!(card["managed"], true);
+        assert_eq!(card["remember"], Value::Null);
+        assert_eq!(card["sandboxEscape"], false);
+        assert!(card["detail"].as_str().unwrap().contains("server-lookup"));
     }
 
     #[test]

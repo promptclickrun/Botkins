@@ -3,18 +3,19 @@
 //!
 //! Follows the second half of child-work.mjs. Nothing is kept for it: a child is the `agents` entry
 //! of a run, a teammate's steps are its `teamwork` ask, and a bot called into a turn is one of its
-//! `calls`. A finished child stays for a day and at most 40 of them are listed.
+//! `calls`. Recent jobs expire from the list. Delegated threads keep their latest job.
 
 use std::{
     cell::OnceCell,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 
 use bk_base::{Json, JsonMut, Map, Value, js, json, now_ms};
-use bk_core::{BACKGROUND_JOBS, Workspace};
+use bk_core::{BACKGROUND_JOBS, Workspace, people::Sender};
 use bk_models::model_ids::{Known, canonical_model_id};
 use bk_state::{Chat, Docs, Run, State, Step};
+use bk_talk::activity::delegated_ids;
 use parking_lot::Mutex;
 
 use crate::{Hub, text::clip};
@@ -262,6 +263,24 @@ impl Line<'_> {
     }
 }
 
+/// Keeping the turn alone preserves its identity, but its next speaker can replace the intent before a row is filled.
+struct TurnView {
+    turn: Arc<bk_core::Turn>,
+    speaker: Option<String>,
+    intent: String,
+    live: bool,
+}
+
+impl TurnView {
+    fn take(turn: Arc<bk_core::Turn>) -> Arc<Self> {
+        let (speaker, intent, live) = {
+            let held = turn.state();
+            (held.live.speaker.clone(), held.intent.clone(), !held.stopped && !held.ended)
+        };
+        Arc::new(Self { turn, speaker, intent, live })
+    }
+}
+
 struct Context<'a> {
     hub: &'a Hub,
     ws: &'a Workspace,
@@ -269,6 +288,9 @@ struct Context<'a> {
     scrub: &'a dyn Fn(&str) -> String,
     chats: HashMap<&'a str, &'a Chat>,
     runs: OnceCell<Runs<'a>>,
+    /// The turns that ran when `state` was taken, by chat, for rows that are made after it was let go. Without them a
+    /// turn that ends meanwhile would be gone for a state that still has it at work.
+    turns: Option<HashMap<String, Arc<TurnView>>>,
     /// The runs whose steps a row was made of.
     glanced: Mutex<HashSet<String>>,
     /// Where the runs go whose steps aren't read yet, when only they are wanted and not the rows.
@@ -290,7 +312,7 @@ impl<'a> Context<'a> {
         for chat in state.chats() {
             chats.entry(chat.id.as_str()).or_insert(chat);
         }
-        Self { hub, ws, state, scrub, chats, runs: OnceCell::new(), glanced: Mutex::default(), unread: None }
+        Self { hub, ws, state, scrub, chats, runs: OnceCell::new(), turns: None, glanced: Mutex::default(), unread: None }
     }
 
     fn runs(&self) -> &Runs<'a> {
@@ -330,10 +352,23 @@ impl<'a> Context<'a> {
         self.ws.asks.of_turn(turn)
     }
 
-    fn active_run(&self, chat: &str) -> Option<(Arc<bk_core::Turn>, &'a Run)> {
-        let turn = self.ws.active.get(chat)?;
-        let run = self.state.run(&turn.run_id)?;
-        Some((turn, run))
+    /// A helper needs only the identity of its parent. Don't lock the turn for every helper in a held list.
+    fn active_here(&self, run: &Run) -> bool {
+        match &self.turns {
+            Some(turns) => turns.get(&run.chat_id).is_some_and(|view| view.turn.run_id == run.id),
+            None => self.ws.active.get(&run.chat_id).is_some_and(|turn| turn.run_id == run.id),
+        }
+    }
+
+    fn active_turn(&self, chat: &str) -> Option<Arc<TurnView>> {
+        match &self.turns {
+            Some(turns) => turns.get(chat).cloned(),
+            None => self.ws.active.get(chat).map(TurnView::take),
+        }
+    }
+
+    fn turn_of(&self, run: &Run) -> Option<Arc<TurnView>> {
+        self.active_turn(&run.chat_id).filter(|view| view.turn.run_id == run.id)
     }
 }
 
@@ -350,12 +385,9 @@ fn last_task_run<'a>(cx: &Context<'a>, task: &Value) -> Option<&'a Run> {
 /// A task chat can be reused for an unrelated turn. Only the linked turn can be stopped from the handoff.
 fn active_handoff_run<'a>(cx: &Context<'a>, task: &Value) -> Option<&'a Run> {
     let chat = task.filled("chatId")?;
-    let (turn, run) = cx.active_run(chat)?;
-    let (stopped, ended) = {
-        let state = turn.state();
-        (state.stopped, state.ended)
-    };
-    if stopped || ended || run.status != "Working" {
+    let view = cx.active_turn(chat)?;
+    let run = cx.state.run(&view.turn.run_id)?;
+    if !view.live || run.status != "Working" {
         return None;
     }
     if run.chat_id != chat || task.filled("runId").is_some_and(|id| id != run.id) {
@@ -376,12 +408,12 @@ fn call_steps<'a>(steps: impl Iterator<Item = &'a Step>, call: &Value) -> Vec<&'
 }
 
 fn call_row<'a>(cx: &'a Context<'_>, run: &'a Run, call: &'a Value) -> Line<'a> {
-    let active = cx.active_run(&run.chat_id);
-    let live = call.text("status") == Some("running") && active.as_ref().is_some_and(|(_, held)| held.id == run.id);
+    let active = if call.text("status") == Some("running") { cx.turn_of(run) } else { None };
+    let live = active.is_some();
     let call_bot = call.text("botId");
-    let speaker_is_call = live && active.as_ref().is_some_and(|(turn, _)| turn.state().live.speaker.as_deref() == call_bot);
-    let requests = if speaker_is_call { active.as_ref().map(|(turn, _)| cx.opened(turn)).unwrap_or_default() } else { Vec::new() };
-    let waiting = speaker_is_call && !requests.is_empty();
+    let speaker = active.filter(|view| view.speaker.as_deref() == call_bot);
+    let requests = speaker.as_ref().map(|view| cx.opened(&view.turn)).unwrap_or_default();
+    let waiting = !requests.is_empty();
     let status = if waiting {
         "waiting"
     } else if live {
@@ -402,7 +434,7 @@ fn call_row<'a>(cx: &'a Context<'_>, run: &'a Run, call: &'a Value) -> Line<'a> 
         let steps = cx.steps(run);
         let own = call_steps(steps.iter(), call);
         let failure = run.extra.list("failures").iter().find(|failure| failure.text("botId") == call_bot).and_then(|failure| failure.text("detail"));
-        let intent = if speaker_is_call { active.as_ref().and_then(|(turn, _)| clip(Some(&cx.scrubbed(&turn.state().intent)), 200)) } else { None };
+        let intent = speaker.and_then(|view| clip(Some(&cx.scrubbed(&view.intent)), 200));
         let mut row = Map::new();
         row.insert("id".into(), call.at("id").clone());
         row.insert("kind".into(), "agent".into());
@@ -486,7 +518,7 @@ fn held_by(cx: &Context, task: &Value) -> Option<String> {
 /// What the bot of a turn does now: the step of its plan that is under way, else what it says it does, else its tool.
 fn doing_now(cx: &Context, run: &Run, steps: &[Step]) -> Option<String> {
     let step = run.extra.list("todos").iter().find(|todo| todo.text("status") == Some("in_progress")).and_then(|todo| todo.filled("title"));
-    let intent = || cx.active_run(&run.chat_id).filter(|(_, held)| held.id == run.id).map(|(turn, _)| turn.state().intent.clone());
+    let intent = || cx.turn_of(run).map(|view| view.intent.clone());
     let tool = || steps.iter().rev().find(|step| step.status.as_deref() == Some("Running")).and_then(|step| step.label.clone());
     let said = step.map(str::to_owned).or_else(|| intent().filter(|intent| !js::trim(intent).is_empty())).or_else(tool)?;
     clip(Some(&cx.scrubbed(&said)), 200)
@@ -622,15 +654,100 @@ fn steps_by_agent<'a>(steps: impl Iterator<Item = &'a Step>) -> HashMap<&'a str,
     by
 }
 
-fn child_row<'a>(cx: &'a Context<'_>, run: &'a Run, agent: &'a Value) -> Line<'a> {
+fn delegation_visible(cx: &Context<'_>, run: &Run, entry: &Value) -> bool {
+    entry.object("delegationSender").is_some_and(|sender| cx.hub.delegation_authorized(cx.ws, cx.state, run, &Sender::of(sender), entry))
+}
+
+// A command can outlive the delegated job or its nested router worker.
+// Follow only this run's recorded ownership. Ambiguous or cyclic ancestry
+// must not make a private command visible as an ordinary command.
+fn command_visible(cx: &Context<'_>, run: &Run, job: &Value, private: &HashSet<&str>) -> bool {
+    if private.is_empty() {
+        return true;
+    }
+    let asks = run.extra.list("teamwork");
+    let agents = run.extra.list("agents");
+    let Some(mut owner) = job.filled("agentId").filter(|id| private.contains(id)) else {
+        return !job.filled("id").is_some_and(|id| {
+            private.contains(id) || asks.iter().any(|ask| ask.yes("delegated") && ask.list("steps").iter().any(|step| step.text("id") == Some(id)))
+        });
+    };
+    for _ in 0..=agents.len() {
+        let mut matches = asks.iter().filter(|ask| ask.yes("delegated") && (ask.text("id") == Some(owner) || ask.text("toolCallId") == Some(owner)));
+        let mut parents = agents.iter().filter(|agent| agent.text("id") == Some(owner)).filter_map(|agent| agent.filled("parentAgentId"));
+        if let Some(ask) = matches.next() {
+            return matches.next().is_none() && parents.next().is_none() && delegation_visible(cx, run, ask);
+        }
+        let Some(parent) = parents.next() else { return false };
+        if parents.next().is_some() {
+            return false;
+        }
+        owner = parent;
+    }
+    false
+}
+
+// Never borrow a helper's general transcript. The same bot and scoped
+// holder may work in other conversations or for another audience.
+fn delegation_messages(cx: &Context<'_>, run: &Run, entry: &Value) -> Vec<Value> {
+    let mut jobs = Vec::new();
+    let chat = cx.chat(&run.chat_id);
+    for candidate in cx.state.runs() {
+        if candidate.chat_id != run.chat_id || !on_open_fork(chat, candidate) {
+            continue;
+        }
+        for job in candidate.extra.list("teamwork") {
+            if job.yes("delegated")
+                && job.at("botId") == entry.at("botId")
+                && job.at("threadId") == entry.at("threadId")
+                && job.at("delegationScope") == entry.at("delegationScope")
+                && delegation_visible(cx, candidate, job)
+            {
+                jobs.push(job);
+            }
+        }
+    }
+    jobs.sort_by_key(|job| job.whole("started"));
+    let mut messages = Vec::new();
+    for job in jobs {
+        let mut add = |role: &str, text: &str, time: &Value, steered: bool| {
+            let mut message = json!({"role":role, "text":cx.scrubbed(text), "time":time, "jobId":job.at("id")});
+            if steered {
+                message.put("steered", true);
+            }
+            if role == "user" && (steered || job.yes("fromPerson")) {
+                message.put("fromPerson", true);
+                if let Some(name) = job.at("delegationSender").at("author").filled("name") {
+                    message.put("by", cx.scrubbed(name));
+                }
+            }
+            messages.push(message);
+        };
+        if let Some(text) = job.filled("message") {
+            add("user", text, job.at("started"), false);
+        }
+        for steer in job.list("steers") {
+            if let Some(text) = steer.filled("text") {
+                add("user", text, steer.at("time"), true);
+            }
+        }
+        if let Some(text) = job.filled("reply").filter(|_| job.text("status") == Some("answered")) {
+            add("assistant", text, job.at("finished"), false);
+        }
+        if job.at("id") == entry.at("id") {
+            break;
+        }
+    }
+    messages
+}
+
+fn child_row<'a>(cx: &'a Context<'_>, run: &'a Run, agent: &'a Value, mut open: Vec<Value>) -> Line<'a> {
     let id = agent.text("id").unwrap_or_default();
     let ask = run.extra.list("teamwork").iter().find(|entry| entry.text("id") == Some(id));
     let nested: Vec<&Value> = run.extra.list("agents").iter().filter(|entry| entry.text("parentAgentId") == Some(id)).collect();
     let live = cx.hub.children.get(id);
     let nested_live = nested.iter().any(|entry| entry.text("id").is_some_and(|id| cx.hub.children.has(id)));
-    let active_here = cx.active_run(&run.chat_id).is_some_and(|(_, held)| held.id == run.id);
-    let run_ended = run.status != "Working" && !active_here;
-    let mut open: Vec<Value> = Vec::new();
+    let run_ended = run.status != "Working" && !cx.active_here(run);
     if let Some(live) = &live {
         open.extend(cx.opened(&live.turn));
     }
@@ -655,7 +772,9 @@ fn child_row<'a>(cx: &'a Context<'_>, run: &'a Run, agent: &'a Value) -> Line<'a
     let ended = status != "running" && status != "waiting";
     let finished = truthy_i64(agent.whole("finished")).or_else(|| if ended { truthy_i64(run.finished.or(agent.whole("started"))) } else { None });
     let fill = Box::new(move || {
-        let held = cx.steps(run);
+        // A teammate owns its steps. Listing persistent threads must not
+        // page in every parent run's steps after a restart.
+        let held = if ask.is_some() && nested.is_empty() { Arc::default() } else { cx.steps(run) };
         let steps_of = steps_by_agent(held.iter());
         let chat = cx.chat(&run.chat_id);
         let ask_steps: Vec<Step> = ask
@@ -727,6 +846,17 @@ fn child_row<'a>(cx: &'a Context<'_>, run: &'a Run, agent: &'a Value) -> Line<'a
         insert_some(&mut row, "taskId", run.task_id.as_deref().filter(|id| !id.is_empty()));
         insert_some(&mut row, "botId", chat.map(|chat| chat.bot_id.as_str()));
         if let Some(ask) = ask {
+            if ask.yes("delegated") {
+                row.put("delegated", true);
+                row.put("threadId", ask.at("threadId").clone());
+                let sender = ask.at("delegationSender");
+                if !ask.truthy("remote") && !sender.yes("channelOwner") && sender.list("also").is_empty() {
+                    row.put("messageable", true);
+                }
+                if let Some(title) = ask.filled("title") {
+                    row.put("title", cx.scrubbed(title));
+                }
+            }
             if !ask.at("botId").is_null() {
                 row.insert("workerBotId".into(), ask.at("botId").clone());
             }
@@ -766,7 +896,7 @@ fn child_row<'a>(cx: &'a Context<'_>, run: &'a Run, agent: &'a Value) -> Line<'a
         }
         insert_some(&mut row, "resultPreview", preview);
         // A person can write to it: `messageWorker` steers it while it works and continues it after ("worker-message-v1").
-        if agent.truthy("spec") {
+        if agent.truthy("spec") && ask.is_none_or(|ask| !ask.yes("delegated")) {
             row.insert("messageable".into(), true.into());
         }
         Value::Object(row)
@@ -812,8 +942,26 @@ impl Hub {
     /// the tasks that nobody works on now, and the finished ones by when they ended, a day at most, and 40 at most.
     pub fn child_work_list(&self, ws: &Workspace, state: &State, now: i64) -> Vec<Value> {
         let scrub = self.ports.scrub.clone();
-        let cx = Context::new(self, ws, state, &*scrub);
-        let rows = self.child_work_rows(&cx, now);
+        self.child_work_kept(&Context::new(self, ws, state, &*scrub), now)
+    }
+
+    /// [`Self::child_work_list`] for who asks once and doesn't hold the state (`botkins workers list`). The state is held to
+    /// take it and the turns that run at one moment, and is free while the rows are made: their steps can be on disk.
+    pub fn child_work_now(&self, ws: &Workspace, now: i64) -> Vec<Value> {
+        let (state, turns) = {
+            let held = ws.read();
+            (held.snapshot(), ws.active.all())
+        };
+        // Take each speaker and intent together before any board callbacks, scrubbing or step reads. A busy turn
+        // must not make us wait for its mutex with the workspace held.
+        let turns = turns.into_iter().map(|turn| (turn.chat_id.clone(), TurnView::take(turn))).collect();
+        let scrub = self.ports.scrub.clone();
+        self.child_work_kept(&Context { turns: Some(turns), ..Context::new(self, ws, &state, &*scrub) }, now)
+    }
+
+    /// The rows, keeping what was read of steps for the next list.
+    fn child_work_kept(&self, cx: &Context, now: i64) -> Vec<Value> {
+        let rows = self.child_work_rows(cx, now);
         self.glances.keep(&cx.glanced.lock());
         rows
     }
@@ -837,6 +985,10 @@ impl Hub {
         let live_runs: HashSet<String> = self.children.runs().into_iter().collect();
         let cutoff = now - CHILD_WORK_KEEP_MS;
         let mut lines: Vec<Line> = Vec::new();
+        // One durable worker per chat and thread. Select the latest job
+        // before materializing any rows or loading their histories.
+        let mut threads: BTreeMap<(&str, &str), (&Run, &Value, &Value)> = BTreeMap::new();
+        let mut pending = Vec::new();
         for row in self.ports.board.mcp_rows(ws, state) {
             let status = match row.text("status") {
                 Some("running") => "running",
@@ -863,11 +1015,18 @@ impl Hub {
                 lines.extend(handoff_row(cx, run, handoff).filter(|line| !old || line.is_open()));
             }
             // So does the row of a server that was left on.
-            lines.extend(commands.iter().map(|job| command_row(cx, run, job)).filter(|line| !old || line.is_open()));
-            if old {
+            let private = delegated_ids(&run.extra);
+            lines.extend(
+                commands
+                    .iter()
+                    .filter(|job| command_visible(cx, run, job, &private))
+                    .map(|job| command_row(cx, run, job))
+                    .filter(|line| !old || line.is_open()),
+            );
+            if old && !run.extra.list("teamwork").iter().any(|ask| ask.yes("delegated")) {
                 continue;
             }
-            for call in calls {
+            for call in calls.iter().filter(|_| !old) {
                 lines.push(call_row(cx, run, call));
             }
             if !agents.is_empty() {
@@ -885,7 +1044,18 @@ impl Hub {
                             continue;
                         }
                     }
-                    lines.push(child_row(cx, run, agent));
+                    if let Some(ask) = run.extra.list("teamwork").iter().find(|row| row.at("id") == agent.at("id") && row.yes("delegated")) {
+                        let Some(thread) = ask.filled("threadId") else { continue };
+                        let key = (run.chat_id.as_str(), thread);
+                        if threads.get(&key).is_none_or(|(_, _, prior)| ask.whole("started") >= prior.whole("started")) {
+                            threads.insert(key, (run, agent, ask));
+                        }
+                        if ask.text("status") == Some("waiting") {
+                            pending.push((key, run, ask));
+                        }
+                    } else if !old && !agent.filled("id").is_some_and(|id| private.contains(id)) {
+                        lines.push(child_row(cx, run, agent, Vec::new()));
+                    }
                 }
             }
         }
@@ -893,10 +1063,36 @@ impl Hub {
         let (mut running, rest): (Vec<Line>, Vec<Line>) = lines.into_iter().partition(Line::is_live);
         let (mut waiting, mut finished): (Vec<Line>, Vec<Line>) = rest.into_iter().partition(Line::is_open);
         finished.retain(|line| ended(line) >= cutoff);
+        finished.sort_by_key(|line| std::cmp::Reverse(ended(line)));
+        finished.truncate(CHILD_WORK_KEEP);
+        // A queued follow-up can replace the row while the worker still
+        // needs approval for a previous job in this same thread.
+        let mut requests = HashMap::<_, Vec<Value>>::new();
+        for (key, run, ask) in pending {
+            if let Some((_, _, latest)) = threads.get(&key)
+                && ask.at("id") != latest.at("id")
+                && ask.at("delegationScope") == latest.at("delegationScope")
+                && ask.at("botId") == latest.at("botId")
+                && let Some(live) = ask.text("id").and_then(|id| self.children.get(id))
+                && delegation_visible(cx, run, ask)
+            {
+                requests.entry(key).or_default().extend(cx.opened(&live.turn));
+            }
+        }
+        for (key, (run, agent, ask)) in threads {
+            if !delegation_visible(cx, run, ask) {
+                continue;
+            }
+            let line = child_row(cx, run, agent, requests.remove(&key).unwrap_or_default());
+            if line.is_live() {
+                running.push(line);
+            } else {
+                finished.push(line);
+            }
+        }
         running.sort_by_key(|line| std::cmp::Reverse(line.started.unwrap_or(0)));
         waiting.sort_by_key(|line| std::cmp::Reverse(ended(line)));
         finished.sort_by_key(|line| std::cmp::Reverse(ended(line)));
-        finished.truncate(CHILD_WORK_KEEP);
         running.into_iter().chain(waiting).chain(finished).map(Line::fill).collect()
     }
 
@@ -919,11 +1115,19 @@ impl Hub {
         }
         if let Some(run) = find(BACKGROUND_JOBS) {
             let job = run.extra.list(BACKGROUND_JOBS).iter().rfind(|job| job.text("id") == Some(id)).cloned().unwrap_or(Value::Null);
+            if !command_visible(&cx, run, &job, &delegated_ids(&run.extra)) {
+                return Value::Null;
+            }
             return command_detail(&cx, run, &job);
         }
         let Some(run) = find("agents") else { return Value::Null };
         let agent = run.extra.list("agents").iter().find(|agent| agent.text("id") == Some(id)).cloned().unwrap_or(Value::Null);
         let ask = run.extra.list("teamwork").iter().find(|entry| entry.text("id") == Some(id));
+        let delegated = ask.filter(|entry| entry.yes("delegated"));
+        // Nested work is only exposed through the authorized parent detail.
+        if delegated.map_or_else(|| delegated_ids(&run.extra).contains(id), |entry| !delegation_visible(&cx, run, entry)) {
+            return Value::Null;
+        }
         let nested: Vec<&Value> = run.extra.list("agents").iter().filter(|entry| entry.text("parentAgentId") == Some(id)).collect();
         let nested_ids: HashSet<&str> = nested.iter().filter_map(|entry| entry.text("id")).collect();
         let ask_steps: Vec<Step> = ask
@@ -965,7 +1169,7 @@ impl Hub {
         // chat-wide helper transcript for fresh or scoped (project/task/epic) asks, or across
         // multiple asks in a chat.
         let mut ask_messages: Option<Vec<Value>> = None;
-        if let Some(ask) = ask.filter(|ask| !ask.truthy("remote")) {
+        if let Some(ask) = ask.filter(|ask| !ask.truthy("remote") && !ask.yes("delegated")) {
             if ask.list("messages").is_empty() {
                 let session = ask.text("session");
                 if session.is_none() || session == Some("chat") {
@@ -1054,9 +1258,16 @@ impl Hub {
         } else {
             None
         };
-        let prompt = scrub_value(&cx, ask.map(|ask| ask.at("message")).filter(|v| !v.is_null()).unwrap_or_else(|| agent.at("prompt")));
+        let mut prompt = scrub_value(&cx, ask.map(|ask| ask.at("message")).filter(|v| !v.is_null()).unwrap_or_else(|| agent.at("prompt")));
         let result = scrub_value(&cx, ask.map(|ask| ask.at("reply")).filter(|v| !v.is_null()).unwrap_or_else(|| agent.at("result")));
-        let mut detail = child_row(&cx, run, &agent).fill().as_object().cloned().unwrap_or_default();
+        let mut detail = child_row(&cx, run, &agent, Vec::new()).fill().as_object().cloned().unwrap_or_default();
+        if let Some(ask) = delegated {
+            let messages = delegation_messages(&cx, run, ask);
+            if let Some(first) = messages.first() {
+                prompt = first.at("text").clone();
+            }
+            detail.put("messages", messages);
+        }
         if bk_base::json::truthy(&prompt) {
             detail.insert("prompt".into(), prompt);
         }
@@ -1134,7 +1345,11 @@ fn call_detail(cx: &Context, run: &Run, call: &Value) -> Value {
 /// A command in full: what it runs, and what it had printed when its call let it go or since.
 fn command_detail(cx: &Context, run: &Run, job: &Value) -> Value {
     let mut detail = command_row(cx, run, job).fill().as_object().cloned().unwrap_or_default();
-    let printed = run.steps.iter().rfind(|step| Some(step.id.as_str()) == job.text("id")).and_then(|step| step.output.clone());
+    let printed = run
+        .steps
+        .iter()
+        .rfind(|step| Some(step.id.as_str()) == job.text("id") && step.extra.filled("agentId") == job.filled("agentId"))
+        .and_then(|step| step.output.clone());
     if let Some(command) = job.filled("command") {
         insert_some(&mut detail, "prompt", clip(Some(&cx.scrubbed(command)), 4000));
     }

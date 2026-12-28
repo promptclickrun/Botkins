@@ -4,7 +4,7 @@
 // (mobile/tests/desktop-shared.test.ts imports this file).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { RAIL_ORDER, agentsRailSegment, clock, liveRailSegment, paneRailSegment, railFit, railProgress, railSegments } from "../src/shared/contextRail.ts";
+import { RAIL_ORDER, agentsRailSegment, clock, liveRailSegment, paneRailSegment, railFit, railProgress, railSegments, teammateThreads } from "../src/shared/contextRail.ts";
 import { chatPullRequests, pullRequestPill } from "../src/shared/pullRequest.ts";
 
 const T0 = 1_700_000_000_000;
@@ -149,4 +149,18 @@ test("Live: no words yet says Working; waiting on the person says so; no name, n
 
 test("Live: the clock", () => {
   assert.deepEqual([clock(0), clock(42_000), clock(725_000), clock(3_729_000)], ["0:00", "0:42", "12:05", "1:02:09"]);
+});
+
+test("named threads stay reachable from the primary chat after completion", () => {
+  const first = { id: "one", label: "Scout", status: "done", delegated: true };
+  const other = { ...first, id: "two", status: "waiting" };
+  assert.equal(teammateThreads([{ ...first, delegated: false }]), null);
+  const single = teammateThreads([first]);
+  assert.equal(single.id, first.id);
+  assert.equal(single.words.text, first.label);
+  assert.equal(single.words.busy, false);
+  const several = teammateThreads([first, other]);
+  assert.equal(several.id, undefined);
+  assert.equal(several.words.text, "2 agents");
+  assert.equal(several.words.tone, "attention");
 });

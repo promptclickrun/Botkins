@@ -99,3 +99,38 @@ async fn the_shell_is_told_of_work_that_needs_the_app_to_stay_on() {
     world.ws.write().docs_mut(Docs::Panels).push(json!({ "id": "p1", "routine": { "enabled": true } }));
     assert!(world.windows.facts().busy, "a panel's routine");
 }
+
+/// What one of the other computers sent is taken in while they are held, and that can take long. The facts are asked for
+/// again and again meanwhile: they wait for the computers with the state free, so that nothing else waits with them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nothing_waits_for_the_state_while_the_facts_wait_for_the_other_computers() {
+    let world = world(1, 1, Arc::new(Bare), features);
+    let (holding, held) = std::sync::mpsc::channel();
+    let (free, freed) = std::sync::mpsc::channel::<()>();
+    let fleet = world.fleet.clone();
+    let computers = std::thread::spawn(move || {
+        fleet.look_at_pooled(|_| {
+            holding.send(()).expect("the test waits");
+            freed.recv().ok();
+        });
+    });
+    held.recv().expect("the computers are held");
+    let windows = world.windows.clone();
+    let facts = std::thread::spawn(move || windows.facts());
+    // Long enough for the facts to have reached the computers and wait there.
+    std::thread::sleep(Duration::from_millis(200));
+    let (written, wrote) = std::sync::mpsc::channel();
+    let ws = world.ws.clone();
+    let writer = std::thread::spawn(move || {
+        ws.write().settings_mut()["dock"] = json!(true);
+        written.send(()).ok();
+    });
+    let went_on = wrote.recv_timeout(Duration::from_secs(5));
+    free.send(()).expect("the computers are let go");
+    computers.join().expect("the computers");
+    writer.join().expect("the change");
+    let facts = facts.join().expect("the facts");
+    went_on.expect("a change of the state waited for the other computers");
+    // The facts are of the state after the wait, not from before it.
+    assert_eq!(facts.dock, json!(true));
+}

@@ -174,7 +174,7 @@ async fn the_restricted_profile_and_another_setting_are_as_they_were() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_helpers_or_a_teammates_late_result_has_your_approval() {
-    for (tool, args) in [subagent(), ("ask_teammate", json!({"teammate": "Bo", "message": "Look it up"}))] {
+    for (tool, args) in [subagent(), ("delegate_teammate", json!({"teammate": "Bo", "message": "Look it up"}))] {
         let folder = tempfile::tempdir().unwrap();
         let channel = channel(folder.path(), "standard", "all");
         let sent = send(&channel.host, true, "HOLD: look into it", json!({}));

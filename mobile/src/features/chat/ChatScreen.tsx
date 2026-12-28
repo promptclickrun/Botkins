@@ -1,6 +1,6 @@
 import { useChangeCounts } from "./useChangeCounts";
 import { AgentPage, WorkerLedger, useChatWorkers } from "./workers";
-import { foregroundRequests, workersOf } from "./childWork";
+import { chatRequests, foregroundRequests, requestThread, requestWorker, workersOf } from "./childWork";
 import { agentsRailSegment } from "../../../../desktop/src/shared/contextRail";
 import { chatHeaderEdges, workSlots } from "@/ui/duoLayout";
 import { type BesidePage, holdBeside, type HtmlPage, openActivity, openChatModel } from "@/features/face/layout/beside";
@@ -902,7 +902,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
   const turnRun = underWay(runPart);
   useReplyArrivals(chatId, turnRun?.id);
   const liveRequests = useApp((state) => state.parts.live?.requests);
-  const requests = useMemo(() => liveRequests?.filter((request) => request.chatId === chatId) ?? [], [liveRequests, chatId]);
+  const requests = useMemo(() => chatRequests(liveRequests, chatId), [liveRequests, chatId]);
   const queued = useApp((state) => state.parts.live?.queued[chatId]);
   const steerable = useApp((state) => !!state.parts.live?.steerable?.[chatId]);
   const working = streaming || !!turnRun;
@@ -964,19 +964,21 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     .map(surface => ({ surface, id: `${pendingPurchase(surface) ? "purchase" : "surface"}:${surface.surfaceId}` })), [turnRun?.a2uiSurfaces, member]);
   const managed = useMemo(() => canChat && cards.length ? new Set(cards.map(card => card.surface.surfaceId)) : null, [cards, canChat]);
   const connects = useMemo(() => member ? [] : (turnRun?.connects ?? []).filter(c => c.status === "needed"), [member, turnRun?.connects]);
+  const requestWorkers = useApp(state => requests.length ? state.parts.childWork : undefined);
+  const requestRows = useMemo(() => workersOf(requestWorkers, chatId, chat), [requestWorkers, chatId, chat?.main, chat?.activeFork]);
   const launchers = useMemo(() => [
     ...requests.map(r => {
       const privateFields = r.kind === "secure" || (r.kind === "question" && looksSecret(r.title, r.label)) ||
         (r.kind === "form" && Object.entries(r.schema?.properties ?? {}).some(([key, field]) => isSecretField(key, field)));
-      return { id: r.id, botId: r.botId, title: privateFields ? "Secure input" : shownText(r.title) };
+      const worker = requestWorker(r, requestRows);
+      const title = [privateFields ? "Secure input" : shownText(r.title), requestThread(worker, privateFields)].filter(Boolean).join(" · ");
+      return { id: r.id, botId: r.botId, specialist: worker?.name, title };
     }),
     ...cards.map(({ surface, id }) => ({ id, botId: surface.ownerBotId ?? chat?.botId ?? "", title: pendingPurchase(surface) ? "Purchase confirmation" : shownText(summarizeA2uiSurface(surface).lines[0] || "Request") })),
     ...connects.map(c => ({ id: `connect:${c.id}`, botId: chat?.botId ?? "", title: `Connect ${shownText(c.name)}` })),
-  ], [requests, cards, connects, chat?.botId]);
+  ], [requests, requestRows, cards, connects, chat?.botId]);
   // A worker's question remains tappable. It must not auto-open over an unrelated turn.
-  const requestWorkers = useApp(state => requests.length ? state.parts.childWork : undefined);
-  const routedRequests = useMemo(() => foregroundRequests(requests, workersOf(requestWorkers, chatId, chat)),
-    [requests, requestWorkers, chatId, chat?.main, chat?.activeFork]);
+  const routedRequests = useMemo(() => foregroundRequests(requests, requestRows), [requests, requestRows]);
   const decisions = useMemo(() => [...routedRequests, ...cards, ...connects.map(c => ({ id: `connect:${c.id}` }))], [routedRequests, cards, connects]);
   const { active: openRequest, show: setOpenRequest, setDepth, covered: decisionOpen } = useLiveDecisions(chatId,
     foreground && online && picker.live && !!view && !!chat && canChat && !viewsOpen && !!liveRequests, decisions, windowFocused);
@@ -1886,7 +1888,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
                     <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: ledgerMaxHeight }} contentContainerStyle={{ paddingHorizontal: space.md, gap: space.sm }}>
                       {launchers.length > 1 && <T variant="footnote" color="warning">{launchers.length} requests</T>}
                       {launchers.map(request => {
-                        const name = (bots.get(request.botId) ?? bot)?.name;
+                        const name = ("specialist" in request && request.specialist) || (bots.get(request.botId) ?? bot)?.name;
                         const title = [name, request.title || "Response needed"].filter(Boolean).join(" · ");
                         return <PendingResponse key={request.id} title={title} disabled={!online} onPress={() => setOpenRequest(request.id)}
                           onLayout={event => {
@@ -1972,7 +1974,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
           </View>
         )}
         {canChat && requests.map(request => (
-          <RequestOverlay key={request.id} request={request} bot={bots.get(request.botId) ?? bot} count={requests.length}
+          <RequestOverlay key={request.id} request={request} worker={requestWorker(request, requestRows)} bot={bots.get(request.botId) ?? bot} count={requests.length}
             source={requestSource} folded={openRequest !== request.id} onFold={() => foldRequest(request.id)} onReveal={() => setOpenRequest(request.id)}
             fallbackHeight={visibleChatHeight} topInset={insets.top} />
         ))}

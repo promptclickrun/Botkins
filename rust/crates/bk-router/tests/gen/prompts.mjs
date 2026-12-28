@@ -23,7 +23,10 @@ const table = {
   revisePrompt: (critiques) => brief(revisePrompt(critiques)),
   repair: (ctx, options) => brief(repairTask(ctx, options)),
   check: (run, since) => brief(lastCheckOutput(run, since)),
-  guidance: (level, pool) => brief(routerGuidance(level, pool)),
+  // The native router can run in an interactive chat or a one-shot job.
+  // Only the former has delegate_teammate. Keep the generic guidance
+  // independent of which teammate tool is available in this turn.
+  guidance: (level, pool) => brief(routerGuidance(level, pool).replace('teammates (`ask_teammate`)', 'teammates')),
   trace: (record) => routerTrace(record),
   counters: (record) => routerCounters(record),
   label: (trace) => routerLabel(trace, (model) => "<" + model + ">"),

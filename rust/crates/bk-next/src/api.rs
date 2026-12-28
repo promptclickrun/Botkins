@@ -53,10 +53,15 @@ pub struct EngineApi {
     password: String,
 }
 
+/// Plain HTTP on this computer only. Neither the engine nor the model
+/// gateway should send local credentials to an environment proxy.
+pub(crate) fn loopback_client() -> reqwest::ClientBuilder {
+    reqwest::Client::builder().no_proxy()
+}
+
 impl EngineApi {
     pub fn new(base: String, password: String) -> Result<Self, crate::failure::Failure> {
-        // The engine is on this computer: a proxy in the person's environment is not for it.
-        let http = reqwest::Client::builder().no_proxy().build().map_err(|error| crate::failure::Failure::new(error.to_string()))?;
+        let http = loopback_client().build().map_err(|error| crate::failure::Failure::new(error.to_string()))?;
         Ok(Self { http, base, password })
     }
 

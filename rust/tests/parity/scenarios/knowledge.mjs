@@ -1,11 +1,13 @@
 // The wiki, a bot's memory, the people, learning, skills and hooks: the calls, the parts a phone
 // holds afterwards, and the files that are left.
+import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { crc32, inflateRawSync } from "node:zlib";
 import { resultOf } from "../model.mjs";
 import { memberPhone, scene } from "../team-lib.mjs";
+import { nativeResult } from "../tool-contract.mjs";
 
 const HOUR_AND_MINUTE = /\b([01]\d|2[0-3]):[0-5]\d\b/g;
 
@@ -66,14 +68,23 @@ export const scripted = (plans) => (text, body) => {
   if (/title/i.test(text)) return "Title";
   const plan = Object.entries(plans).find(([words]) => text.includes(words))?.[1];
   const calls = body.messages.slice(body.messages.findLastIndex((message) => message.role === "user")).filter((message) => message.role === "tool").length;
-  return plan && calls < plan.length ? { tools: [plan[calls]] } : "Done.";
+  if (!plan || calls >= plan.length) return "Done.";
+  const { name, arguments: args } = plan[calls];
+  const offered = (key) => body.tools.find(tool => tool.function.name.replace(/^botkins(?:-[0-9a-f]{16})?_/, "") === key)?.function.name;
+  const key = name.replace(/^botkins_/, "");
+  const direct = offered(key);
+  const call = direct ?? offered("tool_call");
+  assert.ok(call, `No way to call ${key}`);
+  return { tools: [{ name: call, arguments: direct ? args : { name: key, args } }] };
 };
 
 /** What the tools of the last turn answered the model, with the tools the model was offered by name. */
 const toolResults = (h) => {
   const { body } = h.model.asked.findLast((one) => one.body.messages.at(-1)?.role === "tool");
   const last = body.messages.findLastIndex((message) => message.role === "user");
-  return body.messages.slice(last).filter((message) => message.role === "tool").map((message) => message.content.replace(/\b1[67]\d{11}\b/g, "<ms>"));
+  return body.messages.slice(last).filter((message) => message.role === "tool").map(({ content }) => {
+    return nativeResult(h, content).replace(/\b1[67]\d{11}\b/g, "<ms>");
+  });
 };
 
 

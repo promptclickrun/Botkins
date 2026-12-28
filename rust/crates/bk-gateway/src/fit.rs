@@ -65,8 +65,11 @@ struct Holder {
 
 fn holders(body: &Value, api: Api) -> Vec<Holder> {
     let mut out = Vec::new();
+    let kind = image_type(api);
     let mut add = |value: &Value, path: Vec<Step>, id: Option<&Value>| {
-        if value.is_array() {
+        // Only lists with actual image slots need a stable key. In particular, don't serialize
+        // and hash the entire text history every time a tool returns.
+        if value.as_array().is_some_and(|parts| parts.iter().any(|part| part.text("type") == Some(kind))) {
             out.push(Holder { path, tool_call_id: id.filter(|id| truthy(id)).map(js::string) });
         }
     };
@@ -124,9 +127,9 @@ pub fn cap_botkins_images(body: &mut Value, api: Api, state: Option<&mut ImageCa
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut lists = Vec::new();
     for holder in &found {
-        let content = at_path(body, &holder.path).map(|value| value.clone()).unwrap_or(Value::Null);
+        let content = at_path(body, &holder.path).map_or(&Value::Null, |value| &*value);
         let key = holder.tool_call_id.clone().unwrap_or_else(|| {
-            let digest = Sha256::digest(js::stringify(&without_marks(&content)).as_bytes());
+            let digest = Sha256::digest(js::stringify(&without_marks(content)).as_bytes());
             let hash: String = digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
             let count = seen.entry(hash.clone()).or_insert(0);
             *count += 1;
@@ -139,7 +142,7 @@ pub fn cap_botkins_images(body: &mut Value, api: Api, state: Option<&mut ImageCa
     let mut count = 0;
     for (i, j) in left_out {
         if let Some(part) = at_path(body, &step_index(found[i].path.clone(), j)) {
-            *part = text_part(api, IMAGE_LEFT_OUT, Some(&part.clone()));
+            *part = text_part(api, IMAGE_LEFT_OUT, Some(part));
             count += 1;
         }
     }

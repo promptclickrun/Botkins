@@ -77,6 +77,8 @@ pub struct Scripted {
     steers: Mutex<Option<Arc<Semaphore>>>,
     /// What the harness says it adds to a bot's instructions.
     pub added: Mutex<Value>,
+    /// Opt in when the harness reconstructs the transcript from workspace messages.
+    pub native_history: OnceLock<()>,
 }
 
 impl Scripted {
@@ -91,6 +93,7 @@ impl Scripted {
             jobs: Mutex::default(),
             steers: Mutex::default(),
             added: Mutex::default(),
+            native_history: OnceLock::new(),
         })
     }
 
@@ -172,9 +175,13 @@ impl Harness for Port {
                 gate.acquire().await.expect("open").forget();
             }
             match method {
-                call::OPEN => Ok(
-                    json!({"resumed": params.at("spec").yes("established"), "harness": "botkins", "model": params.at("spec").at("model"), "added": script.added.lock().clone()}),
-                ),
+                call::OPEN => {
+                    let mut opened = json!({"resumed": params.at("spec").yes("established"), "harness": "botkins", "model": params.at("spec").at("model"), "added": script.added.lock().clone()});
+                    if script.native_history.get().is_some() {
+                        opened["nativeHistory"] = true.into();
+                    }
+                    Ok(opened)
+                }
                 call::SEND => script.play(params, cancel).await,
                 call::MODELS => {
                     let model = |id: &str, name: &str| json!({"id": id, "name": name, "provider": "codex", "available": true, "efforts": ["low", "high"]});

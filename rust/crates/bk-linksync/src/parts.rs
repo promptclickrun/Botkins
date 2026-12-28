@@ -390,8 +390,10 @@ impl Parts {
         let (moved, busy, mut watched, state) = {
             let state = build.ws.read();
             let mut spent = Spent::new();
+            let before = self.fields.changed(&["requests"]);
             self.fields.refresh(build.ws, &state, &build.marks, &mut spent, true);
-            if self.first || build.marks.has("asks") {
+            // Access to an open worker request can change without a new ask or answer.
+            if self.first || build.marks.has("asks") || before != self.fields.changed(&["requests"]) {
                 self.mark_requests(build.ws);
             }
             let moved = self.turns.follow(build.ws, &state, &build.marks, false);

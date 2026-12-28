@@ -15,13 +15,13 @@ pub const SHELL_GUIDELINES: [&str; 3] = [
 
 /// One tool as the model sees it in the prompt: name, summary and guidelines.
 struct FileTool {
-    name: &'static str,
+    name: String,
     summary: String,
     guidelines: Vec<String>,
 }
 
 fn tool(name: &'static str, summary: &str, guidelines: &[&str]) -> FileTool {
-    FileTool { name, summary: summary.to_string(), guidelines: guidelines.iter().map(|g| g.to_string()).collect() }
+    FileTool { name: name.to_owned(), summary: summary.to_string(), guidelines: guidelines.iter().map(|g| g.to_string()).collect() }
 }
 
 /// JS `FILE_TOOLS`: the engine's file and shell tools, with the engine's tool names (shell for
@@ -31,7 +31,7 @@ fn file_tools_all() -> Vec<FileTool> {
         SHELL_GUIDELINES.iter().map(|rule| rule.replace("bash", "shell").replacen("grep, find and ls", "grep and glob", 1)).collect();
     vec![
         tool("read", "Read file contents", &["Use read to examine files instead of cat or sed."]),
-        FileTool { name: "shell", summary: SHELL_SNIPPET.to_string(), guidelines: shell_rules },
+        FileTool { name: "shell".to_owned(), summary: SHELL_SNIPPET.to_string(), guidelines: shell_rules },
         tool(
             "edit",
             "Make precise file edits with exact text replacement, including multiple disjoint edits in one call",
@@ -70,7 +70,7 @@ fn file_tools(model_id: &str) -> Vec<FileTool> {
         return all;
     }
     all.into_iter()
-        .filter_map(|t| match t.name {
+        .filter_map(|t| match t.name.as_str() {
             "edit" => Some(patch_tool()),
             "write" => None,
             _ => Some(t),
@@ -108,14 +108,44 @@ const CODE_MODE_RULE: &str = "\n\nCode Mode is available. Use `execute` to combi
 /// JS `sessionPrompt(spec, { model, instructions, bridgeTools, toolPrefix, project, codeMode })`
 /// with `legacy = false`.
 pub fn session_prompt(input: &PromptInput) -> String {
+    render(input, file_tools(&input.model), CODE_MODE_RULE)
+}
+
+/// A native session describes only the exact tools implemented by its router.
+/// The external engine's patch format and shell arguments do not apply here.
+pub fn native_session_prompt(input: &PromptInput, tools: &[(&str, &str)]) -> String {
+    let available = tools.iter().map(|(name, summary)| FileTool { name: (*name).to_owned(), summary: (*summary).to_owned(), guidelines: Vec::new() }).collect();
+    if !input.code_mode {
+        return render(input, available, "");
+    }
+    // The tools that the router leaves beside `execute`.
+    let direct: Vec<&str> =
+        tools.iter().map(|(name, _)| *name).filter(|name| input.profile_tools.as_ref().is_none_or(|set| set.iter().any(|n| n == name))).collect();
+    let when = if direct.is_empty() {
+        "For every tool action call only `execute`.".to_owned()
+    } else {
+        format!(
+            "Whenever you are about to make two or more tool calls, make them in one `execute` program. Also use it to filter a large result, and for every tool other than {names}. Call those directly only when a single call is the whole step.",
+            names = direct.join(", ")
+        )
+    };
+    let mut rule = format!(
+        "\n\nCode Mode is on. {when} Inside its JavaScript body use search('keyword').items for signatures, await tools.NAME({{...}}) using the names above, group independent reads with Promise.all and return only the needed fields. Answer directly when no tools are needed."
+    );
+    if input.bridge_tools.iter().any(|name| name == "tool_call") {
+        rule.push_str(" Discover deferred names with tools.botkins_tool_search({query}) and tools.botkins_tool_get({name}). Call them as tools.botkins_NAME({...}) like the others, or up to 10 at once with tools.botkins_tool_call({calls:[{name, args}, ...]}), whose .results each have .ok and a decoded .result. Respect scope and report errors.");
+    }
+    render(input, available, &rule)
+}
+
+fn render(input: &PromptInput, available: Vec<FileTool>, code_mode_rule: &str) -> String {
     let files = !input.sources_only;
-    let available = file_tools(&input.model);
     let tools: Vec<FileTool> = match &input.profile_tools {
-        Some(set) => available.into_iter().filter(|t| set.iter().any(|n| n == t.name)).collect(),
+        Some(set) => available.into_iter().filter(|t| set.iter().any(|n| n == &t.name)).collect(),
         None => available,
     };
     let tools_text = tools_block(files, &input.bridge_tools, &input.tool_prefix, &tools);
-    let rules_text = rules_block(files, &tools) + if input.code_mode { CODE_MODE_RULE } else { "" };
+    let rules_text = rules_block(files, &tools) + if input.code_mode { code_mode_rule } else { "" };
     let cwd = format!("<cwd>\n{}\n</cwd>", input.folder.replace('\\', "/"));
     botkins_harness_prompt(
         &Parts { tools: &tools_text, rules: &rules_text, cwd: &cwd, project: &input.project },
@@ -129,4 +159,26 @@ pub fn session_prompt(input: &PromptInput) -> String {
             autonomous: input.autonomous,
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_mode_names_the_direct_tools_this_bot_has_and_asks_for_a_program_from_two_calls() {
+        let tools = [("read", "Read"), ("shell", "Run")];
+        let prompt = |profile: Option<Vec<String>>| {
+            let input =
+                PromptInput { model: "m".into(), code_mode: true, profile_tools: profile, bridge_tools: vec!["tool_call".into()], ..Default::default() };
+            native_session_prompt(&input, &tools)
+        };
+        let both = prompt(None);
+        assert!(both.contains("two or more tool calls, make them in one `execute` program"));
+        assert!(both.contains("every tool other than read, shell."));
+        assert!(prompt(Some(vec!["read".into()])).contains("every tool other than read."));
+        let none = prompt(Some(Vec::new()));
+        assert!(none.contains("For every tool action call only `execute`.") && !none.contains("other than"));
+        assert_eq!(prompt(None), both, "the same permissions keep the same prompt");
+    }
 }

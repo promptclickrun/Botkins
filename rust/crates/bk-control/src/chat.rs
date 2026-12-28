@@ -93,7 +93,32 @@ fn chat_view(req: &Req, id: &str, after: &Value) -> Result<Value> {
             ("error", when_set(entry.at("error"))),
         ])
     });
-    let request = req.ws.asks.views().into_iter().find(|entry| entry.text("chatId") == Some(chat_id.as_str()));
+    // The CLI follows a send from just after its user row. It may answer
+    // (including deny) a card automatically. A delegated worker can outlive
+    // that send, so only its original prompt can pick up its card this way.
+    // A full chat read and interactions.list still show every open request.
+    let prompt = (js::to_number(after).ceil() as usize).checked_sub(1);
+    let request = req.ws.asks.views_in_chat(&chat_id).into_iter().find_map(|(entry, owner)| {
+        if entry.has("worker") && !bk_core::Asks::visible_to_chat(&req.ws, &req.ws.read(), &entry, owner.as_ref()) {
+            return None;
+        }
+        if let (Some(index), Some(owner)) = (prompt, owner)
+            && let Some(child) = owner.child_id.as_deref()
+        {
+            let state = req.ws.read();
+            let delegated =
+                state.run(&owner.run_id).is_some_and(|run| run.extra.list("teamwork").iter().any(|job| job.yes("delegated") && job.text("id") == Some(child)));
+            if delegated
+                && !state
+                    .chat(&chat_id)
+                    .and_then(|chat| chat.messages.get(index))
+                    .is_some_and(|row| row.role == "user" && row.run_id.as_deref() == Some(owner.run_id.as_str()))
+            {
+                return None;
+            }
+        }
+        Some(entry)
+    });
     let (stream, intent) = match &task {
         Some(task) => {
             let state = task.state();
@@ -103,12 +128,18 @@ fn chat_view(req: &Req, id: &str, after: &Value) -> Result<Value> {
     };
     let stream = bk_talk::silent_reply::visible_stream(&stream).into_owned();
     let request_view = request.as_ref().map(|request| {
-        let held = request.yes("dispatch") || request.yes("review");
+        let private = request.has("worker") && app_only(request);
+        let held = !private && (request.yes("dispatch") || request.yes("review"));
         view([
             ("id", Some(request.at("id").clone())),
             ("kind", Some(request.at("kind").clone())),
-            ("title", Some(request.at("title").clone())),
-            ("group", when_set(request.at("group"))),
+            ("title", Some(if private { json!("Open in Botkins") } else { request.at("title").clone() })),
+            ("group", when_set(request.at("group")).filter(|_| !private)),
+            ("worker", request.get("worker").cloned()),
+            ("appOnly", private.then(|| json!(true))),
+            ("choices", request.get("choices").filter(|_| request.has("worker") && !app_only(request)).cloned()),
+            ("freeform", request.get("freeform").filter(|_| request.has("worker")).cloned()),
+            ("preview", request.get("preview").filter(|_| request.has("worker") && !app_only(request)).cloned()),
             ("external", external_permission(req, request).then(|| json!(true))),
             ("dispatch", when_set(request.at("dispatch")).map(|_| json!(true))),
             ("review", when_set(request.at("review")).map(|_| json!(true))),
@@ -312,8 +343,18 @@ async fn runs(req: Req) -> Result<Value> {
     Ok(Value::Array(rows.into_iter().map(|(_, row)| row).collect()))
 }
 
+// The CLI can review ordinary approvals and answer simple questions.
+// Never flatten a group, device challenge or secure form to a yes/no.
+fn app_only(entry: &Value) -> bool {
+    !matches!(entry.text("kind"), Some("question" | "permission"))
+        || ["group", "recheck", "credentialGrant", "otpGrant", "himalayaSend", "orchestration", "mcpTask"].iter().any(|k| entry.truthy(k))
+        || (entry.text("kind") == Some("question")
+            && (!entry.list("questions").is_empty() || entry.yes("multiSelect") || bk_talk::ask::private_question(entry)))
+}
+
 /// A request that waits, as `interactions.list` shows it.
 fn request_row(entry: &Value, there: Option<&Entry>, external: bool, host: Option<(&str, &Value)>) -> Value {
+    let private = entry.has("worker") && app_only(entry);
     let scoped = |value: &Value| match there {
         Some(there) if truth(value) => there.scope(value),
         _ => value.clone(),
@@ -321,13 +362,22 @@ fn request_row(entry: &Value, there: Option<&Entry>, external: bool, host: Optio
     view([
         ("id", Some(there.map_or_else(|| entry.at("id").clone(), |there| there.scope(entry.at("id"))))),
         ("kind", entry.get("kind").cloned()),
-        ("title", entry.get("title").cloned()),
+        ("title", if private { Some(json!("Open in Botkins")) } else { entry.get("title").cloned() }),
         ("external", external.then(|| json!(true))),
-        ("label", when_set(entry.at("label"))),
-        ("preview", when_set(entry.at("preview"))),
-        ("detail", when_set(entry.at("detail"))),
+        ("label", when_set(entry.at("label")).filter(|_| !private)),
+        ("preview", when_set(entry.at("preview")).filter(|_| !private)),
+        ("detail", when_set(entry.at("detail")).filter(|_| !private)),
         ("chatId", entry.get("chatId").map(scoped)),
         ("botId", entry.get("botId").map(scoped)),
+        (
+            "worker",
+            entry.get("worker").map(|worker| {
+                let mut worker = worker.clone();
+                worker["parentBotId"] = scoped(worker.at("parentBotId"));
+                worker
+            }),
+        ),
+        ("appOnly", app_only(entry).then(|| json!(true))),
         ("nodeJob", when_set(entry.at("nodeJob")).map(|_| json!(true))),
         ("dispatch", when_set(entry.at("dispatch")).map(|_| json!(true))),
         ("review", when_set(entry.at("review")).map(|_| json!(true))),
@@ -338,7 +388,7 @@ fn request_row(entry: &Value, there: Option<&Entry>, external: bool, host: Optio
         ("sourceHostName", when_set(entry.at("sourceHostName"))),
         ("targetHostName", when_set(entry.at("targetHostName"))),
         ("remember", when_set(entry.at("remember"))),
-        ("choices", when_set(entry.at("choices"))),
+        ("choices", when_set(entry.at("choices")).filter(|_| !private)),
         ("freeform", entry.get("freeform").cloned()),
         ("time", entry.get("time").cloned()),
         ("hostId", host.map(|(id, _)| json!(id))),
@@ -375,7 +425,7 @@ async fn interactions(req: Req) -> Result<Value> {
     let mut rows: Vec<Value> = req
         .ws
         .asks
-        .views()
+        .visible(&req.ws, &req.ws.read())
         .iter()
         .filter(|entry| !only_node || entry.yes("nodeJob"))
         .map(|entry| request_row(entry, None, external_permission(&req, entry), here.as_ref().map(|name| ("local", name))))
@@ -583,7 +633,7 @@ async fn respond(req: Req) -> Result<Value> {
     let id = js::string(request_id);
     let parsed = parse_scoped_id(&id);
     let remote = Remote::of(&req)?;
-    let here = |id: &str| req.ws.asks.views().into_iter().find(|entry| entry.text("id") == Some(id));
+    let here = |id: &str| req.ws.asks.visible(&req.ws, &req.ws.read()).into_iter().find(|entry| entry.text("id") == Some(id));
     let focused = remote.focused().is_some() && (parsed.is_some() || here(&id).is_none());
     if focused || (parsed.is_some() && remote.unified()) {
         let entry = if focused {

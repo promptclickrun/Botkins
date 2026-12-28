@@ -43,6 +43,9 @@ pub struct Turn {
     pub own_run: Option<Mutex<Run>>,
     /// What features keep with the turn, by type.
     pub parts: Services,
+    /// Held while a tool event is cleaned of secrets and written into the turn's run, which can take long: the turn's
+    /// events are written one at a time, and its end waits for the one under way. Taken before the state.
+    pub recording: Mutex<()>,
     state: Mutex<TurnState>,
     /// [`Live::speaker`] as it was last let go of, for who asks while the state is held.
     speaker: RwLock<Option<String>>,
@@ -129,6 +132,7 @@ impl Turn {
             view: RwLock::new(view.map(Arc::new)),
             own_run: own_run.map(Mutex::new),
             parts: Services::default(),
+            recording: Mutex::default(),
             state: Mutex::default(),
             speaker: RwLock::default(),
         })

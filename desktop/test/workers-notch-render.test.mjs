@@ -116,3 +116,17 @@ test("ThreadWorkers shows person-gated task rows as Waiting on you with their ga
   assert.match(html, /Ready to bring in/);
   assert.match(html, /cw-kid-reason/);
 });
+
+test("the chat keeps distinct finished threads for one teammate visible and openable", () => {
+  const threads = ["Review patch", "Run tests"].map((title, i) => ({
+    ...row("job-" + i, "done"), kind: "teammate", delegated: true, label: "Scout", threadId: "thread-" + i, title,
+  }));
+  const list = renderToStaticMarkup(React.createElement(ThreadWorkers, { rows: [...threads, row("other", "done")], bots: [], open() {} }));
+  const transcript = render(WorkJobs, backgroundWork(run, threads));
+  for (const thread of threads) {
+    assert.ok(list.includes("Scout · " + thread.title));
+    assert.ok(transcript.includes("Scout · " + thread.title));
+  }
+  assert.equal((transcript.match(/<button/g) ?? []).length, 2);
+  assert.doesNotMatch(list, />other</);
+});

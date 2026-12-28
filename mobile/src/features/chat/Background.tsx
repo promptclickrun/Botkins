@@ -9,7 +9,7 @@ import { useChat } from "@/state/hooks";
 import { useApp } from "@/state/store";
 import { Button, IconTile, space, T, Tap, useTheme } from "@/ui";
 import type { PullPanel } from "@/ui/PullPanel";
-import { backgroundLabel, backgroundLine, backgroundOf, type ChildWorkRow, kindWords, stateLine } from "./childWork";
+import { backgroundLabel, backgroundLine, backgroundOf, type ChildWorkRow, kindWords, stateLine, workerTitle } from "./childWork";
 import { confirmStop } from "./CrewCard";
 import { commandSheet } from "./HelperRail";
 import { type Close, PillPanel, type UpdatesAnchor } from "./Updates";
@@ -59,18 +59,18 @@ function Panel({ at, chatId, canStop, close }: { at: UpdatesAnchor; chatId: stri
         return (
           <View key={row.id} style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
             <Tap feel="select" sink={0.98} testID="background-row" onPress={() => close(() => openRow(row))} accessibilityRole="button"
-              accessibilityLabel={[row.label, kindWords(row), state, line].join(", ")} accessibilityHint="Opens its details"
+              accessibilityLabel={[workerTitle(row), kindWords(row), state, line].join(", ")} accessibilityHint="Opens its details"
               style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 56, paddingVertical: space.sm }}>
               <IconTile icon={row.kind === "command" ? SquareTerminal : Bot} size={32} />
               <View style={{ flex: 1, minWidth: 0 }}>
-                <T weight="600" numberOfLines={1}>{row.label}</T>
+                <T weight="600" numberOfLines={1}>{workerTitle(row)}</T>
                 <T variant="footnote" color={waits ? "warning" : "muted"} numberOfLines={1} style={{ fontVariant: ["tabular-nums"] }}>{state}</T>
                 <T variant={row.kind === "command" && !waits ? "mono" : "footnote"} color="ink2" numberOfLines={1}>{line}</T>
               </View>
               <ChevronRight size={18} color={colors.muted} />
             </Tap>
             {canStop && !!row.stoppable && (
-              <Button title="Stop" size="sm" variant="danger" style={{ alignSelf: "center" }} accessibilityLabel={"Stop " + row.label} onPress={() => confirmStop(row.chatId, row.id, row.label, row.kind === "command" ? "command" : "helper")} />
+              <Button title="Stop" size="sm" variant="danger" style={{ alignSelf: "center" }} accessibilityLabel={"Stop " + workerTitle(row)} onPress={() => confirmStop(row.chatId, row.id, row.label, row.kind === "command" ? "command" : "helper")} />
             )}
           </View>
         );

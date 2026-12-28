@@ -241,6 +241,41 @@ fn advance(push: &mut Push<Host>, host: &Host, ms: i64) {
 }
 
 #[test]
+fn worker_requests_go_to_the_originator_and_approvals_are_opened_in_the_app() {
+    let record = json!({"token":"token","prefs":{"previews":true, "requests":true}});
+    let host = Host(Arc::new(Mutex::new(world_of(&json!({
+        "devices":[{"id":"a","kind":"phone"},{"id":"b","kind":"phone","memberId":"caller"},{"id":"c","kind":"phone","memberId":"invited"}],
+        "pushes":{"a":record,"b":record,"c":record},
+        "keys":{"a":true,"b":true,"c":true},"people":true
+    })))));
+    let mut push = Push::new(host.clone());
+    push.start();
+    let worker = json!({"parentBotId":"lead","jobId":"job"});
+    host.world().snapshot = json!({
+        "chats":[{"id":"chat","botId":"lead","people":["owner","caller","invited"]}],
+        "requests":[
+            {"id":"q","chatId":"chat","worker":worker,"askedBy":{"memberId":"caller"},"kind":"question",
+                "title":"Enter your private API key", "choices":["private choice"], "questions":[{"prompt":"private passcode"}]},
+            {"id":"p","chatId":"chat","worker":worker,"askedBy":{"memberId":"caller"},"kind":"permission","title":"private title","preview":"private command"}
+        ]
+    });
+    push.soon();
+    advance(&mut push, &host, 300);
+    let mut received = Vec::new();
+    for item in push.take_batches().iter().flatten() {
+        let payload = opened(item);
+        let envelope = payload.at("payload").at("b");
+        let body = envelope.at("content");
+        if body.text("k") == Some("request") {
+            received.push((envelope.at("for").clone(), body.at("r").clone()));
+            assert_eq!(body.at("q").text("k"), Some("open"));
+            assert!(!body.to_string().contains("private"));
+        }
+    }
+    assert_eq!(received, [(json!("a"), json!("q")), (json!("b"), json!("q")), (json!("a"), json!("p"))]);
+}
+
+#[test]
 fn what_the_phones_are_told_matches_the_javascript() {
     let mut told = 0usize;
     let mut kinds: HashMap<String, usize> = HashMap::new();

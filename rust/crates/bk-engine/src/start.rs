@@ -18,6 +18,20 @@ use crate::{Inside, TurnEngine, options, owner, send::speakers_of};
 /// In a run's recovery: the message of a turn that tells of a late result, `{ text, author?, also? }`.
 const TOLD: &str = "told";
 
+/// A project's first title waits for the model's first output, so the extra session and
+/// request never compete with getting the person's work started.
+const TITLE_PENDING: &str = "titlePending";
+
+pub(crate) fn start_pending_title(ws: &Arc<Workspace>, turn: &Turn) {
+    let wanted = {
+        let mut held = turn.state();
+        held.more.shift_remove(TITLE_PENDING).is_some() && !held.more.truthy("discardPrivateOutput")
+    };
+    if wanted && !ws.is_closing() && ws.read().chat(&turn.chat_id).is_some_and(|chat| !chat.is_archived()) {
+        ws.titles().started(ws, &turn.chat_id);
+    }
+}
+
 /// The message of such a turn again, for one a restart cut off.
 pub(crate) fn told_again(chat: &Chat, run: &Run) -> Option<Message> {
     let told = run.extra.at("recovery").at(TOLD);
@@ -123,6 +137,9 @@ impl TurnEngine {
                 run.extra.set("scheduleId", options::present(child.at("scheduleId")));
                 // The run that started it. A live voice that asked for that run says this reply too.
                 run.extra.set("childOf", child.filled("runId"));
+                if child.yes("delegated") {
+                    run.extra.set("childJobId", child.filled("id"));
+                }
                 run.extra.set("childBotId", child.filled("parentBotId"));
                 // What a person wrote to a helper themself is new work of theirs, unless its first answer comes along.
                 run.extra.set("childFollowUp", (child.truthy("followUp") && !child.truthy("earlier")).then_some(true));
@@ -249,6 +266,11 @@ impl TurnEngine {
         let first = rules::message_of_run(chat, run).unwrap_or(chat.messages.len());
         let begin = Begin { chat_id: id, run_id: run_id.into(), bot_id: chat.bot_id.clone(), sender, recovering, ..Begin::default() };
         let turn = Turn::new(ws, begin);
+        // The original claim covered the first admission. A restart or
+        // retry may be on the other side of an access or audience change.
+        if recovering && run.extra.has("childJobId") && !ws.teammates().allows_delegated_result(ws, state, &turn, run) {
+            return Err(options::unavailable());
+        }
         {
             let mut held = turn.state();
             // What the person attached themself, for the tools that read a file of theirs.
@@ -271,6 +293,11 @@ impl TurnEngine {
         };
         if !taken {
             return Err(options::unavailable());
+        }
+        if let Attempt::Again(before) = attempt
+            && before.state().more.shift_remove(TITLE_PENDING).is_some()
+        {
+            turn.state().more.put(TITLE_PENDING, true);
         }
         if let Some(origin) = origin
             && let Some(run) = state.run_mut(run_id)
@@ -295,7 +322,15 @@ impl TurnEngine {
             ws.tasks().review_started(ws, &task, id);
         }
         if begun.first {
-            ws.titles().started(ws, id);
+            let project = ws
+                .read()
+                .chat(id)
+                .is_some_and(|chat| chat.project_id.is_some() || chat.extra.truthy("worktree") || chat.extra.at("job").text("where") == Some("worktree"));
+            if let Some(turn) = begun.turn.as_ref().filter(|_| project) {
+                turn.state().more.put(TITLE_PENDING, true);
+            } else {
+                ws.titles().started(ws, id);
+            }
         }
         if begun.drains {
             self.drain_soon(ws, id);

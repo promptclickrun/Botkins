@@ -16,7 +16,10 @@ const TEXT_LIMIT: usize = 300;
 pub const PLAN_STATUSES: [&str; 3] = ["pending", "in_progress", "completed"];
 
 /// What the model is told about the tool, after the harness's own instructions.
-pub const PLAN_INSTRUCTIONS: &str = "For multi-step work, use update_plan for an in-chat progress checklist. It does not create or start Task Board jobs; use task_create for those. Skip simple questions and one-step tasks. Send all steps each time. Mark the current step in_progress and each finished step completed immediately. List only real prerequisite step IDs in dependsOn; otherwise omit it. Leave steps open if a background worker will wake you to finish them. If you need the person's input or approval, say what you need.";
+///
+/// An update alone costs a whole model request. The last one is worth it: a turn that ends with open
+/// steps gets another turn (`bk_talk::keep_moving`).
+pub const PLAN_INSTRUCTIONS: &str = "For multi-step work, use update_plan for an in-chat progress checklist. It does not create or start Task Board jobs; use task_create for those. Skip simple questions and one-step tasks. Send all steps each time. Mark the current step in_progress and finished steps completed. Send each update in the same reply as the next step's tool calls. Only the last one, which completes the plan, may stand alone. List only real prerequisite step IDs in dependsOn; otherwise omit it. Leave steps open if a background worker will wake you to finish them. If you need the person's input or approval, say what you need.";
 
 /// A step id as the model wrote it: a number or a trimmed text, else empty.
 fn step_id(value: &Value) -> String {
@@ -164,7 +167,7 @@ pub fn update_plan_card() -> ToolCard {
     ToolCard {
         name: "update_plan".into(),
         description: format!(
-            "Update this chat's in-turn progress checklist only; does not create, queue, or start Task Board jobs (use task_create for board tasks). Send the whole list of steps each time (up to {PLAN_LIMIT}), with each step's status: pending, in_progress or completed, and optional dependsOn step ids for real prerequisites (never invent dependencies). Update it as you finish steps. An empty list clears the plan."
+            "Update this chat's in-turn progress checklist only; does not create, queue, or start Task Board jobs (use task_create for board tasks). Send the whole list of steps each time (up to {PLAN_LIMIT}), with each step's status: pending, in_progress or completed, and optional dependsOn step ids for real prerequisites (never invent dependencies). Send it in the same reply as the next step's tool calls. An empty list clears the plan."
         ),
         parameters: json!({
             "type": "object",

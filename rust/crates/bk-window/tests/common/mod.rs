@@ -110,6 +110,7 @@ pub struct World {
     pub windows: Arc<Windows>,
     pub sink: Arc<Collect>,
     pub stream: Arc<Mutex<String>>,
+    pub fleet: Arc<bk_fleet::RemoteHosts>,
     _dir: tempfile::TempDir,
 }
 
@@ -149,7 +150,7 @@ pub fn open(dir: tempfile::TempDir, chats: usize, messages: usize, around: Arc<d
         local_stt: Arc::new(|| false),
     })
     .expect("the other computers");
-    let windows = install(&ws, &mut registry, Parts { around, pages: Arc::new(NoPages), engine, fleet, signal }).expect("the window");
+    let windows = install(&ws, &mut registry, Parts { around, pages: Arc::new(NoPages), engine, fleet: fleet.clone(), signal }).expect("the window");
     ws.set_registry(registry);
     {
         let mut state = ws.write();
@@ -173,5 +174,5 @@ pub fn open(dir: tempfile::TempDir, chats: usize, messages: usize, around: Arc<d
             state.push_chat(chat);
         }
     }
-    World { ws, windows, sink: Arc::new(Collect::default()), stream, _dir: dir }
+    World { ws, windows, sink: Arc::new(Collect::default()), stream, fleet, _dir: dir }
 }

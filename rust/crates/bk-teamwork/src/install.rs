@@ -106,6 +106,14 @@ impl Children for Teamwork {
 }
 
 impl Teammates for Teamwork {
+    fn request_worker(&self, ws: &Workspace, state: &State, turn: &Arc<Turn>) -> Result<Option<Value>> {
+        self.0.request_worker(ws, state, turn)
+    }
+
+    fn allows_delegated_result(&self, ws: &Workspace, state: &State, turn: &Arc<Turn>, run: &Run) -> bool {
+        self.0.allows_delegated_result(ws, state, turn, run)
+    }
+
     fn is_external_address(&self, ws: &Workspace, state: &State, chat: &Chat, text: &str, options: &Map) -> bool {
         self.0.external_address(ws, state, chat, text, &Value::Object(options.clone()))
     }
@@ -128,7 +136,7 @@ impl Hub {
     /// registry is fixed.
     ///
     /// Calls: `childWorkDetail(chatId, id)` and `messageWorker(chatId, id, text, person = "owner")`.
-    /// Field: `childWork`. Tools: teamwork (`ask_teammate` and its family, the node tools), subagents
+    /// Field: `childWork`. Tools: teamwork (`delegate_teammate`, synchronous `ask_teammate`, the node tools), subagents
     /// and active work. Prompt parts: `team` and `subagents`.
     pub fn install(self: &Arc<Self>, ws: &Arc<Workspace>, registry: &mut Registry) {
         let feature = Arc::new(Teamwork(self.clone()));
@@ -148,19 +156,32 @@ impl Hub {
             Ok(hub.child_work_detail(&call.ws, &state, &chat, &id))
         });
         let hub = self.clone();
-        registry.answer("messageWorker", move |call| {
-            // `person = "owner"`: a call without one, or for the owner, writes as the owner.
-            let author = match call.args.at(3) {
-                Value::String(person) if person != "owner" && !person.is_empty() => Some(call.ws.people(&call.ws.read()).author(person)),
-                _ => None,
-            };
-            let text = call.args.at(2).as_str().unwrap_or_default();
-            hub.message(&call.ws, &js::string(call.args.at(0)), &js::string(call.args.at(1)), text, author)
+        registry.call("messageWorker", move |call| {
+            let hub = hub.clone();
+            async move {
+                // `person = "owner"`: a call without one, or for the owner, writes as the owner.
+                let author = match call.args.at(3) {
+                    Value::String(person) if person != "owner" && !person.is_empty() => Some(call.ws.people(&call.ws.read()).author(person)),
+                    _ => None,
+                };
+                let text = call.args.at(2).as_str().unwrap_or_default();
+                let (chat, id) = (js::string(call.args.at(0)), js::string(call.args.at(1)));
+                if let Some(sent) = hub.message_delegation(&call.ws, &chat, &id, text, author.clone()).await? {
+                    return Ok(sent);
+                }
+                hub.message(&call.ws, &chat, &id, text, author)
+            }
         });
         let hub = self.clone();
-        registry.show("childWork", &["runs", "chats", "bots", "tasks", "childWork"], move |ws, state| Value::Array(hub.child_work_list(ws, state, now_ms())));
+        registry.show(
+            "childWork",
+            &["runs", "chats", "bots", "tasks", "childWork", "team", "settings", "projects", "hostToolPolicy", "toolPolicies", "asks"],
+            move |ws, state| Value::Array(hub.child_work_list(ws, state, now_ms())),
+        );
         let hub = self.clone();
         registry.ready("childWork", move |ws| hub.child_work_ready(ws, now_ms()));
+        let hub = self.clone();
+        registry.asked("childWork", move |ws| Value::Array(hub.child_work_now(ws, now_ms())));
 
         registry.tools(Arc::new(TeamworkTools(self.clone())));
         registry.tools(Arc::new(SubagentTools(self.clone())));
@@ -170,9 +191,15 @@ impl Hub {
         registry.says("team", move |prompting| hub.brief(prompting.ws, prompting.state, prompting.bot, prompting.chat));
         // Activity changes all the time, so it stays out of the roster and the tools that a session keeps.
         let hub = self.clone();
-        registry.adds("teamHint", move |sending| match hub.active_hint(sending.ws, sending.turn) {
-            hint if hint.is_empty() => hint,
-            hint => format!("\n\n{hint}"),
+        registry.adds("teamHint", move |sending| {
+            let mut hint = hub.active_hint(sending.ws, sending.turn);
+            if !hint.is_empty() {
+                hint.insert_str(0, "\n\n");
+            }
+            if hub.waiting_for_person(sending.ws, sending.turn) {
+                hint.push_str("\n\n[Botkins: A specialist is waiting for the person. Direct them to the pending request in this chat or the specialist thread. Never answer, approve, or request secrets on their behalf.]");
+            }
+            hint
         });
         let hub = self.clone();
         registry.says("subagents", move |prompting| {

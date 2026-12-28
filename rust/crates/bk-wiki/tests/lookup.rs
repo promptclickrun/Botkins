@@ -180,6 +180,27 @@ async fn a_chat_is_named_from_what_is_said_in_it() {
 }
 
 #[tokio::test]
+async fn a_persons_title_wins_even_while_the_first_title_is_being_written() {
+    struct Renamed;
+    impl Engine for Renamed {
+        fn ask(&self, ws: &Arc<Workspace>, ask: bk_core::Ask) -> bk_core::BoxFuture<bk_base::Result<bk_core::Reply>> {
+            let mut state = ws.write();
+            let chat = state.chat_mut("c1").unwrap();
+            chat.title = Some("Mine".into());
+            chat.extra.insert("titleSet".into(), true.into());
+            drop(state);
+            Naming("Generated").ask(ws, ask)
+        }
+    }
+    let (_dir, ws) = workspace();
+    ws.put_engine(Arc::new(Renamed));
+    say(&ws, "pip", "c1", None, &[("user", "What is here?", 1000)]);
+    let summaries = Summaries::default();
+    assert_eq!(summaries.first_title(&ws, "c1").await, None);
+    assert_eq!(ws.read().chat("c1").unwrap().title.as_deref(), Some("Mine"));
+}
+
+#[tokio::test]
 async fn a_first_title_is_tried_again_after_a_failure() {
     struct Flaky(parking_lot::Mutex<u32>);
     impl Engine for Flaky {
@@ -543,6 +564,31 @@ async fn a_bot_reads_searches_writes_edits_and_reshapes_the_wiki_with_its_tools(
     assert!(log.contains("Pip created [Cut churn](goals/cut-churn.md): from today's call"), "{log}");
     assert!(log.contains("Pip updated [Acme](topics/acme.md): renewal date"));
     assert!(log.contains("Pip added the section Risks"));
+}
+
+#[tokio::test]
+async fn session_search_advertises_the_rows_and_counts_all_matches_before_limits() {
+    let (_dir, ws) = workspace();
+    let mut registry = Registry::default();
+    bk_wiki::install(&ws, &mut registry);
+    say(&ws, "pip", "first", None, &[("user", "launch one", 1000), ("user", "launch two", 2000)]);
+    say(&ws, "pip", "second", None, &[("user", "launch three", 3000)]);
+    let (turn, tools) = a_turn(&ws, &registry);
+    let description = &tools.iter().find(|tool| tool.name == "session_search").unwrap().description;
+    // Discovery can show just the first sentence. It must still identify
+    // the array when the model hasn't asked for the full definition.
+    let first = description.split_once(". ").unwrap().0;
+    assert!(first.contains("{results: Message[], matches: number, chats: number}"));
+    assert!(description.contains("result.results"));
+
+    let found = used(&ws, &turn, &tools, "session_search", json!({"query": "launch", "limit": 1})).await.unwrap();
+    let rows = found["results"].as_array().expect("message rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["chatId"], "second");
+    assert_eq!(found["matches"], 3);
+    assert_eq!(found["chats"], 2);
+    let empty = used(&ws, &turn, &tools, "session_search", json!({"query": "unmatched"})).await.unwrap();
+    assert_eq!(empty, json!({"results": [], "matches": 0, "chats": 0}));
 }
 
 #[tokio::test]
