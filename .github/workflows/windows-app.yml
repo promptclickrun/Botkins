@@ -112,11 +112,11 @@ jobs:
           test "$(gh api "$artifact" --jq '.workflow_run.head_sha')" = efcb506a6093264b9c1e968fd284b8d3ed0a7849
           gh api "$artifact/zip" > original.zip
           echo 'a5267d01a0644c2545ca72ef8cdfe7045c067a598c38d5a591ea09650e3e2ed4  original.zip' | sha256sum -c -
-          unzip -q original.zip -d package
+          pwsh -NoLogo -NoProfile -NonInteractive -Command '$ErrorActionPreference = "Stop"; [System.IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path original.zip).Path, (Join-Path $PWD "package"))'
           shopt -s globstar nullglob
           files=(package/**/Botkins-*-win.zip)
           test "${#files[@]}" = 1 && test "${files[0]##*/}" = Botkins-0.18.11-win.zip || exit 1
-          sha256sum "${files[0]}"
+          printf '0b62a41098926d53b493bbe9a35d7e8ad2e5f6c630393e9c8899dde29251513c  %s\n' "${files[0]}" | sha256sum -c -
       # GitHub's machines have it off. A person's computer has it on.
       - name: Turn on Defender's real-time protection
         shell: pwsh
