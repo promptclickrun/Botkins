@@ -150,6 +150,11 @@ pub(super) fn request(body: &Value) -> Outcome<Value> {
 /// Explicit Messages breakpoints for the managed providers. The gateway
 /// replaces the system placeholder, sorts and filters tools, and applies
 /// the configured TTL. Do not mark signed reasoning or mutate stored history.
+///
+/// Anthropic looks back 20 positions from a mark for what an earlier request
+/// cached. The calls of a long turn put its prompt further back than that, so the
+/// next turn would pay for the whole conversation again. The last prompt before
+/// the end is where that turn's first request was cached: it has the fourth mark.
 pub(super) fn mark_prefixes(request: &mut Value) {
     let mark = || json!({"type":"ephemeral"});
     if let Some(last) = request.get_mut("tools").and_then(Value::as_array_mut).and_then(|v| v.last_mut()) {
@@ -159,10 +164,19 @@ pub(super) fn mark_prefixes(request: &mut Value) {
         let system = request["system"].take();
         request["system"] = json!([{"type":"text","text":system,"cache_control":mark()}]);
     }
-    if let Some(last) = request.get_mut("messages").and_then(Value::as_array_mut).and_then(|v| v.last_mut())
-        && last["role"] == "user"
+    let Some((last, earlier)) = request.get_mut("messages").and_then(Value::as_array_mut).and_then(|v| v.split_last_mut()) else { return };
+    let said = |part: &Value| part["type"] == "image" || part["type"] == "text" && part["text"].as_str().is_some_and(|text| !text.is_empty());
+    let prompt = earlier
+        .iter_mut()
+        .rev()
+        .filter(|message| message["role"] == "user")
+        .find_map(|message| message["content"].as_array_mut()?.last_mut().filter(|part| said(part)));
+    if let Some(prompt) = prompt {
+        prompt["cache_control"] = mark();
+    }
+    if last["role"] == "user"
         && let Some(part) = last["content"].as_array_mut().and_then(|v| v.last_mut())
-        && (part["type"] == "tool_result" || part["type"] == "image" || part["type"] == "text" && part["text"].as_str().is_some_and(|s| !s.is_empty()))
+        && (part["type"] == "tool_result" || said(part))
     {
         part["cache_control"] = mark();
     }
@@ -245,6 +259,9 @@ impl Decoder {
 
     fn event(&mut self, event: Value, output: &mut Vec<Event>) -> Outcome<()> {
         let kind = required(&event, "type")?;
+        if !self.done && matches!(event["error"]["type"].as_str(), Some("overloaded_error" | "api_error")) {
+            return Err(super::passing("The model provider could not complete this response."));
+        }
         if self.done || !event["error"].is_null() {
             return Err(invalid());
         }
@@ -258,9 +275,6 @@ impl Decoder {
             }
             self.model = Some(required(msg, "model")?.to_owned());
             return self.usage(&msg["usage"]);
-        }
-        if !self.done && matches!(event["error"]["type"].as_str(), Some("overloaded_error" | "api_error")) {
-            return Err(super::passing("The model provider could not complete this response."));
         }
         if self.model.is_none() || self.stopped && kind != "message_stop" {
             return Err(invalid());
@@ -493,7 +507,7 @@ mod tests {
     }
 
     #[test]
-    fn cache_marks_cover_the_stable_catalog_and_only_the_last_complete_user_block() {
+    fn cache_marks_cover_the_stable_catalog_the_last_block_and_the_prompt_before_it() {
         let mut request = json!({
             "tools":[{"name":"b"},{"name":"a"}],
             "system":"trusted-placeholder",
@@ -506,13 +520,40 @@ mod tests {
         let before = request.clone();
         mark_prefixes(&mut request);
         assert_eq!(request["system"][0]["text"], "trusted-placeholder");
-        assert_eq!(request["messages"][0], before["messages"][0]);
         assert_eq!(request["messages"][1], before["messages"][1]);
         assert_eq!(request["tools"][0], before["tools"][0]);
         assert_eq!(request["messages"][2]["content"][0], before["messages"][2]["content"][0]);
-        for block in [&request["system"][0], &request["tools"][1], &request["messages"][2]["content"][1]] {
+        for block in [&request["system"][0], &request["tools"][1], &request["messages"][2]["content"][1], &request["messages"][0]["content"][0]] {
             assert_eq!(block["cache_control"], json!({"type":"ephemeral"}));
         }
+    }
+
+    #[test]
+    fn a_new_turn_marks_the_prompt_of_a_long_turn_before_it_within_four_marks() {
+        let mut input = vec![user_message("first"), json!({"role":"assistant","content":"ok"}), user_message("long task")];
+        for n in 0..30 {
+            let id = format!("call{n}");
+            input.push(json!({"type":"function_call","name":"read","call_id":id,"arguments":"{}"}));
+            input.push(tool_result(&id, "text"));
+        }
+        input.extend([json!({"role":"assistant","content":"done"}), user_message("next")]);
+        let tools = json!([{"type":"function","name":"read","parameters":{"type":"object"}}]);
+        let mut sent = request(&json!({"model":"claude","instructions":"rules","tools":tools,"input":input})).unwrap();
+        mark_prefixes(&mut sent);
+        let marked: Vec<&str> = sent["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|message| message["content"].as_array().unwrap())
+            .filter(|part| part["cache_control"].is_object())
+            .map(|part| part["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(marked, ["long task", "next"]);
+        assert_eq!(sent.to_string().matches("cache_control").count(), 4);
+        // A first message has no earlier prompt to mark.
+        let mut sent = request(&json!({"model":"claude","instructions":"rules","tools":tools,"input":[user_message("hi")]})).unwrap();
+        mark_prefixes(&mut sent);
+        assert_eq!(sent.to_string().matches("cache_control").count(), 3);
     }
 
     #[test]

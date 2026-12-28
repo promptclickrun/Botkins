@@ -534,8 +534,8 @@ async fn a_prompt_is_renewed_with_a_request_and_stays() {
         ..SessionRoute::default()
     };
     gateway.register_session("ses_1", route);
-    let body =
-        json!({"model": "m", "stream": true, "messages": [{"role": "system", "content": "<<botkins-session-prompt>>"}, {"role": "user", "content": "hi"}]});
+    let mark = json!({"type": "ephemeral"});
+    let body = json!({"model": "m", "stream": true, "cache_control": mark, "messages": [{"role": "system", "content": "<<botkins-session-prompt>>"}, {"role": "user", "content": "hi"}]});
     for prompt in ["The first prompt.", "The current prompt.", "The current prompt."] {
         let sender = pipe.reply(200, "text/event-stream");
         let response = post_with(&gateway, "/botkins/c/openrouter/chat/completions", &body, &[("x-opencode-session-id", "ses_1")]).await;
@@ -545,6 +545,7 @@ async fn a_prompt_is_renewed_with_a_request_and_stays() {
         gateway.hold_generation("ses_1").expect("the reply is open to steering").release(false);
         let sent: Value = serde_json::from_slice(&pipe.requests().last().expect("a request").0.body).expect("json");
         assert_eq!(sent["messages"], json!([{"role": "system", "content": prompt}, {"role": "user", "content": "hi"}]));
+        assert_eq!(sent["cache_control"], mark, "the provider is still asked to cache");
     }
     gateway.shutdown().await;
 }

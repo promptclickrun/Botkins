@@ -155,7 +155,13 @@ impl Route<'_> {
         let base = config::connection_url(&self.address.base_url, &self.source);
         let (request, decoder) = match self.wire {
             Wire::Responses => (self.client.post(format!("{base}/responses")).json(body), Decoder::Responses(Default::default())),
-            Wire::ChatCompletions => (self.client.post(format!("{base}/chat/completions")).json(&chat::request(body)?), Decoder::Chat(Default::default())),
+            Wire::ChatCompletions => {
+                let mut request = chat::request(body)?;
+                if self.source == "botkins-openrouter" {
+                    chat::mark_prefix(&mut request);
+                }
+                (self.client.post(format!("{base}/chat/completions")).json(&request), Decoder::Chat(Default::default()))
+            }
             Wire::AnthropicMessages => {
                 let mut request = anthropic::request(body)?;
                 if matches!(self.source.as_str(), "botkins-claude" | "botkins-copilot-claude") {
@@ -314,12 +320,6 @@ impl Session {
         Ok(route)
     }
 
-    /// A successful end of the SSE response commits one generation to this turn's input.
-    async fn sample(self: &Arc<Self>, route: &Route<'_>, body: &Value, heard: &mut Heard<'_>) -> Outcome<Option<(Vec<Value>, Value)>> {
-        let (mut reply, mut decoder) = route.request(body).await?;
-        let mut items = Vec::new();
-        let mut text = String::new();
-        let mut reasoning = Reasoning::default();
     /// Waits before a model request is sent again, when it failed for a reason that may pass and
     /// showed nothing. No tool runs before a reply is whole, so asking again repeats no action.
     async fn ask_again(&self, tries: &mut usize, failure: Failure, cancel: &CancellationToken) -> Outcome<()> {
@@ -341,6 +341,12 @@ impl Session {
         }
     }
 
+    /// A successful end of the SSE response commits one generation to this turn's input.
+    async fn sample(self: &Arc<Self>, route: &Route<'_>, body: &Value, heard: &mut Heard<'_>) -> Outcome<Option<(Vec<Value>, Value)>> {
+        let (mut reply, mut decoder) = route.request(body).await?;
+        let mut items = Vec::new();
+        let mut text = String::new();
+        let mut reasoning = Reasoning::default();
         let mut completed = None;
         let wake = {
             let mut state = self.lock();
@@ -544,13 +550,13 @@ impl Session {
             state.native_inbox = Some(Vec::new());
         }
         host.workspace.steerable(&self.id, &params.turn, true);
+        let (mut tries, mut astray) = (0, 0);
         loop {
             if let Some(scope) = &access {
                 let steered = self.lock().live.turn.as_mut().is_some_and(|turn| std::mem::take(&mut turn.steers.checkpoint));
                 if steered {
                     host.workspace.confirm_native_steer(&self.id, scope, cancel).await?;
                 } else {
-        let (mut tries, mut astray) = (0, 0);
                     host.workspace.validate_native(&self.id, Some(scope), cancel).await?;
                 }
             }
