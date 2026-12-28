@@ -157,8 +157,10 @@ impl Router {
         Ok(())
     }
 
-    /// Give the provider one schema and one handler. Filtering only the wire
-    /// definitions would still allow a stale or fabricated direct call to run.
+    /// The file and shell tools stay beside `execute`: one of them alone costs less than a program
+    /// around it, and its text needs no quoting inside JavaScript. A program reaches them too.
+    /// Everything else is behind `execute`. Filtering only the wire definitions would still allow
+    /// a stale or fabricated direct call to run, so the handlers go as well.
     pub(super) fn enforce_code_mode(&mut self, bridge: &str) -> Outcome<()> {
         let entry = format!("{bridge}_execute");
         let missing = || Failure::new("Code Mode requires the execute tool.");
@@ -167,13 +169,14 @@ impl Router {
         }
         let mut program = Program { tools: Vec::new(), handlers: HashMap::new(), external: false.into() };
         let mut execute = None;
+        let mut direct = Vec::new();
         for mut schema in std::mem::take(&mut self.schemas) {
             let name = schema["name"].as_str().ok_or_else(missing)?.to_owned();
             if name == entry {
                 execute = Some(schema);
                 continue;
             }
-            let handler = self.handlers.get(&name).ok_or_else(missing)?;
+            let handler = self.handlers.get(&name).ok_or_else(missing)?.clone();
             // The session's existing program dispatcher owns the workspace namespace.
             if matches!(handler, Handler::Workspace(..)) {
                 continue;
@@ -185,23 +188,46 @@ impl Router {
                     key.insert_str(0, "mcp_");
                 }
             }
+            let description = schema["description"].as_str().unwrap_or_default().to_owned();
+            let local = matches!(handler, Handler::Shell | Handler::File);
             program.tools.push(crate::codemode::ToolDef {
                 name: key.clone(),
-                description: schema["description"].as_str().unwrap_or_default().to_owned(),
-                input: schema["parameters"].take(),
+                description: description.clone(),
+                input: if local { schema["parameters"].clone() } else { schema["parameters"].take() },
             });
             program.handlers.insert(key, (name, handler.clone()));
+            if local {
+                schema["description"] = json!(format!("{description} For one call alone. Use execute for two or more calls."));
+                direct.push((schema, handler));
+            }
         }
         self.handlers.clear();
         let mut execute = execute.ok_or_else(missing)?;
-        execute["description"] = json!(
-            "Run a JavaScript program body in Code Mode. Use search('keyword').items for exact signatures, await tools.NAME({...}), and return only the needed values. No imports, network, timers or direct file access. Up to 32 calls including search and 16 KiB output."
-        );
+        let when = if direct.is_empty() {
+            "Run a JavaScript program body in Code Mode."
+        } else {
+            "Run a JavaScript program body in Code Mode. Use it whenever you are about to make two or more tool calls, to filter a large result, and for every tool that is not offered directly."
+        };
+        execute["description"] = json!(format!(
+            "{when} Use search('keyword').items for exact signatures, await tools.NAME({{...}}), and return only the needed values. No imports, network, timers or direct file access. Up to 32 calls including search and 16 KiB output."
+        ));
+        for (schema, handler) in direct {
+            self.add(schema, handler)?;
+        }
         self.add(execute, Handler::Workspace("execute".into(), Some(Arc::new(program))))
     }
 
     pub(super) fn local_reduction(&self, name: &str) -> bool {
         matches!(self.handlers.get(name), Some(Handler::Workspace(_,Some(program))) if !program.external.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    #[cfg(test)]
+    pub(super) fn program_left_the_folder(&self) {
+        for handler in self.handlers.values() {
+            if let Handler::Workspace(_, Some(program)) = handler {
+                program.external_call();
+            }
+        }
     }
 
     pub(super) fn program_name(&self) -> Option<&str> {
@@ -321,7 +347,8 @@ impl Call {
                 let mut event = json!({"id":self.id,"content":[{"type":"text","text":text}]});
                 if matches!(self.handler, Handler::Shell) && host.native_shells.pending(session, turn, &self.id) {
                     event["metadata"] = json!({"status":"running","shellID":self.id});
-                } else if matches!(self.handler, Handler::Shell | Handler::File) {
+                } else if !nested && matches!(self.handler, Handler::Shell | Handler::File) {
+                    // A program's intermediate output is not its public result.
                     super::recovery::record(session, spec, turn, &self.id, &self.name, &self.args, &text);
                 }
                 session.received("session.tool.success", &event, false).await;
@@ -451,6 +478,37 @@ mod tests {
         let sources = Spec { sources_only: true, ..Default::default() };
         assert!(Router::catalog(&sources, false, "next", Vec::new()).unwrap().schemas.is_empty());
         assert_eq!(Router::catalog(&Spec::default(), false, "again", Vec::new()).unwrap().schemas, local);
+    }
+
+    #[test]
+    fn code_mode_keeps_the_file_and_shell_tools_beside_execute_and_nothing_else() {
+        let cards = || vec![crate::codemode::tool_card(), ToolCard { name: "wiki_search".into(), description: "Search".into(), ..Default::default() }];
+        let sealed = |spec: &Spec| {
+            let mut router = Router::catalog(spec, false, "one", cards()).unwrap();
+            router.enforce_code_mode("one").unwrap();
+            router
+        };
+        let open = sealed(&Spec::default());
+        assert_eq!(names(&open), ["read", "list", "glob", "grep", "edit", "write", "shell", "one_execute"]);
+        assert!(!open.handlers.contains_key("one_wiki_search"));
+        let Some(Handler::Workspace(_, Some(program))) = open.handlers.get("one_execute") else { panic!("no program") };
+        for schema in &open.schemas[..7] {
+            let name = schema["name"].as_str().unwrap();
+            assert!(open.local_allowed(name) && program.handlers.contains_key(name), "{name}");
+            assert!(schema["description"].as_str().unwrap().ends_with("Use execute for two or more calls."));
+            // A program's own list of tools has no need of that advice.
+            let listed = program.tools.iter().find(|tool| tool.name == name).unwrap();
+            assert!(!listed.description.contains("execute") && listed.input == schema["parameters"], "{name}");
+        }
+        assert!(open.schemas[7]["description"].as_str().unwrap().contains("two or more tool calls"));
+        // Permissions decide what is offered, as without Code Mode.
+        let one = sealed(&Spec { profile_tools: Some(vec!["read".into()]), ..Default::default() });
+        assert_eq!(names(&one), ["read", "one_execute"]);
+        let none = sealed(&Spec { profile_tools: Some(Vec::new()), ..Default::default() });
+        assert_eq!(names(&none), ["one_execute"]);
+        assert!(!none.schemas[0]["description"].as_str().unwrap().contains("offered directly"));
+        // The same permissions give the same bytes, or the prompt cache starts over.
+        assert_eq!(sealed(&Spec::default()).schemas, open.schemas);
     }
 
     #[test]

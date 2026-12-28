@@ -50,7 +50,7 @@ Some callers have no independent follow-up turn. Task executions, scheduled jobs
 
 ## Code Mode
 
-Use the Code Mode switch in Settings or run `botkins preferences set codeMode on`. It is off by default. The native loop offers one tool, `execute`, and rejects direct provider calls to hidden tools. A plain text reply can still go straight to the person. Plan and sources-only turns keep their restricted tool sets. External agent runtimes manage their own tool choices.
+Use the Code Mode switch in Settings or run `botkins preferences set codeMode on`. It is off by default. The native loop offers `execute` beside the file and shell tools (`read`, `list`, `glob`, `grep`, `edit`, `write` and `shell`), as far as the bot may use them. The bot is told to use one `execute` program for two or more calls or to filter a large result, and a direct call when that call is the whole step. Every other tool works only inside `execute`, and a direct call to one is rejected. The choice between the two is an instruction. Both ways have the same permission checks. A plain text reply can still go straight to the person. Plan and sources-only turns keep their restricted tool sets. External agent runtimes manage their own tool choices.
 
 Inside a program, use `search('keyword').items` for signatures. Call allowed tools through `tools`, including `tools.read`, `tools.shell` and `tools.botkins_delegate_teammate`. For deferred tools, discover them with `tools.botkins_tool_search`, check arguments with `tools.botkins_tool_get` and invoke them with `tools.botkins_tool_call`. Verify the result of each call before reducing it. A batch entry may contain JSON text in its `result` field.
 
