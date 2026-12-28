@@ -313,6 +313,11 @@ impl TurnEngine {
         }
         if own && matches!(kind, "assistant.message_delta" | "assistant.reasoning_delta" | "tool.execution_start" | "assistant.message") {
             self.first_token(ws, turn);
+            if matches!(kind, "assistant.message_delta" | "assistant.message")
+                && data.filled(if kind == "assistant.message_delta" { "deltaContent" } else { "content" }).is_some()
+            {
+                self.mark_time(turn, "firstText");
+            }
         }
         match kind {
             "assistant.message_delta" => {

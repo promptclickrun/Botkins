@@ -83,10 +83,16 @@ pub trait Workspace: Send + Sync + 'static {
     async fn hook(&self, session: &str, turn: &str, hook: &str, input: &Value, cancel: &CancellationToken) -> Outcome<Value>;
     /// A sign-in for a remote MCP server (`mcp.auth`): `{ accessToken, tokenType?, expiresIn? }` or null.
     async fn mcp_auth(&self, session: &str, request: &Value) -> Outcome<Value>;
+    async fn mcp_auth_for_turn(&self, session: &str, _turn: &str, request: &Value, _cancel: &CancellationToken) -> Outcome<Value> {
+        self.mcp_auth(session, request).await
+    }
     /// The chat's messages (`session.history`).
     async fn history(&self, session: &str) -> Outcome<Vec<Value>>;
     async fn native_history(&self, session: &str, _resumed: bool, _cancel: &CancellationToken) -> Outcome<NativeHistory> {
         Ok(NativeHistory { messages: self.history(session).await?, ..NativeHistory::default() })
+    }
+    async fn native_history_for_turn(&self, session: &str, _turn: &str, resumed: bool, cancel: &CancellationToken) -> Outcome<NativeHistory> {
+        self.native_history(session, resumed, cancel).await
     }
     async fn native_history_for_side(&self, session: &str, cancel: &CancellationToken) -> Outcome<NativeHistory> {
         let mut snapshot = self.native_history(session, true, cancel).await?;
@@ -419,6 +425,15 @@ impl Workspace for PeerWorkspace {
 
     async fn mcp_auth(&self, session: &str, request: &Value) -> Outcome<Value> {
         self.ask(ask::MCP_AUTH, json!({ "sessionId": session, "request": request }), &CancellationToken::new()).await
+    }
+
+    async fn mcp_auth_for_turn(&self, session: &str, turn: &str, request: &Value, cancel: &CancellationToken) -> Outcome<Value> {
+        self.ask(ask::MCP_AUTH, json!({"sessionId":session,"turn":turn,"request":request}), cancel).await
+    }
+
+    async fn native_history_for_turn(&self, session: &str, turn: &str, resumed: bool, cancel: &CancellationToken) -> Outcome<NativeHistory> {
+        let params = json!({"sessionId":session, "turn":turn,"nativeHistory":resumed});
+        NativeHistory::from_reply(self.ask(ask::HISTORY, params, cancel).await?)
     }
 
     async fn native_history(&self, session: &str, resumed: bool, cancel: &CancellationToken) -> Outcome<NativeHistory> {

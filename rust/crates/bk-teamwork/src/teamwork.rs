@@ -13,7 +13,7 @@
 //! - Up to 8 asks per reply, and the same message is never sent to the same teammate twice.
 //! - Anything a teammate needs approved is asked in the chat it was called from.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, now_ms, uuid};
 use bk_core::{Answer, Tool, ToolSource, Turn, Use, Workspace, rules, work::Lane};
@@ -140,6 +140,12 @@ fn steps_out(run: &Run) -> Value {
 impl Hub {
     /// The bots this one may ask from this chat. Empty when Teamwork doesn't apply.
     pub fn roster(&self, ws: &Workspace, state: &State, bot: &Bot, chat: &Chat, turn: Option<&Arc<Turn>>) -> Vec<Bot> {
+        self.teammates(ws, state, bot, chat, turn).into_iter().cloned().collect()
+    }
+
+    // Rechecking a running ask must not copy the instructions and settings
+    // of every bot on the roster for each authorization check.
+    fn teammates<'a>(&self, ws: &Workspace, state: &'a State, bot: &Bot, chat: &Chat, turn: Option<&Arc<Turn>>) -> Vec<&'a Bot> {
         if !teamwork_enabled(state)
             || bot.extra.flag("teamwork") == Some(false)
             || rules::is_group(chat)
@@ -160,7 +166,6 @@ impl Hub {
             .filter(|other| project.is_none_or(|project| rules::can_use_project(state, other, project)))
             .filter(|other| !inbox || turn.is_some_and(|turn| self.ports.outside.delegate(state, turn, &other.id).is_ok()))
             .take(MAX_TEAM)
-            .cloned()
             .collect()
     }
 
@@ -858,6 +863,46 @@ impl Hub {
 
     // ── sessions ────────────────────────────────────────────────────────────────────────────────
 
+    fn scope_item(&self, state: &State, chat: &Chat, run: &Run, kind: &str) -> Result<String> {
+        let item_id: String = if kind == "project" {
+            let Some(project) = rules::project_of(state, chat) else {
+                return Err(Error::new("This chat is in no project. Use session \"chat\" or \"fresh\"."));
+            };
+            project.text("id").unwrap_or_default().to_owned()
+        } else {
+            let task_id = run.task_id.clone().or_else(|| run.extra.filled("taskReviewId").map(str::to_owned));
+            let work = task_id.and_then(|id| state.doc(bk_state::Docs::Tasks, &id).cloned());
+            let item = if kind == "task" {
+                work
+            } else {
+                work.and_then(|work| if work.text("kind") == Some("epic") { Some(work) } else { self.ports.board.ancestor_epic(state, &work) })
+            };
+            let Some(item) = item else {
+                return Err(Error::new(if kind == "task" {
+                    "This turn works on no task. Use session \"chat\" or \"fresh\"."
+                } else {
+                    "This turn works on no task under an Epic. Use session \"task\", \"chat\" or \"fresh\"."
+                }));
+            };
+            item.text("id").unwrap_or_default().to_owned()
+        };
+        Ok(item_id)
+    }
+
+    // A task or project can disappear while a provider is streaming.
+    // Never recreate a forgotten scope to store a late reply.
+    fn scope_live(&self, state: &State, job: &Job, holder: &Holder) -> bool {
+        let Some(kind @ ("task" | "epic" | "project")) = job.entry.text("session") else { return true };
+        let Ok(item) = self.scope_item(state, &job.scene.chat, &job.run, kind) else { return false };
+        let base = scoped_session_id(kind, &item, &job.helper.id);
+        let matches = match &holder.place {
+            Place::Scoped => holder.session_id == base,
+            Place::Route { slug, .. } => holder.session_id == format!("{base}-m-{slug}"),
+            _ => false,
+        };
+        matches && state.key("scopedHelpers").has(&base)
+    }
+
     /// Where a teammate's session for an ask lives (see [`ASK_SESSIONS`]). A task scope is the task
     /// this turn works on or reviews; an Epic scope is that task's Epic (or the Epic itself).
     fn session_holder(&self, ws: &Workspace, chat: &Chat, run: &Run, helper: &Helper, kind: &str) -> Result<Holder> {
@@ -881,28 +926,7 @@ impl Hub {
             }),
             _ => {
                 let state = ws.read();
-                let item_id: String = if kind == "project" {
-                    let Some(project) = rules::project_of(&state, chat) else {
-                        return Err(Error::new("This chat is in no project. Use session \"chat\" or \"fresh\"."));
-                    };
-                    project.text("id").unwrap_or_default().to_owned()
-                } else {
-                    let task_id = run.task_id.clone().or_else(|| run.extra.filled("taskReviewId").map(str::to_owned));
-                    let work = task_id.and_then(|id| state.doc(bk_state::Docs::Tasks, &id).cloned());
-                    let item = if kind == "task" {
-                        work
-                    } else {
-                        work.and_then(|work| if work.text("kind") == Some("epic") { Some(work) } else { self.ports.board.ancestor_epic(&state, &work) })
-                    };
-                    let Some(item) = item else {
-                        return Err(Error::new(if kind == "task" {
-                            "This turn works on no task. Use session \"chat\" or \"fresh\"."
-                        } else {
-                            "This turn works on no task under an Epic. Use session \"task\", \"chat\" or \"fresh\"."
-                        }));
-                    };
-                    item.text("id").unwrap_or_default().to_owned()
-                };
+                let item_id = self.scope_item(&state, chat, run, kind)?;
                 drop(state);
                 let session_id = scoped_session_id(kind, &item_id, &helper.id);
                 let mut state = ws.write();
@@ -1034,6 +1058,11 @@ impl Hub {
             })
         };
         let given = prompt.to_owned();
+        // The workspace may serve history only for this particular live ask.
+        // The leader's run id is shared by all its children, so is never a grant.
+        let request =
+            Arc::new(HelperRequest { hub: Arc::downgrade(self), job: Arc::downgrade(job), prompt: (self.ports.scrub)(prompt), audience: OnceLock::new() });
+        job.child.parts.put(request.clone());
         let child = ChildTurn {
             turn: job.child.clone(),
             holder: Some(holder.clone()),
@@ -1055,13 +1084,16 @@ impl Hub {
         if text.is_empty() {
             return Err(Error::new("no reply came back"));
         }
-        Ok(self.record_exchange(ws, job, &holder, prompt, &text, provider))
+        if request.audience.get().is_some() && !request.allows(ws, &ws.snapshot(), &job.child, &holder.session_id) {
+            return Err(Error::new(NOT_ACTIVE));
+        }
+        self.record_exchange(ws, job, &holder, prompt, &text, provider)
     }
 
     /// Records the teammate's exchange so switching harnesses hands off what this helper already
     /// discussed. Each message is tagged with the ask's id and a scrubbed copy is kept on the entry,
     /// so the detail of one ask never mixes with another's or reads another scope's transcript.
-    fn record_exchange(&self, ws: &Arc<Workspace>, job: &Arc<Job>, holder: &Holder, prompt: &str, reply: &str, provider: Option<String>) -> String {
+    fn record_exchange(&self, ws: &Arc<Workspace>, job: &Arc<Job>, holder: &Holder, prompt: &str, reply: &str, provider: Option<String>) -> Result<String> {
         let safe_prompt = (self.ports.scrub)(prompt);
         let safe_text = (self.ports.scrub)(reply);
         let reply_time = now_ms();
@@ -1073,15 +1105,25 @@ impl Hub {
         };
         let id = job.entry.text("id").unwrap_or_default().to_owned();
         let mut state = ws.write();
+        if !self.scope_live(&state, job, holder) {
+            return Err(Error::new(NOT_ACTIVE));
+        }
         // The people of the chat may have changed while the words were cleaned.
         let held = job.owner.state();
         if held.more.truthy("discardPrivateOutput") {
-            return String::new();
+            return Ok(String::new());
         }
         holder.update(&mut state, |record| {
             let messages = record.list_mut("messages");
-            messages.push(json!({"role": "user", "text": safe_prompt, "time": started, "from": from, "askId": id}));
-            messages.push(json!({"role": "assistant", "text": safe_text, "time": reply_time, "askId": id}));
+            let mut question = json!({"role": "user", "text": safe_prompt, "time": started, "from": from, "askId": id});
+            let mut answer = json!({"role": "assistant", "text": safe_text, "time": reply_time, "askId": id});
+            if let Some(request) = job.child.parts.get::<HelperRequest>()
+                && let Some(audience) = request.audience.get()
+            {
+                question.put("helperAudience", audience.as_str());
+                answer.put("helperAudience", audience.as_str());
+            }
+            messages.extend([question, answer]);
             if messages.len() > 40 {
                 let drop = messages.len() - 40;
                 messages.drain(0..drop);
@@ -1101,7 +1143,7 @@ impl Hub {
                 entry.put("messages", messages);
             }
         });
-        safe_text
+        Ok(safe_text)
     }
 
     /// What a teammate's session does, recorded on its ask (and the turn's usage) for the apps.
@@ -1583,7 +1625,7 @@ impl Hub {
             );
             properties.insert(
                 "session".into(),
-                json!({"type": "string", "enum": ASK_SESSIONS, "description": "Which session they answer in. \"chat\" (default) continues their session for this chat. \"task\", \"epic\" or \"project\" continues the one they keep for the task, Epic or project this turn works on, shared with other chats, so a re-review after fixes builds on the first review. \"fresh\" is a one-shot with no history, for an unanchored second look."}),
+                json!({"type": "string", "enum": ASK_SESSIONS, "description": "Which session they answer in. \"chat\" (default) continues their session for this chat. \"task\", \"epic\" or \"project\" continues the one they keep for the task, Epic or project this turn works on, subject to the current chat and access permissions. \"fresh\" is a one-shot with no history, for an unanchored second look."}),
             );
             let hub = self.clone();
             tools.push(
@@ -1692,6 +1734,68 @@ fn node_operation(tool: &str) -> Option<&'static str> {
         "node_notify" => "node.notify",
         _ => return None,
     })
+}
+
+/// An in-process link between a child's turn and the ask that actually created it.
+/// A saved chat, a helper flag or a harness-supplied id cannot create this link.
+pub struct HelperRequest {
+    hub: Weak<Hub>,
+    job: Weak<Job>,
+    prompt: String,
+    audience: OnceLock<String>,
+}
+
+impl HelperRequest {
+    /// Re-evaluate the original team's current roster, including project, member
+    /// and external-agent permissions. A child can outlive the inline wait.
+    pub fn allows(&self, ws: &Workspace, state: &State, turn: &Arc<Turn>, session: &str) -> bool {
+        let (Some(hub), Some(job), Some(id), Some(chat)) = (self.hub.upgrade(), self.job.upgrade(), turn.child_id.as_deref(), state.chat(&turn.chat_id)) else {
+            return false;
+        };
+        let Some(leader) = state.bot(&job.scene.bot.id) else { return false };
+        let source = &job.scene.chat;
+        !job.remote
+            && !ws.is_closing()
+            && !turn.cancel.is_cancelled()
+            && turn.is_live()
+            && !discarded(&job.owner)
+            && !discarded(turn)
+            && Arc::ptr_eq(turn, &job.child)
+            && job.entry.text("id") == Some(id)
+            && job.holder.as_ref().is_some_and(|holder| holder.session_id == session && hub.scope_live(state, &job, holder))
+            && hub.children.get(id).is_some_and(|live| live.chat == chat.id && Arc::ptr_eq(&live.turn, turn))
+            && chat.id == source.id
+            && chat.bot_id == leader.id
+            && chat.project_id == source.project_id
+            && chat.session_id == source.session_id
+            && chat.mode == source.mode
+            && chat.created_by == source.created_by
+            && chat.approval == source.approval
+            && chat.extra.at("channel") == source.extra.at("channel")
+            && chat.extra.at("folder") == source.extra.at("folder")
+            && job.helper.id == turn.bot_id
+            && rules::assert_access(state, chat, [leader]).is_ok()
+            && hub.teammates(ws, state, leader, chat, Some(&job.owner)).iter().any(|bot| bot.id == job.helper.id)
+    }
+
+    /// The holder serializes asks to the same worker. Only previous exchanges from
+    /// this audience may precede the current prompt. Never read the leader's chat.
+    pub fn transcript(&self, state: &State, audience: &str, full: bool) -> Option<Vec<Value>> {
+        if self.audience.get_or_init(|| audience.to_owned()) != audience {
+            return None;
+        }
+        let job = self.job.upgrade()?;
+        let holder = job.holder.as_ref()?;
+        let mut rows = Vec::new();
+        if full
+            && !holder.fresh
+            && let Some(record) = holder.read(state)
+        {
+            rows.extend(record.list("messages").iter().filter(|row| row.text("helperAudience") == Some(audience)).cloned());
+        }
+        rows.push(json!({"role":"user","text":self.prompt,"from":job.entry.at("from"),"askId":job.entry.filled("id")?}));
+        Some(rows)
+    }
 }
 
 /// What one ask carries from the call to the end of the teammate's work.

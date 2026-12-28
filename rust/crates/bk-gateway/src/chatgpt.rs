@@ -155,32 +155,32 @@ pub fn open_ai_request(body: &Value) -> Option<Value> {
 /// developer messages where they stood (`instructions` first), a function tool that doesn't say
 /// whether it is strict is not, nothing is stored, and it streams.
 pub fn plan_request(body: &Value) -> Result<Value, PlanError> {
-    let adjusted = open_ai_request(body);
-    let mut out = match adjusted.as_ref().unwrap_or(body) {
-        Value::Object(fields) => fields.clone(),
+    let mut out = match open_ai_request(body).unwrap_or_else(|| body.clone()) {
+        Value::Object(fields) => fields,
         _ => Map::new(),
     };
     out.insert("store".into(), false.into());
     out.insert("stream".into(), true.into());
     // The plan's endpoint refuses a cache retention ("Unsupported parameter"); it keeps its own.
     out.shift_remove("prompt_cache_retention");
-    if let Some(tools) = out.get("tools").and_then(Value::as_array) {
-        let mut tools = tools.clone();
-        if tools.iter().any(|tool| tool.text("type") == Some("function")) && out.at("parallel_tool_calls").is_null() {
-            out.insert("parallel_tool_calls".into(), true.into());
-        }
-        for tool in &mut tools {
+    let default_parallel = out.at("parallel_tool_calls").is_null();
+    if let Some(tools) = out.get_mut("tools").and_then(Value::as_array_mut) {
+        let mut functions = false;
+        for tool in tools {
+            functions |= tool.text("type") == Some("function");
             if tool.text("type") == Some("function") && !tool.at("strict").is_boolean() {
                 tool.put("strict", false);
             }
         }
-        out.insert("tools".into(), Value::Array(tools));
+        if functions && default_parallel {
+            out.insert("parallel_tool_calls".into(), true.into());
+        }
     }
     let base = out.text("instructions").unwrap_or_default().to_owned();
     out.shift_remove("instructions");
-    let mut items: Vec<Value> = match out.at("input") {
-        Value::String(text) => vec![json!({"role": "user", "content": text})],
-        Value::Array(items) => items.clone(),
+    let mut items: Vec<Value> = match out.get_mut("input").map(Value::take) {
+        Some(Value::String(text)) => vec![json!({"role": "user", "content": text})],
+        Some(Value::Array(items)) => items,
         _ => Vec::new(),
     };
     // Each system message stays where it was, so a later one never changes the cached start.

@@ -1,12 +1,17 @@
 //! Native coding tools. The caller admits each call before dispatch. Only a relative path
 //! under the session's workspace is valid, including for every step of a recursive search.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::{fs::File, sync::Arc};
 
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use crate::failure::{Failure, Outcome};
+use crate::{
+    failure::{Failure, Outcome},
+    session::Session,
+};
 
 pub(super) fn changes(name: &str) -> bool {
     matches!(name, "edit" | "write")
@@ -58,16 +63,43 @@ fn check(stop: &CancellationToken) -> Outcome<()> {
     if stop.is_cancelled() { Err(Failure::new("The call was cancelled.")) } else { Ok(()) }
 }
 
-pub(super) async fn run(root: &Path, name: &str, args: &Value, stop: &CancellationToken) -> Outcome<String> {
-    check(stop)?;
-    {
+#[cfg(target_os = "linux")]
+impl Session {
+    // Bind before the model or an approval hook can run. A failed open cannot
+    // silently gain access to a directory created later during the same session.
+    pub(in crate::session) fn pin_native_workspace(&self, path: &Path) -> bool {
+        match self.native_root.get() {
+            Some(Ok(root)) => confined::verify(root, path).is_ok(),
+            Some(Err(_)) => false,
+            None => self.native_root.get_or_init(|| confined::pin(path).map(Arc::new)).is_ok(),
+        }
+    }
+}
+
+struct Workspace {
+    path: PathBuf,
+    #[cfg(target_os = "linux")]
+    pinned: Arc<File>,
+}
+
+pub(super) async fn run(_session: &Session, path: &Path, name: &str, args: &Value, stop: &CancellationToken) -> Outcome<String> {
+    let workspace = Workspace {
+        path: path.to_owned(),
+        #[cfg(target_os = "linux")]
+        pinned: _session.native_root.get().ok_or_else(|| Failure::new("This session has no workspace directory."))?.clone()?,
+    };
+    workspace.run(name, args, stop).await
+}
+
+impl Workspace {
+    async fn run(self, name: &str, args: &Value, stop: &CancellationToken) -> Outcome<String> {
+        check(stop)?;
         let request = confined::Request::parse(name, args)?;
-        let root = root.to_owned();
         check(stop)?;
         let stop = stop.clone();
         // Always join the worker. A cancellation racing a committed rename must not
         // turn a successful change into a failure or lose its completion receipt.
-        tokio::task::spawn_blocking(move || request.execute(&root, &stop)).await.map_err(|_| Failure::new("File worker stopped."))?
+        tokio::task::spawn_blocking(move || request.execute(&self, &stop)).await.map_err(|_| Failure::new("File worker stopped."))?
     }
 }
 mod confined {
@@ -95,7 +127,7 @@ mod confined {
     use tempfile::NamedTempFile;
     use tokio_util::sync::CancellationToken;
 
-    use super::check;
+    use super::{Workspace, check};
     use crate::{
         caps::{READ_DEFAULT_MAX_BYTES, READ_DEFAULT_MAX_LINES, READ_HARD_MAX_BYTES, READ_HARD_MAX_LINES},
         failure::{Failure, Outcome},
@@ -109,9 +141,7 @@ mod confined {
     const DEPTH: usize = 12;
     const PATH_BYTES: usize = 4095;
     #[cfg(target_os = "linux")]
-    const LINKS: u64 = libc::RESOLVE_NO_SYMLINKS | libc::RESOLVE_NO_MAGICLINKS;
-    #[cfg(target_os = "linux")]
-    const BENEATH: u64 = LINKS | libc::RESOLVE_BENEATH | libc::RESOLVE_NO_XDEV;
+    const BENEATH: u64 = libc::RESOLVE_NO_SYMLINKS | libc::RESOLVE_NO_MAGICLINKS | libc::RESOLVE_BENEATH | libc::RESOLVE_NO_XDEV;
 
     fn failure(error: io::Error) -> Failure {
         Failure::new(format!("Workspace file operation failed. {error}"))
@@ -134,6 +164,44 @@ mod confined {
         }
         // SAFETY: openat2 returned a new descriptor and this is its sole owner.
         Ok(unsafe { File::from_raw_fd(fd as i32) })
+    }
+
+    fn validate_root(path: &Path) -> Outcome<()> {
+        if !path.is_absolute() || path.parent().is_none() || path.components().any(|part| part == Component::ParentDir) {
+            return Err(Failure::new("A workspace directory is required."));
+        }
+        Ok(())
+    }
+
+    // The workspace supplies this absolute path. An ordinary symlink anywhere
+    // in it is valid. Kernel magic links and the filesystem root are not.
+    #[cfg(target_os = "linux")]
+    fn directory(path: &Path) -> Outcome<File> {
+        validate_root(path)?;
+        open(libc::AT_FDCWD, path, libc::O_PATH | libc::O_DIRECTORY, 0, libc::RESOLVE_NO_MAGICLINKS)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn identity(meta: Metadata) -> (u64, u64) {
+        (meta.dev(), meta.ino())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn pin(path: &Path) -> Outcome<File> {
+        let root = directory(path)?;
+        if identity(root.metadata().map_err(failure)?) == identity(fs::metadata("/").map_err(failure)?) {
+            return Err(Failure::new("A workspace directory is required."));
+        }
+        Ok(root)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn verify(root: &File, path: &Path) -> Outcome<()> {
+        let current = directory(path)?;
+        if identity(root.metadata().map_err(failure)?) != identity(current.metadata().map_err(failure)?) {
+            return Err(Failure::new("The workspace directory changed. Reopen the session."));
+        }
+        Ok(())
     }
 
     #[cfg(target_os = "linux")]
@@ -311,43 +379,46 @@ mod confined {
             }
         }
 
-        pub(super) fn execute(self, path: &Path, stop: &CancellationToken) -> Outcome<String> {
+        pub(super) fn execute(self, workspace: &Workspace, stop: &CancellationToken) -> Outcome<String> {
             check(stop)?;
-            if !path.is_absolute() || path.parent().is_none() || path.components().any(|part| part == Component::ParentDir) {
-                return Err(Failure::new("A workspace directory is required."));
-            }
             #[cfg(not(target_os = "linux"))]
-            return portable::execute(self, path, stop);
+            {
+                validate_root(&workspace.path)?;
+                portable::execute(self, &workspace.path, stop)
+            }
             #[cfg(target_os = "linux")]
             {
-                let root = open(libc::AT_FDCWD, path, libc::O_PATH | libc::O_DIRECTORY, 0, LINKS)?;
+                // Reject a changed alias. Even if it is swapped again after
+                // this check, every operation uses the original descriptor.
+                let root = workspace.pinned.as_ref();
+                verify(root, &workspace.path)?;
                 match self {
                     Self::Read(path, offset, limit) => {
-                        let (_, content) = text(&lookup(&root, &path)?, FILE_BYTES, false)?;
+                        let (_, content) = text(&lookup(root, &path)?, FILE_BYTES, false)?;
                         numbered(&content, offset, limit, stop)
                     }
                     Self::Write(path, content) => {
                         let (parent, name) = path.rsplit_once('/').unwrap_or((".", &path));
-                        let folder = lookup(&root, parent)?;
+                        let folder = lookup(root, parent)?;
                         let dir = descriptor(&folder);
                         check(stop)?;
                         let mut temp = NamedTempFile::new_in(&dir).map_err(failure)?;
                         temp.write_all(content.as_bytes()).map_err(failure)?;
                         let before = folder.metadata().map_err(failure)?;
-                        let now = lookup(&root, parent)?.metadata().map_err(failure)?;
+                        let now = lookup(root, parent)?.metadata().map_err(failure)?;
                         if (before.dev(), before.ino()) != (now.dev(), now.ino()) {
                             return Err(Failure::new("Directory changed while creating the file."));
                         }
                         publish(temp, dir.join(name), false, stop)?;
                         Ok(format!("Created {path} ({} bytes).", content.len()))
                     }
-                    Self::Edit(path, old, new) => edit(&root, &path, &old, &new, stop),
+                    Self::Edit(path, old, new) => edit(root, &path, &old, &new, stop),
                     Self::List(ref path) | Self::Grep(ref path, _) | Self::Glob(ref path, _) => walk(
                         path,
                         &self,
                         stop,
-                        |path| lookup(&root, path).and_then(|d| fs::read_dir(descriptor(&d)).map_err(failure)),
-                        |path, limit| text(&lookup(&root, path)?, limit, false).map(|(_, s)| s),
+                        |path| lookup(root, path).and_then(|d| fs::read_dir(descriptor(&d)).map_err(failure)),
+                        |path, limit| text(&lookup(root, path)?, limit, false).map(|(_, s)| s),
                     ),
                 }
             }
@@ -592,8 +663,12 @@ mod tests {
 
     use super::*;
 
+    fn workspace(root: &Path) -> Outcome<Workspace> {
+        Ok(Workspace { path: root.to_owned(), pinned: Arc::new(confined::pin(root)?) })
+    }
+
     async fn run(root: &Path, name: &str, args: &Value) -> Outcome<String> {
-        super::run(root, name, args, &CancellationToken::new()).await
+        workspace(root)?.run(name, args, &CancellationToken::new()).await
     }
 
     #[tokio::test]
@@ -607,9 +682,9 @@ mod tests {
             let stop = CancellationToken::new();
             let queued = confined::Request::parse(name, &args).unwrap();
             stop.cancel();
-            let rejected = super::run(dir.path(), name, &args, &stop).await.unwrap_err();
+            let rejected = workspace(dir.path()).unwrap().run(name, &args, &stop).await.unwrap_err();
             assert_eq!(rejected.message, "The call was cancelled.");
-            assert_eq!(queued.execute(dir.path(), &stop).unwrap_err(), rejected);
+            assert_eq!(queued.execute(&workspace(dir.path()).unwrap(), &stop).unwrap_err(), rejected);
             assert_eq!(fs::read_to_string(&original).unwrap(), "before");
             assert!(!dir.path().join("new").exists());
         }
@@ -632,7 +707,17 @@ mod tests {
     #[tokio::test]
     async fn navigate_create_edit_and_verify_without_overwriting() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
+        let base = fs::canonicalize(dir.path()).unwrap();
+        fs::create_dir(base.join("physical")).unwrap();
+        symlink("physical", base.join("alias")).unwrap();
+        symlink("physical/linked", base.join("linked")).unwrap();
+        for name in ["physical/direct", "alias/ancestor", "linked"] {
+            fs::create_dir(base.join("physical").join(name.rsplit('/').next().unwrap())).unwrap();
+            exercise_file_tools(&base.join(name)).await;
+        }
+    }
+
+    async fn exercise_file_tools(root: &Path) {
         fs::create_dir(root.join("src")).unwrap();
         let create = json!({"filePath":"src/a.rs","content":"alpha\nbeta\ngamma\n"});
         run(root, "write", &create).await.unwrap();
@@ -674,21 +759,38 @@ mod tests {
         fs::write(root.join(".env"), "private").unwrap();
         fs::create_dir(root.join(".git")).unwrap();
         fs::write(root.join(".git/config"), "private").unwrap();
-        for path in ["../outside", "x/../../outside", "/etc/passwd", "out/outside", "linked", "hard", ".env", ".git/config", "..\\outside", "a\0b"] {
-            assert!(run(&root, "read", &json!({"filePath":path})).await.is_err(), "{path}");
-            assert!(run(&root, "edit", &json!({"filePath":path,"oldString":"private","newString":"bad"})).await.is_err(), "{path}");
+        let alias = dir.path().join("alias");
+        symlink(&root, &alias).unwrap();
+        for root in [root, alias] {
+            for path in ["../outside", "x/../../outside", "/etc/passwd", "out/outside", "linked", "hard", ".env", ".git/config", "..\\outside", "a\0b"] {
+                assert!(run(&root, "read", &json!({"filePath":path})).await.is_err(), "{path}");
+                assert!(run(&root, "edit", &json!({"filePath":path,"oldString":"private","newString":"bad"})).await.is_err(), "{path}");
+            }
+            for path in ["out/new", "../new", "linked", "hard", ".git/new"] {
+                assert!(run(&root, "write", &json!({"filePath":path,"content":"bad"})).await.is_err(), "{path}");
+            }
+            assert!(run(&root, "list", &json!({"path":"out"})).await.is_err());
+            assert!(run(&root, "grep", &json!({"path":"out","pattern":"private"})).await.is_err());
+            assert!(!run(&root, "grep", &json!({"pattern":"private"})).await.unwrap().contains("private"));
+            assert!(!run(&root, "glob", &json!({"pattern":"**"})).await.unwrap().contains("outside"));
         }
-        for path in ["out/new", "../new", "linked", "hard", ".git/new"] {
-            assert!(run(&root, "write", &json!({"filePath":path,"content":"bad"})).await.is_err(), "{path}");
-        }
-        assert!(run(&root, "list", &json!({"path":"out"})).await.is_err());
-        assert!(run(&root, "grep", &json!({"path":"out","pattern":"private"})).await.is_err());
-        assert!(!run(&root, "grep", &json!({"pattern":"private"})).await.unwrap().contains("private"));
-        assert!(!run(&root, "glob", &json!({"pattern":"**"})).await.unwrap().contains("outside"));
         assert_eq!(fs::read_to_string(outside).unwrap(), "private");
         assert!(!dir.path().join("new").exists());
-        symlink(&root, dir.path().join("alias")).unwrap();
-        assert!(run(&dir.path().join("alias"), "list", &json!({})).await.is_err());
+    }
+
+    #[test]
+    fn aliases_cannot_name_the_filesystem_root_or_use_magic_links() {
+        use std::os::fd::AsRawFd;
+
+        let dir = tempfile::tempdir().unwrap();
+        let alias = dir.path().join("alias");
+        symlink("/", &alias).unwrap();
+        let handle = File::open(dir.path()).unwrap();
+        let magic = dir.path().join("magic");
+        symlink(format!("/proc/self/fd/{}", handle.as_raw_fd()), &magic).unwrap();
+        for invalid in [Path::new("/"), Path::new("relative"), &dir.path().join(".."), &alias, &magic] {
+            assert!(workspace(invalid).is_err(), "{invalid:?}");
+        }
     }
 
     #[tokio::test]

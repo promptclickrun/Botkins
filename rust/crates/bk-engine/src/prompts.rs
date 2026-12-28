@@ -79,12 +79,6 @@ pub(crate) fn parts(asked: &Asked) -> Map {
     }
     if interactive {
         head += texts::REACTION_GUIDANCE;
-        if !chat.extra.truthy("hostDispatch") {
-            let folder = ws.artifacts().folder(ws, state, chat, &bot.id);
-            let text = if chat.person() == bk_core::OWNER { texts::DELIVERY } else { texts::DELIVERY_SHARED };
-            let file = folder.join("report.pdf");
-            head += &text.replace("{folder}/report.pdf", &file.to_string_lossy()).replace("{folder}", &folder.to_string_lossy());
-        }
         if !external && matches!(ws.policy().of(ws, state, turn, &bot.id, "recipe_library", None), "always" | "deferred") {
             head += RECIPES_TEXT;
             if owner_only && !rules::is_group(chat) {
@@ -105,6 +99,15 @@ pub(crate) fn parts(asked: &Asked) -> Map {
             head += PEOPLE_TEXT;
         }
         head += WHERE_END_TEXT;
+        // A delivery directory can differ in every chat. Keep the common
+        // guidance byte-identical ahead of it for prefix caching. The path
+        // and audience are still resolved afresh by the workspace.
+        if !chat.extra.truthy("hostDispatch") {
+            let folder = ws.artifacts().folder(ws, state, chat, &bot.id);
+            let text = if chat.person() == bk_core::OWNER { texts::DELIVERY } else { texts::DELIVERY_SHARED };
+            let file = folder.join("report.pdf");
+            head += &text.replace("{folder}/report.pdf", &file.to_string_lossy()).replace("{folder}", &folder.to_string_lossy());
+        }
     }
 
     let own = |key: &str| chat.extra.text(key).unwrap_or_default().to_owned();

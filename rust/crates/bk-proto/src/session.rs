@@ -126,6 +126,7 @@ pub mod ask {
     /// Runs one of the spec's hooks: `{ sessionId, turn, hook, input }`, `hook` as in
     /// `spec.pluginHooks` ("onPreToolUse"). Answers what the hook gives, or null.
     pub const HOOK: &str = "hook.run";
+    /// Native helpers must also supply the current SEND turn for MCP auth and history.
     /// A sign-in for a remote MCP server (`spec.mcpAuth`): `{ sessionId, request }`. Answers
     /// `{ accessToken, tokenType?, expiresIn? }` or null.
     pub const MCP_AUTH: &str = "mcp.auth";

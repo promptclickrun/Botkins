@@ -297,6 +297,7 @@ impl TurnEngine {
         };
         let Choice { model, kept } = self.choose(ws, turn, &opening).await?;
         self.check_model(ws, &model).await?;
+        self.mark_time(turn, "modelChecked");
         let widget = turn.run(&ws.read(), |run| run.extra.truthy("widgetId")).unwrap_or(false);
         let brief = match (opening.apart, widget) {
             (false, _) => None,
@@ -341,6 +342,7 @@ impl TurnEngine {
         let planning = turn.run(&ws.read(), |run| run.extra.text("mode") == Some("plan") || drafting(run)).unwrap_or(false);
         let reviewed = turn.run(&ws.read(), drafting).unwrap_or(false);
         let may = |allowed: bool| allowed && !channel && !planning;
+        self.mark_time(turn, "holderReady");
         let plugins = if may(access.plugins) { ws.plugins().session(ws, turn, bot_id, true).await? } else { PluginSession::default() };
         let routes =
             self.records().get(&format!("{HARNESS}:{session_id}")).map(|record| record.object("routes").cloned().unwrap_or_default()).unwrap_or_default();
@@ -351,7 +353,9 @@ impl TurnEngine {
             found.await;
         }
         // Every tool is described, held against the bot's settings and copied, and the prompt reads files: not on a thread that answers.
+        self.mark_time(turn, "sourcesReady");
         let candidates = aside(|| self.candidates(ws, turn, &servers));
+        self.mark_time(turn, "toolsListed");
         let mut prepared = aside(|| ws.policy().prepare(ws, turn, bot_id, candidates.clone(), &servers, None));
         if widget {
             // Narrow the already authorised tools, including deferred reads. The generic
@@ -364,8 +368,10 @@ impl TurnEngine {
             }
             prepared = PreparedTools { mode: "all", always: exposed.clone(), deferred: Vec::new(), exposed, deferred_line: String::new() };
         }
+        self.mark_time(turn, "toolsPrepared");
         let light = self.is_light(ws, turn, run_id);
         let prompt = aside(|| self.prompt(ws, turn, &opening, &model, &session_id, &bookkeeping, &prepared.deferred_line, light, access.agent))?;
+        self.mark_time(turn, "promptReady");
         self.keep_routes(&prompt.key, &servers);
 
         // A session that already began sends each tool the way it first did.
@@ -421,6 +427,7 @@ impl TurnEngine {
                 spec.plugin_hooks = Vec::new();
             }
         }
+        self.mark_time(turn, "specReady");
         turn.state().more.put("needs", needs.clone());
         if let Some(estimate) = bk_talk::tool_schema_size::spec_context_breakdown(&spec_for_estimate(&spec)) {
             turn.parts.put(Arc::new(estimate));
@@ -449,6 +456,7 @@ impl TurnEngine {
         });
         self.open.lock().insert(session_id.clone(), open.clone());
         self.opened.notify_waiters();
+        self.mark_time(turn, "opening");
         let answer = self.harness.call(call::OPEN, json!({"spec": spec}), turn.cancel.clone()).await;
         let opened: Opened = match answer {
             Ok(answer) => serde_json::from_value(answer).unwrap_or_default(),
@@ -457,7 +465,7 @@ impl TurnEngine {
                 return Err(error.into());
             }
         };
-        if opened.native_history && !temporary {
+        if opened.native_history && (!temporary || matches!(holder, Holder::Helper(_))) {
             let _ = open.begun.native.set(());
         }
         if !temporary {
@@ -583,7 +591,10 @@ impl TurnEngine {
                 held.set(&key, old.clone(), temporary);
             }
         }
-        let begins = if temporary { record.is_none() } else { !kept.established };
+        // A teammate holder can span asks with different permissions. Rebuild
+        // its instructions and guidance from this ask, even on a warm cache.
+        // Authorized prior exchanges are supplied separately by native_history.
+        let begins = matches!(opening.holder, Holder::Helper(_)) || if temporary { record.is_none() } else { !kept.established };
         let goes_on = record.as_ref().is_some_and(|old| !begins && !old.truthy("stale") && old.text("basis") == Some(&basis));
         if goes_on {
             held.used(&key);
@@ -840,6 +851,9 @@ impl TurnEngine {
                 renewed,
                 more: {
                     let mut more = Map::new();
+                    if has("helper") {
+                        more.put("helper", true);
+                    }
                     if bookkeeping.shared {
                         more.put("sharedChat", true);
                     }
@@ -1184,7 +1198,14 @@ impl Session {
             message.put("prompt", prompt);
         }
         let turn = self.open.turn.clone();
-        let params = json!({"sessionId": self.id(), "turn": turn.run_id, "message": message});
+        // Different asks on one worker session can share the leader's run id.
+        let wire_turn = if self.open.begun.native.get().is_some() && matches!(self.open.holder, Holder::Helper(_)) {
+            let id = turn.child_id.as_ref().ok_or_else(|| bk_base::Error::new("This teammate request is no longer active."))?;
+            self.open.begun.helper_turn.get_or_init(|| id.clone()).as_str()
+        } else {
+            &turn.run_id
+        };
+        let params = json!({"sessionId": self.id(), "turn": wire_turn, "message": message});
         let answer = self.engine.harness.call(call::SEND, params, turn.cancel.clone()).await.map_err(Failure::from);
         let sent: Sent = match answer {
             Ok(answer) => serde_json::from_value(answer).unwrap_or_default(),

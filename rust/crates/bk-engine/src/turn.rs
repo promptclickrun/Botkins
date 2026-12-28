@@ -617,12 +617,14 @@ impl TurnEngine {
         turn.state().finishing = true;
         turn.state().ended = true;
         turn.state().steer = None;
+        // Record the session used for this attempt, before writing its span.
+        // A failed reopen must not inherit an earlier attempt's resume flag.
+        turn.state().more.put("resumed", session.as_ref().map(|session| session.resumed));
         self.record_timing(ws, turn);
         ws.artifacts().turn_over(&turn.run_id);
         ws.children().turn_over(ws, turn);
         ws.asks.cancel(ws, Some(&turn.chat_id), false);
         let stopped = turn.state().stopped;
-        let resumed = session.as_ref().map(|session| session.resumed);
         if let Some(session) = session {
             if failed.is_some() {
                 session.abort().await;
@@ -630,9 +632,6 @@ impl TurnEngine {
             let widget = turn.run(&ws.read(), |run| run.extra.truthy("widgetId")).unwrap_or(false);
             let discard = widget || (!stopped && (failed.is_some() || again.is_some_and(|again: Again| !again.keeps_session)));
             session.close(discard).await;
-        }
-        if let Some(resumed) = resumed {
-            turn.state().more.put("resumed", resumed);
         }
         let over = again.is_none() && !ws.is_closing();
         if stopped || over {

@@ -102,6 +102,9 @@ impl Route<'_> {
             Wire::ChatCompletions => (self.client.post(format!("{base}/chat/completions")).json(&chat::request(body)?), Decoder::Chat(Default::default())),
             Wire::AnthropicMessages => {
                 let mut request = anthropic::request(body)?;
+                if matches!(self.source.as_str(), "botkins-claude" | "botkins-copilot-claude") {
+                    anthropic::mark_prefixes(&mut request);
+                }
                 if let Some(max) = self.max_tokens.filter(|n| *n > 0) {
                     request["max_tokens"] = json!(max.min(request["max_tokens"].as_u64().unwrap_or(max)));
                 }
@@ -274,7 +277,7 @@ impl Session {
                     host.note_heard(&self.id).await;
                     let resumed = spec.established || spec.has_replies || spec.more.get("nativeHistoryRequired").and_then(Value::as_bool) == Some(true);
                     let asking = bk_base::now_ms();
-                    let snapshot = host.workspace.native_history(&self.id, resumed, cancel).await?;
+                    let snapshot = host.workspace.native_history_for_turn(&self.id, &params.turn, resumed, cancel).await?;
                     let received = bk_base::now_ms();
                     if snapshot.access.is_none() && (spec.more.get("sharedChat") == Some(&Value::Bool(true)) || spec.sources_only || spec.bot_id.is_none()) {
                         return Err(Failure::new("Could not verify the conversation's current audience."));
@@ -380,6 +383,11 @@ impl Session {
                 result = self.sample(&route, compacted.as_ref().unwrap_or(&body)) => result?,
             };
             compactor.observe(&response);
+            // A helper's delegation can end while the provider streams. Never
+            // run its next action or return its answer on a stale grant.
+            if spec.more.get("helper") == Some(&Value::Bool(true)) {
+                host.workspace.validate_native(&self.id, access.as_deref(), cancel).await?;
+            }
             let calls = router.calls(&items, &mut seen)?;
             self.received("session.step.ended", &step_usage(&response, !calls.is_empty()), false).await;
             let input = body["input"].as_array_mut().expect("Responses input is an array");

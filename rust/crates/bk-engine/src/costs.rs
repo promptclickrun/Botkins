@@ -17,8 +17,28 @@ use bk_talk::tool_schema_size::{ContextBreakdown, enrich_usage_breakdown};
 use crate::{TurnEngine, holder::HARNESS};
 
 /// The phases of a turn's start, in the order it reaches them.
-const PHASES: [&str; 11] =
-    ["mcp", "opened", "sent", "host", "session", "historyRequested", "historyReceived", "contextReady", "request", "response", "firstToken"];
+const PHASES: [&str; 20] = [
+    "modelChecked",
+    "holderReady",
+    "mcp",
+    "sourcesReady",
+    "toolsListed",
+    "toolsPrepared",
+    "promptReady",
+    "specReady",
+    "opening",
+    "opened",
+    "sent",
+    "host",
+    "session",
+    "historyRequested",
+    "historyReceived",
+    "contextReady",
+    "request",
+    "response",
+    "firstToken",
+    "firstText",
+];
 
 /// The cache windows in the workspace's database.
 pub(crate) struct CacheTable(Arc<Store>);

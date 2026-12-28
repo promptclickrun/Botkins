@@ -90,6 +90,9 @@ pub struct Session {
     /// Held while it is settled what a compaction keeps: requests of one chat can come at the same time.
     pub(crate) settling: tokio::sync::Mutex<()>,
     pub(crate) state: Mutex<State>,
+    // A warm session keeps the same directory capability, including across reopen.
+    #[cfg(target_os = "linux")]
+    native_root: std::sync::OnceLock<Outcome<Arc<std::fs::File>>>,
 }
 
 pub struct State {
@@ -138,6 +141,7 @@ pub struct State {
     /// How many permission and question cards are open.
     pub open_cards: usize,
     pub mcp_grants: Vec<(String, Instant)>,
+    pub(crate) helper_routes: Vec<crate::mcp_relay::HelperRoute>,
     pub scrubber: Option<((u64, usize, usize), Arc<Scrubber>)>,
     pub secrets_version: u64,
     pub send_timing: std::collections::HashSet<String>,
@@ -169,6 +173,8 @@ impl Session {
             work: tokio::sync::Mutex::new(()),
             steering: tokio::sync::Mutex::new(()),
             settling: tokio::sync::Mutex::new(()),
+            #[cfg(target_os = "linux")]
+            native_root: Default::default(),
             state: Mutex::new(State {
                 spec: None,
                 engine: None,
@@ -204,6 +210,7 @@ impl Session {
                 plan_set: false,
                 open_cards: 0,
                 mcp_grants: Vec::new(),
+                helper_routes: Vec::new(),
                 scrubber: None,
                 secrets_version: 0,
                 send_timing: Default::default(),
@@ -227,6 +234,31 @@ impl Session {
         self.host.upgrade().ok_or_else(|| Failure::new(format!("{BRAND} is stopping.")))
     }
 
+    pub(crate) fn native_helper(&self) -> bool {
+        self.host.upgrade().is_some_and(|host| host.rust_loop.is_some())
+            && self.lock().spec.as_ref().is_some_and(|spec| spec.more.get("helper") == Some(&Value::Bool(true)))
+    }
+
+    /// Never borrow another ask's credential on a reused helper session id.
+    async fn mcp_auth(&self, host: &Host, request: &Value) -> Outcome<Value> {
+        if !self.native_helper() {
+            return host.workspace.mcp_auth(&self.id, request).await;
+        }
+        let current = || {
+            let state = self.lock();
+            let turn = state.live.turn.as_ref()?;
+            (!state.closed && !state.stop_requested && !turn.interrupted && !turn.ended && !turn.cancel.is_cancelled())
+                .then(|| (turn.id.clone(), turn.cancel.clone()))
+        };
+        let denied = || Failure::new("This teammate request is no longer active.");
+        let (id, cancel) = current().ok_or_else(denied)?;
+        let answer = host.workspace.mcp_auth_for_turn(&self.id, &id, request, &cancel).await?;
+        if current().is_none_or(|(now, _)| now != id) {
+            return Err(denied());
+        }
+        Ok(answer)
+    }
+
     /// A token for a server whose sign-in renews, from the person's sign-in, if this session still uses that server.
     pub async fn sign_in(&self, name: &str, url: &Value, server_id: &Value, reason: &str, rejected: Option<&str>) -> Option<crate::mcp_relay::Token> {
         let admitted = || {
@@ -245,7 +277,7 @@ impl Session {
         if let Some(rejected) = rejected.filter(|token| !token.is_empty()) {
             request["rejectedAccessToken"] = json!(rejected);
         }
-        let answer = host.workspace.mcp_auth(&self.id, &request).await.ok()?;
+        let answer = self.mcp_auth(&host, &request).await.ok()?;
         if !admitted() {
             return None;
         }
@@ -421,10 +453,23 @@ impl Session {
     }
 
     /// Looks up what the harness adds to the bot's instructions, for this use of the session.
-    pub(crate) async fn look_up_added(&self) {
+    pub(crate) async fn look_up_added(self: &Arc<Self>) {
         let Some(spec) = self.spec() else { return };
         let (folder, coding) = (std::path::PathBuf::from(&spec.folder), spec.coding);
-        let guidance = tokio::task::spawn_blocking(move || bk_prompt::project_context(&folder, coding)).await.unwrap_or_default();
+        #[cfg(target_os = "linux")]
+        let native = (!spec.sources_only && self.host.upgrade().is_some_and(|host| host.rust_loop.is_some())).then(|| self.clone());
+        let guidance = tokio::task::spawn_blocking(move || {
+            #[cfg(target_os = "linux")]
+            if let Some(session) = native
+                && !session.pin_native_workspace(&folder)
+            {
+                // Never refresh the chat's instructions from a retargeted workspace.
+                return String::new();
+            }
+            bk_prompt::project_context(&folder, coding)
+        })
+        .await
+        .unwrap_or_default();
         let mode = if spec.unattended {
             "unattended"
         } else if spec.autonomous {
@@ -757,7 +802,7 @@ impl Session {
                 && let Some(host) = &host
             {
                 let request = json!({"server": name, "url": server.get("url"), "reason": "initial"});
-                if let Ok(token) = host.workspace.mcp_auth(&self.id, &request).await
+                if let Ok(token) = self.mcp_auth(host, &request).await
                     && let Some(access) = token.get("accessToken").and_then(Value::as_str)
                 {
                     let kind = token.get("tokenType").and_then(Value::as_str).filter(|kind| !kind.is_empty()).unwrap_or("Bearer");
@@ -774,7 +819,12 @@ impl Session {
                 && server.get("url").and_then(Value::as_str).is_some_and(|url| !url.is_empty())
                 && server.get("type").and_then(Value::as_str).unwrap_or("http") == "http";
             if renews && let Some(host) = &host {
-                server = host.sign_in.route(self, name, &server).await.unwrap_or(server);
+                match host.sign_in.route(self, name, &server).await {
+                    Ok(routed) => server = routed,
+                    // A helper must never fall back to a direct URL when its private relay lease fails.
+                    Err(_) if self.native_helper() => continue,
+                    Err(_) => {}
+                }
             }
             out.insert(name.clone(), server);
         }
@@ -1276,6 +1326,7 @@ impl Session {
             state.live.emit_usage(&ctx);
             stopped |= state.stop_requested || stop.is_cancelled();
             let turn = state.live.turn.take();
+            state.helper_routes.clear();
             state.native_inbox = None;
             state.sending = false;
             state.used = Instant::now();
@@ -2450,6 +2501,7 @@ impl Session {
                 state.filtered.clear();
                 state.filtered_order.clear();
                 state.mcp_grants.clear();
+                state.helper_routes.clear();
                 state.mcp_resolved.clear();
                 state.mcp_secrets.clear();
                 state.mcp_listings.clear();
@@ -2496,6 +2548,7 @@ impl Session {
                 return;
             }
             state.closed = true;
+            state.helper_routes.clear();
             state.parked = None;
             (state.engine.take(), state.endpoint.take(), state.spec.as_ref().is_some_and(|spec| spec.temporary), state.spec.is_some())
         };

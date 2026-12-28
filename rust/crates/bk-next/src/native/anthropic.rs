@@ -147,6 +147,27 @@ pub(super) fn request(body: &Value) -> Outcome<Value> {
     Ok(out)
 }
 
+/// Explicit Messages breakpoints for the managed providers. The gateway
+/// replaces the system placeholder, sorts and filters tools, and applies
+/// the configured TTL. Do not mark signed reasoning or mutate stored history.
+pub(super) fn mark_prefixes(request: &mut Value) {
+    let mark = || json!({"type":"ephemeral"});
+    if let Some(last) = request.get_mut("tools").and_then(Value::as_array_mut).and_then(|v| v.last_mut()) {
+        last["cache_control"] = mark();
+    }
+    if request["system"].as_str().is_some_and(|text| !text.is_empty()) {
+        let system = request["system"].take();
+        request["system"] = json!([{"type":"text","text":system,"cache_control":mark()}]);
+    }
+    if let Some(last) = request.get_mut("messages").and_then(Value::as_array_mut).and_then(|v| v.last_mut())
+        && last["role"] == "user"
+        && let Some(part) = last["content"].as_array_mut().and_then(|v| v.last_mut())
+        && (part["type"] == "tool_result" || part["type"] == "image" || part["type"] == "text" && part["text"].as_str().is_some_and(|s| !s.is_empty()))
+    {
+        part["cache_control"] = mark();
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Decoder {
     sse: Sse,
@@ -466,6 +487,29 @@ mod tests {
                 ]}
             ])
         );
+    }
+
+    #[test]
+    fn cache_marks_cover_the_stable_catalog_and_only_the_last_complete_user_block() {
+        let mut request = json!({
+            "tools":[{"name":"b"},{"name":"a"}],
+            "system":"trusted-placeholder",
+            "messages":[
+                {"role":"user","content":[{"type":"text","text":"prior"}]},
+                {"role":"assistant","content":[{"type":"thinking","thinking":"private","signature":"signed"}]},
+                {"role":"user","content":[{"type":"tool_result","tool_use_id":"a"},{"type":"tool_result","tool_use_id":"b"}]}
+            ]
+        });
+        let before = request.clone();
+        mark_prefixes(&mut request);
+        assert_eq!(request["system"][0]["text"], "trusted-placeholder");
+        assert_eq!(request["messages"][0], before["messages"][0]);
+        assert_eq!(request["messages"][1], before["messages"][1]);
+        assert_eq!(request["tools"][0], before["tools"][0]);
+        assert_eq!(request["messages"][2]["content"][0], before["messages"][2]["content"][0]);
+        for block in [&request["system"][0], &request["tools"][1], &request["messages"][2]["content"][1]] {
+            assert_eq!(block["cache_control"], json!({"type":"ephemeral"}));
+        }
     }
 
     #[test]

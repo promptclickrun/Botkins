@@ -177,14 +177,14 @@ async fn coding_keeps_questions_and_delegation_direct_and_opens_other_schemas_by
         tools.push(Tool::new(name, description, parameters, |used| async move { Ok(Answer::Json(used.args)) }).family(family));
     }
     let prepared = world.ws.policy().prepare(&world.ws, &turn, "pip", tools, &ServersReady::default(), None);
-    assert_eq!(names(&prepared.exposed), ["ask_person", "subagent_run", "tool_search", "tool_get", "tool_call"]);
-    assert!(prepared.deferred_line.contains("memory_read"));
+    assert_eq!(names(&prepared.exposed), ["ask_person", "memory_read", "memory_save", "subagent_run", "tool_search", "tool_get", "tool_call"]);
+    assert!(!prepared.deferred_line.contains("memory_read"));
     assert!(prepared.deferred_line.contains("render_ui"));
     assert!(!prepared.deferred_line.contains("payment_pay"));
     let found = json_of(run_tool(&world, &turn, &prepared.exposed, "tool_search", json!({"query": "interactive checklist"})).await.expect("found"));
     assert_eq!(found.at("results")[0].at("name"), "render_ui");
-    let found = json_of(run_tool(&world, &turn, &prepared.exposed, "tool_search", json!({"query": "remember something"})).await.expect("found"));
-    assert_eq!(found.at("results")[0].at("name"), "memory_save");
+    let found = json_of(run_tool(&world, &turn, &prepared.exposed, "tool_search", json!({"query": "wiki page"})).await.expect("found"));
+    assert!(found.list("results").iter().any(|item| item["name"] == "wiki_read"));
     let got = json_of(run_tool(&world, &turn, &prepared.exposed, "tool_get", json!({"name": "render_ui"})).await.expect("schema"));
     assert_eq!(got.at("parameters"), &schema);
     let args = json!({"name": "render_ui", "args": {"layout": {"id": "abc"}}});
@@ -192,26 +192,36 @@ async fn coding_keeps_questions_and_delegation_direct_and_opens_other_schemas_by
     assert_eq!(json_of(ran), *args.at("args"));
     call(&world, "setBotToolPolicy", vec![json!("pip"), json!("a2ui"), json!("off")]).await.expect("revoked");
     assert!(run_tool(&world, &turn, &prepared.exposed, "tool_call", args).await.expect_err("blocked").contains("off"));
+    assert!(run_tool(&world, &turn, &prepared.exposed, "tool_get", json!({"name":"render_ui"})).await.expect_err("revoked schema").contains("off"));
+    let found = json_of(run_tool(&world, &turn, &prepared.exposed, "tool_search", json!({"query":"*","family":"a2ui"})).await.expect("searched"));
+    assert_eq!(found["family_total"], 0);
+    assert_eq!(found["results"], json!([]));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn only_native_coding_with_automatic_loading_changes_the_defaults() {
+async fn compact_defaults_are_limited_to_botkins_with_deferred_loading() {
     let world = world(vec![chat(json!({}))], vec![run_of(json!({}))]);
     let turn = turn_of(&world, "r1");
-    for (runner, coding, loading, choice) in [
-        ("grok", true, "auto", json!({"provider": "grok"})),
-        ("botkins", true, "auto", json!({"provider": "codex"})),
-        ("botkins", true, "auto", json!({"source": "botkins-chatgpt"})),
-        ("botkins", true, "auto", json!({"provider": " ", "source": "botkins-codex"})),
-        ("botkins", true, "auto", json!({})),
-        ("botkins", false, "auto", json!({"provider": "openai-api"})),
-        ("botkins", true, "deferred", json!({"provider": "openai-api"})),
-        ("botkins", true, "always", json!({"provider": "openai-api"})),
+    for (runner, coding, loading, choice, compact) in [
+        ("grok", true, "auto", json!({"provider": "grok"}), false),
+        ("botkins", true, "auto", json!({"provider": "codex"}), true),
+        ("botkins", true, "auto", json!({"source": "botkins-chatgpt"}), true),
+        ("botkins", true, "auto", json!({"provider": " ", "source": "botkins-codex"}), true),
+        ("botkins", true, "auto", json!({}), false),
+        ("botkins", false, "auto", json!({"provider": "openai-api"}), true),
+        ("botkins", true, "deferred", json!({"provider": "openai-api"}), true),
+        ("botkins", false, "deferred", json!({"provider": "chatgpt"}), true),
+        ("botkins", true, "always", json!({"provider": "openai-api"}), false),
     ] {
         turn.state().more.put("route", json!({"runner": runner, "coding": coding, "choice": choice}));
         world.ws.write().settings_mut().put("toolLoading", loading);
         let prepared = prepare(&world, &turn);
-        assert_eq!(names(&prepared.always), ["memory_read", "memory_save", "wiki_search", "wiki_read"]);
+        if compact {
+            assert_eq!(names(&prepared.always), ["memory_read", "memory_save"]);
+            assert!(prepared.deferred_line.contains("wiki_read"));
+        } else {
+            assert_eq!(names(&prepared.always), ["memory_read", "memory_save", "wiki_search", "wiki_read"]);
+        }
         assert_eq!(prepared.mode == "all", loading == "always");
     }
     world.ws.write().settings_mut().put("toolLoading", "auto");
@@ -230,14 +240,15 @@ async fn coding_respects_explicit_preferences_and_preserves_a_resumed_sessions_l
     call(&world, "setBotToolPolicy", vec![json!("pip"), json!("memory_read"), json!("always")]).await.expect("tool choice");
     call(&world, "setBotToolPolicy", vec![json!("pip"), json!("wiki_search"), json!("off")]).await.expect("off");
     let fresh = prepare(&world, &turn);
-    assert_eq!(names(&fresh.always), ["memory_read", "wiki_read"]);
+    assert_eq!(names(&fresh.always), ["memory_read", "memory_save", "wiki_read"]);
     assert!(!fresh.deferred_line.contains("wiki_search"));
     let mut loading = bk_core::Loading::default();
-    loading.kept.put("memory_save", "always");
+    loading.kept.put("memory_save", "deferred");
     loading.kept.put("wiki_read", "deferred");
     loading.kept.put("wiki_search", "always");
     let resumed = world.ws.policy().prepare(&world.ws, &turn, "pip", candidates(&world, &turn), &ServersReady::default(), Some(&loading));
-    assert_eq!(names(&resumed.always), ["memory_read", "memory_save"]);
+    assert_eq!(names(&resumed.always), ["memory_read"]);
+    assert!(names(&resumed.deferred).contains(&"memory_save"));
     assert!(names(&resumed.deferred).contains(&"wiki_read"));
     assert!(!names(&resumed.deferred).contains(&"wiki_search"));
 }
@@ -543,4 +554,100 @@ async fn a_computer_drivers_call_is_counted_and_no_other() {
     run_tool(&world, &turn, &prepared.exposed, "board_list", json!({})).await.expect("it ran");
     let who = json!({"botId": "pip", "chatId": "c1"});
     assert_eq!(*counts.0.lock(), [("computer".to_owned(), "computer_apps".to_owned(), Some(json!({"ok": true})), who)]);
+}
+
+/// A controlled workspace catalog. Use the shipped A2UI definition, the real
+/// bridge, and small stand-ins for the other defaults. Native file and shell
+/// tools are added independently by the harness, outside this measurement.
+#[tokio::test(flavor = "multi_thread")]
+async fn compact_catalog_preserves_full_schemas_and_stable_discovery() {
+    let world = world(vec![chat(json!({}))], vec![run_of(json!({}))]);
+    let turn = turn_of(&world, "r1");
+    let mut tools = candidates(&world, &turn);
+    for name in [
+        "memory_search",
+        "memory_forget",
+        "memory_explain",
+        "people_read",
+        "proactive_rule",
+        "proactive_trace",
+        "note_list",
+        "note_add",
+        "note_resolve",
+        "session_search",
+        "how_to_botkins",
+        "ask_user",
+        "ask_person",
+        "react",
+        "emote",
+        "render_card",
+        "side_pane_show",
+        "ask_teammate",
+        "subagent_run",
+        "task_create",
+        "task_list",
+    ] {
+        let family = bk_tools::families::family_for_tool(Some(name), None, None);
+        tools.push(Tool::new(name, name, json!({"type":"object","properties":{}}), |used| async move { Ok(Answer::Json(used.args)) }).about("family", family));
+    }
+    let cards: Value = serde_json::from_str(include_str!("../../bk-cards/data/a2ui-tools.json")).unwrap();
+    let card = &cards["render_ui"];
+    let mut ui =
+        Tool::new("render_ui", card.text("description").unwrap(), card["parameters"].clone(), |used| async move { Ok(Answer::Json(used.args)) }).family("a2ui");
+    for key in ["shortDescription", "fullDescription", "fullParameters", "inputExamples"] {
+        ui = ui.about(key, card[key].clone());
+    }
+    tools.push(ui);
+    let list = |tools| world.ws.policy().prepare(&world.ws, &turn, "pip", tools, &ServersReady::default(), None);
+    // Without a resolved Botkins route, the original default list is used.
+    let before = list(tools.clone());
+    turn.state().more.put("route", json!({"runner":"botkins","coding":true,"choice":{"provider":"codex"}}));
+    let after = list(tools.clone());
+    tools.reverse();
+    let again = list(tools);
+    assert_eq!(names(&after.exposed), names(&again.exposed));
+    assert_eq!(after.deferred_line, again.deferred_line);
+    assert_eq!(
+        names(&after.exposed),
+        [
+            "ask_person",
+            "ask_teammate",
+            "ask_user",
+            "emote",
+            "memory_read",
+            "memory_save",
+            "memory_search",
+            "react",
+            "subagent_run",
+            "tool_search",
+            "tool_get",
+            "tool_call"
+        ]
+    );
+    assert_eq!(before.always.len() + before.deferred.len(), after.always.len() + after.deferred.len());
+    // bk-gateway's tool_schema estimate sums the serialized UTF-16 lengths
+    // of the tool objects and rounds characters / 4. Not provider usage.
+    let estimate = |cards: &[Tool]| {
+        let chars = cards
+            .iter()
+            .map(|tool| {
+                bk_base::js::len(&bk_base::js::stringify(&json!({
+                    "type":"function", "name":format!("botkins_{}",tool.name), "description":tool.description,"parameters":tool.parameters,"strict":false
+                })))
+            })
+            .sum::<usize>();
+        (cards.len(), chars, (chars + 2) / 4)
+    };
+    let prior = estimate(&before.exposed);
+    let current = estimate(&after.exposed);
+    eprintln!("Workspace cards, characters, estimated schema tokens: {prior:?} -> {current:?}");
+    assert_eq!((prior.0, current.0), (29, 12));
+    assert!(current.1 * 2 < prior.1);
+    let keywords = json!({"query":"render_ui"});
+    let found = json_of(run_tool(&world, &turn, &after.exposed, "tool_search", keywords).await.unwrap());
+    assert_eq!(found["results"][0]["name"], "render_ui");
+    let details = json_of(run_tool(&world, &turn, &after.exposed, "tool_get", json!({"name":"render_ui"})).await.unwrap());
+    assert_eq!(details["description"], card["fullDescription"]);
+    assert_eq!(details["parameters"], card["fullParameters"]);
+    assert_eq!(details["input_examples"], card["inputExamples"]);
 }

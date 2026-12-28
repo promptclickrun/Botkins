@@ -16,7 +16,7 @@ use crate::{
     decide::{Ask, Listing, Lookup, Scene, Task, evaluate, policy_for},
     families::{Catalog, family_for_tool, resolve_bot_tool_setting},
     scope::is_tool_verified_read_only,
-    search::{BRIDGE_TOOL_NAMES, deferred_prompt_line, recent_tools_for_run, resolve_deferral_mode, tool_loading_field, tool_loading_for},
+    search::{BRIDGE_TOOL_NAMES, deferred_prompt_line, recent_tools_for_run, resolve_deferral_mode, tool_loading_for},
     summary::locale_compare,
     tools::{Reads, Tools},
     view::view,
@@ -28,15 +28,13 @@ const HARNESS_READS: [&str; 7] = ["read", "glob", "grep", "list", "webfetch", "w
 /// The harness Botkins runs its own turns on.
 const HARNESS: &str = "botkins";
 
-/// In a native coding session these shipped defaults can be named in the prompt and opened
-/// through the bridge. Questions, reactions and delegation still have direct tools.
-const CODING_ON_DEMAND: &[&str] = &[
+/// Name these less frequent built-ins in the prompt and load their full
+/// schemas on demand. The native coding tools, memory read/search/save,
+/// questions, reactions and delegation stay directly callable.
+const ON_DEMAND_DEFAULTS: &[&str] = &[
     "how_to_botkins",
     "memory_explain",
     "memory_forget",
-    "memory_read",
-    "memory_save",
-    "memory_search",
     "note_add",
     "note_list",
     "note_resolve",
@@ -53,20 +51,15 @@ const CODING_ON_DEMAND: &[&str] = &[
     "wiki_search",
 ];
 
-fn coding_defaults(turn: &Turn, state: &State, task: &Task) -> bool {
-    if task.plugin_tools.is_some() || tool_loading_field(state.settings().at("toolLoading")) != "auto" {
+fn compact_defaults(turn: &Turn, state: &State, task: &Task) -> bool {
+    if task.plugin_tools.is_some() || tool_loading_for(state.settings(), HARNESS) != "deferred" {
         return false;
     }
+    // A ChatGPT plan and a separately signed-in Codex can both use this
+    // bridge. The workspace picks the tool list before sign-in is resolved.
     let held = turn.state();
     let route = held.more.at("route");
-    if !route.yes("coding") || route.text("runner") != Some(HARNESS) {
-        return false;
-    }
-    // Codex can claim the session after this listing, depending on the sign-in. Mirror
-    // bk_codex's owner lookup, including older sessions that only identify the connection.
-    let named = |key: &str| route.at("choice").text(key).map(str::trim).filter(|value| !value.is_empty());
-    let Some(owner) = named("provider").or_else(|| named("source")) else { return false };
-    !matches!(owner.strip_prefix("botkins-").unwrap_or(owner), "codex" | "chatgpt")
+    route.text("runner") == Some(HARNESS) && ["provider", "source"].iter().any(|key| route.at("choice").text(key).is_some_and(|value| !value.trim().is_empty()))
 }
 
 /// Ordinary chat turns pin nothing. For scheduled and task turns keep only the latest matching
@@ -263,7 +256,7 @@ impl Policy for ToolPolicy {
         self.tools.ensure_probed(ws);
         let state = ws.snapshot();
         let task = Task::of(turn);
-        let coding = coding_defaults(turn, &state, &task);
+        let compact = compact_defaults(turn, &state, &task);
         let direct: HashSet<&str> = servers.tools.iter().map(|tool| tool.name.as_str()).collect();
         let mut all = Vec::new();
         let (mut always, mut deferred) = (Vec::new(), Vec::new());
@@ -294,7 +287,7 @@ impl Policy for ToolPolicy {
                     Some("deferred") => false,
                     _ if pinned.contains(name) => true,
                     _ if decision == "deferred" => false,
-                    _ if coding && !server && CODING_ON_DEMAND.contains(&name.as_str()) => {
+                    _ if compact && !server && ON_DEMAND_DEFAULTS.contains(&name.as_str()) => {
                         let family = family_for_tool(Some(name), Some(&shown), None);
                         resolve_bot_tool_setting(&listing.bot, name, &family, Some(&listing.host)).source != "default"
                     }
@@ -339,6 +332,11 @@ impl Policy for ToolPolicy {
             return PreparedTools { mode: "all", always, deferred, exposed, deferred_line: String::new() };
         }
 
+        if compact {
+            // Tool sources may enumerate the same cards in different orders.
+            // The bridge always follows the stable direct prefix.
+            always.sort_by(|a, b| a.name.cmp(&b.name));
+        }
         let mut names: Vec<String> = servers.deferred.clone();
         names.extend(deferred.iter().filter_map(|tool| tool.about.text("mcpServer").filter(|name| !name.is_empty()).map(str::to_owned)));
         let mut unique: Vec<String> = Vec::new();
@@ -353,8 +351,8 @@ impl Policy for ToolPolicy {
         let bridge = bridge_tools(ws, &self.tools, turn, bot, &all, &deferred);
         let items: Vec<Value> = families.into_iter().map(Value::String).collect();
         let exposed = direct_all(&always).into_iter().chain(bridge).collect();
-        let named = if coding {
-            CODING_ON_DEMAND.iter().copied().filter(|name| deferred.iter().any(|tool| tool.name == *name)).collect::<Vec<_>>()
+        let named = if compact {
+            ON_DEMAND_DEFAULTS.iter().copied().filter(|name| deferred.iter().any(|tool| tool.name == *name)).collect::<Vec<_>>()
         } else {
             Vec::new()
         };

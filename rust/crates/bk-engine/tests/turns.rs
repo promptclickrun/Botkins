@@ -76,6 +76,33 @@ fn tool(id: &str, name: &str) -> Vec<(&'static str, Value)> {
     ]
 }
 
+#[tokio::test]
+async fn timing_records_the_current_session_and_separates_text_from_first_activity() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = start(folder.path(), &["c"], |_, _| {
+        let mut events = tool("t1", "shell");
+        events.push(delta("1", "Done."));
+        says("Done.").after(events)
+    });
+    let sent = host.send("c", "Look.");
+    sent.clone().finished().await.unwrap();
+    let run = host.run(&sent);
+    let timing = run.extra.at("timing");
+    for phase in ["modelChecked", "toolsPrepared", "promptReady", "opening", "firstToken", "firstText"] {
+        assert!(timing.has(phase), "{phase}: {timing}");
+    }
+    assert!(timing.whole("firstToken").unwrap() <= timing.whole("firstText").unwrap());
+    let path = std::fs::read_dir(host.ws.dir().join("spans"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.file_name().unwrap().to_string_lossy().starts_with("turn-timing-"))
+        .unwrap();
+    let line = std::fs::read_to_string(path).unwrap();
+    let span: Value = serde_json::from_str(line.trim()).unwrap();
+    assert_eq!(span.at("resumed"), &json!(false));
+    assert_eq!(span.at("phases"), timing);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_message_is_answered_and_its_run_says_how() {
     let folder = tempfile::tempdir().unwrap();

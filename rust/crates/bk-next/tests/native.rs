@@ -78,7 +78,7 @@ impl Replay {
         let app = Router::new().route(path, post(respond));
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let connection = Connection {
-            name: "chatgpt".into(),
+            name: path.strip_prefix("/botkins/c/").unwrap().split('/').next().unwrap().into(),
             display: None,
             wire: Some(wire),
             path: "/chatgpt/s/chat".into(),
@@ -180,31 +180,46 @@ async fn receipts_precede_continuation_and_tool_and_stream_secrets_stay_hidden()
 
 #[tokio::test]
 async fn messages_wire_continues_with_the_matching_tool_result() {
-    let replay = Replay::start_wire(Wire::AnthropicMessages, "/botkins/c/chatgpt/v1/messages", |step, body| {
-        let (block, reason) = if step == 1 {
-            let probe = body["tools"].as_array().unwrap().iter().find(|t| t["name"].as_str().is_some_and(|n| n.ends_with("_probe"))).unwrap();
-            (json!({"type":"tool_use","id":"call1","name":probe["name"],"input":{}}), "tool_use")
-        } else {
-            (json!({"type":"text","text":"Done."}), "end_turn")
-        };
-        vec![
-            json!({"type":"message_start","message":{"model":"m1","role":"assistant","content":[],"usage":{"input_tokens":12,"output_tokens":1}}}),
-            json!({"type":"content_block_start","index":0,"content_block":block}),
-            json!({"type":"content_block_stop","index":0}),
-            json!({"type":"message_delta","delta":{"stop_reason":reason},"usage":{"output_tokens":6}}),
-            json!({"type":"message_stop"}),
-        ]
-    })
-    .await;
-    let rig = &replay.rig;
-    *rig.workspace.on_tool.lock().unwrap() = Some(Box::new(|_| ToolAnswer { content: vec![json!({"type":"text","text":"Ready"})], is_error: false }));
-    rig.open_spec(replay.spec()).await;
-    let sent = rig.send("chat", "t1", "Check the result.").await.unwrap();
-    assert_eq!(sent.text, "Done.");
-    let requests = replay.requests();
-    assert_eq!(requests.len(), 2);
-    let reply = requests[1]["messages"].as_array().unwrap().last().unwrap();
-    assert_eq!(reply["content"][0], json!({"type":"tool_result","tool_use_id":"call1","content":"Ready"}));
+    for source in ["chatgpt", "botkins-claude", "botkins-copilot-claude"] {
+        let replay = Replay::start_wire(Wire::AnthropicMessages, &format!("/botkins/c/{source}/v1/messages"), |step, body| {
+            let (block, reason) = if step == 1 {
+                let probe = body["tools"].as_array().unwrap().iter().find(|t| t["name"].as_str().is_some_and(|n| n.ends_with("_probe"))).unwrap();
+                (json!({"type":"tool_use","id":"call1","name":probe["name"],"input":{}}), "tool_use")
+            } else {
+                (json!({"type":"text","text":"Done."}), "end_turn")
+            };
+            vec![
+                json!({"type":"message_start","message":{"model":"m1","role":"assistant","content":[],"usage":{"input_tokens":12,"output_tokens":1}}}),
+                json!({"type":"content_block_start","index":0,"content_block":block}),
+                json!({"type":"content_block_stop","index":0}),
+                json!({"type":"message_delta","delta":{"stop_reason":reason},"usage":{"output_tokens":6}}),
+                json!({"type":"message_stop"}),
+            ]
+        })
+        .await;
+        let rig = &replay.rig;
+        *rig.workspace.on_tool.lock().unwrap() = Some(Box::new(|_| ToolAnswer { content: vec![json!({"type":"text","text":"Ready"})], is_error: false }));
+        let mut spec = replay.spec();
+        spec.model.insert("source".into(), json!(source));
+        rig.open_spec(spec).await;
+        let sent = rig.send("chat", "t1", "Check the result.").await.unwrap();
+        assert_eq!(sent.text, "Done.");
+        let requests = replay.requests();
+        assert_eq!(requests.len(), 2);
+        let reply = requests[1]["messages"].as_array().unwrap().last().unwrap();
+        let result = &reply["content"][0];
+        assert_eq!(result["type"], "tool_result");
+        assert_eq!(result["tool_use_id"], "call1");
+        assert_eq!(result["content"], "Ready");
+        for body in &requests {
+            let tool = body["tools"].as_array().unwrap().last().unwrap();
+            let user = body["messages"].as_array().unwrap().last().unwrap();
+            let part = user["content"].as_array().unwrap().last().unwrap();
+            for block in [tool, &body["system"][0], part] {
+                assert_eq!(block["cache_control"].as_object().is_some(), source != "chatgpt", "{source} {block}");
+            }
+        }
+    }
 }
 
 #[tokio::test]

@@ -80,3 +80,58 @@ async fn prior_expiry_cannot_evict_a_newer_park() {
     assert!(first.is_closed());
     assert!(rig.host.session("chat").is_none());
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn native_workspace_keeps_its_directory_when_an_alias_is_retargeted() {
+    use std::{fs, os::unix::fs::symlink};
+    let replay = Replay::start(|step, _| match step {
+        1 | 5 => tool("read", json!({"filePath":"note"})),
+        3 => tool("write", json!({"filePath":"new","content":"changed"})),
+        _ => answer("Done", "."),
+    })
+    .await;
+    let rig = &replay.rig;
+    let mut spec = replay.spec();
+    let base = rig.dir.path();
+    let original = base.join("work");
+    let other = base.join("other");
+    let alias = base.join("alias");
+    fs::create_dir(&other).unwrap();
+    fs::write(original.join("note"), "original").unwrap();
+    fs::write(other.join("note"), "outside-workspace").unwrap();
+    fs::write(original.join("AGENTS.md"), "original-instructions").unwrap();
+    fs::write(other.join("AGENTS.md"), "outside-workspace").unwrap();
+    symlink(&original, &alias).unwrap();
+    spec.folder = alias.to_string_lossy().into_owned();
+    spec.coding = true;
+    let opened = rig.open_spec(spec.clone()).await;
+    assert!(opened["added"]["guidance"].as_str().unwrap().contains("original-instructions"));
+    let first = rig.host.session("chat").unwrap();
+    rig.send("chat", "a", "Read the note.").await.unwrap();
+    let output = |index: usize| replay.requests()[index]["input"].as_array().unwrap().last().unwrap()["output"].as_str().unwrap().to_owned();
+    assert!(output(1).contains("original"));
+
+    // Redirect the selected path during the approval for the second call.
+    let replacement = base.join("replacement");
+    symlink(&other, &replacement).unwrap();
+    *rig.workspace.on_permission.lock().unwrap() = Some(Box::new(move |_| {
+        fs::rename(&replacement, &alias).unwrap();
+        json!({"allow":true})
+    }));
+    rig.send("chat", "b", "Create the file.").await.unwrap();
+    assert!(output(3).contains("workspace directory changed"));
+    assert!(!original.join("new").exists());
+    assert!(!other.join("new").exists());
+
+    *rig.workspace.on_permission.lock().unwrap() = None;
+    rig.call(call::CLOSE, json!({"sessionId":"chat"})).await.unwrap();
+    spec.established = true;
+    spec.has_replies = true;
+    let reopened = rig.open_spec(spec).await;
+    assert!(!reopened.to_string().contains("outside-workspace"));
+    assert!(Arc::ptr_eq(&first, &rig.host.session("chat").unwrap()));
+    rig.send("chat", "c", "Read it again.").await.unwrap();
+    assert!(output(5).contains("workspace directory changed"));
+    assert!(!replay.requests().iter().any(|request| request.to_string().contains("outside-workspace")));
+}

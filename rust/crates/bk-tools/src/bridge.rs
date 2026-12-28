@@ -10,6 +10,7 @@
 //! tool is left out: Botkins' harness sends tools under its own names and finds them through these.
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
     sync::{
         Arc,
@@ -23,14 +24,15 @@ use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    prepare::decide,
+    decide::{Task, listing_policies, policy_for},
+    prepare::{decide, with_scene},
     scope::{is_tool_verified_read_only, raw_mcp_operation_name},
     search::{
         BRIDGE_TOOL_NAMES, MAX_BATCH_CALLS, MAX_PARALLEL_READS, MAX_SEARCH_RESULTS, family_filter, full_tool_definition, matches_family_filter,
         mcp_unavailable, search_deferred_tools,
     },
     services::InnerEvents,
-    tools::Tools,
+    tools::{Reads, Tools},
     view::view,
 };
 
@@ -336,9 +338,31 @@ impl Bridge {
         self.turn_map.get(&self.offered_name(entry.text("name").unwrap_or_default())).is_some_and(|tool| parallel_read_tool(&view(tool)))
     }
 
-    fn search_counts(&self, results: Vec<Value>, family: &Value) -> Value {
+    // A host or bot setting may have changed since this turn was opened.
+    // Recheck once per search, before ranking or revealing any descriptions.
+    // Keep the original turn as the ceiling and borrow its catalog on the
+    // common path where no tool has been revoked.
+    fn searchable(&self) -> Cow<'_, [Value]> {
+        let state = self.ws.snapshot();
+        let task = Task::of(&self.turn);
+        with_scene(&self.ws, &state, &self.turn, &task, |scene| {
+            let reads = Reads { data: self.tools.data(), state: &state };
+            let listing = listing_policies(scene, &reads, &self.bot);
+            let family = |name: &str| Some(self.tools.tool_family_for(name, None));
+            let allowed = |tool: &Value| {
+                let name = tool.text("name").unwrap_or_default();
+                matches!(policy_for(scene, &reads, &self.bot, name, Some(tool), tool.text("family"), Some(&listing), &family), "always" | "deferred")
+            };
+            if self.deferred.iter().all(allowed) {
+                Cow::Borrowed(self.deferred.as_slice())
+            } else {
+                Cow::Owned(self.deferred.iter().filter(|tool| allowed(tool)).cloned().collect())
+            }
+        })
+    }
+
+    fn search_counts(&self, results: Vec<Value>, family: &Value, all: &[Value]) -> Value {
         let fam = family_filter(family);
-        let all = &self.deferred;
         let unavailable = match &fam {
             Some(fam) => {
                 let status = self.ws.get::<dyn crate::services::McpApps>().map(|apps| apps.search_status(&self.ws, &self.turn, &self.bot));
@@ -398,8 +422,10 @@ pub fn bridge_tools(ws: &Arc<Workspace>, tools: &Arc<Tools>, turn: &Arc<Turn>, b
                     let query = if used.args.at("query").is_null() { String::new() } else { js::string(used.args.at("query")) };
                     let family = used.args.at("family");
                     let index: &dyn crate::search::CatalogIndex = bridge.tools.data();
-                    let results = search_deferred_tools(Some(index), &bridge.deferred, &usage, &query, family, Some(MAX_SEARCH_RESULTS as f64));
-                    Ok(Answer::Json(bridge.search_counts(results, family)))
+                    bridge.check_active(&used.cancel)?;
+                    let visible = bridge.searchable();
+                    let results = search_deferred_tools(Some(index), &visible, &usage, &query, family, Some(MAX_SEARCH_RESULTS as f64));
+                    Ok(Answer::Json(bridge.search_counts(results, family, &visible)))
                 }
             },
         )

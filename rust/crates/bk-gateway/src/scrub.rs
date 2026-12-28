@@ -183,11 +183,12 @@ fn scrub_tools(body: &mut Value, dropped: &mut Vec<Dropped>, session: Option<&Se
     for tool in tools.iter_mut() {
         let holder = if tool.at("function").is_null() { Some(tool) } else { tool.get_mut("function") };
         let Some(holder) = holder else { continue };
-        let Some(mut description) = holder.text("description").map(str::to_owned) else { continue };
+        let Some(Value::String(description)) = holder.get_mut("description") else { continue };
         for sentence in TOOL_SENTENCES {
-            description = description.replacen(sentence, "", 1);
+            if let Some(at) = description.find(sentence) {
+                description.replace_range(at..at + sentence.len(), "");
+            }
         }
-        holder.put("description", description);
     }
     let last = tools.len().wrapping_sub(1);
     let marked: Vec<usize> = if api == Api::Messages {
@@ -222,7 +223,7 @@ fn scrub_tools(body: &mut Value, dropped: &mut Vec<Dropped>, session: Option<&Se
             moved = tools[last].get("cache_control").cloned();
         }
     }
-    let mut next: Vec<Value> = kept.iter().map(|at| tools[*at].clone()).collect();
+    let mut next: Vec<Value> = kept.iter().map(|at| tools[*at].take()).collect();
     if let Some(mark) = moved {
         if let Some(tool) = next.last_mut() {
             tool.put("cache_control", mark);

@@ -581,6 +581,20 @@ impl Owners {
     }
 }
 
+/// A native handoff owns its relay endpoint exclusively until the turn ends.
+pub(crate) struct HelperRoute {
+    relay: Weak<Relay>,
+    path: String,
+}
+
+impl Drop for HelperRoute {
+    fn drop(&mut self) {
+        if let Some(relay) = self.relay.upgrade() {
+            lock(&relay.routes).remove(&self.path);
+        }
+    }
+}
+
 /// A route and the sessions that use it.
 type Standing = (Arc<Route>, Arc<Owners>);
 
@@ -614,7 +628,10 @@ impl SignIn {
         // One route per folder too: sessions in other folders never share its approvals.
         let folder = session.spec().map(|spec| spec.folder).unwrap_or_default();
         let key = json!([folder, name, oauth_id, url, headers]).to_string();
-        let existing = lock(&self.routes).get(&key).cloned();
+        // Concurrent helpers can share a project folder but not a sign-in,
+        // callback address or grant. Their endpoints never enter the warm map.
+        let private = session.native_helper();
+        let existing = if private { None } else { lock(&self.routes).get(&key).cloned() };
         let (route, owners) = match existing {
             Some(found) if relay.holds(&found.0) => found,
             _ => {
@@ -626,7 +643,19 @@ impl SignIn {
                     take_grant: Some(grant_of(&owners, name)),
                     passthrough: true,
                 })?;
-                lock(&self.routes).insert(key, (route.clone(), owners.clone()));
+                if private {
+                    let lease = HelperRoute { relay: Arc::downgrade(&relay), path: route.path.clone() };
+                    let mut state = session.lock();
+                    if state.closed
+                        || state.stop_requested
+                        || state.live.turn.as_ref().is_none_or(|turn| turn.cancel.is_cancelled() || turn.ended || turn.interrupted)
+                    {
+                        return Err(Failure::new("This teammate request is no longer active."));
+                    }
+                    state.helper_routes.push(lease);
+                } else {
+                    lock(&self.routes).insert(key, (route.clone(), owners.clone()));
+                }
                 (route, owners)
             }
         };
@@ -657,6 +686,12 @@ fn grant_of(owners: &Arc<Owners>, name: &str) -> Grant {
                 continue;
             }
             if owner.spec().is_some_and(|spec| spec.approval == "all") || owner.take_mcp_grant(&name) {
+                if owner.native_helper() {
+                    let state = owner.lock();
+                    let turn = state.live.turn.as_ref()?;
+                    return (!state.closed && !state.stop_requested && !turn.interrupted && !turn.ended && !turn.cancel.is_cancelled())
+                        .then(|| turn.cancel.clone());
+                }
                 return Some(CancellationToken::new());
             }
         }
@@ -687,6 +722,48 @@ mod tests {
     use axum::{Router, routing::any};
 
     use super::*;
+
+    #[tokio::test]
+    async fn native_helpers_in_one_folder_never_share_a_sign_in_route() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = crate::workspace::testing::Scripted::new();
+        let gateway =
+            Arc::new(crate::gateway::Scripted::new(crate::gateway::Address { base_url: "http://127.0.0.1:1".into(), secret: "fixture".into() }, vec![]));
+        let host = crate::Host::new(crate::Options::native(dir.path().into(), ws.clone(), gateway)).await.unwrap();
+        let server = json!({"url":"http://127.0.0.1:1","oauthId":"test"});
+        let worker = |id: &str| {
+            let session = Arc::new(Session::new(id, Arc::downgrade(&host), host.next_owner(), ws.clone()));
+            let mut spec =
+                bk_proto::session::Spec { session_id: id.to_owned(), folder: dir.path().display().to_string(), unattended: true, ..Default::default() };
+            spec.more.insert("helper".into(), Value::Bool(true));
+            spec.mcp_servers.insert("docs".into(), server.clone());
+            session.lock().spec = Some(spec);
+            session.lock().live.turn = Some(crate::turn::Turn::new(id, CancellationToken::new(), 0, tokio::sync::oneshot::channel().0));
+            session
+        };
+        let (first, second) = (worker("first"), worker("second"));
+        let a = host.sign_in.route(&first, "docs", &server).await.unwrap();
+        let b = host.sign_in.route(&second, "docs", &server).await.unwrap();
+        assert_ne!(a["url"], b["url"]);
+        assert!(lock(&host.sign_in.routes).is_empty());
+        let relay = host.sign_in.relay.lock().await.clone().unwrap();
+        let held = |entry: &Value| lock(&relay.routes).values().any(|r| entry["url"] == r.local);
+        assert!(held(&a) && held(&b));
+        first.lock().spec.as_mut().unwrap().approval = "all".into();
+        let grant = lock(&relay.routes).values().find(|r| a["url"] == r.local).unwrap().take_grant().unwrap();
+        let stop = grant(&Value::Null, &Value::Null).unwrap();
+        first.lock().live.turn.as_ref().unwrap().cancel.cancel();
+        assert!(stop.is_cancelled());
+        assert!(grant(&Value::Null, &Value::Null).is_none());
+        assert!(host.sign_in.route(&first, "docs", &server).await.is_err());
+        let spec = first.spec().unwrap();
+        assert!(first.resolve_servers(&spec, false).await.is_empty());
+        first.dispose().await;
+        assert!(!held(&a) && held(&b));
+        second.dispose().await;
+        assert!(lock(&relay.routes).is_empty());
+        host.shutdown().await;
+    }
 
     /// A server that answers as scripted and says what it was sent.
     async fn upstream(answer: fn(&Value, &axum::http::HeaderMap) -> Response) -> (String, Arc<Mutex<Vec<(Value, String)>>>) {

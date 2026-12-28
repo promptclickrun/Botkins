@@ -270,7 +270,7 @@ impl Call {
         }
         match self.handler {
             Handler::Shell => shell::run(spec, host, session, &self.id, &self.args, stop.clone()).await,
-            Handler::File => files::run(Path::new(&spec.folder), name, &self.args, stop).await,
+            Handler::File => files::run(session, Path::new(&spec.folder), name, &self.args, stop).await,
             Handler::Mcp(ref tool) => tool.run(session, &self.args, stop).await,
             Handler::Workspace(_) => Err(denied()),
         }

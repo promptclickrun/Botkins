@@ -7,16 +7,23 @@ use crate::jsre::{Regex, re};
 
 pub const REDACT: &str = "[redacted]";
 
-/// Has every pattern ready. The first text that is checked waits for them, a quarter of a second on a small computer, and most
-/// texts are checked while the state is held.
+/// Warm the filters used to build personal context first. Make the cheap filters available
+/// before compiling the exact look-arounds, which only candidate text needs to wait for.
 pub fn ready() {
+    LazyLock::force(&SENSITIVE);
     LazyLock::force(&SECRET_PATTERNS);
     LazyLock::force(&FEED_SENSITIVE);
     LazyLock::force(&SECRET_AND_ID);
     LazyLock::force(&CARD_CANDIDATE);
-    LazyLock::force(&SENSITIVE);
     LazyLock::force(&INJECTION);
     crate::guard::ready();
+    for (_, pattern) in SENSITIVE.iter() {
+        pattern.ready();
+    }
+    for pattern in FEED_SENSITIVE.iter() {
+        pattern.ready();
+    }
+    CARD_CANDIDATE.ready();
 }
 
 /// Credentials a text may hold, with what replaces each. `$1` is written `${1}`.
@@ -248,6 +255,7 @@ mod tests {
     /// makes each check many times longer, and gives the same answers.
     #[test]
     fn only_a_pattern_with_a_look_around_runs_on_the_slow_engine() {
+        ready();
         let slow = |patterns: &mut dyn Iterator<Item = &Regex>| {
             patterns
                 .filter(|pattern| match pattern {

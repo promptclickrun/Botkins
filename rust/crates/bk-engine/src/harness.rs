@@ -16,7 +16,8 @@ use bk_proto::{
     RpcError,
     session::{PROMPT_RENEWED, Told, ToolAnswer, ask, tell},
 };
-use bk_state::{Chat, Message, Run, State};
+use bk_state::{Chat, Doc, Message, Run, State};
+use bk_teamwork::teamwork::HelperRequest;
 use parking_lot::{Mutex, RwLock};
 use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
@@ -142,6 +143,8 @@ pub(crate) struct Begun {
     more: Notify,
     /// A native prompt hook may run before the first history request.
     pub(crate) native: OnceLock<()>,
+    /// Armed by SEND, never by an incoming request during OPEN.
+    pub(crate) helper_turn: OnceLock<String>,
     /// The audience and policy at the first native request of this turn.
     access: OnceLock<String>,
 }
@@ -349,9 +352,36 @@ fn ordinary_run(run: &Run, chat: &Chat) -> bool {
 /// is not a standing grant: a removed person or downgraded role loses access immediately.
 fn native_access(ws: &Workspace, state: &State, chat: &Chat, open: &Open) -> Option<(String, String)> {
     let turn = &open.turn;
+    let helper = if let Holder::Helper(holder) = &open.holder {
+        // The stored chat authorizes the parent. Only a live job assigned by
+        // Teamwork can authorize a worker who isn't a chat participant.
+        let view = turn.view()?;
+        let requested = turn.parts.get::<HelperRequest>()?;
+        let mut expected = if view.extra.yes("temporary") { format!("tmp-{}", holder.session_id) } else { holder.session_id.clone() };
+        if let Some(agent) = turn.sender.agent() {
+            expected.push_str("-external-");
+            expected.push_str(agent.filled("agentId")?);
+        }
+        if !matches!(open.hears, Hears::Told(_))
+            || !view.extra.yes("helper")
+            || view.id != chat.id
+            || view.session_id.as_deref() != Some(holder.session_id.as_str())
+            || view.bot_id != open.bot
+            || turn.bot_id != open.bot
+            || open.id != expected
+            || !requested.allows(ws, state, turn, &holder.session_id)
+        {
+            return None;
+        }
+        Some(turn.child_id.as_deref()?)
+    } else {
+        if !chat.bots().any(|bot| bot == open.bot) {
+            return None;
+        }
+        None
+    };
     if turn.cancel.is_cancelled()
         || !turn.is_live()
-        || !chat.bots().any(|bot| bot == open.bot)
         || !ws.plugins().allowed(turn)
         || (chat.project_id.is_some() && rules::project_of(state, chat).is_none())
         || crate::isolated::is_isolated(ws, state, chat, turn.sender.member())
@@ -405,7 +435,12 @@ fn native_access(ws: &Workspace, state: &State, chat: &Chat, open: &Open) -> Opt
         chat.extra.at("projectChat")
     ]);
     let audience = format!("{:x}", Sha256::digest(scope.to_string().as_bytes()));
-    let access = format!("{:x}", Sha256::new().chain_update(audience.as_bytes()).chain_update(turn.run_id.as_bytes()).finalize());
+    let mut digest = Sha256::new().chain_update(audience.as_bytes()).chain_update(turn.run_id.as_bytes());
+    if let Some(id) = helper {
+        digest.update(b"\0teammate\0");
+        digest.update(id.as_bytes());
+    }
+    let access = format!("{:x}", digest.finalize());
     Some((access, audience))
 }
 
@@ -592,6 +627,23 @@ fn native_history(ws: &Workspace, open: &Open, full: bool, side: bool) -> Result
     let state = ws.snapshot();
     let Some(chat) = state.chat(&open.turn.chat_id) else { return Ok(empty_tail(true)) };
     let Some(access) = native_access(ws, &state, chat, open) else { return Ok(empty_tail(true)) };
+    if matches!(open.holder, Holder::Helper(_)) {
+        // The leader and every child share a run id. The child's ask id
+        // identifies its prompt. Never borrow the parent transcript, summary,
+        // tool steps, token counts or compaction boundary for a helper.
+        let Some(request) = open.turn.parts.get::<HelperRequest>() else { return Ok(empty_tail(true)) };
+        let Some(rows) = request.transcript(&state, &access.1, full) else { return Ok(empty_tail(true)) };
+        let mut helper = Chat { id: chat.id.clone(), bot_id: open.bot.clone(), ..Chat::default() };
+        for row in rows {
+            let Some(id) = row.filled("askId") else { return Err(unreadable()) };
+            let mut message = Message::from_map(row.as_object().cloned().ok_or_else(unreadable)?);
+            message.run_id = Some(id.to_owned());
+            helper.messages.push(message);
+        }
+        let current = if side { None } else { open.turn.child_id.as_deref() };
+        let tail = native_tail(&state, &helper, &open.holder, current, full, false, Some((&access.0, &access.1)), FrameRoom(bk_proto::MAX_FRAME))?;
+        return Ok(if still_allowed(ws, open, &access.0) { tail } else { empty_tail(true) });
+    }
     let tools = full && may_read_steps(ws, &state, chat, open);
     let manual = side || (matches!(open.hears, Hears::Context) && open.turn.own_run.is_some());
     let current = (!manual).then_some(open.turn.run_id.as_str());
@@ -652,6 +704,22 @@ impl TurnEngine {
                 _ => Err(RpcError::new("No active turn")),
             };
         };
+        if matches!(open.holder, Holder::Helper(_)) {
+            // Another ask may already own this session id. Check the wire
+            // turn before reading history, minting access or resolving a token.
+            let native_open = open.begun.native.get().is_some();
+            if method == ask::HISTORY && native.is_none() && !native_open {
+                return Ok(json!([]));
+            }
+            let protected = matches!(method, ask::TOOL | ask::PERMISSION | ask::STARTED | ask::HOOK | ask::FORM | ask::QUESTION | ask::MCP_AUTH | ask::HISTORY);
+            if protected
+                && (open.renews.get().is_none()
+                    || (method == ask::HISTORY && (!native_open || native.is_none() || params.yes("manual")))
+                    || (native_open && open.begun.helper_turn.get().is_none_or(|turn| params.filled("turn") != Some(turn.as_str()))))
+            {
+                return Err(RpcError::coded("ACCESS_CHANGED", "This teammate request is no longer active."));
+            }
+        }
         if matches!(method, ask::TOOL | ask::PERMISSION | ask::STARTED | ask::HOOK | ask::MCP_AUTH | ask::FORM | ask::QUESTION) && !may_request(ws, &open) {
             return Err(RpcError::coded("ACCESS_CHANGED", "Access to this conversation changed."));
         }
@@ -778,6 +846,12 @@ impl TurnEngine {
             return;
         };
         match method {
+            tell::EVENT
+                if open.begun.native.get().is_some()
+                    && matches!(open.holder, Holder::Helper(_))
+                    && (open.begun.helper_turn.get().is_none_or(|turn| params.filled("turn") != Some(turn.as_str()))
+                        || params.text("type") == Some("assistant.message_delta")
+                        || !may_request(ws, &open)) => {}
             tell::EVENT => match serde_json::from_value::<Told>(params) {
                 Ok(told) if told.kind == PROMPT_RENEWED => {
                     if let Some((key, parts)) = open.renews.get() {
