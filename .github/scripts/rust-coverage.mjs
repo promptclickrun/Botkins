@@ -1,5 +1,5 @@
-// The workflow of the Rust host (.github/workflows/rust.yml) tests every crate, and compares every area with the
-// JavaScript host. What it leaves out is named here with the reason. Anything else that is missing fails the check, so
+// The Rust workflow (.github/workflows/rust.yml) tests crates and whole-host scenarios.
+// What it leaves out is named here with the reason. Anything else that is missing fails the check, so
 // that a list made shorter for a day doesn't stay short.
 //
 //   node .github/scripts/rust-coverage.mjs
@@ -10,8 +10,8 @@ import { fileURLToPath } from "node:url";
 /** Crates that the workflow may leave out: `"bk-name": "why"`. */
 export const crates = {};
 
-const local = "Not on GitHub yet: run on a Mac before a release, with rust/tests/parity/run.mjs --area";
-/** Areas of the comparison (rust/tests/parity/scenarios) that the workflow may leave out. */
+const local = "Not on GitHub yet: run on a Mac before a release, with rust/tests/parity/run.mjs --rust-only --area";
+/** Areas of rust/tests/parity/scenarios that the workflow may leave out. */
 export const areas = Object.fromEntries(["ai-sharing", "bots-chats", "channel-work", "chat", "copilot", "every-tool", "guests", "projects-tasks", "seams-b", "seams-c",
   "secrets-plugins", "spaces-routines", "topic-channels", "voice-screen", "window"].map((name) => [name, local]));
 areas.takeover = "Not on GitHub yet: run on a Mac before a release, with rust/tests/parity/takeover.mjs";
@@ -33,8 +33,13 @@ export function tested(workflow, all) {
   return all.filter((name) => !without.has(name));
 }
 
-/** The areas that the step "The same answers on both hosts" compares. */
-export const compared = (workflow) => /for area in ([\w -]+); do/.exec(step(workflow, "The same answers on both hosts"))?.[1].trim().split(/\s+/) ?? [];
+/** Count the areas only when the loop runs their scenarios against Rust alone. */
+export function scenarioAreas(workflow) {
+  const text = step(workflow, "Rust host scenarios");
+  const loop = /for area in ([\w -]+); do\s+node tests\/parity\/run\.mjs ([^\n]+)/.exec(text);
+  if (!loop || !loop[2].split(/\s+/).includes("--rust-only") || !loop[2].includes('--area "$area"')) return [];
+  return loop[1].trim().split(/\s+/);
+}
 
 /** What is wrong with a list, in words. Nothing when all of it runs or has its reason. */
 export function gaps(kind, all, running, reasons) {
@@ -53,7 +58,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const members = readdirSync(join(root, "rust/crates")).filter((name) => existsSync(join(root, "rust/crates", name, "Cargo.toml")))
     .map((name) => /^name\s*=\s*"([^"]+)"/m.exec(readFileSync(join(root, "rust/crates", name, "Cargo.toml"), "utf8"))[1]);
   const scenarios = readdirSync(join(root, "rust/tests/parity/scenarios")).filter((name) => name.endsWith(".mjs")).map((name) => name.slice(0, -4));
-  const wrong = [...gaps("crate", members, tested(workflow, members), crates), ...gaps("area", scenarios, compared(workflow), areas)];
-  console.log(wrong.join("\n") || `All ${members.length} crates are tested. ${compared(workflow).length} of ${scenarios.length} areas are compared, and the others have a reason.`);
+  const running = scenarioAreas(workflow);
+  const wrong = [...gaps("crate", members, tested(workflow, members), crates), ...gaps("area", scenarios, running, areas)];
+  console.log(wrong.join("\n") || `All ${members.length} crates are tested. ${running.length} of ${scenarios.length} scenario areas run on Rust, and the others have a reason.`);
   process.exitCode = wrong.length ? 1 : 0;
 }
