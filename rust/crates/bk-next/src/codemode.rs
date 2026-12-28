@@ -4,7 +4,7 @@
 //! The JavaScript host runs the program in a worker of the engine's own interpreter library. Here
 //! it runs in QuickJS in a thread of its own, with the same limits: a fresh interpreter for every
 //! program, no imports, network, timers or file access, 128 MB of memory, at most 32 calls
-//! (`search` included) and 16 KiB of output. The program reaches only `tools.botkins_NAME({...})`,
+//! (`search` included) and 16 KiB of output. The program reaches only the provided `tools.NAME({...})`,
 //! `search(...)` and `console`. Calls go out to the caller, which runs them through the hooks;
 //! adjacent verified reads run up to four at a time, anything else waits for what came before
 //! and runs alone, even inside `Promise.all`.
@@ -16,7 +16,7 @@ use std::{
     collections::VecDeque,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
         mpsc,
     },
     thread,
@@ -216,15 +216,14 @@ fn catalog(tools: &[ToolDef]) -> Value {
 }
 
 /// The interpreter's side: it runs in its own thread until the program ends or is stopped.
-fn interpret(code: String, tools: Value, out: tokio::sync::mpsc::UnboundedSender<Out>, input: mpsc::Receiver<In>, stopped: Arc<AtomicBool>) {
+fn interpret(code: String, tools: Value, out: tokio::sync::mpsc::UnboundedSender<Out>, input: mpsc::Receiver<In>, stopped: CancellationToken) {
     let done = |result: Result<Value, String>| {
         let _ = out.send(Out::Done(result));
     };
     let Ok(runtime) = Runtime::new() else { return done(Err("The Code Mode interpreter couldn't start.".into())) };
     runtime.set_memory_limit(MEMORY_BYTES);
     runtime.set_max_stack_size(1024 * 1024);
-    let flag = stopped.clone();
-    runtime.set_interrupt_handler(Some(Box::new(move || flag.load(Ordering::Relaxed))));
+    runtime.set_interrupt_handler(Some(Box::new(move || stopped.is_cancelled())));
     let Ok(context) = Context::full(&runtime) else { return done(Err("The Code Mode interpreter couldn't start.".into())) };
     let calls = Arc::new(AtomicUsize::new(0));
     let ids = Arc::new(AtomicUsize::new(0));
@@ -272,15 +271,20 @@ fn interpret(code: String, tools: Value, out: tokio::sync::mpsc::UnboundedSender
         let start: Function = globals.get("__start").map_err(|error| describe(error, &ctx))?;
         let reply: Function = globals.get("__reply").map_err(|error| describe(error, &ctx))?;
         let promise: Promise = start.call((code,)).map_err(|error| describe(error, &ctx))?;
+        let mut replied = 0;
         loop {
             match promise.finish::<String>() {
                 Ok(text) => return Ok(text),
+                // In a confined program only a pending tool response could
+                // resolve the promise now. Do not hang on an orphan promise.
+                Err(rquickjs::Error::WouldBlock) if replied == ids.load(Ordering::Relaxed) => return Err("The program left a promise unresolved.".into()),
                 Err(rquickjs::Error::WouldBlock) => {}
                 Err(error) => return Err(describe(error, &ctx)),
             }
             // Nothing can go on until the answer to a call comes.
             match input.recv() {
                 Ok(In::Reply { id, answer }) => {
+                    replied += 1;
                     let (ok, text) = match answer {
                         Ok(text) => (true, text),
                         Err(text) => (false, text),
@@ -361,60 +365,78 @@ pub async fn execute(
     call: Caller,
     cancel: CancellationToken,
 ) -> Result<Value, String> {
-    let known: Vec<ToolDef> = tools;
+    // Retain the workspace-only API for existing consumers.
+    let short: Caller = Arc::new(move |name, args, token| call(name.strip_prefix("botkins_").unwrap_or(&name).to_owned(), args, token));
+    execute_named(code, tools, |name| name.strip_prefix("botkins_").is_some_and(&parallel), short, cancel).await
+}
+
+/// Keep the full catalog key until dispatch. In particular, tools.read and
+/// tools.botkins_read must never share permission checks or implementations.
+pub(crate) async fn execute_named(
+    code: &str,
+    known: Vec<ToolDef>,
+    parallel: impl Fn(&str) -> bool + Send + Sync,
+    call: Caller,
+    cancel: CancellationToken,
+) -> Result<Value, String> {
     let catalog = catalog(&known);
     let (out_tx, mut out_rx) = unbounded_channel();
     let (in_tx, in_rx) = mpsc::channel();
-    let stopped = Arc::new(AtomicBool::new(false));
+    // Also interrupt an infinite JS loop when the owning future is dropped.
+    let calls = cancel.child_token();
+    let _guard = calls.clone().drop_guard();
     let program = code.to_owned();
-    let flag = stopped.clone();
+    let flag = calls.clone();
     thread::Builder::new()
         .name("code-mode".into())
         .spawn(move || interpret(program, catalog, out_tx, in_rx, flag))
         .map_err(|error| format!("The Code Mode interpreter couldn't start: {error}"))?;
-    let (finished_tx, mut finished_rx) = unbounded_channel::<(u64, Result<String, String>)>();
-    let calls = cancel.child_token();
+    let mut running = tokio::task::JoinSet::new();
     let mut queued: VecDeque<(u64, String, Value)> = VecDeque::new();
-    let mut running = 0usize;
     let mut writing = false;
     let outcome = loop {
         // Admit up to four adjacent verified reads. A write, a dispatcher or an unknown tool waits for
         // what came before it and runs alone.
-        while !writing && running < MAX_PARALLEL_READS {
+        while !writing && running.len() < MAX_PARALLEL_READS {
             let Some((_, name, _)) = queued.front() else { break };
-            let read = name.strip_prefix("botkins_").is_some_and(&parallel);
-            if !read && running > 0 {
+            let read = parallel(name);
+            if !read && !running.is_empty() {
                 break;
             }
             let Some((id, name, args)) = queued.pop_front() else { break };
-            running += 1;
             writing = !read;
-            let (reply, call, token) = (finished_tx.clone(), call.clone(), calls.child_token());
-            tokio::spawn(async move {
-                let short = name.strip_prefix("botkins_").unwrap_or(&name).to_owned();
-                let answer = if args.is_object() { call(short, args, token).await } else { Err("Expected an available tool and an argument object.".into()) };
-                let _ = reply.send((id, answer));
-            });
+            let (call, token) = (call.clone(), calls.child_token());
+            running.spawn(async move { (id, call(name, args, token).await) });
         }
         tokio::select! {
             _ = cancel.cancelled() => break Err("Stopped by the user.".to_owned()),
-            Some((id, answer)) = finished_rx.recv() => {
-                running = running.saturating_sub(1);
-                if running == 0 {
+            Some(done) = running.join_next(), if !running.is_empty() => {
+                let Ok((id, answer)) = done else { break Err("A program tool did not finish.".to_owned()) };
+                if running.is_empty() {
                     writing = false;
                 }
                 let _ = in_tx.send(In::Reply { id, answer });
             }
             message = out_rx.recv() => match message {
-                Some(Out::Call { id, name, args }) => queued.push_back((id, name, args)),
+                // The program can call the interpreter binding directly. The JS
+                // proxy and its apparent list of functions are not a security boundary.
+                Some(Out::Call { id, name, args }) => {
+                    if !args.is_object() || !known.iter().any(|tool| tool.name == name) {
+                        let _ = in_tx.send(In::Reply { id, answer: Err("Expected an available tool and an argument object.".into()) });
+                    } else {
+                        queued.push_back((id, name, args));
+                    }
+                }
                 Some(Out::Done(result)) => break result.map(|answer| bound(&answer)),
                 None => break Err("The Code Mode worker stopped.".to_owned()),
             },
         }
     };
-    stopped.store(true, Ordering::Relaxed);
     calls.cancel();
     let _ = in_tx.send(In::Stop);
+    // Promise.all can reject while sibling reads are still active. End those
+    // calls before publishing the wrapper's receipt or sampling again.
+    while running.join_next().await.is_some() {}
     outcome
 }
 
@@ -495,6 +517,14 @@ mod tests {
         });
         let ended = execute("while (true) {}", tools(), |_| true, echo(), cancel).await;
         assert_eq!(ended, Err("Stopped by the user.".into()));
+    }
+
+    #[tokio::test]
+    async fn rejects_orphan_promises_and_unadvertised_raw_calls() {
+        assert!(run("await new Promise(() => {})").await.unwrap_err().contains("unresolved"));
+        let never: Caller = Arc::new(|_, _, _| panic!("unlisted call reached dispatch"));
+        let result = execute("const id = __call('read_note','{}'); return 1;", tools(), |_| true, never, CancellationToken::new()).await;
+        assert_eq!(result, Ok(json!(1)));
     }
 
     #[tokio::test]

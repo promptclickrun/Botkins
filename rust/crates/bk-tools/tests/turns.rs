@@ -582,7 +582,7 @@ async fn compact_catalog_preserves_full_schemas_and_stable_discovery() {
         "emote",
         "render_card",
         "side_pane_show",
-        "ask_teammate",
+        "delegate_teammate",
         "subagent_run",
         "task_create",
         "task_list",
@@ -611,8 +611,8 @@ async fn compact_catalog_preserves_full_schemas_and_stable_discovery() {
         names(&after.exposed),
         [
             "ask_person",
-            "ask_teammate",
             "ask_user",
+            "delegate_teammate",
             "emote",
             "memory_read",
             "memory_save",
@@ -650,4 +650,18 @@ async fn compact_catalog_preserves_full_schemas_and_stable_discovery() {
     assert_eq!(details["description"], card["fullDescription"]);
     assert_eq!(details["parameters"], card["fullParameters"]);
     assert_eq!(details["input_examples"], card["inputExamples"]);
+}
+
+#[test]
+fn teammate_delivery_modes_share_the_existing_restrictions() {
+    use bk_tools::families::{family_for_tool, resolve_bot_tool_setting};
+    for (tool, other) in [("ask_teammate", "delegate_teammate"), ("delegate_teammate", "ask_teammate")] {
+        let family = family_for_tool(Some(tool), None, None);
+        assert_eq!(family, "teamwork");
+        let choice = |settings: Value| resolve_bot_tool_setting(&settings, tool, &family, None).setting;
+        assert_eq!(choice(json!({})), "always");
+        assert_eq!(choice(json!({"tools":{(other):"deferred"}})), "deferred");
+        assert_eq!(choice(json!({"tools":{(other):"off",(tool):"always"}})), "off");
+        assert_eq!(choice(json!({"families":{"teamwork":"off"}})), "off");
+    }
 }

@@ -425,7 +425,7 @@ static WRITES: AtomicU64 = AtomicU64::new(0);
 fn worker(req: &Req, reference: &Value) -> Result<Value> {
     let wanted = reference.as_str().map(js::trim).unwrap_or("");
     let list = req.shown("childWork").and_then(|list| list.as_array().cloned()).unwrap_or_default();
-    let same: Vec<&Value> = list.iter().filter(|child| child.text("id") == Some(wanted)).collect();
+    let same: Vec<&Value> = list.iter().filter(|child| child.text("id") == Some(wanted) || child.filled("threadId") == Some(wanted)).collect();
     let matches: Vec<&Value> = if !same.is_empty() {
         same
     } else if !wanted.is_empty() {
@@ -1510,6 +1510,11 @@ fn worker_calls(api: &mut Api) {
         }
         let words = if req.arg(1).is_null() { String::new() } else { js::string(req.arg(1)) };
         let sent = req.handler("messageWorker", vec![found.at("chatId").clone(), found.at("id").clone(), json!(words)]).await?;
-        Ok(json!({"id": found.at("id"), "label": found.at("label"), "chatId": found.at("chatId"), "delivery": sent.at("delivery")}))
+        let mut receipt = json!({"id": found.at("id"), "label": found.at("label"), "chatId": found.at("chatId"), "delivery": sent.at("delivery")});
+        if let (Some(thread), Some(job)) = (sent.filled("thread_id"), sent.filled("job_id")) {
+            receipt.put("thread_id", thread);
+            receipt.put("job_id", job);
+        }
+        Ok(receipt)
     });
 }

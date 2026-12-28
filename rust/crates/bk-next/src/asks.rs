@@ -786,7 +786,7 @@ impl Session {
         let work = {
             let (me, stop, turn, call_id, host, spec) = (self.clone(), stop.clone(), turn.clone(), call_id.clone(), host.clone(), spec.clone());
             let (tool, original) = (call.tool.clone(), call.input.clone());
-            async move { me.hooked_tool(&host, &spec, &turn, &call_id, &tool, &original, &stop).await }
+            async move { me.hooked_tool(&host, &spec, &turn, &call_id, &tool, &original, &stop, None).await }
         };
         tokio::pin!(work);
         let result = tokio::select! {
@@ -818,10 +818,11 @@ impl Session {
         tool: &str,
         original: &Value,
         stop: &CancellationToken,
+        program: Option<Arc<crate::session::Program>>,
     ) -> bk_ipc::BoxFuture<Result<ToolAnswer, String>> {
         let (me, host, spec, turn, call_id, tool, original, stop) =
             (self.clone(), host.clone(), spec.clone(), turn.to_owned(), call_id.to_owned(), tool.to_owned(), original.clone(), stop.clone());
-        Box::pin(async move { me.hooked_tool_inner(&host, &spec, &turn, &call_id, &tool, &original, &stop).await })
+        Box::pin(async move { me.hooked_tool_inner(&host, &spec, &turn, &call_id, &tool, &original, &stop, program).await })
     }
 
     /// One Botkins tool call through the hooks: the pre-tool hook (which may deny, ask or rewrite), the
@@ -836,6 +837,7 @@ impl Session {
         tool: &str,
         original: &Value,
         stop: &CancellationToken,
+        program: Option<Arc<crate::session::Program>>,
     ) -> Result<ToolAnswer, String> {
         let me = self.clone();
         let (tool, original, turn, call_id) = (tool.to_owned(), original.clone(), turn.to_owned(), call_id.to_owned());
@@ -880,7 +882,7 @@ impl Session {
         } else if tool == "update_plan" && !spec.temporary && !spec.sources_only {
             me.save_plan(spec, &pre.input)
         } else if tool == "execute" && crate::codemode_enabled(spec, me.lock().plan_mode) {
-            me.run_program(host, spec, &turn, &pre.input, &stop).await
+            me.run_program(host, spec, &turn, &pre.input, &stop, program).await
         } else {
             // A call the engine's events don't have yet wasn't told: its start can't be waited for by name.
             let told = call_id.starts_with(PROGRAM_CALL) || me.lock().live.calls.get(&call_id).is_some_and(|call| call.started);
@@ -935,13 +937,14 @@ impl Session {
         turn: &str,
         input: &Value,
         stop: &CancellationToken,
+        program: Option<Arc<crate::session::Program>>,
     ) -> crate::failure::Outcome<ToolAnswer> {
         let code = input.get("code").and_then(Value::as_str).unwrap_or_default();
         if crate::js_blank(code) {
             return Err(Failure::new("Give execute a JavaScript program in code."));
         }
         let cards: Vec<bk_proto::session::ToolCard> = self.bridge_tools_for(spec).into_iter().filter(|card| card.name != "execute").collect();
-        let tools: Vec<crate::codemode::ToolDef> = cards
+        let mut tools: Vec<crate::codemode::ToolDef> = cards
             .iter()
             .map(|card| crate::codemode::ToolDef {
                 name: format!("botkins_{}", card.name),
@@ -954,18 +957,26 @@ impl Session {
             .filter(|card| card.read_only == Some(true) && card.name != "tool_call" && !card.name.eq_ignore_ascii_case("COMPOSIO_MULTI_EXECUTE_TOOL"))
             .map(|card| card.name.clone())
             .collect();
+        if let Some(native) = &program {
+            tools.extend_from_slice(&native.tools);
+        }
         let me = self.clone();
-        let (host, spec, turn) = (host.clone(), spec.clone(), turn.to_owned());
-        let known: std::collections::HashSet<String> = cards.iter().map(|card| card.name.clone()).collect();
-        let call: crate::codemode::Caller = Arc::new(move |name, args, token| {
-            let (me, host, spec, turn, known) = (me.clone(), host.clone(), spec.clone(), turn.clone(), known.clone());
+        let (host, spec, turn) = (host.clone(), Arc::new(spec.clone()), turn.to_owned());
+        let dispatch = program.clone();
+        let call: crate::codemode::Caller = Arc::new(move |key, args, token| {
+            let (me, host, spec, turn, dispatch) = (me.clone(), host.clone(), spec.clone(), turn.clone(), dispatch.clone());
             Box::pin(async move {
-                if !known.contains(&name) {
-                    return Err("Expected an available tool and an argument object.".to_owned());
+                let Some(name) = key.strip_prefix("botkins_") else {
+                    let native = dispatch.ok_or("Unknown program tool.")?;
+                    return native.invoke(&me, &host, &spec, &turn, (key, args), &token).await;
+                };
+                if let Some(native) = &dispatch {
+                    native.external_call();
                 }
                 let id = format!("{PROGRAM_CALL}{}", bk_base::uuid());
-                me.emit("tool.execution_start", json!({"toolCallId": id, "toolName": name, "arguments": args, "via": "execute"}), None);
-                match me.hooked_tool(&host, &spec, &turn, &id, &name, &args, &token).await {
+                let shown = crate::scrub::scrub_details(&me.ctx(&mut me.lock()).scrubber, &args);
+                me.emit("tool.execution_start", json!({"toolCallId": id, "toolName": name, "arguments": shown, "via": "execute"}), None);
+                match me.hooked_tool(&host, &spec, &turn, &id, name, &args, &token, None).await {
                     Ok(answer) => {
                         let text = answer.content.iter().filter_map(|part| part.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n");
                         if answer.is_error {
@@ -984,6 +995,7 @@ impl Session {
                         Ok(text)
                     }
                     Err(message) => {
+                        let message = me.scrub(&message);
                         me.emit(
                             "tool.execution_complete",
                             json!({"toolCallId": id, "toolName": name, "success": false, "error": {"message": message}, "via": "execute"}),
@@ -994,7 +1006,11 @@ impl Session {
                 }
             })
         });
-        let value = crate::codemode::execute(code, tools, move |name| reads.contains(name), call, stop.clone()).await.map_err(Failure::new)?;
+        let parallel = |key: &str| match key.strip_prefix("botkins_") {
+            Some(name) => reads.contains(name),
+            None => program.as_ref().is_some_and(|native| native.parallel(key)),
+        };
+        let value = crate::codemode::execute_named(code, tools, parallel, call, stop.clone()).await.map_err(Failure::new)?;
         let text = match value {
             Value::String(text) => text,
             Value::Null => String::new(),

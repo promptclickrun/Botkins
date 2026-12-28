@@ -44,7 +44,7 @@ fn fixture(scrub: impl Fn(&str) + Send + Sync + 'static) -> Fixture {
         scrub(text);
         text.replace(SECRET, "[clean]")
     });
-    Fixture::with(Ports { engine: Arc::new(Runs), scrub, ..Ports::default() })
+    Fixture::with(Ports { engine: Arc::new(Runs), scrub, ..Ports::default() }).scheduled()
 }
 
 /// The steps of the helper, wherever its kind keeps them: `(id, output)`.
@@ -181,7 +181,7 @@ async fn a_discarded_child_error_reaches_neither_the_chat_nor_the_tool_caller() 
                     text.to_owned()
                 })
             };
-            let fixture = Fixture::with(Ports { engine: Arc::new(Fails), scrub, ..Ports::default() });
+            let fixture = Fixture::with(Ports { engine: Arc::new(Fails), scrub, ..Ports::default() }).scheduled();
             parent.set(Arc::downgrade(&fixture.turn)).unwrap();
             let returned = fixture.call(tool, args.clone()).await.unwrap_or_else(|error| error);
             assert_eq!(fixture.turn.state().more.truthy("discardPrivateOutput"), revoke, "{tool}");

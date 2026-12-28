@@ -27,6 +27,7 @@ import {
   memo,
   startTransition,
   useCallback,
+  useContext,
   useId,
   useSyncExternalStore,
   useEffect,
@@ -154,9 +155,9 @@ import { BackgroundPanel, BackgroundPill } from "./BackgroundWork";
 import { UpdateList, UpdatesPanel } from "./ChatUpdates";
 import { CHAT_UPDATES_CAP, chatUpdates, deliveryName, panelUpdates, tucksUpdates, updatesLabel } from "./shared/chatUpdates";
 import { NOTHING_WAITS, type WaitingCount } from "./shared/faceAttention";
-import { AGENTS_LIST, showsWorkers } from "./ChildWork";
+import { AGENTS_LIST, OpenWorkerChat, showsWorkers } from "./ChildWork";
 import { backgroundLabel, backgroundOf, foregroundRequests, workersOf, workOf, type ChildWorkRow } from "./shared/childWork";
-import { foregroundStep } from "./shared/contextRail";
+import { foregroundStep, teammateThreads } from "./shared/contextRail";
 import ComputerScreen from "./ComputerScreen";
 import { chatDefault, ModelBadge, modelLabel, useDefaultProvider } from "./ModelPicker";
 import { listHost, useModelCatalog } from "./providers";
@@ -795,10 +796,14 @@ function ChatViewBody({
     const targetRun = recent;
     return targetRun ? () => inspectNow.current("crew", targetRun) : undefined;
   };
+  const teammate = teammateThreads(chatWorkers);
+  const openWorkerChat = useContext(OpenWorkerChat);
   const openWorker = useCallback((workerId: string) => {
+    const thread = chatWorkers.find((row) => row.delegated && row.id === workerId);
+    if (thread && openWorkerChat) return openWorkerChat(thread);
     setInspectWorker({ chatId: chat.id, workerId, seq: ++inspectSeq.current });
     showDetail("agents");
-  }, [chat.id]);
+  }, [chat.id, chatWorkers, openWorkerChat]);
   const panels = chat.pane?.panels ?? [];
   const paneShown = workShown(beside);
   const workButton = useRef<HTMLButtonElement>(null);
@@ -3144,7 +3149,7 @@ function ChatViewBody({
         {/* The rail over the message box: always there, and it draws nothing while no segment shows
             (a side pane can be attached to a chat that has no agents). */}
         <ComposerDockContext.Provider value={(
-          <ContextRail key={chat.id + ":" + (chat.activeFork ?? "")} chatId={chat.id} own={[]} />
+          <ContextRail key={chat.id + ":" + (chat.activeFork ?? "")} chatId={chat.id} own={teammate ? [{ ...teammate.words, onPress: () => openWorker(teammate.id ?? AGENTS_LIST) }] : []} />
         )}>
           <GoalContext.Provider value={goalActions}>
             <QuoteContext.Provider value={{ quote, setQuote }}>{composer}</QuoteContext.Provider>

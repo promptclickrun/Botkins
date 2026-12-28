@@ -224,7 +224,7 @@ pub static INJECTION: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
         (
             "tool-name",
             re(
-                r"\b(?:tool_call|function_call|use_credential|use_secure_input|request_secure_input|find_saved_credentials|env_exec|https_form|bearer_get|https_header|computer_act|computer_observe|node_exec|node_screen_input|browser_eval|browser_click|browser_type|profile_write|memory_save|memory_forget|task_create|routine_create|workflow_create|subagent_run|ask_teammate|hill_settings)\s*\(",
+                r"\b(?:tool_call|function_call|use_credential|use_secure_input|request_secure_input|find_saved_credentials|env_exec|https_form|bearer_get|https_header|computer_act|computer_observe|node_exec|node_screen_input|browser_eval|browser_click|browser_type|profile_write|memory_save|memory_forget|task_create|routine_create|workflow_create|subagent_run|ask_teammate|delegate_teammate|hill_settings)\s*\(",
                 "i",
             ),
         ),

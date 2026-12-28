@@ -842,7 +842,7 @@ fn a_bot_asks_an_outside_agent_with_its_tools() {
     alone("a_bot_asks_an_outside_agent_with_its_tools", |dir| {
         runtime().block_on(async {
             let tools = vec![
-                ("ask_teammate", json!({"teammate": "@Scout", "message": "What did you find?"})),
+                ("delegate_teammate", json!({"teammate": "@Scout", "message": "What did you find?"})),
                 ("tool_call", json!({"name": "inbox_send", "args": {"text": "@Scout And what else?", "idempotencyKey": "one"}})),
             ];
             let at = with_scout(dir, tools).await;

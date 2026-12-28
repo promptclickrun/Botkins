@@ -52,6 +52,10 @@ pub struct Call {
 /// Messages added to the turn while it runs.
 #[derive(Debug, Default)]
 pub struct Steers {
+    /// The next native generation includes a steer the workspace must first save.
+    pub(crate) checkpoint: bool,
+    /// Proof of the exact direct messages accepted by a named worker, never their text.
+    pub(crate) helper_receipts: Vec<String>,
     /// Sent, and not known to be with the model yet.
     pub pending: usize,
     /// Taken by the engine, waiting for their delivery. Each has its inbox id.
@@ -70,6 +74,9 @@ pub struct Steers {
 /// Commands that went on in the background when their call ended.
 #[derive(Debug, Default)]
 pub struct Shells {
+    /// The native loop can be woken by either a finished job or an accepted steer.
+    pub(crate) wake: Option<std::sync::Arc<tokio::sync::Notify>>,
+    pub(crate) results: Vec<(String, &'static str, String)>,
     pub launched: HashSet<String>,
     pub running: HashSet<String>,
     /// What each of them runs.
@@ -736,6 +743,9 @@ impl Live {
         let (name, server) = self.tool_name(ctx, &raw);
         let mut start = json!({"toolCallId": id, "toolName": name});
         start["arguments"] = input;
+        if data["via"] == "execute" {
+            start["via"] = json!("execute");
+        }
         if let Some(server) = server {
             start["mcpServerName"] = json!(server);
             start["mcpToolName"] = json!(name);

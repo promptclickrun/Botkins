@@ -108,24 +108,31 @@ const CODE_MODE_RULE: &str = "\n\nCode Mode is available. Use `execute` to combi
 /// JS `sessionPrompt(spec, { model, instructions, bridgeTools, toolPrefix, project, codeMode })`
 /// with `legacy = false`.
 pub fn session_prompt(input: &PromptInput) -> String {
-    render(input, file_tools(&input.model))
+    render(input, file_tools(&input.model), CODE_MODE_RULE)
 }
 
 /// A native session describes only the exact tools implemented by its router.
 /// The external engine's patch format and shell arguments do not apply here.
 pub fn native_session_prompt(input: &PromptInput, tools: &[(&str, &str)]) -> String {
     let available = tools.iter().map(|(name, summary)| FileTool { name: (*name).to_owned(), summary: (*summary).to_owned(), guidelines: Vec::new() }).collect();
-    render(input, available)
+    if !input.code_mode {
+        return render(input, available, "");
+    }
+    let mut rule = "\n\nCode Mode is on. For every tool action call only `execute`. Inside its JavaScript body use search('keyword').items for signatures, await tools.NAME({...}) using the names above, group independent reads with Promise.all and return only the needed fields. Answer directly when no tools are needed.".to_owned();
+    if input.bridge_tools.iter().any(|name| name == "tool_call") {
+        rule.push_str(" Discover deferred names with tools.botkins_tool_search({query}) and tools.botkins_tool_get({name}). To run them use await tools.botkins_tool_call({calls:[{name, args}, ...]}) with up to 10 calls. Check each entry in .results for .ok and JSON.parse(entry.result) if it is JSON text. Respect scope and report errors.");
+    }
+    render(input, available, &rule)
 }
 
-fn render(input: &PromptInput, available: Vec<FileTool>) -> String {
+fn render(input: &PromptInput, available: Vec<FileTool>, code_mode_rule: &str) -> String {
     let files = !input.sources_only;
     let tools: Vec<FileTool> = match &input.profile_tools {
         Some(set) => available.into_iter().filter(|t| set.iter().any(|n| n == &t.name)).collect(),
         None => available,
     };
     let tools_text = tools_block(files, &input.bridge_tools, &input.tool_prefix, &tools);
-    let rules_text = rules_block(files, &tools) + if input.code_mode { CODE_MODE_RULE } else { "" };
+    let rules_text = rules_block(files, &tools) + if input.code_mode { code_mode_rule } else { "" };
     let cwd = format!("<cwd>\n{}\n</cwd>", input.folder.replace('\\', "/"));
     botkins_harness_prompt(
         &Parts { tools: &tools_text, rules: &rules_text, cwd: &cwd, project: &input.project },

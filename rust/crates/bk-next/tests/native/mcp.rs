@@ -26,9 +26,15 @@ async fn a_scoped_mcp_call_is_admitted_once_and_filtered_before_it_is_returned()
         }
     }));
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    for allowed in [true, false] {
-        let replay = Replay::start(|step, _| if step == 1 { tool("source_lookup_value", json!({"id":"one"})) } else { answer("Done", ".") }).await;
+    for (code_mode, allowed, expected) in [(false, true, 1), (false, false, 1), (true, true, 2), (true, false, 2)] {
+        let replay = Replay::start(move |step, body| match (step, code_mode) {
+            (1, true) => code_mode::execute(body, r#"return await tools.source_lookup_value({id:"one"});"#),
+            (1, false) => tool("source_lookup_value", json!({"id":"one"})),
+            _ => answer("Done", "."),
+        })
+        .await;
         let mut spec = replay.spec();
+        spec.code_mode = code_mode;
         spec.approval = "ask".into();
         spec.mcp_servers.insert("source".into(), json!({"type":"http","url":url,"headers":{"Authorization":"Bearer fixture-secret-mcp-token"}}));
         let rig = &replay.rig;
@@ -46,7 +52,7 @@ async fn a_scoped_mcp_call_is_admitted_once_and_filtered_before_it_is_returned()
                 .iter()
                 .any(|event| matches!(event,Seen::Permission(card) if card["kind"]=="mcp" && card["toolName"]=="lookup.value" && card["mcpServer"]=="source"))
         );
-        assert_eq!(count.load(Ordering::SeqCst), 1);
+        assert_eq!(count.load(Ordering::SeqCst), expected);
     }
     server.abort();
 }

@@ -488,6 +488,21 @@ impl TurnEngine {
 #[derive(Default)]
 struct Steering(tokio::sync::Mutex<()>);
 
+/// The harness can receive a steer before the workspace stores its user row
+/// and removes it from the queue. Wait for that single transaction before
+/// the model reads the steer. The ordinary turn path never waits here.
+pub(crate) async fn confirm_steer(ws: &Workspace, turn: &Turn) -> bool {
+    if let Some(helper) = turn.parts.get::<bk_teamwork::teamwork::HelperRequest>() {
+        return helper.steer_recorded(turn).await && ws.store().settled().await;
+    }
+    let Some(order) = turn.parts.get::<Steering>() else { return false };
+    tokio::select! {
+        () = turn.cancel.cancelled() => return false,
+        guard = order.0.lock() => drop(guard),
+    }
+    ws.store().settled().await
+}
+
 /// Where the reply stands beside the messages that were added to it.
 ///
 /// The harness takes a message in answer to a call. What the model says comes with its events, and those also say when it

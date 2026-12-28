@@ -2,7 +2,7 @@ import { createPortal } from "react-dom";
 import { OpenWorkerChat, showsWorkers } from "./ChildWork";
 import { WorkerChat } from "./WorkerChat";
 import { useFollowingSync } from "./followingOutbox";
-import type { ChildWorkRow } from "./shared/childWork";
+import { workerForThread, type ChildWorkRow } from "./shared/childWork";
 import { getFaces, setFaces } from "./downloadedFaces";
 import { avatarSource, loadGeneratedAvatar } from "./GenerateAvatar";
 import { loadAvatarBatch } from "./shared/generatedAvatar";
@@ -444,8 +444,8 @@ function App() {
       sessionStorage.setItem(SETUP_KEY, path);
     } catch {}
   };
-  // A subagent or teammate worker open as a read-only thread in the chat pane ("child-work-v1"): its id and its parent chat.
-  const [worker, setWorker] = useState<{ id: string; chatId: string }>();
+  // A subagent or teammate worker open as a thread in the chat pane ("child-work-v1"): its id and its parent chat.
+  const [worker, setWorker] = useState<{ id: string; chatId: string; threadId?: string }>();
   /** Where Routines opens; `n` remounts the page for each visit. */
   const [routineTarget, setRoutineTarget] = useState<FlowTarget & { n: number }>({ n: 0 });
   /** The channel whose page is open (page "Channel"): a project's id, or a topic channel's. */
@@ -645,7 +645,7 @@ function App() {
   function openWorker(row: ChildWorkRow) {
     leave(() => {
       if (row.chatId !== chatId) open(row.chatId);
-      setWorker({ id: row.id, chatId: row.chatId });
+      setWorker({ id: row.id, chatId: row.chatId, threadId: row.delegated ? row.threadId : undefined });
       setModal("");
     });
   }
@@ -1583,7 +1583,7 @@ function App() {
       />
     );
   };
-  const openWorkerRow = worker && worker.chatId === chatId && showsWorkers(state) ? state.childWork?.find((row) => row.id === worker.id && row.chatId === worker.chatId) : undefined;
+  const openWorkerRow = worker && worker.chatId === chatId && showsWorkers(state) ? workerForThread(state.childWork, worker.chatId, worker.id, worker.threadId) : undefined;
   const chatProps = {
     quotes, setQuotes,
     discussAlert: async (botId: string, text: string) => {
@@ -1798,7 +1798,7 @@ function App() {
           </div>
         ) : deferredChat && deferredBot && openWorkerRow?.chatId === deferredChat.id ? (
           <div className="chat-with-list face-chat" style={faceVars(faceColorsOf(state.bots.find((b) => b.id === openWorkerRow.workerBotId) ?? deferredBot))}>
-            <WorkerChat key={openWorkerRow.id} state={state} row={openWorkerRow} menu={menuButton} back={() => setWorker(undefined)} open={openWorker} />
+            <WorkerChat key={openWorkerRow.threadId ?? openWorkerRow.id} state={state} row={openWorkerRow} menu={menuButton} back={() => setWorker(undefined)} open={openWorker} />
           </div>
         ) : deferredChat && deferredBot ? (
           <div className="chat-with-list face-chat" style={faceVars(chatColors(deferredChat, deferredBot))}>

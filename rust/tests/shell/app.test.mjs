@@ -150,6 +150,12 @@ test("the app on the Rust host, from the first message to the end", { timeout: 4
   await picture(page, "after-crash");
 
   // ── the end, and the next start on the same folder ──────────────────────────────────────────
+  // The last streamed word can be visible before the model ends its response. This is a
+  // clean restart after a completed reply. once-killed.mjs cuts a live reply short.
+  await expect.poll(() => page.evaluate(async (id) => {
+    const { runs } = await window.botkins.snapshot();
+    return runs.find((run) => run.chatId === id && run.title === "Are you still there?")?.status;
+  }, chat), { message: "the reply was committed before quitting", timeout: 60000 }).toBe("Completed");
   await on.app.close();
   await expect.poll(() => processes(root), { message: "nothing of the host is left", timeout: 20000 }).toEqual({});
   page = await launch();

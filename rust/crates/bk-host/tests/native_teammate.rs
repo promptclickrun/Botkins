@@ -7,7 +7,7 @@ use std::{
 
 use axum::{Router, body::Bytes, routing::post};
 use bk_base::{Json, JsonMut, Value, json};
-use bk_core::{Begin, Headless, Opening, Registry, Turn, Workspace};
+use bk_core::{Args, Begin, Call, Caller, Headless, Opening, Registry, Turn, Workspace};
 use bk_engine::{Harness, TurnEngine};
 use bk_ipc::{BoxFuture, Handler, Incoming, Mute, Options, Peer, RpcError, reply};
 use bk_next::{
@@ -76,8 +76,18 @@ fn answer(text: &str) -> String {
     format!("data: {delta}\n\ndata: {end}\n\n")
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn native_worker_gets_only_its_own_asks_and_loses_access_on_revocation() {
+struct Workers {
+    _dir: tempfile::TempDir,
+    _desk: Peer,
+    ws: Arc<Workspace>,
+    engine: Arc<TurnEngine>,
+    hub: Arc<Hub>,
+    host: Arc<bk_next::Host>,
+    turn: Arc<Turn>,
+    listener: TcpListener,
+}
+
+async fn workers() -> Workers {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::open(Opening {
         dir: dir.path().into(),
@@ -122,6 +132,28 @@ async fn native_worker_gets_only_its_own_asks_and_loses_access_on_revocation() {
     ));
     let host = bk_next::Host::new(bk_next::Options::native(dir.path().join("runtime"), peer, gateway)).await.unwrap();
     assert!(native.0.set(host.clone()).is_ok());
+    let turn = Turn::new(&ws, Begin { chat_id: "c".into(), run_id: "r".into(), bot_id: "scout".into(), ..Begin::default() });
+    {
+        let mut state = ws.write();
+        *state.settings_mut() =
+            json!({"model":{"provider":"chatgpt","model":"m1","source":"chatgpt"},"approval":"ask","providers":{"chatgpt":{"enabled":true}}});
+        for (id, name) in [("scout", "Scout"), ("rowan", "Rowan")] {
+            state.bots_mut().push(Bot { id: id.into(), name: name.into(), instructions: Some(format!("You are {name}.")), ..Bot::default() });
+        }
+        let mut chat = Chat { id: "c".into(), bot_id: "scout".into(), ..Chat::default() };
+        chat.messages.push(Message { role: "assistant".into(), text: Some("Leader private answer".into()), ..Message::default() });
+        chat.messages.push(Message { role: "user".into(), run_id: Some("r".into()), text: Some("Leader private prompt".into()), ..Message::default() });
+        chat.extra.put("compacted", json!({"through":1,"text":"Leader private summary"}));
+        state.add_chat(chat);
+        state.add_run(Run { id: "r".into(), chat_id: "c".into(), bot_id: Some("scout".into()), status: "Working".into(), ..Run::default() });
+        assert!(ws.active.begin(&mut state, &turn));
+    }
+    Workers { _dir: dir, _desk, ws, engine, hub, host, turn, listener }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn native_worker_gets_only_its_own_asks_and_loses_access_on_revocation() {
+    let Workers { _dir, _desk, ws, engine, hub, host, turn, listener } = workers().await;
     let requests = Arc::new(Mutex::new(Vec::new()));
     let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     let together = Arc::new(Barrier::new(2));
@@ -156,22 +188,6 @@ async fn native_worker_gets_only_its_own_asks_and_loses_access_on_revocation() {
     };
     let app = Router::new().route("/botkins/c/chatgpt/responses", post(serve));
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let turn = Turn::new(&ws, Begin { chat_id: "c".into(), run_id: "r".into(), bot_id: "scout".into(), ..Begin::default() });
-    {
-        let mut state = ws.write();
-        *state.settings_mut() =
-            json!({"model":{"provider":"chatgpt","model":"m1","source":"chatgpt"},"approval":"ask","providers":{"chatgpt":{"enabled":true}}});
-        for (id, name) in [("scout", "Scout"), ("rowan", "Rowan")] {
-            state.bots_mut().push(Bot { id: id.into(), name: name.into(), instructions: Some(format!("You are {name}.")), ..Bot::default() });
-        }
-        let mut chat = Chat { id: "c".into(), bot_id: "scout".into(), ..Chat::default() };
-        chat.messages.push(Message { role: "assistant".into(), text: Some("Leader private answer".into()), ..Message::default() });
-        chat.messages.push(Message { role: "user".into(), run_id: Some("r".into()), text: Some("Leader private prompt".into()), ..Message::default() });
-        chat.extra.put("compacted", json!({"through":1,"text":"Leader private summary"}));
-        state.add_chat(chat);
-        state.add_run(Run { id: "r".into(), chat_id: "c".into(), bot_id: Some("scout".into()), status: "Working".into(), ..Run::default() });
-        assert!(ws.active.begin(&mut state, &turn));
-    }
     let ask = |session: &str, message: &'static str| {
         let args = json!({"teammate":"@Rowan","session":session,"message":message});
         hub.ask(&ws, &turn, message, args)
@@ -247,6 +263,169 @@ async fn native_worker_gets_only_its_own_asks_and_loses_access_on_revocation() {
         let kept = state.chat("c").unwrap().extra.at("helpers").at("rowan").list("messages");
         assert_eq!(kept.len(), 4);
         assert!(!state.run("r").unwrap().extra.at("teamwork").to_string().contains("Revoked answer"));
+    }
+    host.shutdown().await;
+    server.abort();
+    ws.store().settle().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn native_delegates_return_before_completion_and_only_continue_the_selected_thread() {
+    let Workers { _dir, _desk, ws, engine: _engine, hub, host, turn, listener } = workers().await;
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let serve = {
+        let (started, release, requests) = (started.clone(), release.clone(), requests.clone());
+        move |bytes: Bytes| {
+            let (started, release, requests) = (started.clone(), release.clone(), requests.clone());
+            async move {
+                let body: Value = serde_json::from_slice(&bytes).unwrap();
+                let current = body["input"].as_array().unwrap().last().unwrap().to_string();
+                requests.lock().push(body);
+                let released = release.notified();
+                started.notify_one();
+                released.await;
+                let reply = if current.contains("orchid-part") {
+                    "Rowan kept orchid"
+                } else if current.contains("fern-part") {
+                    "Rowan kept fern"
+                } else if current.contains("recall-first") {
+                    "Rowan recalled orchid"
+                } else if current.contains("shared-anchor") {
+                    "Rowan kept spruce"
+                } else if current.contains("shared-edit") {
+                    "Rowan updated spruce"
+                } else if current.contains("shared-recall") {
+                    "Rowan recalled spruce"
+                } else {
+                    "Must never be delivered"
+                };
+                ([("content-type", "text/event-stream")], answer(reply))
+            }
+        }
+    };
+    let app = Router::new().route("/botkins/c/chatgpt/responses", post(serve));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let delegate = |args: Value| {
+        let (hub, ws, turn) = (hub.clone(), ws.clone(), turn.clone());
+        async move {
+            let reply = hub.delegate(&ws, &turn, &bk_base::uuid(), args).await.unwrap();
+            serde_json::from_str::<Value>(&reply).unwrap()
+        }
+    };
+    let inspect = |job: &Value| delegate(json!({"action":"inspect","job_id":job["job_id"]}));
+    let wait = |job: &Value| {
+        let id = job.filled("job_id").unwrap().to_owned();
+        let hub = hub.clone();
+        async move {
+            while hub.children.has(&id) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+    };
+    timeout(Duration::from_secs(20), async {
+        // The provider cannot answer while the gate is closed. A blocking
+        // start would therefore fail rather than pass by a timing accident.
+        let first = delegate(json!({"teammate":"@Rowan","message":"orchid-part"})).await;
+        started.notified().await;
+        assert_eq!(first["status"], "running");
+        assert_eq!(inspect(&first).await["status"], "running");
+        let second = delegate(json!({"action":"start","teammate":"@Rowan","message":"fern-part"})).await;
+        started.notified().await;
+        assert_ne!(first.filled("thread_id").unwrap(), second.filled("thread_id").unwrap());
+        assert_ne!(first.filled("job_id").unwrap(), second.filled("job_id").unwrap());
+        assert_eq!(inspect(&second).await["status"], "running");
+        release.notify_waiters();
+        tokio::join!(wait(&first), wait(&second));
+        let answer = inspect(&first).await;
+        assert_eq!(answer["status"], "completed");
+        assert!(answer.to_string().contains("Rowan kept orchid"), "{answer}");
+        assert!(!answer.to_string().contains("fern"));
+        assert!(inspect(&second).await.to_string().contains("Rowan kept fern"));
+        let continued = delegate(json!({"action":"continue","thread_id":first["thread_id"],"message":"recall-first"})).await;
+        assert_eq!(continued["thread_id"], first["thread_id"]);
+        assert_ne!(continued["job_id"], first["job_id"]);
+        started.notified().await;
+        release.notify_waiters();
+        wait(&continued).await;
+        assert_eq!(inspect(&continued).await["status"], "completed");
+        // Sharing is opt-in. A chat-scoped thread can see neither of the
+        // default threads, but a second request in the chat gets its history.
+        let chat = delegate(json!({"session":"chat","teammate":"@Rowan","message":"shared-anchor"})).await;
+        assert_ne!(chat["thread_id"], first["thread_id"]);
+        assert_ne!(chat["thread_id"], second["thread_id"]);
+        started.notified().await;
+        let live = hub.children.get(chat.filled("job_id").unwrap()).unwrap();
+        while live.turn.state().steer.is_none() {
+            tokio::task::yield_now().await;
+        }
+        let added = ws
+            .call(Call {
+                ws: ws.clone(),
+                method: "messageWorker".into(),
+                args: Args(vec![json!("c"), chat["job_id"].clone(), json!("shared-edit")]),
+                caller: Caller::local(),
+                cancel: CancellationToken::new(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(added["delivery"], "steer");
+        assert_eq!(added["job_id"], chat["job_id"]);
+        release.notify_waiters();
+        started.notified().await;
+        release.notify_waiters();
+        wait(&chat).await;
+        assert!(inspect(&chat).await["reply"].as_str().unwrap().contains("Rowan updated spruce"));
+        let recall = delegate(json!({"session":"chat","teammate":"@Rowan","message":"shared-recall"})).await;
+        assert_eq!(recall["thread_id"], chat["thread_id"]);
+        started.notified().await;
+        // Delayed delivery for the first use of this shared session cannot
+        // steer the later job or invoke hooks for it.
+        let session = bk_teamwork::teamwork::helper_session_id(ws.read().chat("c").unwrap(), "rowan");
+        for turn_id in [chat["job_id"].clone(), Value::Null] {
+            let stale = json!({"sessionId":session,"turn":turn_id,"message":{"prompt":"wrong-job","attachments":[]}});
+            assert_eq!(bk_next::dispatch(&host, call::STEER, stale, CancellationToken::new()).await.unwrap(), false);
+        }
+        release.notify_waiters();
+        wait(&recall).await;
+        assert_eq!(inspect(&recall).await["reply"], "Rowan recalled spruce");
+        let stopping = delegate(json!({"teammate":"@Rowan","message":"stop-before-output"})).await;
+        started.notified().await;
+        delegate(json!({"action":"cancel","job_id":stopping["job_id"]})).await;
+        release.notify_waiters();
+        wait(&stopping).await;
+        assert_eq!(inspect(&stopping).await["status"], "cancelled");
+        let revoked = delegate(json!({"teammate":"@Rowan","message":"revoke-before-output"})).await;
+        started.notified().await;
+        ws.write().bot_mut("rowan").unwrap().extra.put("teamwork", false);
+        release.notify_waiters();
+        wait(&revoked).await;
+        let again = json!({"action":"continue","thread_id":first["thread_id"],"message":"no access"});
+        assert!(hub.delegate(&ws, &turn, "denied", again).await.is_err());
+        let inspect = json!({"action":"inspect","job_id":first["job_id"]});
+        let result = hub.delegate(&ws, &turn, "denied-inspect", inspect).await;
+        assert!(result.is_err() || !result.unwrap().contains("Rowan kept orchid"));
+    })
+    .await
+    .expect("delegates must return while work is in progress");
+    {
+        let requests = requests.lock();
+        assert_eq!(requests.len(), 8);
+        for request in requests.iter() {
+            assert!(!request["input"].to_string().contains("Leader private"));
+            assert!(!request["tools"].to_string().contains("delegate_teammate"));
+        }
+        assert!(!requests[1]["input"].to_string().contains("orchid-part"));
+        let again = requests[2]["input"].to_string();
+        assert!(again.contains("orchid-part") && again.contains("Rowan kept orchid") && !again.contains("fern-part"), "{again}");
+        let corrected = requests[4]["input"].to_string();
+        assert!(corrected.contains("shared-edit"), "{corrected}");
+        let recalled = requests[5]["input"].to_string();
+        assert!(recalled.contains("shared-anchor") && recalled.contains("Rowan updated spruce") && recalled.contains("shared-edit"), "{recalled}");
+        assert!(!recalled.contains("orchid-part") && !recalled.contains("fern-part"));
+        let state = ws.read();
+        assert!(!state.run("r").unwrap().extra.at("teamwork").to_string().contains("Must never be delivered"));
+        assert!(!state.chat("c").unwrap().extra.at("childWork").to_string().contains("Must never be delivered"));
     }
     host.shutdown().await;
     server.abort();

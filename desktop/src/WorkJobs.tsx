@@ -1,7 +1,7 @@
 import { ChevronRight, Terminal, TriangleAlert, Users } from "lucide-react";
 import { parseStepInput } from "./activityModel";
 import { isBackground } from "./activityStory";
-import { statusWords, workerCoverage, stateOf, type ChildWorkRow, type ChildWorkState } from "./shared/childWork";
+import { statusWords, workerCoverage, stateOf, workerTitle, type ChildWorkRow, type ChildWorkState } from "./shared/childWork";
 import type { Run } from "./types";
 
 export type WorkJob = {
@@ -32,7 +32,7 @@ export function backgroundWork(run: Run, workers: readonly ChildWorkRow[]): Work
       jobs.set(id, { id, label, command: true, started, status });
       continue;
     }
-    jobs.set(id, { id, label, started, worker, status: status === "running" && finished != null ? "done" : stateOf(worker) });
+    jobs.set(id, { id, label: workerTitle(worker), started, worker, status: status === "running" && finished != null ? "done" : stateOf(worker) });
   }
   const covered = workerCoverage(run.agents, new Set(jobs.keys()));
   for (const helper of run.agents ?? []) {

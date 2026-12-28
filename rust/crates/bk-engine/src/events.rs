@@ -91,7 +91,7 @@ impl TurnEngine {
         // sent.
         let mut checkpoint = if recovering && checkpoint.is_null() { json!({"input": input, "botId": bot, "route": route}) } else { checkpoint };
         if recovering && checkpoint.at("input").is_object() && checkpoint.text("botId") == Some(bot) {
-            match self.go_on(ws, turn, bot, &checkpoint).await? {
+            match self.go_on(ws, turn, bot, &checkpoint, session.open.begun.native.get().is_some()).await? {
                 GoesOn::Finished(text) => {
                     turn.state().live.stream.clear();
                     return Ok(Sent { text, ..Sent::default() });
@@ -150,7 +150,7 @@ impl TurnEngine {
     }
 
     /// What a turn that was cut off goes on with, or the reply it had finished after all.
-    async fn go_on(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>, bot: &str, checkpoint: &Value) -> Result<GoesOn, Failure> {
+    async fn go_on(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>, bot: &str, checkpoint: &Value, native: bool) -> Result<GoesOn, Failure> {
         let recovered = ws.asks.recover(ws, turn).await?;
         if let Some(terminal) = recovered.as_ref().and_then(|recovered| recovered.text("terminal")) {
             return Ok(GoesOn::Finished(terminal.to_owned()));
@@ -179,7 +179,9 @@ impl TurnEngine {
         if checkpoint.truthy("waitingShells") {
             told.push("The reply was waiting for background work. A launch receipt is not completion. Verify the existing job and its output before taking further action.".into());
         }
-        for job in checkpoint.list(crate::cut_off::ENDED_JOBS) {
+        // Native recovery restores results only after verifying a receipt.
+        // Never smuggle a restricted display string in through the user prompt.
+        for job in checkpoint.list(crate::cut_off::ENDED_JOBS).iter().filter(|_| !native) {
             let (label, output) = (job.text("label").unwrap_or("a command"), job.text("output").unwrap_or_default());
             told.push(format!("This background work has ended. Do not start it again: {label}\n{output}"));
         }
@@ -193,6 +195,9 @@ impl TurnEngine {
             .filter(|step| !step.id.starts_with("plugin-note-") && !step.id.starts_with("botkins-note-"))
             .filter(|step| step.extra.text("botId").is_none_or(|of| of == bot))
             .map(|step| {
+                if native {
+                    return format!("{}: {}", step.status.as_deref().unwrap_or_default(), step.name.as_deref().unwrap_or("tool"));
+                }
                 let output = step.output.as_deref().filter(|output| !output.is_empty()).map(|output| format!(" — {}", js::tail(output, 300)));
                 format!("{}: {}{}", step.status.as_deref().unwrap_or("undefined"), step.label.as_deref().unwrap_or("undefined"), output.unwrap_or_default())
             })
@@ -358,6 +363,18 @@ impl TurnEngine {
                 }
             }
             "session.goal" => self.goal_moved(ws, turn, data),
+            "native.receipt" if own && open.begun.native.get().is_some() && told.turn == turn.run_id => {
+                if let (Some(access), Some(id), Some(digest)) = (open.begun.access.get(), data.filled("toolCallId"), data.filled("digest"))
+                    && digest.len() == 64
+                    && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+                {
+                    turn.change_run(&mut ws.write(), |run| {
+                        if run.extra.at("recovery").is_object() {
+                            run.extra.object_mut("recovery").object_mut("nativeReceipts").put(id, json!({"digest":digest,"access":access}));
+                        }
+                    });
+                }
+            }
             // The harness says it before the call's own receipt, so the call is never seen as done in between.
             "job.left_running" => {
                 turn.change_run(&mut ws.write(), |run| crate::cut_off::note_left_running(run, data.text("toolCallId").unwrap_or_default()));

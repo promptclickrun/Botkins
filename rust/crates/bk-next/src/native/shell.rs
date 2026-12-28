@@ -112,7 +112,12 @@ impl Output {
     }
 }
 
-async fn supervised(compute: &Arc<Compute>, mut options: Supervise, cancel: CancellationToken) -> Outcome<String> {
+async fn supervised(
+    compute: &Arc<Compute>,
+    mut options: Supervise,
+    cancel: CancellationToken,
+    movable: Option<(&Arc<Host>, &Arc<Session>, &str)>,
+) -> Outcome<String> {
     let output = Arc::new(Mutex::new(Output::default()));
     let data = output.clone();
     options.on_data = Some(Box::new(move |chunk, _| lock(&data).push(chunk)));
@@ -120,12 +125,48 @@ async fn supervised(compute: &Arc<Compute>, mut options: Supervise, cancel: Canc
     // The supervisor must finish draining the process group and release its lease even
     // if the turn is dropped mid-command. Dropping the caller signals just this command.
     let stop = cancel.child_token();
-    let _on_drop = stop.clone().drop_guard();
-    options.cancel = Some(stop);
+    let on_drop = stop.clone().drop_guard();
+    options.cancel = Some(stop.clone());
     let compute = compute.clone();
-    let result = tokio::spawn(async move { bk_compute::supervise(&compute, options).await })
-        .await
-        .map_err(|_| Failure::new("The command supervisor stopped unexpectedly."))??;
+    let mut task = tokio::spawn(async move { bk_compute::supervise(&compute, options).await });
+    if let Some((host, session, id)) = movable {
+        let active = {
+            let mut state = session.lock();
+            state.live.turn.as_mut().map(|turn| (turn.id.clone(), turn.shells.wake.get_or_insert_with(Default::default).clone()))
+        };
+        if let Some((turn, wake)) = active {
+            loop {
+                if cancel.is_cancelled() || task.is_finished() {
+                    break;
+                }
+                if session.lock().native_inbox.as_ref().is_some_and(|q| !q.is_empty()) {
+                    // A steer lets the bot answer beside this exact process.
+                    // Never launch a replacement, even on a reserve collision.
+                    let Ok(ticket) = host.native_shells.reserve(&session.id, session.owner, &turn, id) else { break };
+                    tokio::spawn(async move {
+                        let _on_drop = on_drop;
+                        let finished = tokio::select! {
+                            result = &mut task => result,
+                            () = ticket.cancel.cancelled() => { stop.cancel(); task.await }
+                        };
+                        let result = finished.ok().and_then(Result::ok).unwrap_or_else(|| bk_compute::Outcome { failed: true, ..Default::default() });
+                        let text = lock(&output).finish(result.clone()).unwrap_or_else(|e| e.message);
+                        ticket.finish(&result, text);
+                    });
+                    return Ok("Command continuing in the background. Its exit status is not known yet.".into());
+                }
+                tokio::select! {
+                    result = &mut task => {
+                        let result = result.map_err(|_| Failure::new("The command supervisor stopped unexpectedly."))??;
+                        if cancel.is_cancelled() { return Err(aborted().into()); }
+                        return lock(&output).finish(result);
+                    }
+                    () = wake.notified() => {}
+                }
+            }
+        }
+    }
+    let result = task.await.map_err(|_| Failure::new("The command supervisor stopped unexpectedly."))??;
     if cancel.is_cancelled() {
         return Err(aborted().into());
     }
@@ -139,7 +180,8 @@ pub(super) async fn run(spec: &Spec, host: &Arc<Host>, session: &Arc<Session>, i
         let ticket = host.native_shells.reserve(&session.id, session.owner, &turn, id)?;
         return background(compute, options, ticket, cancel).await;
     }
-    supervised(compute, options, cancel).await
+    let movable = (!spec.temporary && options.request.run.is_some() && options.request.chat.is_some()).then_some((host, session, id));
+    supervised(compute, options, cancel, movable).await
 }
 
 // Wait for admission, not for command exit. An independent token takes over
@@ -320,7 +362,7 @@ mod tests {
             let _ = wait.await;
             Ok(())
         }));
-        let mut call = Box::pin(supervised(&compute, opts, turn.clone()));
+        let mut call = Box::pin(supervised(&compute, opts, turn.clone(), None));
         tokio::select! {
             ready = entered => ready.unwrap(),
             result = &mut call => panic!("command finished before admission: {result:?}"),

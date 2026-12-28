@@ -80,3 +80,54 @@ async fn a_denied_background_command_never_takes_a_lease() {
     assert!(!std::path::Path::new(&rig.folder()).join("forbidden").exists());
     rig.host.shutdown().await;
 }
+
+#[tokio::test]
+async fn waiting_for_a_started_command_resumes_with_one_scrubbed_result_after_steering_or_explicit_launch() {
+    for moved in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let replay = Replay::start_using(
+            Wire::Responses,
+            "/botkins/c/chatgpt/responses",
+            move |index, _| match index {
+                1 => tool(
+                    "shell",
+                    json!({"command":"echo sent >> effects; while [ ! -f release ]; do sleep 0.05; done; echo result=8123; cat hidden","background":!moved}),
+                ),
+                2 => answer("Noted. I am waiting for the command to finish", "."),
+                _ => answer("Received the result", "."),
+            },
+            Some(compute(dir.path())),
+        )
+        .await;
+        let rig = &replay.rig;
+        let mut spec = replay.spec();
+        spec.approval = "all".into();
+        spec.execution = Some(json!({"dir":dir.path(),"run":"run","chat":"chat","bot":"owner-bot","interactive":true}));
+        let folder = std::path::PathBuf::from(rig.folder());
+        std::fs::write(folder.join("hidden"), "test-credential").unwrap();
+        rig.call(call::SECRETS, json!({"texts":["test-credential"]})).await.unwrap();
+        rig.open_spec(spec).await;
+        let release = async {
+            eventually("first side effect", || folder.join("effects").exists()).await;
+            if moved {
+                assert_eq!(rig.call(call::STEER, json!({"sessionId":"chat","message":{"prompt":"Use the short report."}})).await.unwrap(), true);
+            }
+            eventually("the turn waits for the command", || !rig.workspace.events("session.background_wait").is_empty()).await;
+            std::fs::write(folder.join("release"), "").unwrap();
+        };
+        let (sent, ()) = timeout(Duration::from_secs(15), async { tokio::join!(rig.send("chat", "t1", "Run it."), release) }).await.unwrap();
+        assert_eq!(sent.unwrap().text, "Received the result.");
+        assert_eq!(std::fs::read_to_string(folder.join("effects")).unwrap(), "sent\n");
+        assert_eq!(rig.workspace.events("tool.execution_start").len(), 1);
+        assert_eq!(rig.workspace.events("job.left_running").len(), 1);
+        assert_eq!(rig.workspace.events("job.ended").len(), 1);
+        assert_eq!(rig.workspace.events("session.background_resumed").len(), 1);
+        assert_eq!(rig.workspace.events("native.receipt").len(), 1);
+        let requests = replay.requests();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[1]["input"].to_string().contains("Use the short report."), moved);
+        assert_eq!(requests[2]["input"].to_string().matches("result=8123\\n").count(), 1);
+        assert!(!requests[2]["input"].to_string().contains("test-credential"));
+        rig.host.shutdown().await;
+    }
+}

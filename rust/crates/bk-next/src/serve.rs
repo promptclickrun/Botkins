@@ -438,7 +438,7 @@ async fn answer(host: &Arc<Host>, method: &str, params: Value, cancel: Cancellat
         }
         call::STEER => {
             let Some(session) = host.session(&ids.session_id) else { return Ok(json!(false)) };
-            Ok(json!(session.steer(Message::from_map(&ids.message)).await?))
+            Ok(json!(session.steer_for(Message::from_map(&ids.message), params["turn"].as_str()).await?))
         }
         call::ABORT => {
             if let Some(session) = host.session(&ids.session_id) {

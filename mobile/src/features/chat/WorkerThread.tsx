@@ -27,7 +27,7 @@ import { hostOfId } from "@/state/unified";
 import { Badge, Button, EmptyState, IconButton, Page, radius, space, T, Tap, useOnShow, useTheme } from "@/ui";
 import { faceColors } from "../../../../desktop/src/shared/face";
 import { sendColors } from "../../../../desktop/src/shared/faceTokens";
-import { isWorking, kindWords, modelWords, reasoningWords, stateLine, stateOf, statusWords, stepDurationWords, WORKER_MESSAGE_CAP, workerChat, type WorkerChatItem } from "./childWork";
+import { isWorking, kindWords, modelWords, reasoningWords, stateLine, stateOf, statusWords, stepDurationWords, WORKER_MESSAGE_CAP, workerChat, workerForThread, workerTitle, type WorkerChatItem } from "./childWork";
 import { confirmStop } from "./CrewCard";
 import { FEED } from "./feedModel";
 import { openChat } from "./navigate";
@@ -94,9 +94,10 @@ export default function WorkerThread() {
   const { colors, dark } = useTheme();
   const contrast = useMoreContrast();
   const insets = useSafeAreaInsets();
-  const { chatId, id } = useLocalSearchParams<{ chatId: string; id: string }>();
+  const { chatId, id: openedId, threadId } = useLocalSearchParams<{ chatId: string; id: string; threadId?: string }>();
   useWatchedChat(chatId);
-  const row = useChildWork()?.find((one) => one.id === id && one.chatId === chatId);
+  const row = workerForThread(useChildWork(), chatId, openedId, threadId);
+  const id = row?.id ?? openedId;
   const parent = useChat(chatId);
   const bots = useBots();
   const parentBot = bots.find((bot) => bot.id === (row?.botId ?? parent?.botId));
@@ -317,7 +318,7 @@ export default function WorkerThread() {
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
             <WorkerMark row={row} bots={bots} size={30} />
             <T variant="title2" accessibilityRole="header" numberOfLines={1} style={{ flex: 1 }}>
-              {row.label}
+              {workerTitle(row)}
             </T>
           </View>
         </View>
@@ -331,8 +332,8 @@ export default function WorkerThread() {
             <MenuView
               title="Parent chat and its agents"
               shouldOpenOnLongPress={false}
-              actions={[{ id: "parent", title: parentTitle, subtitle: "Parent chat" }, ...siblings.map((one) => ({ id: one.id, title: one.label, subtitle: statusWords[stateOf(one)], state: one.id === row.id ? ("on" as const) : ("off" as const) }))]}
-              onPressAction={({ nativeEvent }) => (nativeEvent.event === "parent" ? back() : router.setParams({ chatId: row.chatId, id: nativeEvent.event }))}
+              actions={[{ id: "parent", title: parentTitle, subtitle: "Parent chat" }, ...siblings.map((one) => ({ id: one.id, title: workerTitle(one), subtitle: statusWords[stateOf(one)], state: one.id === row.id ? ("on" as const) : ("off" as const) }))]}
+              onPressAction={({ nativeEvent }) => (nativeEvent.event === "parent" ? back() : router.setParams({ chatId: row.chatId, id: nativeEvent.event, threadId: siblings.find((one) => one.id === nativeEvent.event)?.threadId ?? "" }))}
             >
               <View accessible accessibilityRole="button" accessibilityLabel={siblings.length + " agents"} accessibilityHint="Opens the parent chat or another agent" style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: space.sm }}>
                 <T variant="footnote" weight="600" color="ink2">
@@ -351,7 +352,7 @@ export default function WorkerThread() {
             <View style={{ paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: insets.bottom + space.sm, gap: space.sm }}>
               {canStop && <Button title={row.kind === "mcp" ? "Request stop" : row.kind === "command" ? "Stop process" : "Stop helper"} variant="danger" size="sm" wide onPress={() => confirmStop(row.chatId, row.id, row.label, row.kind === "mcp" || row.kind === "command" ? row.kind : "helper")} />}
               {canWrite ? (
-                <WorkerMessageBox key={row.id} row={row} working={working} send={send} colors={chatBot && sendColors(faceColors(lookOf(chatBot), colorOf(chatBot)), dark, contrast)} />
+                <WorkerMessageBox key={row.threadId ?? row.id} row={row} working={working} send={send} colors={chatBot && sendColors(faceColors(lookOf(chatBot), colorOf(chatBot)), dark, contrast)} />
               ) : needsUpdate ? (
                 <T variant="footnote" color="muted" style={{ textAlign: "center" }}>
                   {`Update ${hostName} to do this from here.`}

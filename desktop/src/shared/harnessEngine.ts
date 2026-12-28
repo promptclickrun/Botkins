@@ -4,7 +4,7 @@
 
 /**
  * The engine under `settings.harness === "botkins"`: "botkins" is the default Botkins harness
- * (a customized OpenCode V2 build), "legacy" the earlier built-in Pi-based one.
+ * (the native Rust loop), "legacy" the earlier built-in Pi-based one.
  */
 export type HarnessEngine = "botkins" | "legacy";
 /** The names an older computer still sends and accepts: "next" is now "botkins", "standard" is now "legacy". */
@@ -22,7 +22,7 @@ export type HarnessMigrationNotice = {
 };
 
 export const CODE_MODE_HELP =
-  "Bots combine allowed tools in a short program. Can save tokens.";
+  "Native bots run all allowed tools through a short program that can filter results before sending them to the model. Plan and sources-only chats are excluded.";
 
 export const CACHE_WARMING_HELP =
   "Asks the model every 5 minutes for an hour after a chat goes quiet. Uses tokens and may cost extra.";

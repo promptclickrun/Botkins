@@ -182,13 +182,16 @@ impl SessionStore {
 
     /// Record the completed turn with one save. The two lists keep their original format
     /// and include all turns, since the store cannot tell when history has been compacted.
-    pub(crate) fn append_turn_receipts(&self, session: &str, prompt: String, tools: Option<String>) {
-        if !fingerprint(&prompt) || tools.as_deref().is_some_and(|digest| !fingerprint(digest)) {
+    pub(crate) fn append_turn_receipts(&self, session: &str, prompt: String, tools: Option<String>, steers: Vec<String>) {
+        if !fingerprint(&prompt) || tools.as_deref().is_some_and(|digest| !fingerprint(digest)) || steers.iter().any(|value| !fingerprint(value)) {
             return;
         }
         self.change(|records| {
             let record = object(records, session);
-            let prompt_changed = append(record, PROMPTS, prompt);
+            let mut prompt_changed = append(record, PROMPTS, prompt);
+            for steer in steers {
+                prompt_changed |= append(record, PROMPTS, steer);
+            }
             let tools_changed = tools.is_some_and(|digest| append(record, TOOLS, digest));
             prompt_changed || tools_changed
         });
@@ -250,10 +253,10 @@ mod tests {
         let file = folder.path().join("sessions.json");
         let store = SessionStore::open(Some(file.clone()));
         for n in 0..72 {
-            store.append_turn_receipts("x", digest(n), Some(digest(100 + n)));
+            store.append_turn_receipts("x", digest(n), Some(digest(100 + n)), Vec::new());
         }
-        store.append_turn_receipts("x", digest(0), Some(digest(100)));
-        store.append_turn_receipts("x", digest(72), None);
+        store.append_turn_receipts("x", digest(0), Some(digest(100)), Vec::new());
+        store.append_turn_receipts("x", digest(72), None, Vec::new());
         let again = SessionStore::open(Some(file));
         let record = again.get("x").unwrap();
         assert_eq!(record["nativePrompts"], json!((0..73).map(digest).collect::<Vec<_>>()));
@@ -272,12 +275,13 @@ mod tests {
         let store = SessionStore::open(Some(file.clone()));
         assert_eq!(store.receipts("x"), HashSet::from([digest(1)]));
         assert!(store.tool_receipts("x").is_empty());
-        store.append_turn_receipts("x", "private prompt".into(), Some(digest(2)));
-        store.append_turn_receipts("x", digest(3), Some("z".repeat(64)));
+        store.append_turn_receipts("x", "private prompt".into(), Some(digest(2)), Vec::new());
+        store.append_turn_receipts("x", digest(3), Some("z".repeat(64)), Vec::new());
+        store.append_turn_receipts("x", digest(5), Some(digest(6)), vec![digest(7), "private correction".into()]);
         assert_eq!(store.get("x").unwrap(), json!({"ref":"legacy", "nativePrompts":[digest(1)]}));
-        store.append_turn_receipts("x", digest(1), Some(digest(4)));
+        store.append_turn_receipts("x", digest(1), Some(digest(4)), vec![digest(8), digest(9), digest(8)]);
         let saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-        assert_eq!(saved, json!({"x":{"ref":"legacy", "nativePrompts":[digest(1)], "nativeTools":[digest(4)]}}));
+        assert_eq!(saved, json!({"x":{"ref":"legacy", "nativePrompts":[digest(1),digest(8),digest(9)], "nativeTools":[digest(4)]}}));
     }
 
     #[test]
@@ -291,7 +295,7 @@ mod tests {
             threads.spawn(|| store.set_fields("x", [("folder", json!("/work")), ("plan", json!({"rows":[]}))]));
             for n in 0..4 {
                 let store = &store;
-                threads.spawn(move || store.append_turn_receipts("x", digest(n), Some(digest(n + 10))));
+                threads.spawn(move || store.append_turn_receipts("x", digest(n), Some(digest(n + 10)), Vec::new()));
             }
         });
         let again = SessionStore::open(Some(file.clone()));
@@ -317,9 +321,9 @@ mod tests {
         let store = SessionStore::open(Some(file.clone()));
         // Keep the first rename from succeeding, then repeat the same receipt.
         std::fs::create_dir(&file).unwrap();
-        store.append_turn_receipts("x", digest(1), Some(digest(2)));
+        store.append_turn_receipts("x", digest(1), Some(digest(2)), Vec::new());
         std::fs::remove_dir(&file).unwrap();
-        store.append_turn_receipts("x", digest(1), Some(digest(2)));
+        store.append_turn_receipts("x", digest(1), Some(digest(2)), Vec::new());
         let again = SessionStore::open(Some(file.clone()));
         assert_eq!(again.receipts("x"), HashSet::from([digest(1)]));
         assert_eq!(again.tool_receipts("x"), HashSet::from([digest(2)]));
@@ -332,7 +336,7 @@ mod tests {
         store.update("x", |r| r["ref"] = json!("ref"));
         store.set_fields("x", [("ref", json!("ref"))]);
         store.remove_fields("x", &["absent"]);
-        store.append_turn_receipts("x", digest(1), Some(digest(2)));
+        store.append_turn_receipts("x", digest(1), Some(digest(2)), Vec::new());
         assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), saved);
     }
 

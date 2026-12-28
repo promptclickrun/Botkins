@@ -225,6 +225,12 @@ impl Asks {
         self.open.lock().values().map(|entry| entry.view.clone()).collect()
     }
 
+    /// The cards and the turns waiting on them, sampled together so a caller
+    /// needn't infer who asked from the display text or a later lookup by id.
+    pub fn views_in_chat(&self, chat: &str) -> Vec<(Value, Option<Arc<Turn>>)> {
+        self.open.lock().values().filter(|entry| entry.view.text("chatId") == Some(chat)).map(|entry| (entry.view.clone(), entry.turn.clone())).collect()
+    }
+
     pub fn view(&self, id: &str) -> Option<Value> {
         self.open.lock().get(id).map(|entry| entry.view.clone())
     }

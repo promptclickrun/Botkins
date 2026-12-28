@@ -5,7 +5,9 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { HostProcess } from "../../../desktop/desktop/shell/host-process.mjs";
+import { MODEL, startModel } from "../parity/model.mjs";
 import { HOST, desk, homeOf, startShell } from "./shell.mjs";
 
 const folder = (t) => {
@@ -39,6 +41,69 @@ test("the app's keys guard the data, and the same data opens again with them", {
   assert.notEqual(phone.locked, true, "the link's key was opened");
   again.child.stdin.end();
   assert.equal((await again.ended).code, 0, "the host ends with the app");
+});
+
+test("the window sees thinking and reply text grow, then reopens the completed reply", { timeout: 120000 }, async (t) => {
+  const root = folder(t);
+  const words = (word) => Array.from({ length: 48 }, (_, i) => word + i).join(" ");
+  const thinking = words("thinking"), text = words("answer");
+  const model = await startModel((prompt) => /Reply with the title/.test(prompt) ? "A title" : { thinking, text, pace: 40 });
+  t.after(() => model.close());
+  const open = async () => {
+    const host = await startShell({ root, env: {
+      BOTKINS_PROVIDERS: "openai-api,botkins", BOTKINS_SIGNED_OUT: "1", BOTKINS_FOLDERS_HOME: homeOf(root).HOME,
+      HTTP_PROXY: "http://127.0.0.1:9", HTTPS_PROXY: "http://127.0.0.1:9", NO_PROXY: "127.0.0.1,localhost",
+    } });
+    t.after(() => host.child.kill("SIGKILL"));
+    const { peer } = await host.attach();
+    return {
+      call: (...args) => host.call(peer, ...args),
+      quit: async () => {
+        await peer.request("shell.quit");
+        assert.deepEqual(await host.ended, { code: 0, signal: null });
+      },
+    };
+  };
+  const app = await open();
+  await app.call("setPreferences", { aiSharing: "allow", onboarded: true });
+  await app.call("providerConfigure", "openai-api", { baseUrl: model.baseUrl, api: "completions", models: [{ id: MODEL, contextWindow: 200000, maxOutput: 8192 }] });
+  await app.call("setModel", "global", null, { provider: "openai-api", model: MODEL });
+  await app.call("addBot", { name: "Ada", role: "Helper", instructions: "Be brief.", color: "blue" });
+  const { bots, chats } = await app.call("snapshot");
+  const bot = bots.find((one) => one.name === "Ada").id;
+  const made = chats.find((one) => one.botId === bot) ?? await app.call("createChat", bot);
+  const chat = made?.id ?? made;
+  await app.call("viewing", chat);
+  await app.call("send", chat, "Are you still there?");
+  const seen = { thinking: new Set(), streams: new Set() };
+  const run = (state) => state.runs.find((one) => one.chatId === chat && one.title === "Are you still there?");
+  const answer = (state) => state.chats.find((one) => one.id === chat).messages.filter((m) => m.role === "assistant" && !m.interim).map((m) => m.text);
+  for (const end = Date.now() + 45000; ; await sleep(50)) {
+    const state = await app.call("snapshot");
+    const current = run(state);
+    if (current && current.status !== "Working") {
+      assert.equal(current.status, "Completed", current.detail);
+      assert.deepEqual(answer(state), [text]);
+      break;
+    }
+    assert.ok(Date.now() < end, "the reply never ended");
+    for (const [kind, full] of [["thinking", thinking], ["streams", text]]) {
+      const part = state[kind]?.[chat];
+      if (part && part !== full) {
+        assert.equal(typeof part, "string");
+        assert.ok(full.startsWith(part), kind + " is a prefix of the model's text");
+        seen[kind].add(part);
+      }
+    }
+  }
+  for (const [kind, parts] of Object.entries(seen)) assert.ok(parts.size >= 4, kind + " had " + parts.size + " distinct partial values");
+  await app.quit();
+  const again = await open();
+  await again.call("viewing", chat);
+  const restored = await again.call("snapshot");
+  assert.equal(run(restored).status, "Completed");
+  assert.deepEqual(answer(restored), [text]);
+  await again.quit();
 });
 
 test("a workspace that crashed comes back for the same app", { timeout: 120000 }, async (t) => {

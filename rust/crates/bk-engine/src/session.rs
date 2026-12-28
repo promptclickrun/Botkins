@@ -149,6 +149,29 @@ fn absent(card: &Value, server: Option<&str>) -> Tool {
     if card.text("defer") == Some("auto") { tool.deferred() } else { tool }
 }
 
+// Only the current turn can say whether a teammate can reply later.
+// Retaining the previous delivery mode as an unavailable tool would
+// advertise both names and hide its replacement behind tool_search.
+const TEAMMATE_TOOLS: [&str; 2] = ["ask_teammate", "delegate_teammate"];
+
+fn retire_teammate_tools(record: &mut Map, natural: &Map) -> bool {
+    let inactive = |name: &str| TEAMMATE_TOOLS.contains(&name) && !natural.has(name);
+    let mut changed = false;
+    if let Some(loading) = record.get_mut("loading").and_then(Value::as_object_mut) {
+        let n = loading.len();
+        loading.retain(|name, _| !inactive(name));
+        changed |= loading.len() != n;
+    }
+    for key in ["tools", "untold", "missing"] {
+        if let Some(items) = record.get_mut(key).and_then(Value::as_array_mut) {
+            let n = items.len();
+            items.retain(|item| !item.text("name").or_else(|| item.as_str()).is_some_and(inactive));
+            changed |= items.len() != n;
+        }
+    }
+    changed
+}
+
 fn card(tool: &Tool) -> Value {
     let mut card = json!({"name": tool.name, "description": tool.description, "parameters": tool.parameters});
     if tool.defer == bk_core::Defer::Auto {
@@ -479,7 +502,11 @@ impl TurnEngine {
             };
             holder.keep(&mut ws.write(), &turn.chat_id, |kept| keep_record(kept, &record, bookkeeping.read));
         }
-        let (context, now) = self.what_changed(prompt.told, prompt.now, &prompt.key, opened.added);
+        // Native history reconstructs the user's words, without any context
+        // notes we appended to previous sends. Compare against the actual
+        // system prompt until compaction renews it, even on a warm follow-up.
+        let retained = if opened.native_history { prompt.began } else { prompt.told };
+        let (context, now) = self.what_changed(retained, prompt.now, &prompt.key, opened.added);
         let _ = open.renews.set((prompt.key.clone(), now.clone()));
         let (missed, earlier) = {
             let kept = holder.kept(&ws.read(), &turn.chat_id);
@@ -663,6 +690,9 @@ impl TurnEngine {
             natural.put(&tool.name, if prepared.mode == "all" { "always" } else { "deferred" });
         }
         let mut held = self.records();
+        if held.get(key).is_some_and(|record| retire_teammate_tools(record, &natural)) {
+            held.save(key);
+        }
         let record = held.get(key).cloned().unwrap_or_default();
         let listed: Vec<String> = record.list("tools").iter().filter_map(|tool| tool.text("name")).map(str::to_owned).collect();
         if listed.is_empty() {
@@ -683,7 +713,11 @@ impl TurnEngine {
         let mut changed = keeps_deferring;
         let mut loading = Map::new();
         for (name, choice) in &natural {
-            let fresh = !is_listed(name) && choice.as_str() == Some("always") && can_find && !FINDERS.contains(&name.as_str());
+            let fresh = !is_listed(name)
+                && choice.as_str() == Some("always")
+                && can_find
+                && !FINDERS.contains(&name.as_str())
+                && !TEAMMATE_TOOLS.contains(&name.as_str());
             let how = kept.get(name).cloned().unwrap_or_else(|| if fresh { "deferred".into() } else { choice.clone() });
             changed |= how != *choice;
             loading.insert(name.clone(), how);
@@ -1226,11 +1260,12 @@ impl Session {
     }
 
     fn told(&self, ws: &Arc<Workspace>, tells: &Tells) {
-        if !tells.context.is_empty() || !tells.tools.is_empty() {
+        let kept_context = !tells.native_history && !tells.context.is_empty();
+        if kept_context || !tells.tools.is_empty() {
             let mut held = self.engine.records();
             if let Some(record) = held.get(&self.key) {
                 // What was removed for good meanwhile must not get back in.
-                if !tells.context.is_empty() && holds(record) {
+                if kept_context && holds(record) {
                     note_told(record, &tells.now);
                 }
                 if !tells.tools.is_empty() {
@@ -1297,7 +1332,22 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
-    use super::Tells;
+    use super::{Tells, retire_teammate_tools};
+    use bk_base::json;
+
+    #[test]
+    fn a_changed_teammate_delivery_mode_drops_only_the_retired_card_and_marks() {
+        let mut state = json!({
+            "tools":[{"name":"ask_teammate"},{"name":"read"}],
+            "loading":{"ask_teammate":"always","read":"always"},
+            "untold":["ask_teammate","read"],"missing":["ask_teammate"]
+        });
+        let offered = json!({"delegate_teammate":"always"});
+        let record = state.as_object_mut().unwrap();
+        assert!(retire_teammate_tools(record, offered.as_object().unwrap()));
+        assert!(!retire_teammate_tools(record, offered.as_object().unwrap()));
+        assert_eq!(state, json!({"tools":[{"name":"read"}], "loading":{"read":"always"}, "untold":["read"],"missing":[]}));
+    }
 
     #[test]
     fn native_prompt_does_not_bypass_history_verification_on_a_chat_switch() {

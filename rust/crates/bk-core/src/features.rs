@@ -600,6 +600,11 @@ pub trait Children: Send + Sync {
 }
 
 pub trait Teammates: Send + Sync {
+    /// Recheck the named helper and caller of a saved result, including after a restart.
+    fn allows_delegated_result(&self, _ws: &Workspace, _state: &State, _turn: &Arc<Turn>, _run: &Run) -> bool {
+        false
+    }
+
     /// Whether the text is written to an outside agent by name.
     fn is_external_address(&self, _ws: &Workspace, _state: &State, _chat: &Chat, _text: &str, _options: &Map) -> bool {
         false

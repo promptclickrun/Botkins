@@ -104,7 +104,7 @@ fn build_identity_section(unattended: bool, autonomous: bool, profile: &PromptPr
 
     let search_and_delegation = [
         "# Search and delegation",
-        "* Give subagents (`subagent_run`) and teammates (`ask_teammate`) comprehensive context; response-brevity rules do not apply to their prompts.",
+        "* Give subagents (`subagent_run`) and teammates comprehensive context; response-brevity rules do not apply to their prompts.",
         "* Search files/text only in the working directory or its descendants unless absolutely necessary. Prefer file search tools over shell commands.",
     ]
     .join("\n");

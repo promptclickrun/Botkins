@@ -13,8 +13,10 @@ mod chat;
 mod context;
 mod files;
 mod mcp;
+pub(super) mod recovery;
 mod responses;
 mod router;
+pub(crate) use router::Program;
 mod shell;
 
 use std::collections::HashSet;
@@ -94,6 +96,15 @@ impl Decoder {
     }
 }
 
+// A gateway error body can contain upstream credentials or request data.
+// Name the plan only for the built-in routes, without copying that body.
+fn gateway_failure(source: &str, status: reqwest::StatusCode) -> Failure {
+    if status == reqwest::StatusCode::UNAUTHORIZED && matches!(source, "botkins-copilot" | "botkins-copilot-chat" | "botkins-copilot-claude") {
+        return Failure::coded("401", "GitHub Copilot isn't signed in. Sign in again in Settings › Model providers.");
+    }
+    Failure::new(format!("The model request failed (HTTP {}).", status.as_u16()))
+}
+
 impl Route<'_> {
     async fn request(&self, body: &Value) -> Outcome<(reqwest::Response, Decoder)> {
         let base = config::connection_url(&self.address.base_url, &self.source);
@@ -122,9 +133,38 @@ impl Route<'_> {
             .await
             .map_err(|_| Failure::new("Could not reach the Botkins model gateway."))?;
         if !reply.status().is_success() {
-            return Err(Failure::new(format!("The model request failed (HTTP {}).", reply.status().as_u16())));
+            return Err(gateway_failure(&self.source, reply.status()));
         }
         Ok((reply, decoder))
+    }
+}
+
+/// One visible reasoning block per generation. Unlike reply text, the event
+/// bridge scrubs reasoning deltas individually. Hold back any prefix of a
+/// secret here, and drop that suffix if the generation is cancelled.
+#[derive(Default)]
+struct Reasoning {
+    id: Option<String>,
+    shown: String,
+    pending: String,
+}
+
+impl Reasoning {
+    fn delta(&mut self, scrubber: &Scrubber, text: &str) -> Option<Value> {
+        if text.is_empty() {
+            return None;
+        }
+        let id = self.id.get_or_insert_with(bk_base::uuid);
+        self.pending.push_str(text);
+        let (shown, pending) = crate::scrub::scrub_stream(scrubber, &self.pending);
+        self.pending = pending;
+        self.shown.push_str(&shown);
+        (!shown.is_empty()).then(|| json!({"assistantMessageID":id,"ordinal":0,"delta":shown}))
+    }
+
+    fn end(mut self, scrubber: &Scrubber) -> Value {
+        self.shown.push_str(&scrubber.replace(&self.pending));
+        json!({"assistantMessageID":self.id,"ordinal":0,"text":self.shown})
     }
 }
 
@@ -144,15 +184,29 @@ fn step_usage(response: &Value, tools: bool) -> Value {
 }
 
 impl Session {
-    pub(super) async fn native_steer(&self, message: Message) -> bool {
+    pub(super) async fn native_steer(&self, message: Message, expected: Option<&str>) -> bool {
         let (spec, id) = {
             let state = self.lock();
             let (Some(spec), Some(turn), Some(_)) = (&state.spec, &state.live.turn, &state.native_inbox) else { return false };
+            // A persistent worker session may have advanced to another job
+            // while this RPC was in transit. Check before invoking any hooks.
+            if expected.is_some_and(|name| name != turn.id) || (expected.is_none() && spec.more.get("helper") == Some(&Value::Bool(true))) {
+                return false;
+            }
             (spec.clone(), turn.id.clone())
         };
         let Some(message) = self.prepare_steer(&spec, &message).await else { return false };
         let Ok(input) = self.native_message(&message, false).await else {
             return false;
+        };
+        let helper_receipt = if spec.more.get("helper") == Some(&Value::Bool(true))
+            && !spec.plugin_hooks.iter().any(|name| name == "onUserPromptSubmitted")
+            && message.attachments.is_empty()
+            && input["content"][0]["text"].as_str().is_some_and(|text| text.contains(&message.prompt))
+        {
+            receipt(&json!({"role":"user","text":message.prompt,"runId":id}))
+        } else {
+            None
         };
         let mut state = self.lock();
         if state.stop_requested || state.closed || state.live.turn.as_ref().is_none_or(|t| t.id != id || t.ended || t.cancel.is_cancelled()) {
@@ -160,6 +214,12 @@ impl Session {
         }
         let Some(inbox) = &mut state.native_inbox else { return false };
         inbox.push(input);
+        if let Some(turn) = state.live.turn.as_mut() {
+            turn.steers.helper_receipts.extend(helper_receipt);
+            if let Some(wake) = &turn.shells.wake {
+                wake.notify_one();
+            }
+        }
         true
     }
 
@@ -170,6 +230,11 @@ impl Session {
         let messages = state.native_inbox.take().unwrap_or_default();
         if !finishing || !messages.is_empty() {
             state.native_inbox = Some(Vec::new());
+        }
+        if !messages.is_empty()
+            && let Some(turn) = state.live.turn.as_mut()
+        {
+            turn.steers.checkpoint = true;
         }
         let ctx = self.ctx(&mut state);
         for _ in &messages {
@@ -209,7 +274,7 @@ impl Session {
         let (mut reply, mut decoder) = route.request(body).await?;
         let mut items = Vec::new();
         let mut text = String::new();
-        let mut reasoning = String::new();
+        let mut reasoning = Reasoning::default();
         let mut completed = None;
         while !decoder.is_done() {
             self.workspace.ready().await;
@@ -224,15 +289,20 @@ impl Session {
                         text.push_str(&delta);
                         self.received("session.text.delta", &json!({"delta":delta}), false).await;
                     }
-                    // Scrub a complete reasoning summary so a secret split across deltas can't escape.
-                    Event::Reasoning(delta) => reasoning.push_str(&delta),
+                    Event::Reasoning(delta) => {
+                        let scrubber = self.ctx(&mut self.lock()).scrubber;
+                        if let Some(data) = reasoning.delta(&scrubber, &delta) {
+                            self.received("session.reasoning.delta", &data, false).await;
+                        }
+                    }
                     Event::Item(item) => items.push(item),
                     Event::Done(response) => completed = Some(response),
                 }
             }
         }
-        if !reasoning.is_empty() {
-            self.received("session.reasoning.ended", &json!({"id":bk_base::uuid(),"text":reasoning}), false).await;
+        if reasoning.id.is_some() {
+            let scrubber = self.ctx(&mut self.lock()).scrubber;
+            self.received("session.reasoning.ended", &reasoning.end(&scrubber), false).await;
         }
         if !text.is_empty() {
             self.received("session.text.ended", &json!({"text":text}), false).await;
@@ -260,6 +330,7 @@ impl Session {
             .map(|g| g["objective"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or_else(|| Failure::new("A goal needs an objective.")))
             .transpose()?;
         let mut compactor = compaction::Compactor::default();
+        let mut recovery = recovery::Recovery::default();
         let setup = async {
             let route = self.native_route(host, client, &spec).await?;
             let message = self.prepare_prompt(&spec, &params.message).await?;
@@ -288,6 +359,10 @@ impl Session {
                     access = snapshot.access.clone();
                     compactor.access = snapshot.access.clone();
                     compactor.audience = snapshot.audience.clone();
+                    if !snapshot.recovery.is_null() {
+                        let scrubber = self.ctx(&mut self.lock()).scrubber;
+                        recovery.restore(&snapshot.recovery, &spec, &router, &params.turn, &scrubber)?;
+                    }
                     if resumed {
                         compactor.used = snapshot.used;
                         let scrubber = self.ctx(&mut self.lock()).scrubber;
@@ -300,7 +375,8 @@ impl Session {
                         };
                         input = replay.input(&snapshot);
                     }
-                    if !spec.plugin_hooks.iter().any(|name| name == "onUserPromptSubmitted")
+                    if !snapshot.manual
+                        && !spec.plugin_hooks.iter().any(|name| name == "onUserPromptSubmitted")
                         && let Some(last) = snapshot.messages.last()
                         && last["text"].as_str().is_some_and(|text| current.prompt.contains(text))
                     {
@@ -319,6 +395,10 @@ impl Session {
                         host.workspace.validate_native(&self.id, access.as_deref(), cancel).await?;
                     }
                     router.discover(self, &spec, cancel).await?;
+                }
+                // Seal after discovery, so approved MCP tools are also reachable only from execute.
+                if crate::codemode_enabled(&spec, self.lock().plan_mode) {
+                    router.enforce_code_mode(&self.bridge)?;
                 }
                 Ok::<_, Failure>((input, router, fingerprint, access))
             };
@@ -343,6 +423,7 @@ impl Session {
             );
         }
         input.push(self.native_message(&message, true).await?);
+        recovery.append(&mut input);
         let mut body = json!({
             "model":model["id"],"stream":true,"store":false,"instructions":PROMPT_PLACEHOLDER,
             "include":["reasoning.encrypted_content"],
@@ -371,7 +452,12 @@ impl Session {
         host.workspace.steerable(&self.id, &params.turn, true);
         loop {
             if let Some(scope) = &access {
-                host.workspace.validate_native(&self.id, Some(scope), cancel).await?;
+                let steered = self.lock().live.turn.as_mut().is_some_and(|turn| std::mem::take(&mut turn.steers.checkpoint));
+                if steered {
+                    host.workspace.confirm_native_steer(&self.id, scope, cancel).await?;
+                } else {
+                    host.workspace.validate_native(&self.id, Some(scope), cancel).await?;
+                }
             }
             let compacted = compactor.prepare(self, &route, &spec, &body, start, cancel).await?;
             if compacted.is_some() && access.is_some() {
@@ -397,10 +483,21 @@ impl Session {
                 if self.stopped_or(cancel) {
                     return Ok(());
                 }
-                let output = call.execute(self, host, &spec, &params.turn, cancel).await;
+                let output = if let Some(previous) = recovery.previous(&call.name, &call.args)? {
+                    host.workspace.validate_native(&self.id, access.as_deref(), cancel).await?;
+                    let output = self.scrub(previous);
+                    self.lock().filtered.insert(format!("{}\0{output}", call.provider_id), output.clone());
+                    output
+                } else {
+                    call.execute(self, host, &spec, &params.turn, cancel).await
+                };
                 input.push(tool_result(&call.provider_id, &output));
             }
             let mut follow_up = self.native_messages(false);
+            if calls.is_empty() && follow_up.is_empty() && self.native_background(&spec, &params.turn, access.as_deref(), cancel, input).await? {
+                input.extend(self.native_messages(false));
+                continue;
+            }
             if calls.is_empty() && follow_up.is_empty() {
                 let next = self.after_turn_stop(&spec, &params.turn).await;
                 follow_up = self.native_messages(next.is_none() && goal.is_none());
@@ -436,7 +533,8 @@ impl Session {
                             let state = self.lock();
                             if state.plan_mode { None } else { context::completed(&spec, &prompt, &input[start..], &router, &state.filtered) }
                         };
-                        host.store.append_turn_receipts(&self.id, prompt, tools);
+                        let steers = self.lock().live.turn.as_mut().map(|t| std::mem::take(&mut t.steers.helper_receipts)).unwrap_or_default();
+                        host.store.append_turn_receipts(&self.id, prompt, tools, steers);
                     }
                     return Ok(());
                 }
@@ -449,6 +547,36 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thinking_streams_before_completion_without_exposing_split_secrets() {
+        let scrubber = Scrubber::new(&["abcdef123456"]);
+        let mut thinking = Reasoning::default();
+        let first = thinking.delta(&scrubber, "Considering abc").unwrap();
+        assert_eq!(first["delta"], "Considering ");
+        assert!(thinking.delta(&scrubber, "def").is_none());
+        let next = thinking.delta(&scrubber, "123456 and abc").unwrap();
+        assert_eq!(next["delta"], "••• and ");
+        let end = thinking.end(&scrubber);
+        assert_eq!(end["text"], "Considering ••• and abc");
+        assert!(first["assistantMessageID"].is_string());
+        assert_eq!(first["assistantMessageID"], next["assistantMessageID"]);
+        assert_eq!(first["assistantMessageID"], end["assistantMessageID"]);
+        let other = Reasoning::default().delta(&scrubber, "Next").unwrap();
+        assert_ne!(first["assistantMessageID"], other["assistantMessageID"]);
+    }
+
+    #[test]
+    fn copilot_sign_out_explains_how_to_reconnect_only_for_its_own_routes() {
+        use reqwest::StatusCode;
+        for source in ["botkins-copilot", "botkins-copilot-chat", "botkins-copilot-claude"] {
+            let error = gateway_failure(source, StatusCode::UNAUTHORIZED);
+            assert_eq!(error.code.as_deref(), Some("401"));
+            assert_eq!(error.message, "GitHub Copilot isn't signed in. Sign in again in Settings › Model providers.");
+            assert_eq!(gateway_failure(source, StatusCode::FORBIDDEN).message, "The model request failed (HTTP 403).");
+        }
+        assert_eq!(gateway_failure("botkins-copilot-other", StatusCode::UNAUTHORIZED).message, "The model request failed (HTTP 401).");
+    }
 
     #[test]
     fn cache_affinity_survives_reopen_but_is_scoped_to_chat_and_workspace() {

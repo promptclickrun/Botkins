@@ -54,13 +54,13 @@ fn not_active() -> Error {
     Error::new(NO_TURN)
 }
 
-/// Whether the bot may ask another computer from this chat, now.
-pub fn remote_teamwork_allowed(ws: &Arc<Workspace>, state: &State, peers: &dyn Peers, scene: &Scene, turn: &Arc<Turn>) -> bool {
-    let (bot, chat) = (&scene.bot, &scene.chat);
+/// The sender checks also apply to a response delivered after the caller
+/// finished. Only remote_teamwork_allowed can authorize a live forward.
+pub(crate) fn remote_sender_allowed(ws: &Workspace, state: &State, peers: &dyn Peers, chat: &Chat, bot: &str, sender: &bk_core::Sender) -> bool {
     if !peers.available() {
         return false;
     }
-    let Some(source) = state.bot(&bot.id) else { return false };
+    let Some(source) = state.bot(bot) else { return false };
     if chat.bot_id != source.id
         || state.settings().flag("teamwork") == Some(false)
         || source.extra.flag("teamwork") == Some(false)
@@ -69,8 +69,22 @@ pub fn remote_teamwork_allowed(ws: &Arc<Workspace>, state: &State, peers: &dyn P
         || rules::is_group(chat)
         || chat.extra.truthy("group")
         || chat.extra.truthy("helper")
-        || scene.panel
     {
+        return false;
+    }
+    // A restricted project's grants name local bots. An identically named bot elsewhere has no
+    // project grant. Remote teammates never receive a project folder or transcript.
+    if rules::project_of(state, chat).is_some() && !rules::all_access(state) {
+        return false;
+    }
+    let people = ws.people(state);
+    people.turn(chat, sender).people.iter().all(|person| person == "owner") && people.chat(&chat.id).invited.is_empty()
+}
+
+/// Whether the bot may ask another computer from this chat, now.
+pub fn remote_teamwork_allowed(ws: &Arc<Workspace>, state: &State, peers: &dyn Peers, scene: &Scene, turn: &Arc<Turn>) -> bool {
+    let chat = &scene.chat;
+    if scene.panel || !remote_sender_allowed(ws, state, peers, chat, &scene.bot.id, &turn.sender) {
         return false;
     }
     // Only the verified live view may ask another host or request a node job. The stored
@@ -92,13 +106,7 @@ pub fn remote_teamwork_allowed(ws: &Arc<Workspace>, state: &State, peers: &dyn P
             return false;
         }
     }
-    // A restricted project's grants name local bots. An identically named bot elsewhere has no
-    // project grant. Remote teammates never receive a project folder or transcript.
-    if rules::project_of(state, chat).is_some() && !rules::all_access(state) {
-        return false;
-    }
-    let people = ws.people(state);
-    people.turn(chat, &turn.sender).people.iter().all(|person| person == "owner") && people.chat(&chat.id).invited.is_empty()
+    true
 }
 
 /// The roster of the other computers, or of one.

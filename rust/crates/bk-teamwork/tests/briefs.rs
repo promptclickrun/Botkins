@@ -15,7 +15,7 @@ fn shape(tools: Vec<Tool>) -> Value {
 }
 
 #[test]
-fn the_words_and_tools_are_the_javascript_hosts() {
+fn the_team_brief_and_tools_match_the_reviewed_contract() {
     let golden = golden("briefs.json");
     assert_eq!(helper_note(), golden.text("note").unwrap_or_default());
     assert!(golden.list("cases").len() >= 5);

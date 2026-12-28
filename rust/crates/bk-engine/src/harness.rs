@@ -146,7 +146,7 @@ pub(crate) struct Begun {
     /// Armed by SEND, never by an incoming request during OPEN.
     pub(crate) helper_turn: OnceLock<String>,
     /// The audience and policy at the first native request of this turn.
-    access: OnceLock<String>,
+    pub(crate) access: OnceLock<String>,
 }
 
 /// A start is told before the call asks to act, so it is on its way at most.
@@ -328,6 +328,11 @@ fn visible_message(holder: &Holder, message: &Message) -> bool {
 fn current_message(chat: &Chat, holder: &Holder, current: &str, from: usize) -> Result<Option<usize>> {
     for index in (from..chat.messages.len()).rev() {
         let message = chat.messages.get(index).ok_or_else(unreadable)?;
+        // Steering is attached to the unfinished run, not its original
+        // prompt. Recovery already supplies it separately in go_on().
+        if message.role == "user" && message.extra.text("steeredRunId") == Some(current) {
+            continue;
+        }
         if visible_message(holder, message) {
             let matches = message.role == "user" && message.run_id.as_deref() == Some(current) && !message.words().is_empty();
             return Ok(matches.then_some(index));
@@ -352,6 +357,12 @@ fn ordinary_run(run: &Run, chat: &Chat) -> bool {
 /// is not a standing grant: a removed person or downgraded role loses access immediately.
 fn native_access(ws: &Workspace, state: &State, chat: &Chat, open: &Open) -> Option<(String, String)> {
     let turn = &open.turn;
+    if let Some(run) = state.run(&turn.run_id)
+        && run.extra.has("childJobId")
+        && !ws.teammates().allows_delegated_result(ws, state, turn, run)
+    {
+        return None;
+    }
     let helper = if let Holder::Helper(holder) = &open.holder {
         // The stored chat authorizes the parent. Only a live job assigned by
         // Teamwork can authorize a worker who isn't a chat participant.
@@ -510,7 +521,7 @@ fn native_steps(state: &State, chat: &Chat, prompt: &Message, reply: &Message, s
         }
         read += 1;
         let (Some(name), Some(input)) = (step.name.as_deref(), step.input.as_deref()) else { continue };
-        if !matches!(name, "shell" | "read" | "list" | "glob" | "grep" | "write" | "edit")
+        if !matches!(name, "shell" | "read" | "list" | "glob" | "grep" | "write" | "edit" | "execute")
             || step.id.is_empty()
             || step.status.as_deref() != Some("Done")
             || step.finished.is_none()
@@ -621,6 +632,79 @@ fn native_tail(
     Ok(tail)
 }
 
+/// Unfinished work belongs to this *one* run. Neither a later message
+/// nor side questions or compaction can read it. A routine can resume its
+/// own completed local calls, never those from a previous occurrence.
+fn recovery_steps(ws: &Workspace, state: &State, chat: &Chat, open: &Open, access: &str) -> Result<Value> {
+    let turn = &open.turn;
+    let Some(run) = state.run(&turn.run_id).filter(|run| run.is_working() && run.chat_id == chat.id) else { return Err(unreadable()) };
+    let allowed = open.holder.is_chat()
+        && ws.people(state).is_owner_only(chat)
+        && !rules::is_channel_chat(chat)
+        && turn.child_id.is_none()
+        && turn.sender == Sender::default()
+        && chat.bot_id == open.bot
+        && chat.bot_id == turn.bot_id
+        && chat.bot_ids.is_none()
+        && chat.task_id.is_none()
+        && chat.workflow_id.is_none()
+        && !chat.extra.truthy("channel")
+        && run.bot_id.as_ref().is_none_or(|bot| bot == &open.bot)
+        && run.panel_id.is_none()
+        && run.task_id.is_none()
+        && run.workflow_run_id.is_none()
+        && !["agent", "agentOrigin", "reaction", "recipeEvent", "widgetId", "proactiveCheck"].iter().any(|key| run.extra.truthy(key))
+        && rules::approval(state, chat, &turn.sender, |chat| ws.channels().tool_profile(chat)) == "all";
+    let mut blocked = false;
+    let mut steps = Vec::new();
+    let mut room = FrameRoom(bk_proto::MAX_FRAME);
+    let recovery = run.extra.at("recovery");
+    let mut read = 0;
+    for (at, step) in run.steps.scan_from(0) {
+        if read != at {
+            return Err(unreadable());
+        }
+        read += 1;
+        let name = step.name.as_deref().unwrap_or_default();
+        // An MCP server can choose a display name such as "read". It
+        // cannot claim that built-in's read-only guarantee.
+        let indirect = ["source", "agentId", "via", "botId"].iter().any(|key| step.extra.has(key));
+        if !matches!(step.status.as_deref(), Some("Done" | "Failed")) || (!indirect && ws.policy().only_reads(name)) {
+            continue;
+        }
+        // If an effect cannot be attributed, preserve the no-repeat guard
+        // without giving the model its arguments, output or credential data.
+        let proof = recovery.at("nativeReceipts").at(&step.id);
+        if !allowed
+            || !matches!(name, "shell" | "write" | "edit")
+            || step.status.as_deref() != Some("Done")
+            || step.finished.is_none()
+            || indirect
+            || proof.text("access") != Some(access)
+            || proof.filled("digest").is_none()
+        {
+            blocked = true;
+            continue;
+        }
+        let output = if step.extra.truthy("background") {
+            recovery.list(crate::cut_off::ENDED_JOBS).iter().find(|job| job.text("id") == Some(&step.id)).and_then(|job| job.text("output"))
+        } else {
+            Some(step.output.as_deref().unwrap_or_default())
+        };
+        let (Some(input), Some(output)) = (step.input.as_deref(), output) else {
+            blocked = true;
+            continue;
+        };
+        let candidate = json!({"id":step.id, "name":name,"input":input,"output":output,"digest":proof.at("digest")});
+        room.json(&candidate)?;
+        steps.push(candidate);
+    }
+    if read != run.steps.len() {
+        return Err(unreadable());
+    }
+    Ok(json!({"run":turn.run_id,"steps":steps,"blocked":blocked}))
+}
+
 fn native_history(ws: &Workspace, open: &Open, full: bool, side: bool) -> Result<Value> {
     // Rows can fault in older pages. Read them without a workspace lock and verify
     // the audience, permissions and compaction boundary again before delivery.
@@ -645,9 +729,24 @@ fn native_history(ws: &Workspace, open: &Open, full: bool, side: bool) -> Result
         return Ok(if still_allowed(ws, open, &access.0) { tail } else { empty_tail(true) });
     }
     let tools = full && may_read_steps(ws, &state, chat, open);
+    // The host's result turn keeps its input in recovery.told, deliberately
+    // outside the person's transcript. All transcript rows precede the input.
+    let told = matches!(open.hears, Hears::Turn)
+        && open.holder.is_chat()
+        && state.run(&open.turn.run_id).is_some_and(|run| {
+            run.chat_id == chat.id
+                && run.is_working()
+                && run.extra.yes("reaction")
+                && run.extra.filled("childOf").is_some()
+                && crate::start::told_again(chat, run).is_some()
+        });
     let manual = side || (matches!(open.hears, Hears::Context) && open.turn.own_run.is_some());
-    let current = (!manual).then_some(open.turn.run_id.as_str());
+    let current = (!manual && !told).then_some(open.turn.run_id.as_str());
     let mut tail = native_tail(&state, chat, &open.holder, current, full, tools, Some((&access.0, &access.1)), FrameRoom(bk_proto::MAX_FRAME))?;
+    if !manual && open.turn.recovering && matches!(open.hears, Hears::Turn) {
+        tail["nativeRecovery"] = recovery_steps(ws, &state, chat, open, &access.0)?;
+        FrameRoom(bk_proto::MAX_FRAME - REPLY_OVERHEAD).json(&tail)?;
+    }
     let latest = ws.snapshot();
     let Some(now) = latest.chat(&open.turn.chat_id) else { return Ok(empty_tail(true)) };
     if native_access(ws, &latest, now, open).as_ref() != Some(&access)
@@ -774,7 +873,12 @@ impl TurnEngine {
                 None => Ok(self.history(ws, &open)),
             },
             ask::NATIVE_ACCESS => {
-                Ok(json!(open.begun.access.get().is_some_and(|access| { params.text("access") == Some(access.as_str()) && still_allowed(ws, &open, access) })))
+                let scope = open.begun.access.get().filter(|access| params.text("access") == Some(access.as_str()));
+                let Some(scope) = scope else { return Ok(json!(false)) };
+                if params.yes("steered") && !crate::steer::confirm_steer(ws, &open.turn).await {
+                    return Ok(json!(false));
+                }
+                Ok(json!(still_allowed(ws, &open, scope)))
             }
             ask::PLUGINS_ALLOWED => Ok(ws.plugins().allowed(&turn).into()),
             _ => Err(Error::new(format!("Unknown method: {method}"))),
@@ -846,7 +950,7 @@ impl TurnEngine {
             return;
         };
         match method {
-            tell::EVENT
+            tell::EVENT | tell::STEERABLE
                 if open.begun.native.get().is_some()
                     && matches!(open.holder, Holder::Helper(_))
                     && (open.begun.helper_turn.get().is_none_or(|turn| params.filled("turn") != Some(turn.as_str()))
@@ -930,12 +1034,16 @@ impl TurnEngine {
         }
         let ready = turn.parts.get::<crate::background::Ready>();
         let (engine, id) = (self.clone(), open.id.clone());
+        let helper = open.begun.helper_turn.get().cloned();
         {
             let mut state = turn.state();
             state.steer = Some(Arc::new(move |message| {
-                let (engine, id) = (engine.clone(), id.clone());
+                let (engine, id, helper) = (engine.clone(), id.clone(), helper.clone());
                 Box::pin(async move {
-                    let params = json!({"sessionId": id, "message": message});
+                    let mut params = json!({"sessionId": id, "message": message});
+                    if let Some(job) = helper {
+                        params.put("turn", job);
+                    }
                     let answer = engine.harness.call(bk_proto::session::call::STEER, params, CancellationToken::new()).await;
                     Ok(answer.map_err(Failure::from)? == Value::Bool(true))
                 })
@@ -1105,6 +1213,69 @@ mod tests {
         let exact = serde_json::to_vec(&envelope).unwrap().len();
         assert_eq!(read(exact).unwrap(), reply);
         assert_eq!(read(exact - 1).unwrap_err().code(), Some("NATIVE_HISTORY_TOO_LARGE"));
+    }
+
+    #[tokio::test]
+    async fn native_history_recovers_only_the_original_run_and_audience_after_a_steer() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = Workspace::open(Opening {
+            dir: dir.path().into(),
+            version: "1.0.0".into(),
+            host: Arc::new(Headless::default()),
+            scrub: None,
+            closing: CancellationToken::new(),
+        })
+        .unwrap();
+        let mut chat = Chat { id: "c".into(), bot_id: "bot".into(), approval: Some("all".into()), ..Chat::default() };
+        chat.messages.push(message("user", "now", "original"));
+        let mut added = message("user", "steer", "new instructions");
+        added.extra.put("steeredRunId", "now");
+        chat.messages.push(added);
+        let mut run = Run { id: "now".into(), chat_id: chat.id.clone(), status: "Working".into(), ..Run::default() };
+        run.extra.put("scheduleId", "once");
+        run.steps.push(Step { output: Some("private output".into()), ..step("first") });
+        let mut job = step("second");
+        job.extra.put("background", true);
+        job.output = Some("launch".into());
+        run.steps.push(job);
+        {
+            let mut state = ws.write();
+            state.bots_mut().push(Bot { id: chat.bot_id.clone(), name: "Bot".into(), ..Bot::default() });
+            state.add_chat(chat);
+            state.add_run(run);
+        }
+        let open = Open {
+            id: "c".into(),
+            bot: "bot".into(),
+            turn: Turn::new(&ws, Begin { chat_id: "c".into(), run_id: "now".into(), bot_id: "bot".into(), recovering: true, ..Begin::default() }),
+            holder: Holder::Chat,
+            tools: Default::default(),
+            hears: Hears::Turn,
+            begun: Begun::default(),
+            renews: Default::default(),
+        };
+        let initial = native_history(&ws, &open, false, false).unwrap();
+        assert_eq!(initial["messages"][0]["text"], "original");
+        assert_eq!(initial["nativeRecovery"]["blocked"], true);
+        assert!(!initial.to_string().contains("private output"));
+        let proof = json!({"access":initial["access"],"digest":"a".repeat(64)});
+        ws.write().run_mut("now").unwrap().extra.put(
+            "recovery",
+            json!({
+                "nativeReceipts":{"first":proof,"second":proof},
+                "endedJobs":[{"id":"second", "output":"exit status"}]
+            }),
+        );
+        let restored = native_history(&ws, &open, true, false).unwrap();
+        assert_eq!(restored["nativeSteps"], json!({}));
+        assert_eq!(restored["nativeRecovery"]["blocked"], false);
+        assert_eq!(restored["nativeRecovery"]["steps"][0]["output"], "private output");
+        assert_eq!(restored["nativeRecovery"]["steps"][1]["output"], "exit status");
+        assert!(native_history(&ws, &open, true, true).unwrap()["nativeRecovery"].is_null());
+        ws.set_team(json!({"chats":{"c":["member"]}}));
+        let shared = native_history(&ws, &open, true, false).unwrap();
+        assert_eq!(shared["nativeRecovery"]["blocked"], true);
+        assert!(!shared.to_string().contains("private output"));
     }
 
     #[tokio::test]

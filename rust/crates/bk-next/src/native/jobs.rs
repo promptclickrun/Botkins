@@ -114,6 +114,13 @@ impl Jobs {
         Ok(Ticket { cancel, done, notice })
     }
 
+    pub(crate) fn pending(&self, session: &Session, turn: &str, call: &str) -> bool {
+        lock(&self.0)
+            .entries
+            .get(&(session.id.clone(), call.to_owned()))
+            .is_some_and(|job| job.owner == session.owner && job.turn == turn && job.notice.is_some())
+    }
+
     // Subscribe only after the normal tool success event. The command can be
     // very short, including one that exited before its start was acknowledged.
     pub fn announced(&self, session: &Arc<Session>, call: String) {
@@ -125,19 +132,17 @@ impl Jobs {
         };
         let weak = Arc::downgrade(session);
         tokio::spawn(async move {
-            let Ok((status, text)) = receiver.await else { return };
+            let (status, text) = receiver.await.unwrap_or_else(|_| ("error", "The command supervisor stopped unexpectedly.".to_owned()));
             let Some(session) = weak.upgrade() else { return };
             let mut state = session.lock();
-            if state.closed || state.live.turn.as_ref().is_none_or(|t| t.id != turn || t.ended) {
+            if state.closed {
                 return;
             }
-            let ctx = session.ctx(&mut state);
-            let event = json!({"inboxID":call, "item":{"payload":{"metadata":{"source":"shell","shellID":call,"state":status},"text":text}}});
-            // hear scrubs the result and emits job.ended before resuming the
-            // shell bookkeeping. Never inject a command's output as user input.
-            let mut after = Vec::new();
-            state.live.hear(&ctx, "session.inbox.enqueued", &event, false, &mut after);
-            state.live.hear(&ctx, "session.inbox.delivered", &event, false, &mut after);
+            let Some(active) = state.live.turn.as_mut().filter(|t| t.id == turn && !t.ended && !t.cancel.is_cancelled()) else { return };
+            active.shells.results.push((call, status, text));
+            if let Some(wake) = &active.shells.wake {
+                wake.notify_one();
+            }
         });
     }
 
@@ -198,6 +203,68 @@ impl Jobs {
             let _ = done.wait_for(Option::is_some).await;
         }
         stopped
+    }
+}
+
+impl Session {
+    /// A finished reply may only be an interim while a command runs. Wait on
+    /// the turn's own signal, never on a timer or the next status poll.
+    pub(super) async fn native_background(
+        self: &Arc<Self>,
+        spec: &bk_proto::session::Spec,
+        id: &str,
+        access: Option<&str>,
+        cancel: &CancellationToken,
+        input: &mut Vec<Value>,
+    ) -> Outcome<bool> {
+        let completed = loop {
+            let wake = {
+                let mut state = self.lock();
+                let Some(turn) = state.live.turn.as_ref().filter(|t| t.id == id && !t.ended && !t.shells.running.is_empty()) else { return Ok(false) };
+                if state.native_inbox.as_ref().is_some_and(|q| !q.is_empty()) {
+                    return Ok(true);
+                }
+                let reply = turn.text.last().map_or("", String::as_str);
+                if !turn.shells.waiting && !turn.awaits_shell(reply, &state.plan["rows"]) {
+                    return Ok(false);
+                }
+                if !turn.shells.waiting {
+                    let ctx = self.ctx(&mut state);
+                    state.live.finish_execution(&ctx, &mut Vec::new());
+                }
+                let Some(turn) = state.live.turn.as_mut().filter(|t| t.shells.waiting) else { return Ok(false) };
+                if !turn.shells.results.is_empty() {
+                    break std::mem::take(&mut turn.shells.results);
+                }
+                turn.shells.wake.get_or_insert_with(Default::default).clone()
+            };
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => return Err(Failure::new("The turn stopped.")),
+                () = wake.notified() => {}
+            }
+        };
+        for (call, status, text) in completed {
+            let args = self.lock().live.calls.get(&call).map(|c| c.input.clone()).ok_or_else(|| Failure::new("The command has no recorded start."))?;
+            if access.is_some() {
+                self.host()?.workspace.validate_native(&self.id, access, cancel).await?;
+            }
+            let text = self.native_result(&call, "shell", &args, text).await;
+            if self.stopped_or(cancel) {
+                return Err(Failure::new("The turn stopped."));
+            }
+            super::native::recovery::record(self, spec, id, &call, "shell", &args, &text);
+            let event = json!({"inboxID":call,"item":{"payload":{"metadata":{"source":"shell","shellID":call,"state":status},"text":text}}});
+            self.received("session.inbox.enqueued", &event, false).await;
+            self.received("session.inbox.delivered", &event, false).await;
+            // A synthetic pair is context, never a new executable instruction.
+            let key = format!("{}job_{}", super::HISTORY_CALL_PREFIX, bk_base::uuid());
+            let scrubber = self.ctx(&mut self.lock()).scrubber;
+            let shown = crate::scrub::scrub_details(&scrubber, &args);
+            input.push(json!({"type":"function_call","call_id":key,"name":"shell","arguments":shown.to_string()}));
+            input.push(json!({"type":"function_call_output","call_id":key,"output":text}));
+        }
+        Ok(true)
     }
 }
 

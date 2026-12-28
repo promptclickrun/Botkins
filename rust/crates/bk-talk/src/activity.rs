@@ -31,13 +31,20 @@ pattern!(TOOL_CALL_WRAPPER, i, r"^(?:mcp__botkins__?|botkins[_-])?tool_call$");
 pattern!(REACTION, r"^(?:mcp__botkins__|botkins[_-])?react$");
 pattern!(SHELL_TOOL, i, r"^(bash|powershell|shell|terminal|run_command)$");
 pattern!(CONTRAST_ISSUE, r"\b(light|dark|tinted) contrast \d{1,2}\.\d{2}:1\b");
-pattern!(PHONE_HOME_CODE, i, r"phone_home_");
+pattern!(PRIVATE_CODE, i, r"phone_home_|delegate_teammate");
+pattern!(DELEGATE_TOOL, i, r"^(?:mcp__botkins__?|botkins[_-])?delegate_teammate$");
 
 const LOOKUP_TOOLS: [&str; 3] = ["tool_search", "tool_get", "toolsearch"];
 
 /// Whether a tool is one of the Apple Home tools. Their input and output stay on the phone.
 pub fn is_home_tool(name: &str) -> bool {
     HOME_TOOL.is_match(js::trim(name))
+}
+
+/// Only the separately authorized worker view can display delegation
+/// payloads. A plain step and any enclosing code must not echo them.
+pub fn private_step_text(name: &str) -> bool {
+    is_home_tool(name) || DELEGATE_TOOL.is_match(js::trim(name))
 }
 
 /// Whether a shell tool was asked to run in the background: a command that is not waited for.
@@ -48,7 +55,7 @@ pub fn background_shell(name: &str, source: Option<&str>, args: Option<&Value>) 
 }
 
 /// A step as it may be shown to people invited after a private turn: without its words.
-fn home_receipt(step: &Value) -> Value {
+fn private_receipt(step: &Value) -> Value {
     let mut receipt = step.as_object().cloned().unwrap_or_default();
     for key in ["input", "output", "progress", "more"] {
         receipt.shift_remove(key);
@@ -61,7 +68,7 @@ fn home_receipt(step: &Value) -> Value {
 }
 
 fn private_read(name: &str) -> bool {
-    is_home_tool(name) || PRIVATE_READ.is_match(name)
+    private_step_text(name) || PRIVATE_READ.is_match(name)
 }
 
 fn live_update(name: &str) -> bool {
@@ -174,7 +181,7 @@ fn name_of(step: &Value) -> String {
 }
 
 fn value_needs_strip(step: &Value) -> bool {
-    value_is_reaction(step) || is_home_tool(&name_of(step))
+    value_is_reaction(step) || private_step_text(&name_of(step))
 }
 
 fn value_is_reaction(step: &Value) -> bool {
@@ -189,7 +196,7 @@ fn strip_item(item: &Value) -> Value {
         .list("steps")
         .iter()
         .filter(|step| !value_is_reaction(step))
-        .map(|step| if is_home_tool(&name_of(step)) { home_receipt(step) } else { step.clone() })
+        .map(|step| if private_step_text(&name_of(step)) { private_receipt(step) } else { step.clone() })
         .collect();
     let mut stripped = item.as_object().cloned().unwrap_or_default();
     if item.at("usedTools").is_array() {
@@ -205,12 +212,61 @@ fn strip_item(item: &Value) -> Value {
     Value::Object(stripped)
 }
 
+/// A delegated tool, its worker and any children that worked for it.
+/// Both the live display and requests for individual steps use these ids.
+pub fn delegated_ids(run: &impl Json) -> HashSet<&str> {
+    let mut ids = HashSet::new();
+    for ask in run.list("teamwork").iter().filter(|ask| ask.yes("delegated")) {
+        ids.extend(ask.filled("id"));
+        ids.extend(ask.filled("toolCallId"));
+    }
+    if !ids.is_empty() {
+        loop {
+            let count = ids.len();
+            for agent in run.list("agents") {
+                if agent.filled("parentAgentId").is_some_and(|id| ids.contains(id)) {
+                    ids.extend(agent.filled("id"));
+                }
+            }
+            if ids.len() == count {
+                break;
+            }
+        }
+    }
+    ids
+}
+
+/// Activity is cached independently of who is looking at the chat.
+/// Keep routing and status for the rail. The worker view rechecks access
+/// before returning prompts, results, direct messages and nested steps.
+fn delegation_receipts(source: &Value, shown: &mut Value) {
+    if !source.list("teamwork").iter().any(|ask| ask.yes("delegated")) {
+        return;
+    }
+    let ids = delegated_ids(source);
+    for ask in shown.list_mut("teamwork").iter_mut().filter(|ask| ask.yes("delegated")) {
+        ask.fields().retain(|key, _| {
+            matches!(key.as_str(), "id" | "threadId" | "delegated" | "toolCallId" | "botId" | "fromBotId" | "status" | "started" | "finished")
+        });
+    }
+    for list in ["agents", "steps"] {
+        let Some(items) = shown.get_mut(list).and_then(Value::as_array_mut) else { continue };
+        for item in items {
+            if ["id", "agentId", "parentAgentId"].iter().any(|key| item.filled(key).is_some_and(|id| ids.contains(id))) {
+                item.fields()
+                    .retain(|key, _| matches!(key.as_str(), "id" | "agentId" | "parentAgentId" | "childWork" | "name" | "status" | "started" | "finished"));
+            }
+        }
+    }
+}
+
 /// A run as it goes on the wire: without the bot's reactions and without the words of private tools.
 /// `run` is the run with its steps (`Run::whole`).
-pub fn visible_activity_value(run: &Value) -> Value {
+pub fn visible_activity_value(source: &Value) -> Value {
     // Only resolved display content belongs on the wire. The original design and unreferenced
     // readings stay on the host for the next refresh.
-    let mut run = run.clone();
+    let mut run = source.clone();
+    delegation_receipts(source, &mut run);
     if run.list("cards").iter().any(|card| card.at("widget").truthy("layout")) {
         let cards: Vec<Value> = run
             .list("cards")
@@ -402,7 +458,7 @@ fn resolve_pending_rail_entries(run: &mut Run, track: &mut Track, step_index: us
 }
 
 fn tool_label(name: &str, args: Option<&Value>) -> String {
-    if is_home_tool(name) {
+    if private_step_text(name) {
         return name.to_owned();
     }
     if live_update(name) {
@@ -428,9 +484,9 @@ fn object_keys(value: &Value) -> Vec<Value> {
 /// What a step keeps of its input. `clean` hides secrets.
 fn step_input(name: &str, args: Option<&Value>, clean: &dyn Fn(String) -> String) -> String {
     let field = |key: &str| args.map_or(&Value::Null, |args| args.at(key));
-    if is_home_tool(name)
+    if private_step_text(name)
         || (code_mode(name)
-            && PHONE_HOME_CODE.is_match(&if args.is_some_and(|args| args.has("code")) { js::string(field("code")) } else { "undefined".to_owned() }))
+            && PRIVATE_CODE.is_match(&if args.is_some_and(|args| args.has("code")) { js::string(field("code")) } else { "undefined".to_owned() }))
     {
         return String::new();
     }
@@ -557,11 +613,11 @@ fn unwrapped(kind: &str, data: &Value, expanded: bool) -> (bool, Vec<Inner>) {
     (wrapper, inner)
 }
 
-/// What the event starts to read that is private: `Some(true)` for Apple Home.
+/// What the event starts to read that is private: `Some(true)` when even its input stays private.
 fn private_start(kind: &str, data: &Value, inner: &[Inner]) -> Option<bool> {
     let raw = first_text(data, &["mcpToolName", "toolName"]);
-    let home = is_home_tool(raw.as_deref().unwrap_or_default()) || inner.iter().any(|call| is_home_tool(&call.name));
-    (kind == "tool.execution_start" && (home || private_read(raw.as_deref().unwrap_or("undefined")))).then_some(home)
+    let secret = private_step_text(raw.as_deref().unwrap_or_default()) || inner.iter().any(|call| private_step_text(&call.name));
+    (kind == "tool.execution_start" && (secret || private_read(raw.as_deref().unwrap_or("undefined")))).then_some(secret)
 }
 
 /// Code Mode can return a nested read through the outer execute step. It doesn't name its parent, so concurrent wrappers
@@ -815,7 +871,7 @@ pub fn record_activity(
             }
             let name = first_text(data, &["mcpToolName", "toolName"]).or_else(|| step.name.clone()).unwrap_or_default();
             let args = data.get("arguments").filter(|args| args.as_object().is_some_and(|map| !map.is_empty()));
-            let input = if live.track.private_wrappers.contains(&step.id) || is_home_tool(&name) {
+            let input = if live.track.private_wrappers.contains(&step.id) || private_step_text(&name) {
                 Some(String::new())
             } else if args.is_some() {
                 Some(step_input(&name, args, &clean))
@@ -831,7 +887,7 @@ pub fn record_activity(
             {
                 return;
             }
-            let label = if is_home_tool(&name) {
+            let label = if private_step_text(&name) {
                 Some(name.clone())
             } else if args.is_some() {
                 let no_args = Value::Object(Map::new());
@@ -840,7 +896,7 @@ pub fn record_activity(
                 step.label.clone()
             };
             let Some(step) = run.steps.get_mut(at) else { return };
-            if is_home_tool(&name) {
+            if private_step_text(&name) {
                 step.output = None;
                 step.extra.shift_remove("progress");
             }
@@ -990,6 +1046,26 @@ mod apart {
             },
         );
         run.into_inner()
+    }
+
+    #[test]
+    fn a_delegation_inside_code_cannot_echo_its_inspection_in_either_step() {
+        let mut run = Run::default();
+        let mut live = Live::default();
+        for (kind, event) in [
+            ("tool.execution_start", json!({"toolCallId":"code","toolName":"execute","arguments":{"code":"private code"}})),
+            ("tool.execution_start", json!({"toolCallId":"ask","toolName":"delegate_teammate","arguments":{"action":"inspect","job_id":"private id"}})),
+            ("tool.execution_complete", json!({"toolCallId":"ask","success":true,"result":{"content":"private reply"}})),
+            ("tool.execution_complete", json!({"toolCallId":"code","success":true,"result":{"content":"private reply"}})),
+        ] {
+            record_activity(&mut run, &mut live, kind, &event, None, &mut || {}, None);
+        }
+        assert_eq!(run.steps.len(), 2);
+        for step in run.steps.iter() {
+            assert_eq!(step.status.as_deref(), Some("Done"));
+            assert!(step.input.as_deref().is_none_or(str::is_empty) && step.output.is_none());
+        }
+        assert!(!visible_activity(&run).to_string().contains("private"));
     }
 
     #[test]

@@ -264,8 +264,7 @@ impl Host {
             .rust_loop
             .then(|| {
                 // Only our own gateway may receive the per-run authorization header.
-                reqwest::Client::builder()
-                    .no_proxy()
+                crate::api::loopback_client()
                     .redirect(reqwest::redirect::Policy::none())
                     .build()
                     .map_err(|_| Failure::new("Could not prepare the local model connection."))

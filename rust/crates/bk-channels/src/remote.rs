@@ -289,6 +289,15 @@ impl ChannelManager {
                         "cancelled".to_owned()
                     }
                     Some(row) => {
+                        // A ready answer can still be waiting for its first delivery.
+                        // A poll or a repeated submit must see the same cancellation
+                        // now as it will after restore_owed reads the saved marker.
+                        if row.status == "done" && row.asker.is_some() {
+                            row.status = "cancelled".into();
+                            row.updated_at = now_ms();
+                            row.reply.clear();
+                            row.lines.clear();
+                        }
                         row.asker = None;
                         row.status.clone()
                     }

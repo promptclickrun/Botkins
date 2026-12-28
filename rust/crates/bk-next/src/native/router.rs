@@ -25,7 +25,7 @@ use crate::{
 enum Handler {
     Shell,
     File,
-    Workspace(String),
+    Workspace(String, Option<Arc<Program>>),
     Mcp(Arc<super::mcp::Tool>),
 }
 
@@ -37,10 +37,54 @@ pub(super) struct Router {
 
 pub(super) struct Call {
     pub(super) provider_id: String,
-    id: String,
-    name: String,
-    args: Value,
+    pub(super) id: String,
+    pub(super) name: String,
+    pub(super) args: Value,
     handler: Handler,
+}
+
+/// Private dispatch table for a single turn. The interpreter has no authority of
+/// its own. Each nested call goes through the same admission, hooks, audit and
+/// cancellation path as a normal native call.
+pub(crate) struct Program {
+    pub(crate) tools: Vec<crate::codemode::ToolDef>,
+    handlers: HashMap<String, (String, Handler)>,
+    external: std::sync::atomic::AtomicBool,
+}
+
+impl Program {
+    /// Workspace and MCP grants can change independently of the folder. Never
+    /// sign a reduction containing their results for local history replay.
+    pub(crate) fn external_call(&self) {
+        self.external.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(crate) fn parallel(&self, name: &str) -> bool {
+        matches!(self.handlers.get(name), Some((real, Handler::File)) if NATIVE_READ_TOOLS.contains(&real.as_str()))
+    }
+
+    pub(crate) async fn invoke(
+        &self,
+        session: &Arc<Session>,
+        host: &Arc<Host>,
+        spec: &Spec,
+        turn: &str,
+        request: (String, Value),
+        stop: &CancellationToken,
+    ) -> Result<String, String> {
+        let (key, args) = request;
+        let (name, handler) = self.handlers.get(&key).ok_or("Unknown program tool.")?;
+        let id = if matches!(handler, Handler::Shell) && args["background"] == true {
+            format!("job_bk_{}", bk_base::uuid())
+        } else {
+            format!("cm_{}", bk_base::uuid())
+        };
+        if matches!(handler, Handler::Mcp(_)) || args["background"] == true {
+            self.external_call();
+        }
+        let call = Call { provider_id: id.clone(), id, name: name.clone(), handler: handler.clone(), args };
+        call.run(session, host, spec, turn, stop, true).await
+    }
 }
 
 fn available(spec: &Spec, plan: bool, name: &str) -> bool {
@@ -85,7 +129,7 @@ impl Router {
             schema.insert("parameters".into(), input_schema(&tool));
             schema.insert("description".into(), tool.description.into());
             schema.insert("strict".into(), false.into());
-            router.add(Value::Object(schema), Handler::Workspace(tool.name))?;
+            router.add(Value::Object(schema), Handler::Workspace(tool.name, None))?;
         }
         Ok(router)
     }
@@ -110,6 +154,57 @@ impl Router {
             }
         }
         Ok(())
+    }
+
+    /// Give the provider one schema and one handler. Filtering only the wire
+    /// definitions would still allow a stale or fabricated direct call to run.
+    pub(super) fn enforce_code_mode(&mut self, bridge: &str) -> Outcome<()> {
+        let entry = format!("{bridge}_execute");
+        let missing = || Failure::new("Code Mode requires the execute tool.");
+        if !matches!(self.handlers.get(&entry), Some(Handler::Workspace(tool,None)) if tool == "execute") {
+            return Err(missing());
+        }
+        let mut program = Program { tools: Vec::new(), handlers: HashMap::new(), external: false.into() };
+        let mut execute = None;
+        for mut schema in std::mem::take(&mut self.schemas) {
+            let name = schema["name"].as_str().ok_or_else(missing)?.to_owned();
+            if name == entry {
+                execute = Some(schema);
+                continue;
+            }
+            let handler = self.handlers.get(&name).ok_or_else(missing)?;
+            // The session's existing program dispatcher owns the workspace namespace.
+            if matches!(handler, Handler::Workspace(..)) {
+                continue;
+            }
+            let mut key = name.clone();
+            if key.starts_with("botkins_") {
+                // An MCP server named botkins cannot shadow a workspace tool.
+                while key.starts_with("botkins_") || self.handlers.contains_key(&key) || program.handlers.contains_key(&key) {
+                    key.insert_str(0, "mcp_");
+                }
+            }
+            program.tools.push(crate::codemode::ToolDef {
+                name: key.clone(),
+                description: schema["description"].as_str().unwrap_or_default().to_owned(),
+                input: schema["parameters"].take(),
+            });
+            program.handlers.insert(key, (name, handler.clone()));
+        }
+        self.handlers.clear();
+        let mut execute = execute.ok_or_else(missing)?;
+        execute["description"] = json!(
+            "Run a JavaScript program body in Code Mode. Use search('keyword').items for exact signatures, await tools.NAME({...}), and return only the needed values. No imports, network, timers or direct file access. Up to 32 calls including search and 16 KiB output."
+        );
+        self.add(execute, Handler::Workspace("execute".into(), Some(Arc::new(program))))
+    }
+
+    pub(super) fn local_reduction(&self, name: &str) -> bool {
+        matches!(self.handlers.get(name), Some(Handler::Workspace(_,Some(program))) if !program.external.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    pub(super) fn program_name(&self) -> Option<&str> {
+        self.handlers.iter().find_map(|(name, handler)| matches!(handler, Handler::Workspace(tool,_) if tool == "execute").then_some(name.as_str()))
     }
 
     pub(super) fn local_allowed(&self, name: &str) -> bool {
@@ -164,15 +259,22 @@ impl Call {
     }
 
     pub(super) async fn execute(&self, session: &Arc<Session>, host: &Arc<Host>, spec: &Spec, turn: &str, cancel: &CancellationToken) -> String {
-        let start = json!({"id":self.id,"name":self.name,"input":self.args});
+        self.run(session, host, spec, turn, cancel, false).await.unwrap_or_else(|error| error)
+    }
+
+    async fn run(&self, session: &Arc<Session>, host: &Arc<Host>, spec: &Spec, turn: &str, cancel: &CancellationToken, nested: bool) -> Result<String, String> {
+        let mut start = json!({"id":self.id,"name":self.name,"input":self.args});
+        if nested {
+            start["via"] = json!("execute");
+        }
         session.received("session.tool.called", &start, false).await;
         host.workspace.fence().await;
         let stop = cancel.child_token();
         session.lock().running.insert(self.id.clone(), stop.clone());
         let result = if stop.is_cancelled() {
             Err(Failure::new("The call was cancelled."))
-        } else if let Handler::Workspace(tool) = &self.handler {
-            match session.hooked_tool(host, spec, turn, &self.id, tool, &self.args, &stop).await {
+        } else if let Handler::Workspace(tool, program) = &self.handler {
+            match session.hooked_tool(host, spec, turn, &self.id, tool, &self.args, &stop, program.clone()).await {
                 Ok(answer) => {
                     let text = content_text(Some(&Value::Array(answer.content)));
                     if answer.is_error { Err(Failure::new(text)) } else { Ok(text) }
@@ -188,14 +290,16 @@ impl Call {
             Ok(text) => {
                 let text = session.native_result(&self.id, &self.name, &self.args, text).await;
                 let mut event = json!({"id":self.id,"content":[{"type":"text","text":text}]});
-                if matches!(self.handler, Handler::Shell) && self.args["background"] == true {
+                if matches!(self.handler, Handler::Shell) && host.native_shells.pending(session, turn, &self.id) {
                     event["metadata"] = json!({"status":"running","shellID":self.id});
+                } else if matches!(self.handler, Handler::Shell | Handler::File) {
+                    super::recovery::record(session, spec, turn, &self.id, &self.name, &self.args, &text);
                 }
                 session.received("session.tool.success", &event, false).await;
                 text
             }
             Err(error) => {
-                let message = if matches!(self.handler, Handler::Workspace(_)) || session.stopped_or(&stop) {
+                let message = if matches!(self.handler, Handler::Workspace(..)) || session.stopped_or(&stop) {
                     session.scrub(&error.message)
                 } else {
                     session.post_tool_use(&self.hook_name(), &self.args, &error.message, true, &self.id).await
@@ -209,7 +313,7 @@ impl Call {
         if failed || self.id != self.provider_id {
             session.lock().filtered.insert(format!("{}\0{output}", self.provider_id), output.clone());
         }
-        output
+        if failed { Err(output) } else { Ok(output) }
     }
 
     async fn local(&self, session: &Arc<Session>, host: &Arc<Host>, spec: &Spec, turn: &str, stop: &CancellationToken) -> Outcome<String> {
@@ -272,7 +376,7 @@ impl Call {
             Handler::Shell => shell::run(spec, host, session, &self.id, &self.args, stop.clone()).await,
             Handler::File => files::run(session, Path::new(&spec.folder), name, &self.args, stop).await,
             Handler::Mcp(ref tool) => tool.run(session, &self.args, stop).await,
-            Handler::Workspace(_) => Err(denied()),
+            Handler::Workspace(..) => Err(denied()),
         }
     }
 }
@@ -344,7 +448,7 @@ mod tests {
         let call = json!({"type":"function_call","name":"shell","call_id":"first","arguments":"{}"});
         let mut seen = HashSet::new();
         assert!(router.calls(&[call.clone(), call.clone()], &mut seen).is_err());
-        assert!(router.calls(&[call.clone()], &mut seen).is_err());
+        assert!(router.calls(std::slice::from_ref(&call), &mut seen).is_err());
         for id in ["x\0y", "x\ny", "job_bk_running", "call_bk_history_one", &"a".repeat(1025)] {
             let mut bad = call.clone();
             bad["call_id"] = json!(id);

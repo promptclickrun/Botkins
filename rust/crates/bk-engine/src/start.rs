@@ -137,6 +137,9 @@ impl TurnEngine {
                 run.extra.set("scheduleId", options::present(child.at("scheduleId")));
                 // The run that started it. A live voice that asked for that run says this reply too.
                 run.extra.set("childOf", child.filled("runId"));
+                if child.yes("delegated") {
+                    run.extra.set("childJobId", child.filled("id"));
+                }
                 run.extra.set("childBotId", child.filled("parentBotId"));
                 // What a person wrote to a helper themself is new work of theirs, unless its first answer comes along.
                 run.extra.set("childFollowUp", (child.truthy("followUp") && !child.truthy("earlier")).then_some(true));
@@ -263,6 +266,11 @@ impl TurnEngine {
         let first = rules::message_of_run(chat, run).unwrap_or(chat.messages.len());
         let begin = Begin { chat_id: id, run_id: run_id.into(), bot_id: chat.bot_id.clone(), sender, recovering, ..Begin::default() };
         let turn = Turn::new(ws, begin);
+        // The original claim covered the first admission. A restart or
+        // retry may be on the other side of an access or audience change.
+        if recovering && run.extra.has("childJobId") && !ws.teammates().allows_delegated_result(ws, state, &turn, run) {
+            return Err(options::unavailable());
+        }
         {
             let mut held = turn.state();
             // What the person attached themself, for the tools that read a file of theirs.

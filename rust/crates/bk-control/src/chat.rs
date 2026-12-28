@@ -93,7 +93,29 @@ fn chat_view(req: &Req, id: &str, after: &Value) -> Result<Value> {
             ("error", when_set(entry.at("error"))),
         ])
     });
-    let request = req.ws.asks.views().into_iter().find(|entry| entry.text("chatId") == Some(chat_id.as_str()));
+    // The CLI follows a send from just after its user row. It may answer
+    // (including deny) a card automatically. A delegated worker can outlive
+    // that send, so only its original prompt can pick up its card this way.
+    // A full chat read and interactions.list still show every open request.
+    let prompt = (js::to_number(after).ceil() as usize).checked_sub(1);
+    let request = req.ws.asks.views_in_chat(&chat_id).into_iter().find_map(|(entry, owner)| {
+        if let (Some(index), Some(owner)) = (prompt, owner)
+            && let Some(child) = owner.child_id.as_deref()
+        {
+            let state = req.ws.read();
+            let delegated =
+                state.run(&owner.run_id).is_some_and(|run| run.extra.list("teamwork").iter().any(|job| job.yes("delegated") && job.text("id") == Some(child)));
+            if delegated
+                && !state
+                    .chat(&chat_id)
+                    .and_then(|chat| chat.messages.get(index))
+                    .is_some_and(|row| row.role == "user" && row.run_id.as_deref() == Some(owner.run_id.as_str()))
+            {
+                return None;
+            }
+        }
+        Some(entry)
+    });
     let (stream, intent) = match &task {
         Some(task) => {
             let state = task.state();

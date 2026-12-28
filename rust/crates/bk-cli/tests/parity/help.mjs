@@ -14,6 +14,7 @@ const DOCK = [
 ].map(([key, takes, about]) => "  " + key.padEnd(34) + about + "\n" + " ".repeat(36) + "takes: " + takes + "\n").join("");
 // So is the Home screen, which follows the avatar animations.
 const HOME = "  " + "appearance.homeScreen".padEnd(34) + "What Home shows in the app's window: your bots' faces, or the Bots list\n" + " ".repeat(36) + "takes: faces | bots\n";
+const WORKER_STATUS = "STATUS is working, waiting on you, waiting for review, waiting for another task, queued, finished, failed or stopped. TIME is how long it worked. The time a task waited isn't in it.";
 /** What the JavaScript command line says, and what this one says there. */
 const WORDS = [
   ["Checks Node.js, the data folder", "Checks the data folder"],
@@ -22,7 +23,7 @@ const WORDS = [
   ["The GitHub Copilot runtime's release channel. Botkins keeps the choice", "The Copilot runtime's release channel, for a host on 0.18.2 or earlier. Botkins keeps the choice"],
   ["Run `botkins providers update copilot` to update this host's copy of the GitHub Copilot SDK from npm. Botkins uses stable releases in the same major version and leaves global installs alone. On a host that reports the Copilot runtime, the same command also updates the runtime; `--channel prerelease` opts in to preview runtimes and `--channel stable` goes back.", "GitHub Copilot's SDK and runtime update with Botkins. A host on 0.18.2 or earlier installs them itself: there `botkins providers update copilot` updates both, and `--channel prerelease` or `--channel stable` chooses the runtime."],
   ["Run `botkins providers update copilot` to install available updates when idle.", "They update with Botkins. A host on 0.18.2 or earlier installs them itself, with `botkins providers update copilot`."],
-  ["Let the Botkins harness (not Botkins legacy) use the execute tool", "Let bots use the execute tool"],
+  ["Let the Botkins harness (not Botkins legacy) use the execute tool to combine allowed tool calls in a JavaScript program (off by default)", "Require native bots to use execute for all tool calls outside plan and sources-only modes (off by default)"],
   ["Keep Botkins harness chats (not Botkins legacy) warm with", "Keep chats warm with"],
   ["The Botkins harness's model meter after each tool round:", "The model meter after each tool round:"],
   ["How tools load on a turn: auto (default: on demand on the Botkins harness, up front elsewhere), always or deferred on every harness", "How tools load on a turn: auto (default: on demand), always (every allowed tool up front) or deferred (on demand)"],
@@ -31,7 +32,14 @@ const WORDS = [
   ["Count turns by harness ID: botkins, legacy (Botkins legacy), copilot, pi, claude, codex, opencode, an ACP agent ID or unknown", "Count only the turns of one harness, by its ID: botkins, or one that an older version ran (legacy, copilot, pi, claude, codex, opencode, an agent's ID or unknown)"],
   ["steers it live into the assignee's active turn on harnesses that support steering (Botkins, Copilot, native ChatGPT) in arrival order. When idle, between stages, waiting at a gate, or on a harness without live steering, it queues", "steers it live into the assignee's active turn in arrival order. When idle, between stages or waiting at a gate, it queues"],
   ["Search the messages of every chat, on every harness", "Search the messages of every chat"],
-  ["the message steers it when its harness takes one mid-turn; otherwise it waits", "the message steers its turn where it can; otherwise it waits"],
+  // The Rust list includes tasks and background commands and explains the extra states.
+  ["See, message and stop subagents, teammates and MCP tasks", "See, message and stop subagents, teammates, tasks and background commands"],
+  ["List the workers that run now or ended lately", "List the workers and background commands that work now or ended lately"],
+  ["  --chat <chat>  Only the workers of this chat\n\nEvery command:", "  --chat <chat>  Only the workers of this chat\n\n" + WORKER_STATUS + "\n\nEvery command:"],
+  // Persistent teammate threads in the Rust host can receive direct follow-ups.
+  ["A bot's subagents (subagent_run) and the teammates it asks (ask_teammate) can keep working after the bot's reply. These commands list the ones that run now or ended in the last day, show one in full, and stop one.", "See active and recent jobs, plus ongoing teammate threads (delegate_teammate). Use a job ID or thread ID to open a thread, send a message or stop active work."],
+  ["Write to a subagent", "Write to a subagent or delegated teammate"],
+  ["While the subagent works, the message steers it when its harness takes one mid-turn; otherwise it waits for the turn to end. After it finished, the message continues it and its new answer goes back to the chat that started it. Teammates, tasks and router workers do not take messages.", "A message steers an active worker when supported or waits for its next turn. After completion it continues the same thread. The reply goes back to the chat that started it. Tasks and router workers do not take messages."],
   ["OpenCode, an agent that speaks ACP, or an endpoint", "OpenCode, or an endpoint"],
   [" [--exposure <direct|deferred|codemode>]", ""],
   [" [--exposure <tool=direct|deferred|codemode|default>]…", ""],
@@ -46,6 +54,7 @@ const left = (item) => item?.name === "pi" || item?.name === "--exposure" || ite
 const ours = (value) => {
   if (typeof value === "string") return words(value);
   if (Array.isArray(value)) return value.filter((item) => !left(item)).map(ours);
+  if (value?.command === "workers list" && !("details" in value)) return ours({ ...value, details: WORKER_STATUS });
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, ours(item)]));
   return value;
 };

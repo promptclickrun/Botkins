@@ -27,17 +27,21 @@ const undisturbed = { name: "not killed until it was over", over: true, ms: 0 };
 const due = (ms) => ({ name: `${ms} ms after it was due`, ms });
 const effect = (ms) => ({ name: `${ms} ms after its command took effect`, effect: true, ms, status: ["Interrupted"] });
 const reply = (ms) => ({ name: `${ms} ms after its reply began`, reply: true, ms });
+const retry = { ...reply(400), name: "400 ms after its reply began, then a provider retry with a new call id", retry: true, status: ["Completed"] };
 const STEER = "Use the short report.";
 const JOBS = { moved: "a command that a steer moved to the background", own: "a command that the bot put in the background" };
 const running = (job, ms) => ({ name: `${ms} ms after the bot went on beside ${JOBS[job]}`, job, beside: true, ms, seconds: 60, status: ["Interrupted"] });
 const ended = (job, ms) => ({ name: `${ms} ms into the reply to the end of ${JOBS[job]}`, job, reply: true, ms, seconds: 4, status: ms ? ["Completed"] : ["Completed", "Interrupted"] });
-const moments = [undisturbed, due(-50), due(0), due(10), due(25), due(50), due(100), due(200), due(400), due(800), effect(0), effect(5), effect(20), effect(60), effect(250), effect(1000), reply(0), reply(50), reply(400),
+const moments = [undisturbed, due(-50), due(0), due(10), due(25), due(50), due(100), due(200), due(400), due(800), effect(0), effect(5), effect(20), effect(60), effect(250), effect(1000), reply(0), reply(50), reply(400), retry,
   ...Object.keys(JOBS).flatMap((job) => [running(job, 0), running(job, 100), running(job, 1500), ended(job, 0), ended(job, 400)])].filter((moment) => moment.name.includes(process.env.ONLY ?? "")).flatMap((moment) => Array(Number(process.env.TIMES ?? 1)).fill(moment));
+assert.ok(moments.length, "No interruption matched the requested moments.");
 
 async function trial(moment, at) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "bk-once-")));
   const file = join(root, "effects");
   let replying = 0, beside = 0, asked = 0, read = 0;
+  const results = [];
+  let requests = 0;
   const words = (body) => JSON.stringify(body.messages.map((message) => message.content));
   const model = await startModel((text, body) => {
     // The host asks for more than the routine: a title, and a minute after a start a review that quotes the routine's words.
@@ -54,7 +58,14 @@ async function trial(moment, at) {
     if (!/^(?!Date: )[^]*Send the parcel\./.test(text)) return "Nothing to add.";
     // A turn that goes on after the kill has the command and its result from before, and the bot goes by that. Without them
     // it would do it again.
-    if (body.messages.some((message) => message.role === "tool" && JSON.stringify(message.content).includes("ok"))) return (replying ||= Date.now()), { text: "The parcel is on its way to the person who asked for it, and nothing else is left to do today.", pace: 60 };
+    const result = body.messages.findLast((message) => message.role === "tool" && JSON.stringify(message.content).includes("ok"));
+    if (result) {
+      results.push(result.tool_call_id);
+      // Once, challenge the recovery guard. Despite having just seen the result again, ask for
+      // exactly the same command, under the fresh call id the model issues on each request.
+      if (!moment.retry || results.length !== 2) return (replying ||= Date.now()), { text: "The parcel is on its way to the person who asked for it, and nothing else is left to do today.", pace: 60 };
+    }
+    requests += 1;
     const shell = body.tools?.map((tool) => tool.function.name).find((name) => /shell$/.test(name));
     return { tools: [{ name: shell, arguments: { command: `echo sent >> ${JSON.stringify(file)}; sleep 1.5; echo ok` } }] };
   });
@@ -72,12 +83,17 @@ async function trial(moment, at) {
     const chat = made?.id ?? made?.chatId ?? made;
     assert.ok(Date.now() < at - 200, "the host was ready in time");
     if (moment.job === "moved") await host.call("send", [chat, "Send the parcel."]);
-    const until = async (check) => { for (const end = at + 30000; !check(); await sleep(1)) assert.ok(Date.now() < end, moment.name + ": it never came to that"); };
+    const until = async (check) => {
+      for (const end = at + 30000; !check(); await sleep(1)) {
+        if (Date.now() >= end) assert.fail(moment.name + ": it never came to that " + JSON.stringify({ effects: effects(), asked, read, beside, replying }));
+      }
+    };
     if (moment.job === "moved") {
       await until(effects);
       await host.call("send", [chat, STEER, { delivery: "steer" }]);
     }
-    if (moment.beside) await until(() => beside);
+    // A background receipt may reach the model just before the command's first write.
+    if (moment.beside) await until(() => beside && effects());
     else if (moment.effect) await until(effects);
     else if (moment.reply) await until(() => replying);
     else if (moment.over) await sleep(at - Date.now() + 9000);
@@ -116,6 +132,7 @@ async function trial(moment, at) {
     const messages = steers();
     if (moment.job) Object.assign(told, { "asked again": asked - heard, "answered after it": added.map((run) => run.status) });
     if (moment.job === "moved") Object.assign(told, { message: messages.map((message) => (message.steeredRunId ? "in the run" : "in one of its own")), read });
+    if (moment.retry) Object.assign(told, { requests, results });
     console.log(JSON.stringify(told));
     // While the command runs nothing goes on by itself, and the run names the command.
     const stays = !moment.beside && !moment.effect || (told.detail[0]?.includes("echo sent") && (moment.effect || told.runs[0] === "Interrupted"));
@@ -123,7 +140,10 @@ async function trial(moment, at) {
     const askedOnce = !moment.job || asked - heard === (told.runs[0] === "Completed" ? 1 : 0) + added.length;
     const kept = moment.job !== "moved" || (messages.length === 1 && read > 0 && added.length === (messages[0].steeredRunId ? 0 : 1) && added.every((run) => run.status === "Completed"));
     const asExpected = !moment.status || (moment.status.includes(told.runs[0]) && stays && askedOnce && kept);
-    return { ...told, ok: effects() <= 1 && last.length === 1 && after.length === 1 && asExpected };
+    const replayed = !moment.retry || (requests === 2 && results.length === 3 && results.every(Boolean) && results[1] !== results[2]);
+    // Killing around the due time can interrupt a command before its first write.
+    const once = moment.effect || moment.reply || moment.beside || moment.over ? before === 1 && effects() === 1 : effects() <= 1;
+    return { ...told, ok: once && last.length === 1 && after.length === 1 && asExpected && replayed };
   } finally {
     await model.close();
     await host?.stop();

@@ -20,13 +20,13 @@ pub fn commands() -> Vec<(&'static str, Node)> {
                     .details("STATUS is working, waiting on you, waiting for review, waiting for another task, queued, finished, failed or stopped. TIME is how long it worked. The time a task waited isn't in it.")
                     .options(vec![Opt::text("chat", "chat", "Only the workers of this chat")])),
                 ("show", Node::leaf("Show one worker: its task, its steps and its result", "botkins workers show <id>", workers_show)),
-                ("message", Node::leaf("Write to a subagent", "botkins workers message <id> <text>…", workers_message)
-                    .details("While the subagent works, the message steers its turn where it can; otherwise it waits for the turn to end. After it finished, the message continues it and its new answer goes back to the chat that started it. Teammates, tasks and router workers do not take messages.")
+                ("message", Node::leaf("Write to a subagent or delegated teammate", "botkins workers message <id> <text>…", workers_message)
+                    .details("A message steers an active worker when supported or waits for its next turn. After completion it continues the same thread. The reply goes back to the chat that started it. Tasks and router workers do not take messages.")
                     .arguments(json!([{"name":"id","required":true},{"name":"text","required":true,"many":true}]))),
                 ("stop", Node::leaf("Stop a worker that runs", "botkins workers stop <id>", workers_stop)
                     .details("The chat that started it goes on. For an MCP task this requests cancellation. Check the final status with workers show.")),
             ])
-                .details("A bot's subagents (subagent_run) and the teammates it asks (ask_teammate) can keep working after the bot's reply. These commands list the ones that run now or ended in the last day, show one in full, and stop one.")),
+                .details("See active and recent jobs, plus ongoing teammate threads (delegate_teammate). Use a job ID or thread ID to open a thread, send a message or stop active work.")),
         ("chats", Node::group("Manage chats: rename, fork, delete, group chats, waiting messages and sections", vec![
                 ("list", Node::leaf("List the chats, newest first", "botkins chats list [--bot <bot>]", chats_list)
                     .options(vec![Opt::text("bot", "bot", "Only this bot's chats")])),
@@ -373,7 +373,23 @@ fn worker_text(child: &Value) -> String {
     lines.push(yes(get(child, "model")).then(|| format!("Model: {}", safe(get(child, "model")))));
     lines.push(Some(format!("Chat: {}", show(get(child, "chatId")))));
     lines.push(yes(get(child, "detail")).then(|| format!("Detail: {}", safe(get(child, "detail")))));
-    lines.push(yes(get(child, "prompt")).then(|| format!("\nTask:\n{}", safe(get(child, "prompt")))));
+    let thread = get(child, "threadId").and_then(Value::as_str).filter(|_| yes(get(child, "delegated")));
+    if thread.is_some() {
+        lines.push(Some(format!("Thread: {}", safe(get(child, "threadId")))));
+        lines.push(yes(get(child, "title")).then(|| format!("Title: {}", safe(get(child, "title")))));
+        for message in items(get(child, "messages")) {
+            let speaker = if get(message, "role").and_then(Value::as_str) == Some("assistant") {
+                safe(get(child, "label"))
+            } else if yes(get(message, "fromPerson")) {
+                safe(Some(jsv::or(get(message, "by"), &json!("You"))))
+            } else {
+                "Parent".to_owned()
+            };
+            lines.push(Some(format!("\n{speaker}  {}\n{}", safe(get(message, "jobId")), safe(get(message, "text")))));
+        }
+    } else {
+        lines.push(yes(get(child, "prompt")).then(|| format!("\nTask:\n{}", safe(get(child, "prompt")))));
+    }
     lines.push(jsv::filled(get(child, "log")).then(|| {
         format!(
             "\nSteps:\n{}",
@@ -384,7 +400,9 @@ fn worker_text(child: &Value) -> String {
                 .join("\n")
         )
     }));
-    lines.push(yes(get(child, "result")).then(|| format!("\nResult:\n{}", safe(get(child, "result")))));
+    if thread.is_none() {
+        lines.push(yes(get(child, "result")).then(|| format!("\nResult:\n{}", safe(get(child, "result")))));
+    }
     lines.into_iter().flatten().collect::<Vec<_>>().join("\n")
 }
 
@@ -410,7 +428,11 @@ fn workers_list(context: &mut Context) -> Result<i32> {
                     jsv::cell(get(child, "kind")),
                     worker_state(child),
                     elapsed(child),
-                    safe(get(child, "label")),
+                    if yes(get(child, "delegated")) {
+                        format!("{} · {} ({})", safe(get(child, "label")), safe(get(child, "title")), safe(get(child, "threadId")))
+                    } else {
+                        safe(get(child, "label"))
+                    },
                     safe(Some(jsv::or(latest, jsv::or(get(child, "intent"), &json!(""))))),
                 ]
             })
@@ -438,7 +460,9 @@ fn workers_message(context: &mut Context) -> Result<i32> {
         Some("queue") => "Queued for ",
         _ => "Continued ",
     };
-    context.print(&done, format!("{verb}{} ({}).", safe(get(&done, "label")), show(get(&done, "id"))));
+    let id = get(&done, "job_id").or_else(|| get(&done, "id"));
+    let thread = get(&done, "thread_id").map(|value| format!(" Thread: {}", safe(Some(value)))).unwrap_or_default();
+    context.print(&done, format!("{verb}{} ({}).{thread}", safe(get(&done, "label")), safe(id)));
     Ok(Exit::OK)
 }
 

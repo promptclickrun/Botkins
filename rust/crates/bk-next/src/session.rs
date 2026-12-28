@@ -37,6 +37,7 @@ use crate::{
 pub(crate) mod jobs;
 #[path = "native/mod.rs"]
 mod native;
+pub(crate) use native::Program;
 
 /// Synthesized by the Rust loop for receipt-verified context. Never a live tool id.
 pub(crate) const HISTORY_CALL_PREFIX: &str = "call_bk_history_";
@@ -926,7 +927,7 @@ impl Session {
             state.live.anthropic = state.connections.iter().any(|entry| entry.name == source && entry.wire == Some(crate::gateway::Wire::AnthropicMessages));
             (state.plan_mode, state.connections.iter().map(|connection| (connection.name.clone(), connection.path.clone())).collect())
         };
-        let code_mode = !plan_mode && spec.code_mode;
+        let code_mode = crate::codemode_enabled(spec, plan_mode);
         let tools = self.bridge_tools(spec, plan_mode);
         let plan = tools.iter().any(|tool| tool.name == "update_plan");
         let instructions = |words: &Words, added: &Added| {
@@ -2014,10 +2015,14 @@ impl Session {
     /// Adds a message to the turn that runs now. False when there is no such turn, so the message
     /// waits for the next one.
     pub async fn steer(self: &Arc<Self>, message: Message) -> Outcome<bool> {
+        self.steer_for(message, None).await
+    }
+
+    pub(crate) async fn steer_for(self: &Arc<Self>, message: Message, expected: Option<&str>) -> Outcome<bool> {
         let host = self.host()?;
         let _order = self.steering.lock().await;
         if host.rust_loop.is_some() {
-            return Ok(self.native_steer(message).await);
+            return Ok(self.native_steer(message, expected).await);
         }
         let Some(server) = host.running() else { return Ok(false) };
         let spec = self.spec();

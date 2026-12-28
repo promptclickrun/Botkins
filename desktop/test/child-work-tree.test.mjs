@@ -9,6 +9,10 @@ import assert from "node:assert/strict";
 import {
   WORKER_TREE_DEPTH_CAP,
   agoWords,
+  backgroundOf,
+  foldsInThreads,
+  workerForThread,
+  workerTitle,
   endedWords,
   kindWords,
   modelWords,
@@ -280,4 +284,32 @@ test("a worker's chat: work between messages is one piece, the live turn is last
   const done = workerChat({ ...detail, status: "done", finished: T0 + 40 * S, result: "Docs are current.", queued: undefined });
   assert.equal(done.some((item) => item.kind === "work" && item.live), false);
   assert.deepEqual({ kind: done.at(-1).kind, text: done.at(-1).text }, { kind: "said", text: "Docs are current." });
+});
+
+test("delegations open by chat and thread, even after a follow-up replaces the original job", () => {
+  const old = row({ kind: "teammate", id: "one", label: "Scout", title: "Review patch", delegated: true, threadId: "A", status: "done" });
+  const latest = { ...old, id: "two", status: "running", started: T0 + S };
+  const other = { ...latest, id: "three", threadId: "B", title: "Run tests" };
+  const privateJob = { ...latest, chatId: "private" };
+  const legacy = { ...old, delegated: false, id: "old", status: "running" };
+  const rows = [legacy, privateJob, other, latest];
+  assert.equal(workerForThread(rows, "c1", old.id, "A"), latest);
+  assert.equal(workerForThread([privateJob, other], "c1", old.id, "A"), undefined);
+  assert.equal(workerForThread(rows, "c1", legacy.id), legacy);
+  assert.equal(workerTitle(latest), "Scout · Review patch");
+  assert.equal(workerTitle(legacy), "Scout");
+  assert.equal(foldsInThreads(old), false);
+  assert.equal(foldsInThreads({ ...legacy, status: "done" }), true);
+  assert.deepEqual(backgroundOf(rows, "c1"), [other, latest]);
+});
+
+test("a teammate's chat separates the parent bot's requests from a person's messages", () => {
+  const detail = row({ kind: "teammate", id: "two", delegated: true, status: "done", prompt: "Check", result: "OK", messages: [
+    { role: "user", text: "Check" }, { role: "assistant", text: "OK" },
+    { role: "user", text: "Verify" }, { role: "user", text: "Look again", fromPerson: true, steered: true },
+    { role: "user", text: "Show me", fromPerson: true }, { role: "assistant", text: "OK" },
+  ] });
+  assert.deepEqual(workerChat(detail).map((m) => [m.kind, m.text]), [
+    ["task", "Check"], ["said", "OK"], ["task", "Verify"], ["said", "Look again"], ["said", "Show me"], ["said", "OK"],
+  ]);
 });

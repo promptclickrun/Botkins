@@ -22,7 +22,7 @@ import { teamCan } from "./teamAccess";
 import { UpdateHost } from "./UpdateHost";
 import { observeVisibleAnimation } from "./visibleAnimation";
 import { WorkStory } from "./WorkStory";
-import { elapsedWords, isWorking, kindWords, modelWords, reasoningWords, stateOf, statusWords, WORKER_MESSAGE_CAP, workerChat, workerComposerWords, workersOf, type ChildWorkRow, type WorkerChatItem } from "./shared/childWork";
+import { elapsedWords, isWorking, kindWords, modelWords, reasoningWords, stateOf, statusWords, WORKER_MESSAGE_CAP, workerChat, workerComposerWords, workersOf, workerTitle, type ChildWorkRow, type WorkerChatItem } from "./shared/childWork";
 import type { Run, State } from "./types";
 
 /** What the person was writing to each worker, kept while the window is open: leaving its chat and coming back loses nothing. */
@@ -80,7 +80,7 @@ function AgentsMenu({ row, rows, parentTitle, back, open }: { row: ChildWorkRow;
         {rows.map((other) => (
           <button type="button" role="menuitemradio" aria-checked={other.id === row.id} key={other.id} onClick={pick(() => open(other))}>
             <i className={"cw-dot " + stateOf(other)} aria-hidden="true" />
-            <span>{other.label}<small>{statusWords[stateOf(other)]}</small></span>
+            <span>{workerTitle(other)}<small>{statusWords[stateOf(other)]}</small></span>
           </button>
         ))}
       </Glass>
@@ -99,7 +99,8 @@ export function WorkerChat({ state, row, menu, back, open }: { state: State; row
   const working = isWorking(row);
   const now = useNow(visible && working);
   const [tools, setTools] = useState(false);
-  const [draft, setDraft] = useState(() => drafts.get(row.id) ?? "");
+  const draftId = row.threadId ?? row.id;
+  const [draft, setDraft] = useState(() => drafts.get(draftId) ?? "");
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string>();
 
@@ -168,8 +169,8 @@ export function WorkerChat({ state, row, menu, back, open }: { state: State; row
   }, [back]);
 
   const change = (value: string) => {
-    if (value) drafts.set(row.id, value);
-    else drafts.delete(row.id);
+    if (value) drafts.set(draftId, value);
+    else drafts.delete(draftId);
     setDraft(value);
   };
   const submit = async (_options?: unknown, onDispatch?: () => void) => {
@@ -180,7 +181,7 @@ export function WorkerChat({ state, row, menu, back, open }: { state: State; row
     try {
       onDispatch?.();
       await send(row.chatId, row.id, text);
-      if (drafts.get(row.id) === text) change("");
+      if (drafts.get(draftId) === text) change("");
       atEnd.current = true;
       retry();
       return true;
@@ -266,7 +267,7 @@ export function WorkerChat({ state, row, menu, back, open }: { state: State; row
   };
 
   return (
-    <div ref={page} className="conversation worker-chat" role="region" aria-label={row.label}>
+    <div ref={page} className="conversation worker-chat" role="region" aria-label={workerTitle(row)}>
       <div className="chat-main" ref={main}>
         <div className="chathead face-head worker-head">
           {menu}
@@ -275,7 +276,7 @@ export function WorkerChat({ state, row, menu, back, open }: { state: State; row
           </button>
           <WorkerMark row={row} bots={state.bots} size={32} />
           <div className="chathead-title">
-            <h2>{row.label}</h2>
+            <h2>{workerTitle(row)}</h2>
             <small>{parentTitle} · {kindWords(row)} of {parentName}</small>
           </div>
           <div className="chathead-tools">

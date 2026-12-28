@@ -9,6 +9,74 @@ use bk_proto::session::call;
 use common::{pairs, says, start};
 use tokio::sync::Semaphore;
 
+#[tokio::test]
+async fn a_shared_chat_cannot_publish_scoped_worker_payloads_through_activity() {
+    use bk_state::{Doc, Run, Step};
+
+    let folder = tempfile::tempdir().unwrap();
+    let host = start(folder.path(), &["c"], |_, _| says("unused"));
+    {
+        let mut state = host.ws.write();
+        let chat = state.chat_mut("c").unwrap();
+        chat.extra.put(
+            "helpers",
+            json!({
+                "one":{"routes":{"thread-job":{"threadId":"thread","messages":["private transcript"]},"other":{"name":"legacy"}}},
+                "two":{"threadId":"shared","messages":["private session"]},
+                "three":{"messages":["ordinary"]}
+            }),
+        );
+        chat.extra.put("childWork", json!([{"id":"job","delegated":true,"author":{"name":"private sender"}},{"id":"other"}]));
+        let mut run = Run { id: "r".into(), chat_id: "c".into(), status: "Completed".into(), ..Run::default() };
+        run.extra.put(
+            "teamwork",
+            json!([
+                {"id":"job","threadId":"thread","delegated":true,"status":"answered","toolCallId":"start",
+                 "message":"private prompt","reply":"private result","error":"private failure","title":"private title",
+                 "delegationSender":{"name":"private name"},"delegationScope":"private scope","steers":[{"text":"private correction"}],
+                 "steps":[{"id":"inner","name":"shell","input":"private command","output":"private output"}]},
+                {"id":"old","reply":"legacy reply","steps":[{"id":"existing","name":"shell","output":"ok"}]}
+            ]),
+        );
+        run.extra.put(
+            "agents",
+            json!([
+                {"id":"job","prompt":"private ask","result":"private reply"},
+                {"id":"nested","parentAgentId":"job","detail":"private detail"},
+                {"id":"other","prompt":"legacy"}
+            ]),
+        );
+        for step in [
+            json!({"id":"start","name":"tool_call","input":"private request"}),
+            json!({"id":"inspect","name":"delegate_teammate","output":"private inspection"}),
+            json!({"id":"worker","name":"read","agentId":"nested","input":"private file"}),
+        ] {
+            run.steps.push(Step::from_map(step.as_object().unwrap().clone()));
+        }
+        state.add_run(run);
+    }
+    host.ws.set_team(json!({"chats":{"c":["new-reader"]}}));
+    {
+        let state = host.ws.read();
+        let chat = Value::Object(host.engine.chat_shown(&host.ws, &state, state.chat("c").unwrap()));
+        let run = host.engine.run_shown(&host.ws, state.run("r").unwrap());
+        assert!(!chat.to_string().contains("private"));
+        assert!(!run.to_string().contains("private"));
+        assert_eq!(chat.at("childWork"), &json!([{"id":"other"}]));
+        assert_eq!(chat.at("helpers").at("one").at("routes").at("other").at("name"), "legacy");
+        assert_eq!(chat.at("helpers").at("three").at("messages"), &json!(["ordinary"]));
+        assert_eq!(run.list("teamwork")[0].at("status"), "answered");
+        assert_eq!(run.list("teamwork")[1].at("reply"), "legacy reply");
+        assert_eq!(run.list("agents")[2].at("prompt"), "legacy");
+        assert_eq!(state.run("r").unwrap().extra.list("teamwork")[0].at("reply"), "private result");
+    }
+    for id in ["inner", "start", "inspect", "worker"] {
+        let detail = bk_engine::step_detail(&host.ws, "c", "r", id, 256);
+        assert!(detail.is_null() || detail == json!({}), "{id}");
+    }
+    assert_eq!(bk_engine::step_detail(&host.ws, "c", "r", "existing", 256).at("output"), "ok");
+}
+
 fn delta(text: &str) -> (&'static str, Value) {
     ("assistant.message_delta", json!({"messageId": "1", "deltaContent": text}))
 }

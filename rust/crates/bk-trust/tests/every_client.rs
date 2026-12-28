@@ -30,7 +30,7 @@ const ALLOWED: &[(&str, &str, usize, &str)] = &[
     ("bk-integration/src/mcp.rs", "Client::default", 1, "an OAuth app's own `Client`, not a connection"),
     ("bk-integration/src/plugin_extras.rs", "Client::default", 1, "an OAuth app's own `Client`, not a connection"),
     ("bk-mcp/src/oauth/mod.rs", "Client::default", 2, "an OAuth app's own `Client`, not a connection"),
-    ("bk-next/src/api.rs", "Client::builder", 1, "the engine on this computer, over plain HTTP"),
+    ("bk-next/src/api.rs", "Client::builder", 1, "the local engine and model gateway over plain HTTP"),
     ("bk-plans/src/opencode_server.rs", "Client::builder", 1, "OpenCode's server on this computer, over plain HTTP"),
 ];
 

@@ -157,6 +157,13 @@ impl Fixture {
         turn
     }
 
+    /// Scheduled work has no interactive thread to wake. Exercise its
+    /// synchronous ask through the same registered tool as the model.
+    pub fn scheduled(self) -> Self {
+        self.ws.write().run_mut("r").unwrap().extra.insert("scheduleId".into(), "routine".into());
+        self
+    }
+
     /// The tool of this name, as the turn has it from teamwork or subagents.
     pub fn tool(&self, name: &str) -> Tool {
         let mut tools = self.hub.teamwork_tools(&self.ws, &self.turn, false);

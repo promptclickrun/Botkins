@@ -56,7 +56,7 @@ impl Peers for Kitchen {
 }
 
 fn fixture(kitchen: Arc<Kitchen>) -> Fixture {
-    Fixture::with(Ports { engine: Scripted::saying("unused"), peers: kitchen, ..Ports::default() })
+    Fixture::with(Ports { engine: Scripted::saying("unused"), peers: kitchen, ..Ports::default() }).scheduled()
 }
 
 #[tokio::test]
@@ -97,4 +97,20 @@ async fn a_submit_that_could_not_reach_the_computer_is_tried_again_not_lost() {
     let submits: Vec<&Value> = calls.iter().filter(|call| call.1 == "submit").map(|call| &call.2).collect();
     assert_eq!(submits.len(), 2);
     assert_eq!(submits[0], submits[1], "the retry is the same request, so the other computer takes it once");
+}
+
+#[tokio::test]
+async fn a_remote_dispatch_has_an_async_receipt_but_no_local_session_to_reopen() {
+    let kitchen = Arc::new(Kitchen { calls: Mutex::new(Vec::new()), offline_once: Mutex::new(false) });
+    let f = Fixture::with(Ports { engine: Scripted::saying("unused"), peers: kitchen.clone(), ..Ports::default() });
+    let reply = f.call("delegate_teammate", json!({"host":"server-kitchen","teammate":"chef","message":"What's for dinner?"})).await.unwrap();
+    let receipt: Value = serde_json::from_str(&reply).unwrap();
+    let id = receipt.filled("job_id").unwrap();
+    assert_eq!(receipt.at("status"), "running");
+    common::until(|| !f.hub.children.has(id)).await;
+    let reply = f.call("delegate_teammate", json!({"action":"inspect","job_id":id})).await.unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&reply).unwrap().at("reply"), "Soup is ready");
+    let continued = f.call("delegate_teammate", json!({"action":"continue","thread_id":receipt.at("thread_id"),"message":"More?"})).await;
+    assert!(continued.is_err());
+    assert_eq!(kitchen.calls.lock().iter().filter(|c| c.1 == "submit").count(), 1);
 }

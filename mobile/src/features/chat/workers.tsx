@@ -21,7 +21,8 @@ import {
   chatWorkersLine,
   elapsedWords,
   endedWords,
-  isOver,
+  foldsInThreads,
+  workerTitle,
   isWorking,
   previewWords,
   stateOf,
@@ -40,7 +41,7 @@ import {
 import { RAIL, RailCapsule, type RailSegment, useRailSegments } from "./ContextRail";
 
 const NO_SEGMENTS: readonly (RailSegment | null)[] = [];
-import { agentsRailSegment } from "../../../../desktop/src/shared/contextRail";
+import { agentsRailSegment, teammateThreads } from "../../../../desktop/src/shared/contextRail";
 import { useElapsedClock } from "./useElapsedClock";
 
 /**
@@ -91,7 +92,7 @@ export function workerDockModalLayout(input: {
 export const DOT: Record<ChildWorkState, Tone> = { running: "info", waiting: "warning", review: "neutral", queued: "neutral", held: "neutral", done: "success", failed: "danger", stopped: "neutral" };
 
 /** The worker page for a row. (Typed routes are made when Metro starts; this one is cast until then.) */
-export const openWorker = (row: Pick<ChildWorkRow, "chatId" | "id">) => router.push({ pathname: "/chat/worker", params: { chatId: row.chatId, id: row.id } } as never);
+export const openWorker = (row: Pick<ChildWorkRow, "chatId" | "id" | "threadId" | "delegated">) => router.push({ pathname: "/chat/worker", params: { chatId: row.chatId, id: row.id, ...(row.delegated && row.threadId && { threadId: row.threadId }) } } as never);
 
 /** The computer's workers, when it has "child-work-v1"; undefined otherwise. */
 export function useChildWork(): ChildWorkRow[] | undefined {
@@ -121,8 +122,8 @@ export function WorkerMark({ row, bots, size = 20 }: { row: ChildWorkRow; bots: 
 export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots }: { rows: readonly ChildWorkRow[]; bots: readonly Bot[] }) {
   const { colors } = useTheme();
   const [unfolded, setUnfolded] = useState(false);
-  const finished = rows.filter(isOver);
-  const shown = unfolded ? rows : rows.filter((row) => !isOver(row));
+  const finished = rows.filter(foldsInThreads);
+  const shown = unfolded ? rows : rows.filter((row) => !foldsInThreads(row));
   return (
     <View accessibilityLabel={chatWorkersLine(rows)} style={{ paddingLeft: 44, paddingBottom: space.sm, gap: 2 }}>
       {shown.map((row) => {
@@ -133,14 +134,14 @@ export const ThreadWorkers = memo(function ThreadWorkers({ rows, bots }: { rows:
             onPress={() => openWorker(row)}
             feel="select"
             sink={1}
-            accessibilityLabel={[row.label, statusWords[stateOf(row)], reason].filter(Boolean).join(", ")}
+            accessibilityLabel={[workerTitle(row), statusWords[stateOf(row)], reason].filter(Boolean).join(", ")}
             style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 36 }}
           >
             <Dot tone={DOT[stateOf(row)]} size={7} />
             <WorkerMark row={row} bots={bots} size={18} />
             <View style={{ flex: 1, minWidth: 0 }}>
               <T variant="subhead" color="ink2" numberOfLines={1}>
-                {row.label}
+                {workerTitle(row)}
               </T>
               {!!reason && (
                 <T variant="caption" color="warning" numberOfLines={1}>
@@ -200,7 +201,7 @@ const AgentSheetRow = memo(function AgentSheetRow({ node, first, now, onOpen }: 
       feel="select"
       sink={1}
       accessibilityRole="button"
-      accessibilityLabel={[row.label, spec, words.status, words.elapsed, preview].filter(Boolean).join(", ")}
+      accessibilityLabel={[workerTitle(row), spec, words.status, words.elapsed, preview].filter(Boolean).join(", ")}
       accessibilityHint="Opens its history"
       style={{
         flexDirection: "row",
@@ -221,7 +222,7 @@ const AgentSheetRow = memo(function AgentSheetRow({ node, first, now, onOpen }: 
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs + 2 }}>
           <T variant="subhead" weight="600" color="ink" numberOfLines={1} style={{ flexShrink: 1 }}>
-            {row.label}
+            {workerTitle(row)}
           </T>
           {row.status === "waiting" ? (
             <Badge label="Needs you" tone="warning" />
@@ -318,7 +319,8 @@ export const WorkerLedger = memo(function WorkerLedger({
     setOpen(false);
   }, [chatId, chat?.activeFork]);
   const words = agentsRailSegment(rows, activeRunId);
-  const shownAgents = !!words;
+  const teammate = teammateThreads(rows);
+  const shownAgents = !!words || !!teammate;
   useEffect(() => {
     if (!shownAgents) setOpen(false);
     onHasAgentsChange?.(shownAgents);
@@ -382,9 +384,11 @@ export const WorkerLedger = memo(function WorkerLedger({
       transform: [{ translateY: dragY.value }],
     };
   }, [reduceMotion]);
-  // The turn's agents are rows in its work above Ripple and above its reply (FoldRow.tsx), not a
-  // pill here; this sheet stays for the edge swipe (openAgentsRef).
-  const segments = useRailSegments(chatId, NO_SEGMENTS);
+  // Ongoing threads stay one tap away. The edge swipe still opens the whole sheet.
+  const thread = teammate?.id ? rows.find((row) => row.id === teammate.id) : undefined;
+  const segments = useRailSegments(chatId, teammate
+    ? [{ ...teammate.words, onPress: thread ? () => openWorker(thread) : openSheet }]
+    : NO_SEGMENTS);
   const [railWidth, setRailWidth] = useState(0);
   if (!segments.length && !open) return null;
   const stats = workersLedgerStats(rows);

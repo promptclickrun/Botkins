@@ -35,6 +35,8 @@ pub struct NativeHistory {
     /// Stable audience and policy scope for saved summaries. Contains no member names.
     pub audience: Option<String>,
     pub steps: serde_json::Map<String, Value>,
+    /// Unverified candidates from the active run only. Never part of historical chat replay.
+    pub recovery: Value,
 }
 
 impl NativeHistory {
@@ -60,6 +62,7 @@ impl NativeHistory {
             access: reply["access"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
             audience: reply["audience"].as_str().filter(|s| !s.is_empty()).map(str::to_owned),
             steps,
+            recovery: reply["nativeRecovery"].take(),
         })
     }
 }
@@ -104,6 +107,10 @@ pub trait Workspace: Send + Sync + 'static {
             return Err(Failure::new("The workspace cannot verify access to this conversation."));
         }
         Ok(())
+    }
+    /// A delivered steer and its queue removal must survive a crash before the next generation.
+    async fn confirm_native_steer(&self, session: &str, access: &str, cancel: &CancellationToken) -> Outcome<()> {
+        self.validate_native(session, Some(access), cancel).await
     }
     /// Whether the turn's plugins may still run (`plugins.allowed`).
     async fn plugins_allowed(&self, session: &str) -> bool;
@@ -455,6 +462,15 @@ impl Workspace for PeerWorkspace {
         let answer = self.ask(ask::NATIVE_ACCESS, json!({"sessionId": session, "access": access}), cancel).await?;
         if answer != true {
             return Err(Failure::new("Access to this conversation changed. Please try again."));
+        }
+        Ok(())
+    }
+
+    async fn confirm_native_steer(&self, session: &str, access: &str, cancel: &CancellationToken) -> Outcome<()> {
+        self.fence().await;
+        let answer = self.ask(ask::NATIVE_ACCESS, json!({"sessionId":session,"access":access,"steered":true}), cancel).await?;
+        if answer != true {
+            return Err(Failure::new("The workspace could not confirm the added message."));
         }
         Ok(())
     }

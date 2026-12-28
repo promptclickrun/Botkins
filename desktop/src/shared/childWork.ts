@@ -25,6 +25,9 @@ export type ChildWorkMessage = {
   role: "user" | "assistant";
   text: string;
   time?: number;
+  /** The delegated job in this thread, and whether a person sent its request. */
+  jobId?: string;
+  fromPerson?: boolean;
   /** A person's message that went into the worker's turn while it worked ("worker-message-v1"). */
   steered?: boolean;
   /** Who wrote it, when a team member did. */
@@ -37,6 +40,10 @@ export type ChildWorkRow = {
   /** agent: a bot called to answer a group or project turn. task: a Task Board task handed to another bot. command: one a call left running in the background. */
   kind: "subagent" | "teammate" | "helper" | "agent" | "task" | "mcp" | "command";
   label: string;
+  /** A named teammate thread keeps its title and threadId as the job id changes. */
+  delegated?: boolean;
+  threadId?: string;
+  title?: string;
   chatId: string;
   runId: string;
   forkId?: string;
@@ -79,6 +86,16 @@ export type ChildWorkDetailView = ChildWorkRow & {
   queued?: ChildWorkMessage[];
   log: ChildWorkStepView[];
 };
+
+/** Keep the open thread when a follow-up replaces its job. Never match a name or another chat. */
+export function workerForThread(list: readonly ChildWorkRow[] | undefined, chatId: string, id: string, threadId?: string): ChildWorkRow | undefined {
+  return list?.find((row) => row.chatId === chatId && (threadId ? row.delegated && row.threadId === threadId : row.id === id));
+}
+
+export const workerTitle = (row: ChildWorkRow) => row.delegated && row.title ? row.label + " · " + row.title : row.label;
+
+/** Keep persistent conversations accessible after the current job finishes. */
+export const foldsInThreads = (row: ChildWorkRow) => !row.delegated && isOver(row);
 
 export const CHILD_WORK_CAP = "child-work-v1";
 /** The computer takes a person's message to a subagent (`messageWorker`); a worker that takes one says `messageable`. */
@@ -301,14 +318,14 @@ const NOTHING: readonly ChildWorkRow[] = [];
 /**
  * What runs in the background of a chat for the pill under the face: its commands and subagents, the
  * newest first, also when the bot's own reply is over. One that waits for the person is listed too,
- * but it doesn't run. A teammate or a task works in a chat of its own.
+ * but it doesn't run. Delegated teammates keep a thread in this chat.
  */
 export function backgroundOf(
   list: readonly ChildWorkRow[] | undefined,
   chatId: string,
   chat?: { main?: boolean; activeFork?: string },
 ): readonly ChildWorkRow[] {
-  const mine = list?.filter((row) => (row.kind === "command" || row.kind === "subagent" || row.kind === "helper") && isWorking(row) && inChat(row, chatId, chat));
+  const mine = list?.filter((row) => (row.kind === "command" || row.kind === "subagent" || row.kind === "helper" || (row.kind === "teammate" && row.delegated)) && isWorking(row) && inChat(row, chatId, chat));
   return mine?.length ? mine.sort((a, b) => b.started - a.started) : NOTHING;
 }
 
@@ -609,7 +626,9 @@ export function workerHistory(detail: ChildWorkDetailView): WorkerHistoryItem[] 
   };
   place(detail.reasoning?.filter((r) => r.text?.trim()) ?? [], 0, (r) => r.started, (r, at) => ({ kind: "thought", key: "thought-" + r.id, id: r.id, ...(at && { at }), text: r.text, ...(r.finished && { finished: r.finished }) }));
   place(detail.log ?? [], 1, (s) => s.started, (s, at) => ({ kind: "step", key: "step-" + s.id, ...(at && { at }), step: s }));
-  place(messages, 2, (m) => m.time, (m, at, index) => ({ kind: "message", key: "message-" + index, ...(at && { at }), role: m.role, text: m.text, ...(m.steered && { steered: true }), ...(m.by && { by: m.by }) }));
+  place(messages, 2, (m) => m.time, (m, at, index) => detail.delegated && m.role === "user" && !m.fromPerson && !m.steered
+    ? { kind: "task", key: "task-" + index, text: m.text }
+    : ({ kind: "message", key: "message-" + index, ...(at && { at }), role: m.role, text: m.text, ...(m.steered && { steered: true }), ...(m.by && { by: m.by }) }));
   timed.sort((a, b) => a.at - b.at || a.rank - b.rank || a.index - b.index);
   out.push(...timed.map((entry) => entry.item));
   if (reply) out.push({ kind: "reply", key: "reply", text: reply });

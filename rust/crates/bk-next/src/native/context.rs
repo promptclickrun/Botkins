@@ -98,10 +98,17 @@ pub(super) fn completed(spec: &Spec, prompt: &str, items: &[Value], router: &Rou
         if output["call_id"] != id || !seen.insert(id) {
             return None;
         }
-        if !router.local_allowed(name) {
+        // For a local-only program the provider saw its reduction, never the
+        // intermediate rows. Bind that result to Code Mode and this catalog.
+        let name = if router.local_reduction(name) {
+            mixed = true;
+            "execute"
+        } else if router.local_allowed(name) {
+            name
+        } else {
             mixed = true;
             continue;
-        }
+        };
         let text = output["output"].as_str()?;
         count += 1;
         if filtered.get(&format!("{id}\0{text}")).is_none_or(|s| s != text) {
@@ -133,9 +140,13 @@ impl Replay<'_> {
         let mut parsed = Vec::new();
         for step in steps {
             let name = step["name"].as_str()?;
-            if !self.router.local_allowed(name) {
+            let replay_name = if name == "execute" && self.spec.code_mode {
+                self.router.program_name()?
+            } else if self.router.local_allowed(name) {
+                name
+            } else {
                 return None;
-            }
+            };
             let args: Value = serde_json::from_str(step["input"].as_str()?).ok()?;
             let text = step["output"].as_str()?;
             pair(&mut hash, step["id"].as_str()?, name, &args, text)?;
@@ -144,7 +155,7 @@ impl Replay<'_> {
             if crate::scrub::scrub_details(self.scrubber, &args) != args {
                 return None;
             }
-            parsed.push((name, args, text));
+            parsed.push((replay_name, args, text));
         }
         let mut digest = hex::encode(hash.clone().finalize());
         if !self.tools.contains(&digest) {
@@ -276,6 +287,36 @@ mod tests {
     }
 
     #[test]
+    fn local_code_mode_replay_requires_an_intact_reduction_and_current_authority() {
+        let spec = Spec { code_mode: true, ..coding() };
+        let catalog = |s: &Spec, bridge: &str| Router::catalog(s, false, bridge, vec![crate::codemode::tool_card()]).unwrap();
+        let mut router = catalog(&spec, "one");
+        router.enforce_code_mode("one").unwrap();
+        let args = json!({"code":"return (await tools.read({filePath:'note'})).slice(0,10)"});
+        let call = json!({"type":"function_call","name":"one_execute","arguments":args.to_string(),"call_id":"c"});
+        let items = vec![call, tool_result("c", "receipt-42")];
+        let filtered = HashMap::from([("c\0receipt-42".to_owned(), "receipt-42".to_owned())]);
+        let digest = completed(&spec, "first", &items, &router, &filtered).unwrap();
+        let rows = json!([{"id":"c","name":"execute","input":args.to_string(),"output":"receipt-42"}]);
+        let read = |spec: &Spec, rows: &Value| {
+            let router = catalog(spec, "two");
+            Replay { spec, router: &router, prompts: Default::default(), tools: HashSet::from([digest.clone()]), scrubber: &Scrubber::default() }.verified(
+                "first",
+                rows,
+                &Catalog::default(),
+            )
+        };
+        let restored = read(&spec, &rows).unwrap();
+        assert_eq!(restored[0]["name"], "two_execute");
+        assert_eq!(restored[1]["output"], "receipt-42");
+        assert!(read(&Spec { code_mode: false, ..spec.clone() }, &rows).is_none());
+        assert!(read(&Spec { approval: "ask".into(), ..spec.clone() }, &rows).is_none());
+        let mut tampered = rows;
+        tampered[0]["output"] = json!("other");
+        assert!(read(&spec, &tampered).is_none());
+    }
+
+    #[test]
     fn mixed_calls_restore_only_filtered_local_pairs_under_the_original_policy() {
         let mut spec = coding();
         spec.plugin_revision = "first".into();
@@ -382,8 +423,10 @@ mod tests {
         let replay = Replay { spec: &spec, router: &router, prompts, tools, scrubber: &Scrubber::default() };
         let input = replay.input(&history);
         assert_eq!(input.len(), 600);
-        let ids: HashSet<_> = input
-            .chunks_exact(4)
+        let (groups, remainder) = input.as_chunks::<4>();
+        assert!(remainder.is_empty());
+        let ids: HashSet<_> = groups
+            .iter()
             .enumerate()
             .map(|(n, group)| {
                 assert_eq!(group[0], user_message(&format!("check {n}")));

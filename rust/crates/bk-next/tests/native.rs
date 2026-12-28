@@ -460,3 +460,6 @@ mod background;
 
 #[path = "native/reuse.rs"]
 mod reuse;
+
+#[path = "native/code_mode.rs"]
+mod code_mode;

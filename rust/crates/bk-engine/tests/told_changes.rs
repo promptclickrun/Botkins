@@ -1,5 +1,6 @@
 //! What a session is told when its bot's instructions change while the chat goes on: the start of its requests stays the
-//! same, byte for byte, and the turn's message says once what changed. After a compaction the prompt has it all.
+//! same, byte for byte. Sessions retaining the original messages hear each change once. Native history reconstructs
+//! the user's words without the notes. After a compaction the prompt has it all.
 
 mod common;
 
@@ -60,6 +61,60 @@ fn start_of(spec: &Value) -> Value {
 
 fn lines(note: &str) -> Vec<&str> {
     note.lines().skip(1).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn native_history_keeps_current_instructions_on_followups_and_restart() {
+    let folder = tempfile::tempdir().unwrap();
+    let (host, knows) = chat(folder.path());
+    host.harness.native_history.set(()).unwrap();
+    let (first, note) = turn(&host, "one").await;
+    assert!(note.is_empty());
+    knows.set(&RULES.replace("one paragraph", "two"), &MEMORY.replace("Lisbon", "Porto"));
+    let (second, change) = turn(&host, "two").await;
+    assert_eq!(start_of(&second), start_of(&first));
+    assert!(change.contains("+ [# Rules] - Answer in two,") && change.contains("+ - Lives in Porto."), "{change}");
+    let (third, note) = turn(&host, "three").await;
+    assert_eq!(start_of(&third), start_of(&first));
+    assert_eq!(note, change, "the replayed user messages contain no earlier context notes");
+    host.ws.store().flush().await.unwrap();
+    drop(host);
+
+    let again = open(folder.path(), &Scripted::new(|_, _| says("ok")));
+    again.harness.native_history.set(()).unwrap();
+    again.ws.put_personal(knows.clone());
+    let (fourth, note) = turn(&again, "four").await;
+    assert_eq!(start_of(&fourth), start_of(&first));
+    assert_eq!(note, change);
+    knows.set(RULES, MEMORY);
+    let (last, note) = turn(&again, "five").await;
+    assert_eq!(start_of(&last), start_of(&first));
+    assert!(note.is_empty(), "reverting to the cached instructions needs no correction: {note}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn native_history_ignores_old_delivery_marks_until_the_prompt_is_renewed() {
+    let folder = tempfile::tempdir().unwrap();
+    let (host, _) = chat(folder.path());
+    let guidance = |text: &str| json!({"skills": "", "guidance": text, "mode": "attended"});
+    *host.harness.added.lock() = guidance("Use tabs.");
+    turn(&host, "one").await;
+    *host.harness.added.lock() = guidance("Use spaces.");
+    let (before, change) = turn(&host, "two").await;
+    assert!(change.contains("Use spaces."), "{change}");
+
+    // An existing record has already marked this note delivered. Native
+    // history has none of that note, even with the very same session id.
+    host.harness.native_history.set(()).unwrap();
+    host.harness.plays(|_, _| says("ok").after(vec![("session.compaction_complete", json!({})), (PROMPT_RENEWED, json!({}))]));
+    let (native, note) = turn(&host, "three").await;
+    assert_eq!(start_of(&native), start_of(&before));
+    assert_eq!(note, change);
+
+    host.harness.plays(|_, _| says("ok"));
+    let (after, note) = turn(&host, "four").await;
+    assert_eq!(after.at("added"), &guidance("Use spaces."));
+    assert!(note.is_empty(), "the renewed prompt contains the current guidance: {note}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -35,14 +35,16 @@ export async function startModel(answer = () => "Hello.", { port = 0, address = 
       return res.writeHead(answers ? 200 : 404, { "content-type": "application/json" }).end(JSON.stringify(answers ? { answers, usage: { input_tokens: 40 } } : {}));
     }
     const last = textOf(body.messages.findLast((message) => message.role === "user")?.content);
-    asked.push({ last, body, headers: req.headers });
+    // A title or side request can arrive while this answer streams. The response
+    // and its calls still belong to this request and must keep their own ids.
+    const number = asked.push({ last, body, headers: req.headers });
     const meant = await answer(last, body, asked);
     const said = border ? border.there(meant) : meant;
     const { text = "", thinking = "", tools = [], pace = 5, status, error } = typeof said === "string" ? { text: said } : said;
     // A refusal as a provider gives it: `{ status: 429, error: { message, code } }`.
     if (status) return res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify({ error }));
     res.writeHead(200, { "content-type": "text/event-stream" });
-    const id = "chatcmpl-" + asked.length;
+    const id = "chatcmpl-" + number;
     const send = (delta, finish_reason = null) => res.write("data: " + JSON.stringify({ id, object: "chat.completion.chunk", created: 1, model: MODEL, choices: [{ index: 0, delta, finish_reason }] }) + "\n\n");
     send({ role: "assistant", content: "" });
     for (const word of thinking.match(/\S+\s*/g) ?? []) {
@@ -54,7 +56,7 @@ export async function startModel(answer = () => "Hello.", { port = 0, address = 
       send({ content: word });
       await sleep(pace);
     }
-    tools.forEach((tool, index) => send({ tool_calls: [{ index, id: "call_" + asked.length + "_" + index, type: "function", function: { name: tool.name, arguments: JSON.stringify(tool.arguments ?? {}) } }] }));
+    tools.forEach((tool, index) => send({ tool_calls: [{ index, id: "call_" + number + "_" + index, type: "function", function: { name: tool.name, arguments: JSON.stringify(tool.arguments ?? {}) } }] }));
     send({}, tools.length ? "tool_calls" : "stop");
     res.write("data: " + JSON.stringify({ id, object: "chat.completion.chunk", created: 1, model: MODEL, choices: [], usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } }) + "\n\n");
     res.end("data: [DONE]\n\n");

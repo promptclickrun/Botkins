@@ -364,6 +364,16 @@ pub fn resolve_bot_tool_setting(policy: &Value, tool_name: &str, family: &str, h
             return Setting::of("off", "default");
         }
     }
+    // Two delivery modes of one capability. Existing per-tool restrictions
+    // apply to new threads too. An explicit denial cannot be evaded by mode.
+    if family == "teamwork" && matches!(tool_name, "ask_teammate" | "delegate_teammate") {
+        let other = if tool_name == "ask_teammate" { "delegate_teammate" } else { "ask_teammate" };
+        if let Some(setting) = setting_of(policy_tools.at(other))
+            && (setting == "off" || setting_of(policy_tools.at(tool_name)).is_none())
+        {
+            return Setting::of(setting, "tool");
+        }
+    }
     if let Some(setting) = setting_of(policy_tools.at(tool_name)) {
         return Setting::of(setting, "tool");
     }

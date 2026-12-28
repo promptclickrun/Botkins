@@ -1,0 +1,195 @@
+//! Named helpers use the normal teammate session, run ledger and child-work
+//! mailbox. A job is one request. A thread identifies its durable conversation.
+use super::*;
+use bk_core::{Begin, people::Sender};
+
+#[derive(Clone, Copy)]
+pub(super) enum Request<'a> {
+    Wait,
+    Start,
+    Continue(&'a Value),
+    Person(&'a Value),
+}
+
+impl Request<'_> {
+    pub(super) fn asynchronous(self) -> bool {
+        !matches!(self, Self::Wait)
+    }
+
+    pub(super) fn person(self) -> bool {
+        matches!(self, Self::Person(_))
+    }
+
+    pub(super) fn prior(&self) -> Option<&Value> {
+        match self {
+            Self::Continue(previous) | Self::Person(previous) => Some(previous),
+            _ => None,
+        }
+    }
+}
+
+fn unavailable() -> Error {
+    Error::new("That teammate thread isn't available here.")
+}
+
+fn entry_for<'a>(state: &'a State, chat: &str, key: &str, id: &str) -> Option<(&'a Run, &'a Value)> {
+    if id.is_empty() {
+        return None;
+    }
+    state
+        .runs()
+        .iter()
+        .filter(|run| run.chat_id == chat)
+        .flat_map(|run| run.extra.list("teamwork").iter().filter(move |row| row.yes("delegated") && row.text(key) == Some(id)).map(move |row| (run, row)))
+        .max_by_key(|(_, row)| row.at("started").as_i64())
+}
+
+fn continuation(prior: &Value, text: &str) -> Value {
+    json!({"teammate":prior.at("botId"),"message":text,"session":prior.text("session").unwrap_or("chat")})
+}
+
+/// Separate threads for one specialist must be able to run concurrently.
+/// Use the helper's existing per-chat route records and session cleanup.
+pub(super) fn threaded(chat: &Chat, helper: &Helper, thread: &str) -> Holder {
+    let slug = format!("thread-{thread}");
+    let base = Place::Chat { chat: chat.id.clone(), bot: helper.id.clone() };
+    Holder { session_id: format!("{}-m-{slug}", helper_session_id(chat, &helper.id)), place: Place::Route { base: Box::new(base), slug }, fresh: false }
+}
+
+pub(super) fn direct_prompt(text: &str) -> String {
+    format!("[The person wrote to you directly while you work.]\n{text}")
+}
+
+impl HelperRequest {
+    // Register *before* handing the text to the harness. The worker may
+    // ask to read it before that RPC has returned and its row has been saved.
+    // An overlapping message joins the serialized follow-up path.
+    fn begin_steer(&self) -> Option<tokio_util::sync::DropGuard> {
+        let mut current = self.steering.lock();
+        if current.as_ref().is_some_and(|done| !done.is_cancelled()) {
+            return None;
+        }
+        let done = tokio_util::sync::CancellationToken::new();
+        *current = Some(done.clone());
+        Some(done.drop_guard())
+    }
+
+    /// The workspace writer must see this worker's update before the
+    /// harness samples again. Never wait holding a turn or workspace lock.
+    pub async fn steer_recorded(&self, turn: &Turn) -> bool {
+        let Some(done) = self.steering.lock().clone() else { return false };
+        tokio::select! {
+            biased;
+            () = turn.cancel.cancelled() => false,
+            () = done.cancelled() => true,
+        }
+    }
+}
+
+impl Hub {
+    /// The tool contract never accepts a caller, bot id for a continuation,
+    /// session key, saved permissions or delivery destination from the model.
+    pub async fn delegate(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>, call: &str, args: Value) -> Result<String> {
+        if !turn_live(ws, &self.children, &turn.chat_id, turn) || discarded(turn) || !turn.is_live() {
+            return Err(unavailable());
+        }
+        let action = args.text("action").unwrap_or("start");
+        if action == "start" {
+            if args.has("job_id") || args.has("thread_id") {
+                return Err(Error::new("To resume a thread use action continue."));
+            }
+            return self.ask_inner(ws, turn, call, args, Request::Start).await;
+        }
+        let (key, id) = match action {
+            "continue" => ("threadId", args.filled("thread_id")),
+            "inspect" | "cancel" => ("id", args.filled("job_id")),
+            _ => return Err(Error::new("Use start, inspect, cancel or continue.")),
+        };
+        let id = id.ok_or_else(unavailable)?;
+        let entry = {
+            let state = ws.read();
+            let (_, entry) = entry_for(&state, &turn.chat_id, key, id).ok_or_else(unavailable)?;
+            if !self.delegation_allowed(ws, &state, turn, entry) {
+                return Err(unavailable());
+            }
+            entry.clone()
+        };
+        if action == "continue" {
+            if entry.truthy("remote") {
+                return Err(Error::new("Start a new request for a teammate on another computer."));
+            }
+            let text = args.text("message").unwrap_or_default();
+            return self.ask_inner(ws, turn, call, continuation(&entry, text), Request::Continue(&entry)).await;
+        }
+        if action == "cancel" && self.stop_child(ws, &turn.chat_id, id) {
+            return Ok(json_text(&json!({"job_id":id,"thread_id":entry.at("threadId"),"status":"cancelling"})));
+        }
+        Ok(json_text(&self.delegation_status(ws, &entry)))
+    }
+
+    /// The existing worker view can steer the specialist directly. A busy
+    /// thread whose harness cannot steer gets a serialized follow-up instead.
+    pub(crate) async fn message_delegation(
+        self: &Arc<Self>,
+        ws: &Arc<Workspace>,
+        chat: &str,
+        id: &str,
+        text: &str,
+        author: Option<Map>,
+    ) -> Result<Option<Value>> {
+        let sender = Sender { author, ..Default::default() };
+        let (owner, previous) = {
+            let state = ws.read();
+            let Some((_, clicked)) = entry_for(&state, chat, "id", id) else { return Ok(None) };
+            let (run, entry) = entry_for(&state, chat, "threadId", clicked.filled("threadId").ok_or_else(unavailable)?).ok_or_else(unavailable)?;
+            if entry.truthy("remote") || !self.delegation_authorized(ws, &state, run, &sender, entry) {
+                return Err(unavailable());
+            }
+            let owner = Begin {
+                chat_id: chat.to_owned(),
+                run_id: run.id.clone(),
+                bot_id: entry.filled("fromBotId").ok_or_else(unavailable)?.into(),
+                sender,
+                ..Default::default()
+            };
+            (owner, entry.clone())
+        };
+        if js::trim(text).is_empty() || js::len(text) > MESSAGE_MAX {
+            return Err(Error::new("Write a message of up to 16,000 characters."));
+        }
+        let id = previous.filled("id").ok_or_else(unavailable)?;
+        let live = self.children.get(id).filter(|live| live.chat == chat && live.turn.is_live());
+        if let Some(live) = &live {
+            let steer = live.turn.state().steer.clone();
+            if let Some(steer) = steer
+                && let Some(request) = live.turn.parts.get::<HelperRequest>()
+                && let Some(_recorded) = request.begin_steer()
+            {
+                // If delivery is uncertain or the scope changed after
+                // admission, prevent this child from consuming the steer.
+                let interrupted = live.turn.cancel.clone().drop_guard();
+                let prompt = direct_prompt(text);
+                if steer(json!({"prompt":prompt,"attachments":[]})).await? {
+                    let safe = (self.ports.scrub)(text);
+                    let mut state = ws.write();
+                    if !self.delegation_authorized(ws, &state, state.run(&owner.run_id).ok_or_else(unavailable)?, &owner.sender, &previous) {
+                        return Err(unavailable());
+                    }
+                    let entry = state
+                        .run_mut(&owner.run_id)
+                        .and_then(|run| run.extra.list_mut("teamwork").iter_mut().find(|e| e.text("id") == Some(id)))
+                        .ok_or_else(unavailable)?;
+                    entry.list_mut("steers").push(json!({"role":"user","text":safe,"time":now_ms()}));
+                    interrupted.disarm();
+                    return Ok(Some(json!({"delivery":"steer","job_id":id,"thread_id":previous.at("threadId")})));
+                }
+                interrupted.disarm();
+            }
+        }
+        let turn = Turn::new(ws, owner);
+        let reply = self.ask_inner(ws, &turn, "", continuation(&previous, text), Request::Person(&previous)).await?;
+        let mut sent: Value = serde_json::from_str(&reply).map_err(|_| unavailable())?;
+        sent.put("delivery", if live.is_some() { "queue" } else { "follow-up" });
+        Ok(Some(sent))
+    }
+}
