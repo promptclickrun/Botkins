@@ -22,7 +22,7 @@ export type HarnessMigrationNotice = {
 };
 
 export const CODE_MODE_HELP =
-  "Native bots run all allowed tools through a short program that can filter results before sending them to the model. Plan and sources-only chats are excluded.";
+  "Native bots combine several tool calls in one short program that can filter results before sending them to the model. A single file or shell action still runs directly. Plan and sources-only chats are excluded.";
 
 export const CACHE_WARMING_HELP =
   "Asks the model every 5 minutes for an hour after a chat goes quiet. Uses tokens and may cost extra.";

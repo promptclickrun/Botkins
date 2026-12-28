@@ -136,7 +136,14 @@ pub(super) struct Replay<'a> {
 }
 
 impl Replay<'_> {
+    /// A program that reached the workspace or a server leaves its turn with no signed program at
+    /// all (see `completed`), while the workspace still offers its step. The direct calls of such a
+    /// turn are signed without it.
     fn verified(&self, prompt: &str, steps: &Value, catalog: &Catalog) -> Option<Vec<Value>> {
+        self.matching(prompt, steps, catalog, true).or_else(|| if self.spec.code_mode { self.matching(prompt, steps, catalog, false) } else { None })
+    }
+
+    fn matching(&self, prompt: &str, steps: &Value, catalog: &Catalog, programs: bool) -> Option<Vec<Value>> {
         let mut hash = scope(self.spec, prompt)?;
         let steps = steps.as_array()?;
         if self.tools.is_empty() || steps.is_empty() {
@@ -146,6 +153,9 @@ impl Replay<'_> {
         for step in steps {
             let name = step["name"].as_str()?;
             let replay_name = if name == "execute" && self.spec.code_mode {
+                if !programs {
+                    continue;
+                }
                 self.router.program_name()?
             } else if self.router.local_allowed(name) {
                 name
@@ -161,6 +171,9 @@ impl Replay<'_> {
                 return None;
             }
             parsed.push((replay_name, args, text));
+        }
+        if parsed.is_empty() {
+            return None;
         }
         let mut digest = hex::encode(hash.clone().finalize());
         if !self.tools.contains(&digest) {
@@ -337,6 +350,38 @@ mod tests {
         let mut tampered = rows;
         tampered[0]["output"] = json!("other");
         assert!(read(&spec, &tampered).is_none());
+    }
+
+    #[test]
+    fn a_program_that_left_the_folder_does_not_cost_the_turn_its_direct_calls() {
+        let spec = Spec { code_mode: true, ..coding() };
+        let sealed = || {
+            let mut router = Router::catalog(&spec, false, "one", vec![crate::codemode::tool_card()]).unwrap();
+            router.enforce_code_mode("one").unwrap();
+            router
+        };
+        let (mut items, direct, mut filtered) = evidence();
+        let args = json!({"code":"return 1"}).to_string();
+        items.extend([json!({"type":"function_call","name":"one_execute","arguments":args,"call_id":"p"}), tool_result("p", "1")]);
+        filtered.insert("p\x001".into(), "1".into());
+        let mut steps = direct.clone();
+        steps.as_array_mut().unwrap().push(json!({"id":"p","name":"execute","input":args,"output":"1"}));
+        for external in [false, true] {
+            let router = sealed();
+            if external {
+                router.program_left_the_folder();
+            }
+            let digest = completed(&spec, "one", &items, &router, &filtered).unwrap();
+            let next = sealed();
+            let replay = Replay { spec: &spec, router: &next, prompts: Default::default(), tools: HashSet::from([digest]), scrubber: &Scrubber::default() };
+            let restored = replay.verified("one", &steps, &Catalog::default()).unwrap();
+            // The program's result comes back only when nothing outside the folder is in it.
+            assert_eq!(restored.len(), if external { 2 } else { 4 });
+            assert_eq!((&restored[0]["name"], &restored[1]["output"]), (&json!("shell"), &json!("result-1")));
+            let mut forged = steps.clone();
+            forged[0]["output"] = json!("forged");
+            assert!(replay.verified("one", &forged, &Catalog::default()).is_none());
+        }
     }
 
     #[test]

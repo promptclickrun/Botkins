@@ -7,8 +7,6 @@ fn digest(spec: &Spec, turn: &str, id: &str, name: &str, args: &Value, output: &
     if spec.approval != "all"
         || spec.temporary
         || spec.native_plan
-        // A program's intermediate output is not its public result.
-        || spec.code_mode
         || spec.sources_only
         || spec.more.get("sharedChat") == Some(&Value::Bool(true))
         || spec.more.get("helper") == Some(&Value::Bool(true))
@@ -149,5 +147,11 @@ mod tests {
             assert!(changed.verified.is_empty());
             assert!(changed.previous("shell", &args).is_err());
         }
+        // A direct command of a Code Mode turn resumes in Code Mode, like any other.
+        let program = Spec { code_mode: true, ..spec.clone() };
+        let mut packet = packet;
+        packet["steps"][0]["digest"] = json!(digest(&program, "run", "first", "shell", &args, original));
+        assert_eq!(restore(&program, &packet).previous("shell", &args).unwrap(), Some("ok •••"));
+        assert!(restore(&spec, &packet).previous("shell", &args).is_err());
     }
 }

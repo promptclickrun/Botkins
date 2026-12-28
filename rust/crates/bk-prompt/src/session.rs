@@ -118,7 +118,20 @@ pub fn native_session_prompt(input: &PromptInput, tools: &[(&str, &str)]) -> Str
     if !input.code_mode {
         return render(input, available, "");
     }
-    let mut rule = "\n\nCode Mode is on. For every tool action call only `execute`. Inside its JavaScript body use search('keyword').items for signatures, await tools.NAME({...}) using the names above, group independent reads with Promise.all and return only the needed fields. Answer directly when no tools are needed.".to_owned();
+    // The tools that the router leaves beside `execute`.
+    let direct: Vec<&str> =
+        tools.iter().map(|(name, _)| *name).filter(|name| input.profile_tools.as_ref().is_none_or(|set| set.iter().any(|n| n == name))).collect();
+    let when = if direct.is_empty() {
+        "For every tool action call only `execute`.".to_owned()
+    } else {
+        format!(
+            "Whenever you are about to make two or more tool calls, make them in one `execute` program. Also use it to filter a large result, and for every tool other than {names}. Call those directly only when a single call is the whole step.",
+            names = direct.join(", ")
+        )
+    };
+    let mut rule = format!(
+        "\n\nCode Mode is on. {when} Inside its JavaScript body use search('keyword').items for signatures, await tools.NAME({{...}}) using the names above, group independent reads with Promise.all and return only the needed fields. Answer directly when no tools are needed."
+    );
     if input.bridge_tools.iter().any(|name| name == "tool_call") {
         rule.push_str(" Discover deferred names with tools.botkins_tool_search({query}) and tools.botkins_tool_get({name}). To run them use await tools.botkins_tool_call({calls:[{name, args}, ...]}) with up to 10 calls. Check each entry in .results for .ok and JSON.parse(entry.result) if it is JSON text. Respect scope and report errors.");
     }
@@ -146,4 +159,26 @@ fn render(input: &PromptInput, available: Vec<FileTool>, code_mode_rule: &str) -
             autonomous: input.autonomous,
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_mode_names_the_direct_tools_this_bot_has_and_asks_for_a_program_from_two_calls() {
+        let tools = [("read", "Read"), ("shell", "Run")];
+        let prompt = |profile: Option<Vec<String>>| {
+            let input =
+                PromptInput { model: "m".into(), code_mode: true, profile_tools: profile, bridge_tools: vec!["tool_call".into()], ..Default::default() };
+            native_session_prompt(&input, &tools)
+        };
+        let both = prompt(None);
+        assert!(both.contains("two or more tool calls, make them in one `execute` program"));
+        assert!(both.contains("every tool other than read, shell."));
+        assert!(prompt(Some(vec!["read".into()])).contains("every tool other than read."));
+        let none = prompt(Some(Vec::new()));
+        assert!(none.contains("For every tool action call only `execute`.") && !none.contains("other than"));
+        assert_eq!(prompt(None), both, "the same permissions keep the same prompt");
+    }
 }
