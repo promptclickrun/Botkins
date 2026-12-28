@@ -1010,7 +1010,13 @@ impl Session {
             Some(name) => reads.contains(name),
             None => program.as_ref().is_some_and(|native| native.parallel(key)),
         };
-        let value = crate::codemode::execute_named(code, tools, parallel, call, stop.clone()).await.map_err(Failure::new)?;
+        let previous = program.as_ref().map(|native| crate::host::lock(&native.previous).clone().unwrap_or_default());
+        let ran = crate::codemode::execute_named(code, tools, previous.as_deref(), parallel, call, stop.clone()).await;
+        // A program that failed before its first call leaves what the one before it kept.
+        if let (Some(native), Some(kept)) = (&program, ran.kept) {
+            *crate::host::lock(&native.previous) = Some(kept.into());
+        }
+        let value = ran.answer.map_err(Failure::new)?;
         let text = match value {
             Value::String(text) => text,
             Value::Null => String::new(),

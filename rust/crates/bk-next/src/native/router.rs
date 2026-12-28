@@ -56,6 +56,8 @@ pub(crate) struct Program {
     pub(crate) tools: Vec<crate::codemode::ToolDef>,
     handlers: HashMap<String, (String, Handler)>,
     external: std::sync::atomic::AtomicBool,
+    /// What the last program came to, for the next one of this turn. It goes with the turn.
+    pub(crate) previous: std::sync::Mutex<Option<Arc<str>>>,
 }
 
 impl Program {
@@ -172,7 +174,7 @@ impl Router {
         if !matches!(self.handlers.get(&entry), Some(Handler::Workspace(tool,None)) if tool == "execute") {
             return Err(missing());
         }
-        let mut program = Program { tools: Vec::new(), handlers: HashMap::new(), external: false.into() };
+        let mut program = Program { tools: Vec::new(), handlers: HashMap::new(), external: false.into(), previous: Default::default() };
         let mut execute = None;
         let mut direct = Vec::new();
         for mut schema in std::mem::take(&mut self.schemas) {
@@ -214,7 +216,7 @@ impl Router {
             "Run a JavaScript program body in Code Mode. Use it whenever you are about to make two or more tool calls, to filter a large result, and for every tool that is not offered directly."
         };
         execute["description"] = json!(format!(
-            "{when} Use search('keyword').items for exact signatures, await tools.NAME({{...}}), and return only the needed values. No imports, network, timers or direct file access. Up to 32 calls including search and 16 KiB output."
+            "{when} Use search('keyword').items for exact signatures, await tools.NAME({{...}}), and return only the needed values. `previous` holds the whole return value of your last program in this turn. No imports, network, timers or direct file access. Up to 32 calls including search and 16 KiB output."
         ));
         for (schema, handler) in direct {
             self.add(schema, handler)?;

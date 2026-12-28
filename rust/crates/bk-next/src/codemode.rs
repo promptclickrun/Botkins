@@ -32,6 +32,8 @@ use tokio_util::sync::CancellationToken;
 pub const MAX_CALLS: usize = 32;
 /// The most the program's answer holds, in bytes.
 pub const MAX_OUTPUT_BYTES: usize = 16 * 1024;
+/// The most that is kept of a program for the next one, in bytes.
+const MAX_KEPT_BYTES: usize = 2 * 1024 * 1024;
 /// The most a failed program tells of what it printed, in characters.
 const MAX_FAILED_LOG: usize = 4 * 1024;
 /// The memory the interpreter may use.
@@ -63,8 +65,19 @@ pub fn tool_card() -> bk_proto::session::ToolCard {
 pub type Caller = Arc<dyn Fn(String, Value, CancellationToken) -> BoxFuture<Result<String, String>> + Send + Sync>;
 
 enum Out {
-    Call { id: u64, name: String, args: Value },
-    Done(Result<Value, String>),
+    Call {
+        id: u64,
+        name: String,
+        args: Value,
+    },
+    /// What the program came to, and what of it the next program can use (`previous`).
+    Done(Result<Value, String>, Option<String>),
+}
+
+/// A program's answer for the model, and its whole outcome as JSON for the next program of the turn.
+pub(crate) struct Ran {
+    pub answer: Result<Value, String>,
+    pub kept: Option<String>,
 }
 
 enum In {
@@ -82,21 +95,44 @@ const PRELUDE: &str = r#"
   };
   const log = (...parts) => { logs.push(parts.map(format).join(" ")); };
   globalThis.console = { log, info: log, warn: log, error: log, debug: log };
-  const catalog = JSON.parse(__catalog);
+  // A batch gives each result decoded. A program that decodes it once more gets the same.
+  const decode = JSON.parse;
+  JSON.parse = (text, reviver) => (text !== null && typeof text === "object" ? text : decode(text, reviver));
+  const decoded = (text) => {
+    if (typeof text !== "string" || !/^\s*[\[{]/.test(text)) return text;
+    try { return decode(text); } catch { return text; }
+  };
+  const batch = (value) => {
+    if (Array.isArray(value?.results)) for (const entry of value.results) if (entry && entry.ok === true) entry.result = decoded(entry.result);
+    return value;
+  };
+  const DISPATCH = "botkins_tool_call";
+  // Finished calls, for the next program when this one fails.
+  const calls = [];
+  const catalog = decode(__catalog);
   const words = (text) => String(text).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   const expression = (name) => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? "tools." + name : "tools[" + JSON.stringify(name) + "]";
   const call = (name, args) => new Promise((resolve, reject) => {
     if (!args || typeof args !== "object" || Array.isArray(args)) return reject(new Error("Expected an available tool and an argument object."));
     const id = __call(name, JSON.stringify(args));
     if (id < 0) return reject(new Error("ToolCallLimitExceeded: Execution exceeded its tool-call limit of " + __limit + "."));
-    pending.set(id, { resolve, reject });
+    pending.set(id, { resolve, reject, name, args });
   });
   globalThis.__reply = (id, ok, text) => {
     const task = pending.get(id);
     if (!task) return;
     pending.delete(id);
-    if (!ok) return task.reject(new Error(text));
-    try { task.resolve(JSON.parse(text)); } catch { task.resolve(text); }
+    const { name, args } = task;
+    if (!ok) {
+      calls.push({ name, args, error: text });
+      return task.reject(new Error(text));
+    }
+    let result = text;
+    try { result = decode(text); } catch {}
+    if (name === DISPATCH && args.calls) result = batch(result);
+    // As text: the program may change the object it gets.
+    calls.push({ name, args, text: JSON.stringify(result) });
+    task.resolve(result);
   };
   const search = (input) => {
     if (__tick() < 0) throw new Error("ToolCallLimitExceeded: Execution exceeded its tool-call limit of " + __limit + ".");
@@ -140,12 +176,16 @@ const PRELUDE: &str = r#"
       if (typeof name !== "string") return undefined;
       if (table.has(name)) return table.get(name);
       if (name === "search") return async (input) => search(input);
+      // A tool that is found on demand is called by its name too. The dispatcher checks it as ever.
+      if (name.startsWith("botkins_") && table.has(DISPATCH)) return (args) => table.get(DISPATCH)({ name: name.slice(8), args: args ?? {} });
       return () => Promise.reject(new Error("Unknown tool '" + name + "'. Use search to find available tools."));
     },
     has: (_, name) => table.has(name),
     ownKeys: () => [...table.keys()],
     getOwnPropertyDescriptor: (_, name) => (table.has(name) ? { enumerable: true, configurable: true, value: table.get(name) } : undefined),
   });
+  let last;
+  Object.defineProperty(globalThis, "previous", { configurable: true, get: () => (last ??= __previous === "" ? null : decode(__previous)), set: (value) => { last = value; } });
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   // Without an explicit return the last top-level statement is the result: the text after one of the
   // last line ends or semicolons that makes an expression of its own. Otherwise the program stays as written.
@@ -172,11 +212,12 @@ const PRELUDE: &str = r#"
     try { value = await run(); } catch (error) {
       const said = error instanceof Error ? error.message : format(error);
       const printed = logs.join("\n");
+      if (calls.length) globalThis.__kept = JSON.stringify({ error: said, calls: calls.map(({ text, ...call }) => (text === undefined ? call : { ...call, result: decode(text) })) });
       throw new Error(printed ? said + "\nPrinted before it failed:\n" + (printed.length > __printed ? "[earlier lines left out]\n" + printed.slice(-__printed) : printed) : said);
     }
     let text;
     try { text = value === undefined ? "null" : JSON.stringify(value); } catch (error) { throw new Error("The program's result isn't JSON: " + (error && error.message || error)); }
-    return JSON.stringify({ value: text === undefined ? null : JSON.parse(text), logs });
+    return JSON.stringify({ value: text === undefined ? null : decode(text), logs });
   };
 })();
 "#;
@@ -224,9 +265,16 @@ fn catalog(tools: &[ToolDef]) -> Value {
 }
 
 /// The interpreter's side: it runs in its own thread until the program ends or is stopped.
-fn interpret(code: String, tools: Value, out: tokio::sync::mpsc::UnboundedSender<Out>, input: mpsc::Receiver<In>, stopped: CancellationToken) {
+fn interpret(
+    code: String,
+    tools: Value,
+    previous: String,
+    out: tokio::sync::mpsc::UnboundedSender<Out>,
+    input: mpsc::Receiver<In>,
+    stopped: CancellationToken,
+) {
     let done = |result: Result<Value, String>| {
-        let _ = out.send(Out::Done(result));
+        let _ = out.send(Out::Done(result, None));
     };
     let Ok(runtime) = Runtime::new() else { return done(Err("The Code Mode interpreter couldn't start.".into())) };
     runtime.set_memory_limit(MEMORY_BYTES);
@@ -251,6 +299,8 @@ fn interpret(code: String, tools: Value, out: tokio::sync::mpsc::UnboundedSender
         let globals = ctx.globals();
         let setup = || -> rquickjs::Result<()> {
             globals.set("__catalog", tools.to_string())?;
+            globals.set("__previous", previous)?;
+            globals.set("__kept", "")?;
             globals.set("__limit", MAX_CALLS as i64)?;
             globals.set("__printed", MAX_FAILED_LOG as i64)?;
             let counted = calls.clone();
@@ -306,7 +356,12 @@ fn interpret(code: String, tools: Value, out: tokio::sync::mpsc::UnboundedSender
             }
         }
     });
-    done(result.and_then(|text| serde_json::from_str::<Value>(&text).map_err(|error| error.to_string())));
+    let result = result.and_then(|text| serde_json::from_str::<Value>(&text).map_err(|error| error.to_string()));
+    let kept = match &result {
+        Ok(answer) => Some(answer.get("value").unwrap_or(&Value::Null).to_string()),
+        Err(_) => context.with(|ctx| ctx.globals().get::<_, String>("__kept").ok()).filter(|kept| !kept.is_empty()),
+    };
+    let _ = out.send(Out::Done(result, kept.filter(|kept| kept.len() <= MAX_KEPT_BYTES)));
 }
 
 fn bytes_of(text: &str, limit: usize) -> &str {
@@ -320,22 +375,50 @@ fn bytes_of(text: &str, limit: usize) -> &str {
     &text[..end]
 }
 
+/// A value with its long texts and lists shortened, each saying how much there is.
+fn shortened(value: &Value, text: usize, items: usize) -> Value {
+    match value {
+        Value::String(whole) if whole.chars().count() > text => {
+            Value::String(format!("{}… [{} characters]", whole.chars().take(text).collect::<String>(), whole.chars().count()))
+        }
+        Value::Array(list) => {
+            let mut kept: Vec<Value> = list.iter().take(items).map(|item| shortened(item, text, items)).collect();
+            if list.len() > items {
+                kept.push(Value::String(format!("[{items} of {} items shown]", list.len())));
+            }
+            Value::Array(kept)
+        }
+        Value::Object(fields) => {
+            let mut kept: Map<String, Value> = fields.iter().take(items.max(20)).map(|(key, field)| (key.clone(), shortened(field, text, items))).collect();
+            if fields.len() > kept.len() {
+                kept.insert("…".into(), Value::String(format!("[{} of {} fields shown]", kept.len(), fields.len())));
+            }
+            Value::Object(kept)
+        }
+        other => other.clone(),
+    }
+}
+
+/// The value within the output limit. Every row counts for more than its full text: a model that
+/// sees all of them can often answer at once.
+fn fitted(value: &Value) -> Option<Value> {
+    const ALL: usize = usize::MAX;
+    [(1000, ALL), (300, ALL), (120, ALL), (60, ALL), (120, 20), (120, 8), (60, 8), (60, 3)]
+        .into_iter()
+        .map(|(text, items)| shortened(value, text, items))
+        .find(|short| short.to_string().len() <= MAX_OUTPUT_BYTES)
+}
+
 /// What the program answers, within the output limit: the value, its logs and whether anything was cut
 /// (`boundOutput`). With logs or a cut the answer is `{ value, logs, truncated }`, else the value.
-fn bound(answer: &Value) -> Value {
+/// `saved` says whether the next program finds the whole value in `previous`.
+fn bound(answer: &Value, saved: bool) -> Value {
     let value = answer.get("value").cloned().unwrap_or(Value::Null);
     let logs: Vec<String> = answer.get("logs").and_then(Value::as_array).into_iter().flatten().filter_map(|line| line.as_str().map(str::to_owned)).collect();
     let serialized = value.to_string();
     let value_bytes = serialized.len();
     let value_cut = value_bytes > MAX_OUTPUT_BYTES;
-    let shown = if value_cut {
-        Value::String(format!(
-            "{} [result truncated: {value_bytes} bytes exceeds the {MAX_OUTPUT_BYTES}-byte output limit; return a smaller value]",
-            bytes_of(&serialized, MAX_OUTPUT_BYTES)
-        ))
-    } else {
-        value
-    };
+    let shown = if value_cut { fitted(&value).unwrap_or_else(|| Value::String(bytes_of(&serialized, MAX_OUTPUT_BYTES).to_owned())) } else { value };
     let budget = MAX_OUTPUT_BYTES.saturating_sub(value_bytes.min(MAX_OUTPUT_BYTES));
     let mut kept = Vec::new();
     let mut used = 0;
@@ -361,6 +444,17 @@ fn bound(answer: &Value) -> Value {
     if value_cut || logs_cut {
         out.insert("truncated".into(), Value::Bool(true));
     }
+    if value_cut {
+        let rest = if saved {
+            "The whole value is in `previous` for your next program, so read it there and don't repeat the calls."
+        } else {
+            "Return a smaller value."
+        };
+        out.insert(
+            "note".into(),
+            Value::String(format!("{value_bytes} bytes are over the {MAX_OUTPUT_BYTES}-byte limit. Long texts and lists are shortened here. {rest}")),
+        );
+    }
     Value::Object(out)
 }
 
@@ -376,19 +470,26 @@ pub async fn execute(
 ) -> Result<Value, String> {
     // Retain the workspace-only API for existing consumers.
     let short: Caller = Arc::new(move |name, args, token| call(name.strip_prefix("botkins_").unwrap_or(&name).to_owned(), args, token));
-    execute_named(code, tools, |name| name.strip_prefix("botkins_").is_some_and(&parallel), short, cancel).await
+    execute_named(code, tools, None, |name| name.strip_prefix("botkins_").is_some_and(&parallel), short, cancel).await.answer
 }
 
 /// Keep the full catalog key until dispatch. In particular, tools.read and
 /// tools.botkins_read must never share permission checks or implementations.
+/// `previous` is what the last program of this turn kept, empty for the first, and none where
+/// nothing is kept.
 pub(crate) async fn execute_named(
     code: &str,
     known: Vec<ToolDef>,
+    previous: Option<&str>,
     parallel: impl Fn(&str) -> bool + Send + Sync,
     call: Caller,
     cancel: CancellationToken,
-) -> Result<Value, String> {
+) -> Ran {
     let catalog = catalog(&known);
+    // Promised only where a next program gets it.
+    let keeps = previous.is_some();
+    let previous = previous.unwrap_or_default().to_owned();
+    let mut kept = None;
     let (out_tx, mut out_rx) = unbounded_channel();
     let (in_tx, in_rx) = mpsc::channel();
     // Also interrupt an infinite JS loop when the owning future is dropped.
@@ -396,10 +497,10 @@ pub(crate) async fn execute_named(
     let _guard = calls.clone().drop_guard();
     let program = code.to_owned();
     let flag = calls.clone();
-    thread::Builder::new()
-        .name("code-mode".into())
-        .spawn(move || interpret(program, catalog, out_tx, in_rx, flag))
-        .map_err(|error| format!("The Code Mode interpreter couldn't start: {error}"))?;
+    let started = thread::Builder::new().name("code-mode".into()).spawn(move || interpret(program, catalog, previous, out_tx, in_rx, flag));
+    if let Err(error) = started {
+        return Ran { answer: Err(format!("The Code Mode interpreter couldn't start: {error}")), kept };
+    }
     let mut running = tokio::task::JoinSet::new();
     let mut queued: VecDeque<(u64, String, Value)> = VecDeque::new();
     let mut writing = false;
@@ -437,8 +538,16 @@ pub(crate) async fn execute_named(
                     }
                 }
                 // A stop interrupts the interpreter too, and its word of that can come first.
-                Some(Out::Done(Err(_))) if cancel.is_cancelled() => break Err("Stopped by the user.".to_owned()),
-                Some(Out::Done(result)) => break result.map(|answer| bound(&answer)),
+                Some(Out::Done(Err(_), _)) if cancel.is_cancelled() => break Err("Stopped by the user.".to_owned()),
+                Some(Out::Done(result, whole)) => {
+                    kept = whole.filter(|_| keeps);
+                    break match result {
+                        Ok(answer) => Ok(bound(&answer, kept.is_some())),
+                        // The calls are done, whatever went wrong after them.
+                        Err(error) if kept.is_some() => Err(format!("{error}\nThe calls that finished are in `previous.calls` for your next program, each with name, args and result. Use them and don't repeat the calls.")),
+                        Err(error) => Err(error),
+                    };
+                }
                 None => break Err("The Code Mode worker stopped.".to_owned()),
             },
         }
@@ -448,7 +557,7 @@ pub(crate) async fn execute_named(
     // Promise.all can reject while sibling reads are still active. End those
     // calls before publishing the wrapper's receipt or sampling again.
     while running.join_next().await.is_some() {}
-    outcome
+    Ran { answer: outcome, kept }
 }
 
 #[cfg(test)]
@@ -503,9 +612,113 @@ mod tests {
         assert!(error.contains("tool-call limit of 32"), "{error}");
         let value = run("return 'x'.repeat(40000)").await.expect("a result");
         assert_eq!(value["truncated"], true);
-        assert!(value["value"].as_str().unwrap_or_default().contains("[result truncated: 40002 bytes exceeds the 16384-byte output limit"));
+        assert!(value["value"].as_str().unwrap_or_default().ends_with("x… [40000 characters]"));
+        assert!(value["note"].as_str().unwrap_or_default().starts_with("40002 bytes are over the 16384-byte limit."));
         let value = run("console.log('hello'); return 1").await.expect("a result");
         assert_eq!(value, json!({"value": 1, "logs": ["hello"]}));
+    }
+
+    /// One turn's programs: each has what the one before it kept.
+    async fn turn(programs: &[&str], tools: Vec<ToolDef>, call: Caller) -> Vec<Result<Value, String>> {
+        let (mut previous, mut answers) = (String::new(), Vec::new());
+        for code in programs {
+            let ran = execute_named(code, tools.clone(), Some(&previous), |_| false, call.clone(), CancellationToken::new()).await;
+            previous = ran.kept.unwrap_or(previous);
+            answers.push(ran.answer);
+        }
+        answers
+    }
+
+    /// Ten hits for each search, as text in a batch, the way the workspace answers.
+    fn searches() -> (Vec<ToolDef>, Caller, Arc<AtomicUsize>) {
+        let ran = Arc::new(AtomicUsize::new(0));
+        let count = ran.clone();
+        let hit = |n: u64| json!({"chatId": format!("chat-{n}"), "title": "t".repeat(80), "snippet": "s".repeat(300)});
+        let found = move |query: &str| json!({"results": (0..10).map(hit).collect::<Vec<_>>(), "query": query}).to_string();
+        let call: Caller = Arc::new(move |name, args, _| {
+            assert_eq!(name, "botkins_tool_call");
+            let answer = match args["calls"].as_array() {
+                Some(calls) => {
+                    count.fetch_add(calls.len(), Ordering::SeqCst);
+                    let one = |entry: &Value| json!({"name": entry["name"], "ok": true, "result": found(entry["args"]["query"].as_str().unwrap())});
+                    json!({"results": calls.iter().map(one).collect::<Vec<_>>()}).to_string()
+                }
+                None => {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    if args["name"] != "session_search" {
+                        return Box::pin(async { Err("No such tool.".to_owned()) });
+                    }
+                    found(args["args"]["query"].as_str().unwrap())
+                }
+            };
+            Box::pin(async move { Ok(answer) })
+        });
+        (vec![ToolDef { name: "botkins_tool_call".into(), description: "Run".into(), input: json!({"type":"object"}) }], call, ran)
+    }
+
+    const SIX: &str =
+        "const found = await tools.botkins_tool_call({calls: ['a','b','c','d','e','f'].map(query => ({name: 'session_search', args: {query}}))});";
+
+    #[tokio::test]
+    async fn rows_over_the_limit_stay_countable_and_the_next_program_needs_no_second_search() {
+        let (tools, call, ran) = searches();
+        let raw = format!("{SIX} return found");
+        let answers = turn(&[&raw, "return previous.results.map(entry => entry.result.results[9].snippet.length)", "return previous"], tools, call).await;
+        let first = answers[0].as_ref().unwrap();
+        assert!(first.to_string().len() < MAX_OUTPUT_BYTES + 400);
+        // Every one of the sixty rows is there, with its ids whole.
+        for entry in first["value"]["results"].as_array().unwrap() {
+            let rows = entry["result"]["results"].as_array().unwrap();
+            assert_eq!((rows.len(), &rows[9]["chatId"]), (10, &json!("chat-9")));
+            assert!(rows[0]["snippet"].as_str().unwrap().ends_with("… [300 characters]"));
+        }
+        assert!(first["note"].as_str().unwrap().contains("`previous`"));
+        // The whole texts are there for the next one, and what it returns takes their place.
+        assert_eq!(answers[1], Ok(json!([300, 300, 300, 300, 300, 300])));
+        assert_eq!(answers[2], Ok(json!([300, 300, 300, 300, 300, 300])));
+        assert_eq!(ran.load(Ordering::SeqCst), 6);
+    }
+
+    #[tokio::test]
+    async fn a_program_that_fails_after_its_calls_keeps_their_results() {
+        let (tools, call, ran) = searches();
+        let broken = format!("{SIX} return found.nothing.length");
+        let count = "return [previous.calls.length, previous.calls[0].result.results.length, previous.calls[0].args.calls.length]";
+        // One that never got to a call changes nothing.
+        let answers = turn(&[&broken, "null.x", count], tools, call).await;
+        assert!(answers[0].as_ref().unwrap_err().contains("don't repeat the calls"));
+        assert!(!answers[1].as_ref().unwrap_err().contains("previous"));
+        assert_eq!(answers[2], Ok(json!([1, 6, 6])));
+        assert_eq!(ran.load(Ordering::SeqCst), 6);
+        assert_eq!(run("return previous").await, Ok(Value::Null));
+    }
+
+    #[tokio::test]
+    async fn a_batch_is_decoded_and_a_tool_on_demand_is_called_by_its_name() {
+        let (tools, call, _) = searches();
+        let both = format!("{SIX} const r = found.results[0].result; return [r.results.length, JSON.parse(r).results.length, JSON.parse('[1]')[0]]");
+        let named = "const r = await tools.botkins_session_search({query: 'a'}); return [r.query, r.results.length]";
+        let absent = "try { await tools.botkins_nothing({}) } catch (error) { return error.message }";
+        let outside = "try { await tools.other({}) } catch (error) { return error.message }";
+        let answers = turn(&[&both, named, absent, outside], tools, call).await;
+        assert_eq!(answers[0], Ok(json!([10, 10, 1])));
+        assert_eq!(answers[1], Ok(json!(["a", 10])));
+        assert_eq!(answers[2], Ok(json!("No such tool.")));
+        assert!(answers[3].as_ref().unwrap().as_str().unwrap().contains("Unknown tool 'other'"));
+    }
+
+    #[test]
+    fn a_large_value_is_shortened_where_it_costs_least() {
+        let short = |value: Value| bound(&json!({"value": value, "logs": []}), true);
+        // Small values keep their exact form.
+        assert_eq!(short(json!({"a": [1, 2]})), json!({"a": [1, 2]}));
+        let list = short(json!((0..9000).collect::<Vec<_>>()));
+        assert_eq!(list["value"].as_array().unwrap().last().unwrap(), "[20 of 9000 items shown]");
+        let wide: Map<String, Value> = (0..3000).map(|n| (format!("key{n}"), json!(n))).collect();
+        assert_eq!(short(Value::Object(wide))["value"]["…"], "[20 of 3000 fields shown]");
+        // Nothing is promised that wasn't kept.
+        let lost = bound(&json!({"value": "é".repeat(20_000), "logs": []}), false);
+        assert!(!lost["note"].as_str().unwrap().contains("previous") && lost["value"].as_str().unwrap().ends_with("[20000 characters]"));
     }
 
     #[tokio::test]
@@ -551,6 +764,8 @@ mod tests {
         assert!(!run("null.x").await.unwrap_err().contains("Printed"));
         let long = run("for (let i = 0; i < 2000; i++) console.log('line ' + i); throw new Error('late')").await.unwrap_err();
         assert!(long.starts_with("late") && long.ends_with("line 1999") && long.len() < 4400, "{}", long.len());
+        let called = run("await tools.botkins_read_note({title: 'x'}); console.log('here'); null.x").await.unwrap_err();
+        assert!(called.contains("here") && !called.contains("previous.calls"), "nothing keeps it here: {called}");
     }
 
     #[tokio::test]
