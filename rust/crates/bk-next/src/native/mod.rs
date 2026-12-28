@@ -46,6 +46,27 @@ fn route_id(base: &std::path::Path, chat: &str) -> String {
     hex::encode(digest)
 }
 
+/// How the part with the lines of one turn begins, after the person's words.
+const TURN_LINES: &str = "\n\n";
+
+/// Puts the person's words before the lines that Botkins adds for this turn alone: who speaks, the
+/// time, what was recalled. History sends just the words again, so whatever stood before them would
+/// end the cached prefix at the last prompt of every new turn.
+fn words_first(message: &mut Value, said: &str) {
+    let Some(prompt) = message["content"][0]["text"].as_str() else { return };
+    let whole_lines = |at: usize| {
+        let (before, after) = (&prompt[..at], &prompt[at + said.len()..]);
+        (before.is_empty() || before.ends_with('\n')) && (after.is_empty() || after.starts_with('\n'))
+    };
+    let Some(at) = prompt.match_indices(said).map(|(at, _)| at).find(|at| whole_lines(*at)) else { return };
+    let lines: Vec<&str> = [&prompt[..at], &prompt[at + said.len()..]].into_iter().map(str::trim).filter(|lines| !lines.is_empty()).collect();
+    let lines = (!lines.is_empty()).then(|| format!("{TURN_LINES}{}", lines.join("\n\n")));
+    message["content"][0]["text"] = json!(said);
+    if let (Some(lines), Some(parts)) = (lines, message["content"].as_array_mut()) {
+        parts.insert(1, json!({"type":"input_text","text":lines}));
+    }
+}
+
 // A stopped generation can still have reached the model. Preserve only
 // the vetted prompt digest for a retry. Never infer a completed tool or
 // authorize an interrupted effect from a partial response.
@@ -436,6 +457,7 @@ impl Session {
             let prepare = async {
                 let mut input = Vec::new();
                 let mut fingerprint = None;
+                let mut said = None;
                 let mut access = None;
                 let mut router = if stateless { Router::default() } else { Router::new(self, &spec)? };
                 if !spec.temporary
@@ -480,6 +502,8 @@ impl Session {
                         && last["text"].as_str().is_some_and(|text| current.prompt.contains(text))
                     {
                         fingerprint = receipt(last);
+                        // An attributed message comes back with its speaker's label, never as it is here.
+                        said = last["text"].as_str().filter(|_| fingerprint.is_some() && last["speaker"].is_null()).map(str::to_owned);
                     }
                     self.emit(
                         "turn.timing",
@@ -499,12 +523,12 @@ impl Session {
                 if crate::codemode_enabled(&spec, self.lock().plan_mode) {
                     router.enforce_code_mode(&self.bridge)?;
                 }
-                Ok::<_, Failure>((input, router, fingerprint, access))
+                Ok::<_, Failure>((input, router, (fingerprint, said), access))
             };
-            let ((), (input, router, fingerprint, access)) = tokio::try_join!(self.start_meter(&spec, params), prepare)?;
-            Ok::<_, Failure>((route, message, input, router, fingerprint, access))
+            let ((), (input, router, heard, access)) = tokio::try_join!(self.start_meter(&spec, params), prepare)?;
+            Ok::<_, Failure>((route, message, input, router, heard, access))
         };
-        let (route, Some(message), mut input, mut router, fingerprint, access) = (tokio::select! {
+        let (route, Some(message), mut input, mut router, (fingerprint, said), access) = (tokio::select! {
             biased;
             _ = cancel.cancelled() => return Ok(()),
             setup = setup => setup?,
@@ -522,7 +546,11 @@ impl Session {
                 message.prompt
             );
         }
-        input.push(self.native_message(&message, true).await?);
+        let mut asked = self.native_message(&message, true).await?;
+        if let Some(said) = &said {
+            words_first(&mut asked, said);
+        }
+        input.push(asked);
         recovery.append(&mut input);
         let mut body = json!({
             "model":model["id"],"stream":true,"store":false,"instructions":PROMPT_PLACEHOLDER,
@@ -685,6 +713,27 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_prompt_starts_with_exactly_what_history_will_send_again() {
+        let split = |prompt: &str, said: &str| {
+            let mut message = user_message(prompt);
+            words_first(&mut message, said);
+            message["content"].as_array().unwrap().iter().map(|part| part["text"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        let line = "[Botkins: you are talking with Al (person id owner).]";
+        let time = "[Time zone: UTC; local time: 4:40 AM]";
+        assert_eq!(split(&format!("{line}\nCheck it\n\n{time}"), "Check it"), ["Check it".to_owned(), format!("\n\n{line}\n\n{time}")]);
+        assert_eq!(split("Check it", "Check it"), ["Check it"]);
+        // Words that also stand inside a line of Botkins' own are not taken for the message.
+        assert_eq!(split(&format!("{line}\nAl\n\n{time}"), "Al")[0], "Al");
+        assert_eq!(split(&format!("{line}\nchanged"), "Al"), [format!("{line}\nchanged")]);
+        // An image keeps its place behind the text.
+        let mut message = user_message(&format!("{line}\nLook"));
+        message["content"].as_array_mut().unwrap().push(json!({"type":"input_image"}));
+        words_first(&mut message, "Look");
+        assert_eq!((&message["content"][0]["text"], &message["content"][2]["type"]), (&json!("Look"), &json!("input_image")));
+    }
 
     #[test]
     fn thinking_streams_before_completion_without_exposing_split_secrets() {

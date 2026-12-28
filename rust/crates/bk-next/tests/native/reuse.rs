@@ -135,3 +135,29 @@ async fn native_workspace_keeps_its_directory_when_an_alias_is_retargeted() {
     assert!(output(5).contains("workspace directory changed"));
     assert!(!replay.requests().iter().any(|request| request.to_string().contains("outside-workspace")));
 }
+
+/// A provider caches the start of a request. What one turn sent has to come back unchanged in the next, up to and
+/// with the last prompt's words. Only the lines of the turn itself (who speaks, the time) may differ.
+#[tokio::test]
+async fn the_next_turn_repeats_the_last_prompt_word_for_word() {
+    let replay = Replay::start(|_, _| answer("Do", "ne.")).await;
+    let rig = &replay.rig;
+    let told = |said: &str, time: &str| format!("[Botkins: you are talking with Al.]\n{said}\n\n[Time zone: UTC; local time: {time}]");
+    let user = |run: &str, text: &str| json!({"runId":run,"role":"user","text":text});
+    *rig.workspace.history.lock().unwrap() = vec![user("one", "Check the plan")];
+    rig.open_spec(replay.spec()).await;
+    rig.send("chat", "one", &told("Check the plan", "4:40 AM")).await.unwrap();
+    rig.workspace.history.lock().unwrap().extend([json!({"runId":"one","role":"assistant","text":"Done."}), user("two", "And now?")]);
+    let mut spec = replay.spec();
+    (spec.established, spec.has_replies) = (true, true);
+    rig.open_spec(spec).await;
+    rig.send("chat", "two", &told("And now?", "4:55 AM")).await.unwrap();
+    let requests = replay.requests();
+    assert_eq!((&requests[0]["tools"], &requests[0]["instructions"]), (&requests[1]["tools"], &requests[1]["instructions"]));
+    let (first, next) = (&requests[0]["input"], &requests[1]["input"]);
+    assert_eq!(first[0]["content"][0], json!({"type":"input_text","text":"Check the plan"}));
+    assert_eq!(first[0]["content"][0], next[0]["content"][0]);
+    assert_eq!(next[0]["content"].as_array().unwrap().len(), 1);
+    assert!(first[0]["content"][1]["text"].as_str().unwrap().contains("4:40 AM") && !next.to_string().contains("4:40 AM"));
+    assert_eq!(next[2]["content"][0]["text"], "And now?");
+}

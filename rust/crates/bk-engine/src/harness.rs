@@ -345,13 +345,24 @@ fn current_message(chat: &Chat, holder: &Holder, current: &str, from: usize) -> 
 /// In an ordinary one-bot chat the run and reply normally inherit the chat's
 /// bot. An explicit different speaker can never contribute tool results.
 fn ordinary_run(run: &Run, chat: &Chat) -> bool {
+    plain_run(run, chat) && !run.extra.truthy("reaction")
+}
+
+fn plain_run(run: &Run, chat: &Chat) -> bool {
     run.chat_id == chat.id
         && run.bot_id.as_ref().is_none_or(|bot| *bot == chat.bot_id)
         && run.panel_id.is_none()
         && run.task_id.is_none()
         && run.workflow_run_id.is_none()
         && run.extra.at("scheduleId").is_null()
-        && !["agent", "agentOrigin", "reaction", "recipeEvent", "widgetId", "proactiveCheck"].iter().any(|key| run.extra.truthy(key))
+        && !["agent", "agentOrigin", "recipeEvent", "widgetId", "proactiveCheck"].iter().any(|key| run.extra.truthy(key))
+}
+
+/// The turn that a helper's result starts goes on with the work of the turn that asked, so it reads
+/// what that one could. `native_access` checks a delegated job first. Its own steps are still no
+/// part of a later turn's history.
+fn result_run(run: &Run, chat: &Chat) -> bool {
+    plain_run(run, chat) && run.extra.yes("reaction") && run.extra.filled("childOf").is_some() && !run.extra.truthy("inbox")
 }
 
 /// Check the same membership and isolation rules used at submit time. A pending turn
@@ -501,7 +512,7 @@ fn may_read_steps(ws: &Workspace, state: &State, chat: &Chat, open: &Open) -> bo
         && !rules::is_routine_chat(chat)
         && rules::approval(state, chat, &turn.sender, |chat| ws.channels().tool_profile(chat)) == "all"
         && (matches!(open.hears, Hears::Context) && turn.own_run.is_some()
-            || state.run(&turn.run_id).is_some_and(|run| run.is_working() && ordinary_run(run, chat)))
+            || state.run(&turn.run_id).is_some_and(|run| run.is_working() && (ordinary_run(run, chat) || result_run(run, chat))))
 }
 
 /// Only candidates. Display strings may be shortened, redacted or different
@@ -1391,6 +1402,18 @@ mod tests {
         assert!(result["messages"][1].get("nativeSteps").is_none());
         assert_eq!(result["nativeSteps"], json!({"old":[{"id":"safe","name":"shell","input":step("safe").input,"output":""}]}));
         assert_eq!(native_history(&ws, &open, false, false).unwrap()["nativeSteps"], json!({}));
+        // A helper's result goes on with this work. A bare reaction or an outside request doesn't.
+        for (extra, reads) in [
+            (json!({"reaction":true,"childOf":"old"}), true),
+            (json!({"reaction":true}), false),
+            (json!({"reaction":true,"childOf":"old","inbox":true}), false),
+            (json!({"reaction":true,"childOf":"old","agentOrigin":{"agentId":"x"}}), false),
+        ] {
+            let kept = std::mem::replace(&mut ws.write().run_mut("now").unwrap().extra, extra.as_object().cloned().unwrap());
+            let state = ws.snapshot();
+            assert_eq!(may_read_steps(&ws, &state, state.chat("c").unwrap(), &open), reads, "{extra}");
+            ws.write().run_mut("now").unwrap().extra = kept;
+        }
         ws.write().chat_mut("c").unwrap().approval = Some("ask".into());
         assert!(!may_request(&ws, &open));
         let restricted = native_history(&ws, &open, true, false).unwrap();
