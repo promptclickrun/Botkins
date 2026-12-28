@@ -32,6 +32,8 @@ use tokio_util::sync::CancellationToken;
 pub const MAX_CALLS: usize = 32;
 /// The most the program's answer holds, in bytes.
 pub const MAX_OUTPUT_BYTES: usize = 16 * 1024;
+/// The most a failed program tells of what it printed, in characters.
+const MAX_FAILED_LOG: usize = 4 * 1024;
 /// The memory the interpreter may use.
 pub const MEMORY_BYTES: usize = 128 * 1024 * 1024;
 /// How many verified reads run together.
@@ -165,7 +167,13 @@ const PRELUDE: &str = r#"
   globalThis.__start = async (code) => {
     let run;
     try { run = build(code); } catch (error) { throw new Error("SyntaxError: " + (error && error.message || error) + ". Code must be plain JavaScript written as a program body."); }
-    const value = await run();
+    let value;
+    // What the program printed says how far it came. Without it the model could only run it all again.
+    try { value = await run(); } catch (error) {
+      const said = error instanceof Error ? error.message : format(error);
+      const printed = logs.join("\n");
+      throw new Error(printed ? said + "\nPrinted before it failed:\n" + (printed.length > __printed ? "[earlier lines left out]\n" + printed.slice(-__printed) : printed) : said);
+    }
     let text;
     try { text = value === undefined ? "null" : JSON.stringify(value); } catch (error) { throw new Error("The program's result isn't JSON: " + (error && error.message || error)); }
     return JSON.stringify({ value: text === undefined ? null : JSON.parse(text), logs });
@@ -244,6 +252,7 @@ fn interpret(code: String, tools: Value, out: tokio::sync::mpsc::UnboundedSender
         let setup = || -> rquickjs::Result<()> {
             globals.set("__catalog", tools.to_string())?;
             globals.set("__limit", MAX_CALLS as i64)?;
+            globals.set("__printed", MAX_FAILED_LOG as i64)?;
             let counted = calls.clone();
             globals.set(
                 "__tick",
@@ -427,6 +436,8 @@ pub(crate) async fn execute_named(
                         queued.push_back((id, name, args));
                     }
                 }
+                // A stop interrupts the interpreter too, and its word of that can come first.
+                Some(Out::Done(Err(_))) if cancel.is_cancelled() => break Err("Stopped by the user.".to_owned()),
                 Some(Out::Done(result)) => break result.map(|answer| bound(&answer)),
                 None => break Err("The Code Mode worker stopped.".to_owned()),
             },
@@ -517,6 +528,29 @@ mod tests {
         });
         let ended = execute("while (true) {}", tools(), |_| true, echo(), cancel).await;
         assert_eq!(ended, Err("Stopped by the user.".into()));
+    }
+
+    #[tokio::test]
+    async fn a_stopped_loop_always_says_who_stopped_it() {
+        // The interpreter's own word of the interrupt used to win now and then.
+        for _ in 0..40 {
+            let cancel = CancellationToken::new();
+            let stop = cancel.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                stop.cancel();
+            });
+            assert_eq!(execute("while (true) {}", tools(), |_| true, echo(), cancel).await, Err("Stopped by the user.".into()));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_program_tells_what_it_printed() {
+        let error = run("const a = await tools.botkins_read_note({title: 'x'}); console.log('keys', Object.keys(a)); return a.rows.length").await.unwrap_err();
+        assert!(error.contains("Printed before it failed:\nkeys [\"tool\",\"args\"]"), "{error}");
+        assert!(!run("null.x").await.unwrap_err().contains("Printed"));
+        let long = run("for (let i = 0; i < 2000; i++) console.log('line ' + i); throw new Error('late')").await.unwrap_err();
+        assert!(long.starts_with("late") && long.ends_with("line 1999") && long.len() < 4400, "{}", long.len());
     }
 
     #[tokio::test]
