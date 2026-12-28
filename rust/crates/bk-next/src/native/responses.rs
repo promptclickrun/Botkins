@@ -31,7 +31,7 @@ fn invalid() -> Failure {
 }
 
 fn interrupted() -> Failure {
-    Failure::new("The model connection ended before the response was complete.")
+    super::passing("The model connection ended before the response was complete.")
 }
 
 fn rejected(response: &Value) -> Failure {
@@ -39,6 +39,7 @@ fn rejected(response: &Value) -> Failure {
     match response.pointer("/incomplete_details/reason").or_else(|| response.pointer("/error/code")).and_then(Value::as_str) {
         Some("content_filter") => Failure::coded(CONTENT_FILTER, "The model provider blocked this response."),
         Some("max_output_tokens") => Failure::new("The model reached its output limit before finishing."),
+        Some("server_error" | "server_is_overloaded") => super::passing("The model provider could not complete this response."),
         _ => Failure::new("The model provider could not complete this response."),
     }
 }

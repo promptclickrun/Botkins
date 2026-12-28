@@ -40,10 +40,10 @@ async fn manual_summary_is_quiet_and_replaces_only_the_earlier_prefix() {
 
 #[tokio::test]
 async fn failed_summary_keeps_the_next_request_intact() {
-    let replay = Replay::start(|step, _| if step == 1 { vec![] } else { answer("Done", ".") }).await;
+    let replay = Replay::start(|step, _| if step == 1 { refuse(400) } else { answer("Done", ".") }).await;
     opened(&replay).await;
     let rig = &replay.rig;
-    rig.call(call::COMPACT, json!({"sessionId":"chat"})).await.expect_err("terminated before completion");
+    rig.call(call::COMPACT, json!({"sessionId":"chat"})).await.expect_err("a refused summary");
     append_user(&replay);
     rig.send("chat", "t3", "continue").await.unwrap();
     let requests = replay.requests();

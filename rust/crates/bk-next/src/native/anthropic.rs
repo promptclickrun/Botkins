@@ -216,7 +216,7 @@ impl Decoder {
             self.event(event, &mut output)?;
         }
         if eof && !self.done {
-            return Err(Failure::new("The Anthropic response ended before message_stop."));
+            return Err(super::passing("The Anthropic response ended before message_stop."));
         }
         self.failed = false;
         Ok(output)
@@ -258,6 +258,9 @@ impl Decoder {
             }
             self.model = Some(required(msg, "model")?.to_owned());
             return self.usage(&msg["usage"]);
+        }
+        if !self.done && matches!(event["error"]["type"].as_str(), Some("overloaded_error" | "api_error")) {
+            return Err(super::passing("The model provider could not complete this response."));
         }
         if self.model.is_none() || self.stopped && kind != "message_stop" {
             return Err(invalid());

@@ -116,13 +116,38 @@ impl Decoder {
     }
 }
 
+/// How many replies in a row may have no call that can run.
+const MAX_ASTRAY: usize = 3;
+/// The pauses before a model request is sent again.
+const PAUSES: [std::time::Duration; 3] = [std::time::Duration::from_millis(500), std::time::Duration::from_secs(2), std::time::Duration::from_secs(5)];
+/// Marks a failure of the connection or the provider that may pass. It never leaves this module.
+const PASSING: &str = "passing";
+
+fn passing(message: impl Into<String>) -> Failure {
+    Failure::coded(PASSING, message)
+}
+
+/// A failure as the rest of Botkins is told it.
+fn settled(mut failure: Failure) -> Failure {
+    if failure.code.as_deref() == Some(PASSING) {
+        failure.code = None;
+    }
+    failure
+}
+
+/// Statuses of a provider in trouble. A limit (429) isn't one: a backup model can answer at once.
+fn may_pass(status: reqwest::StatusCode) -> bool {
+    matches!(status.as_u16(), 500 | 502 | 503 | 504 | 529)
+}
+
 // A gateway error body can contain upstream credentials or request data.
 // Name the plan only for the built-in routes, without copying that body.
 fn gateway_failure(source: &str, status: reqwest::StatusCode) -> Failure {
     if status == reqwest::StatusCode::UNAUTHORIZED && matches!(source, "botkins-copilot" | "botkins-copilot-chat" | "botkins-copilot-claude") {
         return Failure::coded("401", "GitHub Copilot isn't signed in. Sign in again in Settings › Model providers.");
     }
-    Failure::new(format!("The model request failed (HTTP {}).", status.as_u16()))
+    let message = format!("The model request failed (HTTP {}).", status.as_u16());
+    if may_pass(status) { passing(message) } else { Failure::new(message) }
 }
 
 impl Route<'_> {
@@ -151,7 +176,7 @@ impl Route<'_> {
             .header("accept", "text/event-stream")
             .send()
             .await
-            .map_err(|_| Failure::new("Could not reach the Botkins model gateway."))?;
+            .map_err(|_| passing("Could not reach the Botkins model gateway."))?;
         if !reply.status().is_success() {
             return Err(gateway_failure(&self.source, reply.status()));
         }
@@ -295,6 +320,27 @@ impl Session {
         let mut items = Vec::new();
         let mut text = String::new();
         let mut reasoning = Reasoning::default();
+    /// Waits before a model request is sent again, when it failed for a reason that may pass and
+    /// showed nothing. No tool runs before a reply is whole, so asking again repeats no action.
+    async fn ask_again(&self, tries: &mut usize, failure: Failure, cancel: &CancellationToken) -> Outcome<()> {
+        let pause = PAUSES.get(*tries).filter(|_| failure.code.as_deref() == Some(PASSING));
+        let Some(pause) = pause else { return Err(settled(failure)) };
+        *tries += 1;
+        self.emit("assistant.intent", json!({"intent":"Retrying…"}), None);
+        tokio::select! {
+            () = cancel.cancelled() => {},
+            () = tokio::time::sleep(*pause) => {},
+        }
+        Ok(())
+    }
+
+    /// The request went through: the next one has all its tries again.
+    fn asked_again(&self, tries: &mut usize) {
+        if std::mem::take(tries) > 0 {
+            self.emit("assistant.intent", json!({"intent":""}), None);
+        }
+    }
+
         let mut completed = None;
         let wake = {
             let mut state = self.lock();
@@ -312,9 +358,11 @@ impl Session {
             let chunk = tokio::select! {
                 biased;
                 () = wake.notified(), if !text.is_empty() => continue,
-                result = reply.chunk() => result.map_err(|_| Failure::new("The model connection was interrupted."))?,
+                result = reply.chunk() => result.map_err(|_| passing("The model connection was interrupted.")),
             };
-            let events = decoder.read(chunk.as_deref())?;
+            // Words the person has seen can't be taken back, so that reply isn't asked for again.
+            let shown = !text.is_empty() || reasoning.id.is_some();
+            let events = chunk.and_then(|chunk| decoder.read(chunk.as_deref())).map_err(|failure| if shown { settled(failure) } else { failure })?;
             for event in events {
                 heard.received = true;
                 if !text.is_empty() && interrupted() {
@@ -502,6 +550,7 @@ impl Session {
                 if steered {
                     host.workspace.confirm_native_steer(&self.id, scope, cancel).await?;
                 } else {
+        let (mut tries, mut astray) = (0, 0);
                     host.workspace.validate_native(&self.id, Some(scope), cancel).await?;
                 }
             }
@@ -509,11 +558,20 @@ impl Session {
             if compacted.is_some() && access.is_some() {
                 host.workspace.validate_native(&self.id, access.as_deref(), cancel).await?;
             }
-            let Some((items, response)) = (tokio::select! {
+            let sampled = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Ok(()),
-                result = self.sample(&route, compacted.as_ref().unwrap_or(&body), &mut heard) => result?,
-            }) else {
+                result = self.sample(&route, compacted.as_ref().unwrap_or(&body), &mut heard) => result,
+            };
+            let sampled = match sampled {
+                Err(failure) => {
+                    self.ask_again(&mut tries, failure, cancel).await?;
+                    continue;
+                }
+                Ok(sampled) => sampled,
+            };
+            self.asked_again(&mut tries);
+            let Some((mut items, response)) = sampled else {
                 body["input"].as_array_mut().expect("Responses input is an array").extend(self.native_messages(false));
                 continue;
             };
@@ -523,7 +581,12 @@ impl Session {
             if spec.more.get("helper") == Some(&Value::Bool(true)) {
                 host.workspace.validate_native(&self.id, access.as_deref(), cancel).await?;
             }
-            let mut calls = router.calls(&items, &mut seen)?;
+            let mut calls = router.calls(&mut items, &mut seen)?;
+            // A model that keeps calling what isn't there is not getting anywhere.
+            astray = if !calls.is_empty() && calls.iter().all(router::Call::refused) { astray + 1 } else { 0 };
+            if astray > MAX_ASTRAY {
+                return Err(Failure::new("The model called a tool unavailable in this conversation."));
+            }
             self.received("session.step.ended", &step_usage(&response, !calls.is_empty()), false).await;
             let input = body["input"].as_array_mut().expect("Responses input is an array");
             input.extend(items);
@@ -549,7 +612,9 @@ impl Session {
                     if self.stopped_or(cancel) {
                         return Ok(());
                     }
-                    let output = if let Some(previous) = recovery.previous(&call.name, &call.args)? {
+                    let output = if call.refused() {
+                        call.execute(self, host, &spec, &params.turn, cancel).await
+                    } else if let Some(previous) = recovery.previous(&call.name, &call.args)? {
                         host.workspace.validate_native(&self.id, access.as_deref(), cancel).await?;
                         let output = self.scrub(previous);
                         self.lock().filtered.insert(format!("{}\0{output}", call.provider_id), output.clone());

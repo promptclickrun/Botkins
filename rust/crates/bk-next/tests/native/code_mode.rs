@@ -49,7 +49,10 @@ async fn only_execute_is_advertised_and_only_the_reduction_reaches_the_provider(
 #[tokio::test]
 async fn fabricated_direct_calls_never_prompt_or_run_in_code_mode() {
     for native in [false, true] {
-        let replay = Replay::start(move |_, body| {
+        let replay = Replay::start(move |step, body| {
+            if step > 1 {
+                return answer("Not ", "run.");
+            }
             let hidden = body["tools"][0]["name"].as_str().unwrap().replace("_execute", "_probe");
             if native { tool("shell", json!({"command":"echo denied"})) } else { tool(&hidden, json!({})) }
         })
@@ -58,7 +61,9 @@ async fn fabricated_direct_calls_never_prompt_or_run_in_code_mode() {
         let mut spec = replay.spec();
         spec.code_mode = true;
         rig.open_spec(spec).await;
-        rig.send("chat", "turn", "Test unavailable route.").await.expect_err("unavailable");
+        assert_eq!(rig.send("chat", "turn", "Test unavailable route.").await.unwrap().text, "Not run.");
+        let requests = replay.requests();
+        assert!(output(&requests[1]).contains("can't be called directly. Call execute"), "{}", output(&requests[1]));
         assert!(rig.workspace.events("tool.execution_start").is_empty());
         assert!(!rig.workspace.log().iter().any(|entry| matches!(entry, Seen::Permission(_) | Seen::Started { .. } | Seen::Tool { .. })));
     }

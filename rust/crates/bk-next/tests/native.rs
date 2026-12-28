@@ -71,7 +71,12 @@ impl Replay {
                     log.push(body.clone());
                     log.len()
                 };
-                let frames = script(step, &body).into_iter().map(|frame| Ok::<_, Infallible>(Bytes::from(format!("data: {frame}\n\n"))));
+                let frames = script(step, &body);
+                // A script can refuse a request instead of streaming a reply.
+                if let Some(status) = frames.first().and_then(|frame| frame["httpStatus"].as_u64()) {
+                    return Err(StatusCode::from_u16(status as u16).unwrap());
+                }
+                let frames = frames.into_iter().map(|frame| Ok::<_, Infallible>(Bytes::from(format!("data: {frame}\n\n"))));
                 Ok(Response::builder().header("content-type", "text/event-stream").body(Body::from_stream(tokio_stream::iter(frames))).unwrap())
             }
         };
@@ -224,7 +229,10 @@ async fn messages_wire_continues_with_the_matching_tool_result() {
 
 #[tokio::test]
 async fn an_item_without_a_completed_response_never_executes() {
-    let replay = Replay::start(|_, body| {
+    let replay = Replay::start(|step, body| {
+        if step > 1 {
+            return answer("Asked ", "again.");
+        }
         let mut frames = probe(body);
         frames.pop();
         frames
@@ -232,10 +240,116 @@ async fn an_item_without_a_completed_response_never_executes() {
     .await;
     let rig = &replay.rig;
     rig.open_spec(replay.spec()).await;
-    rig.send("chat", "t1", "Check.").await.expect_err("a truncated stream");
-    assert_eq!(replay.requests().len(), 1);
+    let sent = rig.send("chat", "t1", "Check.").await.expect("the reply was asked for again");
+    assert_eq!(sent.text, "Asked again.");
+    let requests = replay.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0], requests[1], "nothing of the broken reply is kept");
     assert!(rig.workspace.events("tool.execution_start").is_empty());
     assert!(!rig.workspace.log().iter().any(|entry| matches!(entry, Seen::Tool { .. } | Seen::Started { .. })));
+}
+
+fn refuse(status: u64) -> Vec<Value> {
+    vec![json!({"httpStatus": status})]
+}
+
+#[tokio::test]
+async fn a_provider_in_trouble_is_asked_again_without_repeating_a_tool() {
+    let replay = Replay::start(|step, body| match step {
+        1 | 3 => refuse(503),
+        2 => probe(body),
+        4 => vec![json!({"type":"response.failed","response":{"status":"failed","error":{"code":"server_error"}}})],
+        _ => answer("All ", "done."),
+    })
+    .await;
+    let rig = &replay.rig;
+    rig.open_spec(replay.spec()).await;
+    assert_eq!(rig.send("chat", "t1", "Check.").await.unwrap().text, "All done.");
+    let requests = replay.requests();
+    assert_eq!(requests.len(), 5);
+    assert_eq!(requests[0], requests[1]);
+    assert!(requests[2] == requests[3] && requests[3] == requests[4]);
+    assert_eq!(rig.workspace.log().iter().filter(|entry| matches!(entry, Seen::Tool { .. })).count(), 1);
+    // The person sees that it is trying, and the notice goes once it went through.
+    let notices: Vec<String> = rig.workspace.events("assistant.intent").iter().map(|event| event.data["intent"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(notices, ["Retrying…", "", "Retrying…", "Retrying…", ""]);
+}
+
+#[tokio::test]
+async fn a_limit_a_seen_reply_or_a_stop_is_never_asked_again() {
+    // A backup model can take over a limit at once, so it isn't waited out.
+    let replay = Replay::start(|_, _| refuse(429)).await;
+    replay.rig.open_spec(replay.spec()).await;
+    let error = replay.rig.send("chat", "t1", "Check.").await.expect_err("a limit");
+    assert!(error.message.contains("HTTP 429"), "{error:?}");
+    assert_eq!(replay.requests().len(), 1);
+
+    let replay = Replay::start(|_, _| vec![answer("Half", " a reply").remove(0)]).await;
+    replay.rig.open_spec(replay.spec()).await;
+    let error = replay.rig.send("chat", "t1", "Check.").await.expect_err("a cut reply");
+    assert_eq!((error.message.as_str(), error.code.as_deref()), ("The model connection ended before the response was complete.", None));
+    assert_eq!(replay.requests().len(), 1);
+
+    let replay = Replay::start(|_, _| refuse(502)).await;
+    let rig = &replay.rig;
+    rig.open_spec(replay.spec()).await;
+    let stop = async {
+        eventually("the first pause", || !rig.workspace.events("assistant.intent").is_empty()).await;
+        rig.call(call::ABORT, json!({"sessionId":"chat"})).await.unwrap();
+    };
+    let (sent, ()) = timeout(Duration::from_secs(10), async { tokio::join!(rig.send("chat", "t1", "Check."), stop) }).await.unwrap();
+    assert_eq!(sent.unwrap().text, "");
+    assert_eq!(replay.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn a_tool_that_is_not_there_is_refused_and_the_turn_goes_on() {
+    let replay = Replay::start(|step, body| match step {
+        1 => tool("botkins_ask_teammate", json!({"teammate":"Scout","message":"Look"})),
+        2 => {
+            let mut frames = probe(body);
+            for item in [json!(["item"]), json!(["response", "output", 0])] {
+                let path = item
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .fold(String::new(), |path, key| format!("{path}/{}", key.as_str().map_or_else(|| key.to_string(), str::to_owned)));
+                for frame in &mut frames {
+                    if let Some(call) = frame.pointer_mut(&path) {
+                        call["call_id"] = json!("c2");
+                    }
+                }
+            }
+            frames
+        }
+        _ => answer("Found ", "it."),
+    })
+    .await;
+    let rig = &replay.rig;
+    rig.open_spec(replay.spec()).await;
+    assert_eq!(rig.send("chat", "t1", "Ask Scout.").await.unwrap().text, "Found it.");
+    let requests = replay.requests();
+    assert_eq!(requests.len(), 3);
+    let told = requests[1]["input"].as_array().unwrap().last().unwrap();
+    assert_eq!(told["call_id"], "c1");
+    let output = told["output"].as_str().unwrap();
+    assert!(output.starts_with("Tool failed: There is no tool named botkins_ask_teammate in this turn. Available: ") && output.contains("_probe"), "{output}");
+    assert_eq!(rig.workspace.log().iter().filter(|entry| matches!(entry, Seen::Tool { .. })).count(), 1);
+}
+
+#[tokio::test]
+async fn a_model_that_only_calls_what_is_not_there_ends_the_turn() {
+    let replay = Replay::start(|step, _| {
+        let mut frames = tool("nothing", json!({}));
+        frames[0]["item"]["call_id"] = json!(format!("c{step}"));
+        frames[1]["response"]["output"][0]["call_id"] = json!(format!("c{step}"));
+        frames
+    })
+    .await;
+    replay.rig.open_spec(replay.spec()).await;
+    let error = replay.rig.send("chat", "t1", "Go.").await.expect_err("no way forward");
+    assert!(error.message.contains("unavailable in this conversation"), "{error:?}");
+    assert_eq!(replay.requests().len(), 4);
 }
 
 #[cfg(target_os = "linux")]
@@ -267,14 +381,15 @@ async fn denying_a_write_reports_failure_without_creating_the_file() {
 
 #[tokio::test]
 async fn plan_mode_rejects_an_unadvertised_command_before_any_permission() {
-    let replay = Replay::start(|_, _| tool("shell", json!({"command":"echo test"}))).await;
+    let replay = Replay::start(|step, _| if step == 1 { tool("shell", json!({"command":"echo test"})) } else { answer("A ", "plan.") }).await;
     let rig = &replay.rig;
     let mut spec = replay.spec();
     spec.native_plan = true;
     rig.open_spec(spec).await;
-    rig.send("chat", "t1", "Plan only.").await.expect_err("an unavailable tool");
+    assert_eq!(rig.send("chat", "t1", "Plan only.").await.unwrap().text, "A plan.");
     let requests = replay.requests();
-    assert_eq!(requests.len(), 1);
+    assert_eq!(requests.len(), 2);
+    assert!(requests[1]["input"].as_array().unwrap().last().unwrap()["output"].as_str().unwrap().contains("no tool named shell"));
     for tool in requests[0]["tools"].as_array().unwrap() {
         assert!(matches!(tool["name"].as_str(), Some("read" | "list" | "glob" | "grep")));
     }

@@ -30,6 +30,8 @@ enum Handler {
     File,
     Workspace(String, Option<Arc<Program>>),
     Mcp(Arc<super::mcp::Tool>),
+    /// Nothing runs. The model is told why and can go on.
+    Refused(String),
 }
 
 #[derive(Default)]
@@ -215,12 +217,26 @@ impl Router {
         matches!(self.handlers.get(name), Some(Handler::Shell | Handler::File))
     }
 
+    /// Why a tool isn't there, with the names that are: a wrong name is most often a near miss.
+    fn absent(&self, name: &str) -> String {
+        let shown = bk_base::js::head(name, 80);
+        if self.handlers.values().any(|handler| matches!(handler, Handler::Workspace(_, Some(_)))) {
+            return format!("{shown} can't be called directly. Call execute and use tools.NAME inside its program.");
+        }
+        let mut names: Vec<&str> = self.handlers.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        // A long catalog costs more than it helps. The model has the definitions anyway.
+        let list = if names.is_empty() || names.len() > 40 { String::new() } else { format!(" Available: {}.", names.join(", ")) };
+        format!("There is no tool named {shown} in this turn.{list}")
+    }
+
     /// Validate the entire batch before starting any of it. A duplicate on a
     /// later sampling step must never run a command or commit an edit twice.
-    pub(super) fn calls(&self, items: &[Value], seen: &mut HashSet<String>) -> Outcome<Vec<Call>> {
+    /// A wrong name or unreadable arguments refuse that one call.
+    pub(super) fn calls(&self, items: &mut [Value], seen: &mut HashSet<String>) -> Outcome<Vec<Call>> {
         let invalid = || Failure::new("The model returned an invalid tool call.");
         items
-            .iter()
+            .iter_mut()
             .filter(|v| v["type"] == "function_call")
             .map(|item| {
                 // The filter cache delimits keys with NUL. Control characters
@@ -234,22 +250,25 @@ impl Router {
                             && !s.starts_with(super::HISTORY_CALL_PREFIX)
                             && !s.chars().any(char::is_control)
                     })
-                    .ok_or_else(invalid)?;
-                let name = item["name"].as_str().ok_or_else(invalid)?;
-                let handler = self.handlers.get(name).ok_or_else(|| Failure::new("The model called a tool unavailable in this conversation."))?;
-                let args: Value = serde_json::from_str(item["arguments"].as_str().ok_or_else(invalid)?).map_err(|_| invalid())?;
-                if !args.is_object() || !seen.insert(id.to_owned()) {
+                    .ok_or_else(invalid)?
+                    .to_owned();
+                let name = item["name"].as_str().ok_or_else(invalid)?.to_owned();
+                if !seen.insert(id.clone()) {
                     return Err(invalid());
                 }
+                let args = item["arguments"].as_str().and_then(|text| serde_json::from_str(text).ok()).filter(Value::is_object);
+                let handler = match (self.handlers.get(&name), &args) {
+                    (Some(handler), Some(_)) => handler.clone(),
+                    (Some(_), None) => Handler::Refused(format!("The arguments of {name} were not a JSON object, so it did not run.")),
+                    (None, _) => Handler::Refused(self.absent(&name)),
+                };
+                let args = args.unwrap_or_else(|| {
+                    // The conversation goes back to a provider that may read the arguments again.
+                    item["arguments"] = json!("{}");
+                    json!({})
+                });
                 let job = matches!(handler, Handler::Shell) && args["background"] == true;
-                Ok(Call {
-                    provider_id: id.to_owned(),
-                    id: if job { format!("job_bk_{}", bk_base::uuid()) } else { id.to_owned() },
-                    name: name.to_owned(),
-                    args,
-                    handler: handler.clone(),
-                    after: None,
-                })
+                Ok(Call { id: if job { format!("job_bk_{}", bk_base::uuid()) } else { id.clone() }, provider_id: id, name, args, handler, after: None })
             })
             .collect()
     }
@@ -283,6 +302,10 @@ impl Call {
         futures_util::future::join_all(pending).await
     }
 
+    pub(super) fn refused(&self) -> bool {
+        matches!(self.handler, Handler::Refused(_))
+    }
+
     fn hook_name(&self) -> String {
         match &self.handler {
             Handler::Mcp(tool) => format!("{}-{}", tool.server, self.name.strip_prefix(&format!("{}_", tool.server)).unwrap_or(&tool.raw)),
@@ -295,6 +318,12 @@ impl Call {
     }
 
     async fn run(&self, session: &Arc<Session>, host: &Arc<Host>, spec: &Spec, turn: &str, cancel: &CancellationToken, nested: bool) -> Result<String, String> {
+        if let Handler::Refused(why) = &self.handler {
+            tracing::info!(tool = %bk_base::js::head(&self.name, 80), "a model's call was refused");
+            let output = format!("{FAILED}{why}");
+            session.lock().filtered.insert(format!("{}\0{output}", self.provider_id), output.clone());
+            return Err(output);
+        }
         let mut start = json!({"id":self.id,"name":self.name,"input":self.args});
         if nested {
             start["via"] = json!("execute");
@@ -414,7 +443,7 @@ impl Call {
             Handler::Shell => shell::run(spec, host, session, &self.id, &self.args, stop.clone()).await,
             Handler::File => files::run(session, Path::new(&spec.folder), name, &self.args, stop).await,
             Handler::Mcp(ref tool) => tool.run(session, &self.args, stop).await,
-            Handler::Workspace(..) => Err(denied()),
+            Handler::Workspace(..) | Handler::Refused(_) => Err(denied()),
         }
     }
 }
@@ -475,8 +504,8 @@ mod tests {
         assert!(!first.local_allowed("one_shell"));
         assert!(!second.local_allowed("shell"));
         let search = json!({"type":"function_call","name":"one_tool_search","call_id":"find","arguments":"{}"});
-        assert!(first.calls(std::slice::from_ref(&search), &mut HashSet::new()).is_ok());
-        assert!(second.calls(&[search], &mut HashSet::new()).is_err());
+        assert!(!first.calls(&mut [search.clone()], &mut HashSet::new()).unwrap()[0].refused());
+        assert!(second.calls(&mut [search], &mut HashSet::new()).unwrap()[0].refused());
     }
 
     #[test]
@@ -485,16 +514,31 @@ mod tests {
         router.add(shell::schema(), Handler::Shell).unwrap();
         let call = json!({"type":"function_call","name":"shell","call_id":"first","arguments":"{}"});
         let mut seen = HashSet::new();
-        assert!(router.calls(&[call.clone(), call.clone()], &mut seen).is_err());
-        assert!(router.calls(std::slice::from_ref(&call), &mut seen).is_err());
+        assert!(router.calls(&mut [call.clone(), call.clone()], &mut seen).is_err());
+        assert!(router.calls(&mut [call.clone()], &mut seen).is_err());
         for id in ["x\0y", "x\ny", "job_bk_running", "call_bk_history_one", &"a".repeat(1025)] {
             let mut bad = call.clone();
             bad["call_id"] = json!(id);
-            assert!(router.calls(&[call.clone(), bad], &mut HashSet::new()).is_err());
+            assert!(router.calls(&mut [call.clone(), bad], &mut HashSet::new()).is_err());
         }
-        let mut bad = call;
-        bad["name"] = json!("botkins_unlisted");
-        assert!(router.calls(&[bad], &mut HashSet::new()).is_err());
+    }
+
+    #[test]
+    fn a_wrong_name_or_unreadable_arguments_refuse_only_that_call() {
+        let mut router = Router::default();
+        router.add(shell::schema(), Handler::Shell).unwrap();
+        let call = |id: &str, name: &str, args: &str| json!({"type":"function_call","name":name,"call_id":id,"arguments":args});
+        let mut items =
+            [call("a", "ask_teammate", "{}"), call("b", "shell", r#"{"command":"ls"}"#), call("c", "shell", "{\"command\":"), call("d", "shell", "[]")];
+        let calls = router.calls(&mut items, &mut HashSet::new()).unwrap();
+        assert_eq!(calls.iter().map(Call::refused).collect::<Vec<_>>(), [true, false, true, true]);
+        let why = |at: usize| if let Handler::Refused(why) = &calls[at].handler { why.as_str() } else { "" };
+        assert_eq!(why(0), "There is no tool named ask_teammate in this turn. Available: shell.");
+        assert!(why(2).contains("not a JSON object"));
+        // What goes back to the provider can be read again.
+        assert_eq!((&items[1]["arguments"], &items[2]["arguments"]), (&json!(r#"{"command":"ls"}"#), &json!("{}")));
+        // The same id again is still a broken reply, whatever the call.
+        assert!(router.calls(&mut [call("a", "nothing", "{}"), call("a", "nothing", "{}")], &mut HashSet::new()).is_err());
     }
 
     #[test]

@@ -209,7 +209,7 @@ impl Decoder {
         let frames = self.sse.finish()?;
         let output = self.decode(frames)?;
         if !self.done {
-            return Err(Failure::new("The model connection ended before the response was complete."));
+            return Err(super::passing("The model connection ended before the response was complete."));
         }
         self.failed = false;
         Ok(output)
