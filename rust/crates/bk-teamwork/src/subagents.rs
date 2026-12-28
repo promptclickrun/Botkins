@@ -433,8 +433,14 @@ impl Hub {
         vec![run_tool, status_tool, wait_tool, stop_tool]
     }
 
-    fn select(&self, run: &str, id: Option<&Value>, ids: Option<&Value>) -> Result<Vec<Arc<Sub>>> {
-        let bucket = self.bucket(run);
+    /// A bot with both kinds of helper can mix up their ids. The error then says where the id belongs,
+    /// so that the next call is the right one.
+    fn unknown(&self, ws: &Workspace, turn: &Arc<Turn>, name: &str) -> Error {
+        self.teammate_job(ws, turn, name).unwrap_or_else(|| Error::new(format!("Unknown subagent \"{name}\".")))
+    }
+
+    fn select(&self, ws: &Workspace, turn: &Arc<Turn>, id: Option<&Value>, ids: Option<&Value>) -> Result<Vec<Arc<Sub>>> {
+        let bucket = self.bucket(&turn.run_id);
         let ids = match ids {
             Some(Value::String(one)) => Some(vec![Value::String(one.clone())]),
             Some(Value::Array(many)) => Some(many.clone()),
@@ -453,7 +459,7 @@ impl Hub {
             .iter()
             .map(|key| {
                 let name = js::string(key);
-                bucket.iter().find(|sub| sub.id == name).cloned().ok_or_else(|| Error::new(format!("Unknown subagent \"{name}\".")))
+                bucket.iter().find(|sub| sub.id == name).cloned().ok_or_else(|| self.unknown(ws, turn, &name))
             })
             .collect()
     }
@@ -482,7 +488,7 @@ impl Hub {
 
     fn status_tool(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>, call: &str, args: &Value) -> Result<Answer> {
         only("subagent_status", args, &["id", "ids"])?;
-        let targets = self.select(&turn.run_id, args.get("id"), args.get("ids"))?;
+        let targets = self.select(ws, turn, args.get("id"), args.get("ids"))?;
         let results: Vec<Value> = targets.iter().map(|sub| self.report(ws, turn, call, &turn.run_id, sub)).collect();
         Ok(Answer::Text(if args.truthy("id") { json_text(&results[0]) } else { json_text(&json!({"subagents": results})) }))
     }
@@ -492,7 +498,7 @@ impl Hub {
         if !args.at("timeoutMs").is_null() && !args.at("timeoutSeconds").is_null() {
             return Err(Error::new("Give timeoutMs or timeoutSeconds, not both."));
         }
-        let targets = self.select(&turn.run_id, args.get("id"), args.get("ids"))?;
+        let targets = self.select(ws, turn, args.get("id"), args.get("ids"))?;
         // The wait is always bounded below any transport limit. A child that outlasts it keeps working.
         let cap = self.children.wait();
         let asked = if !args.at("timeoutMs").is_null() {
@@ -528,7 +534,7 @@ impl Hub {
 
     async fn stop_tool(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>, call: &str, args: &Value) -> Result<Answer> {
         let id = js::string(args.at("id"));
-        let sub = self.bucket(&turn.run_id).into_iter().find(|sub| sub.id == id).ok_or_else(|| Error::new(format!("Unknown subagent \"{id}\".")))?;
+        let sub = self.bucket(&turn.run_id).into_iter().find(|sub| sub.id == id).ok_or_else(|| self.unknown(ws, turn, &id))?;
         if !sub.running() {
             return Ok(Answer::Text(json_text(&sub.summary_for(turn))));
         }

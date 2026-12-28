@@ -1,7 +1,12 @@
 //! Named helpers use the normal teammate session, run ledger and child-work
 //! mailbox. A job is one request. A thread identifies its durable conversation.
 use super::*;
+use crate::children::terminal;
 use bk_core::{Begin, people::Sender};
+use tokio_util::sync::CancellationToken;
+
+/// Said beside a job that still runs, so that nothing polls for it.
+pub(super) const LATER: &str = "You are free to go on or finish. The reply starts a new turn in this chat. Never sleep or poll. If the person asked you to wait, use action wait with job_id.";
 
 #[derive(Clone, Copy)]
 pub(super) enum Request<'a> {
@@ -94,16 +99,30 @@ impl Hub {
             return Err(unavailable());
         }
         let action = args.text("action").unwrap_or("start");
+        // It belongs to the wait of this call, so take it before any set-up: a message from the
+        // person during that time ends the wait too.
+        let wait = args.yes("wait").then(|| child_wait_signal(turn));
         if action == "start" {
             if args.has("job_id") || args.has("thread_id") {
                 return Err(Error::new("To resume a thread use action continue."));
             }
-            return self.ask_inner(ws, turn, call, args, Request::Start).await;
+            let receipt = self.ask_inner(ws, turn, call, args, Request::Start).await?;
+            return self.started(ws, turn, call, receipt, wait).await;
+        }
+        if action == "wait" && args.filled("job_id").is_none() {
+            let signal = child_wait_signal(turn);
+            let jobs = self.unread_jobs(ws, turn);
+            if jobs.is_empty() {
+                return Err(Error::new("No teammate reply is pending in this chat."));
+            }
+            self.job_ends(&jobs, &signal).await;
+            let jobs = jobs.iter().map(|id| self.read_job(ws, turn, call, id)).collect::<Result<Vec<_>>>()?;
+            return Ok(json_text(&json!({"jobs": jobs})));
         }
         let (key, id) = match action {
             "continue" => ("threadId", args.filled("thread_id")),
-            "inspect" | "cancel" => ("id", args.filled("job_id")),
-            _ => return Err(Error::new("Use start, inspect, cancel or continue.")),
+            "wait" | "inspect" | "cancel" => ("id", args.filled("job_id")),
+            _ => return Err(Error::new("Use start, wait, inspect, continue or cancel.")),
         };
         let id = id.ok_or_else(unavailable)?;
         let entry = {
@@ -119,12 +138,81 @@ impl Hub {
                 return Err(Error::new("Start a new request for a teammate on another computer."));
             }
             let text = args.text("message").unwrap_or_default();
-            return self.ask_inner(ws, turn, call, continuation(&entry, text), Request::Continue(&entry)).await;
+            let receipt = self.ask_inner(ws, turn, call, continuation(&entry, text), Request::Continue(&entry)).await?;
+            return self.started(ws, turn, call, receipt, wait).await;
         }
         if action == "cancel" && self.stop_child(ws, &turn.chat_id, id) {
             return Ok(json_text(&json!({"job_id":id,"thread_id":entry.at("threadId"),"status":"cancelling"})));
         }
-        Ok(json_text(&self.delegation_status(ws, &entry)))
+        if action == "wait" {
+            self.job_ends(&[id.to_owned()], &child_wait_signal(turn)).await;
+        }
+        Ok(json_text(&self.read_job(ws, turn, call, id)?))
+    }
+
+    /// The answer of a call that started a job: its receipt, or with `wait` what the job came to.
+    /// The same request again gives the first job, which can have ended already.
+    async fn started(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>, call: &str, receipt: String, wait: Option<CancellationToken>) -> Result<String> {
+        let sent: Value = serde_json::from_str(&receipt).map_err(|_| unavailable())?;
+        // An outside agent answers through its Inbox. There is no local job to wait for.
+        let Some(id) = sent.filled("job_id").filter(|_| !sent.truthy("external")) else { return Ok(receipt) };
+        match &wait {
+            Some(signal) => self.job_ends(&[id.to_owned()], signal).await,
+            // A new job's receipt, whether or not a quick worker is done by now.
+            None if sent.has("note") => return Ok(receipt),
+            None => {}
+        }
+        Ok(json_text(&self.read_job(ws, turn, call, id)?))
+    }
+
+    /// The jobs of this chat whose results its bot has not read, as far as this turn may read them.
+    fn unread_jobs(&self, ws: &Workspace, turn: &Arc<Turn>) -> Vec<String> {
+        let state = ws.read();
+        let Some(chat) = state.chat(&turn.chat_id) else { return Vec::new() };
+        let rows = chat.extra.list("childWork").iter().filter(|row| row.yes("delegated")).filter_map(|row| row.filled("id"));
+        rows.filter(|id| entry_for(&state, &turn.chat_id, "id", id).is_some_and(|(_, entry)| self.delegation_allowed(ws, &state, turn, entry)))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Waits until the jobs ended, no longer than an inline ask waits, or until the person writes
+    /// to the parent. The workers go on either way.
+    async fn job_ends(&self, ids: &[String], signal: &CancellationToken) {
+        let running: Vec<CancellationToken> = ids.iter().filter_map(|id| self.children.get(id)).map(|live| live.done).collect();
+        let all = async {
+            for done in &running {
+                done.cancelled().await;
+            }
+        };
+        let _ = bounded(all, self.children.wait(), Some(signal)).await;
+    }
+
+    /// What a job came to so far, with today's access. A result read here is not told to the chat
+    /// again: that turn would only repeat what the parent already used.
+    fn read_job(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>, call: &str, id: &str) -> Result<Value> {
+        let entry = {
+            let state = ws.read();
+            let (_, entry) = entry_for(&state, &turn.chat_id, "id", id).ok_or_else(unavailable)?;
+            if discarded(turn) || !self.delegation_allowed(ws, &state, turn, entry) {
+                return Err(unavailable());
+            }
+            entry.clone()
+        };
+        let mut result = self.delegation_status(ws, &entry);
+        if !terminal(&entry) {
+            result.put("note", LATER);
+        } else if ws.active.get(&turn.chat_id).is_some_and(|active| Arc::ptr_eq(&active, turn)) && !turn.state().ended {
+            self.received(ws, call, &turn.chat_id, id, false);
+        }
+        Ok(result)
+    }
+
+    /// Why a subagent tool has no worker of this name, when it is the name of a teammate's job.
+    pub(crate) fn teammate_job(&self, ws: &Workspace, turn: &Arc<Turn>, name: &str) -> Option<Error> {
+        let state = ws.read();
+        let (_, entry) = entry_for(&state, &turn.chat_id, "id", name).or_else(|| entry_for(&state, &turn.chat_id, "threadId", name))?;
+        let id = entry.filled("id").filter(|_| self.delegation_allowed(ws, &state, turn, entry))?;
+        Some(Error::new(format!("That is a teammate's job. Use delegate_teammate with action wait and job_id \"{id}\".")))
     }
 
     /// The existing worker view can steer the specialist directly. A busy

@@ -398,3 +398,166 @@ async fn worker_group_is_claimed_once_and_never_recovered_as_a_parent_group() {
     assert!(f.ws.asks.views().is_empty() && !f.hub.waiting_for_person(&f.ws, &f.turn));
     assert_eq!(engine.seen.lock().len(), 1);
 }
+
+fn parsed(reply: &str) -> Value {
+    serde_json::from_str(reply).unwrap()
+}
+
+/// Whether the chat still owes its bot a result, which would start a turn of its own.
+fn owed(f: &Fixture) -> usize {
+    f.ws.read().chat(&f.chat).unwrap().extra.list("childWork").len()
+}
+
+#[tokio::test]
+async fn a_start_never_holds_the_parent_unless_it_asks_to_wait() {
+    let (f, gate) = waiting();
+    let sink = listen(&f.ws);
+    // Both calls answer while neither worker can finish.
+    for args in [json!({"teammate":"Scout","message":"one"}), json!({"teammate":"Scout","message":"two","wait":false})] {
+        let receipt = tokio::time::timeout(std::time::Duration::from_secs(5), f.call("delegate_teammate", args)).await.expect("held busy").unwrap();
+        assert_eq!(parsed(&receipt).text("status"), Some("running"));
+    }
+    until(|| f.hub.children.all().len() == 2 && f.asks().iter().all(|ask| ask.text("status") == Some("working"))).await;
+    // The parent's turn can end with both still at work. Each reply then comes back once.
+    finish_parent(&f);
+    assert_eq!(owed(&f), 2);
+    gate.notify_waiters();
+    for left in [1, 0] {
+        until(|| ready(&f)).await;
+        f.hub.deliver_child(&f.ws, &f.chat);
+        assert_eq!(owed(&f), left);
+    }
+    assert_eq!(sink.results.lock().len(), 2);
+}
+
+#[tokio::test]
+async fn a_start_that_waits_returns_the_reply_and_owes_no_later_turn() {
+    let f = Fixture::new(Scripted::saying("found it"));
+    let sink = listen(&f.ws);
+    let reply = parsed(&f.call("delegate_teammate", json!({"teammate":"Scout","message":"find it","wait":true})).await.unwrap());
+    assert_eq!((reply.text("status"), reply.text("reply")), (Some("completed"), Some("found it")));
+    // The thread goes on as it would after an ordinary start.
+    let next = json!({"action":"continue","thread_id":reply.at("thread_id"),"message":"and the next one","wait":true});
+    let next = parsed(&f.call("delegate_teammate", next).await.unwrap());
+    assert_eq!((next.text("status"), next.at("thread_id")), (Some("completed"), reply.at("thread_id")));
+    assert_ne!(next.at("job_id"), reply.at("job_id"));
+    assert_eq!(owed(&f), 0);
+    finish_parent(&f);
+    f.hub.deliver_child(&f.ws, &f.chat);
+    assert!(sink.results.lock().is_empty());
+}
+
+#[tokio::test]
+async fn a_job_already_started_can_be_waited_for_by_id_or_with_the_others() {
+    let (f, gate) = waiting();
+    let sink = listen(&f.ws);
+    let first = start(&f).await;
+    assert_eq!(first.text("status"), Some("running"));
+    let other = parsed(&f.call("delegate_teammate", json!({"teammate":"Scout","message":"find the other"})).await.unwrap());
+    let one = async {
+        let reply = f.call("delegate_teammate", json!({"action":"wait","job_id":first.at("job_id")})).await;
+        parsed(&reply.unwrap())
+    };
+    let release = async {
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        gate.notify_waiters();
+    };
+    let (one, ()) = tokio::join!(one, release);
+    assert_eq!((one.at("job_id"), one.text("reply")), (first.at("job_id"), Some("found it")));
+    // The first was read, so only the other is left to wait for.
+    let rest = parsed(&f.call("delegate_teammate", json!({"action":"wait"})).await.unwrap());
+    assert_eq!(rest.list("jobs").len(), 1);
+    assert_eq!((rest.list("jobs")[0].at("job_id"), rest.list("jobs")[0].text("reply")), (other.at("job_id"), Some("found it")));
+    assert!(f.call("delegate_teammate", json!({"action":"wait"})).await.unwrap_err().contains("No teammate reply is pending"));
+    finish_parent(&f);
+    f.hub.deliver_child(&f.ws, &f.chat);
+    assert!(sink.results.lock().is_empty() && owed(&f) == 0);
+}
+
+#[tokio::test]
+async fn a_wait_ends_at_its_limit_or_a_message_and_the_reply_still_comes_back_once() {
+    for steer in [false, true] {
+        let (f, gate) = waiting();
+        let sink = listen(&f.ws);
+        if !steer {
+            f.hub.children.set_wait(20);
+        }
+        let ask = f.call("delegate_teammate", json!({"teammate":"Scout","message":"find it","wait":true}));
+        let person = async {
+            if steer {
+                until(|| owed(&f) == 1).await;
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                bk_teamwork::children::yield_child_waits(&f.turn);
+            }
+        };
+        let (reply, ()) = tokio::join!(ask, person);
+        let reply = parsed(&reply.unwrap());
+        assert_eq!(reply.text("status"), Some("running"));
+        assert!(reply.text("note").unwrap().contains("Never sleep or poll"));
+        finish_parent(&f);
+        gate.notify_one();
+        until(|| ready(&f)).await;
+        f.hub.deliver_child(&f.ws, &f.chat);
+        f.hub.deliver_child(&f.ws, &f.chat);
+        assert_eq!(sink.results.lock().len(), 1);
+        assert_eq!(sink.results.lock()[0].text("reply"), Some("found it"));
+    }
+}
+
+#[tokio::test]
+async fn a_result_read_by_inspecting_or_asking_again_is_not_delivered_a_second_time() {
+    for again in [json!({"teammate":"Scout","message":"find it"}), json!({"action":"inspect"})] {
+        let (f, gate) = waiting();
+        let sink = listen(&f.ws);
+        let job = start(&f).await;
+        // Looking at a job that still works takes nothing away from its delivery.
+        let look = json!({"action":"inspect","job_id":job.at("job_id")});
+        assert_eq!(parsed(&f.call("delegate_teammate", look).await.unwrap()).text("status"), Some("running"));
+        assert_eq!(owed(&f), 1);
+        gate.notify_one();
+        until(|| ready(&f)).await;
+        let mut again = again.clone();
+        if again.has("action") {
+            again.put("job_id", job.at("job_id").clone());
+        }
+        let read = parsed(&f.call("delegate_teammate", again).await.unwrap());
+        assert_eq!((read.at("job_id"), read.text("reply")), (job.at("job_id"), Some("found it")));
+        finish_parent(&f);
+        f.hub.deliver_child(&f.ws, &f.chat);
+        assert!(sink.results.lock().is_empty() && owed(&f) == 0);
+    }
+}
+
+#[tokio::test]
+async fn the_subagent_tools_say_where_a_teammate_job_belongs() {
+    let (f, _gate) = waiting();
+    let job = start(&f).await;
+    let id = job.text("job_id").unwrap();
+    for (tool, args) in [
+        ("subagent_wait", json!({"id":id})),
+        ("subagent_status", json!({"ids":[id]})),
+        ("subagent_stop", json!({"id":id})),
+        ("subagent_wait", json!({"id":job.at("thread_id")})),
+    ] {
+        let error = f.call(tool, args).await.unwrap_err();
+        assert!(error.contains("delegate_teammate with action wait") && error.contains(id), "{tool}: {error}");
+    }
+    assert_eq!(f.call("subagent_wait", json!({"id":"nobody"})).await.unwrap_err(), "Unknown subagent \"nobody\".");
+    // Someone who may not see the job isn't told that there is one.
+    f.ws.write().bot_mut("scout").unwrap().hidden = Some(true);
+    assert_eq!(f.call("subagent_wait", json!({"id":id})).await.unwrap_err(), format!("Unknown subagent \"{id}\"."));
+}
+
+#[tokio::test]
+async fn access_lost_during_a_wait_withholds_the_reply() {
+    let (f, gate) = waiting();
+    let ask = f.call("delegate_teammate", json!({"teammate":"Scout","message":"find it","wait":true}));
+    let revoke = async {
+        until(|| owed(&f) == 1).await;
+        f.ws.write().bot_mut("scout").unwrap().hidden = Some(true);
+        gate.notify_one();
+    };
+    let (reply, ()) = tokio::join!(ask, revoke);
+    let error = reply.unwrap_err();
+    assert!(!error.contains("found it"), "{error}");
+}

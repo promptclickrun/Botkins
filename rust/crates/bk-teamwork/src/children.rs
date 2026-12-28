@@ -23,7 +23,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{Hub, text::json_text};
 
 mod delegated;
-pub(crate) use delegated::delegation_report;
+pub(crate) use delegated::{delegation_report, terminal};
 
 /// What an outside agent's mark, or a turn that ran for one, carries along to its children.
 pub fn origin_of(sender: &Sender, run: Option<&Value>) -> Option<Map> {
@@ -77,6 +77,8 @@ pub struct Live {
     /// Ends when the child has ended and closed what it held (a dispatch's scratch folder waits for it).
     pub closed: Option<watch::Receiver<bool>>,
     closing: Option<watch::Sender<bool>>,
+    /// Ends when the child's outcome is on its activity entry, for a parent that waits for it.
+    pub(crate) done: CancellationToken,
 }
 
 /// The children that work now, by id.
@@ -142,7 +144,7 @@ impl Children {
     /// it runs, and has no result to give the person's next conversation.
     pub fn add_background(&self, chat: &str, turn: Arc<Turn>) {
         let id = turn.child_id.clone().unwrap_or_default();
-        self.put(&id, Live { chat: chat.to_owned(), turn, closed: None, closing: None });
+        self.put(&id, Live { chat: chat.to_owned(), turn, closed: None, closing: None, done: CancellationToken::new() });
     }
 }
 
@@ -255,7 +257,7 @@ impl Hub {
         } else {
             (None, None)
         };
-        self.children.put(id, Live { chat: chat_id.into(), turn: turn.clone(), closed, closing });
+        self.children.put(id, Live { chat: chat_id.into(), turn: turn.clone(), closed, closing, done: CancellationToken::new() });
         let owned = {
             let state = ws.read();
             state.run(run_id).is_some_and(|run| run.extra.truthy("inbox"))
@@ -352,6 +354,7 @@ impl Hub {
         let live = self.children.take(id);
         if let Some(live) = &live {
             live.turn.state().ended = true;
+            live.done.cancel();
             if let Some(closing) = &live.closing {
                 let _ = closing.send(true);
             }
