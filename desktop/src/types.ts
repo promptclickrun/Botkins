@@ -4495,8 +4495,8 @@ export type Appearance = {
   agentBubble?: string;
   /** Missing on an older computer means the usual desktop default: on. */
   avatarAnimations?: boolean;
-  /** What Home shows: the faces, or the list of bots. Missing until the person chooses: the faces. */
-  homeScreen?: "faces" | "bots";
+  /** Main chat until the person chooses another Home. */
+  homeScreen?: "primary" | "faces" | "bots";
   /** Background presets from before themes; kept as saved and no longer drawn. */
   lightBackground: string;
   darkBackground: string;
@@ -4605,6 +4605,8 @@ export type Preferences = {
   busyDelivery?: import("./chatDisplay").ChatDisplay["busyDelivery"];
   /** Settings › Chat › Animate replies, on this device. */
   animateReplies?: boolean;
+  /** Device-local main chat identity label. */
+  showNameAndRole?: boolean;
   /** Settings › Chat › Work in chat (chatDisplay.ts): how live work appears. */
   work?: import("./shared/workStory").WorkInChat;
   /** Settings › Chat › Tool calls (chatDisplay.ts): show tool calls and code steps in the chat. */

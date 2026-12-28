@@ -358,3 +358,11 @@
   .market-app-grid .app-featured-card { grid-column: auto; }
 }
 .market-discover > * { margin: 0; }
+
+.plugin-toolbar .app-connected-filter {
+  flex: none;
+  border-radius: 999px;
+  min-height: 40px;
+  padding-inline: 16px;
+}
+.plugin-toolbar .app-connected-filter[aria-pressed=true] { background: var(--ink); color: var(--canvas); }

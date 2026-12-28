@@ -36,11 +36,9 @@
 :root[data-window-controls] .shell > main > :is(.host-banner, .shell-request:not(:empty), .error) ~ * {
   --window-clear: 18px;
 }
-/* The Face menu's title row moves up to the buttons' line. Its empty first column clears them. At the
-   smallest window it scrolls, so its last row stays in reach. */
-:root[data-window-controls] .face-menu {
-  padding-top: 2px;
-  overflow-y: auto;
+/* The overlay buttons now sit above the sidebar, leaving the chat's leading edge free. */
+:root[data-window-controls] .shell:has(> .bot-sidebar) > main {
+  --window-clear: 18px;
 }
 
 /* A chat's floating header keeps its height, so nothing under it moves. */

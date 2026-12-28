@@ -54,9 +54,9 @@ Use the smallest scope that owns the information. Nobody should check every bot 
 
 ### Color is an address
 
-A bot's primary avatar accent identifies it. The accent travels from its band to the chat wash, local controls, the profile and back. A name, a shape and a state label must carry the same information without color.
+A bot's primary avatar accent identifies it. The accent travels from its band to message bubbles, local controls, the profile and back. A name, a shape and a state label must carry the same information without color.
 
-- In a **channel**, the Lead's accent owns the wash, glass tint and selection. The active contributor gets a local outline and an attributed name. Never recolor the page for whoever spoke last.
+- In a **channel**, the Lead's accent identifies the selection. The active contributor gets a local outline and an attributed name. Never recolor the page for whoever spoke last.
 - For a **custom bot**, derive the band from its own primary color with `faceColors`. Never pick a hue by hand.
 
 | Character | Band | Ink |
@@ -243,11 +243,15 @@ A product decision made after the specification: on a Mac or Windows PC, the per
 
 ### Home
 
+- Home opens the current primary bot's Main chat by default. Honor a chosen Faces or Bots list in Settings → Appearance. A link or notification still opens its own destination. When the primary is unavailable, preserve the existing recovery and setup paths.
+- In Main, keep the bot list beside the conversation when there is room. On smaller screens let the person pull it in from the leading edge. Keep the selected chat, scroll position and draft when the window changes size. A fold or work panel takes precedence over an open list.
+
+#### Faces
+
 - The person's order never changes on its own, including when a bot finishes. Reorder only in an explicit edit mode.
 - **One to three bots** get the whole canvas in large, distinct regions. Never show an empty "add a bot" tile. **Four to six** start from weights 276 / 152 / 128 / 108 / 94 / 86. **Seven or more** scroll, with no band under about 80 points. Window long rosters with stable keys and keep a searchable list in Bots.
 - A tap opens Main. Holding for about 460 ms opens the profile with one light haptic. Scrolling, cancellation or moving more than 9 units cancels the hold. A completed hold consumes the tap. Offer the same route to the keyboard and to assistive technology.
 - Use the short states in `faceStatus`. A decision outranks work, and work outranks an unread answer.
-- The person can choose the Bots list as Home (Settings, Appearance), on a computer, a phone or a tablet, each with its own choice. It replaces the bands in the same place, so Back, links and the menu lead to it, and the menu shows it once.
 - **On a phone or tablet**, nothing is behind Home: a swipe from the leading edge brings in the menu under the finger, and a swipe back puts it away. Everywhere else that edge is Back.
 
 ### What needs the person
@@ -261,11 +265,11 @@ Show it with the bot that asked: on its band, at the top of Main and on its prof
 
 - **What waits.** One pill under the face counts what needs the person and what is new: requests, questions, failures, answers in side threads, feed entries and tucked updates ("2 need you · 3 updates"). It opens one panel, where each is answered or opened. A message is in the chat or in the pill, never both ([chatUpdates.ts](desktop/src/shared/chatUpdates.ts)): one that waits on an answer stays in the chat and isn't counted. With Routines notifications off, a routine's news is under Earlier in the panel and adds nothing to the pill. Nothing from outside the chat is listed over its messages. A request of the chat's own turn stays in the chat.
 - **What runs.** A second pill under the face counts the background commands and subagents that run in the chat: "1 running in background". It is there for as long as one runs, also after the reply and after a restart, and it goes with the last one. Its dot stands still, because this work can take hours. It opens a panel with what each does, how long it has worked, and **Stop**, which asks first. One panel is open at a time ([childWork.ts](desktop/src/shared/childWork.ts)). The bot's own turn isn't in it: the bubble shows that.
-- **Header.** The menu leads, the living face is centered and a small model-family mark trails. Never add an opaque toolbar, a permanent title, a context meter or a model text pill. Todos and Agents may sit beside the mark where they fit; otherwise they go in Chat options.
-- **Scroll.** Rest on a slight accent wash. As content passes under the controls, diffuse it toward the top edge with a mask or a tonal scrim and no visible seam. Test code blocks, bright images and headings under it.
+- **Header.** Float the live face high between the menu and the model mark. In Main, show the bot’s name and optional role in a glass capsule beneath the face. Settings → Chat can hide the entire label. Use the chat canvas behind the controls with no colored header. Keep Todos and Agents in Chat options when space runs out.
+- **Scroll.** When reading earlier messages, shrink the face and bring the label alongside it in a single line. Keep the transcript anchored. As content passes under the controls, diffuse it toward the top edge with a mask or a tonal scrim and no visible seam. Test code blocks, bright images and headings under it.
 - **Column.** On desktop, messages, what waits on the person and the composer share one centered column of about 760 px (`--chat-column`). A narrower pane uses its full width.
 - **Messages.** Assistant text, interim and final, uses the full reading column. Never add a callout rail, an avatar gutter or a narrower cap inside it. The person's messages can be compact bubbles. Keep lists, selection, tables, code, links, cards, copy, retry and attachments.
-- **Composer.** Keep the draft, plus menu, pasted media, mentions, multi-line growth, voice, Send and Stop. Send wears the bot's color (`send` and `onSend` in `faceTokens.ts`): a darker shade with a white icon in light, a lighter one with a dark icon in dark. The model control belongs to the header only. Return sends only outside text composition.
+- **Composer.** Keep the idle Main composer on one line with a call action where available. Keep the draft, plus menu, pasted media, mentions, multi-line growth, voice, Send and Stop. Send wears the bot's color (`send` and `onSend` in `faceTokens.ts`): a darker shade with a white icon in light, a lighter one with a dark icon in dark. The model control belongs to the header only. Return sends only outside text composition.
 - **Between bots.** A sideways swipe on plain reading matter moves to the next bot. Cards, code, tables and screen edges keep their own gestures.
 
 ### Profile
@@ -334,7 +338,7 @@ Use one movement to explain one consequence. Every animation can be interrupted 
 | Transition | Time | What it explains | If interrupted | Reduce Motion |
 | --- | --- | --- | --- | --- |
 | Press | 100 ms | The press was felt | Release, drag or cancel | Color only |
-| Home to Main | 480 ms | Band and face become the wash and header | Reverse from current bounds | 100 ms fade |
+| Home to Main | 480 ms | Face moves from band to header | Reverse from current bounds | 100 ms fade |
 | Main to Home | 400 ms | The header returns to its band | Cancel if the band is gone | Immediate |
 | Profile or sheet | 320 ms | The same face becomes the profile's | Return to the opener, keep scroll | 100 ms fade |
 | Switch bots | 300 ms | The next Main | Settle on the nearest committed bot | Cut |
@@ -342,7 +346,7 @@ Use one movement to explain one consequence. Every animation can be interrupted 
 | Turn finishes, or a selection | 260 ms | Finished work folds around the anchor | An open log stays open | Cut without scrolling |
 | Fold or resize | 380 ms, or the system's own transition | The same place in new bounds | The latest one wins | Cut to stable bounds |
 
-- **The handoff.** Acknowledge the press and lift one visual copy of the face (0–90 ms). Expand the band as its neighbors leave by the nearest edge (70–280 ms). Settle into the wash and let messages travel 12–24 points (190–440 ms). Then attach the live face once and hand back control (440–500 ms). The face follows a curve and never stretches with the window. Only one accessible control exists throughout.
+- **The handoff.** Acknowledge the press and lift one visual copy of the face (0–90 ms). Expand the band as its neighbors leave by the nearest edge (70–280 ms). Settle into the chat and let messages travel 12–24 points (190–440 ms). Then attach the live face once and hand back control (440–500 ms). The face follows a curve and never stretches with the window. Only one accessible control exists throughout.
 - **Face states.** Idle blinks now and then, and rests. Reading moves the gaze slightly, thinking glances up, working makes a small focused change, waiting looks forward and finishing smiles briefly. Sleeping is still. See [faceMoves.ts](desktop/src/shared/faceMoves.ts).
 - **Where faces move.** Faces visible on Home make these small movements. The full motion belongs to the bot the person is with: its chat header, profile, page, voice dock and Bot Studio preview. Other lists, pickers and messages hold a still pose.
 - **Voice.** React to real speech only while capturing. Otherwise show a static level or a label.

@@ -29,6 +29,7 @@ export type SectionId =
   | "github"
   | "skills"
   | "hooks"
+  | "apps"
   | "marketplace"
   | "mcp"
   | "credentials"
@@ -82,7 +83,7 @@ export const CHILDREN: Partial<Record<SectionId, SectionId[]>> = {
   appearance: ["sliders", "dock"],
   notifications: ["quiet"],
   roster: ["profile", "team", "people", "zones", "personalities", "teamwork"],
-  tools: ["channels", "github", "mcp", "skills", "hooks", "marketplace"],
+  tools: ["apps", "channels", "github", "mcp", "skills", "hooks", "marketplace"],
   permissions: ["approvals", "access", "device", "credentials"],
   this: ["computers", "phone", "storage"],
   advanced: ["harness", "running", "images", "node", "experimental", "about", "feedback"],
@@ -109,13 +110,14 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about?: string; wo
   tools: { label: "Apps & skills", words: "tools connections integrations connected apps" },
   profile: { label: "Profile", words: "name picture photo bio about me account" },
   people: { label: "People", about: "People and groups your bots know.", words: "people groups relationships aliases closeness contacts family memory memories share memory bank across bots" },
-  appearance: { label: "Appearance", words: "accessibility a11y accent theme dark light mode contrast color backdrop mesh grid font text size bubble canvas plain agent message style bot replies in bubbles use theme color for agent replies avatar animations reduce motion home screen faces bots list" },
+  appearance: { label: "Appearance", words: "accessibility a11y accent theme dark light mode contrast color backdrop mesh grid font text size bubble canvas plain agent message style bot replies in bubbles use theme color for agent replies avatar animations reduce motion home screen primary main chat faces bots list" },
   chats: { label: "Chat", words: "work in chat updates thinking tool calls summary completion position beginning bubble self improvement learning learn as you go show learning updates learning history undo upkeep queue steer interrupt usage tokens cost routine chats default project link previews position after response completes proactive signals auto-summarize show titles personal continuity context" },
   notifications: { label: "Notifications", words: "alerts per-bot filters replies routines questions reminders test muted goal letters" },
   channels: { label: "Channels", about: "Slack, Telegram, Discord and iMessage.", words: "channel hooks slack telegram discord imessage pairing allowlist your account phone number username publish label bound bot dm policy phone notifications for replies allow group channels group trigger mode allowed group channel ids daily turn cap audit log signing secret webhook secret token" },
   github: { label: "GitHub", about: "Call a bot from issues and pull requests.", words: "github app botkins-agent mention repo install webhook pull request issue" },
   skills: { label: "Skills", words: "skill scripts commands" },
   hooks: { label: "Hooks", about: "Commands that run at chat events.", words: "hook hooks lifecycle pre tool post tool formatter lint prettier event command automation" },
+  apps: { label: "Connect apps", about: "Search apps and manage connections.", words: "connections accounts integrations plugins" },
   marketplace: { label: "Marketplace", words: "market apps plugins agents bots flows recipes composio" },
   mcp: { label: "MCP servers", about: "More tools for your bots.", words: "mcp server tools oauth catalog" },
   credentials: { label: "Credential Vault", about: "API keys and logins, encrypted.", words: "credentials vault keys secrets passwords proton pass 1password bitwarden" },

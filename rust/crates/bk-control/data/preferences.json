@@ -90,10 +90,11 @@
   "appearance.homeScreen": {
    "type": "choice",
    "values": [
+    "primary",
     "faces",
     "bots"
    ],
-   "about": "What Home shows in the app's window: faces (your bots' faces) or bots (the Bots list)"
+   "about": "What Home shows in the app's window: primary (your primary bot's Main chat), faces (your bots' faces) or bots (the Bots list)"
   },
   "foldTools": {
    "type": "boolean",

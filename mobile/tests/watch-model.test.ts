@@ -50,6 +50,36 @@ test("Watch sees the first visible Botkin, its latest one-to-one chat and a boun
   assert.equal(watchSnapshotOf({ state: state(), revision: 5, chatId: older.id }).chat?.id, older.id);
 });
 
+test("Watch Home and recents respect the viewer's Main, including in the unified view", () => {
+  const input = state();
+  const member = { ...older, id: "mine", main: true, createdBy: "alice" };
+  const owner = { ...chat, id: "private", main: true, title: "Owner only", time: 90 };
+  const remote = { ...bot, id: "rh~second~b" };
+  const remoteMain = { ...older, botId: remote.id, id: "rh~second~chat", main: true };
+  input.parts.chats = [owner, chat, member, remoteMain];
+  input.parts.meta = { serverId: "host-1", you: { kind: "member", memberId: "alice" } };
+  const snapshot = watchSnapshotOf({ state: input, revision: 1 });
+  assert.equal(snapshot.primaryChatId, member.id);
+  assert.equal(snapshot.chat?.id, member.id);
+  assert.deepEqual(snapshot.sessions.map(item => item.id), [chat.id, member.id]);
+  const stale = watchSnapshotOf({ state: input, revision: 2, chatId: owner.id });
+  assert.equal(stale.chat, null);
+  assert.doesNotMatch(encodeWatchSnapshot(stale), /Owner only/);
+
+  input.unified = true;
+  input.unifiedHosts = [{ id: "host-1", included: true, memberId: "alice" }, { id: "second", included: true }];
+  input.parts.bots.unshift(remote);
+  input.parts.meta = { serverId: "second", you: { kind: "owner" } };
+  const merged = watchSnapshotOf({ state: input, revision: 3 });
+  assert.equal(merged.bot?.id, bot.id);
+  assert.equal(merged.chat?.id, member.id);
+  assert.doesNotMatch(encodeWatchSnapshot(merged), /Owner only/);
+  input.parts.bots = [remote];
+  assert.equal(watchSnapshotOf({ state: input, revision: 4 }).bot, null, "an unpicked secondary never takes over Home");
+  const override = watchSnapshotOf({ state: input, revision: 5, primaryId: remote.id });
+  assert.equal(override.chat?.id, remoteMain.id);
+});
+
 test("Watch hides vacated card shells, including a last-message fallback", () => {
   const input = state();
   input.chats[chat.id].messages = [{role:"assistant", text:"[SILENT]"}, {role:"assistant", text:""}];

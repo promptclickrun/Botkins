@@ -662,7 +662,7 @@ for (const os of ["ios", "android"] as const) {
       "@/state/appUpdate": { useRestarting: () => null }, "@/state/store": { useApp: (pick: (state: object) => unknown) => pick({ link: "connecting" }) },
     }, os);
     const { default: Face } = phoneModule("../src/app/face", { ...common, "@/features/face/FaceHome": faces, "@/features/bots/BotsPage": list,
-      "@/features/face/FaceConnecting": connecting, "@/features/home/Home": {} }, os);
+      "@/features/face/FaceConnecting": connecting, "@/features/home/Home": {}, "@/features/home/BotHome": {}, "@/features/bots/primary": { usePrimary: () => ({}) } }, os);
 
     for (const [state, content] of [["faces", "Roster"], ["bots", "FlatList"], ["connecting", "Loading"]] as const) await t.test(state, async (t) => {
       choice = state;

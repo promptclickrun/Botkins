@@ -6,6 +6,7 @@ import { ArrowDown, ArrowUp, Ellipsis, Eye, FolderPlus, GripVertical, Pin, Searc
 import { useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { BotAvatar } from "../Avatar";
 import { rosterOrder } from "../botRowOrder";
+import { primaryFirst } from "./home";
 import { botMenuItems, rowBots, sectionMenuItems, useAsk, useMenu, type PageActions } from "../Pages";
 import { placeBeside, rosterGroups, searchBots, stepInGroup } from "../shared/botSpace";
 import { memberTeam, teamCan } from "../teamAccess";
@@ -50,9 +51,7 @@ export default function BotsPage({ state, actions, entry, open, manage, home, fo
   const menu = useMenu();
   const dialogs = useAsk();
   const primary = state.bots[0];
-  // Home's order. The primary leads here even where a shared order from several computers puts another first.
-  const row = rowBots(state);
-  const groups = rosterGroups(primary && !primary.hidden ? [primary, ...row.filter((b) => b.id !== primary.id)] : row, state.sections);
+  const groups = rosterGroups(primaryFirst(state, rowBots(state)), state.sections);
   const ordered = groups.flatMap((g) => g.bots);
   // Primary and the rest need no headings. With pins or sections, each group has its name.
   const named = groups.some((g) => g.id !== "primary" && g.id !== "rest");

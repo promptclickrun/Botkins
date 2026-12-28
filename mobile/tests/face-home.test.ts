@@ -338,6 +338,15 @@ test("the menu button opens the five places and closes again", async (t) => {
   await act(async () => button().onMenu(false));
 });
 
+test("an older install can hydrate its saved Faces default without losing other choices", async () => {
+  const { loadPrefs, usePrefs } = phoneModule("../src/state/prefs", {
+    "@/state/keep": { readKept: async () => JSON.stringify({ homeScreen: "faces", homeBot: "saved", mode: "dark" }) },
+  });
+  await loadPrefs();
+  const saved = usePrefs.getState();
+  assert.deepEqual([saved.homeScreen, saved.homeBot, saved.mode], ["primary", "saved", "dark"]);
+});
+
 test("a start screen saved before Face is ignored, and the person's own choices are kept", () => {
   const { readPrefs } = phoneModule("../src/state/prefs", { "@/state/keep": {} });
   for (const mainChat of ["face", "brief", "carousel", "list"]) {
@@ -345,10 +354,12 @@ test("a start screen saved before Face is ignored, and the person's own choices 
     for (const old of ["mainChat", "bar", "barLayout", "startPromptSeen", "startBot"]) assert.ok(!(old in prefs), old);
     assert.equal(prefs.homeBot, "b");
     assert.equal(prefs.homePanels.length, 1);
-    assert.equal(prefs.homeScreen, "faces", "nobody's Home changes with the update");
+    assert.equal(prefs.homeScreen, "primary");
   }
   assert.equal(readPrefs({ homeScreen: "bots" }).homeScreen, "bots");
-  assert.equal(readPrefs({ homeScreen: "carousel" }).homeScreen, "faces");
+  assert.equal(readPrefs({ homeScreen: "carousel" }).homeScreen, "primary");
+  assert.equal(readPrefs({ homeScreen: "faces" }).homeScreen, "primary", "the old default was saved even without a choice");
+  assert.equal(readPrefs({ homeScreen: "faces", homeScreenPicked: true }).homeScreen, "faces");
 });
 
 test("the Face menu opens each of the five places, and leaves out the ones this person can't open", async (t) => {

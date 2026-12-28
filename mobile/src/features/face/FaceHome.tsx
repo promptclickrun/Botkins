@@ -180,8 +180,8 @@ function StatusInk({ ink, menu }: { ink: string; menu?: boolean }) {
 /** The same ink for a sheet over Home, such as the half-height profile: the bands stay in view behind the clock. */
 export function HomeInk() {
   const first = homeBots(useBots(), useWorkAccess())[0];
-  const list = usePrefs((prefs) => prefs.homeScreen === "bots");
-  return first && !list ? <StatusInk ink={faceColors(lookOf(first), colorOf(first)).ink} /> : null;
+  const faces = usePrefs((prefs) => prefs.homeScreen === "faces");
+  return first && faces ? <StatusInk ink={faceColors(lookOf(first), colorOf(first)).ink} /> : null;
 }
 
 const scrolls = (part: HomeArea) => part.height > part.frame.height + 1;

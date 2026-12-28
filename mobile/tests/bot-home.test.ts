@@ -49,7 +49,12 @@ test("a bot that is gone hands over to the first accessible one, in synced carou
   const access = (id: string) => ({ chat: true, view: true, viewChats: true, createChat: id !== "restricted" });
   function Shortcut() {
     const result = useCarousel(bots, access);
-    return el("Shortcut", { id: result.bot.id, first: result.shown[0].id });
+    const home = useCarousel([
+      bots[1], bots[2], { id: "hidden", hidden: true },
+      bots[0], { id: "pinned", pinned: true },
+    ], access, true);
+    const waiting = useCarousel(bots.slice(1), access, true);
+    return el("Shortcut", { id: result.bot.id, first: result.shown[0].id, home: home.bot?.id, waiting: waiting.bot?.id });
   }
   const before = useApp.getState();
   usePrefs.setState({ ...START, homeBot: "gone" });
@@ -57,19 +62,29 @@ test("a bot that is gone hands over to the first accessible one, in synced carou
   const screen = await mount(el(Shortcut));
   t.after(async () => { await screen.unmount(); useApp.setState(before); });
   assert.equal(screen.root.root.findByType("Shortcut").props.id, "rh~other~b");
+  assert.equal(screen.root.root.findByType("Shortcut").props.home, "a", "raw primary host order wins over secondary, restricted, hidden and promoted pinned bots");
+  assert.equal(screen.root.root.findByType("Shortcut").props.waiting, undefined, "no auto-creation on a faster secondary");
   await act(async () => usePrefs.setState({ homeBot: "a" }));
   assert.equal(screen.root.root.findByType("Shortcut").props.id, "a");
 });
 
 test("the Main chat page follows the bot on show, and Home stands in while there is no bot", async (t) => {
   const asked: string[] = [];
+  const useIdentity = create(() => true);
+  let focused = true;
+  let live = true;
   const BotHome = phoneModule("../src/features/home/BotHome", {
     "@/features/face/FaceChatHeader": { FaceChatHeader: "FaceHeader", FaceChatPage: "FacePage" },
-    "./useWorkAccess": { useWorkAccess: () => (id: string) => ({ chat: true, view: true, viewChats: true, createChat: id !== "restricted", main: true, live: true }) },
-    "react-native": native, "./useCarousel": carousel(), "expo-router": { useIsFocused: () => true },
+    "./useWorkAccess": { useWorkAccess: () => (id: string) => ({ chat: true, view: true, viewChats: true, createChat: id !== "restricted", main: true, live }) },
+    "react-native": native, "./useCarousel": carousel(), "expo-router": { useIsFocused: () => focused },
     "@/features/chat/ChatScreen": { ChatPane: "ChatPane" }, "@/features/chat/navigate": { openChat() {} },
     "@/state/hooks": hooks, "@/ui": ui,
-    "@/state/link": { api: { mainChat: async (id: string) => void asked.push(id) }, attempt: (call: Promise<unknown>) => call },
+    "@/state/chatPrefs": { useChatPrefs: () => useIdentity() },
+    "@/state/link": { api: { mainChat: async (id: string) => {
+      asked.push(id);
+      if (id === "fails") throw new Error("Unavailable");
+    } }, attempt: (call: Promise<unknown>) => call },
+    "./BotSidebar": { BotSidebar: ({ children }: { children: Function }) => children(false, false) },
     "./Home": { __esModule: true, default: "HomeBoard" },
   }).default;
   usePrefs.setState({ ...START });
@@ -90,6 +105,9 @@ test("the Main chat page follows the bot on show, and Home stands in while there
   await act(async () => usePrefs.setState({ homeBot: "b" }));
   assert.equal(has("ChatPane"), 0, "Patch has no Main chat yet");
   assert.equal(screen.root.root.findByType("FacePage").findByType("FaceHeader").props.bot.name, "Patch", "the same header while its chat is made");
+  assert.deepEqual(screen.root.root.findByType("FaceHeader").props.identity, { showNameAndRole: true, compact: false });
+  await act(async () => useIdentity.setState(false));
+  assert.equal(screen.root.root.findByType("FaceHeader").props.identity.showNameAndRole, false);
   assert.equal(has("Loading"), 1);
   assert.deepEqual(asked, ["b"], "so the computer is asked for it, once");
   await act(async () => useApp.setState({ parts: { meta, bots, chats: [{ id: "main-b", botId: "b", main: true, time: 2, count: 0 }] } } as never));
@@ -98,4 +116,67 @@ test("the Main chat page follows the bot on show, and Home stands in while there
 
   await act(async () => useApp.setState({ parts: { meta: { capabilities: [] }, bots, chats: [] } } as never));
   assert.equal(screen.root.root.findByType("Empty").props.action, "Start a chat", "without Main chats, a first chat waits for a tap");
+
+  // Going Home always shows the current primary. A saved choice belongs to /main only.
+  focused = false;
+  await act(async () => {
+    screen.root.update(el(BotHome, { landing: true }));
+    useApp.setState({ parts: { meta, bots, chats: [] } } as never);
+  });
+  assert.deepEqual(asked, ["b"], "never create behind a deep link");
+  live = false;
+  focused = true;
+  await act(async () => screen.root.update(el(BotHome, { landing: true })));
+  assert.deepEqual(asked, ["b"], "never write from cache");
+  live = true;
+  await act(async () => screen.root.update(el(BotHome, { landing: true })));
+  assert.deepEqual(asked, ["b", "a"]);
+  const chats = bots.map(({ id }) => ({ id: "main-" + id, botId: id, main: true, time: 2, count: 0 }));
+  await act(async () => useApp.setState({ parts: { meta, bots, chats } } as never));
+  assert.equal(screen.root.root.findByType("ChatPane").props.id, "main-a");
+  assert.equal(usePrefs.getState().homeBot, "b", "the explicit selection is preserved");
+  await act(async () => useApp.setState({ parts: { meta, bots: [...bots].reverse(), chats } } as never));
+  assert.equal(screen.root.root.findByType("ChatPane").props.id, "main-b", "follows primary after sync");
+
+  const secondary = { id: "rh~other~c", name: "Secondary" };
+  await act(async () => useApp.setState({ unified: true, parts: { meta, bots: [secondary], chats: [] } } as never));
+  assert.equal(screen.root.root.findByType("HomeBoard").props.back, false, "stay at Home if no bot belongs to the primary host");
+  assert.deepEqual(asked, ["b", "a"], "never create on a secondary as a side effect");
+  await act(async () => useApp.setState({ parts: { meta, bots: [secondary, ...bots, { id: "pinned", pinned: true }], chats } } as never));
+  assert.equal(screen.root.root.findByType("ChatPane").props.id, "main-a", "a secondary that synced first cannot promote a pin");
+  await act(async () => useApp.setState({ unified: false, parts: { meta, bots: [{ id: "fails", name: "Pip" }], chats: [] } } as never));
+  assert.equal(screen.root.root.findByType("Empty").props.action, "Try again");
+  assert.equal(screen.root.root.findByType("FaceHeader").props.identity.showNameAndRole, false, "the error state honors the same setting");
+  await act(async () => screen.root.root.findByType("Empty").props.onAction());
+  assert.deepEqual(asked.slice(-2), ["fails", "fails"], "a failed retry remains actionable");
+  assert.equal(screen.root.root.findByType("Empty").props.action, "Try again");
+});
+
+test("unified sync never remembers a secondary as the primary or asks to replace it", async t => {
+  const before = useApp.getState();
+  const scope = JSON.stringify(["unified", "desk", "owner"]);
+  const useSaved = create(() => ({ primaries: { [scope]: { id: "rh~old~gone", name: "Other desk" } } }));
+  const { usePrimary, useKeepPrimary } = phoneModule("../src/features/bots/primary", {
+    "@/state/hooks": hooks, "@/state/prefs": { usePrefs: useSaved, usePrefsReady: () => true, setPrefs: useSaved.setState },
+  });
+  function Tracker() {
+    useKeepPrimary();
+    return el("Tracker", { status: usePrimary().status.kind });
+  }
+  const secondary = { id: "rh~other~first", name: "Other" };
+  useApp.setState({ unified: true, synced: true, pairing: { serverId: "desk" },
+    unifiedHosts: [{ id: "desk", state: "online" }], parts: { bots: [secondary] } } as never);
+  const screen = await mount(el(Tracker));
+  t.after(async () => { await screen.unmount(); useApp.setState(before); });
+  const status = () => screen.root.root.findByType("Tracker").props.status;
+  assert.equal(status(), "none", "the old scoped record does not trigger recovery");
+  assert.equal(useSaved.getState().primaries[scope]?.id, "rh~old~gone", "leave the saved record alone while syncing");
+  const first = { id: "a", name: "Primary", hostId: "desk" };
+  const pinned = { id: "b", name: "Pinned", pinned: true };
+  await act(async () => useApp.setState({ parts: { bots: [secondary, first, pinned] } } as never));
+  assert.equal(status(), "ok");
+  assert.equal(useSaved.getState().primaries[scope]?.id, "a");
+  await act(async () => useApp.setState({ parts: { bots: [secondary, pinned] } } as never));
+  assert.equal(status(), "missing", "a real disappearance still needs a decision");
+  assert.equal(useSaved.getState().primaries[scope]?.id, "a");
 });

@@ -1,30 +1,31 @@
 // The one header of every chat on the phone (Face spec pages 18 and 27): the menu, the bot's live face
-// in the middle, then the call and its model's mark float over the text, and the bot's color washes the
-// page. There is no bar behind them: the chat's own frost fades what scrolls under. A channel, a group or
+// in the middle, then the call and its model's mark float over the text, and the optional name joins the face while
+// reading history. There is no bar behind them: the chat's own frost fades what scrolls under. A channel, a group or
 // a project's chat shows its Lead and its name; a chat beside the main one, its title in a small pill
 // under the face. Hold the face, or tap a name, for the chat's options.
 // On a Duo with the Touch Bar, the menu, the call and the model picker are in the bar instead.
-import { LinearGradient } from "expo-linear-gradient";
-import { ListChecks, Menu, Phone, PhoneOff, Sparkles, Users } from "lucide-react-native";
+import { chatIdentity } from "../../../../desktop/src/shared/chatIdentity";
+import { ListChecks, Menu, PanelLeft, Phone, PhoneOff, Sparkles, Users } from "lucide-react-native";
 import { type ReactNode, useContext, useMemo, useRef, useState } from "react";
-import { Pressable, View, type ViewInstance } from "react-native";
-import Animated, { useAnimatedStyle, useReducedMotion } from "react-native-reanimated";
+import { I18nManager, Pressable, View, type ViewInstance } from "react-native";
+import Animated, { useAnimatedStyle, useDerivedValue, useReducedMotion, withTiming } from "react-native-reanimated";
 import { callLabel, fitHeaderWork, modelLabel, type TodoSize, todoWidth, type WorkOverflow } from "@/features/chat/duoActions";
 import { VoiceAvatarAnchor } from "@/features/voice/VoiceAvatarTransition";
 import { colorOf, lookOf } from "@/data/botLook";
 import type { Bot } from "@/link/types";
 import { type AvatarState, useBot, useCapability, useChat, usePart } from "@/state/hooks";
 import { usePrefs } from "@/state/prefs";
-import { BackdropLayer, BotAvatar, Glass, IconButton, ProviderIcon, radius, space, T, Tap, tint, useFaceMotion, useShape, useTheme } from "@/ui";
+import { BackdropLayer, BotAvatar, Glass, IconButton, ProviderIcon, radius, space, T, Tap, useFaceMotion, useShape, useTheme } from "@/ui";
 import { Pull, type PullPanel } from "@/ui/PullPanel";
 import { avatarMotion } from "@/ui/avatarRest";
 import { ChatAccent } from "@/ui/theme";
 import { BotTurn } from "@/ui/touchTargets";
-import { faceColors } from "../../../../desktop/src/shared/face";
+import { FACE_MOTION, faceColors } from "../../../../desktop/src/shared/face";
 import type { todoProgress } from "../../../link-host/session-todos";
 import { BotSwipe } from "./BotSwipe";
-import { faceChatColors, GLOW } from "./faceChat";
+import { faceChatColors } from "./faceChat";
 import { FlightTarget } from "./FaceFlight";
+import { useBotSidebar } from "@/features/home/BotSidebarContext";
 import { menuPanel } from "./FaceMenu";
 import { openFaceProfile } from "@/features/face/layout/beside";
 import { FACE_TOUCH as SIDE, useFaceType, useMoreContrast } from "./tokens";
@@ -44,25 +45,66 @@ export function useFaceLead(chatId: string): Bot | undefined {
   return useBot(project?.coordinator?.botId ?? chat?.botId);
 }
 
-/** The page under a chat: the wash, its glow at the top, and the bot's colors for everything on it. */
+/** Glass comes from the individual controls. The chat runs behind them, up to the safe edges. */
 export function FaceChatPage({ bot, bleed, children }: { bot?: Bot; /** The safe sides its holder keeps clear, which the color still fills. */ bleed?: { left: number; right: number }; children: ReactNode }) {
   const { colors, dark } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const face = useMemo(() => bot && faceColors(lookOf(bot), colorOf(bot)), [bot]);
   const contrast = useMoreContrast();
-  const accent = useMemo(() => (face ? faceChatColors(face, dark, contrast) : null), [face, dark, contrast]);
-  const [top, edge] = dark ? GLOW.dark : GLOW.light;
+  const accent = useMemo(() => (face ? faceChatColors(face, dark, colors.canvas, contrast) : null), [face, dark, colors.canvas, contrast]);
   return (
     <ChatAccent.Provider value={accent}>
       <View style={{ flex: 1 }}>
         <View pointerEvents="none" style={{ position: "absolute", top: 0, bottom: 0, left: -(bleed?.left ?? 0), right: -(bleed?.right ?? 0), backgroundColor: accent?.canvas ?? colors.canvas }}>
           {backdrop !== "clean" && <BackdropLayer backdrop={backdrop} />}
-          {face && <LinearGradient colors={[tint(face.fill, top), tint(face.fill, edge), tint(face.fill, 0)]} locations={[0, GLOW.at, 1]}
-            style={{ position: "absolute", top: 0, left: 0, right: 0, height: GLOW.height }} />}
         </View>
         {children}
       </View>
     </ChatAccent.Provider>
+  );
+}
+
+/** The transcript keeps its resting inset. Only these layers move, never the measured feed,
+ * the avatar mount (also the voice anchor) or the editor. The space either side of the text
+ * accommodates the small avatar at the leading edge, including in right-to-left layouts. */
+const CAPTION = 28;
+const MINI = 24;
+const INSET = 12;
+const LEAD = MINI + 6;
+function MainIdentity({ label, compact, children }: { label?: string; compact: boolean; children: ReactNode }) {
+  const { colors } = useTheme();
+  const type = useFaceType();
+  const still = useReducedMotion();
+  const [span, setSpan] = useState(0);
+  const direction = I18nManager?.isRTL ? -1 : 1;
+  const progress = useDerivedValue(() => still ? +compact : withTiming(+compact, { duration: FACE_MOTION.selection }));
+  const face = useAnimatedStyle(() => {
+    const t = progress.value;
+    const travel = label ? Math.max(0, (span - MINI) / 2 - INSET) : 0;
+    return { transform: [{ translateX: -direction * travel * Math.min(1, t * 1.45) }, { scale: 1 - t * (1 - MINI / SIDE) }] };
+  });
+  const glass = useAnimatedStyle(() => {
+    const lift = Math.max(0, (progress.value - 0.4) / 0.6);
+    const inset = (1 - lift) * LEAD / 2;
+    return { left: inset, right: inset, top: (1 - lift) * (SIDE + PILL_GAP), height: CAPTION + (SIDE - CAPTION) * lift };
+  });
+  const caption = useAnimatedStyle(() => {
+    const lift = Math.max(0, (progress.value - 0.4) / 0.6);
+    return { transform: [{ translateX: direction * LEAD * lift / 2 },
+      { translateY: -lift * ((SIDE + CAPTION) / 2 + PILL_GAP) }, { scale: 1 - lift * 0.05 }] };
+  });
+  return (
+    <View style={{ alignItems: "center", minWidth: SIDE, maxWidth: "100%" }}
+      onLayout={({ nativeEvent }) => setSpan(Math.round(nativeEvent.layout.width))}>
+      {!!label && <Animated.View pointerEvents="none" style={[{ position: "absolute" }, glass]}>
+        <Glass interactive style={{ flex: 1, borderRadius: radius.pill }} />
+      </Animated.View>}
+      <Animated.View style={face}>{children}</Animated.View>
+      {!!label && <Animated.View pointerEvents="none" style={[{ height: CAPTION, marginTop: PILL_GAP, justifyContent: "center",
+        maxWidth: "100%", paddingHorizontal: INSET + LEAD / 2 }, caption]}>
+        <T testID="face-identity" numberOfLines={1} ellipsizeMode="tail" style={type.label} color={colors.ink}>{label}</T>
+      </Animated.View>}
+    </View>
   );
 }
 
@@ -154,17 +196,21 @@ export type FaceChatHeaderProps = {
   /** A chat in a sheet: the sheet's own controls in the menu's place. */
   leading?: ReactNode;
   onHeight?: (height: number) => void;
+  /** Main chat only. Other conversations keep their own channel or thread title. */
+  identity?: { showNameAndRole: boolean; compact: boolean };
 };
 
-export function FaceChatHeader({ bot, title, onTitle, about, updates, background, state, active = true, docked, model, onModel, modelOpen, modelPanel, call, inBar, todos, agents, options, leading, onHeight }: FaceChatHeaderProps) {
+export function FaceChatHeader({ bot, title, onTitle, about, updates, background, state, active = true, docked, model, onModel, modelOpen, modelPanel, call, inBar, todos, agents, options, leading, onHeight, identity }: FaceChatHeaderProps) {
   const { colors } = useTheme();
   const { viewport } = useShape();
   const turn = useContext(BotTurn);
+  const sidebar = useBotSidebar();
   const still = !!useReducedMotion();
   const [open, show] = useState(false);
   const [width, setWidth] = useState(0);
   // A name beside the face, or a phone on its side, leaves no height for the large one.
-  const size = title || viewport.height < 500 ? SIDE : 60;
+  const size = identity || title || viewport.height < 500 ? SIDE : 60;
+  const labelText = identity?.showNameAndRole && bot ? chatIdentity(bot) : undefined;
   const avatar = useRef<ViewInstance>(null);
   const live = useFaceMotion(avatar, active && !open && !docked);
   // A reaction or an outcome is played in full, once. Whatever goes on is one small movement at a time.
@@ -177,7 +223,8 @@ export function FaceChatHeader({ bot, title, onTitle, about, updates, background
   const dial = inBar ? undefined : call;
   const callRoom = dial ? SIDE + space.xs : 0;
   // The face stays in the middle, so each side has half of what is left.
-  const room = Math.max(0, (width - 2 * space.md - size - (title ? NAME : 0)) / 2 - SIDE - space.xs - callRoom);
+  const center = labelText ? Math.max(200, size + NAME) : size + (title ? NAME : 0);
+  const room = Math.max(0, (width - 2 * space.md - center) / 2 - SIDE - space.xs - callRoom);
   const work = fitHeaderWork(room, 0, todos?.progress.fraction, !!agents);
   const x = turn?.x;
   const follow = useAnimatedStyle(() => ({ transform: [{ translateX: still || !x ? 0 : Math.max(-36, Math.min(36, x.value * 0.4)) }] }), [still, x]);
@@ -188,23 +235,25 @@ export function FaceChatHeader({ bot, title, onTitle, about, updates, background
       ...(turn ? [{ name: "next", label: "Next bot" }, { name: "previous", label: "Previous bot" }] : []),
     ];
     const act = (name: string) => name === "options" ? open?.() : turn?.step(name === "next" ? 1 : -1);
+    const image = (
+      <View ref={avatar} collapsable={false}>
+        <VoiceAvatarAnchor place="home" size={size}>
+          <FlightTarget bot={title || docked ? undefined : bot} state={state} colors={flight}>
+            {reacting ? <BotAvatar bot={bot} state={state} size={size} animated={live} still={!live} /> : <BotAvatar bot={bot} state={state} size={size} calm={live} />}
+          </FlightTarget>
+        </VoiceAvatarAnchor>
+      </View>
+    );
     return (
       <Animated.View style={[{ flexShrink: 1, minWidth: 0 }, under && { alignItems: "center" }, follow]}>
         <BotSwipe style={{ flexDirection: "row", alignItems: "center", minWidth: 0 }}>
-          <Tap feel="select" sink={0.94} testID="face-avatar" disabled={!bot} preserveOpacity
+          <Tap feel="select" sink={0.94} testID="face-avatar" style={identity ? { maxWidth: "100%", flexShrink: 1 } : undefined} disabled={!bot} preserveOpacity
             onPress={() => { if (active && bot) openFaceProfile(bot.id); }}
             onLongPress={open}
-            accessibilityLabel={[bot?.name ?? "Bot", title && "Lead of " + title, "profile"].filter(Boolean).join(", ")}
+            accessibilityLabel={[labelText || bot?.name || "Bot", title && "Lead of " + title, "profile"].filter(Boolean).join(", ")}
             accessibilityHint={open ? "Hold for chat options" : undefined}
             accessibilityActions={actions} onAccessibilityAction={({ nativeEvent }) => act(nativeEvent.actionName)}>
-            <View ref={avatar} collapsable={false}>
-              <VoiceAvatarAnchor place="home" size={size}>
-                {/* A face beside a channel's name, or on the voice dock, is not where a band flies to. */}
-                <FlightTarget bot={title || docked ? undefined : bot} state={state} colors={flight}>
-                  {reacting ? <BotAvatar bot={bot} state={state} size={size} animated={live} still={!live} /> : <BotAvatar bot={bot} state={state} size={size} calm={live} />}
-                </FlightTarget>
-              </VoiceAvatarAnchor>
-            </View>
+            {identity ? <MainIdentity label={labelText} compact={identity.compact}>{image}</MainIdentity> : image}
           </Tap>
           {!!title && (
             <Tap feel="select" sink={0.98} testID="face-title" onPress={onTitle ?? open} onLongPress={onTitle && open} disabled={!onTitle && !open} preserveOpacity
@@ -243,19 +292,21 @@ export function FaceChatHeader({ bot, title, onTitle, about, updates, background
   );
   // Both sides are as wide as the wider one, so what is in the middle is centered.
   // With a pill under the face, the buttons stay level with the face.
-  const side = { flexGrow: 1, flexBasis: 0, minWidth: SIDE + callRoom + (work.used ? work.used + space.xs : 0), flexDirection: "row", alignItems: "center", gap: space.xs, height: under ? Math.max(size, SIDE) : undefined } as const;
+  const side = { flexGrow: 1, flexBasis: 0, minWidth: SIDE + callRoom + (work.used ? work.used + space.xs : 0), flexDirection: "row", alignItems: "center", gap: space.xs, height: under || labelText ? Math.max(size, SIDE) : undefined } as const;
   return (
     <View pointerEvents="box-none"
       onLayout={({ nativeEvent: { layout } }) => { setWidth(Math.floor(layout.width)); onHeight?.(Math.ceil(layout.height)); }}
-      style={{ flexDirection: "row", alignItems: under ? "flex-start" : "center", minHeight: 50, paddingHorizontal: space.md, zIndex: 2 }}>
+      style={{ flexDirection: "row", alignItems: under || labelText ? "flex-start" : "center", minHeight: 50, paddingHorizontal: space.md, zIndex: 2 }}>
       <View pointerEvents="box-none" style={side}>
-        {(!!leading || !inBar) && (
+        {(!!leading || (!inBar && !sidebar?.beside)) && (
           <Glass interactive style={{ flexDirection: "row", borderRadius: radius.pill }}>
-            {leading ?? (
+            {leading ?? (sidebar ? (
+              <IconButton icon={PanelLeft} size={SIDE} label="Menu" accessibilityState={{ expanded: sidebar.shown }} onPress={sidebar.toggle} />
+            ) : (
               <Pull panel={() => menuPanel(show)}>
                 {(press) => <IconButton icon={Menu} size={SIDE} label="Menu" onPress={press} />}
               </Pull>
-            )}
+            ))}
           </Glass>
         )}
       </View>

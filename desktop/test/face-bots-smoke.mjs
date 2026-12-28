@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
-import { home } from "./welcome-helper.mjs";
+import { home, openPlace } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const shots = process.env.BOTKINS_FACE_SHOTS;
@@ -38,7 +38,8 @@ async function run(fill, body) {
   const ws = JSON.parse(readFileSync(file, "utf8"));
   Object.assign(ws, { chats: [], runs: [], tasks: [] });
   ws.settings.onboarded = true;
-ws.settings.aiSharing = "allow";
+  ws.settings.aiSharing = "allow";
+  ws.settings.appearance = { ...ws.settings.appearance, homeScreen: "faces" };
   fill(ws);
   writeFileSync(file, JSON.stringify(ws));
   const app = await _electron.launch({ args: ["."], env });
@@ -71,8 +72,7 @@ const shot = async (page, name) => {
   await theme(page, "light");
 };
 const openBots = async (page) => {
-  await page.getByRole("button", { name: "Menu", exact: true }).first().click();
-  await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Bots" }).click();
+  await openPlace(page, "Bots");
   const bots = page.getByRole("region", { name: "Bots", exact: true });
   await expect(bots).toBeVisible();
   return bots;
@@ -266,8 +266,9 @@ await run((ws) => {
   await expect(bots.getByRole("button", { name: "Move Bot 30 up" })).toBeFocused();
 });
 
-// The list as Home (Settings › Appearance): the one Home, in the faces' place.
+// Switch between Main, the list and Faces as Home (Settings › Appearance).
 await run((ws) => {
+  delete ws.settings.appearance.homeScreen;
   ws.bots = Array.from({ length: 30 }, (_, i) => makeBot(["b" + i, "Bot " + (i + 1), heads[i % heads.length], i % 2 ? "Research" : "Writing"]));
   ws.chats.push({ id: "main-b28", botId: "b28", title: "Main", time: now, established: true, main: true, messages: [] });
 }, async (page) => {
@@ -287,9 +288,9 @@ await run((ws) => {
     await expect(settings.getByRole("radiogroup", { name: "Home screen" }).getByRole("radio", { name })).toBeChecked();
   };
   const saved = () => page.evaluate(async () => (await window.botkins.snapshot()).settings.appearance.homeScreen);
-  await faces.waitFor();
+  await page.locator(".face-chat[data-home]").waitFor();
   assert.equal(await saved(), undefined, "nothing is kept until somebody chooses");
-  // Chosen while the Bots page is open over the faces: that page becomes Home, with nothing behind it.
+  // Chosen while the Bots page is open over Main: that page becomes Home, with nothing behind it.
   await openBots(page);
   await choose("Bots list");
   await expect.poll(saved).toBe("bots");
@@ -303,7 +304,7 @@ await run((ws) => {
   await shot(page, "home-list");
   // The menu has Bots once, as the way back, and no second row to the same page.
   assert.deepEqual(await rows(), PLACES);
-  await menu.getByRole("button", { name: "Bots" }).click();
+  await menu.getByRole("button", { name: "Bots", exact: true }).click();
   await expect(bots.getByRole("button", { name: "Back to Home" })).toHaveCount(0);
   await page.getByRole("button", { name: "Menu", exact: true }).first().click();
   await menu.getByRole("button", { name: "Channels" }).click();
@@ -311,7 +312,7 @@ await run((ws) => {
   await expect(channels).toBeVisible();
   assert.deepEqual(await rows(), PLACES);
   await shot(page, "home-list-menu");
-  await menu.getByRole("button", { name: "Bots" }).click();
+  await menu.getByRole("button", { name: "Bots", exact: true }).click();
   await expect(bots).toBeVisible();
   await page.getByRole("button", { name: "Menu", exact: true }).first().click();
   await menu.getByRole("button", { name: "Channels" }).click();

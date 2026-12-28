@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { carry, chatPage, editingOnly, faceLayout, INSPECTOR, place, right, settle, tabletopTyping, worksBeside } from "../src/features/face/layout/geometry";
 import type { WindowBox } from "../src/ui/duoLayout";
+import { sidebarLayout } from "../src/features/home/sidebarLayout";
 import { type Insets, type NativeFoldState, type Rect, shapeOf } from "../src/ui/shape";
 
 type Device = { id: string; family: string; w: number; h: number; layout: string; rail: "left" | "right" | "none"; hinge: [number, number, number, number] | null };
@@ -159,4 +160,34 @@ test("a phone on its side gives the keyboard's leftover height to the message bo
   assert.equal(editingOnly(faceLayout(windowOf(by("iosl"))), 220), true);
   assert.equal(editingOnly(faceLayout(windowOf(by("iosl"))), 0), false);
   assert.equal(editingOnly(faceLayout(windowOf(by("ios"))), 336), false);
+});
+
+test("the bot drawer and dock respect every safe rail and fold in both reading directions", () => {
+  for (const device of devices) for (const rtl of [false, true]) {
+    const box = windowOf(device);
+    const { usable, chat, fold } = faceLayout(box, undefined, rtl);
+    const { panel, dockable, push, width } = sidebarLayout(box, rtl);
+    assert.ok(inside(panel, chat), device.id);
+    if (fold) {
+      assert.equal(dockable, false);
+      assert.equal(push, 0);
+      assert.ok(!meets(panel, fold));
+    }
+    if (dockable) {
+      assert.ok(usable.width - width >= 360, device.id);
+      assert.equal(push, 0);
+    }
+  }
+});
+
+test("Home peeks on the cover, can dock upright and starts beside the chat on wide screens", () => {
+  const cover = sidebarLayout(windowOf({ w: 466, h: 678, rail: "right" }));
+  assert.deepEqual([cover.dockable, cover.push], [false, 329]);
+  const portrait = sidebarLayout(windowOf({ w: 669, h: 951 }));
+  assert.deepEqual([portrait.dockable, portrait.initial, portrait.width], [true, false, 288]);
+  for (const box of [windowOf({ w: 951, h: 669, rail: "right" }), windowOf({ w: 1366, h: 1024 })]) {
+    assert.equal(sidebarLayout(box).initial, true);
+    const work = sidebarLayout(box, false, true);
+    assert.deepEqual([work.dockable, work.push], [false, 0], "the work page gets the second column");
+  }
 });

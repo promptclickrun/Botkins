@@ -27,6 +27,7 @@ test("chat display and typing preferences use their defaults and preserve choice
     return prefs;
   }
   const defaults = (await restart()).useChatPrefs.getState();
+  assert.equal(defaults.showNameAndRole, true);
   assert.equal(defaults.showModelUsed, false);
   assert.equal(defaults.realtimeReactions, true);
   assert.equal(defaults.inboxPinView, "half");
@@ -37,9 +38,10 @@ test("chat display and typing preferences use their defaults and preserve choice
 
   // A pick is kept across restarts.
   const fresh = await restart();
-  fresh.setChatPrefs({ work: "off", showModelUsed: true, composerStyle: "compressed", keepKeyboardOpenAfterSend: true, inboxPinView: "full", realtimeReactions: false });
+  fresh.setChatPrefs({ showNameAndRole: false, work: "off", showModelUsed: true, composerStyle: "compressed", keepKeyboardOpenAfterSend: true, inboxPinView: "full", realtimeReactions: false });
   await Promise.resolve();
   const picked = (await restart()).useChatPrefs.getState();
+  assert.equal(picked.showNameAndRole, false);
   assert.equal(picked.realtimeReactions, false);
   assert.equal(picked.inboxPinView, "full");
   assert.equal(picked.composerStyle, "compressed");
@@ -51,6 +53,7 @@ test("chat display and typing preferences use their defaults and preserve choice
   // Saved without a pick, Steps and Thinking were defaults: Lines.
   stored = JSON.stringify({ steps: "show", thinking: "show", updates: true, foldFinishedSteps: true });
   const before = (await restart()).useChatPrefs.getState();
+  assert.equal(before.showNameAndRole, true);
   assert.equal(before.inboxPinView, "half");
   assert.equal(before.composerStyle, "full");
   assert.equal(before.keepKeyboardOpenAfterSend, false, "older installations get the new default");
@@ -82,7 +85,8 @@ test("chat display and typing preferences use their defaults and preserve choice
   // A saved Work in chat wins over a pair left beside it.
   stored = JSON.stringify({ work: "off", steps: "show", stepsPicked: true });
   assert.equal((await restart()).useChatPrefs.getState().work, "off");
-  stored = JSON.stringify({ work: "nonsense", inboxPinView: "unknown" });
+  stored = JSON.stringify({ work: "nonsense", inboxPinView: "unknown", showNameAndRole: "false" });
+  assert.equal((await restart()).useChatPrefs.getState().showNameAndRole, true);
   assert.equal((await restart()).useChatPrefs.getState().inboxPinView, "half");
   assert.equal((await restart()).useChatPrefs.getState().work, "lines");
 });

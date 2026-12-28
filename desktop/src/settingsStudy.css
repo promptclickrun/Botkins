@@ -81,17 +81,6 @@
     text-align: left;
   }
   & .set-person > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  & .set-initials {
-    display: grid;
-    place-items: center;
-    width: 34px;
-    height: 34px;
-    font-weight: 650;
-    font-size: var(--set-size);
-    border-radius: 50%;
-    background: var(--info-soft);
-    color: var(--info);
-  }
   & .set-pane {
     display: flex;
     flex-direction: column;

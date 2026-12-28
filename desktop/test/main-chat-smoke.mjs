@@ -12,7 +12,7 @@ import { openBoard } from "./spaces-helper.mjs";
 const { output } = await build({ logLevel: "error", build: { write: false } });
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 const errors = [];
-async function openApp(unified) {
+async function openApp(unified, primary = false) {
   const page = await browser.newPage({ viewport: { width: 1230, height: 820 }, reducedMotion: "reduce" });
   page.setDefaultTimeout(6000);
   page.on("pageerror", e => errors.push(e.stack?.slice(0, 400)));
@@ -75,12 +75,69 @@ async function openApp(unified) {
         notify();
       },
     }, { get: (o, k) => o[k] ?? (k.startsWith("on") || k.startsWith("subscribe") ? () => () => {} : async () => undefined) });
-  }, { settings: defaultSettings, unified });
+  }, { settings: primary ? defaultSettings : { ...defaultSettings, appearance: { ...defaultSettings.appearance, homeScreen: "faces" } }, unified });
   await page.goto("http://localhost/index.html");
   await expect(page).toHaveTitle("Botkins");
-  await page.locator(".face-home").waitFor();
+  await page.locator(primary ? ".face-chat[data-home]" : ".face-home").waitFor();
   assert.deepEqual(await page.evaluate(() => window.calls.filter(([name]) => name === "main")), [], "Home makes no chat");
   return page;
+}
+
+/** No preference: land on the primary's Main, never a more recent side thread. */
+async function primaryLanding() {
+  const page = await openApp(false, true);
+  const feed = page.locator(".face-chat .messages");
+  const caption = page.locator(".identity-caption");
+  const header = page.locator(".main-identity");
+  const input = page.getByRole("combobox", { name: "Message", exact: true });
+  await expect(feed).toContainText("In Main");
+  await expect(feed).not.toContainText("Not Main");
+  await expect(caption).toHaveText("Scout · Planner");
+  await expect(page.locator(".chat-with-list.face-chat")).toHaveCSS("background-image", "none");
+  await expect(page.locator(".composer-call, .composer .face-call")).toHaveAccessibleName("Start voice call");
+  await input.fill("A draft for Scout");
+  await page.evaluate(() => {
+    window.fixture.chats.find(chat => chat.main).messages = Array.from({length: 60}, (_, i) => ({
+      time: i + 1, role: i % 2 ? "assistant" : "user", text: "Line " + i,
+    }));
+    window.publish();
+  });
+  await expect(feed).toContainText("Line 59");
+  await expect.poll(() => feed.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await expect.poll(() => feed.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(10);
+  const bounds = () => page.locator(".messages,.composer-glass").evaluateAll(els => els.map(el => el.getBoundingClientRect().toJSON()));
+  const initial = await bounds();
+  await feed.hover();
+  await page.mouse.wheel(0, -640);
+  await expect(header).toHaveAttribute("data-compact", "true");
+  assert.deepEqual(await bounds(), initial);
+  await page.evaluate(() => {
+    window.fixture.bots = window.fixture.bots.map(bot => bot.id === "one"
+      ? { ...bot, role: "Chief of Staff and Director of Special Projects for the Executive Office" } : bot);
+    window.publish();
+  });
+  await expect(caption).toContainText("Executive Office");
+  for (const width of [320, 390, 480, 669, 681, 951, 1240]) {
+    await page.setViewportSize({ width, height: 790 });
+    await expect(input).toHaveValue("A draft for Scout");
+    await expect(header).toHaveAttribute("data-compact", "true");
+    assert.equal(await header.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const tools = el.parentElement.querySelector(".chathead-tools").getBoundingClientRect();
+      return rect.x >= 0 && rect.right <= tools.x && tools.right <= innerWidth;
+    }), true, "identity clears chat controls at " + width);
+  }
+  await page.locator(".to-latest").click();
+  await expect(header).not.toHaveAttribute("data-compact", "true");
+  await openPlace(page, "Settings");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("tab", {name: "Chat", exact: true}).click();
+  await settings.getByText("Show name and role", {exact: true}).first().click();
+  await expect(caption).toHaveCount(0);
+  await page.reload();
+  await expect(header).toBeVisible();
+  await expect(caption).toHaveCount(0);
+  await page.close();
 }
 
 async function afterCommand() {
@@ -192,6 +249,7 @@ async function exercise(mode) {
   }
   // A narrow window, and back through Home, with the turn still running.
   await page.setViewportSize({ width: 760, height: 560 });
+  await expect(page.locator(".bot-sidebar")).toHaveCount(0);
   await openBot(page, name);
   await expect(composer).toHaveValue("Next draft");
   await expect(messages).toContainText("Live answer continues");
@@ -373,6 +431,7 @@ async function defaultProject() {
 }
 
 try {
+  await primaryLanding();
   for (const source of ["selected", "unified", "feed"]) await recommendation(source);
   await afterCommand();
   await defaultProject();

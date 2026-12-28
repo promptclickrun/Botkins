@@ -26,7 +26,7 @@ const DOCK = {
   "dock.place": { type: "choice", values: DOCK_PLACES, about: "Where the dock sits: top, left, right, bottom-left or bottom-right. Choosing one moves it to the middle of that edge" },
 };
 const HOME = {
-  "appearance.homeScreen": { type: "choice", values: ["faces", "bots"], about: "What Home shows in the app's window: faces (your bots' faces) or bots (the Bots list)" },
+  "appearance.homeScreen": { type: "choice", values: ["primary", "faces", "bots"], about: "What Home shows in the app's window: primary (your primary bot's Main chat), faces (your bots' faces) or bots (the Bots list)" },
 };
 const preferences = Object.fromEntries(
   Object.entries(PREFERENCES)

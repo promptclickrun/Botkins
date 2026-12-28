@@ -2,7 +2,7 @@ import { MarkdownField, type MessageInput } from "./MarkdownField";
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { focusRequestOnArrowUp } from "./shared/composerStack";
 import { dropRecipe } from "./recipeStudio";
-import { ArrowUp, Square, BrainCircuit, ChevronDown, CornerUpRight, ListPlus, LoaderCircle, Paperclip, X, File, Folder, Quote, Sparkles, SquareTerminal, Target, Wrench, PencilLine } from "lucide-react";
+import { ArrowUp, Square, BrainCircuit, ChevronDown, CornerUpRight, ListPlus, LoaderCircle, Paperclip, Plus, X, File, Folder, Quote, Sparkles, SquareTerminal, Target, Wrench, PencilLine } from "lucide-react";
 import type { DraftAttachment } from "./draftStore";
 import { registerPdfDraft } from "./pdfSession";
 import { useAsk, useMenu } from "./Pages";
@@ -39,7 +39,7 @@ import {
   resolveCommandOptions,
   stripSlashRange,
 } from "./slashCommand";
-import { useComposerVoice } from "./ComposerVoice";
+import { CallButton, useComposerVoice } from "./ComposerVoice";
 import { OPEN_DIALOG, noFilesWhy, planPaste, takesLoosePaste, PASTE_MAX_FILES } from "./pasteAttach";
 import ProviderIcon, { hasProviderMark } from "./ProviderIcon";
 import { clicksGuarded, settleStopPhase, stopDisabled, stopPhaseTimer, type StopPhase } from "./composerStop";
@@ -79,6 +79,7 @@ type Props = {
   stop?: () => void;
   canUpload?: boolean;
   canVoice?: boolean;
+  mainChat?: boolean;
   above?: boolean;
   model?: string;
   /** The provider of that model, for the mark on the model button. */
@@ -137,6 +138,7 @@ export default function Composer({
   stop,
   canUpload = true,
   canVoice = true,
+  mainChat,
   above,
   model,
   modelProvider,
@@ -306,6 +308,7 @@ export default function Composer({
     return () => clearTimeout(t);
   }, [stopPhase]);
   // Enter guides an active reply. Queue explicitly saves a separate turn.
+  const callHere = mainChat && canVoice && !noVoice && !!chatId && !!botName && !side;
   const ready = !!draft.trim() || mentions.some(m => m.kind === "board") || files.length > 0;
   const noFiles = topicChannel ? "Channels take text only." : noFilesWhy({ textOnly, group: !!members?.length });
   function addFiles(list: DraftAttachment[]) {
@@ -660,6 +663,7 @@ export default function Composer({
       <Glass className="composer-glass" hidden={voice.docked}>
       <form
         className="composer"
+        data-idle={mainChat && !agent && !draft && !files.length && !mentions.length && !refs.length && !busy && !sending && !focused || undefined}
         // The voice dock (in `voice.strip`) stands in for the message box while live voice is on here.
         onSubmit={(e) => {
           e.preventDefault();
@@ -841,7 +845,7 @@ export default function Composer({
                 { label: "Draw a sketch", icon: PencilLine, disabled: files.length >= PASTE_MAX_FILES, run: () => setSketch(true) },
               ])}
             >
-              <Paperclip size={16} strokeWidth={2.2} aria-hidden="true" />
+              {mainChat ? <Plus size={20} strokeWidth={2} aria-hidden="true" /> : <Paperclip size={16} strokeWidth={2.2} aria-hidden="true" />}
             </button>
           )}
           {agent}
@@ -870,6 +874,7 @@ export default function Composer({
             }}
           >
             {canVoice && voice.mic}
+            {callHere && chatId && botName && <CallButton chatId={chatId} botName={botName} />}
             {busy && stop && !side && (
               <button
                 type="button"
@@ -892,7 +897,7 @@ export default function Composer({
                 <ChevronDown size={16} aria-hidden="true" />
               </button>
             )}
-            {(side || ready || !(busy && stop)) && (
+            {(side || ready || mentions.length > 0 || refs.length > 0 || sending || (!callHere && !(busy && stop))) && (
               <button
                 type="submit"
                 className="composer-send"

@@ -407,3 +407,37 @@
     animation: none;
   }
 }
+
+/* In a Main chat, the empty field shares a single glass row with Attach, Mic and Call.
+   The same editor stays mounted for focus, formatting, files, worker drafts and IME input. */
+.composer-shell .composer-glass.lg-glass:has(.composer[data-idle]) {
+  border-radius: 999px;
+}
+.composer-shell .composer[data-idle] {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  min-height: 52px;
+}
+.composer[data-idle] .composer-body { flex: 1 1 auto; padding: 0 4px; }
+.composer[data-idle] .composer-bar { display: contents; }
+.composer[data-idle] .composer-bar-gap { display: none; }
+.composer[data-idle] .composer-attach {
+  order: -1;
+  margin: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--hover);
+}
+.composer[data-idle] .composer-body > .composer-editor .author-field > textarea {
+  min-height: calc(1lh + 8px);
+  text-overflow: ellipsis;
+}
+.composer[data-idle] .format-toggle:not(:focus-visible) { opacity: 0; }
+.composer[data-idle] .authoring:hover .format-toggle,
+.composer[data-idle] .authoring:focus-within .format-toggle { opacity: 1; }
+@media (hover: none) {
+  .composer[data-idle] .authoring .format-toggle { opacity: 1; }
+}

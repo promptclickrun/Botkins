@@ -23,7 +23,8 @@ export function ComputerInUse() {
   const unified = useApp((state) => state.unified);
   const target = useApp(settingsTarget);
   const current = hosts.find((host) => host.id === target);
-  if (!current) return null;
+  // Keep the account at the top when there's no switch or connection problem to show.
+  if (!current || (hosts.length === 1 && current.state === "online")) return null;
   const manage = () => router.push("/settings/computers" as Href);
   const row = (many: boolean) => (
     <Row title={current.name} titleLines={2} subtitle={(unified ? "Settings change this computer. " : "") + LINK_WORDS[current.state]} subtitleLines={3}

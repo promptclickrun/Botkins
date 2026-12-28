@@ -91,7 +91,7 @@ async function connect(attempt: number, target: WatchVoiceTarget) {
   }
   if (!synced) throw new Error("Your computer can't be reached right now.");
   const picked = target.chatId ? state.parts.chats?.find((item) => item.id === target.chatId) : undefined;
-  if (target.chatId && (!picked || !watchTalkable(picked))) throw new Error("That chat can't take a Watch call. Pick another.");
+  if (target.chatId && (!picked || !watchTalkable(picked, state))) throw new Error("That chat can't take a Watch call. Pick another.");
   const bot = picked ? state.parts.bots?.find((item) => item.id === picked.botId && !item.hidden) : watchPrimaryOf(state);
   if (!bot) throw new Error(picked ? "That chat's Botkin is no longer available." : "Add a Botkin before starting a Watch call.");
   const provider = selectedLiveProvider(bot.id);

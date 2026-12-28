@@ -5,9 +5,9 @@
 // Where a person writes: cards above one glass pill. Compact, the pill is one row: Attach,
 // the field and the main button (Send, or Stop while the bot works). Once the
 // text wraps it expands: the text on top, and the controls in a
-// row under it. The call button and the model are in the chat's header. "/", "@" and "#" at the caret open a list of suggestions above it.
+// row under it. The model is in the header and Call fits in the idle Send slot. "/", "@" and "#" at the caret open a list of suggestions above it.
 import { MenuView } from "@react-native-menu/menu";
-import { ArrowUp, AtSign, Check, CircleAlert, FileText, Film, Lightbulb, Mic, Newspaper, Pause, Plus, Quote, Square, Target, X } from "lucide-react-native";
+import { ArrowUp, AtSign, Check, CircleAlert, FileText, Film, Lightbulb, Mic, Newspaper, Pause, Phone, Plus, Quote, Square, Target, X } from "lucide-react-native";
 import type { ImagePickerAsset } from "expo-image-picker";
 import { type StoreApi, useStore } from "zustand";
 import { type ComponentProps, type ComponentRef, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -454,6 +454,7 @@ export function ComposerWithDraft({ draft, onSend, ...props }: DraftProps) {
 export function Composer({
   chatId,
   coveredByDecision = false,
+  onCall,
   dictationHost,
   botId,
   group,
@@ -483,6 +484,7 @@ export function Composer({
 }: {
   chatId: string;
   coveredByDecision?: boolean;
+  onCall?: () => void;
   /** Present only while this thread is visible and has permission to use the mic. */
   dictationHost?: string;
   botId?: string;
@@ -950,8 +952,7 @@ export function Composer({
   const uploading = files.some((file) => file.status === "uploading");
   const ready = files.filter((file) => file.status === "done" && file.path);
   const empty = !value.trim() && ready.length === 0 && !pinned;
-  // The main button is Stop while a turn is under way and nothing is written, else Send. Calls have
-  // their own button in the header, and stopping a reply leaves a call on.
+  // A pending send or an active turn takes priority over a new call.
   const stop = mayStop && (working || !!pendingStop) && empty && files.length === 0;
   const sendDisabled = !stop && (empty || uploading);
   // While a reply runs, a tap sends the way Settings › Chat says; a hold on Send offers the others.
@@ -1050,7 +1051,11 @@ export function Composer({
       <Plus size={chrome.plusIcon} color={colors.ink2} strokeWidth={2} />
     </View>
   );
-  const sendButton = (
+  const sendButton = onCall && !focused && !stop && !files.length && !value && empty && !preview ? (
+    <SendButton chrome={chrome} onPress={onCall} disabled={false} tone="primary" testID="composer-call" accessibilityLabel="Start voice call">
+      <Phone size={chrome.icon - 2} color={sendInk} fill={sendInk} strokeWidth={2} />
+    </SendButton>
+  ) : (
     <SendButton
       chrome={chrome}
       held={offersDelivery}

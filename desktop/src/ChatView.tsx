@@ -141,6 +141,7 @@ import { pageBefore, transcript, useHistory, useRunDetails, useTranscriptIndex }
 import { keptUnread } from "./unread";
 import ContextDetails from "./ContextDetails";
 import { chatLine, runningApi, type CostRun } from "./shared/costMeter";
+import { chatIdentity } from "./shared/chatIdentity";
 import { BotAvatar, activityLabel, botActivity, chatActivity, useOutcome } from "./Avatar";
 import type { ChatDetails } from "./ChatSide";
 import { StudioReview } from "./desk/StudioReview";
@@ -592,6 +593,14 @@ function ChatViewBody({
     .filter((b): b is Bot => !!b);
   // A project's own chat is a group underneath: one agent per message, picked in the composer ("project-chat-v1").
   const group = !!chat.projectChat || !!chat.topicChannel || (chat.botIds?.length ?? 0) >= 2;
+  // Own Main replies already have a single identity at the top. Keep attribution for
+  // handoffs and deliveries even if they happen to come from the chat's own bot.
+  const handoffs = useMemo(() => {
+    const ids = new Set<string>();
+    if (chat.main) for (const m of chat.messages) if (m.from?.kind === "agent" && m.runId) ids.add(m.runId);
+    return ids;
+  }, [chat.main, chat.messages]);
+  const showSpeaker = (m: Message) => !chat.main || group || !!deliveryName(m) || !!(m.botId && m.botId !== bot.id) || !!(m.runId && handoffs.has(m.runId));
   // A one-bot thread with a name of its own ("New chat" is the name of one that has none yet).
   const threadName = !group && !chat.main && !!chat.title && chat.title !== "New chat";
   const mine = !state.team || !("me" in state.team) || chat.createdBy === state.team.me.memberId;
@@ -2041,6 +2050,7 @@ function ChatViewBody({
       onContextMenu={e => messageMenu(e, m, loadedFrom + index)}
     >
       {card ? null : m.role === "assistant" ? (
+        showSpeaker(m) &&
         <b className="speaker">
           <BotAvatar bot={state.bots.find((b) => b.id === m.botId) ?? bot} size={22} />
           <span className="speaker-name">{deliveryName(m) ?? (m.botId ? nameOf(m) : bot.name)}</span>
@@ -2422,7 +2432,7 @@ function ChatViewBody({
               </>
             ) : m.role === "assistant" ? (
               // Consecutive replies from one bot share its label: only the first of a run shows it.
-              !samePrevAssistant && (
+              !samePrevAssistant && showSpeaker(m) && (
                 <b className="speaker">
                   {(() => {
                     const who = group ? state.bots.find((b) => b.id === m.botId) : bot;
@@ -2534,13 +2544,18 @@ function ChatViewBody({
             ))}
           </span>
         ) : (() => {
-          // The chat header's face. Under Face's floating header it is larger and opens the profile.
-          const head = <BotAvatar bot={bot} state={face} size={faceHead ? chat.main ? 60 : 40 : 40} animated />;
+          // A single live face and a fixed resting inset. Releasing follow moves only the
+          // header layers, so a resize or a stream cannot move the line the person is reading.
+          const identity = chat.main && state.settings.showNameAndRole !== false ? chatIdentity(bot) : "";
+          const head = <BotAvatar bot={bot} state={face} size={faceHead && chat.main ? 44 : 40} animated />;
           const headLabel = chat.topicChannel || chat.projectChat ? chat.title + " channel" : bot.name + "’s profile";
           return faceHead ? (
-            <button type="button" className={"face-head-avatar" + (chat.main ? "" : " named")} data-face-anchor aria-label={headLabel} title={headLabel}
+            <button type="button" className={"face-head-avatar" + (chat.main ? " main-identity" : " named")}
+              data-face-anchor data-compact={chat.main && away || undefined} data-caption={!!identity || undefined}
+              aria-label={headLabel} title={identity || headLabel}
               onClick={(event) => faceHead.profile(event.currentTarget)}>
-              {head}
+              {chat.main ? <span className="identity-avatar">{head}</span> : head}
+              {identity && <span className="identity-caption" aria-hidden="true">{identity}</span>}
               {!chat.main && <span className="face-head-name" aria-hidden="true">{group || threadName ? chat.title : bot.name}</span>}
             </button>
           ) : head;
@@ -2763,7 +2778,7 @@ function ChatViewBody({
           )}
           {chat.messages.length === 0 && !timelineBusy && !pending.length && !group && (
             <div className="emptychat">
-              <BotAvatar bot={bot} state={face} size={136} />
+              {!chat.main && <BotAvatar bot={bot} state={face} size={136} />}
               <h2>{bot.name}</h2>
               <p>{helloLine(bot)}</p>
               <div className="starters">
@@ -2954,7 +2969,7 @@ function ChatViewBody({
           )}
           {busy && !timelineBusy && !group && hasText && showUpdates && !transcriptWindow.hasNewer && (
             <article className="assistant live">
-              {!(chat.messages.at(-1)?.role === "assistant" && chat.messages.at(-1)?.text) && (
+              {!chat.main && !(chat.messages.at(-1)?.role === "assistant" && chat.messages.at(-1)?.text) && (
                 <b className="speaker">
                   <BotAvatar bot={bot} state={activity} size={22} animated={false} />
                   <span className="speaker-name">{bot.name}</span>

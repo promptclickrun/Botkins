@@ -1,4 +1,5 @@
 import { controlFor, controlsOn } from "./controls";
+import { CATALOG_CAPABILITY } from "../market/catalog";
 import type { Href } from "expo-router";
 import { matchesSetting } from "./search";
 
@@ -33,42 +34,50 @@ export function modelPicker(scope: "global" | typeof modelScopes[number]["scope"
 
 /** `controls`: the settings on the page that this person sees, for search. `more`: a search named one of them, so the page opens with its More unfolded. */
 export type Destination = { key: string; title: string; href: Href; words: string; controls: readonly string[]; subtitle?: string; more?: boolean };
-export type Section = { label: string; rows: Destination[] };
+export type Section = { label: string; rows: Destination[]; home?: boolean };
 
-/** Hidden destinations never enter the search index. Only the first four sections appear on Home. */
+/** Hidden destinations never enter the search index. Only home sections appear outside search. */
 export function directory(a: Access): Section[] {
   const { owner } = a;
   const has = (cap: string) => a.capabilities.includes(cap);
   const voice = owner && has("voice-v1");
   const permissions = owner && a.access && has("permissions-v1");
   const sections: Section[] = [];
-  function group(label: string) {
+  function group(label: string, home = false) {
     const rows: Destination[] = [];
-    sections.push({ label, rows });
+    sections.push({ label, rows, home });
     return (key: string, title: string, href: Href, words = "", allowed = true) => {
       if (!allowed) return;
       const controls = controlsOn(key, a);
       rows.push({ key, title, href, controls, words: [words, ...controls].join(" ") });
     };
   }
-  // The four groups on Settings' first page: the same names, pages and order as the desktop's side list.
-  const intelligence = group("Intelligence");
+  const account = group("Account", true);
+  account("profile", "Your profile", "/profile", "botkins account name picture photo sign in identity", !a.hostedDemo);
+  account("usage", "Usage", "/settings/usage", "tokens cost history spend budget", owner);
+  account("limits", "Plans & limits", "/settings/limits", "subscription quota banked credits resets", owner);
+
+  const general = group("General", true);
+  general("notifications", "Notifications", "/settings/notifications", "alerts push replies requests live activities reminders mute silence", !a.hostedDemo);
+  general("appearance", "Appearance", "/settings/appearance", "app icon logo home screen start primary chat faces bots list black white theme accent dark light mode color backdrop background grid mesh font text size bigger larger smaller controls buttons motion animations avatar accessibility bubbles");
+  general("chat", "Chat", "/settings/chat", "conversations header avatar label messages emoji reactions steps thinking thoughts work updates tool calls rich cards markdown streaming default project new message typing return sends keep keyboard open after send composer style compressed full width timestamps show model used under each turn router", a.chat);
+  general("voice", "Voice", "/settings/voice", "speech microphone speak sound engine", owner);
+  general("haptics", "Haptics", "/settings", "vibration");
+
+  const apps = group("Apps", true);
+  apps("connectApps", "Connect apps", "/market/apps", "catalog connections integrations", a.tools && has(CATALOG_CAPABILITY));
+  apps("connections", "Apps & skills", "/settings/connections", "connections integrations", owner || a.tools || a.skills);
+
+  const intelligence = group("Intelligence", true);
   intelligence("models", "Models & thinking", "/settings/general", "general default reasoning effort slider fast", a.agents);
   intelligence("providers", "Model providers", "/models", "sign in api key copilot chatgpt claude codex openrouter refresh update cli", a.agents);
-  intelligence("usage", "Usage", "/settings/usage", "tokens cost history spend budget", owner);
-  const you = group("You");
-  you("appearance", "Appearance", "/settings/appearance", "app icon logo home screen start faces bots list black white theme accent dark light mode color backdrop background grid mesh font text size bigger larger smaller controls buttons motion animations avatar accessibility vibration haptics bubbles");
-  you("chat", "Chat", "/settings/chat", "conversations messages emoji reactions steps thinking thoughts work updates tool calls rich cards markdown streaming default project new message typing return sends keep keyboard open after send composer style compressed full width timestamps show model used under each turn router", a.chat);
-  you("voice", "Voice", "/settings/voice", "speech microphone speak sound engine", owner);
-  you("notifications", "Notifications", "/settings/notifications", "alerts push replies requests live activities reminders mute silence", !a.hostedDemo);
-  you("profile", "Your profile", "/profile", "botkins account name picture photo sign in identity", !a.hostedDemo);
-  const together = group("Bots and people");
+  const together = group("Bots and people", true);
   together("peopleHub", "Team & people", "/settings/people", "agents bots");
-  together("connections", "Apps & skills", "/settings/connections", "connections integrations", owner || a.tools || a.skills);
   together("security", "Permissions", "/settings/safety", "safety privacy");
-  const system = group("System");
+  const system = group("System", true);
   system("devices", "Devices", "/settings/devices", "phone");
   system("advanced", "Advanced", "/settings/advanced", "");
+  system("history", "Recent changes", "/settings/history", "undo");
 
   const models = group("Models & thinking");
   models("global", "Default model", modelPicker("global"), "global team default model reasoning effort", a.agents && a.manage);
@@ -84,7 +93,6 @@ export function directory(a: Access): Section[] {
   const routing = group("Botkins Router");
   routing("pool", "Model pool", "/models/router-pool", "routing tier", owner && has("model-router-v1"));
   routing("decision", "Decision model", "/models/decision", "project coordinator classifier sensitivity", owner && a.manage && has("decision-routing-v1"));
-  group("Usage")("limits", "Plans & limits", "/settings/limits", "subscription quota banked credits resets", owner);
   const look = group("Appearance");
   look("style", "Thinking style", "/settings/thinking-style", "coast current orbit slider");
   look("window", "Computer window", "/settings/window", "theme text", owner);
@@ -131,7 +139,6 @@ export function directory(a: Access): Section[] {
   advanced("about", "About", "/settings/about", "version update energy battery diagnostics");
   advanced("feedback", "Send feedback", "/settings/feedback", "bug issue report feature");
   group("Tools and context")("artifacts", "Claude artifacts", "/settings/claude-artifacts", "", owner && has("claude-artifacts-v1"));
-  group("Settings")("history", "Recent changes", "/settings/history", "undo");
   const about = group("About");
   about("diagnostics", "Diagnostics", "/settings/diagnostics", "push keys live activity");
   about("energy", "Energy readout", "/settings/energy", "battery");
@@ -169,7 +176,7 @@ export function allowsRoute(access: Access, name: string, scope?: string) {
 }
 
 export function settingsResults(pages: Section[], query: string): Section[] {
-  if (!query.trim()) return pages.slice(0, 4).filter(page => page.rows.length);
+  if (!query.trim()) return pages.filter(page => page.home && page.rows.length);
   const rows = pages.flatMap(page => page.rows.map(row => {
     const control = controlFor(row.controls, query);
     const named = !!control && control !== row.title;

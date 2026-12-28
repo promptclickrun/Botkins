@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { home } from "./welcome-helper.mjs";
+import { atHome, home, openPlace } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-channels-"));
@@ -91,11 +91,10 @@ try {
   await resize(1320, 900);
   await theme("light");
   await page.reload();
-  await page.locator(".face-home").waitFor();
+  await atHome(page);
 
   // One list: the project and the topic channel, latest first, each once.
-  await page.getByRole("button", { name: /menu/i }).first().click();
-  await page.getByRole("button", { name: "Channels", exact: true }).or(page.getByRole("menuitem", { name: "Channels" })).first().click();
+  await openPlace(page, "Channels");
   await page.locator(".channel-rows").waitFor();
   assert.deepEqual(await page.locator(".channel-row strong").allTextContents(), ["Website", "Launch week"]);
   await expect(row("Website")).toContainText("Glory and 2 more");

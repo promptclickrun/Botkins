@@ -29,6 +29,7 @@ const long = { timeout: 120000 };
 const file = join(dir, "data", "workspace.json");
 const ws = JSON.parse(readFileSync(file, "utf8"));
 ws.settings.onboarded = true;
+ws.settings.appearance = { ...ws.settings.appearance, homeScreen: "faces" };
 ws.settings.aiSharing = "allow";
 const now = Date.now();
 const chatOf = (botId, title, extra = {}) => {
@@ -342,9 +343,10 @@ try {
   await expect(title()).toHaveText("Plant list");
   await intact("the profile");
   await page.locator(".face-model").click();
-  await expect(title()).toHaveText("Model");
-  await expect(pane().locator(".model-picker")).toBeVisible();
-  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  // The picker now opens under the model button and leaves the active pane in place.
+  const model = page.getByRole("dialog", { name: "Model" });
+  await expect(model.locator(".mp-card")).toBeVisible();
+  await expect(title()).toHaveText("Plant list");
   await shot("03-model-light");
   await page.keyboard.press("Escape");
   await expect(title()).toHaveText("Plant list");
@@ -471,7 +473,15 @@ try {
   await expect(title()).toHaveText("plan");
   await expect(page.frameLocator(".work-item iframe").locator("h1")).toHaveText("Bed plan", long);
   await expect(pane().locator(".work-by")).toHaveCount(0);
-  await expect(pane().getByRole("group", { name: "Page size" })).toBeVisible();
+  // With the bot list beside the chat, the page can use its compact size menu.
+  const sizes = pane().getByRole("group", { name: "Page size" });
+  const sizeMenu = pane().getByRole("button", { name: /^Page size: / });
+  await expect(sizes.or(sizeMenu)).toBeVisible();
+  if (await sizeMenu.isVisible()) {
+    await sizeMenu.click();
+    await expect(page.getByRole("menu", { name: "Page size" })).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
   await shot("11-file-light");
   await sameChat("beside every kind of work");
 
@@ -488,15 +498,23 @@ try {
   const page_ = page.frameLocator(".work-pane .pane-rich iframe");
   await page_.locator("#note").evaluate((el) => (el.dataset.kept = "yes"));
   await page.locator(".face-model").click();
-  await expect(title()).toHaveText("Model");
-  await inPane("Close Model").click();
+  await expect(model).toBeVisible();
+  await expect(title()).toHaveText("Seed budget");
+  await page.keyboard.press("Escape");
+  await expect(model).toBeHidden();
   await expect(page_.locator("#note")).toHaveAttribute("data-kept", "yes");
 
   // ---- Small windows. Beside the chat at 720 by 500; a sheet one narrower; a page of its own one shorter.
   const layouts = async () => ({ at: await pane().getAttribute("data-layout"), panes: await pane().count(), dividers: await page.locator(".work-divider").count(), inert: await page.locator(".chat-main").evaluate((el) => el.inert) });
   const split = { at: "split", panes: 1, dividers: 1, inert: false };
+  // Release the sidebar's width before measuring exact chat breakpoints across the dock threshold.
+  await page.getByTitle("Hide sidebar", { exact: true }).click();
+  await expect(page.locator(".bot-sidebar")).toHaveCount(0);
+  await sameChat("after hiding the sidebar");
   await fit(1000, 700);
-  const ratio = (await paneWidth()) / 1000;
+  // The chat's ResizeObserver lays out the pane after the window reports its new width.
+  const restoredShare = () => expect.poll(async () => Math.abs((await paneWidth()) / 1000 - share)).toBeLessThan(0.01);
+  await restoredShare();
   for (let round = 0; round < 2; round++) {
     await fit(720, 500);
     await expect.poll(layouts).toEqual(split);
@@ -525,7 +543,7 @@ try {
   // Back in a large window it is beside the chat again, at the same share, with the same page.
   await fit(1000, 700);
   await expect.poll(layouts).toEqual(split);
-  assert.ok(Math.abs((await paneWidth()) / 1000 - ratio) < 0.01);
+  await restoredShare();
   await expect(page_.locator("#note")).toHaveAttribute("data-kept", "yes");
   await sameChat("after every size");
   // Closed while small, it stays closed when there is room again.

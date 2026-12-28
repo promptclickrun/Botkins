@@ -27,7 +27,7 @@ private struct BotkinShortcut: Widget {
         .containerBackground(.black, for: .widget)
     }
     .configurationDisplayName(destination == .home ? "My Botkin" : "Botkins Chat")
-    .description(destination == .home ? "Open your primary Botkin." : "Open your latest chat to type or dictate a message.")
+    .description(destination == .home ? "Open your primary Botkin." : "Type or dictate a message to your primary Botkin.")
     .supportedFamilies([.accessoryCircular, .accessoryCorner, .accessoryInline, .accessoryRectangular])
   }
 }

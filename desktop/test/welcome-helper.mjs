@@ -1,5 +1,5 @@
 // Fresh test workspaces open on the welcome screen. Smokes that start on Home mark the welcome done first.
-// A set-up workspace opens on Home, the roster of bots (src/face).
+// A set-up workspace opens on the primary Main chat, or the chosen roster (src/face).
 export async function skipWelcome(page) {
   await page.waitForFunction(() => !!window.botkins);
   await page.evaluate(async () => {
@@ -101,9 +101,9 @@ export async function home(app, login = "octocat") {
 
 // The roster in the window itself. While a face flies to its chat, an inert copy of Home lies over the
 // window (src/face/faceMotion.ts), with the same classes: it is not Home.
-const homeView = (page) => page.locator(".shell").locator(".face-home, .face-page-empty");
+const homeView = (page) => page.locator(".shell").locator(".face-chat[data-home], .face-home, .face-page-empty");
 
-/** Home as this window shows it: the roster of bots, or the page that offers a first bot. */
+/** Home as this window shows it, including the page that offers a first bot. */
 export const atHome = (page) => homeView(page).first().waitFor({ timeout: 30000 });
 
 /** Home, from wherever the window is: the menu has it everywhere else. */
@@ -112,19 +112,22 @@ export async function goHome(page) {
   await menuButton(page).waitFor({ timeout: 30000 });
   if (!(await homeView(page).count())) {
     await openMenu(page);
-    await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Back to Home" }).click();
+    await page.locator(".bot-sidebar").getByRole("button", { name: "Back to Home" }).click();
   }
   await atHome(page);
   return page;
 }
 
 const menuButton = (page) => page.locator(".shell").getByRole("button", { name: "Menu", exact: true });
-const openMenu = (page) => menuButton(page).click();
+async function openMenu(page) {
+  if (!await page.locator(".bot-sidebar").isVisible()) await menuButton(page).click();
+  await page.locator(".bot-sidebar").waitFor();
+}
 
 /** One of the menu's places: "Bots", "Channels", "Flows", "Marketplace" or "Settings". */
 export async function openPlace(page, name) {
   await openMenu(page);
-  await page.getByRole("dialog", { name: "Botkins" }).locator(".face-menu-row", { hasText: name }).click();
+  await page.locator(".bot-sidebar").locator(".face-menu-row", { hasText: name }).click();
 }
 
 /** Opens the first result search has under exactly this name: a place ("Tasks", "Wiki"), a chat, a bot or "New chat". */
@@ -142,14 +145,24 @@ const band = (page, name) => page.locator(".shell .face-band", { has: page.locat
 /** A bot's Main chat, from its band on Home. */
 export async function openBot(page, name) {
   await goHome(page);
-  await band(page, name).click();
+  if (await page.locator(".face-home").isVisible()) await band(page, name).click();
+  else {
+    await openMenu(page);
+    const bot = page.locator(".bot-sidebar-bot").filter({ hasText: name }).first();
+    await bot.click();
+    await page.locator(".face-head-avatar").getByText(name).or(page.getByRole("button", { name: name + "’s profile", exact: true })).first().waitFor();
+  }
   await page.locator(".face-chat .face-head").waitFor();
 }
 
 /** A bot's own page (its character, model, tools, memory and threads), from its profile on Home. */
 export async function openBotPage(page, name) {
   await goHome(page);
-  await band(page, name).click({ button: "right" });
+  if (await page.locator(".face-home").isVisible()) await band(page, name).click({ button: "right" });
+  else {
+    await openBot(page, name);
+    await page.locator(".face-head-avatar").click();
+  }
   await page.locator(".face-profile").getByRole("button", { name: "Bot page", exact: true }).click();
   await page.getByRole("region", { name, exact: true }).waitFor();
 }

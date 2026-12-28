@@ -17,7 +17,7 @@ import { syncedSwitches, syncedWork } from "./shared/workStory";
 import { detectClientTimeZone } from "./shared/timezones";
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import { Menu, UserPlus, X } from "lucide-react";
+import { PanelLeft, UserPlus, X } from "lucide-react";
 import CommandPalette from "./CommandPalette";
 import BotsPage from "./face/BotsPage";
 import ChannelPage, { channelColors } from "./face/ChannelPage";
@@ -25,7 +25,8 @@ import ChannelsPage from "./face/ChannelsPage";
 import { findChannel, type ChannelView } from "./shared/channel";
 import PrimaryNotice from "./face/PrimaryNotice";
 import "./face/faceParts.css";
-import { primaryKey } from "./primaryKept";
+import { keptText, onKept, parseKept, primaryKey } from "./primaryKept";
+import { homeMain, primaryFirst } from "./face/home";
 import { placeForOldLink, VIEW_TITLES, type OldLink } from "./shared/botSpace";
 import FaceHome, { type FaceEntry } from "./face/FaceHome";
 import FaceMenu, { type FacePlace } from "./face/FaceMenu";
@@ -129,9 +130,15 @@ import "./windowControls.css";
 startAppearance();
 followWindowControls(document.documentElement);
 const api = window.botkins;
+// Even with the sidebar open there must be room for a chat and its 720px split workspace.
+const wideWindow = window.matchMedia("(min-width: 1056px)");
+function onWidthChange(update: () => void) {
+  wideWindow.addEventListener("change", update);
+  return () => wideWindow.removeEventListener("change", update);
+}
 /** Where the first-run choice is kept for the window's session (src/SetupChoice.tsx). */
 const SETUP_KEY = "botkins.setupPath";
-// Home is the roster. The menu's five places are Bots, Channels, Flows ("Routines" here), Marketplace
+// Home opens the primary bot’s Main chat, unless the person chose a roster. The menu's five places are Bots, Channels, Flows ("Routines" here), Marketplace
 // ("Market") and Settings (over the window). The rest open from what owns them, a link or search. A
 // chat shows on Home, on Channels for a channel, or in its project's workspace.
 /** "Channel" is one channel's page, for the channel in `channelId`. */
@@ -296,23 +303,65 @@ function App() {
   }, [marketHostKey]);
   // Face (src/face): the menu sheet and the profile sheet, each with what opened it for focus.
   const [faceMenu, setFaceMenu] = useState<{ trigger: HTMLElement | null } | null>(null);
-  // The Face menu offers Pair a phone until this computer has a phone paired (src/face/FaceMenu.tsx).
-  const [facePairable, setFacePairable] = useState(false);
-  useEffect(() => {
-    if (!faceMenu || state?.remote?.using) return setFacePairable(false);
-    let live = true;
-    api.phoneLink()
-      .then((link) => live && setFacePairable(!link.managed && !link.locked && !link.devices.some((d) => (d.kind ?? "phone") === "phone")))
-      .catch(() => live && setFacePairable(false));
-    return () => { live = false; };
-  }, [faceMenu, state?.remote?.using, state?.phones?.revision]);
   const [faceProfile, setFaceProfile] = useState<{ botId: string; from: "home" | "chat"; trigger: HTMLElement | null } | null>(null);
   const [faceReturn, setFaceReturn] = useState<{ botId: string; n: number }>();
   const [openPage, setPage] = useState<Page>("Home");
   // The person may have the list of bots as Home (Settings › Appearance). It is then that one place, never a page over itself.
   const listHome = !!state?.bots.length && teamCan(state, "agents") && state.settings.appearance.homeScreen === "bots";
   const page = listHome && openPage === "Bots" ? "Home" : openPage;
-  const [chatId, setChatId] = useState("");
+  // The model providers, shared with the pickers and Settings (src/providers.ts); asked again when they change.
+  const { providers } = useProviders();
+  /** An onboarded person chose Not now on the signed-out welcome; lasts until the app restarts. */
+  const [later, setLater] = useState(false);
+  // The welcome shows on first launch and whenever no model provider that is on is connected. A workspace
+  // with chats predates it. A computer set up as a node host has finished setup without bots or a model
+  // provider, so it opens straight into the window. While the list loads, or every provider is still
+  // starting, nothing is known yet, so an onboarded person isn't shown the welcome in the meantime.
+  const isNodeHost = !!state?.nodeHost?.enabled && !state?.remote?.using;
+  const enabledProviders = providers?.filter((p) => p.enabled) ?? [];
+  const connectedProviders = enabledProviders.filter(isConnected);
+  // Setup finished on a paired phone counts here too: a bot made there and a provider that lists a
+  // chat model on this computer, not just a connected flag. It ends the first run once, in place.
+  const ownModels = useModelCatalog();
+  const phoneFinished = !!state && phoneFinishedSetup({ onboarded: !!state.settings.onboarded, remote: !!state.remote?.using, bots: state.bots.length, providers, models: ownModels.loading ? undefined : ownModels.models });
+  const onboarded = !!state && (!!state.settings.onboarded || isNodeHost || phoneFinished || state.chats.some(c => !c.main || c.messages.length > 0));
+  const settled = !!providers && !(enabledProviders.length > 0 && enabledProviders.every((p) => p.starting));
+  // A first launch opens on the choice of where the bots run (src/SetupChoice.tsx), unless the window
+  // already uses another computer or a team: their bots are already there.
+  const firstRun = !!state && !onboarded && !state.remote?.using && !memberTeam(state);
+  const welcome = !!state && (firstRun || (onboarded && !isNodeHost && settled && !connectedProviders.length && !later));
+  // The computer in use has sent nothing yet (it can't be reached, a different computer answered, or
+  // it no longer knows this one): the window says so in place of its pages, and offers the way back.
+  const using = state?.remote?.using;
+  const hostDown = !!state && !!using && using.state !== "online" && !state.bots.length && !state.chats.length;
+  const migrationPrompt = useMigrationPrompt(state?.profile);
+  const firstRunHere = useRef(false);
+  if (firstRun) firstRunHere.current = true;
+  const [profileId, setProfileId] = useState("");
+  const [selectedChat, setChatId] = useState("");
+  const savedPrimary = state && primaryKey(state);
+  const kept = useSyncExternalStore(onKept, () => savedPrimary ? keptText(savedPrimary) : "");
+  const roster = useMemo(() => state && teamCan(state, "agents") ? primaryFirst(state, rowBots(state)) : [],
+    [state?.bots, state?.sections, state?.settings.carouselOrder, state?.remote, state?.team]);
+  // Resolve Home while rendering, so the first frame and the live subscription both belong
+  // to the right chat. An explicit route always wins, including a link received during setup.
+  const atHome = page === "Home" && !selectedChat && !profileId;
+  const landing = state?.settings.aiSharing && atHome && !welcome && (!migrationPrompt.open || firstRunHere.current)
+    ? homeMain(state, roster[0], parseKept(kept)) : undefined;
+  const chatId = selectedChat || landing?.chatId || "";
+  const wide = useSyncExternalStore(onWidthChange, () => wideWindow.matches);
+  const [sidebarHidden, setSidebarHidden] = useState(false);
+  const splitMenu = !!chatId && wide && !sidebarHidden && !faceMenu;
+  // The Face menu offers Pair a phone until this computer has a phone paired (src/face/FaceMenu.tsx).
+  const [facePairable, setFacePairable] = useState(false);
+  useEffect(() => {
+    if ((!faceMenu && !splitMenu) || state?.remote?.using) return setFacePairable(false);
+    let live = true;
+    api.phoneLink()
+      .then((link) => live && setFacePairable(!link.managed && !link.locked && !link.devices.some((d) => (d.kind ?? "phone") === "phone")))
+      .catch(() => live && setFacePairable(false));
+    return () => { live = false; };
+  }, [splitMenu, faceMenu, state?.remote?.using, state?.phones?.revision]);
   const [trail, setTrail] = useState<Trail>();
   /** The chat that was open last: a new channel starts with its bot. */
   const lastChat = useRef("");
@@ -327,8 +376,6 @@ function App() {
   const [spaceId, setSpaceId] = useState("");
   const [spacePanelTarget, setSpacePanelTarget] = useState<{ spaceId: string; panel: string; n: number } | null>(null);
   const pendingSpaceRef = useRef<{ space: string; panel?: string } | null>(null);
-  /** The bot whose page is open, or "". */
-  const [profileId, setProfileId] = useState("");
   // Defer the main pane's route values so a press answers at once and heavy page content follows in
   // a low-priority commit.
   // When switching between chats, hold the previous thread rendered for up to 150 ms while the
@@ -419,13 +466,9 @@ function App() {
     setSettingsBot(botId);
     setModal("settings");
   }
-  // The model providers, shared with the pickers and Settings (src/providers.ts); asked again when they change.
-  const { providers } = useProviders();
   const [error, setError] = useState("");
   /** The first run's provider is connected: this computer's access is next (src/DeviceAccess.tsx). */
   const [accessStep, setAccessStep] = useState(false);
-  /** An onboarded person chose Not now on the signed-out welcome; lasts until the app restarts. */
-  const [later, setLater] = useState(false);
   /**
    * On a first launch, how the person chose to use Botkins here (src/SetupChoice.tsx); "" until they
    * choose. Kept for the window's session, so a reload stays on the step it was on.
@@ -453,8 +496,8 @@ function App() {
   // What waits on the person, bot by bot (src/shared/faceAttention.ts).
   const queueDay = useInboxDay();
   const dismissals = useDismissals(state, queueDay);
-  const attention = useMemo(() => (state ? attentionOf(state, rowBots(state), undefined, dismissals.hides) : undefined),
-    [queueDay, dismissals.hides, state?.requests, state?.tasks, state?.workflowRuns, state?.chats, state?.runs, state?.board, state?.bots, state?.sections, state?.settings.carouselOrder, state?.team, state?.remote, state?.inboxMembers]);
+  const attention = useMemo(() => (state ? attentionOf(state, roster, undefined, dismissals.hides) : undefined),
+    [queueDay, dismissals.hides, state?.requests, state?.tasks, state?.workflowRuns, state?.chats, state?.runs, state?.board, roster, state?.inboxMembers]);
   const [attentionTarget, setAttentionTarget] = useState<{ key: string; n: number }>();
   const [todoSheet, setTodoSheet] = useState(false);
   // Where Tasks opens: an optional task/epic id or project filter (src/Tasks.tsx).
@@ -551,6 +594,27 @@ function App() {
       try { localStorage.setItem(visitKey(host, chat.botId), chat.id); } catch { /* storage unavailable */ }
     }
   }, [chat, host]);
+  // Some computers don't include an unused Main in the snapshot. Ask once, then let sync
+  // supply it. Never navigate in the continuation: a notification or a click may have won.
+  const missingMain = landing?.chatId === "" ? landing.botId : undefined;
+  const selection = state && inboxSession(state);
+  const [missingFailed, setMissingFailed] = useState("");
+  useEffect(() => {
+    setMissingFailed("");
+    if (!missingMain) return;
+    let current = true;
+    void api.mainChat(missingMain).then(async id => {
+      if (!current) return;
+      const next = await api.snapshot();
+      if (!current || selection !== inboxSession(next)) return;
+      receiveSnapshot(next);
+      const bot = next.bots.find(bot => bot.id === missingMain);
+      if (!bot || !id || mainOf(next, bot)?.id !== id) setMissingFailed(missingMain);
+    }).catch(error => {
+      if (current) { setMissingFailed(missingMain); fail(error); }
+    });
+    return () => { current = false; };
+  }, [missingMain, selection]);
   // A new chat nobody wrote in is archived when the person leaves it (src/emptyChat.ts). Only a
   // chat left on the same computer counts: after a switch, the id belongs to the other one.
   const lastShown = useRef({ host, id: "" });
@@ -627,7 +691,7 @@ function App() {
     const who = profileId || (at?.main ? at.botId : "");
     const spot = profileId && !at ? spotOf(profileId) : undefined;
     const label = (spot?.view && VIEW_TITLES[spot.view]) || (page === "Channel" && !at && !profileId && findChannel(channelId, state?.projects ?? [], state?.chats ?? [], state?.bots ?? [])?.title) || (who && state?.bots.find((b) => b.id === who)?.name) || at?.title || (PAGE_NAMES[page] ?? placeLabel(page as Place));
-    return page === "Home" && !chatId && !profileId ? undefined : { page, chatId: at ? chatId : "", profileId, spot, ...(page === "Channel" && { channelId }), label, from: trail };
+    return atHome ? undefined : { page, chatId: at ? chatId : "", profileId, spot, ...(page === "Channel" && { channelId }), label, from: trail };
   }
   /** The trail for what opens next. Opening something already on the trail goes back to it, so links never build a loop. */
   function trailTo(next: { page: Page; chatId?: string; profileId?: string; channelId?: string }): Trail | undefined {
@@ -1216,6 +1280,7 @@ function App() {
         stop={teamCan(state!, "chats", "control") ? () => void api.stop(key).catch(fail) : undefined}
         canUpload={teamCan(state!, "chats", "upload")}
         canVoice={teamCan(state!, "chats", "voice")}
+        mainChat={!!chat.main && !chat.hostDispatch}
         botName={topicChannel ? chat.title : isGroupChat ? "The group" : (agent ?? target).name}
         botLook={(agent ?? target).look}
         botVoice={(agent ?? target).voice}
@@ -1239,36 +1304,15 @@ function App() {
       </>
     );
   }
-  // The welcome shows on first launch and whenever no model provider that is on is connected. A workspace
-  // with chats predates it. A computer set up as a node host has finished setup without bots or a model
-  // provider, so it opens straight into the window. While the list loads, or every provider is still
-  // starting, nothing is known yet, so an onboarded person isn't shown the welcome in the meantime.
-  const isNodeHost = !!state?.nodeHost?.enabled && !state?.remote?.using;
-  const enabledProviders = providers?.filter((p) => p.enabled) ?? [];
-  const connectedProviders = enabledProviders.filter(isConnected);
-  // Setup finished on a paired phone counts here too: a bot made there and a provider that lists a
-  // chat model on this computer, not just a connected flag. It ends the first run once, in place.
-  const ownModels = useModelCatalog();
-  const phoneFinished = !!state && phoneFinishedSetup({ onboarded: !!state.settings.onboarded, remote: !!state.remote?.using, bots: state.bots.length, providers, models: ownModels.loading ? undefined : ownModels.models });
-  const onboarded = !!state && (!!state.settings.onboarded || isNodeHost || phoneFinished || state.chats.some(c => !c.main || c.messages.length > 0));
-  const settled = !!providers && !(enabledProviders.length > 0 && enabledProviders.every((p) => p.starting));
-  // A first launch opens on the choice of where the bots run (src/SetupChoice.tsx), unless the window
-  // already uses another computer or a team: their bots are already there.
-  const firstRun = !!state && !onboarded && !state.remote?.using && !memberTeam(state);
-  const welcome = !!state && (firstRun || (onboarded && !isNodeHost && settled && !connectedProviders.length && !later));
-  // The computer in use has sent nothing yet (it can't be reached, a different computer answered, or
-  // it no longer knows this one): the window says so in place of its pages, and offers the way back.
-  const using = state?.remote?.using;
-  const hostDown = !!state && !!using && using.state !== "online" && !state.bots.length && !state.chats.length;
   useEffect(() => {
     if (welcome) setModal("");
   }, [welcome]);
-  // The phone already opened the first chat there; here the window just opens on the bot, once.
+  // The phone already opened the first chat there. Home resolves it like any other launch.
   const phoneDone = useRef(false);
   useEffect(() => {
     if (!phoneFinished || phoneDone.current) return;
     phoneDone.current = true;
-    void api.setPreferences({ onboarded: true }).then(() => mainChat(state!.bots[0].id), () => (phoneDone.current = false)).catch(() => {});
+    void api.setPreferences({ onboarded: true }).catch(() => { phoneDone.current = false; });
   }, [phoneFinished]);
   // With Spaces, Today is a space; without them (another computer, an older Botkins) there are no space pages.
   const spaces = !!state && hasSpaces(state);
@@ -1287,7 +1331,6 @@ function App() {
       else nav("Home");
     }
   }, [spaces, page, spaceId, !!openedSpace]);
-  const migrationPrompt = useMigrationPrompt(state?.profile);
   // Goals > Following up: send changes queued on this device to their own host once it is back.
   useFollowingSync(state);
   // The actions the pages call, each one function for the life of the window (it calls the newest
@@ -1313,8 +1356,6 @@ function App() {
   // A person in their first run was offered a profile on that very screen. The prompt for an
   // installation that already has bots would otherwise take the window the moment the first bot is
   // made, before its chat: it waits for another launch, and nothing about the profile is decided here.
-  const firstRunHere = useRef(false);
-  if (firstRun) firstRunHere.current = true;
   if (!state) return <main>{error ? error : <LoadingGrid launch delay={0} label="Opening Botkins" caption="Opening Botkins…" />}</main>;
   // Before anything else, once: may AI providers receive what this person shares? What the launch was for
   // (a notification, a link) is already set behind it and shows as soon as it is answered.
@@ -1362,8 +1403,7 @@ function App() {
         created={async (id, after) => {
           receiveSnapshot(await api.snapshot());
           if (id && after?.setUp && proactiveTeam) return botPage(id, true);
-          // Face: setup ends by revealing Home, the new bot on the full stage; a tap opens its Main
-          // (Face spec, Person → primary bot).
+          // Setup ends in the primary bot’s Main chat.
           nav("Home");
         }}
       />
@@ -1391,9 +1431,7 @@ function App() {
   const canCreateBot = teamCan(state, "agents", "create");
   const canChat = teamCan(state, "agents", "chat");
   const canStart = teamCan(state, "chats", "create");
-  // Face (src/face): Home is a portrait of the team, a chat wears its bot's color (a channel its
-  // Lead's) under a floating header, and every other place wears the one page frame.
-  const roster = canViewAgents ? rowBots(state) : [];
+
   const faceDark = () => document.documentElement.dataset.mode === "dark";
   const faceColorsOf = (b: Bot) => faceColors(lookOf(b), colorOf(b));
   // The model's family mark at the header's trailing edge; pressing it sets this chat's model.
@@ -1458,7 +1496,7 @@ function App() {
   };
   // Back to Home: the chat's face returns to its band, and the band gets focus.
   const faceGoHome = () => {
-    if (!deferredBot) return nav("Home");
+    if (!deferredBot || !listHome && state.settings.appearance.homeScreen !== "faces") return nav("Home");
     const b = deferredBot;
     // The list has no band to fly to: its row gets the focus.
     const from = listHome ? null : document.querySelector<HTMLElement>(".face-chat [data-face-anchor] .bot-avatar");
@@ -1469,8 +1507,9 @@ function App() {
     nav("Home");
   };
   const faceFrame = { menu: (trigger: HTMLElement) => setFaceMenu({ trigger }), back: { label: backTo, go: goBack } };
-  const menuButton = <button type="button" className="face-round face-menu-button" aria-label="Menu" title="Menu" aria-haspopup="dialog"
-    onClick={(e) => setFaceMenu({ trigger: e.currentTarget })}><Menu size={20} aria-hidden="true" /></button>;
+  const menuButton = <button type="button" className="face-round face-menu-button" aria-label="Menu" title={splitMenu ? "Hide sidebar" : "Menu"}
+    aria-haspopup={wide ? undefined : "dialog"} aria-expanded={splitMenu || !!faceMenu}
+    onClick={(e) => wide ? setSidebarHidden(!sidebarHidden) : setFaceMenu({ trigger: e.currentTarget })}><PanelLeft size={20} aria-hidden="true" /></button>;
   const placeAllowed = (place: string): boolean => {
     // The Market adds apps, bots and skills: whoever may manage plugins sees it.
     if (place === "Market") return teamCan(state, "plugins") || teamCan(state, "skills") || teamCan(state, "mcp") || teamCan(state, "agents", "create");
@@ -1632,8 +1671,8 @@ function App() {
       workspace={host}
       faceHead={{
         menu: menuButton,
-        // The call sits left of the model. Its start runs in the message box, where its checks and notes are.
-        mark: <>{canChat && !c.hostDispatch && teamCan(state, "chats", "voice") && <CallButton chatId={c.id} botName={b.name} />}{faceMark(c, b)}</>,
+        // Main keeps the call beside dictation, with its checks and notes.
+        mark: <>{!c.main && canChat && !c.hostDispatch && teamCan(state, "chats", "voice") && <CallButton chatId={c.id} botName={b.name} />}{faceMark(c, b)}</>,
         profile: (from) => inChannel(c) ? openChannel(c.id) : setFaceProfile({ botId: b.id, from: "chat", trigger: from }),
         waiting: c.main ? {
           count: waitingCount(elsewhere(attention?.attentionFor(b.id) ?? [], c.id), waitingBots((id) => attention?.attentionFor(id) ?? [], roster, b.id), state.settings.notifications?.routines !== false),
@@ -1662,7 +1701,7 @@ function App() {
           return v;
         })
       }
-      composer={canChat ? composer(c.id, c.projectChat ? "Message the channel…" : messagePlaceholder) : null}
+      composer={canChat ? composer(c.id, c.projectChat ? "Message the channel…" : c.main ? "Ask " + b.name + "…" : messagePlaceholder) : null}
       openChat={(id, index) => open(id, index)}
       openFreshChat={(id) => openNew(id)}
       messageTarget={messageTarget?.chatId === c.id ? messageTarget : undefined}
@@ -1682,6 +1721,8 @@ function App() {
       <BotsPage state={state} actions={actions} entry={(b) => faceEntry(b, Date.now())} open={faceMain} manage={(b, trigger) => setFaceProfile({ botId: b.id, from: "home", trigger })}
         {...(deferredPage === "Home" && { home: true, focusBot: faceReturn?.botId, focusKey: faceReturn?.n })} />
     );
+    if (deferredPage === "Home" && missingMain && missingFailed !== missingMain)
+      return <FacePage title="Home" quiet back={false}><LoadingGrid label="Opening Main chat" /></FacePage>;
     if (deferredPage === "Home") return roster.length ? (
       <FaceHome
         entries={roster.map((b) => faceEntry(b, Date.now()))}
@@ -1755,6 +1796,31 @@ function App() {
     );
     return <FacePage title="Tasks" wide><div className="face-parts"><TasksPage state={state} target={taskTarget} openChat={(id) => open(id)} fail={fail} /></div></FacePage>;
   };
+  const menu = (splitMenu || faceMenu) && (
+    <FaceMenu
+      places={{
+        ...(canViewAgents && { Bots: () => (listHome ? faceGoHome() : goPlace("Bots")) }),
+        ...(placeAllowed("Channels") && { Channels: () => goPlace("Channels") }),
+        ...(placeAllowed("Routines") && { Flows: () => goPlace("Routines") }),
+        ...(placeAllowed("Market") && { Marketplace: () => goPlace("Market") }),
+        Settings: () => settings("Overview"),
+      } satisfies Partial<Record<FacePlace, () => void>>}
+      notes={settingsBadge ? { Settings: settingsBadge } : undefined}
+      search={() => setPalette(true)}
+      home={listHome || atHome ? undefined : () => nav("Home")}
+      pair={facePairable ? () => settings("phone:pair") : undefined}
+      state={state}
+      inline={splitMenu}
+      roster={roster}
+      waiting={id => attention?.attentionFor(id).length ?? 0}
+      selected={deferredChat?.botId}
+      openBot={faceMain}
+      create={canCreateBot ? actions.addBot : undefined}
+      apps={placeAllowed("Market") && teamCan(state, "mcp") ? () => settings("Connect apps") : undefined}
+      close={splitMenu ? () => setSidebarHidden(true) : () => setFaceMenu(null)}
+      returnFocus={faceMenu?.trigger}
+    />
+  );
   return (
     <AvatarAnimations enabled={state.settings.appearance.avatarAnimations !== false}>
     <ModelPickerState.Provider value={state}>
@@ -1762,6 +1828,7 @@ function App() {
     <OpenWorkerChat.Provider value={workerOpen}>
     <BackdropLayer backdrop={backdropOf(state.settings.appearance.backdrop)} />
     <div data-page={deferredProfileBot ? "Profile" : deferredChat ? "Chat" : deferredPage} className="shell" inert={modal === "settings"}>
+      {splitMenu && menu}
       <main>
         {!hostDown && <HostBanner state={state} pairAgain={() => settings("Computers")} />}
         {(hostRequests.length > 0 || hostDismissed.length > 0) && (
@@ -1801,7 +1868,7 @@ function App() {
             <WorkerChat key={openWorkerRow.threadId ?? openWorkerRow.id} state={state} row={openWorkerRow} menu={menuButton} back={() => setWorker(undefined)} open={openWorker} />
           </div>
         ) : deferredChat && deferredBot ? (
-          <div className="chat-with-list face-chat" style={faceVars(chatColors(deferredChat, deferredBot))}>
+          <div className="chat-with-list face-chat" data-home={!!landing && deferredChat.id === landing.chatId || undefined} style={faceVars(chatColors(deferredChat, deferredBot))}>
             <FaceEscape home={deferredChat.main ? faceGoHome : goBack} />
             {chatView(deferredChat, deferredBot)}
           </div>
@@ -1834,22 +1901,7 @@ function App() {
       </main>
       {!hostDown && canViewAgents && <PrimaryNotice key={primaryKey(state)} storageKey={primaryKey(state)} state={state} show={!deferredChat && !deferredProfileBot && (deferredPage === "Home" || deferredPage === "Bots")} fail={fail} />}
       {/* An open app is a modal dialog, so the menu it opens is drawn inside it. */}
-      {faceMenu && createPortal(
-        <FaceMenu
-          places={{
-            ...(canViewAgents && { Bots: () => (listHome ? faceGoHome() : goPlace("Bots")) }),
-            ...(placeAllowed("Channels") && { Channels: () => goPlace("Channels") }),
-            ...(placeAllowed("Routines") && { Flows: () => goPlace("Routines") }),
-            ...(placeAllowed("Market") && { Marketplace: () => goPlace("Market") }),
-            Settings: () => settings("Overview"),
-          } satisfies Partial<Record<FacePlace, () => void>>}
-          notes={settingsBadge ? { Settings: settingsBadge } : undefined}
-          search={() => setPalette(true)}
-          home={listHome || (deferredPage === "Home" && !deferredChat && !deferredProfileBot) ? undefined : deferredChat?.main ? faceGoHome : () => nav("Home")}
-          pair={facePairable ? () => settings("phone:pair") : undefined}
-          close={() => setFaceMenu(null)}
-          returnFocus={faceMenu.trigger}
-        />, faceMenu.trigger?.closest("dialog[open]") ?? document.body)}
+      {faceMenu && createPortal(menu, faceMenu.trigger?.closest("dialog[open]") ?? document.body)}
       {faceProfile && (() => {
         const b = state.bots.find((x) => x.id === faceProfile.botId);
         if (!b) return null;

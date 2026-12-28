@@ -77,4 +77,21 @@ test("Menu is in the header, or in the Touch Bar once the system has put it ther
   shape = { hasWorkRail: false, viewport: { height: 951 } };
   await act(async () => screen.root.update(el(FaceMenuButton)));
   assert.equal(header().length, 1);
+
+  // Settings shares this rail. Its Close action only leaves the page after the system accepts it.
+  let placed = false;
+  const close = { label: "Close settings", onPlaced: (on: boolean) => { placed = on; }, run: () => opened.push("closed") };
+  await act(async () => screen.root.update(el(FaceMenuButton, { close })));
+  assert.equal(placed, false);
+  shape = { hasWorkRail: true, viewport: { height: 678 } };
+  await act(async () => screen.root.update(el(FaceMenuButton, { close })));
+  assert.deepEqual(bar().actions.map((item: { key: string }) => item.key), ["close", "menu"]);
+  await act(async () => bar().onReady(false));
+  assert.equal(placed, false);
+  await act(async () => bar().onReady(true));
+  assert.equal(placed, true);
+  await act(async () => bar().pick("close"));
+  assert.deepEqual(opened.splice(0), ["closed"]);
+  await act(async () => bar().onReady(false));
+  assert.equal(placed, false);
 });

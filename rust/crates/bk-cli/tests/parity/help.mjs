@@ -13,7 +13,7 @@ const DOCK = [
   ["dock.place", "top | left | right | bottom-left | bottom-right", "Where the dock sits; choosing one moves it to the middle of that edge"],
 ].map(([key, takes, about]) => "  " + key.padEnd(34) + about + "\n" + " ".repeat(36) + "takes: " + takes + "\n").join("");
 // So is the Home screen, which follows the avatar animations.
-const HOME = "  " + "appearance.homeScreen".padEnd(34) + "What Home shows in the app's window: your bots' faces, or the Bots list\n" + " ".repeat(36) + "takes: faces | bots\n";
+const HOME = "  " + "appearance.homeScreen".padEnd(34) + "What Home shows in the app's window: your primary bot's Main chat, your bots' faces, or the Bots list\n" + " ".repeat(36) + "takes: primary | faces | bots\n";
 const WORKER_STATUS = "STATUS is working, waiting on you, waiting for review, waiting for another task, queued, finished, failed or stopped. TIME is how long it worked. The time a task waited isn't in it.";
 // Delegated cards in this host use the existing chat responses. These two
 // commands let a person find the right request and answer a simple question.

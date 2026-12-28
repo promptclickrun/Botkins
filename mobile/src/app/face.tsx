@@ -1,10 +1,11 @@
-// Home: where the app opens, as the bands of faces or the list of bots (Settings › Appearance). Without a
-// bot to show yet, the first steps, with the Face menu. Before anything came from the computer, how the
-// connection is.
+// Keep Home on the root route. The current primary's Main chat follows sync here, without a
+// navigation effect that could replace a deep link or a conversation opened over Home.
 import { Stack } from "expo-router";
+import { usePrimary } from "@/features/bots/primary";
 import BotsPage from "@/features/bots/BotsPage";
 import FaceConnecting, { HomeLink } from "@/features/face/FaceConnecting";
 import FaceHome from "@/features/face/FaceHome";
+import BotHome from "@/features/home/BotHome";
 import Home from "@/features/home/Home";
 import { homeBots } from "@/features/home/homeBot";
 import { useWorkAccess } from "@/features/home/useWorkAccess";
@@ -15,10 +16,16 @@ import { useTheme } from "@/ui";
 export default function FaceScreen() {
   const ready = useReady();
   const access = useWorkAccess();
-  const list = usePrefs((prefs) => prefs.homeScreen === "bots");
+  const { status } = usePrimary();
+  const screen = usePrefs((prefs) => prefs.homeScreen);
   const { dark } = useTheme();
   if (!homeBots(useBots(), access).length) return ready ? <Home /> : <FaceConnecting />;
-  if (!list) return <><FaceHome /><HomeLink /></>;
-  // The bands' own clock color stays with the screen after them, so the list says its own.
-  return <><Stack.Screen options={{ statusBarStyle: dark ? "light" : "dark" }} /><BotsPage /></>;
+  if (screen === "faces") return <><FaceHome /><HomeLink /></>;
+  // If a known primary is offline or gone, the list offers the existing recovery flow.
+  const list = screen === "bots" || status?.kind === "away" || status?.kind === "missing";
+  // The bands' clock color stays with this route when someone changes their Home screen.
+  return <>
+    <Stack.Screen options={{ statusBarStyle: dark ? "light" : "dark" }} />
+    {list ? <BotsPage /> : <BotHome landing />}
+  </>;
 }

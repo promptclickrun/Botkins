@@ -6,8 +6,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { act, createContext, createElement as el, type ReactNode } from "react";
-import { FACE_BANDS, faceColors, mix } from "../../desktop/src/shared/face";
-import { canPickModel, faceChatColors, GLOW, neighbor, threadTitle } from "../src/features/face/faceChat";
+import { FACE_BANDS, faceColors } from "../../desktop/src/shared/face";
+import { canPickModel, faceChatColors, neighbor, threadTitle } from "../src/features/face/faceChat";
 import { turnRelease } from "../src/features/chat/messageSwipe";
 import { contrast, THEMES } from "../src/ui/themes";
 import { screenSwipeOptions } from "../src/ui/edgeSwipe";
@@ -23,11 +23,11 @@ function load({ height = 844, touch = 44, motion = true, state = {} as Record<st
   // Each press of Menu asks for the panel, which says when it is shown (tests/pull-panel.test.ts).
   const menus: ((shown: boolean) => void)[] = [];
   const module = phoneModule("../src/features/face/FaceChatHeader", {
-    "expo-linear-gradient": { LinearGradient: "Gradient" },
+    "@/features/home/BotSidebarContext": { useBotSidebar: () => null },
     "expo-router": { router: { push: (to: string) => pushed.push(to) } },
     "lucide-react-native": { ListChecks: "ListChecks", Menu: "MenuIcon", Phone: "Phone", PhoneOff: "PhoneOff", Sparkles: "Sparkles", Users: "Users" },
     "react-native": { View: "View", Pressable: "Pressable", Keyboard: { dismiss() {} } },
-    "react-native-reanimated": { __esModule: true, default: { View: "AnimatedView" }, useReducedMotion: () => !motion, useAnimatedStyle: (style: () => object) => style() },
+    "react-native-reanimated": { __esModule: true, default: { View: "AnimatedView" }, useReducedMotion: () => !motion, withTiming: (x: number) => x, useDerivedValue: (read: () => number) => ({value: read()}), useAnimatedStyle: (style: () => object) => style() },
     "@/features/voice/VoiceAvatarTransition": { VoiceAvatarAnchor: "Anchor" },
     "@/data/botLook": { lookOf: (b: typeof bot) => b.look, colorOf: () => "#888888" },
     "@/state/prefs": { usePrefs: () => "clean" },
@@ -76,6 +76,36 @@ test("the header is a menu, the bot's face and the model's mark, each a full tou
   assert.equal(small.root.root.findByType("Avatar").props.size, 48, "smaller on a phone on its side");
   assert.equal(small.root.root.findByProps({ label: "Menu" }).props.size, 48, "Android's own least target");
   assert.equal(small.root.root.findAllByProps({ testID: "face-model" }).length, 0, "no mark until the chat is there");
+});
+
+test("the same main face joins the optional glass name when reading, with a steady layout", async t => {
+  for (const motion of [false, true]) {
+    const { FaceChatHeader } = load({ motion });
+    const header = (compact: boolean, showNameAndRole: boolean, role = "Chief of Staff") => el(FaceChatHeader, {
+      bot: { ...bot, role }, identity: { compact, showNameAndRole }, model, onModel() {},
+    });
+    const screen = await mount(header(false, true));
+    t.after(screen.unmount);
+    const tree = screen.root.root;
+    const avatar = tree.findByType("Avatar");
+    const label = () => tree.findByProps({ testID: "face-identity" });
+    assert.equal(label().props.children, "Glory · Chief of Staff");
+    assert.equal(label().props.numberOfLines, 1);
+    const size = () => tree.findAllByType("AnimatedView").find(el => el.props.style?.transform?.some((entry: {scale?: number}) => entry.scale))?.props.style.transform[1].scale;
+    assert.equal(size(), 1);
+    await act(async () => screen.root.update(header(true, true)));
+    assert.equal(tree.findByType("Avatar"), avatar);
+    assert.equal(size() * avatar.props.size, 24);
+    assert.equal(label().props.children, "Glory · Chief of Staff");
+    await act(async () => screen.root.update(header(true, true, " ")));
+    assert.equal(label().props.children, "Glory");
+    for (const compact of [true, false]) {
+      await act(async () => screen.root.update(header(compact, false)));
+      assert.equal(tree.findAllByProps({ testID: "face-identity" }).length, 0);
+      assert.equal(tree.findByType("Avatar"), avatar);
+      assert.equal(tree.findByProps({ testID: "face-avatar" }).props.accessibilityLabel, "Glory, profile");
+    }
+  }
 });
 
 test("a channel shows its Lead and its name, and the name edits the channel", async t => {
@@ -248,15 +278,15 @@ test("the bot's color stays readable in every theme, light and dark, for the kit
   const kit = Object.keys(FACE_BANDS).map((head) => faceColors({ head, palette: "original" }, "#888888"));
   const custom = ["#000000", "#ffffff", "#808080", "#ff0000", "#00ff00", "#0000ff", "#ffff00", "#b45432"].map((shell) => faceColors({ head: "x", palette: "custom" }, shell));
   for (const face of [...kit, ...custom]) for (const theme of THEMES) for (const dark of [false, true]) {
-    const chat = faceChatColors(face, dark);
     const colors = dark ? theme.dark : theme.light;
+    const chat = faceChatColors(face, dark, colors.canvas);
     const said = `${face.fill} ${theme.id} ${dark ? "dark" : "light"}`;
     assert.ok(contrast(chat.onBubble, chat.bubble) >= 4.5, "bubble " + said);
     assert.ok(contrast(chat.onSend, chat.send) >= 4.5, "Send " + said);
     if (!dark) assert.equal(chat.onSend, "#ffffff", "a white icon in light");
     assert.ok(contrast(colors.ink, chat.top) >= 7, "ink at the top " + said);
-    const under = mix(chat.canvas, face.fill, (dark ? GLOW.dark : GLOW.light)[1]);
-    for (const bg of [chat.canvas, under]) assert.ok(contrast(colors.muted, bg) >= 4.4, "quiet text " + said);
+    assert.equal(chat.top, colors.canvas, "no accent over the header " + said);
+    assert.equal(chat.canvas, colors.canvas);
   }
 });
 
@@ -268,7 +298,7 @@ test("a chat's colors reach everything drawn in it, one theme object at a time",
     "@/state/prefs": { usePrefs: (pick: (p: object) => unknown) => pick(prefs) },
   });
   const Probe = () => { seen.push(theme.useTheme()); return null; };
-  const chat = faceChatColors(faceColors(bot.look, "#888888"), false);
+  const chat = faceChatColors(faceColors(bot.look, "#888888"), false, THEMES[0].light.canvas);
   const screen = await mount(el("Screen", null, el(Probe), el(theme.ChatAccent.Provider, { value: chat }, el(Probe), el(Probe))));
   t.after(screen.unmount);
   const [plain, first, second] = seen;

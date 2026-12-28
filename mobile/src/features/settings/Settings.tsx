@@ -2,7 +2,7 @@ import { router } from "expo-router";
 import {
   AudioLines, Bell, BookOpen, Boxes, BrainCircuit, Bug, ChartColumn, Clock3, Cpu, FlaskConical, GitBranch, HardDrive, ImagePlus,
   Info, KeyRound, Layers, LibraryBig, MapPin, MessageCircle, MonitorCog, MonitorSmartphone, MoonStar, Palette, Puzzle,
-  Radio, Route, ShieldCheck, SlidersHorizontal, Smartphone, Store, UserRound, Users, UsersRound, Watch, Webhook, Wrench,
+  Radio, Route, Search, SearchX, ShieldCheck, SlidersHorizontal, Smartphone, Store, UserRound, Users, UsersRound, Watch, Webhook, Wrench, X,
   type LucideIcon,
 } from "lucide-react-native";
 import { useState } from "react";
@@ -13,20 +13,24 @@ import { useHooksStore } from "@/features/hooks/data";
 import { defaultProviderOf, describeChoice } from "@/features/models/shared";
 import { hasProviderUpdate } from "@/features/models/providerSummary";
 import { FaceMenuButton } from "@/features/face/FaceMenuButton";
+import { MEASURE } from "@/features/face/layout/geometry";
+import { leaveFacePage } from "@/features/face/navigation";
+import { PersonBadge } from "@/features/chat/PersonBadge";
 import { useGeofencePrefs } from "@/state/geofencePrefs";
 import { useBots, usePart, useProviders, useSettings, useSkills } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { usePrefs } from "@/state/prefs";
-import { useProfile } from "@/state/profile";
 import { usePush } from "@/state/push";
 import { useApp } from "@/state/store";
-import { Button, Group, IconButton, Label, LiquidSearchField, Page, Row, space, T, themeById, useShape, useTheme } from "@/ui";
+import { Button, Group, IconButton, Label, LiquidSearchField, Page, Row, space, T, useShape, useTheme } from "@/ui";
+import { changeAppearance } from "./changes";
 import { ComputerInUse } from "./ComputerInUse";
 import { type Destination, destinations, directory, hrefOf, settingsResults } from "./directory";
 import { fleetSummary } from "./fleet";
 import { OMP_MIGRATED_NOTICE } from "../../../../desktop/src/shared/harness";
 import { useSettingsAccess } from "./SettingsGate";
 import { useFleetHosts, useFleetUpdates } from "./useFleet";
+import { useProfilePerson } from "./useProfilePerson";
 
 export const APPROVAL_SHORT: Record<Preferences["approval"], string> = { ask: "Ask every time", read: "Reading", assisted: "Model decides", all: "Everything" };
 
@@ -41,21 +45,34 @@ const icons: Record<string, LucideIcon> = {
 
 type Summaries = Record<string, string | undefined>;
 
-export function DirectoryRows({ rows, summaries = {} }: { rows: Destination[]; summaries?: Summaries }) {
+function ProfileRow({ row }: { row: Destination }) {
+  const person = useProfilePerson(row.title);
+  return <Row leading={<PersonBadge size={42} person={person} />}
+    title={person.name} subtitle={person.subtitle} titleLines={0} subtitleLines={0} chevron onPress={() => router.push(hrefOf(row))} />;
+}
+
+function HapticsRow() {
+  const haptics = usePrefs(s => s.haptics);
+  return <Row title="Haptics" toggled={haptics} onToggle={next => changeAppearance({ haptics: next })} />;
+}
+
+export function DirectoryRows({ rows, summaries = {}, home = false }: { rows: Destination[]; summaries?: Summaries; home?: boolean }) {
   const { width: windowWidth, fontScale } = useWindowDimensions();
   const shape = useShape();
-  const width = windowWidth - shape.left - shape.right - (shape.margins.marginRight ?? 0);
+  const width = Math.min(MEASURE, windowWidth - shape.left - shape.right - (shape.margins.marginRight ?? 0));
   const { colors, type } = useTheme();
   if (!rows.length) return null;
   return (
-    <Group inset={space.lg + 20 + space.md}>
+    <Group inset={home ? space.lg : space.lg + 20 + space.md}>
       {rows.map(row => {
+        if (row.key === "haptics") return <HapticsRow key={row.key} />;
+        if (row.key === "profile" && home) return <ProfileRow key={row.key} row={row} />;
         const Icon = icons[row.key] ?? SlidersHorizontal;
-        const title = row.key === "profile" && !row.subtitle ? summaries.name || row.title : row.title;
+        const title = row.title;
         const value = summaries[row.key];
         const inline = value && !row.subtitle && (title.length + value.length) * type.callout.fontSize * fontScale * 0.6 < width - 175;
         return <Row key={row.key} title={title} titleLines={0} subtitleLines={0} subtitle={row.subtitle ?? (inline ? undefined : value)}
-          leading={<Icon size={20} color={colors.muted} strokeWidth={1.9} />}
+          leading={!home && <Icon size={20} color={colors.muted} strokeWidth={1.9} />}
           value={inline ? value : undefined} chevron onPress={() => router.push(hrefOf(row))} />;
       })}
     </Group>
@@ -81,15 +98,16 @@ function useFleetSummary() {
 
 export default function Settings() {
   const access = useSettingsAccess();
+  const shape = useShape();
+  const [closeInRail, setCloseInRail] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
   const [query, setQuery] = useState("");
   const searching = !!query.trim();
   const pages = directory(access);
   const found = settingsResults(pages, query);
   const settings = useSettings();
   const team = usePart("team");
-  const profile = useProfile(s => s.session);
   const mode = usePrefs(s => s.mode);
-  const { themeId } = useTheme();
   const push = usePush(s => s.status === "on" ? "On" : s.status === "off" ? (s.wanted ? "Pending" : "Off") : undefined);
   const meta = usePart("meta");
   const providers = useProviders(access.agents);
@@ -99,28 +117,33 @@ export default function Settings() {
   const requests = access.owner && team && "requests" in team ? team.requests.length : 0;
   const bots = useBots().filter(bot => !bot.hostId || bot.hostId === meta?.serverId);
   const summary: Summaries = {
-    name: profile?.name, profile: profile?.email || (meta?.you?.kind === "member" ? "Member" : access.owner ? "Owner" : undefined),
     models: settings?.model && describeChoice(settings.model, models, defaultProviderOf(providers)).name,
     providers: updates ? `${updates} update${updates === 1 ? "" : "s"}` : providers && `${providers.filter(p => p.connected && p.enabled).length} connected`,
     router: settings?.router?.enabled && settings.router.pool?.length ? "On" : "Off",
-    appearance: `${mode === "system" ? "System" : mode === "dark" ? "Dark" : "Light"} · ${themeById(themeId).name}`,
+    appearance: mode === "system" ? "System" : mode === "dark" ? "Dark" : "Light",
     notifications: access.owner && access.quiet && settings?.notifications?.quietHours?.enabled ? "Quiet hours" : push,
     peopleHub: requests ? `${requests} pending` : access.agents ? `${bots.length} bot${bots.length === 1 ? "" : "s"}` : undefined,
     security: access.owner && settings?.approval ? APPROVAL_SHORT[settings.approval] : undefined, devices,
   };
   const submit = () => {
     const first = found[0]?.rows[0];
-    if (searching && first) router.push(hrefOf(first));
+    if (searching && first && first.key !== "haptics") router.push(hrefOf(first));
   };
   return (
-    <Page destination title="Settings" leading={<FaceMenuButton variant="soft" />} keyboard viewKey={query}
-      actions={<IconButton icon={Clock3} size={44} label="Recent changes" onPress={() => router.push("/settings/history")} />}
-      pinned={<LiquidSearchField value={query} onChangeText={setQuery} placeholder="Search settings" onSubmit={submit} />}>
+    <Page destination title="Settings" leading={<FaceMenuButton variant="glass" close={{ label: "Close settings", run: leaveFacePage, onPlaced: setCloseInRail }} />} keyboard viewKey={query}
+      contentStyle={{ maxWidth: MEASURE + shape.left + shape.right, alignSelf: "center", width: "100%" }}
+      actions={<>
+        <IconButton icon={showSearch ? SearchX : Search} size={48} variant="glass" label={showSearch ? "Close search" : "Search settings"}
+          onPress={() => { setQuery(""); setShowSearch(!showSearch); }} />
+        {!closeInRail && <IconButton icon={X} size={48} variant="glass" label="Close settings" onPress={leaveFacePage} />}
+      </>}
+      pinned={showSearch && <LiquidSearchField autoFocus value={query} onChangeText={setQuery} placeholder="Search settings" onSubmit={submit}
+        style={{ maxWidth: MEASURE - 2 * space.xl, alignSelf: "center", width: "100%" }} />}>
       {!searching && <ComputerInUse />}
       {!searching && access.owner && <MigrationNotice />}
       {found.map(section => <View key={section.label}>
-        <Label>{section.label}</Label>
-        <DirectoryRows rows={section.rows} summaries={searching ? undefined : summary} />
+        {section.label !== "Account" && <T variant="subhead" color="muted" accessibilityRole="header" style={{ marginStart: space.lg, marginBottom: space.sm }}>{section.label}</T>}
+        <DirectoryRows rows={section.rows} summaries={searching ? undefined : summary} home={!searching} />
       </View>)}
       {!found.length && <View style={{ alignItems: "center", gap: space.sm, paddingTop: space.lg }}>
         <T center color="muted">No settings found</T>

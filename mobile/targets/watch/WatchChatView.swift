@@ -4,6 +4,8 @@ import WatchKit
 struct ChatPage: View {
   @EnvironmentObject private var session: WatchSession
   @Bindable var thread: WatchThread
+  @State private var readingHistory = false
+  @AppStorage("chat.showNameAndRole") private var showNameAndRole = true
 
   private var chat: WatchChat? {
     guard let chat = session.snapshot.chat, chat.id == thread.chatId, chat.botId == thread.bot.id else { return nil }
@@ -13,7 +15,20 @@ struct ChatPage: View {
   var body: some View {
     let bot = session.snapshot.botFor(thread.bot.id) ?? thread.bot
     VStack(spacing: 4) {
-      Conversation(chat: chat, loading: thread.chatId != nil && chat == nil)
+      Conversation(chat: chat, loading: thread.chatId != nil && chat == nil, headerHeight: showNameAndRole ? 54 : 44,
+                   readingHistory: $readingHistory)
+        .overlay(alignment: .top) {
+          Button { session.closeChat() } label: {
+            ChatIdentity(bot: bot, compact: readingHistory, showLabel: showNameAndRole,
+                         thinking: chat?.activity.isEmpty == false, visible: !thread.composing)
+              .frame(minWidth: 44, minHeight: 44, alignment: .top)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .disabled(thread.sending)
+          .accessibilityLabel("Back to \(bot.name)")
+          .accessibilityHint("Open the bot, then swipe up for recent chats and header settings.")
+        }
       if thread.sending && !thread.composing {
         ProgressView("Sending…").font(.caption2)
       }
@@ -23,14 +38,9 @@ struct ChatPage: View {
           thread.compose(dictation: false)
         }
         Spacer(minLength: 2)
-        Button { session.closeChat() } label: {
-          AnimatedFace(look: bot.look, size: 42, state: chat?.activity.isEmpty == false ? "thinking" : "idle",
-                       visible: !thread.composing)
-            .frame(width: 44, height: 44)
-            .contentShape(Circle())
+        WatchAction(icon: "phone.fill", label: "Call \(bot.name)") {
+          session.startVoice(chatId: thread.chatId)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Back to \(bot.name)")
         Spacer(minLength: 2)
         WatchAction(icon: "mic.fill", label: "Dictate a message") { dictate() }
       }
@@ -63,6 +73,57 @@ struct ChatPage: View {
         guard session.thread === thread, thread.acceptDictation(text) else { return }
         session.sendMessage(thread)
       }
+    }
+  }
+}
+
+/// Keep the scroll view in place while the floating identity folds into one line.
+private struct ChatIdentity: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  let bot: WatchBot
+  let compact: Bool
+  let showLabel: Bool
+  let thinking: Bool
+  let visible: Bool
+
+  private var label: some View {
+    let nameOnly = bot.role.isEmpty || bot.role.localizedCaseInsensitiveCompare(bot.name) == .orderedSame
+    return Text(nameOnly ? bot.name : "\(bot.name) · \(bot.role)")
+      .font(.caption2.weight(.semibold))
+      .lineLimit(1)
+      .minimumScaleFactor(0.85)
+  }
+
+  var body: some View {
+    Group {
+      if compact {
+        HStack(spacing: 4) {
+          BotkinFace(look: bot.look, size: 20)
+          if showLabel { label }
+        }
+        .padding(.horizontal, showLabel ? 7 : 4).padding(.vertical, 3)
+        .modifier(ChatGlass())
+      } else {
+        VStack(spacing: -2) {
+          AnimatedFace(look: bot.look, size: showLabel ? 30 : 40, state: thinking ? "thinking" : "idle", visible: visible)
+            .zIndex(1)
+          if showLabel {
+            label.padding(.horizontal, 8).padding(.vertical, 3).modifier(ChatGlass())
+          }
+        }
+      }
+    }
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: compact)
+  }
+}
+
+private struct ChatGlass: ViewModifier {
+  func body(content: Content) -> some View {
+    if #available(watchOS 26.0, *) {
+      content.glassEffect(.regular, in: Capsule())
+    } else {
+      content.background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 0.6))
     }
   }
 }
@@ -115,9 +176,19 @@ struct Conversation: View {
   @EnvironmentObject private var session: WatchSession
   let chat: WatchChat?
   let loading: Bool
+  let headerHeight: CGFloat
+  @Binding var readingHistory: Bool
   @State private var waiting = true
 
+  init(chat: WatchChat?, loading: Bool, headerHeight: CGFloat = 0, readingHistory: Binding<Bool> = .constant(false)) {
+    self.chat = chat
+    self.loading = loading
+    self.headerHeight = headerHeight
+    _readingHistory = readingHistory
+  }
+
   var body: some View {
+    let tracksHeader = headerHeight > 0
     ScrollViewReader { scroll in
       ScrollView {
         LazyVStack(spacing: 5) {
@@ -144,8 +215,14 @@ struct Conversation: View {
           Color.clear.frame(height: 1).id("bottom")
         }
         .padding(.horizontal, 2)
+        .padding(.top, headerHeight)
       }
       .defaultScrollAnchor(.bottom, for: .initialOffset)
+      .onScrollGeometryChange(for: Bool.self) { geometry in
+        tracksHeader && geometry.contentSize.height - geometry.visibleRect.maxY > 12
+      } action: { _, reading in
+        readingHistory = reading
+      }
       .task(id: loading) {
         guard loading else { return }
         waiting = true

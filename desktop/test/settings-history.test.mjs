@@ -15,8 +15,8 @@ test("Undo checks host and current value and writes only the one display field",
 
 test("the Home screen can be undone the first time too, when the computer has kept no choice yet", () => {
   const change = preferenceChange("a", settings, { appearance: { homeScreen: "bots" } });
-  assert.deepEqual([change.label, change.before], ["Home screen", "faces"]);
-  assert.deepEqual(undoPatch(change, "a", { appearance: { homeScreen: "bots" } }), { appearance: { homeScreen: "faces" } });
+  assert.deepEqual([change.label, change.before], ["Home screen", "primary"]);
+  assert.deepEqual(undoPatch(change, "a", { appearance: { homeScreen: "bots" } }), { appearance: { homeScreen: "primary" } });
   assert.equal(preferenceChange("a", settings, { appearance: { homeScreen: "carousel" } }), undefined);
 });
 

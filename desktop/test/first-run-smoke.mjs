@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { allowSharing, openBot, openPlace, setUpHere, signedInAs, stubModels, passAccess } from "./welcome-helper.mjs";
+import { allowSharing, openPlace, setUpHere, signedInAs, stubModels, passAccess } from "./welcome-helper.mjs";
 import { freePort } from "./free-port.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "botkins-first-run-"));
@@ -172,8 +172,11 @@ try {
   assert.deepEqual((await snapshot()).bots, [], "nothing is made until the person asks");
 
   await button("Add 2 bots").click();
-  // The third step is Home itself, with a band for each of the bots.
-  await expect(page.locator(".face-home .face-band .face-name")).toHaveText(["Backend Development", "Reviewer"]);
+  // The first imported bot becomes the primary and opens directly into its Main.
+  await expect(page.locator(".face-chat[data-home]")).toBeVisible();
+  await expect(page.locator(".bot-sidebar-bot .bot-sidebar-label")).toHaveText([
+    "Backend Development · Backend development specialist", "Reviewer · Reviews a change for bugs and missed cases",
+  ]);
   await expect(page.locator(".firstrun")).toHaveCount(0);
   let bots = (await snapshot()).bots;
   assert.deepEqual(bots.map((b) => [b.name, b.role]), [
@@ -185,10 +188,8 @@ try {
   assert.equal(bots[0].model?.model, model?.id, "the agent's model carries over when the account has it");
   assert.equal(bots[1].model, undefined);
   assert.ok(bots[0].look?.head && bots[0].look.head !== bots[1].look?.head, "each bot gets its own look");
-  // The first agent is the primary bot, and its band opens its Main chat.
-  await expect(page.locator(".face-band.hero .face-name")).toHaveText("Backend Development");
-  await openBot(page, "Backend Development");
-  await page.getByPlaceholder("Message Backend Development…").waitFor();
+  await expect(page.locator(".bot-sidebar-bot[aria-current=page]")).toContainText("Backend Development");
+  await page.getByPlaceholder("Ask Backend Development…").waitFor();
   await shoot("main-after-import");
 
   // Create a bot later: agents that are bots already say so, and can still be used as a start.
@@ -223,8 +224,8 @@ try {
 
   // A second launch opens the workspace on Home: the bots are there, so the first-run step is gone.
   await start("with-agents", "home");
-  await page.locator(".face-home").waitFor({ timeout: 30000 });
-  await expect(page.locator(".face-home .face-band")).toHaveCount(3);
+  await page.locator(".face-chat[data-home]").waitFor({ timeout: 30000 });
+  await page.getByPlaceholder("Ask Backend Development…").waitFor();
   await expect(heading("Bring in your agents")).toHaveCount(0);
   assert.equal((await snapshot()).bots.length, 3);
   await app.close();
@@ -267,12 +268,11 @@ try {
   await page.getByLabel("Role", { exact: true }).fill("Everyday helper");
   await page.getByRole("textbox", { name: "Instructions", exact: true }).fill("Help me plan my day.");
   await button("Create bot").click();
-  // Making the bot opens Home with it on the stage; its Main chat has a few things to try.
-  await expect(page.locator(".face-home .face-band .face-name")).toHaveText(["Nova"]);
+  // The new primary's Main chat has a few things to try.
+  await expect(page.locator(".face-chat[data-home]")).toBeVisible();
   bots = (await snapshot()).bots;
   assert.deepEqual(bots.map((b) => [b.name, b.role, b.instructions, b.origin]), [["Nova", "Everyday helper", "Help me plan my day.", undefined]]);
-  await openBot(page, "Nova");
-  await page.getByPlaceholder("Message Nova…").waitFor();
+  await page.getByPlaceholder("Ask Nova…").waitFor();
   await page.getByRole("button", { name: "Help me plan my week" }).waitFor();
   await app.close();
 

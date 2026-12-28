@@ -15,6 +15,8 @@ import { isScopedId } from "./unified";
 const KEY = "botkins.chatPrefs.v1";
 
 export type ChatPrefs = {
+  /** Keep the bot's name and role alongside its avatar on this device. */
+  showNameAndRole: boolean;
   /**
    * Off keeps just the dots. Lines and Full start live work collapsed and
    * expanded respectively. The completed turn always starts collapsed.
@@ -86,6 +88,7 @@ function tabletAtStart(): boolean {
 }
 
 export const chatPrefDefaults: ChatPrefs = {
+  showNameAndRole: true,
   // One quiet line per turn (settleWork says how an older saved choice is read).
   work: "lines",
   updates: true,
@@ -135,6 +138,7 @@ export function loadChatPrefs(): Promise<void> {
         });
         writes.hydrate({
           ...chatPrefDefaults, ...rest,
+          showNameAndRole: read.showNameAndRole !== false,
           work: settleWork(read),
           updates: switches.updates,
           showThinking: switches.showThinking,

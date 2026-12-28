@@ -8,7 +8,7 @@ import { chatActivity } from "./sessionActivity";
 import type { ChatSummary } from "@/link/types";
 import { showChat, showRequest } from "@/features/open/opening";
 import {
-  encodeWatchSnapshot, parseWatchCommand, WATCH_MESSAGE_LIMIT, watchRequestId, watchSnapshotOf, watchTalkable,
+  encodeWatchSnapshot, parseWatchCommand, WATCH_MESSAGE_LIMIT, watchHomeChat, watchRequestId, watchSnapshotOf, watchTalkable,
   type WatchSend, type WatchTarget, type WatchVoice,
 } from "@/features/watch/model";
 import { usePrefs } from "./prefs";
@@ -25,7 +25,7 @@ import {
 } from "@/features/watch/voice";
 import { requireAI } from "./aiPermit";
 import { api, holdBackgroundLink, isSavedStorageLocked, syncForPush } from "./link";
-import { mergeChat, type ChatView, type PhoneParts, useApp } from "./store";
+import { mergeChat, type AppState, type ChatView, type PhoneParts, useApp } from "./store";
 
 const NO_TEXTS: ReturnType<typeof useApp.getState>["texts"] = {};
 let begun = false;
@@ -54,6 +54,9 @@ const stops: (() => void)[] = [];
 let selection: {
   bots?: PhoneParts["bots"];
   chats?: PhoneParts["chats"];
+  meta?: PhoneParts["meta"];
+  unified: boolean;
+  hosts: AppState["unifiedHosts"];
   voiceChat?: string;
   primary?: string;
   chat: ChatSummary | null;
@@ -65,27 +68,28 @@ function primaryId() {
 }
 
 function selectedThread(target: WatchTarget) {
-  const { pairing, parts } = useApp.getState();
+  const state = useApp.getState();
+  const { pairing, parts } = state;
   if (target.computerId !== pairing?.serverId || !parts.bots?.some(bot => bot.id === target.botId && !bot.hidden)) return;
-  return parts.chats?.find(chat => chat.id === target.chatId && chat.botId === target.botId && !chat.archived && watchTalkable(chat));
+  return parts.chats?.find(chat => chat.id === target.chatId && chat.botId === target.botId && !chat.archived && watchTalkable(chat, state));
 }
 
-/** A call takes precedence over the open thread, then the primary Botkin's latest. */
+/** A call takes precedence over the open thread, then the primary Botkin's Main. */
 function selectedChat(): ChatSummary | null {
-  const { bots, chats } = useApp.getState().parts;
+  const state = useApp.getState();
+  const { bots, chats, meta } = state.parts;
+  const { unified, unifiedHosts: hosts } = state;
   const voiceChat = watchVoiceState().chatId;
   const primary = primaryId();
-  if (selection && selection.bots === bots && selection.chats === chats && selection.voiceChat === voiceChat && selection.primary === primary) return selection.chat;
-  const bot = watchPrimaryOf();
+  if (selection && selection.bots === bots && selection.chats === chats && selection.voiceChat === voiceChat && selection.primary === primary &&
+      selection.meta === meta && selection.unified === unified && selection.hosts === hosts) return selection.chat;
+  const bot = watchPrimaryOf(state);
   let chat = reading && selectedThread(reading);
   if (chats) {
-    if (voiceChat) chat = chats.find((item) => item.id === voiceChat);
-    if (!chat && bot) {
-      const latest = chatForTap(chats, bot.id, "latest");
-      if (latest) chat = chats.find((item) => item.id === latest.id);
-    }
+    if (voiceChat) chat = chats.find((item) => item.id === voiceChat && watchTalkable(item, state));
+    if (!chat && bot) chat = watchHomeChat(state, bot.id);
   }
-  selection = { bots, chats, voiceChat, primary, chat: chat ?? null };
+  selection = { bots, chats, meta, unified, hosts, voiceChat, primary, chat: chat ?? null };
   return selection.chat;
 }
 
@@ -120,6 +124,8 @@ function publish(durable = true) {
       pairing: state.pairing,
       link: state.link,
       parts: state.parts,
+      unified: state.unified,
+      unifiedHosts: state.unifiedHosts,
       chats: hasWatchPage(state.chats[pageChat], pageCount) ? state.chats : { ...state.chats, ...pages },
       // The reply as it streams shows only during a voice session; a glance gets the finished message.
       texts: voiceOpen() ? state.texts : NO_TEXTS,

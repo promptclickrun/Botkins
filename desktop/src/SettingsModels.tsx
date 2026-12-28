@@ -18,7 +18,6 @@ import { Group, More, SwitchRow } from "./SettingsRows";
 import { levelIssue } from "./shared/modelPicker";
 import { fastFlip } from "./thinking";
 import { quietLabel, type SectionId } from "./settingsLayout";
-import { BACKDROPS, backdropOf } from "./themes";
 import type { Bot, ModelChoice, ModelHold, Preferences, State } from "./types";
 
 /** The owner's Avatar generation model ("avatar-generation-v2", on a computer with Bot Studio's generated avatars). */
@@ -95,8 +94,7 @@ export function SettingsModels({ page, state, bots, preferences, bot, change, op
   const count = bots.filter((item) => !item.model).length;
   // The defaults page lists every bot; the page above it only those that differ.
   const listed = page === "defaults" ? bots : bots.filter((item) => item.model || item.fastMode);
-  const { appearance, notifications } = preferences;
-  const backdrop = BACKDROPS.find((item) => item.id === backdropOf(appearance.backdrop));
+  const { notifications } = preferences;
   const row = (item: Target) => <button type="button" key={item.bot?.id ?? item.scope} className="set-row set-row-link" onClick={() => edit(item)}>
     {item.bot && <BotAvatar bot={item.bot} size={32} />}
     <span className="set-label"><span>{item.title}</span>{item.help && <small>{item.help}</small>}</span>
@@ -129,7 +127,6 @@ export function SettingsModels({ page, state, bots, preferences, bot, change, op
     {(catalog.error || error) && <p role="alert" className="set-foot error-text">{catalog.error || error}</p>}
     {page === "overview" ? <Group>
       <SettingsLink page="account" tile="violet" value={connected} open={open} />
-      <SettingsLink page="appearance" tile="rose" value={backdrop?.name + " · " + effortLabel(appearance.theme)} open={open} />
       {notifications && <SettingsLink page="quiet" tile="blue" value={quietLabel(notifications.quietHours)} open={open} />}
     </Group> : <>
       {!!listed.length && <Group title={page === "defaults" ? "By bot" : "Bots with their own"}>

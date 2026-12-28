@@ -88,6 +88,7 @@ export default function Chat() {
       <View>
         <Label>What shows</Label>
         <Group>
+          <Row title="Show name and role" subtitle="With the bot’s avatar in the chat header" toggled={prefs.showNameAndRole} onToggle={(showNameAndRole) => setChatPrefs({ showNameAndRole })} />
           <Row title="Updates" subtitle="What a bot says while it works" toggled={prefs.updates} onToggle={(updates) => setChatPrefs({ updates })} />
           <Row title="Thinking" toggled={prefs.showThinking} onToggle={(showThinking) => setChatPrefs({ showThinking })} />
           <Row title="Tool calls" toggled={prefs.tools} onToggle={(tools) => setChatPrefs({ tools })} />

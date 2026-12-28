@@ -584,8 +584,9 @@ export function AppearanceSettings({ settings, change, fail, bot, open }: Props 
           <div className="set-control">
             <Choices
               label="Home screen"
-              value={a.homeScreen === "bots" ? "bots" : "faces"}
+              value={a.homeScreen ?? "primary"}
               options={[
+                { id: "primary", name: "Main chat" },
                 { id: "faces", name: "Faces" },
                 { id: "bots", name: "Bots list" },
               ]}
@@ -847,6 +848,12 @@ export function ChatDisplaySettings({
       </Row>
     </Group>
     <Group title="What shows">
+      <SwitchRow
+        label="Show name and role"
+        help="Show the bot’s name and role in the main chat header on this device."
+        checked={settings.showNameAndRole !== false}
+        onChange={(showNameAndRole) => saveChatDisplay({ showNameAndRole })}
+      />
       <SwitchRow
         label="Updates"
         help="What a bot says while it works."

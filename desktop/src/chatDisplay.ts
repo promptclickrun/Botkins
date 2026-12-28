@@ -30,6 +30,7 @@ export type ChatDisplay = {
   busyDelivery: "steer" | "queue" | "interrupt";
   /** Settings › Chat › Animate replies: a reply's words fade in as it is written. On this device only. */
   animateReplies: boolean;
+  showNameAndRole: boolean;
 };
 type Saved = Omit<Partial<ChatDisplay>, "steps" | "thinking" | "work" | "showThinking" | "tools"> & {
   work?: unknown;
@@ -87,6 +88,7 @@ export function settleChatDisplay(saved: Saved, showThinking = true): ChatDispla
     inboxPinView: "half",
     busyDelivery: saved?.busyDelivery === "queue" || saved?.busyDelivery === "interrupt" ? saved.busyDelivery : "steer",
     animateReplies: saved?.animateReplies !== false,
+    showNameAndRole: saved?.showNameAndRole !== false,
   };
 }
 export function readChatDisplay(): Saved {

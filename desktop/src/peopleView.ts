@@ -32,6 +32,18 @@ export function authorName(state: State, author: { memberId: string; name: strin
 /** Who is looking: "owner" on the computer's own window, or the person paired on the computer in use. */
 export const viewerOf = (state: State) => (state.team && "me" in state.team ? state.team.me.memberId : OWNER);
 
+/** Keep the same profile in the drawer, Settings and the picture editor. */
+export function viewerBadge(state: State): ChatPerson {
+  const me = viewerOf(state);
+  const team = state.team;
+  const people = team && "people" in team ? team.people : undefined;
+  const mine = people?.find((person) => person.id === me);
+  const name = mine?.name || (team && "me" in team ? team.me.name : state.profile?.profile?.name) || "You";
+  const emoji = me === OWNER && !state.remote?.using ? state.profile?.profile?.avatar : undefined;
+  const avatar = mine?.avatar;
+  return { id: me, name, avatar, emoji };
+}
+
 /**
  * The people of a chat as their badges and tags draw them: who started it and who was invited, the
  * viewer too, each with their own picture. The owner with no picture here shows their profile's

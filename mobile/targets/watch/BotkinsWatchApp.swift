@@ -19,6 +19,7 @@ struct WatchHome: View {
   @State private var page = 0
   @State private var selected: WatchSessionRow?
   @State private var pendingShortcut: String?
+  @State private var awaitingHome = true
 
   private var problem: String? { session.issue ?? session.voice.problem }
   private var snapshot: WatchSnapshot { session.snapshot }
@@ -31,7 +32,7 @@ struct WatchHome: View {
           CallPages(fallback: bot)
         } else if let thread = session.thread {
           ChatPage(thread: thread)
-            .navigationTitle(snapshot.botFor(thread.bot.id)?.name ?? thread.bot.name)
+            .id(ObjectIdentifier(thread))
         } else {
           TabView(selection: $page) {
             HomePage(bot: bot, selected: selected, visible: page == 0)
@@ -62,10 +63,19 @@ struct WatchHome: View {
     .onChange(of: snapshot.computer?.id) {
       selected = nil
       page = 0
+      awaitingHome = true
     }
-    .onChange(of: snapshot.revision) {
+    .onChange(of: snapshot.revision, initial: true) {
       if let selected, snapshot.botFor(selected.botId) == nil { self.selected = nil }
-      openShortcut()
+      if pendingShortcut != nil {
+        openShortcut()
+      } else if awaitingHome, let bot = snapshot.bot, let chatId = snapshot.primaryChatId {
+        // Only on launch or a computer change. Never replace a call, draft or explicit selection.
+        awaitingHome = false
+        if page == 0 && selected == nil && !session.voice.active && session.thread == nil {
+          session.openChat(bot: bot, chatId: chatId)
+        }
+      }
     }
     .onOpenURL { url in
       guard url.scheme == "botkins-watch", let route = url.host, ["home", "chat"].contains(route) else { return }
@@ -82,6 +92,7 @@ struct WatchHome: View {
 
   private func openShortcut() {
     guard let route = pendingShortcut, let primary = snapshot.bot else { return }
+    awaitingHome = false
     pendingShortcut = nil
     guard !session.voice.active, session.thread?.sending != true, session.thread?.draft.isEmpty != false else { return }
     selected = nil
@@ -201,6 +212,7 @@ private struct HomePage: View {
 
 private struct SessionsPage: View {
   @EnvironmentObject private var session: WatchSession
+  @AppStorage("chat.showNameAndRole") private var showNameAndRole = true
   let primary: WatchBot
   let selected: WatchSessionRow?
   let choose: (WatchSessionRow?, Bool) -> Void
@@ -230,6 +242,9 @@ private struct SessionsPage: View {
           }
           .tint(.green)
         }
+      }
+      Section("Chat header") {
+        Toggle("Show name and role", isOn: $showNameAndRole)
       }
     }
   }
