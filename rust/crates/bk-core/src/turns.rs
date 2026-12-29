@@ -221,7 +221,11 @@ impl Turn {
 
     /// Puts what the bot wrote so far in the chat, as an update on the way.
     pub fn commit_interim(&self, ws: &Arc<Workspace>) {
-        let said = self.commit_interim_in(&mut ws.write());
+        self.cut_reply(ws, bk_talk::transcript::Boundary::Progress);
+    }
+
+    pub fn cut_reply(&self, ws: &Arc<Workspace>, boundary: bk_talk::transcript::Boundary) {
+        let said = self.cut_reply_in(&mut ws.write(), boundary);
         if let Some(said) = said {
             ws.tell(said);
         }
@@ -229,9 +233,13 @@ impl Turn {
 
     /// The same as a part of a change. Gives what to tell when the state is free again.
     pub fn commit_interim_in(&self, state: &mut State) -> Option<crate::Event> {
+        self.cut_reply_in(state, bk_talk::transcript::Boundary::Progress)
+    }
+
+    fn cut_reply_in(&self, state: &mut State, boundary: bk_talk::transcript::Boundary) -> Option<crate::Event> {
         let (chat, run) = state.chat_and_run_mut(&self.chat_id, &self.run_id)?;
         let before = chat.messages.len();
-        bk_talk::transcript::commit_interim(chat, run, &mut self.state().live);
+        bk_talk::transcript::cut(chat, run, &mut self.state().live, boundary);
         (chat.messages.len() > before).then(|| crate::Event::Said { chat: self.chat_id.clone() })
     }
 

@@ -3,7 +3,7 @@
 //! Follows desktop/desktop/pipelines.mjs (the parts that do not wait for jobs; those are in `ships.rs`).
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, now_ms};
-use bk_core::rules::answer_of_run;
+use bk_core::rules::run_answer;
 use bk_state::{Docs, Run, State};
 use bk_team::task_roles::{Actor, TaskContext, default_person_id, evaluate_review_state, normalize_actor, same_actor, task_assignee, task_orchestrator};
 
@@ -375,27 +375,23 @@ impl Cx<'_> {
             return;
         }
         // Found by the run, as for any task's turn (`finished`).
-        let at = self.st.chat(&run.chat_id).and_then(|chat| answer_of_run(chat, &run.id));
-        let answer: Option<(String, bool)> = at.and_then(|at| {
-            let message = self.st.chat(&run.chat_id)?.messages.get(at)?;
-            Some((message.text.clone().unwrap_or_default(), message.extra.truthy("actionCard") || !message.extra.list("a2uiSurfaces").is_empty()))
-        });
-        let reply = answer.as_ref().map(|(text, _)| text.clone()).unwrap_or_default();
+        let answer = self.st.chat(&run.chat_id).and_then(|chat| run_answer(chat, &run.id));
+        let reply = answer.as_ref().map(|answer| answer.text.as_str()).unwrap_or_default();
         if stage.text("id") == Some("spec")
             && run.extra.text("pipelineStageId") == Some("spec")
-            && !js::trim(&reply).is_empty()
-            && answer.as_ref().is_some_and(|(_, has_card)| !has_card)
+            && !js::trim(reply).is_empty()
+            && let Some(part) = answer.as_ref().filter(|answer| !answer.has_card)
         {
             let sender = run.bot_id.as_deref().and_then(|id| self.bot_name(id));
-            if let Some(message) = at.and_then(|at| self.st.chat_mut(&run.chat_id)?.messages.get_mut(at)) {
+            if let Some(message) = self.st.chat_mut(&run.chat_id).and_then(|chat| chat.messages.get_mut(part.first)) {
                 message.extra.insert("taskSpec".into(), json!({"title": task.at("title").clone(), "sender": sender}));
             }
         }
-        let kept = clip(&reply, RESULT_KEPT);
+        let kept = clip(reply, RESULT_KEPT);
         task.put("result", kept.clone());
         task.object_mut("stageResults").insert(id_or(&stage), kept.clone().into());
         if stage.at("entryAction").text("kind") == Some("ship") {
-            if let Some(said) = pull_request_url_of(&kept)
+            if let Some(said) = pull_request_url_of(reply)
                 && !task.truthy("prUrl")
             {
                 task.put("prUrl", said);

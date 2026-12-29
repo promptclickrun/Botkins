@@ -14,6 +14,22 @@ export type ChatDisplayEntry =
   | { kind: "message"; index: number; message: Message }
   | { kind: "timeline"; run: Run };
 
+/** /copy uses the loaded chat for another computer. Older hosts give no grouping hint. */
+export function remoteReplyText(messages: readonly Message[]): string | undefined {
+  for (let last = messages.length - 1; last >= 0; last--) {
+    const reply = messages[last];
+    if (reply.role !== "assistant" || reply.interim || !reply.text) continue;
+    if (!reply.answerGroup || !reply.runId) return reply.text;
+    const parts = [reply.text];
+    for (let i = last - 1; i >= 0; i--) {
+      const part = messages[i];
+      if (part.role !== "assistant" || part.interim || part.runId !== reply.runId || part.botId !== reply.botId || part.answerGroup !== reply.answerGroup) break;
+      if (part.text) parts.push(part.text);
+    }
+    return parts.reverse().join("\n\n");
+  }
+}
+
 /** Assistant voice lines were previously saved as run-owned interims; treat them as normal chat messages. */
 export function isVoiceTranscriptInterim(message: Pick<Message, "role" | "voiceId" | "interim">): boolean {
   return message.role === "assistant" && !!message.voiceId && !!message.interim;

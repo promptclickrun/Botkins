@@ -100,6 +100,10 @@ test("the app on the Rust host, from the first message to the end", { timeout: 4
   // ── the menu bar, and a notification for a reply that nobody sees ───────────────────────────
   assert.deepEqual(await native("native.tray.items.map((item) => item.label || item.type)"), ["Open Botkins", "Quick Chat", "separator", "Quit Botkins"]);
   const chat = await page.evaluate(async () => (await window.botkins.snapshot()).chats[0].id);
+  const completed = (title) => expect.poll(() => page.evaluate(async ([id, title]) => {
+    const { runs } = await window.botkins.snapshot();
+    return runs.find((run) => run.chatId === id && run.title === title)?.status;
+  }, [chat, title]), { message: `the reply to “${title}” was committed`, timeout: 60000 }).toBe("Completed");
   await on.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
   await expect.poll(() => on.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((win) => win.isVisible())), "the window is closed").toBe(false);
   const before = await native("native.notes.length");
@@ -129,6 +133,9 @@ test("the app on the Rust host, from the first message to the end", { timeout: 4
   await expect.poll(() => on.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((win) => win.isVisible()).length), "Quick Chat is gone again").toBe(1);
 
   // ── the workspace crashes: the same window goes on with the next one ─────────────────────────
+  // Quick Chat can show the last word while the turn is still running. If it
+  // resumes after the crash, the next message may steer it instead of starting a new turn.
+  await completed("A quick one");
   const first = processes(root);
   assert.deepEqual(Object.keys(first).sort(), ["harness", "link", "run", "workspace"], "the host's processes");
   process.kill(first.workspace, "SIGKILL");
@@ -152,10 +159,7 @@ test("the app on the Rust host, from the first message to the end", { timeout: 4
   // ── the end, and the next start on the same folder ──────────────────────────────────────────
   // The last streamed word can be visible before the model ends its response. This is a
   // clean restart after a completed reply. once-killed.mjs cuts a live reply short.
-  await expect.poll(() => page.evaluate(async (id) => {
-    const { runs } = await window.botkins.snapshot();
-    return runs.find((run) => run.chatId === id && run.title === "Are you still there?")?.status;
-  }, chat), { message: "the reply was committed before quitting", timeout: 60000 }).toBe("Completed");
+  await completed("Are you still there?");
   await on.app.close();
   await expect.poll(() => processes(root), { message: "nothing of the host is left", timeout: 20000 }).toEqual({});
   page = await launch();

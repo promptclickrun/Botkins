@@ -46,11 +46,11 @@ message of the run, and `live.streams[chatId]` starts again at `""`:
 
 - `text` is trimmed and never empty. `time` is when its first words arrived (not when it ended).
 - A helper's text never becomes an interim message.
-- The reply (the run's one non-interim assistant message) holds only what came after the last
-  interim message. Copilot's final text is that already. For a provider that joins every message of
-  the turn, the computer uses what streamed since the last interim message when that is not empty,
-  and the provider's text otherwise. If nothing came after the last interim message, that message
-  becomes the reply (its `interim` is removed), so a finished turn always ends with one reply.
+- A reply may span several non-interim assistant messages. For example, a proposal and a
+  follow-up cost note both stay visible in order when completed work folds. The host can mark
+  parts of one answer with the same optional `answerGroup` string. Interpret this ID only within
+  the same run and speaker. Each part remains an ordinary reply on clients that ignore this field.
+  Keep each part's attachments and cards with it. See `contracts/answer-delivery.json`.
 - Code that looks for "the reply" must skip interim messages. In this checkout that was
   `runPart` in `link-host/parts.mjs` and `onFinish` in `link-host/push.mjs` (both changed, section
   6). In the desktop app, check at least the group chat's catch-up (`groups.mjs`), `chatSummary.last`

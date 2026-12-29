@@ -45,6 +45,8 @@ pub(super) struct Call {
     pub(super) id: String,
     pub(super) name: String,
     pub(super) args: Value,
+    /// The preceding text of this sample belongs to the first outer call that actually starts.
+    pub(super) phase: Option<&'static str>,
     handler: Handler,
     after: Option<CancellationToken>,
 }
@@ -90,7 +92,7 @@ impl Program {
         if matches!(handler, Handler::Mcp(_)) || args["background"] == true {
             self.external_call();
         }
-        let call = Call { provider_id: id.clone(), id, name: name.clone(), handler: handler.clone(), args, after: None };
+        let call = Call { provider_id: id.clone(), id, name: name.clone(), handler: handler.clone(), args, phase: None, after: None };
         call.run(session, host, spec, turn, stop, true).await
     }
 }
@@ -296,7 +298,15 @@ impl Router {
                     json!({})
                 });
                 let job = matches!(handler, Handler::Shell) && args["background"] == true;
-                Ok(Call { id: if job { format!("job_bk_{}", bk_base::uuid()) } else { id.clone() }, provider_id: id, name, args, handler, after: None })
+                Ok(Call {
+                    id: if job { format!("job_bk_{}", bk_base::uuid()) } else { id.clone() },
+                    provider_id: id,
+                    name,
+                    args,
+                    phase: None,
+                    handler,
+                    after: None,
+                })
             })
             .collect()
     }
@@ -355,6 +365,8 @@ impl Call {
         let mut start = json!({"id":self.id,"name":self.name,"input":self.args});
         if nested {
             start["via"] = json!("execute");
+        } else if let Some(phase) = self.phase {
+            start["phase"] = json!(phase);
         }
         session.received("session.tool.called", &start, false).await;
         host.workspace.fence().await;

@@ -557,16 +557,27 @@ impl TurnEngine {
             bk_talk::transcript::finish_reply(chat, run, &mut turn.state().live, Some(&text));
             ws.surfaces().attach(&mut state, &turn.chat_id, &turn.run_id, Some(&speaker), from);
             if channel
-                && let Some(message) = state.chat_mut(&turn.chat_id).and_then(|chat| chat.messages.last_mut()).filter(|message| message.role == "assistant")
+                && let Some(chat) = state.chat_mut(&turn.chat_id)
+                && chat.messages.last().is_some_and(|m| m.role == "assistant" && m.run_id.as_deref() == Some(&turn.run_id))
+                && let Some(start) = rules::answer_start(chat, chat.messages.len() - 1)
             {
-                message.text = message.text.as_deref().map(|text| ws.channels().scrub(text));
+                // A promoted answer may begin before the last streamed line.
+                let end = chat.messages.len();
+                for index in start..end {
+                    if let Some(message) = chat.messages.get_mut(index) {
+                        message.text = message.text.as_deref().map(|text| ws.channels().scrub(text));
+                    }
+                }
             }
             let quiet = state.run(&turn.run_id).is_none_or(|run| run.extra.truthy("noOutput") || run.extra.truthy("proactive"));
             let Some(chat) = state.chat(&turn.chat_id).filter(|chat| !quiet && !chat.extra.truthy("temporary") && !chat.extra.truthy("helper")) else {
                 return Ok(());
             };
             let last = chat.messages.last().filter(|message| message.role == "assistant" && message.interim != Some(true));
-            let committed = last.filter(|_| chat.messages.len() > before.0 || before.1).map(|message| message.words().to_owned());
+            let committed = last
+                .filter(|_| chat.messages.len() > before.0 || before.1)
+                .and_then(|_| rules::answer_at(chat, chat.messages.len() - 1))
+                .map(|answer| answer.text);
             match committed.filter(|text| !text.is_empty()) {
                 Some(text) => {
                     let name = state.bot(bot).map_or("Botkins", |bot| bot.name.as_str()).to_owned();

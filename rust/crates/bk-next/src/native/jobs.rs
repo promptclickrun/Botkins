@@ -216,6 +216,7 @@ impl Session {
         access: Option<&str>,
         cancel: &CancellationToken,
         input: &mut Vec<Value>,
+        phase: Option<&str>,
     ) -> Outcome<bool> {
         let completed = loop {
             let wake = {
@@ -230,7 +231,7 @@ impl Session {
                 }
                 if !turn.shells.waiting {
                     let ctx = self.ctx(&mut state);
-                    state.live.finish_execution(&ctx, &mut Vec::new());
+                    state.live.finish_execution_with_phase(&ctx, &mut Vec::new(), phase);
                 }
                 let Some(turn) = state.live.turn.as_mut().filter(|t| t.shells.waiting) else { return Ok(false) };
                 if !turn.shells.results.is_empty() {

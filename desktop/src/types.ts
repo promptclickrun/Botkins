@@ -446,6 +446,8 @@ export type Message = TaskMessageFields & {
   /** Validated IANA time zone of the client device when the owner sent this message ("timezones-v1"). */
   tz?: string;
   interim?: boolean;
+  /** Adjacent parts of one reply from the same bot in the same run. */
+  answerGroup?: string;
   steeredRunId?: string;
   receipt?: boolean;
   answer?: { runId: string; requestId: string; kind: string; title: string; grouped?: true };

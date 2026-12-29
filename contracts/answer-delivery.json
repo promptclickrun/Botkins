@@ -1,0 +1,21 @@
+{
+  "run": {
+    "id": "r1",
+    "chatId": "c1",
+    "title": "Review the plan.",
+    "time": 1000,
+    "status": "Completed",
+    "finished": 8000,
+    "steps": [
+      { "id": "read-plan", "name": "read", "label": "Read the plan", "status": "Done", "started": 4000, "finished": 5000 }
+    ]
+  },
+  "messages": [
+    { "role": "user", "text": "Review the plan.", "runId": "r1", "time": 1000 },
+    { "role": "assistant", "text": "Checking the plan.", "runId": "r1", "time": 2000, "interim": true },
+    { "role": "user", "text": "Include cost.", "time": 3000, "answer": { "runId": "r1", "requestId": "q1", "kind": "question", "title": "What else?" } },
+    { "role": "assistant", "text": "Proposal", "runId": "r1", "time": 6000, "answerGroup": "answer-1" },
+    { "role": "assistant", "text": "One concrete number", "runId": "r1", "time": 7000, "answerGroup": "answer-1" }
+  ],
+  "replyLengths": [8022, 347]
+}

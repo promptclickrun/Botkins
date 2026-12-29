@@ -622,6 +622,7 @@ impl Session {
                 return Err(Failure::new("The model called a tool unavailable in this conversation."));
             }
             self.received("session.step.ended", &step_usage(&response, !calls.is_empty()), false).await;
+            let mut phase = responses::message_phase(&items, &response);
             let input = body["input"].as_array_mut().expect("Responses input is an array");
             input.extend(items);
 
@@ -636,13 +637,14 @@ impl Session {
                     if self.stopped_or(cancel) {
                         return Ok(());
                     }
+                    batch[0].phase = phase.take();
                     let replies = router::Call::review_batch(batch, self, host, &spec, &params.turn, cancel).await;
                     for (call, output) in batch.iter().zip(replies) {
                         input.push(tool_result(&call.provider_id, &output));
                     }
                 }
             } else {
-                for call in &calls {
+                for call in &mut calls {
                     if self.stopped_or(cancel) {
                         return Ok(());
                     }
@@ -654,13 +656,14 @@ impl Session {
                         self.lock().filtered.insert(format!("{}\0{output}", call.provider_id), output.clone());
                         output
                     } else {
+                        call.phase = phase.take();
                         call.execute(self, host, &spec, &params.turn, cancel).await
                     };
                     input.push(tool_result(&call.provider_id, &output));
                 }
             }
             let mut follow_up = self.native_messages(false);
-            if calls.is_empty() && follow_up.is_empty() && self.native_background(&spec, &params.turn, access.as_deref(), cancel, input).await? {
+            if calls.is_empty() && follow_up.is_empty() && self.native_background(&spec, &params.turn, access.as_deref(), cancel, input, phase).await? {
                 input.extend(self.native_messages(false));
                 continue;
             }

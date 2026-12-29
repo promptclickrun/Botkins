@@ -154,6 +154,39 @@ fn answer(first: &str, last: &str) -> Vec<Value> {
 }
 
 #[tokio::test]
+async fn only_the_first_started_tool_gets_the_phase_of_its_sample() {
+    let replay = Replay::start(|step, body| {
+        let tool = |name: &str, id: &str| json!({"type":"function_call","call_id":id,"name":name,"arguments":"{}"});
+        let name = body["tools"].as_array().unwrap().iter().find_map(|t| t["name"].as_str().filter(|n| n.ends_with("_render_card"))).unwrap();
+        let items = match step {
+            1 => vec![
+                json!({"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"Checking."}]}),
+                tool("unavailable", "miss"),
+                tool(name, "first"),
+                tool(name, "next"),
+            ],
+            2 => vec![
+                json!({"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"Here."}]}),
+                tool("unavailable", "refused"),
+            ],
+            3 => vec![tool(name, "other")],
+            _ => return answer("Finished", "."),
+        };
+        vec![json!({"type":"response.completed","response":{"status":"completed","output":items}})]
+    })
+    .await;
+    let mut spec = replay.spec();
+    spec.tools.last_mut().unwrap().name = "render_card".into();
+    replay.rig.open_spec(spec).await;
+    replay.rig.send("chat", "t1", "Show a card.").await.unwrap();
+    let starts = replay.rig.workspace.events("tool.execution_start");
+    assert_eq!(starts.len(), 3);
+    assert_eq!(starts[0].data["toolCallId"], "first");
+    assert_eq!(starts[0].data["phase"], "commentary");
+    assert!(starts[1..].iter().all(|start| start.data.get("phase").is_none()));
+}
+
+#[tokio::test]
 async fn receipts_precede_continuation_and_tool_and_stream_secrets_stay_hidden() {
     let replay = Replay::start(|step, body| if step == 1 { probe(body) } else { answer("Result test-cre", "dential.") }).await;
     let rig = &replay.rig;
