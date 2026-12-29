@@ -83,7 +83,7 @@ async fn a_denied_background_command_never_takes_a_lease() {
 
 #[tokio::test]
 async fn waiting_for_a_started_command_resumes_with_one_scrubbed_result_after_steering_or_explicit_launch() {
-    for moved in [false, true] {
+    for (moved, phase) in [(false, None), (false, Some("commentary")), (true, Some("final_answer"))] {
         let dir = tempfile::tempdir().unwrap();
         let replay = Replay::start_using(
             Wire::Responses,
@@ -93,7 +93,13 @@ async fn waiting_for_a_started_command_resumes_with_one_scrubbed_result_after_st
                     "shell",
                     json!({"command":"echo sent >> effects; while [ ! -f release ]; do sleep 0.05; done; echo result=8123; cat hidden","background":!moved}),
                 ),
-                2 => answer("Noted. I am waiting for the command to finish", "."),
+                2 => {
+                    let mut events = answer("Noted. I am waiting for the command to finish", ".");
+                    if let Some(phase) = phase {
+                        events.last_mut().unwrap()["response"]["output"][0]["phase"] = json!(phase);
+                    }
+                    events
+                }
                 _ => answer("Received the result", "."),
             },
             Some(compute(dir.path())),
@@ -121,6 +127,10 @@ async fn waiting_for_a_started_command_resumes_with_one_scrubbed_result_after_st
         assert_eq!(rig.workspace.events("tool.execution_start").len(), 1);
         assert_eq!(rig.workspace.events("job.left_running").len(), 1);
         assert_eq!(rig.workspace.events("job.ended").len(), 1);
+        let waits = rig.workspace.events("session.background_wait");
+        assert_eq!(waits.len(), 1);
+        assert_eq!(waits[0].data.get("phase").and_then(Value::as_str), phase);
+        assert_eq!(waits[0].data.get("progress").and_then(Value::as_bool), phase.is_none().then_some(true));
         assert_eq!(rig.workspace.events("session.background_resumed").len(), 1);
         assert_eq!(rig.workspace.events("native.receipt").len(), 1);
         let requests = replay.requests();

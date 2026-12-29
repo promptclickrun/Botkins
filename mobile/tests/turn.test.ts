@@ -2,7 +2,7 @@
 // (src/features/chat/helpers.ts), and how a turn that ended without a reply is shown. The last
 // tests run the demo computer (link-host/mock-backend.mjs) with and without "turn-timeline-v1".
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -13,7 +13,7 @@ import { parsePairingUrl } from "../src/link/pairing";
 import type { ChatDetail, Live, Message, PanePanel, Run, Step, Subagent } from "../src/link/types";
 import { sessionTodos, showTodoPill, todoLabel, todoProgress } from "../link-host/session-todos";
 import { helperDetail, latestTurn, railLabel } from "../src/features/chat/helpers";
-import { answerText, chatTimeline, createTimelineRunSelector, endingOf, indexMessageOwnership, isA2uiProtocolPrompt, liveRowVisible, replyTagRun, resolveLiveBody, type Item, markKeys, noteMarks, type RunMarks, stepLabel, TIMELINE_V1, type TimelineInput, underWay, workSummary } from "../src/features/chat/turn";
+import { answerText, chatTimeline, createTimelineRunSelector, endingOf, indexMessageOwnership, inlineFinishedFolds, isA2uiProtocolPrompt, liveRowVisible, replyTagRun, resolveLiveBody, type Item, markKeys, noteMarks, type RunMarks, stepLabel, TIMELINE_V1, type TimelineInput, underWay, workSummary } from "../src/features/chat/turn";
 import { mergeChat } from "../src/state/store";
 
 const T0 = 1_700_000_000_000;
@@ -167,6 +167,28 @@ test("a computer with turn-timeline-v1 sends interim text and answers as message
   // Finished, the thinking, the updates, the steps and the answer are in the line, where each happened.
   assert.deepEqual(shape(after), ["user:Do the thing", "user:Staging", "assistant:Deployed.", "fold"]);
   assert.deepEqual(inside(after), ["thought:Read the logs first.", "text:Let me look at the logs.", "step:a", "step:b", "you:Which environment?: Staging", "text:Staging it is.", "step:c"]);
+});
+
+test("a proposal and its addendum survive folding, a repeated final page and a fresh load", () => {
+  const { run, messages, replyLengths }: { run: Run; messages: (Message & { answerGroup?: string })[]; replyLengths: number[] } =
+    JSON.parse(readFileSync(new URL("../../contracts/answer-delivery.json", import.meta.url), "utf8"));
+  const replies = messages.slice(-2);
+  replies.forEach((reply, i) => { reply.text = reply.text.padEnd(replyLengths[i], "."); });
+  const page: ChatDetail = { id: run.chatId, from: 0, total: messages.length, messages, runs: [run] };
+  const running: Run = { ...run, status: "Working", finished: undefined };
+  const pending = [...messages.slice(0, -2), { ...replies[0], interim: true }];
+  const held = mergeChat(undefined, { ...page, total: pending.length, messages: pending, runs: [running] });
+  const live = chatTimeline(input({ ...held, running, timeline: true, live: { stream: replies[1].text } }));
+  assert.ok(live.some(item => item.kind === "live" && item.text === replies[1].text));
+  const done = mergeChat(held, page);
+  const replayed = mergeChat(done, structuredClone(page));
+  const reloaded = mergeChat(undefined, { ...page, messages: messages.map(({ answerGroup, ...message }) => message) });
+  for (const view of [done, replayed, reloaded]) {
+    const rows = chatTimeline(input({ ...view, timeline: true }));
+    assert.deepEqual(inside(rows), ["text:Checking the plan.", "you:What else?: Include cost.", "step:read-plan"]);
+    const visible = inlineFinishedFolds(rows).flatMap(item => item.kind === "message" && item.message.role === "assistant" ? [item.message.text] : []);
+    assert.deepEqual(visible, replies.map(reply => reply.text));
+  }
 });
 
 test("helper-attributed calls stay ordered in the turn and remain drillable in helper activity", () => {

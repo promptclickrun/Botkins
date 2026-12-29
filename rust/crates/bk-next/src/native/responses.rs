@@ -15,6 +15,27 @@ pub(super) fn tool_result(call_id: &str, output: &str) -> Value {
     json!({"type": "function_call_output", "call_id": call_id, "output": output})
 }
 
+/// A native sample streams as one section. Only label the whole section if all
+/// its messages agree, ignoring reasoning and other non-message items.
+pub(super) fn message_phase(items: &[Value], response: &Value) -> Option<&'static str> {
+    let mut phase = None;
+    for (index, item) in items.iter().enumerate().filter(|(_, item)| item["type"] == "message") {
+        // The annotation may arrive with the final snapshot after output_item.done.
+        let snapshot = &response["output"][index];
+        let reported = item["phase"].as_str().or_else(|| snapshot["phase"].as_str());
+        let current = match reported {
+            Some("commentary") => "commentary",
+            Some("final_answer") => "final_answer",
+            _ => return None,
+        };
+        if phase.is_some_and(|previous| previous != current) {
+            return None;
+        }
+        phase = Some(current);
+    }
+    phase
+}
+
 #[derive(Debug, PartialEq)]
 pub(super) enum Event {
     Text(String),
@@ -149,6 +170,13 @@ impl Slot {
                 }
             }
             _ => return Err(invalid()),
+        }
+        // A provider can label the message when it opens, then omit the label at its end.
+        if item["type"] == "message"
+            && item["phase"].is_null()
+            && let Some(phase @ ("commentary" | "final_answer")) = self.added.as_ref().and_then(|added| added["phase"].as_str())
+        {
+            item["phase"] = phase.into();
         }
         // Keep the original item, including encrypted reasoning, annotations and call IDs.
         self.complete = Some(item);
@@ -532,6 +560,25 @@ mod tests {
         assert!(matches!(&events[..], [Event::Item(item), Event::Done(response)]
             if item["content"][0]["text"] == "café 🌍" && response["usage"]["input_tokens"] == 3));
         assert!(decoder.is_done());
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_consistent_explicit_message_phase_labels_the_streamed_section() -> Outcome<()> {
+        let message = json!({"id":"m","type":"message","role":"assistant","content":[{"type":"output_text","text":"One."}]});
+        let stream = wire(&[
+            json!({"type":"response.output_item.added","output_index":0,"item":{"id":"m","type":"message","phase":"commentary"}}),
+            json!({"type":"response.output_item.done","output_index":0,"item":message}),
+            json!({"type":"response.completed","response":{"output":[message]}}),
+        ]);
+        let events = decode(stream.as_bytes(), 1)?;
+        let [Event::Text(_), Event::Item(early), Event::Done(done)] = &events[..] else { panic!("{events:?}") };
+        assert_eq!(message_phase(std::slice::from_ref(early), done), Some("commentary"));
+        let mut answer = message.clone();
+        answer["phase"] = json!("final_answer");
+        assert_eq!(message_phase(std::slice::from_ref(&message), &json!({"output":[answer]})), Some("final_answer"));
+        assert_eq!(message_phase(&[early.clone(), answer], &Value::Null), None);
+        assert_eq!(message_phase(&[message], &Value::Null), None);
         Ok(())
     }
 

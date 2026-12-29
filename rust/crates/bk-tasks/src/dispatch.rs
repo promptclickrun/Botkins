@@ -9,7 +9,7 @@ use std::{
 };
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, now_ms, uuid};
-use bk_core::{Event, QUEUES, Workspace, queued, rules::answer_of_run};
+use bk_core::{Event, QUEUES, Workspace, queued, rules::run_answer};
 use bk_state::{Message, Run, State};
 use bk_team::task_roles::task_assignee;
 
@@ -432,10 +432,7 @@ impl Cx<'_> {
             task.drop_field("stoppedAt");
             task.drop_field("reviewDecisions");
             // The board holds the state: only the answer is read, not the chat's history.
-            let reply: Option<String> = self.st.chat(&run.chat_id).and_then(|chat| {
-                let answer = chat.messages.get(answer_of_run(chat, &run.id)?)?;
-                Some(answer.text.clone().unwrap_or_default())
-            });
+            let reply = self.st.chat(&run.chat_id).and_then(|chat| run_answer(chat, &run.id)).map(|answer| answer.text);
             let result_text = match &reply {
                 Some(reply) => js::head(reply, 4000).to_owned(),
                 None if chat_task => task.text("result").unwrap_or_default().to_owned(),

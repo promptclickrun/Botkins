@@ -145,6 +145,59 @@ pub fn answer_of_run(chat: &Chat, run: &str) -> Option<usize> {
     chat.messages.rposition_filed(run, |message| message.run_id.as_deref() == Some(run) && message.role == "assistant" && message.interim != Some(true))
 }
 
+/// The last answer, including any adjacent parts finalized together. An older
+/// transcript without a group retains its original single-message meaning.
+pub struct RunAnswer {
+    pub first: usize,
+    pub text: String,
+    pub has_card: bool,
+}
+
+pub fn run_answer(chat: &Chat, run: &str) -> Option<RunAnswer> {
+    answer_at(chat, answer_of_run(chat, run)?)
+}
+
+/// Start from the particular message chosen by the caller (e.g. Copy Reply).
+pub fn answer_at(chat: &Chat, last: usize) -> Option<RunAnswer> {
+    let first = answer_start(chat, last)?;
+    let mut has_card = false;
+    let mut text = String::new();
+    for part in chat.messages.range(first, last + 1) {
+        has_card |= part.extra.truthy("actionCard") || !part.extra.list("a2uiSurfaces").is_empty();
+        if !part.words().is_empty() {
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            text.push_str(part.words());
+        }
+    }
+    Some(RunAnswer { first, text, has_card })
+}
+
+/// Walk only the adjacent parts of the same speaker's answer.
+pub fn answer_start(chat: &Chat, last: usize) -> Option<usize> {
+    let end = chat.messages.get(last)?;
+    let mut first = last;
+    if end.run_id.is_some()
+        && end.role == "assistant"
+        && end.interim != Some(true)
+        && let Some(group) = end.extra.filled("answerGroup")
+    {
+        while first > 0
+            && chat.messages.get(first - 1).is_some_and(|m| {
+                m.role == "assistant"
+                    && m.interim != Some(true)
+                    && m.run_id == end.run_id
+                    && m.bot_id == end.bot_id
+                    && m.extra.filled("answerGroup") == Some(group)
+            })
+        {
+            first -= 1;
+        }
+    }
+    Some(first)
+}
+
 /// The bots that answer in a chat.
 pub fn bots_of<'a>(state: &'a State, chat: &Chat) -> Result<Vec<&'a Bot>> {
     if is_group(chat) {

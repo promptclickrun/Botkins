@@ -65,6 +65,7 @@ import { errorText } from "./SettingsRows";
 import { ScreenGuard } from "./ScreenGuard";
 import { ThinkingAppearance } from "./ThinkingSlider";
 import ChatView, { type SideAnswer } from "./ChatView";
+import { remoteReplyText } from "./chatTimeline";
 import { WindowState, type HotMessage } from "./hotState";
 import { rowBots, type PageActions } from "./Pages";
 import LoadingGrid from "./LoadingGrid";
@@ -1140,7 +1141,7 @@ function App() {
       if (command === "copy") {
         // Another computer's chat: the reply is the one this window shows, copied to this computer's clipboard.
         const here = state?.chats.find((c) => c.id === id);
-        const shown = state?.remote?.using || (here?.hostId ?? "local") !== "local" ? [...(here?.messages ?? [])].reverse().find((m) => m.role === "assistant" && !m.interim && m.text)?.text : undefined;
+        const shown = state?.remote?.using || (here?.hostId ?? "local") !== "local" ? remoteReplyText(here?.messages ?? []) : undefined;
         if (shown) await api.copyText(shown);
         else await api.copyReply(id);
         clear();

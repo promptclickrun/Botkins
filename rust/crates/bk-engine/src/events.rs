@@ -16,6 +16,7 @@ use bk_state::State;
 use bk_talk::{
     activity::{is_reaction_call, record_activity_apart},
     canvas::{record_canvas, record_progress},
+    transcript::Boundary,
 };
 use regex::Regex;
 
@@ -287,7 +288,18 @@ impl TurnEngine {
         }
         if own && data.at("parentToolCallId").is_null() {
             match kind {
-                "tool.execution_start" | "session.background_wait" => self.text_before_work(ws, turn, data),
+                "tool.execution_start" | "session.background_wait" => {
+                    let phase = data.text("phase");
+                    let wait = kind == "session.background_wait";
+                    let cut = if phase == Some("commentary") || (wait && phase.is_none() && data.yes("progress")) {
+                        Boundary::Progress
+                    } else if wait {
+                        Boundary::Wait
+                    } else {
+                        Boundary::tool(data.text("toolName").unwrap_or_default())
+                    };
+                    self.text_before_work(ws, turn, data, cut);
+                }
                 "assistant.message" => {
                     let mut state = ws.write();
                     if turn.run(&state, |run| run.extra.truthy("noOutput")) == Some(false) {
@@ -421,7 +433,7 @@ impl TurnEngine {
     }
 
     /// Text before a tool call is an update of its own. A reaction's turn that really works is shown.
-    fn text_before_work(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>, data: &Value) {
+    fn text_before_work(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>, data: &Value, boundary: Boundary) {
         static SERVER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^mcp__[^_]+__").expect("a fixed pattern"));
         let name = SERVER.replace(data.text("toolName").unwrap_or_default(), "").into_owned();
         let works = !name.is_empty() && !is_reaction_call(data) && name != "emote";
@@ -432,7 +444,7 @@ impl TurnEngine {
         if turn.state().more.truthy("routerHold") {
             crate::steer::hold_interim(turn);
         } else if self.reveal(ws, turn) {
-            turn.commit_interim(ws);
+            turn.cut_reply(ws, boundary);
             ws.channels().interim(ws, turn);
         } else {
             turn.state().live.stream.clear();

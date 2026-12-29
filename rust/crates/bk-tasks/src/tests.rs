@@ -393,6 +393,62 @@ async fn a_completed_turn_goes_to_done_on_auto_review() {
 }
 
 #[tokio::test]
+async fn a_ship_gate_finds_the_pull_request_in_the_full_answer_before_clipping_the_preview() {
+    let world = World::new(&["pip"], 1000);
+    let id = world.save(json!({"title": "Release", "botId": "pip", "status": "ready", "pipelineId": crate::pipeline_rules::SOFTWARE_PIPELINE_ID}));
+    world.tasks.tick();
+    until("the task starts", || world.status(&id) == "working").await;
+    let mut task = world.task(&id);
+    task.put("stageId", "ship");
+    let chat_id = task.text("chatId").expect("the task's chat").to_owned();
+    let mut run = Run { id: "release".into(), chat_id, status: "Completed".into(), task_id: Some(id), ..Run::default() };
+    run.extra.put("pipelineStageId", "ship");
+    let url = "https://github.com/example/project/pull/42";
+    let first = format!("Release details {}\n{url}", ".".repeat(crate::pipelines::RESULT_KEPT));
+    let note = "One concrete number.";
+    {
+        let mut state = world.ws.write();
+        let chat = state.chat_mut(&run.chat_id).expect("the task's chat");
+        for text in [first.as_str(), note] {
+            let mut part = Message::new("assistant", text, now_ms());
+            part.run_id = Some(run.id.clone());
+            part.extra.put("answerGroup", "release-answer");
+            chat.messages.push(part);
+        }
+        let answer = bk_core::rules::run_answer(chat, &run.id).expect("the complete answer");
+        assert_eq!(answer.text, format!("{first}\n\n{note}"));
+    }
+    world.tasks.with(&world.ws, |cx| cx.run_finished(&mut task, &run));
+    assert_eq!(task.text("prUrl"), Some(url));
+    let preview = task.text("result").expect("a preview");
+    assert!(preview.starts_with("Release details") && !preview.contains(url));
+    assert_eq!(preview.chars().count(), crate::pipelines::RESULT_KEPT);
+    assert_eq!(task.at("stageResults").text("ship"), Some(preview));
+}
+
+#[tokio::test]
+async fn auto_review_keeps_the_whole_group_but_only_the_last_reply_on_older_turns() {
+    let world = World::new(&["pip"], 1000);
+    for grouped in [true, false] {
+        let id = world.save(json!({"title": "Report", "botId": "pip", "status": "ready", "review": "auto"}));
+        world.tasks.tick();
+        until("the task starts", || world.status(&id) == "working").await;
+        let task = world.task(&id);
+        let chat = task.text("chatId").expect("the task's chat");
+        for text in ["The report.", "Cost note."] {
+            let mut part = Message::new("assistant", text, now_ms());
+            part.run_id = Some(format!("run-{id}"));
+            if grouped {
+                part.extra.put("answerGroup", "report-answer");
+            }
+            world.ws.write().chat_mut(chat).expect("its chat").messages.push(part);
+        }
+        world.ends(&id, "Completed", None);
+        assert_eq!(world.task(&id).text("result"), Some(if grouped { "The report.\n\nCost note." } else { "Cost note." }));
+    }
+}
+
+#[tokio::test]
 async fn deleting_a_bot_unassigns_its_tasks() {
     let world = World::new(&["pip"], 1000);
     let id = world.save(json!({"title": "Mine", "botId": "pip"}));

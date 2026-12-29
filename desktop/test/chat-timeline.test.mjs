@@ -1,7 +1,8 @@
 import { PendingSends } from "../desktop/link/pending-sends.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appCardSlot, chatDisplayEntries, filterRunEvents, isVoiceTranscriptInterim, orderedRunEvents } from "../src/chatTimeline.ts";
+import { readFileSync } from "node:fs";
+import { appCardSlot, chatDisplayEntries, filterRunEvents, isVoiceTranscriptInterim, orderedRunEvents, remoteReplyText } from "../src/chatTimeline.ts";
 import { collectReplyMediaAndSurfaces, interimCanvasPayload } from "../src/interimMedia.ts";
 
 const run = {
@@ -53,6 +54,33 @@ test("timeline renderer orders thinking, interim text, steer and steps", () => {
     { role: "assistant", text: "done", runId: "run-1", time: 160 },
   ];
   assert.deepEqual(orderedRunEvents(run, messages).map((event) => event.kind), ["reasoning", "interim", "person", "command", "step"]);
+});
+
+test("a proposal and its addendum stay visible after clarification with updates folded", () => {
+  const { run, messages, replyLengths } = JSON.parse(readFileSync(new URL("../../contracts/answer-delivery.json", import.meta.url), "utf8"));
+  const replies = messages.slice(-2);
+  replies.forEach((reply, i) => { reply.text = reply.text.padEnd(replyLengths[i], "."); });
+  const events = orderedRunEvents(run, messages, { includeReplies: true });
+  assert.deepEqual(events.map(event => event.kind), ["interim", "person", "step", "reply", "reply"]);
+  const visible = events.filter(event => event.kind === "reply");
+  assert.deepEqual(visible.map(event => event.value.text), replies.map(reply => reply.text));
+  assert.equal(remoteReplyText(messages), replies.map(reply => reply.text).join("\n\n"));
+  // A smaller page after reconnect must keep both replies and their original row keys.
+  const page = replies.map(({ answerGroup, ...message }) => message);
+  const reloaded = orderedRunEvents(run, page, { from: messages.length - page.length, updates: false, tools: false, includeReplies: true });
+  assert.deepEqual(reloaded.map(event => event.key), visible.map(event => event.key));
+  assert.equal(remoteReplyText(page), replies[1].text, "older hosts keep the last reply");
+});
+
+test("copying a remote reply stops at changes of speaker, run or answer and never crosses a draft", () => {
+  const part = { role: "assistant", botId: "pip", runId: "r1", answerGroup: "group", text: "Answer" };
+  const note = { ...part, text: "Note" };
+  const draft = { ...part, interim: true, text: "Working" };
+  assert.equal(remoteReplyText([draft]), undefined);
+  assert.equal(remoteReplyText([part, note, draft]), "Answer\n\nNote");
+  for (const boundary of [draft, { ...part, role: "user" }, { ...part, runId: "r2" }, { ...part, botId: "sam" }, { ...part, answerGroup: "other" }]) {
+    assert.equal(remoteReplyText([part, boundary, note]), "Note");
+  }
 });
 
 test("an MCP App goes above the first thing the person said after it, or stays at the turn's end", () => {

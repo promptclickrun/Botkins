@@ -117,6 +117,11 @@ pub struct Goal {
     pub resume: bool,
 }
 
+enum ShellWait {
+    Pending,
+    Progress,
+}
+
 pub struct Turn {
     pub id: String,
     /// Ends what the turn is waiting for: cards, Botkins' tools, a command's output.
@@ -204,15 +209,24 @@ impl Turn {
     }
 
     pub fn awaits_shell(&self, reply: &str, plan_rows: &Value) -> bool {
+        self.shell_wait(reply, plan_rows).is_some()
+    }
+
+    fn shell_wait(&self, reply: &str, plan_rows: &Value) -> Option<ShellWait> {
         if self.shells.running.is_empty() || keep_moving::asks_user(reply) {
-            return false;
+            return None;
         }
-        !self.shells.foreground_timeouts.is_empty()
+        if !self.shells.foreground_timeouts.is_empty()
             || !keep_moving::open_steps(plan_rows).is_empty()
             || reply.trim().is_empty()
             || keep_moving::is_silent(reply)
-            || keep_moving::names_next_step(reply)
-            || keep_moving::awaits_command(reply, self.shells.running.iter().filter_map(|shell| self.shells.commands.get(shell)).map(String::as_str))
+        {
+            return Some(ShellWait::Pending);
+        }
+        // Only a wait caused by the reply itself is evidence that it was a progress report.
+        (keep_moving::names_next_step(reply)
+            || keep_moving::awaits_command(reply, self.shells.running.iter().filter_map(|shell| self.shells.commands.get(shell)).map(String::as_str)))
+        .then_some(ShellWait::Progress)
     }
 }
 
@@ -407,6 +421,10 @@ impl Live {
 
     /// The engine finished an execution. A command it left running can still owe the turn its result.
     pub fn finish_execution(&mut self, ctx: &Ctx, after: &mut Vec<After>) {
+        self.finish_execution_with_phase(ctx, after, None);
+    }
+
+    pub(crate) fn finish_execution_with_phase(&mut self, ctx: &Ctx, after: &mut Vec<After>, phase: Option<&str>) {
         let Some(turn) = self.turn.as_ref() else { return };
         if turn.ended {
             return;
@@ -418,16 +436,22 @@ impl Live {
             return;
         }
         let last = turn.text.last().cloned().unwrap_or_default();
-        let owed = turn.goal.is_none()
+        if turn.goal.is_none()
             && !turn.interrupted
             && !turn.cancel.is_cancelled()
             && turn.stop_reason != Some("interrupted")
-            && turn.awaits_shell(&last, &ctx.plan_rows);
-        if owed {
+            && let Some(reason) = turn.shell_wait(&last, &ctx.plan_rows)
+        {
             let count = turn.shells.running.len();
             if !turn.shells.waiting {
                 self.flush_all(ctx);
-                self.emit(ctx, "session.background_wait", json!({"count": count}), None, None);
+                let mut wait = json!({"count": count});
+                if let Some(phase) = phase {
+                    wait["phase"] = json!(phase);
+                } else if matches!(reason, ShellWait::Progress) {
+                    wait["progress"] = json!(true);
+                }
+                self.emit(ctx, "session.background_wait", wait, None, None);
                 if let Some(turn) = self.turn.as_mut() {
                     turn.shells.waiting = true;
                     // The next answer starts after this interim, including a silent yield.
@@ -745,6 +769,8 @@ impl Live {
         start["arguments"] = input;
         if data["via"] == "execute" {
             start["via"] = json!("execute");
+        } else if !child && let Some(phase @ ("commentary" | "final_answer")) = data["phase"].as_str() {
+            start["phase"] = json!(phase);
         }
         if let Some(server) = server {
             start["mcpServerName"] = json!(server);
@@ -1062,4 +1088,22 @@ pub fn content_text(content: Option<&Value>) -> String {
 pub fn failure_text(raw: &str) -> String {
     let said = botkins_wording(raw.trim());
     if said.is_empty() { format!("{BRAND} couldn't finish this reply.") } else { said }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_open_plan_or_a_timed_out_command_does_not_label_the_reply_as_progress() {
+        let (tx, _) = oneshot::channel();
+        let mut turn = Turn::new("t", CancellationToken::new(), 0, tx);
+        turn.shells.running.insert("j".into());
+        turn.shells.commands.insert("j".into(), "sleep 1".into());
+        let reply = "Noted. I am waiting for the command to finish.";
+        assert!(matches!(turn.shell_wait(reply, &json!([])), Some(ShellWait::Progress)));
+        assert!(matches!(turn.shell_wait(reply, &json!([{"status":"pending"}])), Some(ShellWait::Pending)));
+        turn.shells.foreground_timeouts.insert("j".into());
+        assert!(matches!(turn.shell_wait(reply, &json!([])), Some(ShellWait::Pending)));
+    }
 }
