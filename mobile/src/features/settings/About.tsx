@@ -1,4 +1,5 @@
 import * as Application from "expo-application";
+import * as Updates from "expo-updates";
 import Constants from "expo-constants";
 import { Image } from "expo-image";
 import { router } from "expo-router";
@@ -110,6 +111,14 @@ export default function About() {
           </Pressable>
         )}
       </View>
+      {Updates.isEnabled && (
+        <Group>
+          <Row title="Phone updates" value={Updates.channel === "beta" ? "Beta" : Updates.channel === "production" ? "Production" : "Unknown"} />
+          <Row title="Running" value={Updates.isEmbeddedLaunch ? "Built in" : Updates.updateId?.slice(0, 8)}
+            subtitle={Updates.isEmergencyLaunch ? "Recovered with the built-in version" : undefined} />
+          <Row title="Runtime" value={Updates.runtimeVersion?.slice(-12)} />
+        </Group>
+      )}
       {meta && (
         <Group>
           <Row title="Your computer" value={capitalize(meta.app) + " " + meta.version} />

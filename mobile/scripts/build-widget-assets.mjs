@@ -15,6 +15,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RETIRED_HEADS } from "../link-host/botkin-heads.mjs";
 
+// An opted-in archive verifies these exact local outputs again after prebuild.
+const finishWidgetBuild = process.env.BOTKINS_OTA_CHANNEL
+  ? (await import("../ota/apple.mjs")).beginWidgetBuild(process.cwd())
+  : undefined;
 const require = createRequire(import.meta.url);
 const kit = require("../design/botkins-kit/customize.js");
 const SIZE = 192; // 64 points at 3x; only the small Botkin widget draws a head larger
@@ -171,4 +175,5 @@ writeFileSync(
   ].join("\n"),
 );
 rmSync(work, { recursive: true, force: true });
+finishWidgetBuild?.();
 console.log("\n" + heads.length + " heads × " + Object.keys(kit.palettes).length + " palettes → " + OUT);

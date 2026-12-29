@@ -27,12 +27,18 @@ cp scripts/ExportOptions.plist "$OUT/ExportOptions.plist"
 /usr/bin/plutil -insert teamID -string "$TEAM_ID" "$OUT/ExportOptions.plist"
 
 npx tsc --noEmit
-BOTKINS_CARPLAY= node --import tsx --test --test-concurrency=2 "tests/*.test.ts"
+BOTKINS_CARPLAY= BOTKINS_OTA_CHANNEL= node --import tsx --test --test-concurrency=2 "tests/*.test.ts"
 # The Live Activity's pictures come from the design kit.
 node scripts/build-widget-assets.mjs
+if [ -n "${BOTKINS_OTA_CHANNEL:-}" ]; then
+  BOTKINS_OTA_RUNTIME="$(node ota/native.mjs ios)"
+  export BOTKINS_OTA_RUNTIME
+fi
+
 # The native project follows app.config.ts (fonts, permissions, the build number, and Apple's
 # production notification service, which a TestFlight build must use).
 BOTKINS_BUILD="$BOTKINS_BUILD" npx expo prebuild --platform ios
+if [ -n "${BOTKINS_OTA_CHANNEL:-}" ]; then python3 ota/check-native.py ios; fi
 
 xcodebuild -workspace ios/Botkins.xcworkspace -scheme Botkins -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$OUT/Botkins.xcarchive" -derivedDataPath ios/build-release \

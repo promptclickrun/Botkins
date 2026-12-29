@@ -19,9 +19,15 @@ export BOTKINS_UPLOAD_PASSWORD
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 17)}"
 
+if [ -n "${BOTKINS_OTA_CHANNEL:-}" ]; then
+  BOTKINS_OTA_RUNTIME="$(node ota/native.mjs android)"
+  export BOTKINS_OTA_RUNTIME
+fi
+
 npx tsc --noEmit
 npm test
 npx expo prebuild -p android --clean --no-install
+if [ -n "${BOTKINS_OTA_CHANNEL:-}" ]; then python3 ota/check-native.py android; fi
 (cd android && ./gradlew :app:bundleRelease --console=plain)
 
 AAB=android/app/build/outputs/bundle/release/app-release.aab

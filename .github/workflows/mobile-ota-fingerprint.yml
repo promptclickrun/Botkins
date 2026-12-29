@@ -1,0 +1,83 @@
+name: Phone OTA native compatibility
+on:
+  pull_request:
+    paths:
+      - .github/workflows/mobile-ota-fingerprint.yml
+      - mobile/ota/**
+      - mobile/scripts/build-widget-assets.mjs
+      - mobile/scripts/botkin-symbols.py
+      - mobile/scripts/render-svg.swift
+      - mobile/scripts/testflight.sh
+      - mobile/design/botkins-kit/**
+      - mobile/targets/**
+      - mobile/assets/botkins/layers/**
+      - mobile/assets/images/providers/antigravity.png
+      - mobile/src/ui/ProviderIcon.tsx
+      - mobile/link-host/botkin-heads.mjs
+      - mobile/link-host/face-market.mjs
+
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: mobile
+env:
+  EXPO_NO_TELEMETRY: '1'
+
+jobs:
+  publisher:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      standard: ${{ steps.hash.outputs.standard }}
+      carplay: ${{ steps.hash.outputs.carplay }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - run: npm ci --no-audit --no-fund
+      - id: hash
+        run: |
+          for variant in standard carplay; do
+            if [ "$variant" = carplay ]; then export BOTKINS_CARPLAY=1; fi
+            hash=$(node --input-type=module -e 'import { fingerprint } from "./ota/native.mjs"; console.log(await fingerprint("ios"))')
+            echo "$variant=$hash" | tee -a "$GITHUB_OUTPUT"
+          done
+
+  native:
+    needs: publisher
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 24 }
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with: { python-version: '3.12' }
+      - run: npm ci --no-audit --no-fund
+      - run: |
+          python3 -m pip install --only-binary=:all: 'Pillow>=12,<13' 'numpy>=2,<3'
+      # Same renderer and ordering as TestFlight, without signing or uploading.
+      - name: Compare rendered native builds to Linux
+        env:
+          STANDARD: ${{ needs.publisher.outputs.standard }}
+          CARPLAY: ${{ needs.publisher.outputs.carplay }}
+          BOTKINS_BUILD: '41'
+          TEAM_ID: TESTTEAM01
+        run: |
+          test -n "$STANDARD" && test -n "$CARPLAY" && test "$STANDARD" != "$CARPLAY" || exit 1
+          for channel in beta production; do
+            export BOTKINS_OTA_CHANNEL="$channel"
+            unset BOTKINS_OTA_RUNTIME
+            node scripts/build-widget-assets.mjs
+            BOTKINS_OTA_RUNTIME=$(node ota/native.mjs ios)
+            export BOTKINS_OTA_RUNTIME
+            echo "$BOTKINS_OTA_RUNTIME"
+            test "$BOTKINS_OTA_RUNTIME" = "botkins-ios-$channel-$STANDARD"
+            npx --no-install expo prebuild --platform ios --no-install
+            python3 ota/check-native.py ios
+            mv ios "$RUNNER_TEMP/ios-$channel"
+          done
+          test "$(BOTKINS_CARPLAY=1 node ota/native.mjs ios)" = "botkins-ios-production-$CARPLAY"
