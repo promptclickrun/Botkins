@@ -96,11 +96,11 @@ The following parity checks also exercise the legacy JavaScript host, which need
 cargo build -p bk-host -p bk-compute -p bk-cli --bins
 export BOTKINS_TEST_ENGINE="$(node tests/engine.mjs target/engine)"
 
-# The same steps on this host and on the JavaScript one, as a paired phone makes them, and where the answers differ
-node tests/parity/run.mjs --bin-ready --serial --area base
+# Run the paired-phone scenarios and their assertions on the Rust host, as CI does
+node tests/parity/run.mjs --bin-ready --rust-only --area base
 
-# The same beside an outside agent that the owner let in, on both hosts
-BOTKINS_TEST_AGENT=1 node tests/parity/run.mjs --bin-ready --serial --area turns
+# Run with an outside agent. Omit --rust-only for a local comparison with the frozen host.
+BOTKINS_TEST_AGENT=1 node tests/parity/run.mjs --bin-ready --rust-only --area turns
 
 # The real programs beside an outside agent, and what stays hidden after a start and a crash
 node tests/parity/outside-agent.mjs --bin-ready

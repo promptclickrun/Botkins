@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compared, gaps, tested } from "./rust-coverage.mjs";
+import { gaps, scenarioAreas, tested } from "./rust-coverage.mjs";
 
 const workflow = (run, env = "") => `jobs:
   rust:
@@ -13,10 +13,10 @@ const workflow = (run, env = "") => `jobs:
 ${env}
   hosts:
     steps:
-      - name: The same answers on both hosts
+      - name: Rust host scenarios
         run: |
           for area in base tools; do
-            node run.mjs --area "$area" -p bk-c
+            node tests/parity/run.mjs --bin-ready --rust-only --area "$area"
           done
 `;
 const all = ["bk-a", "bk-a-more", "bk-b", "bk-c"];
@@ -27,7 +27,14 @@ test("the crates of the Tests step count, and no other step's", () => {
   assert.deepEqual(tested(workflow("cargo test $CRATES", "        env:\n          CRATES: >-\n            -p bk-a -p bk-b\n"), all), ["bk-a", "bk-b"]);
   assert.deepEqual(tested(workflow("echo nothing"), all), []);
   assert.throws(() => tested("jobs:\n", all), /no step "Tests"/);
-  assert.deepEqual(compared(workflow("cargo test --workspace")), ["base", "tools"]);
+});
+
+test("scenario coverage requires the Rust-only runner and the selected area", () => {
+  const yaml = workflow("cargo test --workspace");
+  assert.deepEqual(scenarioAreas(yaml), ["base", "tools"]);
+  assert.deepEqual(scenarioAreas(yaml.replace("--rust-only", "--serial")), []);
+  assert.deepEqual(scenarioAreas(yaml.replace('"$area"', '"base"')), []);
+  assert.deepEqual(scenarioAreas(yaml.replace("node tests/parity/run.mjs", "echo")), []);
 });
 
 test("a crate that is missing needs a reason, and a reason needs a crate that is missing", () => {

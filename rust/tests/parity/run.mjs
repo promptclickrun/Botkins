@@ -1,6 +1,7 @@
 // The same steps on both hosts, and where their answers differ.
 //
-//   node run.mjs [--area <file name>] [--only <scenario>] [--show] [--bin-ready]
+//   node run.mjs [--rust-only] [--area <file name>] [--only <scenario>] [--show] [--bin-ready]
+// CI runs the scenarios and their assertions on Rust alone. Comparing transcripts is a local diagnostic.
 //
 // A scenario is { name, run(h), model?, host?, ignore? } in scenarios/<area>.mjs. `ignore` holds
 // paths that may differ, each with its reason. `model(text, body)` answers the bots (model.mjs), and
@@ -12,6 +13,7 @@ import { buildRust, differences, hostFor, normaliser, startJs, startRust } from 
 import { startModel } from "./model.mjs";
 
 const args = process.argv.slice(2);
+const rustOnly = args.includes("--rust-only");
 const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 const folder = join(dirname(fileURLToPath(import.meta.url)), "scenarios");
 const areas = readdirSync(folder).filter((file) => file.endsWith(".mjs") && (!option("--area") || file === option("--area") + ".mjs")).sort();
@@ -95,13 +97,13 @@ for (const file of areas) {
   const scenarios = (await import(join(folder, file))).default.filter((scenario) => !option("--only") || scenario.name === option("--only"));
   for (const scenario of scenarios) {
     const said = {};
-    const compare = async ([kind, start]) => {
+    const run = async ([kind, start]) => {
       const host = await start(scenario.host ?? {});
       let model, h;
       try {
         // The Link process can bind before the workspace has published its
         // identity. Repeat only the public hello, never a pairing or send.
-        if (args.includes("--serial")) {
+        if (rustOnly || args.includes("--serial")) {
           try {
             const signal = AbortSignal.timeout(30000);
             const hello = async () => {
@@ -120,23 +122,38 @@ for (const file of areas) {
         try {
           await scenario.run(h);
         } catch (error) {
+          if (rustOnly) throw error;
           h.keep(EARLY, error?.message ?? String(error));
         }
+        if (process.env.HOST_LOG) console.error("--- " + kind + "\n" + host.log().slice(-4000));
+        if (rustOnly && !args.includes("--show")) return;
         const known = { "<computer>": h.parts.meta?.serverId, "<device>": h.pairing.deviceId, "<model>": model && new URL(model.baseUrl).host, "<serverKey>": h.pairing.serverKey, "<port>": host.port, ...h.known };
         said[kind] = normaliser(host.root, known)(h.transcript);
-        if (process.env.HOST_LOG) console.error("--- " + kind + "\n" + host.log().slice(-4000));
       } finally {
         try { h?.client.stop(); } finally {
           try { await host.stop(); } finally { await model?.close(); }
         }
       }
     };
+    if (rustOnly) {
+      const label = `${area}: ${scenario.name}`;
+      try {
+        await run(["rust", startRust]);
+        if (args.includes("--show")) console.log(JSON.stringify(said.rust, null, 1));
+        console.log(`PASS ${label}`);
+        passed++;
+      } catch (error) {
+        failed.push(label);
+        console.error(`FAIL ${label}`, error);
+      }
+      continue;
+    }
     const hosts = [["js", startJs], ["rust", startRust]];
     if (args.includes("--serial")) {
-      for (const entry of hosts) await compare(entry);
+      for (const entry of hosts) await run(entry);
     } else {
       // A failure in setup must not exit while the other host is still running.
-      const settled = await Promise.allSettled(hosts.map(compare));
+      const settled = await Promise.allSettled(hosts.map(run));
       const failure = settled.find(result => result.status === "rejected");
       if (failure) throw failure.reason;
     }
@@ -160,5 +177,6 @@ for (const file of areas) {
     }
   }
 }
-console.log(`\n${passed} same, ${failed.length} different`);
+if (rustOnly && !passed && !failed.length) throw new Error("No Rust host scenarios matched the selection.");
+console.log(rustOnly ? `\n${passed} passed, ${failed.length} failed` : `\n${passed} same, ${failed.length} different`);
 process.exit(failed.length ? 1 : 0);

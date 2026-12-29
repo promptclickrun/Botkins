@@ -111,10 +111,9 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked --no-fail-fast ${{ matrix.without }}
 
-  # The whole host as a phone and as the desktop app meet it, beside the JavaScript host: the same
-  # steps on both, and the same answers. A model on the runner itself says what the bots say.
+  # Exercise the shipping host through its clients. The frozen host is not the expected result.
   hosts:
-    name: The Rust host beside the JavaScript host
+    name: Rust host integration
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -144,16 +143,16 @@ jobs:
         run: |
           (cd desktop && node node_modules/electron/install.js && npm run build)
           cd rust && xvfb-run -a node --test --test-concurrency=1 tests/shell/app.test.mjs tests/shell/computer.test.mjs
-      - name: The same answers on both hosts
+      - name: Rust host scenarios
         working-directory: rust
         run: |
-          different=0
-          node tests/parity/after-start.mjs --bin-ready || different=1
-          node tests/parity/outside-agent.mjs --bin-ready || different=1
+          failed=0
+          node tests/parity/after-start.mjs --bin-ready || failed=1
+          node tests/parity/outside-agent.mjs --bin-ready || failed=1
           for area in base settings team-devices knowledge tools approvals turns seams-a; do
-            node tests/parity/run.mjs --bin-ready --serial --area "$area" || different=1
+            node tests/parity/run.mjs --bin-ready --rust-only --area "$area" || failed=1
           done
-          exit $different
+          exit "$failed"
       # A stand-in for GitHub's runtime: when the host has one, how many, and whose sign-in it lends.
       - name: A host has one Copilot runtime
         if: ${{ !cancelled() }}

@@ -60,7 +60,7 @@ export const REQUIRED_CHECKS = [
 ];
 /** The other jobs. They tell what is wrong, and hold no promotion. */
 export const OTHER_CHECKS = [
-  ["rust.yml", "The Rust host beside the JavaScript host"],
+  ["rust.yml", "Rust host integration"],
   ["terminal-macos.yml", "Build the release for macOS"],
   ["terminal-macos.yml", "Install, use, restart and uninstall"],
   ["terminal-macos.yml", "Update from one Rust version to the next"],
