@@ -11,11 +11,11 @@ import { faceColors } from "../../../../desktop/src/shared/face";
 const NONE: Project[] = [];
 
 /** Every channel, latest first: each project, and each topic channel that isn't one. */
-export function useChannels(): ChannelView[] {
+export function useChannels(enabled = true): ChannelView[] {
   const projects = usePart("projects") ?? NONE;
   const chats = useChats();
   const bots = useBots();
-  return useMemo(() => channelList(projects, chats, bots), [projects, chats, bots]);
+  return useMemo(() => enabled ? channelList(projects, chats, bots) : [], [enabled, projects, chats, bots]);
 }
 
 /** The channel an id names: a project's (an old link too), a topic channel's or a project chat's. */

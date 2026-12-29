@@ -809,11 +809,35 @@ test("#1326: Stop targets the submission before host acknowledgement and preserv
   atRest();
 });
 
+test("Call takes the idle Main slot without displacing Send, Stop or a pinned card", async t => {
+  const { ComposerMod } = loadComposer({ canVoice: true });
+  let calls = 0;
+  const props = {
+    chatId: "main-call", botId: "bot-1", group: false, bots: new Map(), value: "",
+    onCall: () => { calls++; }, onChange() {}, onSend: async () => true, onStop() {},
+    model: { name: "GPT" }, inputRef: createRef(), keyboardProgress: { value: 0 },
+  };
+  const screen = await mount(el(ComposerMod.Composer, props));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const action = () => tree.find(n => n.type === "RNGHTouchable" && ["composer-send", "composer-call"].includes(n.props.testID));
+  assert.equal(action().props.accessibilityLabel, "Start voice call");
+  assert.equal(calls, 0);
+  await act(async () => action().props.onPress());
+  assert.equal(calls, 1);
+  for (const [change, label] of [[{ value: "Hi" }, "Send"], [{ working: true }, "Stop"], [{ pinned: { id: "card", title: "Card", kind: "note", body: "Take a walk" } }, "Send"]] as const) {
+    await act(async () => screen.root.update(el(ComposerMod.Composer, { ...props, ...change })));
+    assert.equal(action().props.testID, "composer-send");
+    assert.match(action().props.accessibilityLabel, new RegExp(label));
+    assert.equal(calls, 1);
+  }
+});
+
 test("SendButton disables on empty draft and handles Stop, with voice set up or not", async (t) => {
   const { ComposerMod } = loadComposer({ canVoice: true });
   let stopped = 0;
 
-  // Empty + voice ready -> a disabled Send: calls have their own button in the header.
+  // Without a Main call action the empty field still shows a disabled Send.
   const voiceScreen = await mount(
     el(ComposerMod.Composer, {
       chatId: "chat-1",

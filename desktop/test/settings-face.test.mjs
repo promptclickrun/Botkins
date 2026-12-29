@@ -108,6 +108,13 @@ test("search no longer offers what is gone", () => {
   for (const words of [...Object.keys(RETIRED.controls), "Side menu", "carousel"]) assert.deepEqual(searchPages(words, all), [], words);
 });
 
+test("the menu only shows recent threads when explicitly enabled on this device", () => {
+  assert.equal(settleChatDisplay({}).showRecentThreads, false);
+  assert.equal(settleChatDisplay({ showRecentThreads: "true" }).showRecentThreads, false);
+  assert.equal(settleChatDisplay({ showRecentThreads: true }).showRecentThreads, true);
+  assert.equal(settleChatDisplay({ showRecentThreads: false }).showRecentThreads, false);
+});
+
 test("saved values for retired settings are ignored without an error", () => {
   for (const botTap of ["new", "latest", "nonsense", 4, null]) assert.equal(settleChatDisplay({ botTap }).botTap, "main");
   for (const inboxPinView of ["full", "half", {}, null]) assert.equal(settleChatDisplay({ inboxPinView }).inboxPinView, "half");

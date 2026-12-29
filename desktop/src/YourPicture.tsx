@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { ImageUp, Trash2 } from "lucide-react";
 import { AVATAR_TYPES, avatarFromFile } from "./avatarImage";
 import { PersonBadge } from "./PersonBadge";
-import { viewerOf } from "./peopleView";
+import { viewerBadge } from "./peopleView";
 import { confirmRemovePhoto } from "./profileLogic";
 import { Group, errorText } from "./SettingsRows";
 import type { State } from "./types";
@@ -13,13 +13,7 @@ export function useDesktopPicture(state: State) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const me = viewerOf(state);
-  const team = state.team;
-  const people = team && "people" in team ? team.people : undefined;
-  const mine = people?.find((person) => person.id === me);
-  const name = mine?.name || (team && "me" in team ? team.me.name : state.profile?.profile?.name) || "You";
-  const emoji = me === "owner" && !state.remote?.using ? state.profile?.profile?.avatar : undefined;
-  const avatar = mine?.avatar;
+  const { id: me, name, emoji, avatar } = viewerBadge(state);
 
   const change = async (next: () => Promise<string | null>) => {
     setBusy(true);

@@ -3,12 +3,13 @@
 // person's own: no event moves a bot. Rules: shared/botSpace.ts.
 
 import { ArrowDown, ArrowUp, Ellipsis, Eye, FolderPlus, GripVertical, Pin, Search, UserPlus } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent } from "react";
+import { useLayoutEffect, useState, type DragEvent, type MouseEvent } from "react";
 import { BotAvatar } from "../Avatar";
 import { rosterOrder } from "../botRowOrder";
-import { botMenuItems, rowBots, sectionMenuItems, useAsk, useMenu, type PageActions } from "../Pages";
+import { hostPrimary, primaryFirst } from "./home";
+import { botMenuItems, rowBots, sectionMenuItems, useAsk, useBotPin, useMenu, type PageActions } from "../Pages";
 import { placeBeside, rosterGroups, searchBots, stepInGroup } from "../shared/botSpace";
-import { memberTeam, teamCan } from "../teamAccess";
+import { memberTeam, rowViewer, teamCan } from "../teamAccess";
 import type { Bot, State } from "../types";
 import { faceVars } from "./FaceChat";
 import type { FaceEntry } from "./FaceHome";
@@ -21,9 +22,11 @@ const SEARCH_FROM = 6;
 const ARRANGE = ["Pin", "Unpin", "Move to section", "Make primary", "Hide"];
 const DRAG = "application/x-botkins-roster";
 
-export default function BotsPage({ state, actions, entry, open, manage, home, focusBot, focusKey }: {
+export default function BotsPage({ state, actions, editing, setEditing, entry, open, manage, home, focusBot, focusKey }: {
   state: State;
   actions: PageActions;
+  editing: boolean;
+  setEditing: (editing: boolean) => void;
   /** A bot's color, state and face, as on Home. */
   entry: (bot: Bot) => FaceEntry;
   /** Opens the bot's Main chat. */
@@ -43,24 +46,23 @@ export default function BotsPage({ state, actions, entry, open, manage, home, fo
     row?.scrollIntoView({ block: "nearest" });
   }, [focusBot, focusKey]);
   const [query, setQuery] = useState("");
-  const [editing, setEditing] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
   const [said, setSaid] = useState("");
+  // The sidebar can also enter Edit order while the list is already open.
+  useLayoutEffect(() => { if (editing) { setQuery(""); setSaid(""); } }, [editing]);
   const [over, setOver] = useState("");
   const menu = useMenu();
   const dialogs = useAsk();
-  const primary = state.bots[0];
-  // Home's order. The primary leads here even where a shared order from several computers puts another first.
-  const row = rowBots(state);
-  const groups = rosterGroups(primary && !primary.hidden ? [primary, ...row.filter((b) => b.id !== primary.id)] : row, state.sections);
+  const primary = hostPrimary(state);
+  const groups = rosterGroups(primaryFirst(state, rowBots(state)), state.sections);
   const ordered = groups.flatMap((g) => g.bots);
   // Primary and the rest need no headings. With pins or sections, each group has its name.
   const named = groups.some((g) => g.id !== "primary" && g.id !== "rest");
   const ids = ordered.map((b) => b.id);
-  const latest = useRef({ state, ordered });
-  latest.current = { state, ordered };
-  const hidden = state.bots.filter((b) => b.hidden);
-  const canManage = teamCan(state, "agents", "manage");
+  const pin = useBotPin(state, ordered);
+  const hidden = state.bots.filter(b => b.hidden && rowViewer(state, b).can("agents"));
+  const canManage = !memberTeam(state) && teamCan(state, "agents", "manage");
+  const canEdit = state.bots.length > 1 && state.bots.some(bot => rowViewer(state, bot).arrange);
   const found = query.trim() ? searchBots([...ordered, ...hidden], query) : null;
   const act = (work: Promise<unknown>) => void work.catch(actions.fail);
 
@@ -72,15 +74,6 @@ export default function BotsPage({ state, actions, entry, open, manage, home, fo
       await window.botkins.setPreferences({ carouselOrder: order.carouselOrder });
       if (order.bots) await window.botkins.reorderBots(order.bots);
     })());
-  };
-  /** Pinned bots lead, here and on Home, also once the person has an order of their own. */
-  const pin = async (bot: Bot) => {
-    await window.botkins.setBotFlags(bot.id, { pinned: !bot.pinned });
-    // As it is now: an order saved a moment ago may have come meanwhile.
-    const { state, ordered } = latest.current;
-    if (!state.settings.carouselOrder?.length) return;
-    const next = rosterGroups(ordered.map((b) => (b.id === bot.id ? { ...b, pinned: !bot.pinned } : b)), state.sections).flatMap((g) => g.bots.map((b) => b.id));
-    await window.botkins.setPreferences({ carouselOrder: rosterOrder(state, next).carouselOrder });
   };
   const sameGroup = (a: string, b: string) => groups.some((g) => g.id !== "primary" && g.bots.some((x) => x.id === a) && g.bots.some((x) => x.id === b));
   const drag = (bot: Bot) => bot.id === primary?.id || bot.hidden ? {} : {
@@ -106,21 +99,21 @@ export default function BotsPage({ state, actions, entry, open, manage, home, fo
     },
   };
 
-  const arrange = (bot: Bot) => botMenuItems(state, bot, actions, dialogs.ask)
-    .filter((item) => item !== "separator" && ARRANGE.includes(item.label))
-    .map((item) => (item !== "separator" && item.label.endsWith("in") ? { ...item, run: () => act(pin(bot)) } : item));
+  const arrange = (bot: Bot) => botMenuItems(state, bot, actions, dialogs.ask, pin)
+    .filter((item) => item !== "separator" && ARRANGE.includes(item.label));
   const line = (bot: Bot) => {
     const { colors, status, pose } = entry(bot);
     const up = editing ? stepInGroup(ids, groups, bot.id, -1) : null;
     const down = editing ? stepInGroup(ids, groups, bot.id, 1) : null;
     const isPrimary = bot.id === primary?.id;
+    const editable = rowViewer(state, bot).arrange;
     const more = editing ? arrange(bot) : [];
     // Free and Asleep are the usual, so they go unsaid.
     const loud = status.tone !== "free" && status.tone !== "asleep";
-    const context = (e: MouseEvent<HTMLElement>) => menu.show(e, bot.name, botMenuItems(state, bot, actions, dialogs.ask));
+    const context = (e: MouseEvent<HTMLElement>) => menu.show(e, bot.name, botMenuItems(state, bot, actions, dialogs.ask, pin));
     return (
-      <li key={bot.id} className="bots-row" data-bot={bot.id} data-hidden={bot.hidden ? "" : undefined} style={faceVars(colors)} onContextMenu={context} {...(editing ? drag(bot) : {})}>
-        {editing && !isPrimary && !bot.hidden && <GripVertical size={18} className="bots-grip" aria-hidden="true" />}
+      <li key={bot.id} className="bots-row" data-bot={bot.id} data-hidden={bot.hidden ? "" : undefined} style={faceVars(colors)} onContextMenu={context} {...(editing && editable ? drag(bot) : {})}>
+        {editing && editable && !isPrimary && !bot.hidden && <GripVertical size={18} className="bots-grip" aria-hidden="true" />}
         <button type="button" className="bots-open" aria-label={`${bot.name}, ${status.label}`} disabled={editing} onClick={() => open(bot)}>
           <span className="bots-art" aria-hidden="true"><BotAvatar bot={bot} state={pose} size={52} /></span>
           <span className="bots-who">
@@ -133,12 +126,12 @@ export default function BotsPage({ state, actions, entry, open, manage, home, fo
         </button>
         {editing ? (
           <span className="bots-tools">
-            {!isPrimary && !bot.hidden && <>
+            {editable && !isPrimary && !bot.hidden && <>
               <button type="button" className="face-round" aria-label={`Move ${bot.name} up`} title="Move up" disabled={!up} onClick={() => reorder(up, bot.name)}><ArrowUp size={17} aria-hidden="true" /></button>
               <button type="button" className="face-round" aria-label={`Move ${bot.name} down`} title="Move down" disabled={!down} onClick={() => reorder(down, bot.name)}><ArrowDown size={17} aria-hidden="true" /></button>
               {more.length > 0 && <button type="button" className="face-round" aria-label={`More for ${bot.name}`} title="More" aria-haspopup="menu" onClick={(e) => menu.show(e, bot.name, more)}><Ellipsis size={17} aria-hidden="true" /></button>}
             </>}
-            {bot.hidden && <button type="button" className="face-round" aria-label={`Show ${bot.name}`} title="Show" onClick={() => act(window.botkins.setBotFlags(bot.id, { hidden: false }))}><Eye size={17} aria-hidden="true" /></button>}
+            {editable && bot.hidden && <button type="button" className="face-round" aria-label={`Show ${bot.name}`} title="Show" onClick={() => act(window.botkins.setBotFlags(bot.id, { hidden: false }))}><Eye size={17} aria-hidden="true" /></button>}
           </span>
         ) : (
           <button type="button" className="face-pill bots-manage" aria-label={"Manage " + bot.name} onClick={(e) => manage(bot, e.currentTarget)}>Manage</button>
@@ -154,7 +147,7 @@ export default function BotsPage({ state, actions, entry, open, manage, home, fo
   const create = teamCan(state, "agents", "create");
   return (
     <FacePage title="Bots" back={home ? false : undefined} actions={<>
-      {state.bots.length > 1 && <FaceAction aria-pressed={editing} onClick={() => { setEditing(!editing); setQuery(""); setSaid(""); }}>{editing ? "Done" : "Edit order"}</FaceAction>}
+      {(editing || canEdit) && <FaceAction aria-pressed={editing} onClick={() => setEditing(!editing)}>{editing ? "Done" : "Edit order"}</FaceAction>}
       {create && !editing && <FaceAction primary onClick={actions.addBot}><UserPlus size={17} aria-hidden="true" />New bot</FaceAction>}
     </>}>
       {!state.bots.length ? (

@@ -26,6 +26,7 @@ const ws = JSON.parse(readFileSync(file, "utf8"));
 const now = Date.now();
 const team = [["gordie", "Gordie", "mallow", "Chief of staff"], ["glory", "Glory", "orbit", "Research"], ["proof", "Proof", "wisp", "Editor"]];
 ws.settings.onboarded = true;
+ws.settings.appearance = { ...ws.settings.appearance, homeScreen: "faces" };
 ws.settings.aiSharing = "allow";
 ws.bots = team.map(([id, name, head, role]) => ({ id, name, role, instructions: "Help.", face: "idle", look: { head, palette: "original" } }));
 const chat = (id, botId, title, extra = {}) => ({ id, botId, title, time: now - 60_000, established: true, messages: [
@@ -95,10 +96,12 @@ async function sound(what) {
   await expect(page.getByRole("complementary", { name: "Side menu" })).toHaveCount(0);
   await expect(page.locator(".shell main h1, .shell main h2").first(), what + ": heading").toBeAttached();
   await expect((await front()).getByRole("button", { name: "Menu", exact: true }), what + ": menu").toBeVisible();
-  // The page starts at the window's edges.
+  // The page and optional chat sidebar together fill the window.
   const box = await page.locator(".shell > main").boundingBox();
   const width = await page.evaluate(() => innerWidth);
-  assert.ok(box.x === 0 && box.y === 0 && Math.abs(box.width - width) < 1, what + ": " + JSON.stringify(box));
+  const sidebar = page.locator(".shell > .bot-sidebar");
+  const inset = await sidebar.isVisible() ? (await sidebar.boundingBox()).width : 0;
+  assert.ok(box.x === inset && box.y === 0 && Math.abs(box.width + inset - width) < 1, what + ": " + JSON.stringify(box));
   assert.equal(await page.locator(".shell > main").evaluate((el) => getComputedStyle(el).borderLeftWidth), "0px", what);
   checked.push(what);
 }
@@ -113,8 +116,9 @@ async function escapeHome(what, most = 5) {
 }
 /** Home from the menu, in two presses, from anywhere. */
 async function menuHome(what) {
-  await (await front()).getByRole("button", { name: "Menu", exact: true }).click();
-  await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Back to Home" }).click();
+  const sidebar = page.locator(".bot-sidebar");
+  if (!await sidebar.isVisible()) await (await front()).getByRole("button", { name: "Menu", exact: true }).click();
+  await sidebar.getByRole("button", { name: "Back to Home" }).click();
   await expect(roster(), what + ": the menu leads Home").toBeVisible();
 }
 

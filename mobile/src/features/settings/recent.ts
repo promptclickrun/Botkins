@@ -10,6 +10,8 @@ const labels = {
     agentMessages: "Bot replies", agentBubbleColor: "Bubble color",
   } satisfies Partial<Record<keyof Prefs, string>>,
   chat: {
+    showNameAndRole: "Show name and role",
+    showRecentThreads: "Show recent threads",
     realtimeReactions: "Real-time emoji reactions",
     work: "Work in chat", updates: "Updates", showThinking: "Thinking", tools: "Tool calls", textStreaming: "Text streaming", animateReplies: "Animate replies",
     timestamps: "Timestamps", showModelUsed: "Show model used under each turn", usageLine: "Show usage under replies", usageLineShows: "Usage shows",

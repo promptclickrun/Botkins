@@ -1,5 +1,5 @@
 // The top of every page but Home and a chat: a round Back (or what a page puts there), the title in
-// Face's type, the page's buttons, and a slight wash of its color that fades out before the content.
+// Face's type and the page's buttons. Only a page with its own explicit accent draws a wash.
 // `Page`, `FacePage` and the pages with a list of their own draw it themselves; every other stack
 // page gets it from the root navigator (FaceStackHeader in src/app/_layout.tsx).
 import { LinearGradient } from "expo-linear-gradient";
@@ -23,7 +23,7 @@ export type FaceHeaderProps = {
   /** In place of Back: the menu, or an editor's Cancel. */
   leading?: ReactNode;
   actions?: ReactNode;
-  /** The page's own color as #rrggbb. The theme's accent without one. */
+  /** An explicit page accent. Neutral headers let the glass controls sit on the canvas. */
   accent?: string;
   /** The safe area's top, and where the page's text starts and ends. */
   top: number;
@@ -34,19 +34,18 @@ export type FaceHeaderProps = {
 };
 
 export function FaceHeader({ title, fitTitle, back = true, leading, actions, accent, top, left, right, bleed }: FaceHeaderProps) {
-  const { colors, dark } = useTheme();
+  const { dark } = useTheme();
   const type = useFaceType();
-  const wash = accent ?? colors.accent;
   // The buttons' round edges, not their icons, line up with the text under them.
   return (
     <View style={{ paddingTop: top + space.xs, paddingBottom: space.sm, paddingLeft: Math.max(0, left - space.sm), paddingRight: Math.max(0, right - space.sm) }}>
-      <LinearGradient pointerEvents="none" colors={[tint(wash, dark ? 0.22 : 0.16), tint(wash, 0)]}
-        style={[StyleSheet.absoluteFill, { left: -(bleed?.left ?? 0), right: -(bleed?.right ?? 0) }]} />
+      {!!accent && <LinearGradient pointerEvents="none" colors={[tint(accent, dark ? 0.22 : 0.16), tint(accent, 0)]}
+        style={[StyleSheet.absoluteFill, { left: -(bleed?.left ?? 0), right: -(bleed?.right ?? 0) }]} />}
       {/* The title wraps, and the buttons drop under it when large type leaves no room beside it. */}
       <View style={{ minHeight: 48, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.xs }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, flexGrow: 1, flexShrink: 1, flexBasis: 176 }}>
           {leading ?? (back !== false && (
-            <IconButton icon={ChevronLeft} label="Back" variant="soft" size={48} onPress={typeof back === "function" ? back : leaveFacePage}
+            <IconButton icon={ChevronLeft} label="Back" variant="glass" size={48} onPress={typeof back === "function" ? back : leaveFacePage}
               style={I18nManager.isRTL && { transform: [{ scaleX: -1 }] }} />
           ))}
           <View style={{ flex: 1, minWidth: 0 }}>

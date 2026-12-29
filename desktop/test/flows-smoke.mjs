@@ -73,8 +73,6 @@ try {
   page = await home(app);
   page.on("pageerror", (e) => errors.push(e.message));
   await page.setViewportSize({ width: 1240, height: 860 });
-  await page.locator(".face-home").waitFor();
-  await page.waitForTimeout(700); // Home finishes coming in
   const before = await kept();
   await openPlace(page, "Flows");
   await title("Flows");

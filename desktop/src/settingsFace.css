@@ -6,7 +6,7 @@
   background: var(--canvas);
   letter-spacing: 0;
 
-  & .set-title { font: 800 calc(28px * var(--text-scale))/1.05 var(--face-display); letter-spacing: -.03em; }
+  & .set-title { font: 650 calc(24px * var(--text-scale))/1.05 var(--face-display); letter-spacing: -.03em; }
   & .set-search { height: 42px; border: 0; border-radius: 999px; background: var(--sunken); }
   & .set-group-label { font: 700 calc(12.5px * var(--text-scale))/1.3 var(--face-display); margin: 11px 8px 3px; }
   /* The whole list fits the window's opening size (desktop/main.mjs), so nothing hides behind the profile. */
@@ -27,10 +27,10 @@
   & .set-device[data-link=connecting]::before { background: var(--warning); }
   & .set-device:is([data-link=offline], [data-link=revoked], [data-link=idle])::before { background: var(--danger); }
   & .set-host-choice { min-height: 38px; border-radius: 999px; font-family: var(--face-display); }
-  & .set-study-head h2 { font: 800 calc(clamp(34px, 6cqw, 48px) * var(--text-scale))/1 var(--face-display); letter-spacing: -.04em; }
-  & .set-group > h3, & .set-group-heading h3 { font: 700 calc(16px * var(--text-scale))/1.25 var(--face-display); color: var(--ink); }
+  & .set-study-head h2 { font: 650 calc(clamp(25px, 5cqw, 34px) * var(--text-scale))/1.1 var(--face-display); letter-spacing: -.025em; }
+  & .set-group > h3, & .set-group-heading h3 { font: 560 calc(15px * var(--text-scale))/1.25 var(--face-display); color: var(--muted); }
   & .set-card { border: 0; border-radius: 22px; background: var(--sunken); }
-  & .set-label > span, & .set-label label { font: 600 calc(14.5px * var(--text-scale))/1.3 var(--face-display); }
+  & .set-label > span, & .set-label label { font: 500 calc(15px * var(--text-scale))/1.3 var(--face-display); }
   & .set-label small { font-size: calc(12.75px * var(--text-scale)); line-height: 1.4; }
   & .set-default strong { font-family: var(--face-display); }
   & :is(.set-button, .set-link) { font-family: var(--face-display); }

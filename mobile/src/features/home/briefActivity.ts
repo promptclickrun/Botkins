@@ -2,7 +2,7 @@ import { runningChatIds } from "@/features/chat/sections";
 import type { AgentRequest, BotTask, ChatSummary, Parts, WorkflowRun } from "@/link/types";
 import type { PhoneParts, QuietLive } from "@/state/store";
 import { fingerprint } from "@/state/fingerprint";
-import { can } from "@/state/team";
+import { can, canArrangeBots } from "@/state/team";
 import { parseScopedId, scopeId } from "@/state/unified";
 import { isRoutineChat } from "../../../link-host/routine-chat.mjs";
 import { memberCanAccessTask } from "../../../link-host/task-roles.mjs";
@@ -19,7 +19,15 @@ export function workAccess(parts: Partial<Pick<Parts, "meta" | "team">>, live: b
     ...decisionAccess(parts.meta?.serverId, live && resolved, member ? { memberId: personId ?? "", perms: me?.role.perms ?? {} } : undefined),
     main: !!parts.meta?.capabilities?.includes("main-chat-v1"),
     view: can(parts, "agents", "view"),
+    arrangeBots: canArrangeBots(parts),
+    manageBots: can(parts, "agents", "manage"),
+    createBots: can(parts, "agents", "create"),
+    deleteBots: can(parts, "agents", "delete"),
     viewChats: can(parts, "chats", "view"),
+    manageChats: can(parts, "chats", "manage"),
+    deleteChats: can(parts, "chats", "delete"),
+    exportChats: can(parts, "chats", "export"),
+    capabilities: parts.meta?.capabilities,
     createChat: resolved && can(parts, "chats", "create"),
     projects: can(parts, "projects", "view"),
   };

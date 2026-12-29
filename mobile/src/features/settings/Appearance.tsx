@@ -320,6 +320,7 @@ const AGENT_MESSAGES: { value: Prefs["agentMessages"]; label: string }[] = [
 ];
 
 const HOME_SCREENS: { value: Prefs["homeScreen"]; label: string }[] = [
+  { value: "primary", label: "Main chat" },
   { value: "faces", label: "Faces" },
   { value: "bots", label: "Bots list" },
 ];
@@ -447,7 +448,6 @@ export default function Appearance() {
   const agentMessages = usePrefs((prefs) => prefs.agentMessages);
   const agentBubbleColor = usePrefs((prefs) => prefs.agentBubbleColor);
   const controlSize = usePrefs((prefs) => prefs.controlSize);
-  const haptics = usePrefs((prefs) => prefs.haptics);
   const homeScreen = usePrefs((prefs) => prefs.homeScreen);
   const avatarAnimations = usePrefs((prefs) => prefs.avatarAnimations);
   const thinkingStyle = usePrefs((prefs) => prefs.thinkingStyle);
@@ -491,8 +491,8 @@ export default function Appearance() {
 
       <View style={{ gap: space.md }}>
         <Label style={{ marginBottom: 0 }}>Home screen</Label>
-        {narrow ? <Group>{HOME_SCREENS.map(choice => <ChoiceRow key={choice.value} title={choice.label} selected={homeScreen === choice.value} onPress={() => setPrefs({ homeScreen: choice.value })} />)}</Group>
-          : <Segmented options={HOME_SCREENS} value={homeScreen} onChange={(next) => setPrefs({ homeScreen: next })} />}
+        {narrow ? <Group>{HOME_SCREENS.map(choice => <ChoiceRow key={choice.value} title={choice.label} selected={homeScreen === choice.value} onPress={() => setPrefs({ homeScreen: choice.value, homeScreenPicked: true })} />)}</Group>
+          : <Segmented options={HOME_SCREENS} value={homeScreen} onChange={(next) => setPrefs({ homeScreen: next, homeScreenPicked: true })} />}
       </View>
 
       <View>
@@ -638,7 +638,6 @@ export default function Appearance() {
           toggled={avatarAnimations}
           onToggle={(next) => setPrefs({ avatarAnimations: next })}
         />
-        <Row title="Haptics" toggled={haptics} onToggle={(next) => setPrefs({ haptics: next })} />
       </Group>
 
       <AppIconPicker />

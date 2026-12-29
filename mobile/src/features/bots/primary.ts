@@ -6,7 +6,7 @@ import type { Bot } from "@/link/types";
 import { useBots } from "@/state/hooks";
 import { setPrefs, usePrefs, usePrefsReady } from "@/state/prefs";
 import { type AppState, useApp } from "@/state/store";
-import { hostOfId } from "@/state/unified";
+import { hostOfId, parseScopedId } from "@/state/unified";
 import { type KeptPrimary, keepPrimary, primaryStatus, type PrimaryStatus, replacements } from "./botSpace";
 
 /** The computer (or the unified view that starts with it) and the person. Null until both are known. */
@@ -34,31 +34,34 @@ export function keptPrimary(): KeptPrimary | undefined {
 }
 
 /** Undefined until the computer has answered: what is only remembered can't say a bot is gone. */
-export function usePrimary(): { status?: PrimaryStatus; kept?: KeptPrimary } {
+export function usePrimary(): { status?: PrimaryStatus; kept?: KeptPrimary; first?: Bot } {
   const ready = usePrefsReady();
   const synced = useApp((state) => state.synced);
   const scope = useApp(scopeOf);
   const bots = useBots();
-  const kept = usePrefs((prefs) => (scope ? (prefs.primaries ?? NONE)[scope] : undefined));
+  const saved = usePrefs((prefs) => (scope ? (prefs.primaries ?? NONE)[scope] : undefined));
   const link = useApp((state) => state.link);
   const name = useApp((state) => state.pairing?.name);
   const hosts = useApp((state) => (state.unified ? state.unifiedHosts : undefined));
   return useMemo(() => {
+    // Older unified sessions could save the first secondary to sync. It cannot be a
+    // replacement for the primary computer's bot or trigger a missing-primary prompt.
+    const kept = hosts && parseScopedId(saved?.id) ? undefined : saved;
     if (!ready || !synced || !scope) return { kept };
+    const local = hosts ? bots.filter(bot => !parseScopedId(bot.id)) : bots;
     const offline = hosts ? hosts.filter((host) => host.state !== "online") : link === "online" ? [] : [{ id: kept?.hostId ?? "local", name }];
-    return { kept, status: primaryStatus(kept, bots, offline) };
-  }, [ready, synced, scope, kept, bots, link, name, hosts]);
+    return { kept, first: local.find(bot => !bot.hidden), status: primaryStatus(kept, local, offline) };
+  }, [ready, synced, scope, saved, bots, link, name, hosts]);
 }
 
 /** Keeps the saved primary in step while it is there. Mounted once, by the root layout. */
 export function useKeepPrimary() {
-  const { status, kept } = usePrimary();
-  const bots = useBots();
+  const { status, kept, first } = usePrimary();
   useEffect(() => {
-    if (!status) return;
-    const next = keepPrimary(kept, bots, status);
+    if (!status || !first) return;
+    const next = keepPrimary(kept, [first], status);
     if (next && next !== kept) savePrimary(next);
-  }, [status, kept, bots]);
+  }, [status, kept, first]);
 }
 
 /** Who can take over: shown first means first on the computer in use, so only its own bots. */

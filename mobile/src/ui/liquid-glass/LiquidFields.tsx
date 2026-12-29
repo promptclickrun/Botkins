@@ -201,10 +201,12 @@ export function LiquidField({
 
 export type NativeLiquidSearchFieldProps = LiquidSearchFieldProps & {
   style?: StyleProp<ViewStyle>;
+  autoFocus?: boolean;
 };
 
 export function LiquidSearchField({
   value,
+  autoFocus,
   onChangeText,
   placeholder = "Search",
   loading = false,
@@ -251,6 +253,7 @@ export function LiquidSearchField({
         )}
         <TextInput
           value={value}
+          autoFocus={autoFocus}
           onChangeText={onChangeText}
           placeholder={placeholder}
           placeholderTextColor={colors.muted}

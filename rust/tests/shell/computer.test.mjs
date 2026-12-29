@@ -30,7 +30,9 @@ test("a chat of a paired computer is opened while its bot thinks and answers", {
     await cloud.stop();
     await model.close();
   });
-  await cloud.call("setPreferences", [{ aiSharing: "allow", onboarded: true }]);
+  // Start outside the conversation so each round opens it while the reply is streaming.
+  const appearance = { homeScreen: "faces" };
+  await cloud.call("setPreferences", [{ aiSharing: "allow", onboarded: true, appearance }]);
   await cloud.call("providerConfigure", ["openai-api", { baseUrl: model.baseUrl, api: "completions", models: [{ id: MODEL, contextWindow: 200000, maxOutput: 8192, efforts: ["low", "medium", "high"] }] }]);
   await cloud.call("setModel", ["global", null, { provider: "openai-api", model: MODEL }]);
   await cloud.call("addBot", [{ name: "Cora", role: "Helper", instructions: "Be brief.", color: "blue" }]);
@@ -44,11 +46,11 @@ test("a chat of a paired computer is opened while its bot thinks and answers", {
   await page.getByRole("button", { name: "Allow", exact: true }).click({ timeout: 60000 });
   await page.getByRole("heading", { name: "Allow AI sharing in Botkins?" }).waitFor({ state: "detached" });
   const { pairing } = await cloud.call("startPhonePairing");
-  await page.evaluate(async ([address, code]) => {
-    await window.botkins.setPreferences({ onboarded: true });
+  await page.evaluate(async ([address, code, appearance]) => {
+    await window.botkins.setPreferences({ onboarded: true, appearance });
     const host = await window.botkins.pairRemoteHost({ address, code });
     await window.botkins.useRemoteHost(host.id);
-  }, ["127.0.0.1:" + cloud.port, pairing.code]);
+  }, ["127.0.0.1:" + cloud.port, pairing.code, appearance]);
   await expect.poll(() => page.evaluate(() => window.botkins.snapshot().then((state) => state.remote?.using?.state)), { timeout: 60000 }).toBe("online");
 
   const round = async (name, word) => {

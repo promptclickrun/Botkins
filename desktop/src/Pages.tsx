@@ -1,4 +1,4 @@
-import { orderedRowBots } from "./botRowOrder";
+import { orderedRowBots, rosterOrder } from "./botRowOrder";
 import { HostChip } from "./RemoteHosts";
 import { isQuietRoutineChat, isUnread } from "../desktop/link/routine-chat.mjs";
 import {
@@ -20,6 +20,7 @@ import {
   ArchiveRestore,
   ArrowDown,
   ArrowUp,
+  ArrowUpDown,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -52,9 +53,9 @@ import { previewOfMessage, shortTimeFrom, startOfDay } from "./chatListItems";
 import { useStableFunctions } from "./stable";
 import "./chatlist.css";
 import { keepAs, primaryKey } from "./primaryKept";
-import { replacements } from "./shared/botSpace";
+import { replacements, rosterGroups } from "./shared/botSpace";
 import type { Bot, Chat, Section, State } from "./types";
-import { memberTeam, teamCan } from "./teamAccess";
+import { rowViewer, teamCan } from "./teamAccess";
 import { CHAT_EXPORT_FORMATS, canExportChat, exportChat } from "./chatExport";
 import { botUnreadChats } from "./unread";
 import { benchCount } from "./benchCount";
@@ -227,7 +228,7 @@ function Menu({ request, close }: { request: MenuRequest; close: () => void }) {
         ),
       )}
     </div>,
-    request.from?.closest("dialog") ?? document.body,
+    request.from?.closest(".face-menu-layer, dialog") ?? document.body,
   );
 }
 
@@ -380,9 +381,24 @@ const run = (actions: PageActions, p: Promise<unknown>) => void p.catch(actions.
 /** Whether the computer in use keeps a Main chat for each bot (every current one does). */
 export const keepsMainChats = (state: State) => !state.remote?.using || state.remote.using.capabilities.includes("main-chat-v1");
 
+/** Pinning from either list updates the same personal order, including changes made while it saves. */
+export function useBotPin(state: State, ordered: readonly Bot[]) {
+  const latest = useRef({ state, ordered });
+  latest.current = { state, ordered };
+  return async (bot: Bot) => {
+    await api().setBotFlags(bot.id, { pinned: !bot.pinned });
+    const { state, ordered } = latest.current;
+    if (!state.settings.carouselOrder?.length) return;
+    const updated = ordered.map(b => b.id === bot.id ? { ...b, pinned: !bot.pinned } : b);
+    const next = rosterGroups(updated, state.sections).flatMap(group => group.bots.map(b => b.id));
+    await api().setPreferences({ carouselOrder: rosterOrder(state, next).carouselOrder });
+  };
+}
+
 /** The bot ⋯ menu, shared by bot cards, the sidebar and the bot page. */
-export function botMenuItems(state: State, b: Bot, actions: PageActions, ask: AskFn): MenuItem[] {
-  const primary = state.bots[0]?.id === b.id;
+export function botMenuItems(state: State, b: Bot, actions: PageActions, ask: AskFn, pin: (bot: Bot) => Promise<void>, editOrder?: () => void): MenuItem[] {
+  const view = rowViewer(state, b);
+  const primary = state.bots.find(bot => (bot.hostId ?? "local") === (b.hostId ?? "local"))?.id === b.id;
   const sections = state.sections ?? [];
   const hasUnread = botUnreadChats(state.chats, b.id).length > 0;
   const items: MenuItem[] = [
@@ -393,8 +409,9 @@ export function botMenuItems(state: State, b: Bot, actions: PageActions, ask: As
     {
       label: b.pinned ? "Unpin" : "Pin",
       icon: b.pinned ? PinOff : Pin,
-      run: () => run(actions, api().setBotFlags(b.id, { pinned: !b.pinned })),
+      run: () => run(actions, pin(b)),
     },
+    ...(view.arrange && editOrder ? [{ label: "Edit order", icon: ArrowUpDown, run: editOrder }] : []),
     {
       label: "Move to section",
       icon: FolderInput,
@@ -433,7 +450,7 @@ export function botMenuItems(state: State, b: Bot, actions: PageActions, ask: As
     },
     ...(!primary ? [{ label: "Make primary", icon: Star, run: () => run(actions, api().makePrimary(b.id)) }] : []),
     // The backend refuses to hide the primary bot.
-    ...(!primary || b.hidden ? [{
+    ...(!primary || b.hidden || !view.owner ? [{
       label: b.hidden ? "Show" : "Hide",
       icon: b.hidden ? Eye : EyeOff,
       run: () => run(actions, api().setBotFlags(b.id, { hidden: !b.hidden })),
@@ -454,11 +471,16 @@ export function botMenuItems(state: State, b: Bot, actions: PageActions, ask: As
   ];
   const kept = items.filter((item) => {
     if (item === "separator") return true;
-    if (item.label === "New chat") return teamCan(state, "chats", "create");
-    if (item.label === "Bot page" || item.label === "Mark as read") return teamCan(state, "agents");
-    if (item.label === "Duplicate") return teamCan(state, "agents", "create");
-    if (item.label.startsWith("Delete")) return teamCan(state, "agents", "delete");
-    return teamCan(state, "agents", "manage");
+    if (item.label === "Bot page") return view.can("agents");
+    if (!view.online) return false;
+    if (item.label === "New chat") return view.can("agents", "chat") && view.can("chats", "create");
+    if (item.label === "Mark as read") return view.can("agents") && view.can("chats");
+    if (["Pin", "Unpin", "Hide", "Show", "Edit order"].includes(item.label)) return view.arrange;
+    if (item.label === "Duplicate") return view.can("agents", "create");
+    // A peer cannot use this computer's sections, primary or replacement candidates.
+    if ((view.other || !view.owner) && (item.label === "Move to section" || item.label === "Make primary" || (primary && item.danger))) return false;
+    if (item.label.startsWith("Delete")) return view.can("agents", "delete");
+    return view.can("agents", "manage");
   });
   return kept.filter((item, index) => item !== "separator" || (index > 0 && index < kept.length - 1 && kept[index - 1] !== "separator"));
 }
@@ -551,12 +573,11 @@ export function sectionMenuItems(sections: Section[], section: Section, actions:
 /* ------------------------------------------------------------- bot cards */
 
 export function regenerateTitleItem(state: State, chat: Chat, fail: (error: unknown) => void): MenuItem | undefined {
-  const host = state.remote?.using;
-  const member = memberTeam(state);
+  const view = rowViewer(state, chat);
   if (
-    (host && !host.capabilities.includes("chat-title-regeneration-v1")) ||
-    !teamCan(state, "chats", "manage") ||
-    (member && chat.createdBy !== member.me.memberId) ||
+    !view.supports("chat-title-regeneration-v1") ||
+    !view.can("chats", "manage") ||
+    (!view.owner && chat.createdBy !== view.memberId) ||
     chat.main || chat.topicChannel || !(chat.count ?? chat.messages.length) ||
     chat.panelId ||
     chat.schedules?.some((entry) => entry.routine)
@@ -581,9 +602,9 @@ export function exportChatItem(state: State, chat: Chat, fail: (error: unknown) 
 function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskFn): MenuItem[] {
   const titleItem = regenerateTitleItem(state, chat, actions.fail);
   const exportItem = exportChatItem(state, chat, actions.fail);
-  const member = memberTeam(state);
-  const mine = !member || member.me.memberId === chat.createdBy;
-  const canDelete = mine && teamCan(state, "chats", "delete");
+  const view = rowViewer(state, chat);
+  const mine = view.owner || view.memberId === chat.createdBy;
+  const canDelete = mine && view.can("chats", "delete");
   const common: MenuItem[] = [
     {
       label: chat.pinned ? "Unpin" : "Pin",
@@ -627,7 +648,7 @@ function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskF
   ];
   return [
     ...common,
-    ...(!chat.topicChannel && mine && teamCan(state, "chats", "manage") ? [{
+    ...(!chat.topicChannel && mine && view.can("chats", "manage") ? [{
       label: "Rename…",
       icon: Pencil,
       run: () =>
@@ -651,8 +672,11 @@ function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskF
       run: () => run(actions, api().setChatFlags(chat.id, { archived: !chat.archived })),
     },
     // A chat in a channel can leave it. Its next turn carries the transcript.
-    ...(!member && !chat.topicChannel && chat.projectId
-      ? [{ label: "Remove from channel", icon: FolderMinus, run: () => run(actions, api().setChatProject(chat.id, null, "default")) }]
+    ...(view.owner && !chat.topicChannel && !chat.projectChat && chat.projectId
+      ? [{ label: "Remove from channel", icon: FolderMinus, run: () => run(actions, (async () => {
+          if (await ask({ title: "Remove “" + chat.title + "” from this channel?", body: "The chat keeps its history.", confirm: "Remove from channel", danger: true }))
+            await api().setChatProject(chat.id, null, "default");
+        })()) }]
       : []),
     ...(canDelete ? ["separator", {
       label: "Delete…",
@@ -677,7 +701,7 @@ function chatMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskF
 
 /** The ⋯ menu of a chat row: everything a chatting person can do with it, else Mark as read. */
 export function rowMenuItems(state: State, chat: Chat, actions: PageActions, ask: AskFn): MenuItem[] {
-  return teamCan(state, "agents", "chat")
+  return rowViewer(state, chat).can("agents", "chat")
     ? chatMenuItems(state, chat, actions, ask)
     : [{ label: "Mark as read", icon: MailOpen, run: () => run(actions, api().setChatFlags(chat.id, { unread: false })) }];
 }

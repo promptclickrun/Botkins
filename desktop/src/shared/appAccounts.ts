@@ -34,6 +34,16 @@ export type MailSettings = {
 };
 type App = { auth: "oauth" | "key" | "mail" | "none"; accounts?: AppAccount[]; providers?: MailProvider[] };
 
+/** Count a catalog app once, even if several usable accounts are connected to it. */
+export function appConnected(entry: App & {
+  added: boolean; enabled?: boolean; signedIn?: boolean; signingIn?: boolean; keysSet?: boolean; keys?: unknown[];
+}): boolean {
+  if (!entry.accounts?.length) return entry.added && entry.enabled !== false &&
+    (entry.auth !== "oauth" || !entry.signingIn && !!entry.signedIn) && (!(entry.auth === "key" || entry.keys?.length) || entry.keysSet === true);
+  return entry.accounts.some(account => (account.shared || account.mine) && account.added && account.enabled &&
+    !account.signingIn && (entry.auth !== "oauth" || account.signedIn) && (entry.auth !== "key" || account.keysSet));
+}
+
 // A mixed-version computer can list the program before it supports the account calls.
 export function catalogForHost<T extends { entries: App[] }>(catalog: T | undefined, supported: boolean): T | undefined {
   if (supported || !catalog?.entries.some(app => app.auth === "mail")) return catalog;

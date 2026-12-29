@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { accountDraft, accountGroups, accountInfo, accountPlan, catalogForHost, chooseProvider, type AppAccount } from "../../desktop/src/shared/appAccounts";
+import { accountDraft, accountGroups, accountInfo, accountPlan, appConnected, catalogForHost, chooseProvider, type AppAccount } from "../../desktop/src/shared/appAccounts";
 import { routeMobileCall } from "../src/state/unified";
 import { pairingTitle } from "../src/features/market/agents/logic";
 import {
@@ -184,6 +184,19 @@ test("an added app says how it stands", () => {
   assert.deepEqual(entryState({ ...notion, added: true, enabled: true, signedIn: true }), { line: "Signed in", attention: false });
   assert.deepEqual(entryState({ ...render, added: true, enabled: true, keysSet: false }), { line: "Needs a key", attention: true });
   assert.deepEqual(entryState({ ...render, added: true, enabled: true, keysSet: true }), { line: "Added", attention: false });
+});
+
+test("the connected filter counts ready apps for the caller, not every visible account", () => {
+  const entries = [
+    context7, { ...context7, added: true, enabled: false },
+    { ...notion, added: true, signedIn: true, signingIn: true },
+    { ...notion, added: true, signedIn: false, accounts: [{ ...shared, shared: false, signedIn: true }] },
+    { ...notion, added: true, signedIn: true },
+    { ...render, added: true, keysSet: false }, { ...render, added: true, keysSet: true },
+    { ...mail, added: true, accounts: [mine, shared] },
+    { ...sqlite, added: true },
+  ];
+  assert.deepEqual(entries.filter(appConnected).map(app => app.id), [notion.id, render.id, mail.id, sqlite.id]);
 });
 
 test("only a web address opens from the phone", () => {

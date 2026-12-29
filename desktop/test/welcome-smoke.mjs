@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
-import { allowSharing, atHome, goHome, openPlace, setUpHere, passAccess } from "./welcome-helper.mjs";
+import { atHome, goHome, openPlace, setUpHere, passAccess } from "./welcome-helper.mjs";
 import { freePort } from "./free-port.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "botkins-welcome-"));
@@ -157,12 +157,12 @@ const stubSetup = (states, mode = "ok") =>
       ipcMain.handle("signIn", async (_e, id) => {
         t.signIns++;
         t.calls.push(["signIn", id]);
-        await new Promise((r) => setTimeout(r, 400));
-        if (mode === "fail") throw new Error(failures[id]);
         if (mode === "hang")
           return new Promise((_, reject) => {
             t.reject = () => reject(new Error("Sign-in cancelled."));
           });
+        await new Promise((r) => setTimeout(r, 400));
+        if (mode === "fail") throw new Error(failures[id]);
         Object.assign((t.setup[id] ??= {}), { connected: true, account: accounts[id] });
       });
       ipcMain.handle("cancelSignIn", () => {
@@ -184,10 +184,10 @@ try {
   await start();
   await stubSetup({});
   await page.reload();
-  await welcome().waitFor();
-  await expect(page.locator(".face-home")).toHaveCount(0);
-  // The first run opens on its first step, Connect a model provider.
+  // Answer the one-time sharing choice before the Welcome heading can appear.
   await setUpHere(page);
+  await welcome().waitFor();
+  await expect(page.locator(".face-home, .face-chat")).toHaveCount(0);
   await expect(button("Sign in to ChatGPT")).toBeEnabled();
 
   // 2. The three main choices: ChatGPT, Claude and GitHub Copilot, in that order and as equals,
@@ -275,6 +275,7 @@ try {
   // One that was switched off before is still one of the three. One click turns it on and signs in.
   await stubSetup({ ...off, claude: { enabled: false } }, "ok");
   await page.reload();
+  await row("claude").waitFor();
   assert.deepEqual(await rows().evaluateAll((items) => items.map((item) => item.getAttribute("aria-label"))), ["ChatGPT", "Claude", "GitHub Copilot"]);
   await button("Sign in to Claude").click();
   await row("claude").getByText("Connected", { exact: true }).waitFor();
@@ -312,11 +313,11 @@ try {
   // A starter that needs nothing set up (Chief of Staff asks who to look out for first, then its page).
   await page.getByRole("group", { name: "Starters" }).getByRole("button", { name: /Writing Partner/ }).click();
   await button("Create bot").click();
-  // Home with the new bot on the full stage: one band, which opens its Main.
-  await page.locator(".face-home").waitFor();
-  await expect(page.locator(".face-home .face-band")).toHaveCount(1);
-  await expect(page.locator(".chathead")).toHaveCount(0);
-  await shootBoth("welcome-face-home");
+  // The first bot's Main is Home.
+  await page.locator(".face-chat[data-home]").waitFor();
+  await expect(page.getByPlaceholder("Ask Writing Partner…")).toBeVisible();
+  await expect(page.locator(".chathead")).toHaveCount(1);
+  await shootBoth("welcome-primary-main");
   assert.equal((await page.evaluate(() => window.botkins.snapshot())).settings.onboarded, true);
   // This seeded fixture stays local. Leave the saved onboarding flag untouched for relaunch.
   await page.evaluate(async () => {
@@ -338,19 +339,18 @@ try {
   await expect(welcome()).toHaveCount(0);
 
   // 4. Settings: its list reaches every section, by click and by arrow keys. It is the last place on the menu.
-  await page.locator(".face-home").waitFor();
+  await page.locator(".face-chat[data-home]").waitFor();
   const dialog = page.getByRole("dialog", { name: "Settings" });
-  // No phone is paired yet, so the menu offers Pair a phone: two clicks from Home to a code.
-  await button("Menu").click();
-  await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Pair a phone" }).click();
+  // An unpaired computer offers Pair a phone from both sidebar layouts.
+  if (!await page.locator(".bot-sidebar").isVisible()) await button("Menu").click();
+  await page.locator(".bot-sidebar").getByRole("button", { name: "Pair a phone" }).click();
   await dialog.getByRole("img", { name: "Pairing QR code" }).waitFor();
   await dialog.getByRole("switch", { name: "Let a phone connect" }).click();
   await expect(dialog.getByRole("img", { name: "Pairing QR code" })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await page.locator(".face-home").waitFor();
-  await button("Menu").click();
-  await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Settings" }).click();
+  await page.locator(".face-chat[data-home]").waitFor();
+  await openPlace(page, "Settings");
   const sections = [
     "Overview",
     "Models & thinking",
@@ -369,6 +369,7 @@ try {
   const tabs = dialog.getByRole("tablist", { name: "Settings" });
   await expect(tabs.getByRole("tab")).toHaveCount(sections.length);
   await expect(tabs.getByRole("tab", { name: "Overview" })).toBeFocused();
+  await expect(dialog.getByRole("button", { name: /^Connect apps/ })).toBeVisible();
   for (const name of sections) {
     await tabs.getByRole("tab", { name, exact: true }).click();
     await expect(tabs.getByRole("tab", { name, exact: true })).toHaveAttribute("aria-selected", "true");

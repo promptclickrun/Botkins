@@ -12,3 +12,9 @@ export function can(parts: TeamState, scope: Scope, action: string): boolean {
   if (team && "me" in team) return allowed(team.me.role.perms, scope, action);
   return parts.meta?.you?.kind !== "member";
 }
+
+/** Newer computers keep each member’s order, pins and hidden bots separate. */
+export function canArrangeBots(parts: Partial<Pick<Parts, "meta" | "team">>) {
+  const personal = parts.meta?.you?.kind === "member" && parts.meta.capabilities?.includes("team-people-v1");
+  return can(parts, "agents", personal ? "view" : "manage");
+}

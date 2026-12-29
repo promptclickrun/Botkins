@@ -2,7 +2,7 @@
 // to prove that one host, its visible Botkins' recent sessions and bounded chat text cross the device boundary.
 import type { Bot, BotkinLook, ChatSummary, Message } from "@/link/types";
 import { lookOf } from "@/data/botLook";
-import { chatForTap } from "@/features/chat/habits";
+import { hostOfId, isScopedId } from "@/state/unified";
 import { activityLabel, chatActivity } from "@/state/sessionActivity";
 import type { AppState, ChatView } from "@/state/store";
 import type { WireStatus } from "@/features/voice/phase";
@@ -61,7 +61,7 @@ export type WatchSnapshot = {
 };
 
 export type WatchSnapshotInput = {
-  state: Pick<AppState, "pairing" | "link" | "parts" | "chats" | "texts">;
+  state: Pick<AppState, "pairing" | "link" | "parts" | "chats" | "texts" | "unified" | "unifiedHosts">;
   revision: number;
   voice?: Partial<WatchVoice>;
   /** Keep the active voice conversation visible even if a newer chat is opened on iPhone. */
@@ -72,22 +72,49 @@ export type WatchSnapshotInput = {
 
 export const WATCH_SESSION_LIMIT = 12;
 
-/** The primary Watch Botkin: the picked one while it is still visible, else the first visible one. */
+/** Keep the explicit Watch choice. Otherwise follow the primary computer's first visible Botkin. */
 export function watchPrimaryBot<T extends Pick<Bot, "id" | "hidden">>(bots: readonly T[] | undefined, primaryId?: string | null): T | undefined {
   const visible = (bots ?? []).filter((bot) => !bot.hidden);
-  return (primaryId ? visible.find((bot) => bot.id === primaryId) : undefined) ?? visible[0];
+  return (primaryId ? visible.find((bot) => bot.id === primaryId) : undefined) ?? visible.find(bot => !isScopedId(bot.id));
 }
 
-/** A chat the Watch can talk in: one Botkin, one-to-one, not a panel, routine or dispatch chat. */
-export function watchTalkable(chat: ChatSummary) {
-  return !chat.botIds && !chat.panelId && !chat.hostDispatch && !chat.schedules?.some((schedule) => schedule.routine);
+type WatchState = WatchSnapshotInput["state"];
+
+/** A private Main belongs to one person on one computer. Merged meta may be another computer's. */
+function viewer(state: WatchState, botId: string) {
+  const host = hostOfId(botId, state.pairing?.serverId ?? null);
+  if (!host) return;
+  if (state.unified) {
+    const computer = state.unifiedHosts.find(item => item.id === host);
+    if (!computer || !computer.included) return;
+    return computer.memberId ?? (computer.member ? undefined : "owner");
+  }
+  const meta = state.parts.meta;
+  if (meta?.serverId !== host) return;
+  return meta.you?.kind === "member" ? meta.you.memberId : "owner";
+}
+
+/** Apply the same Main ownership check to the landing, recents, targeted reads, sends and calls. */
+export function watchTalkable(chat: ChatSummary, state: WatchState) {
+  return !chat.botIds && !chat.panelId && !chat.hostDispatch && !chat.schedules?.some((schedule) => schedule.routine)
+    && (!chat.main || (chat.createdBy ?? "owner") === viewer(state, chat.botId));
+}
+
+/** Older computers may have no Main yet. Keep their latest one-to-one chat as the fallback. */
+export function watchHomeChat(state: WatchState, botId: string) {
+  let latest: ChatSummary | undefined;
+  for (const chat of state.parts.chats ?? []) {
+    if (chat.botId !== botId || chat.archived || !watchTalkable(chat, state)) continue;
+    if (chat.main) return chat;
+    if (!latest || chat.time > latest.time) latest = chat;
+  }
+  return latest;
 }
 
 /** Recent sessions across every visible Botkin, newest first. */
-export function watchSessions(chats: readonly ChatSummary[] | undefined, bots: readonly Pick<Bot, "id" | "hidden">[] | undefined, keep?: string): ChatSummary[] {
-  const visible = new Set((bots ?? []).filter((bot) => !bot.hidden).map((bot) => bot.id));
-  return (chats ?? [])
-    .filter((chat) => visible.has(chat.botId) && watchTalkable(chat) && (chat.id === keep || (!chat.archived && chat.count > 0)))
+function watchSessions(state: WatchState, visible: Set<string>, keep?: string): ChatSummary[] {
+  return (state.parts.chats ?? [])
+    .filter((chat) => visible.has(chat.botId) && watchTalkable(chat, state) && (chat.id === keep || (!chat.archived && chat.count > 0)))
     .sort((a, b) => b.time - a.time)
     .slice(0, WATCH_SESSION_LIMIT);
 }
@@ -147,9 +174,9 @@ export function watchSnapshotOf({ state, revision, voice = {}, chatId, primaryId
   const bots = state.parts.bots ?? [];
   const primary = watchPrimaryBot(bots, primaryId);
   const visible = new Set(bots.filter((bot) => !bot.hidden).map((bot) => bot.id));
-  const primaryChatId = primary ? chatForTap(state.parts.chats ?? [], primary.id, "latest")?.id : undefined;
+  const primaryChatId = primary ? watchHomeChat(state, primary.id)?.id : undefined;
   const selectedId = chatId ?? primaryChatId;
-  const summary = state.parts.chats?.find((chat) => chat.id === selectedId && visible.has(chat.botId) && watchTalkable(chat));
+  const summary = state.parts.chats?.find((chat) => chat.id === selectedId && visible.has(chat.botId) && watchTalkable(chat, state));
   const chatBot = summary ? bots.find((bot) => bot.id === summary.botId) : undefined;
   const view = summary ? state.chats[summary.id] : undefined;
   const chat: WatchChat | null = chatBot && summary ? {
@@ -170,7 +197,7 @@ export function watchSnapshotOf({ state, revision, voice = {}, chatId, primaryId
       final: false,
     }].slice(-WATCH_MESSAGE_LIMIT);
   }
-  const sessions = watchSessions(state.parts.chats, bots, chat?.id).map((item) => ({
+  const sessions = watchSessions(state, visible, chat?.id).map((item) => ({
     id: item.id,
     botId: item.botId,
     title: clip(item.title, 120) || bots.find((bot) => bot.id === item.botId)?.name || "Chat",

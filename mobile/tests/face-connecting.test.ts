@@ -8,7 +8,7 @@ import type { LinkState } from "../src/link/client";
 import { LAUNCH_TIMEOUT_MS, LINK_BANNER_GRACE_MS, launchHolds, linkBanner } from "../src/state/launch";
 import { mount, phoneModule } from "./render-phone";
 
-type App = { link: LinkState; synced: boolean; hydrated: boolean; pairing: { name: string }; hostedDemo: boolean; bots: { id: string }[]; connectingForMs: number; homeScreen?: "faces" | "bots" };
+type App = { link: LinkState; synced: boolean; hydrated: boolean; pairing: { name: string }; hostedDemo: boolean; bots: { id: string }[]; connectingForMs: number; homeScreen?: "primary" | "faces" | "bots"; primary?: "away" | "missing" | "ok" };
 
 async function open(t: TestContext, start: Partial<App>) {
   const calls: string[] = [];
@@ -39,6 +39,8 @@ async function open(t: TestContext, start: Partial<App>) {
     "expo-router": { Stack: { Screen: "Screen" } }, "@/features/bots/BotsPage": { default: "BotsPage", __esModule: true },
     "@/state/prefs": { usePrefs: (pick: (prefs: object) => unknown) => useApp((s) => pick({ homeScreen: s.homeScreen })) }, "@/ui": { useTheme },
     "@/features/face/FaceConnecting": connecting, "@/features/face/FaceHome": { default: "FaceHome", __esModule: true }, "@/features/home/Home": { default: "Home", __esModule: true },
+    "@/features/bots/primary": { usePrimary: () => ({ status: { kind: useApp(s => s.primary) } }) },
+    "@/features/home/BotHome": { default: "BotHome", __esModule: true },
     "@/features/home/homeBot": { homeBots: (bots: unknown[]) => bots }, "@/features/home/useWorkAccess": { useWorkAccess: () => undefined },
     "@/state/hooks": { useBots: () => useApp((s) => s.bots), useReady: () => useApp((s) => s.synced || s.hydrated) },
   });
@@ -96,14 +98,14 @@ test("a sync that arrives after the launch cover gave up takes the page away", a
   const page = await open(t, { link: "offline" });
   await page.set({ link: "online", synced: true, bots: [{ id: "a" }] });
   assert.equal(page.all("FacePage").length, 0);
-  assert.equal(page.all("FaceHome").length, 1);
+  assert.equal(page.all("BotHome")[0]?.props.landing, true);
   assert.equal(page.text(), "", "nothing over Home while the computer is there");
   await page.set({ bots: [] });
   assert.equal(page.all("Home").length, 1, "synced without bots: the first steps");
 });
 
 test("Home from the last session says when the computer can't be reached, with Retry", async (t) => {
-  const page = await open(t, { hydrated: true, bots: [{ id: "a" }] });
+  const page = await open(t, { hydrated: true, homeScreen: "faces", bots: [{ id: "a" }] });
   assert.equal(page.text(), "");
   await page.set({ link: "offline" });
   assert.equal(page.all("FaceHome").length, 1);
@@ -112,10 +114,15 @@ test("Home from the last session says when the computer can't be reached, with R
   assert.deepEqual(page.calls, ["wake"]);
 });
 
-test("Home is the faces, or the list of bots once the person chose it, and changes back at once", async (t) => {
+test("Home opens the primary Main chat by default and still honors Faces and the list", async (t) => {
   const page = await open(t, { synced: true, link: "online", bots: [{ id: "a" }] });
-  assert.deepEqual([page.all("FaceHome").length, page.all("BotsPage").length], [1, 0], "the faces, for everybody who never chose");
-  await page.set({ homeScreen: "bots" });
+  assert.equal(page.all("BotHome")[0]?.props.landing, true);
+  assert.equal(page.all("Screen")[0]?.props.options.statusBarStyle, "light");
+  await page.set({ primary: "away" });
+  assert.equal(page.all("BotsPage").length, 1, "no silent switch to a different computer");
+  await page.set({ primary: "missing" });
+  assert.equal(page.all("BotsPage").length, 1, "offer replacement only by choice");
+  await page.set({ primary: "ok", homeScreen: "bots" });
   assert.deepEqual([page.all("FaceHome").length, page.all("BotsPage").length], [0, 1]);
   // A screen keeps the options of what it showed before, and the faces set the clock's color by their first band.
   assert.deepEqual(page.all("Screen").map((node) => node.props.options), [{ statusBarStyle: "light" }], "the clock can be read on the list in the dark");

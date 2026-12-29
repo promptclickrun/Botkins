@@ -30,6 +30,9 @@ import PhoneSettings from "./PhoneSettings";
 import VoiceSettings from "./VoiceSettings";
 import ComputerSwitch from "./SettingsComputer";
 import TeamworkSettings from "./TeamworkSettings";
+import MarketApps from "./MarketApps";
+import { viewerBadge } from "./peopleView";
+import { PersonBadge } from "./PersonBadge";
 import PluginsSettings from "./PluginsSettings";
 import HooksSettings from "./HooksSettings";
 import TeamSettings, { type TeamView } from "./TeamSettings";
@@ -107,6 +110,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
     // The installed plugin that Skills asked to show: Marketplace opens on its page.
     [pluginToOpen, setPluginToOpen] = useState<string>();
   const member = memberTeam(state);
+  const pic = viewerBadge(state);
   const memberHost = !!member || state.remote?.using?.member === true;
   const settingsRemote = state.remote?.using;
   const supports = (cap: string) => !settingsRemote || settingsRemote.capabilities?.includes(cap);
@@ -128,7 +132,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
     if (id === "device" || id === "permissions") return true;
     if (id === "skills") return teamCan(state, "skills");
     if (id === "marketplace") return teamCan(state, "plugins") || teamCan(state, "skills", "read");
-    if (id === "mcp") return teamCan(state, "mcp");
+    if (id === "mcp" || id === "apps") return teamCan(state, "mcp");
     if (id === "tools") return teamCan(state, "plugins") || teamCan(state, "skills") || teamCan(state, "mcp");
     return ["overview", "profile", "roster", "history", "appearance", "sliders", "chats", "this", "computers", "advanced", "about", "feedback"].includes(id);
   });
@@ -208,6 +212,7 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
     ))}</Group> : null;
   };
   const summary: Partial<Record<SectionId, string | number | undefined>> = {
+    appearance: preferences.appearance.theme === "dark" ? "Dark" : preferences.appearance.theme === "light" ? "Light" : "System",
     profile: state.profile?.profile?.name, team: state.team && "members" in state.team ? state.team.name : undefined,
     teamwork: preferences.teamwork === false ? "Off" : "On", zones: preferences.timezones?.home ?? undefined,
     channels: state.channels?.length || undefined, mcp: state.mcpServers?.length || undefined, hooks: state.hooks?.count || undefined, computers: state.remote && state.remote.hosts.length + 1,
@@ -228,10 +233,23 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
               <button type="button" className="set-button" onClick={() => void changePreferences({ ompMigrated: null }).catch(fail)}>Dismiss</button>
             </div>
           </div>}
+          {section === "overview" && <>
+            <Group>
+              <button type="button" className="set-row set-row-link" onClick={() => setSection("profile")}>
+                <PersonBadge person={pic} size={44} />
+                <span className="set-label"><span>{pic.name}</span><small>{member?.me.role.name || "Profile"}</small></span>
+                <ChevronRight className="set-chevron" size={16} aria-hidden="true" />
+              </button>
+              {allowed.includes("usage") && <SettingsLink page="usage" open={setSection} plain />}
+              {allowed.includes("limits") && <SettingsLink page="limits" open={setSection} plain />}
+            </Group>
+            {links("General", ["notifications", "appearance", "chats", "voice"])}
+            {links("Apps", ["apps", "tools"])}
+          </>}
           {!memberHost && (section === "general" || section === "overview" || section === "defaults") && (
             <SettingsModels page={section} state={state} bots={roster} preferences={preferences} bot={previewBot} change={changePreferences} open={setSection} fail={fail} />
           )}
-          {memberHost && section === "overview" && links(undefined, ["appearance", "chats", "roster", "this"])}
+          {memberHost && section === "overview" && links(undefined, ["roster", "this"])}
           {(section === "history" || section === "overview") && (shownHistory.length ? (
             <Group title={section === "overview" ? "Last change" : undefined}>
               {shownHistory.map((item, index) => <div className="set-row" key={index}>
@@ -250,7 +268,8 @@ function HostSettings({ state, windowState, page, setSection, initialBot, initia
               {!roster.length && <p className="set-row">No visible bots on this computer.</p>}
             </Group>
           </>}
-          {section === "tools" && <>{links("Connections", ["channels", "github", "mcp"])}{links("Skills and apps", ["skills", "hooks", "marketplace"])}</>}
+          {section === "apps" && <MarketApps state={state} />}
+          {section === "tools" && <>{links("Connections", ["apps", "channels", "github", "mcp"])}{links("Skills and apps", ["skills", "hooks", "marketplace"])}</>}
           {section === "permissions" && links(undefined, CHILDREN.permissions!)}
           {section === "this" && <><ComputerSwitch state={windowState} />{links(undefined, CHILDREN.this!)}</>}
           {section === "advanced" && <>

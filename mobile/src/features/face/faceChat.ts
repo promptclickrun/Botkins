@@ -6,19 +6,14 @@ import type { ChatAccentColors } from "@/ui/theme";
 import { type FaceColors, mix } from "../../../../desktop/src/shared/face";
 import { sendColors } from "../../../../desktop/src/shared/faceTokens";
 
-/** How much of the accent glows at the screen's top, and by the header's lower edge, where banners and text begin. */
-export const GLOW = { height: 280, at: 0.45, light: [0.2, 0.06], dark: [0.12, 0.04] } as const;
-
-/** The wash behind the chat, the person's bubble, Send, and the glow's top color, which the header's fade blends into. */
-export function faceChatColors(face: FaceColors, dark: boolean, more = false): ChatAccentColors {
-  const canvas = dark ? face.washDark : face.wash;
+/** Keep the bot on the user's bubble and action button. The canvas and its frost use the theme. */
+export function faceChatColors(face: FaceColors, dark: boolean, canvas: string, more = false): ChatAccentColors {
   return {
     canvas,
-    bubble: dark ? mix(canvas, face.fill, 0.3) : face.soft,
-    // White rather than the theme's ink: Markdown then draws links in it too, not in the theme's accent.
+    bubble: dark ? mix(face.washDark, face.fill, 0.3) : face.soft,
     onBubble: dark ? "#FFFFFF" : face.ink,
     ...sendColors(face, dark, more),
-    top: mix(canvas, face.fill, (dark ? GLOW.dark : GLOW.light)[0]),
+    top: canvas,
   };
 }
 

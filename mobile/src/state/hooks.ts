@@ -12,7 +12,7 @@ import { byId } from "./byId";
 import { api, callHost, hostView, pooledEntries, watchChat } from "./link";
 import { threadProjects } from "./threadProjects";
 import { type ChatView, onComputerChange, type PhoneParts, useApp } from "./store";
-import { can } from "./team";
+import { can, canArrangeBots } from "./team";
 import { activeSettingsHostId, itemListHost, resolveHostCapability, resolveHostMember, shouldCommitHostList } from "./unified";
 import { createHostLists, type HostListEntry, hostListsWatch } from "./hostLists";
 import { resolveListHostMeta } from "./hostListError";
@@ -65,12 +65,7 @@ export const useMember = () => useApp((state) => state.parts.meta?.you?.kind ===
  * "team-people-v1" a member's arrangement is their own (the computer keeps it for them), so seeing
  * the bots is enough; on an older computer it changes everyone's, and needs "manage".
  */
-export const useCanArrange = () =>
-  useApp((state) => {
-    const member = state.parts.meta?.you?.kind === "member";
-    if (member && state.parts.meta?.capabilities.includes("team-people-v1")) return can(state.parts, "agents", "view");
-    return can(state.parts, "agents", "manage");
-  });
+export const useCanArrange = () => useApp((state) => canArrangeBots(state.parts));
 export const MODELS_REFRESH_CAPABILITY = "models-refresh-v1";
 export const PROVIDER_CLI_UPDATE_CAPABILITY = "provider-cli-update-v1";
 

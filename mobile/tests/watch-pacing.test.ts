@@ -263,14 +263,15 @@ test("Watch reads a chosen thread, confirms sends after the RPC and rejects stal
   const { useApp } = load("../src/state/store");
   const bot = { id: "b", name: "Bea", role: "", look: { head: "brim", palette: "original" } };
   const second = { ...bot, id: "a", name: "Ada" };
-  const first = { id: "one", botId: bot.id, time: 3, count: 1, title: "First" };
-  const chat = { ...first, id: "two", botId: second.id, time: 1, title: "Second" };
+  const first = { id: "one", botId: bot.id, time: 3, count: 1, title: "First", main: true };
+  const latest = { ...first, main: false, id: "latest", time: 4 };
+  const chat = { ...first, main: false, id: "two", botId: second.id, time: 1, title: "Second" };
   const requests = [
     { id: "primary-request", chatId: first.id },
     { id: "selected-request", chatId: chat.id, group: { draft: "phone only" } },
   ];
   const live = { active: [], streams: {}, thinking: {}, speakers: {}, intents: {}, requests, queued: {} };
-  const parts = { bots: [bot, second], chats: [first, chat], live, meta: { capabilities: ["client-message-id-v1"] } };
+  const parts = { bots: [bot, second], chats: [first, chat, latest], live, meta: { serverId: "host", capabilities: ["client-message-id-v1"] } };
   useApp.setState({ booted: true, synced: true, link: "online", pairing: { serverId: "host", name: "Mac" }, parts, chats: {}, texts: {} });
   standIn("../src/state/prefs", { usePrefs: { getState: () => ({ watchPrimary: {} }), subscribe: () => () => {} } });
   const handoffs: string[][] = [];
@@ -301,6 +302,7 @@ test("Watch reads a chosen thread, confirms sends after the RPC and rejects stal
   t.after(() => watch.stopWatchCompanion());
   onReach({ installed: true, paired: true, reachable: true });
   const target = { computerId: "host", botId: "a", chatId: "two" };
+  assert.equal(updates.at(-1).chat.id, first.id, "the coordinator publishes Main before the newer chat");
   const send = (changes = {}) => new Promise<unknown[]>(resolve => {
     result = resolve;
     onCommand({ revision: 1, command: { command: "sendMessage", ...target, requestId: "r", text: " hello ", ...changes } });
@@ -335,7 +337,7 @@ test("Watch reads a chosen thread, confirms sends after the RPC and rejects stal
   for (const invalid of [{ botId: "b" }, { computerId: "before" }, { chatId: "gone" }, { chatId: undefined }]) {
     assert.ok((await send(invalid))[2]);
   }
-  for (const invalid of [{ archived: true }, { botIds: ["a", "b"] }, { panelId: "p" }]) {
+  for (const invalid of [{ archived: true }, { botIds: ["a", "b"] }, { panelId: "p" }, { main: true, createdBy: "someone-else" }]) {
     useApp.setState({ parts: { ...parts, chats: [first, { ...chat, ...invalid }] } });
     assert.ok((await send())[2]);
   }

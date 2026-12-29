@@ -34,6 +34,7 @@ const team = [
   ["warren", "Warren", "dune", "Finance"],
 ];
 ws.settings.onboarded = true;
+ws.settings.appearance = { ...ws.settings.appearance, homeScreen: "faces" };
 ws.settings.aiSharing = "allow";
 ws.bots = team.map(([id, name, head, role]) => ({ id, name, role, instructions: "Help " + role.toLowerCase() + ".", face: "idle", look: { head, palette: "original" } }));
 ws.chats = [];
@@ -248,7 +249,7 @@ try {
   assert.deepEqual(await menu.locator(".face-menu-row span").allTextContents(), ["Bots", "Channels", "Flows", "Marketplace", "Settings"]);
   await expect(menu.getByRole("button", { name: "Back to Home" })).toHaveCount(0);
   await shot("04-menu", 520);
-  await menu.getByRole("button", { name: "Bots" }).click();
+  await menu.getByRole("button", { name: "Bots", exact: true }).click();
   // Bots wears the page frame: the window to itself, the menu, a way back, and Escape.
   const bots = page.getByRole("region", { name: "Bots", exact: true });
   await expect(bots.getByRole("heading", { name: "Bots", level: 1 })).toBeVisible();
@@ -266,7 +267,7 @@ try {
   await bots.getByRole("button", { name: "Back to Home" }).click();
   await page.locator(".face-home").waitFor();
   await page.getByRole("button", { name: "Menu", exact: true }).click();
-  await menu.getByRole("button", { name: "Bots" }).click();
+  await menu.getByRole("button", { name: "Bots", exact: true }).click();
   await expect(bots).toBeVisible();
   await page.keyboard.press("Escape");
   await page.locator(".face-home").waitFor();
@@ -315,8 +316,9 @@ try {
   await page.keyboard.press("Escape");
   await expect(beside).toHaveCount(0);
   await expect(page.locator(".face-head-avatar")).toBeFocused();
-  await page.locator(".chathead.face-head [aria-label='Menu']").click();
-  await page.getByRole("dialog", { name: "Botkins" }).getByRole("button", { name: "Back to Home" }).click();
+  const sidebar = page.locator(".bot-sidebar");
+  if (!await sidebar.isVisible()) await page.locator(".chathead.face-head [aria-label='Menu']").click();
+  await sidebar.getByRole("button", { name: "Back to Home" }).click();
   await page.locator(".face-home").waitFor();
 
   // Narrow and short windows keep the order; dark mode uses the dark wash.

@@ -176,7 +176,12 @@ export function botCards<C extends CardLike>(board: readonly C[] | undefined, bo
   return (board ?? []).filter((card) => card.botId === bot && (!kind || card.kind === kind) && (finished ? card.status !== "open" : card.status === "open" && !((card.snoozedUntil ?? 0) > now)));
 }
 
-type ThreadLike = { id: string; botId: string; botIds?: string[]; title?: string; time: number; main?: boolean; archived?: boolean; pinned?: boolean; panelId?: string; topicChannel?: unknown; projectChat?: boolean };
+export type ThreadLike = { id: string; botId: string; botIds?: string[]; title?: string; time: number; main?: boolean; archived?: boolean; pinned?: boolean; panelId?: string; topicChannel?: unknown; projectChat?: boolean };
+
+/** Main, panels and channel conversations have their own destinations. */
+export function isBotThread(chat: ThreadLike) {
+  return !chat.main && !chat.panelId && !chat.topicChannel && !chat.projectChat;
+}
 
 /**
  * A bot's threads, pinned first and then newest first. Its Main chat is the button above them, and a
@@ -185,7 +190,7 @@ type ThreadLike = { id: string; botId: string; botIds?: string[]; title?: string
 export function botThreads<C extends ThreadLike>(chats: readonly C[] | undefined, bot: string, { archived = false, query = "", isRoutine }: { archived?: boolean; query?: string; isRoutine?: (chat: C) => boolean } = {}): C[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return (chats ?? [])
-    .filter((chat) => (chat.botId === bot || !!chat.botIds?.includes(bot)) && !chat.main && !chat.panelId && !chat.topicChannel && !chat.projectChat && !!chat.archived === archived && !isRoutine?.(chat))
+    .filter((chat) => (chat.botId === bot || !!chat.botIds?.includes(bot)) && isBotThread(chat) && !!chat.archived === archived && !isRoutine?.(chat))
     .filter((chat) => words.every((word) => (chat.title ?? "").toLowerCase().includes(word)))
     .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.time - a.time);
 }

@@ -67,7 +67,7 @@ function load({ member = false, shared = true, answers = {} }: Options = {}) {
   const page = phone("ChannelPage", { "./data": data, "./bits": bits, "./ChannelGoals": goals });
   const list = phone("ChannelsPage", { "./data": data });
   useApp.setState({ synced: true, link: "online", unified: false, pairing: { serverId: "mac" }, parts: { bots, projects: [site], chats: [trip, plain], meta: { you: { kind: "owner" } } } } as never);
-  return { calls, went, alerts, asked, ...goals, ...repository, ...page, ChannelsPage: list.default };
+  return { calls, went, alerts, asked, ...goals, ...repository, ...page, ChannelsPage: list.default, ChannelRow: list.ChannelRow };
 }
 const press = (node: ReactTestInstance) => act(async () => { await node.props.onPress(); });
 const words = (root: ReactTestInstance) => root.findAllByType("T" as never).map((node) => [node.props.children].flat().join("")).join("\n");
@@ -89,6 +89,27 @@ test("the list has each project and topic channel once, latest first, and none o
   rows[0].props.onPress();
   rows[1].props.onPress();
   assert.deepEqual(s.went, [{ pathname: "/projects/[id]", params: { id: "site" } }, ["chat", "trip"]], "a channel without a conversation opens its page");
+});
+
+test("sidebar channel actions keep the drawer open for flags and use the linked chat for editing", async t => {
+  const s = load();
+  let closed = 0;
+  const row = (canChat: boolean) => el(s.ChannelRow, {
+    id: "p-trip", title: "Trip", chat: { ...trip, projectId: "p-trip" }, closeSidebar: () => { closed++; },
+    canChat, canView: true, canEdit: canChat,
+  });
+  const { root, update } = await show(t, row(true));
+  const choose = (event: string) => act(async () => root.findByType("HoldMenu" as never).props.onPressAction({ nativeEvent: { event } }));
+  await choose("pin");
+  assert.equal(closed, 0);
+  assert.deepEqual(s.calls, [["setChatFlags", "trip", { pinned: true }]]);
+  await choose("edit");
+  await press(root.findByType("Tap" as never));
+  assert.equal(closed, 2);
+  assert.deepEqual(s.went, [{ pathname: "/topic-channel", params: { chatId: "trip" } }, ["chat", "trip"]]);
+  await update(row(false));
+  await choose("pin");
+  assert.equal(s.calls.length, 1, "a stale menu event cannot mutate a read-only channel");
 });
 
 test("a held row pins, marks, edits and archives its channel, and pinned ones come first", async (t) => {

@@ -235,8 +235,8 @@ pub use bk_team::settings_sync::{OLD_THINKING_STYLES, THINKING_STYLES};
 pub const DEFAULT_BACKDROP: &str = "clean";
 /// How agent messages show.
 pub const AGENT_MESSAGE_MODES: [&str; 2] = ["canvas", "bubbles"];
-/// What Home shows in the window: the faces, or the list of bots. Kept only once somebody chooses; missing is the faces.
-pub const HOME_SCREENS: [&str; 2] = ["faces", "bots"];
+/// The window opens the primary bot's Main chat until somebody chooses a different Home.
+pub const HOME_SCREENS: [&str; 3] = ["primary", "faces", "bots"];
 /// How agent messages show until the person picks.
 pub const DEFAULT_AGENT_MESSAGES: &str = "canvas";
 

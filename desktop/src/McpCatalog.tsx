@@ -3,7 +3,7 @@ import { ArrowLeft, ExternalLink, Loader2, Search, SquareTerminal, TriangleAlert
 import { Switch } from "glisse";
 import { Group, Sheet, errorText } from "./SettingsRows";
 import { BrandIcon, brandColor } from "./BrandIcon";
-import { appBadge, appChips, appsBlocks, connectsLines } from "./marketLogic";
+import { appBadge, appConnected, appChips, appsBlocks, connectsLines } from "./marketLogic";
 import { InstallBotsPicker, resolveInstallTarget, validInstallBots, type InstallBotsSelection } from "./InstallBotsPicker";
 import { memberTeam, teamCan } from "./teamAccess";
 import { APP_ACCOUNTS, catalogForHost } from "./shared/appAccounts";
@@ -178,10 +178,12 @@ export function CatalogBrowser({ state, catalog, error, retry, open, after, labe
   const accounts = supportsAccounts(target);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
+  const [connectedOnly, setConnectedOnly] = useState(false);
   const entries = catalog?.entries ?? [];
+  const connected = useMemo(() => entries.filter(appConnected), [catalog]);
   const chips = useMemo(() => appChips(entries), [catalog]);
-  const blocks = useMemo(() => appsBlocks(entries, { query, category }), [catalog, query, category]);
-  const narrowed = !!query.trim() || category !== "all";
+  const blocks = useMemo(() => appsBlocks(connectedOnly ? connected : entries, { query, category }), [catalog, connectedOnly, query, category]);
+  const narrowed = connectedOnly || !!query.trim() || category !== "all";
   return (
     <>
       <div className="set-toolbar int-toolbar plugin-toolbar">
@@ -189,6 +191,9 @@ export function CatalogBrowser({ state, catalog, error, retry, open, after, labe
           <Search size={14} aria-hidden="true" />
           <input type="search" aria-label={label} placeholder={label} value={query} onChange={(e) => setQuery(e.target.value)} />
         </label>
+        {catalog && <button type="button" className="set-button app-connected-filter" aria-label={connected.length + " connected " + (connected.length === 1 ? "app" : "apps")} aria-pressed={connectedOnly} onClick={() => setConnectedOnly(!connectedOnly)}>
+          {connected.length} connected
+        </button>}
       </div>
       {catalog && chips.length > 2 && (
         <div className="plugin-market-chips" role="group" aria-label="Categories">
@@ -218,6 +223,7 @@ export function CatalogBrowser({ state, catalog, error, retry, open, after, labe
             onClick={() => {
               setQuery("");
               setCategory("all");
+              setConnectedOnly(false);
             }}
           >
             Clear

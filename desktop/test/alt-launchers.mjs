@@ -13,6 +13,9 @@ import { fileURLToPath } from "node:url";
 const out = process.env.OUT || fileURLToPath(new URL("../alt-proof", import.meta.url));
 mkdirSync(out, { recursive: true });
 
+// The three attention cases read status from the bands on the optional Faces home.
+const facesHome = { appearance: { ...defaultSettings.appearance, homeScreen: "faces" } };
+
 const browserKitPlugin = {
   name: "browser-kit",
   enforce: "pre",
@@ -476,7 +479,7 @@ try {
       createFullAppSession({
         id: "needs-you-question",
         hostName: "FaceAttention.tsx + ChannelPage.tsx (question)",
-        initialState: { chats: atlasChats(), projects: [ATLAS] },
+        initialState: { settings: facesHome, chats: atlasChats(), projects: [ATLAS] },
       }),
     async ({ p, r, chats, interactions, shot, pushState, setFailNextRespond, askQuestion }) => {
       await askQuestion(chats[1]);
@@ -1373,7 +1376,7 @@ try {
     () => createFullAppSession({
       id: "attention-notice",
       hostName: "FaceAttention.tsx (notice and approval)",
-      initialState: { chats: [makeBaseChat(), makeBaseChat("thread-1")] },
+      initialState: { settings: facesHome, chats: [makeBaseChat(), makeBaseChat("thread-1")] },
     }),
     async ({ p, r, state, chats, shot, pushState }) => {
       const notice = { surfaceId: "report", createdAt: Date.now(), dataModel: {}, components: [
@@ -1426,6 +1429,7 @@ try {
         id: "attention-queue",
         hostName: "FaceAttention.tsx (Main's list of what waits)",
         initialState: {
+          settings: facesHome,
           chats: [makeBaseChat(), makeBaseChat("thread-1")],
           workflows: [wf],
           workflowRuns: [{ ...run, hostName: "Studio" }],

@@ -66,14 +66,14 @@ test("the app on the Rust host, from the first message to the end", { timeout: 4
   await page.reload();
   // The bot was there before the first run ended: the app asks once whether to link computers.
   await page.getByRole("button", { name: "Continue without a profile" }).click({ timeout: 60000 });
-  // Home shows each bot as a band with its face. The chat opens from there.
+  // A fresh install and the next start both open Ada's Main without choosing a bot.
   const home = async () => {
-    await page.getByRole("button", { name: /^Ada, Helper, / }).click({ timeout: 60000 });
-    await page.getByLabel("Message", { exact: true }).waitFor();
+    const chat = page.locator(".face-chat[data-home]");
+    await chat.getByRole("button", { name: "Ada’s profile", exact: true }).waitFor({ timeout: 60000 });
+    await chat.getByLabel("Message", { exact: true }).waitFor();
   };
-  await page.getByRole("button", { name: /^Ada, Helper, / }).waitFor({ timeout: 60000 });
-  await picture(page, "start");
   await home();
+  await picture(page, "start");
   await say(page, "Good morning");
   await replies(page, "You said: Good morning");
   assert.equal(await page.locator("article.assistant strong").last().textContent(), "your garden", "the reply is drawn as Markdown");

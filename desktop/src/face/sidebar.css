@@ -1,0 +1,164 @@
+/* The drawer floats in a small window. In a wide chat it takes a share of the same flex row. */
+.bot-sidebar {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: clamp(284px, 24vw, 332px);
+  flex: none;
+  min-height: 0;
+  background: color-mix(in srgb, var(--canvas) 75%, var(--sunken));
+  color: var(--ink);
+  font: 500 calc(16px * var(--text-scale))/1.25 var(--face-display);
+  border-inline-end: 1px solid var(--line);
+  position: relative;
+}
+:root[data-fullscreen] .shell > .bot-sidebar { display: none; }
+.face-menu-layer > .bot-sidebar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: min(340px, max(85vw, 232px), 100vw);
+  box-shadow: 8px 0 30px rgb(0 0 0 / .16);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .face-menu-layer > .bot-sidebar { animation: face-slide-in 250ms var(--face-ease) both; }
+}
+.bot-sidebar > header, .bot-sidebar > footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px;
+}
+.bot-sidebar > header { height: auto; justify-content: flex-end; }
+:root:not([data-window-controls]) .shell > .bot-sidebar > header { padding-block: 20px 8px; }
+.bot-sidebar > header button[aria-label="Close menu"] { margin-inline-end: auto; }
+:root[data-window-controls] .bot-sidebar > header {
+  padding-inline-start: var(--window-clear);
+  flex-wrap: wrap;
+}
+:root[data-window-controls] .face-menu-layer .bot-sidebar > header {
+  justify-content: flex-start;
+  padding: 56px 12px 8px;
+}
+.bot-sidebar > header :is([data-filtered], [aria-expanded=true]) {
+  color: var(--canvas);
+  background: var(--ink);
+}
+.bot-sidebar-body {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  padding: 12px;
+  overscroll-behavior: contain;
+}
+.bot-sidebar h2, .bot-sidebar p {
+  margin: 0 10px 8px;
+  color: var(--muted);
+  font: 500 calc(14px * var(--text-scale))/1.4 var(--face-display);
+}
+.bot-sidebar section + section { margin-top: 10px; }
+.bot-sidebar-body button, .bot-sidebar > footer button {
+  all: unset;
+  display: flex;
+  box-sizing: border-box;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 13px;
+  cursor: pointer;
+  gap: 10px;
+}
+.bot-sidebar button:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+.bot-sidebar :is(.bot-sidebar-body, footer) button:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.bot-sidebar button:is([aria-current=page], [aria-pressed=true], :active) {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+}
+.bot-sidebar h2.bot-sidebar-heading {
+  display: flex;
+  align-items: center;
+  margin: 0;
+}
+.bot-sidebar-heading button:first-child { flex: 1; gap: 6px; }
+.bot-sidebar-row { display: flex; align-items: center; position: relative; border-radius: 13px; }
+.bot-sidebar-row[data-current] { background: color-mix(in srgb, var(--ink) 12%, transparent); }
+.bot-sidebar-row > button:first-child {
+  min-height: 48px;
+  min-width: 0;
+  flex: 1;
+  user-select: none;
+  touch-action: pan-y;
+}
+.bot-sidebar-row > button[aria-current=page] { background: transparent; }
+.bot-sidebar-body .menu-button, .bot-sidebar-body .bot-sidebar-disclosure {
+  flex: none;
+  width: 44px;
+  min-height: 44px;
+  justify-content: center;
+  padding: 0;
+  color: var(--muted);
+}
+/* Hovering a row brings its menu into view. Keyboard focus and touch have the same control. */
+@media (hover: hover) and (pointer: fine) {
+  .bot-sidebar-body :is(.menu-button, .bot-sidebar-disclosure) { width: 34px; min-height: 34px; }
+  .bot-sidebar-row:not(:hover, :focus-within) .menu-button {
+    position: absolute;
+    inset-inline-end: 0;
+    pointer-events: none;
+    opacity: 0;
+  }
+}
+.bot-sidebar-label > span { color: var(--ink-2, var(--muted)); }
+.bot-sidebar-threads {
+  position: relative;
+  padding-inline-start: 42px;
+  color: var(--muted);
+  font-size: calc(14px * var(--text-scale));
+}
+.bot-sidebar-threads::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 25px;
+  inset-block: 6px;
+  border-inline-start: 1px solid var(--line);
+}
+.bot-sidebar-threads .bot-sidebar-row > button:first-child { min-height: 44px; }
+.bot-sidebar-row > button > svg { flex: none; color: var(--muted); }
+.bot-sidebar-row .bot-sidebar-channel { gap: 16px; padding-inline-start: 15px; }
+.bot-sidebar-unread { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+.bot-sidebar-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
+.bot-sidebar-face { position: relative; flex: none; display: grid; }
+.bot-sidebar-face > svg {
+  position: absolute;
+  inset: auto -1px -1px auto;
+  color: var(--warning);
+  background: var(--canvas);
+  border-radius: 50%;
+  padding: 1px;
+}
+.bot-sidebar .face-num { margin-inline-start: auto; }
+.bot-sidebar nav {
+  border-top: 1px solid var(--line);
+  margin-top: 20px;
+  padding-top: 12px;
+  font-size: calc(14.5px * var(--text-scale));
+}
+.bot-sidebar nav button { gap: 13px; }
+.bot-sidebar nav svg, .bot-sidebar-person svg { color: var(--muted); }
+.bot-sidebar-filters { padding: 4px; margin-bottom: 18px; border-radius: 16px; background: var(--raised); }
+.bot-sidebar > footer { padding: 12px 10px; }
+.bot-sidebar > footer .bot-sidebar-person { min-width: 0; flex: 1; }
+.bot-sidebar > footer .bot-sidebar-apps {
+  gap: 2px;
+  border-radius: 30px;
+  width: auto;
+  min-width: 44px;
+  justify-content: center;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.bot-sidebar-apps .app-logo + .app-logo { margin-inline-start: -8px; }
+@media (max-height: 340px) {
+  .bot-sidebar { overflow: auto; }
+  .bot-sidebar-body { flex: none; overflow: visible; }
+}

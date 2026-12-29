@@ -19,11 +19,10 @@
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { useScrollGate } from "@/ui/useScrollGate";
-import type { MenuAction } from "@react-native-menu/menu";
 import { useScrollToTop } from "expo-router";
 import { Folder, type LucideIcon, Pin } from "lucide-react-native";
 import { memo, type ReactElement, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Alert, I18nManager, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { I18nManager, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { GestureDetector, GestureStateManager, useCompetingGestures, usePanGesture } from "react-native-gesture-handler";
 import Animated, { type FrameCallback, scrollTo, type SharedValue, useAnimatedRef, useAnimatedStyle, useFrameCallback, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
@@ -33,17 +32,17 @@ import { useCan, useCapability, useChatActivity, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { parseScopedId } from "@/state/unified";
-import { Glass, haptic, radius, space, type TextPromptOptions, useTextPrompt, useTheme } from "@/ui";
+import { Glass, haptic, radius, space, useTextPrompt, useTheme } from "@/ui";
 import { EDGE_SWIPE_ZONE, edgeSafeHitSlop, isInEdgeZone, leadingDirection } from "@/ui/edgeSwipe";
-import { canExport, exportA11yActions, exportChat, exportFormatOf, exportMenuAction } from "./exportActions";
-import { myPlace, myself } from "./people";
-import { readSwipeStartsAt, readToggleForChat, shouldTriggerSwipe, SWIPE_READ, swipeOffset } from "./readSwipe";
-import { moveToSection, runSectionChoice } from "./sectionMenus";
+import { canExport, exportA11yActions, exportChat, exportFormatOf } from "./exportActions";
+import { myself } from "./people";
+import { readSwipeStartsAt, shouldTriggerSwipe, SWIPE_READ, swipeOffset } from "./readSwipe";
 import { chatDropPlan, type DropTarget, dropTargets, sectionOfChat, targetAt, type TargetRect } from "./sections";
 import { openFromList } from "./split";
 import { createRowTouches, type RowA11yAction, type RowNode, type ThreadBoard, ThreadBoardContext, type ThreadLook, ThreadLookContext } from "./threadBoard";
 import { type ChatItem, type ThreadItem, threadItemKey, threadItemsEqual, threadItemType } from "./threadItems";
 import { ChatRowBody, createThreadSpinners, makeThreadLook, renderThreadRow, THREAD_ROW } from "./ThreadRows";
+import { canRegenerate, runThreadAction, threadMenu, type ThreadRules, toggleRead } from "./threadMenu";
 import { regenerateTitle, regenerateTitleAction } from "./titleActions";
 
 /** How far past the screen the list keeps rows mounted. */
@@ -53,68 +52,8 @@ const VIEWABILITY = { itemVisiblePercentThreshold: 50 };
 const GROUP_RADIUS = 24;
 const SWIPE_SPRING = { damping: 24, stiffness: 340 };
 
-function remove(chat: ChatSummary) {
-  Alert.alert("Delete this chat?", chat.title, [
-    { text: "Cancel", style: "cancel" },
-    { text: "Delete", style: "destructive", onPress: () => void attempt(api.deleteChat(chat.id)) },
-  ]);
-}
-
-function rename(chat: ChatSummary, ask: (options: TextPromptOptions) => void) {
-  ask({
-    title: "Rename chat",
-    value: chat.title,
-    confirm: "Rename",
-    onSubmit: (value) => {
-      const title = value.slice(0, 120);
-      if (title !== chat.title) void attempt(api.renameChat(chat.id, title));
-    },
-  });
-}
-
-/** What a chat's menu and its VoiceOver actions are worked out from, besides the chat. */
-type Rules = {
-  sections: Section[] | undefined;
-  canView: boolean;
-  canChat: boolean;
-  canRegenerateTitle: boolean;
-  /** The computer lays transcripts out ("chat-export-v1"). */
-  canExportChats: boolean;
-  me: string;
-  manage: boolean;
-  canDelete: boolean;
-};
-
-// Renaming and deleting a chat are its starter's (and the owner's); someone invited to it has their own marks only.
-const isMine = (chat: ChatSummary, rules: Rules) => myPlace(chat, rules.me) === "manages";
-const canRegenerate = (chat: ChatSummary, rules: Rules) =>
-  rules.manage && rules.canRegenerateTitle && rules.canChat && isMine(chat, rules) && chat.count > 0 && !chat.panelId && !chat.schedules?.some((entry) => entry.routine);
-
-/** The menu a held chat opens. Built when a finger comes down on the row, not for every row drawn. */
-function chatMenu({ chat }: ChatItem, rules: Rules): MenuAction[] {
-  const readToggle = readToggleForChat(chat, rules);
-  const reading = readToggle ? [{ id: "unread", title: readToggle.actionLabel, image: readToggle.menuImage }] : [];
-  // Anyone who sees a chat may export it; the computer checks it again ("chat-export-v1").
-  const exporting = canExport(chat, rules.canExportChats, rules.canView) ? [exportMenuAction()] : [];
-  if (!rules.canChat) return [...reading, ...exporting];
-  const mine = isMine(chat, rules);
-  const starters = rules.manage && mine && !chat.main ? [{ id: "rename", title: "Rename…", image: "pencil" }, ...(canRegenerate(chat, rules) ? [regenerateTitleAction] : [])] : [];
-  const ends = rules.canDelete && mine ? [{ id: "delete", title: "Delete", image: "trash", attributes: { destructive: true } }] : [];
-  const filing = rules.sections ? [moveToSection(chat, rules.sections)] : [];
-  if (chat.archived) return [{ id: "restore", title: "Restore", image: "tray.and.arrow.up" }, ...starters, ...exporting, ...ends];
-  return [
-    { id: "pin", title: chat.pinned ? "Unpin" : "Pin", image: chat.pinned ? "pin.slash" : "pin" },
-    ...filing,
-    ...reading,
-    ...starters,
-    ...exporting,
-    ...(chat.main && !mine ? [] : [{ id: "archive", title: "Archive", image: "archivebox" }]),
-    ...ends,
-  ];
-}
-
 /** What VoiceOver offers on a chat: read or unread, each section to move it to, a new title, and export. */
-function chatA11yActions(item: ChatItem, rules: Rules): RowA11yAction[] | undefined {
+function chatA11yActions(item: ChatItem, rules: ThreadRules): RowA11yAction[] | undefined {
   const { chat } = item;
   const list: RowA11yAction[] = [];
   if (item.nextUnread !== null) list.push({ name: "unread", label: item.nextUnread ? "Mark as unread" : "Mark as read" });
@@ -128,11 +67,6 @@ function chatA11yActions(item: ChatItem, rules: Rules): RowA11yAction[] | undefi
   if (canRegenerate(chat, rules)) list.push({ name: regenerateTitleAction.id, label: regenerateTitleAction.title });
   if (canExport(chat, rules.canExportChats, rules.canView)) list.push(...exportA11yActions());
   return list.length ? list : undefined;
-}
-
-function toggleRead(chat: ChatSummary, rules: Rules) {
-  if (!readToggleForChat(chat, rules)) return;
-  void attempt(api.setChatFlags(chat.id, { unread: rules.canChat ? !chat.unread : false }));
 }
 
 type Plan = NonNullable<ReturnType<typeof chatDropPlan>>;
@@ -678,7 +612,7 @@ export const ChatBoard = memo(function ChatBoard({ items, today, search, shown, 
   const look = useMemo(() => makeThreadLook(theme, { left: frame.left, right: frame.right }, today), [theme, frame.left, frame.right, today]);
 
   const board = useMemo<ThreadBoard>(() => {
-    const rules: Rules = { sections, canView, canChat, canRegenerateTitle, canExportChats, manage, canDelete, me };
+    const rules: ThreadRules = { sections, canView, canChat, canRegenerateTitle, canExportChats, manage, canDelete, me };
     return {
       touches,
       onTouch: (item, node) => {
@@ -687,19 +621,8 @@ export const ChatBoard = memo(function ChatBoard({ items, today, search, shown, 
         allowed.value = (item.movable ? 1 : 0) | (item.nextUnread !== null ? 2 : 0);
       },
       open: openFromList,
-      menuOf: (item) => chatMenu(item, rules),
-      onMenu: ({ chat }, action) => {
-        const format = exportFormatOf(action);
-        if (format) return void exportChat(chat.id, format);
-        if (runSectionChoice(chat, action)) return;
-        if (action === "pin") void attempt(api.setChatFlags(chat.id, { pinned: !chat.pinned }));
-        else if (action === "unread") toggleRead(chat, rules);
-        else if (action === "archive") void attempt(api.setChatFlags(chat.id, { archived: true }), "Archived");
-        else if (action === "restore") void attempt(api.setChatFlags(chat.id, { archived: false }), "Restored");
-        else if (action === "rename") rename(chat, (options) => latest.current.ask(options));
-        else if (action === regenerateTitleAction.id) regenerateTitle(chat.id);
-        else if (action === "delete") remove(chat);
-      },
+      menuOf: ({ chat }) => threadMenu(chat, rules),
+      onMenu: ({ chat }, action) => runThreadAction(chat, action, rules, (options) => latest.current.ask(options)),
       a11yActionsOf: (item) => chatA11yActions(item, rules),
       onA11yAction: ({ chat }, action) => {
         const format = canExport(chat, canExportChats, canView) ? exportFormatOf(action) : null;

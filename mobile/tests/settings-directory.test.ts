@@ -26,8 +26,16 @@ test("a search opens the leaf, and clearing it restores the grouped home", () =>
   const routines = settingsResults(pages, "routines")[0].rows;
   assert.equal(new Set(routines.map(item => item.key)).size, routines.length);
   const home = settingsResults(pages, " ");
-  assert.deepEqual(home.map(group => group.label), ["Intelligence", "You", "Bots and people", "System"]);
-  assert.deepEqual(home[1].rows.slice(0, 4).map(row => row.title), ["Appearance", "Chat", "Voice", "Notifications"]);
+  assert.deepEqual(home.map(group => group.label), ["Account", "General", "Apps", "Intelligence", "Bots and people", "System"]);
+  assert.deepEqual(home[0].rows.map(row => row.title), ["Your profile", "Usage", "Plans & limits"]);
+  assert.deepEqual(home[1].rows.map(row => row.title), ["Notifications", "Appearance", "Chat", "Voice", "Haptics"]);
+  assert.equal(first("Show name and role"), "/settings/chat");
+  assert.equal(first("recent threads"), "/settings/chat");
+  assert.equal(first("vibration"), "/settings");
+  assert.equal(first("Connect apps"), "/settings/connections", "older computers keep the Apps & skills hub");
+  const current = { ...owner, capabilities: ["mcp-catalog-v1"] };
+  assert.equal(settingsResults(directory(current), "Connect apps")[0].rows[0].href, "/market/apps");
+  assert.ok(!settingsResults(directory({ ...current, tools: false }), "Connect apps").flatMap(section => section.rows).some(row => row.href === "/market/apps"));
 });
 
 test("a search that names a setting opens its page with More unfolded", () => {
@@ -39,7 +47,7 @@ test("a search that names a setting opens its page with More unfolded", () => {
 
 test("everyday words lead to the right settings, with the same visibility rules as the full list", () => {
   const first = (q: string) => settingsResults(directory(owner), q)[0]?.rows[0]?.href;
-  for (const term of ["bigger text", "vibration", "buttons", "background color"]) assert.equal(first(term), "/settings/appearance");
+  for (const term of ["bigger text", "buttons", "background color"]) assert.equal(first(term), "/settings/appearance");
   for (const term of ["conversations", "new message", "keyboard", "emoji reactions"]) assert.equal(first(term), "/settings/chat");
   assert.equal(first("mute notifications"), "/settings/notifications");
   assert.equal(first("reorder tabs"), undefined);

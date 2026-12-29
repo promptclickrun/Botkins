@@ -16,12 +16,13 @@ import { useBots, useCan, useChats, useReady } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { ago } from "@/state/time";
 import { BotAvatar, EmptyState, HoldMenu, IconButton, LinkBanner, Loading, Row, space, T, Tap, useShape, useTheme } from "@/ui";
+import { sidebarChannels } from "../../../../desktop/src/shared/botSidebar";
 import { channelLook, useChannels } from "./data";
 
 const open = (id: string) => router.push({ pathname: "/projects/[id]", params: { id } });
 const create = () => router.push("/topic-channel");
 
-type RowProps = { id: string; title: string; line: string; when: string; lead?: Bot; chat?: ChatSummary; canView: boolean; canChat: boolean; canEdit: boolean };
+type RowProps = { id: string; title: string; line?: string; when?: string; closeSidebar?: () => void; lead?: Bot; chat?: ChatSummary; canView: boolean; canChat: boolean; canEdit: boolean };
 
 /** What a held row offers. A channel with shared work isn't archived: its page has Remove shared work. */
 function rowActions({ chat, canView, canChat, canEdit }: RowProps) {
@@ -35,14 +36,16 @@ function rowActions({ chat, canView, canChat, canEdit }: RowProps) {
   ];
 }
 
-const ChannelRow = memo(function ChannelRow(props: RowProps) {
-  const { id, title, line, when, lead, chat, canChat } = props;
+export const ChannelRow = memo(function ChannelRow(props: RowProps) {
+  const { id, title, line, when, lead, chat, canChat, closeSidebar } = props;
   const { colors } = useTheme();
   const unread = !!chat?.unread;
   const actions = rowActions(props);
   const run = (action: string) => {
+    if (!actions.some(item => item.id === action)) return;
+    if (action === "page" || action === "edit") closeSidebar?.();
     if (action === "page") open(id);
-    else if (action === "edit") router.push({ pathname: "/topic-channel", params: { chatId: id } });
+    else if (action === "edit") router.push({ pathname: "/topic-channel", params: { chatId: chat?.id ?? id } });
     else if (!chat) return;
     else if (action === "pin") void attempt(api.setChatFlags(chat.id, { pinned: !chat.pinned }));
     else if (action === "unread") void attempt(api.setChatFlags(chat.id, { unread: canChat ? !chat.unread : false }));
@@ -50,23 +53,31 @@ const ChannelRow = memo(function ChannelRow(props: RowProps) {
   };
   return (
     <HoldMenu actions={actions} onPressAction={({ nativeEvent }) => run(nativeEvent.event)}>
-    <Tap onPress={() => chat ? openChat(chat.id) : open(id)} feel="select" hitSlop={0} accessibilityRole="button"
+    <Tap onPress={() => { closeSidebar?.(); chat ? openChat(chat.id) : open(id); }} feel="select" hitSlop={0} accessibilityRole="button"
       accessibilityLabel={[title, line, unread && "New messages", chat?.pinned && "Pinned", when].filter(Boolean).join(", ")}
       accessibilityHint="Long press for more" accessibilityActions={actions.map((action) => ({ name: action.id, label: action.title }))}
       onAccessibilityAction={({ nativeEvent }) => run(nativeEvent.actionName)}
-      style={{ flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 76, paddingVertical: space.md }}>
-      {lead ? <LeadFace lead={lead} /> : <View style={{ width: 56, alignItems: "center" }}><Hash size={26} color={colors.muted} /></View>}
-      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <T variant="title3" numberOfLines={2} style={{ fontFamily: FACE_FONT }}>{title}</T>
-        {!!line && <T variant="footnote" color="muted" numberOfLines={2}>{line}</T>}
-      </View>
-      <View style={{ alignItems: "flex-end", gap: space.xs }}>
-        {!!when && <T variant="footnote" color="muted">{when}</T>}
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
-          {chat?.pinned && <Pin size={15} color={colors.muted} />}
-          {unread && <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.accent }} />}
+      style={{ flexDirection: "row", alignItems: "center", gap: space.md, minHeight: closeSidebar ? 48 : 76,
+        paddingVertical: closeSidebar ? space.sm : space.md, paddingHorizontal: closeSidebar ? space.md : 0 }}>
+      {closeSidebar ? <>
+        <Hash size={22} color={colors.muted} />
+        <T numberOfLines={1} style={{ flex: 1, marginStart: space.xs }}>{title}</T>
+        {chat?.pinned && <Pin size={14} color={colors.muted} />}
+        {unread && <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.accent }} />}
+      </> : <>
+        {lead ? <LeadFace lead={lead} /> : <View style={{ width: 56, alignItems: "center" }}><Hash size={26} color={colors.muted} /></View>}
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <T variant="title3" numberOfLines={2} style={{ fontFamily: FACE_FONT }}>{title}</T>
+          {!!line && <T variant="footnote" color="muted" numberOfLines={2}>{line}</T>}
         </View>
-      </View>
+        <View style={{ alignItems: "flex-end", gap: space.xs }}>
+          {!!when && <T variant="footnote" color="muted">{when}</T>}
+          <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs }}>
+            {chat?.pinned && <Pin size={15} color={colors.muted} />}
+            {unread && <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.accent }} />}
+          </View>
+        </View>
+      </>}
     </Tap>
     </HoldMenu>
   );
@@ -98,19 +109,15 @@ export default function ChannelsPage() {
   const [archivedOpen, setArchivedOpen] = useState(false);
   const archived = useMemo(() => chats.filter((chat) => chat.archived && chat.topicChannel && !chat.projectId).sort((a, b) => b.time - a.time), [chats]);
   const rows = useMemo(() => {
-    const byId = new Map(chats.map((chat) => [chat.id, chat]));
-    const all = channels.map((channel): RowProps => {
+    return sidebarChannels(channels, chats).map(({ channel, chat }): RowProps => {
       const lead = bots.find((bot) => bot.id === channel.leadId);
       const others = channel.botIds.length - 1;
-      const chat = channel.chatId ? byId.get(channel.chatId) : undefined;
       return {
         id: channel.id, title: channel.title, lead,
         line: [lead && lead.name + (others > 0 ? " and " + others + " more" : ""), channel.purpose.trim().split("\n")[0]].filter(Boolean).join(" · "),
         when: ago(channel.time), chat, canView, canChat, canEdit: access.canEdit(chat),
       };
     });
-    // Pinned ones first, as in Threads. Each part stays latest first.
-    return [...all.filter((row) => row.chat?.pinned), ...all.filter((row) => !row.chat?.pinned)];
   }, [channels, chats, bots, canView, canChat, access]);
   const row = useCallback(({ item }: { item: RowProps }) => <View style={{ flex: 1 / columns, minWidth: 0 }}><ChannelRow {...item} /></View>, [columns]);
   return (

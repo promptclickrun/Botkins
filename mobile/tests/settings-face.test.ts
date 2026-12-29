@@ -150,7 +150,7 @@ test("search finds every setting that is left, and names it", () => {
     assert.ok(settingsResults(all, name)[0]?.rows.some((row) => row.key === key), name + " finds " + key);
     assert.ok(controlFor(controlsOn(key, owner), name));
   }
-  assert.match(settingsResults(all, "haptics")[0].rows[0].subtitle ?? "", /Haptics$/);
+  assert.equal(settingsResults(all, "haptics")[0].rows[0].title, "Haptics");
   for (const words of [...Object.keys(RETIRED.controls), "start screen", "tab bar"])
     for (const row of settingsResults(all, words).flatMap((group) => group.rows)) {
       // A page may still hold each word somewhere ("Restart" and "Control screen"), but nothing on it goes by the old name.

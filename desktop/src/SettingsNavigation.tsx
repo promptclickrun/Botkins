@@ -9,6 +9,8 @@ import { GROUPS, pageAbove, parentOf, searchPages, SECTION_TEXT, type SectionId 
 import { controlFor } from "./settingsControls";
 import { showControl } from "./SettingsRows";
 import { settingsComputer } from "./SettingsComputer";
+import { viewerBadge } from "./peopleView";
+import { PersonBadge } from "./PersonBadge";
 import { memberTeam } from "./teamAccess";
 import type { State } from "./types";
 
@@ -17,7 +19,7 @@ const icons: Record<SectionId, LucideIcon> = {
   limits: ChartNoAxesColumn, decision: Route, pool: Blocks,
   appearance: Palette, dock: Droplet, sliders: Waves, chats: MessageCircle, personalities: Sparkles, voice: AudioLines, notifications: Bell, quiet: MoonStar,
   roster: UsersRound, team: Users, profile: UserCircle, zones: Globe, people: UsersRound, teamwork: UsersRound,
-  tools: Puzzle, channels: Radio, github: GitBranch, skills: Sparkles, hooks: Webhook, marketplace: Store, mcp: Server,
+  apps: LayoutGrid, tools: Puzzle, channels: Radio, github: GitBranch, skills: Sparkles, hooks: Webhook, marketplace: Store, mcp: Server,
   permissions: ShieldCheck, credentials: LockKeyhole, approvals: CircleCheck, access: ShieldCheck, device: MonitorSmartphone, this: MonitorSmartphone, computers: Monitor, phone: Smartphone,
   advanced: SlidersHorizontal, harness: Cpu, running: Monitor, storage: HardDrive, node: Cpu, images: ImagePlus,
   experimental: FlaskConical, feedback: Bug, about: Info,
@@ -122,7 +124,7 @@ export function SettingsNavigation({ state, section, allowed, open, close, fail,
   }
   const { remote } = state;
   const member = memberTeam(state)?.me;
-  const person = member?.name || state.profile?.profile?.name || "Profile";
+  const person = viewerBadge(state);
   const role = member?.role.name ?? (remote?.using?.member ? "Member" : "Owner");
   const requests = state.team && "requests" in state.team ? state.team.requests.length : 0;
   const updates = !remote?.using ? state.providers?.cliUpdates?.filter((u) => u.updateAvailable).length : 0;
@@ -174,8 +176,8 @@ export function SettingsNavigation({ state, section, allowed, open, close, fail,
         {!shown.length && <div className="set-none" role="status">No settings found.<br /><button type="button" className="set-link" onClick={() => { clear(); search.current?.focus(); }}>Clear search</button></div>}
       </div>
       <button type="button" className="set-person" aria-label="Profile" onClick={() => go("profile")}>
-        <span className="set-initials" aria-hidden="true">{person.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}</span>
-        <span>{person}<small>{role}</small></span><ChevronRight className="set-chevron" size={16} aria-hidden="true" />
+        <PersonBadge person={person} size={34} />
+        <span>{person.name}<small>{role}</small></span><ChevronRight className="set-chevron" size={16} aria-hidden="true" />
       </button>
     </nav>
     <div ref={pane} className="set-pane" id="set-pane" tabIndex={-1} role="tabpanel" aria-label={SECTION_TEXT[section].label}>

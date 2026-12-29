@@ -17,19 +17,19 @@ import { GestureDetector, GestureStateManager, usePanGesture } from "react-nativ
 import Animated, { type AnimatedRef, type FrameCallback, scrollTo, type SharedValue, useAnimatedReaction, useAnimatedStyle, useFrameCallback, useSharedValue, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { plainPreview } from "@/features/chat/bits";
-import { markBotRead, newBotChat, openBotChat } from "@/features/chat/open";
+import { markBotRead, openBotChat } from "@/features/chat/open";
 import { botUnreadChats } from "@/features/chat/unread";
-import { savePrimary } from "@/features/bots/primary";
-import { removeBot } from "@/features/bots/removeBot";
-import { hideAction, moveToSection, runSectionAction, runSectionChoice, sectionActions, toggleHidden } from "@/features/bots/menus";
+import { BotMenuActions } from "@/features/bots/BotMenuActions";
+import { runSectionAction, sectionActions } from "@/features/bots/menus";
 import type { Bot, ChatSummary, Section } from "@/link/types";
-import { activityLabel, useBotActivity, useBots, useCan, useChats, usePart, useCanArrange, useMember } from "@/state/hooks";
+import { activityLabel, useBotActivity, useBots, useCan, useChats, usePart } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { useApp } from "@/state/store";
 import { ago } from "@/state/time";
-import { Badge, BotAvatar, Dot, haptic, HoldMenu, radius, space, T, Tap, useHeadingFace, useTextPrompt, useTheme } from "@/ui";
+import { Badge, BotAvatar, Dot, haptic, radius, space, T, Tap, useHeadingFace, useTextPrompt, useTheme } from "@/ui";
 import { edgeSafeHitSlop } from "@/ui/edgeSwipe";
 import { arrangeBots } from "./arrange";
+import { useWorkAccess } from "./useWorkAccess";
 import { type BoardItem, boardItems, DRAG, pickSlot, restingTop, sectionIdOf, shiftOf, stepSlot, type Zone, zoneOfSection } from "./drag";
 
 export const AVATAR = 48;
@@ -40,49 +40,12 @@ export function BotMenu({ bot, children }: { bot: Bot; children: ReactNode }) {
   const bots = useBots();
   const chats = useChats();
   const sections = usePart("sections");
-  const primary = bots[0]?.id === bot.id;
-  const canView = useCan("agents", "view");
-  const canChat = useCan("chats", "create");
-  const canCreate = useCan("agents", "create");
-  const canManage = useCan("agents", "manage");
-  const canArrange = useCanArrange();
-  const member = useMember();
-  const canDelete = useCan("agents", "delete");
-  const hasUnread = botUnreadChats(chats, bot.id).length > 0;
-  const prompt = useTextPrompt();
+  const access = useWorkAccess();
+  const own = bot.hostId ? bots.filter(one => one.hostId === bot.hostId) : bots;
   return (
-    <>
-    <HoldMenu
-      actions={[
-        ...(canChat ? [{ id: "new", title: "New chat", image: "square.and.pencil" }] : []),
-        { id: "page", title: "Bot page", image: "person.crop.circle" },
-        ...(canView && hasUnread ? [{ id: "read", title: "Mark as read", image: "envelope.open" }] : []),
-        // Pinning and hiding are a person's own view; sections and the primary bot are the owner's arrangement.
-        ...(canArrange ? [{ id: "pin", title: bot.pinned ? "Unpin" : "Pin", image: bot.pinned ? "pin.slash" : "pin" }] : []),
-        ...(canManage && !member ? [moveToSection(bot, sections)] : []),
-        ...(canManage && !member && !primary ? [{ id: "primary", title: "Make primary", image: "star" }] : []),
-        // The computer refuses to hide the owner's primary bot.
-        ...(canArrange && !(primary && !member && !bot.hidden) ? [hideAction(bot)] : []),
-        ...(canCreate ? [{ id: "duplicate", title: "Duplicate", image: "doc.on.doc" }] : []),
-        ...(canDelete ? [{ id: "delete", title: "Delete…", image: "trash", attributes: { destructive: true, disabled: bots.length < 2 } }] : []),
-      ]}
-      onPressAction={({ nativeEvent }) => {
-        const event = nativeEvent.event;
-        if (runSectionChoice(bot, event, prompt.ask)) return;
-        if (event === "new") void newBotChat(bot.id);
-        else if (event === "page") router.push({ pathname: "/bot/[id]", params: { id: bot.id } });
-        else if (event === "read") void markBotRead(bot.id);
-        else if (event === "pin") void attempt(api.setBotFlags(bot.id, { pinned: !bot.pinned }));
-        else if (event === "primary") void attempt(api.makePrimary(bot.id).then(() => savePrimary(bot)), bot.name + " is first now");
-        else if (event === "duplicate") void attempt(api.duplicateBot(bot.id), "Bot duplicated");
-        else if (event === "hide") toggleHidden(bot);
-        else if (event === "delete") removeBot(bot, bots, canManage);
-      }}
-    >
+    <BotMenuActions bot={bot} bots={own} sections={sections} viewer={access(bot.id)} hasUnread={botUnreadChats(chats, bot.id).length > 0}>
       {children}
-    </HoldMenu>
-    {prompt.node}
-    </>
+    </BotMenuActions>
   );
 }
 

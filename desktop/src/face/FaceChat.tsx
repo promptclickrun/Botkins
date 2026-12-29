@@ -1,6 +1,5 @@
-// What a bot's Main chat needs to wear Face (spec pages 5 and 32): its color as CSS variables for the
-// ambient wash, and Escape as the way back to Home. The header itself is ChatView's, given a menu
-// button, a centered avatar that opens the profile and the model family's mark (ChatView faceHead).
+// The chat uses the bot’s accent for messages and actions. ChatView owns the floating
+// controls and the centered face. Escape returns to Home once nearby panels close.
 
 import { useEffect, useRef, type CSSProperties } from "react";
 import type { FaceColors } from "../shared/face";

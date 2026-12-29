@@ -1,5 +1,4 @@
-/* The window: one page at a time, edge to edge. There is no side menu; the Face menu, search and each
-   page's own way back lead everywhere (src/app.tsx, src/face). */
+/* Keep a single mounted page while the available space changes around it. */
 .shell {
   height: 100vh;
   display: flex;

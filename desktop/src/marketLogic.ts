@@ -195,6 +195,8 @@ export function appBadge(entry: McpCatalogEntry): { label: string; tone: "ok" | 
   return { label: "Added", tone: "ok" };
 }
 
+export { appConnected } from "./shared/appAccounts.ts";
+
 /** How an app connects, in two short lines: where it runs, and how it signs in. */
 export function connectsLines(entry: McpCatalogEntry): { how: string; auth: string } {
   if (entry.auth === "mail") return { how: "Himalaya " + entry.version + " on your computer", auth: "Password or app password" };

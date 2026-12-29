@@ -71,8 +71,7 @@ try {
   };
   await resize(1280, 860);
   await page.reload();
-  await page.locator(".face-home").waitFor();
-  await page.locator(".face-band").first().click();
+  await page.locator(".face-chat[data-home]").waitFor();
   const button = page.getByRole("button", { name: /^Model: / });
   await button.waitFor();
   // Gemini through Copilot: Google's generic mark, never GitHub's.

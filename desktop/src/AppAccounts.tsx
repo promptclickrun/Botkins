@@ -21,6 +21,7 @@ export function AppAccounts({ entry, target, open, reload }: Props & { open?: (i
   const dialogs = useAsk();
   const root = useRef<HTMLDivElement>(null);
   const disabled = busy || target.offline;
+  const connect = open && !entry.accounts?.some(account => account.mine || account.shared);
 
   async function run(change: () => Promise<unknown>) {
     setError("");
@@ -69,7 +70,10 @@ export function AppAccounts({ entry, target, open, reload }: Props & { open?: (i
             <span className="plugin-listing-copy"><strong>{entry.name}</strong><small>{entry.description}</small></span>
           </button>
         )}
-        {allowed && <button type="button" className={"set-button" + (open ? "" : " primary")} disabled={disabled || !!waiting} onClick={() => { setError(""); setForm({}); }}>Add account</button>}
+        {allowed && <button type="button" className={"set-button" + (open ? "" : " primary")} disabled={disabled || !!waiting}
+          aria-label={connect ? "Connect " + entry.name : undefined} onClick={() => { setError(""); setForm({}); }}>
+          {connect ? "Connect" : "Add account"}
+        </button>}
       </div>
       {accountGroups(entry.accounts, owner).map(group => (
         <div className="catalog-account-group" key={group.title}>

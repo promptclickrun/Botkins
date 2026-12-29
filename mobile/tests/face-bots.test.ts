@@ -32,7 +32,7 @@ function phone(params: Any = {}, { routes = ["bots"], kept, refuse }: { routes?:
   const api = new Proxy({}, { get: (_, name) => async (...args: any[]) => { called.push([String(name), ...args]); if (name === refuse) throw new Error("refused"); return true; } });
   const part = (key: string) => useApp((state) => (state.parts as Any)[key]);
   const base: Any = {
-    "expo-router": { router: { push: go("push"), replace: go("replace"), dismissTo: go("dismissTo"), back: () => go("back")("") }, useLocalSearchParams: () => params, useIsFocused: () => true, useNavigation: () => ({ getState: () => ({ routeNames: routes }) }) },
+    "expo-router": { router: { push: go("push"), replace: go("replace"), dismissTo: go("dismissTo"), setParams: go("setParams"), back: () => go("back")("") }, useLocalSearchParams: () => params, useIsFocused: () => true, useNavigation: () => ({ getState: () => ({ routeNames: routes }) }) },
     "react-native": names({
       StyleSheet: { hairlineWidth: 1 }, Alert: { alert: (...args: any[]) => alerts.push(args) },
       FlatList: ({ data, renderItem, keyExtractor, ListHeaderComponent, ListEmptyComponent }: Any) => el("List" as never, null, ListHeaderComponent, data.length ? data.map((item: any) => el("Item" as never, { key: keyExtractor(item) }, renderItem({ item }))) : ListEmptyComponent),
@@ -59,7 +59,7 @@ function phone(params: Any = {}, { routes = ["bots"], kept, refuse }: { routes?:
     "@/features/home/useWorkAccess": {
       useWorkAccess: () => {
         const chat = part("meta")?.you.kind === "owner";
-        return () => ({ view: true, chat, createChat: true, viewChats: true });
+        return () => ({ view: true, live: true, arrangeBots: true, personId: chat ? "owner" : "alice", chat, createChat: true, viewChats: true });
       },
       useWorkViewers: () => ({ botHosts: part("meta")?.you.kind === "owner" ? [{}] : [] }),
     },
@@ -161,6 +161,27 @@ test("a row opens Main chat, Manage the bot's space or its profile panel, and hi
   const later = phone({}, { routes: ["bots", "face-profile"] });
   await (await show(t, el(later.Bots()))).press("Manage Bot 2");
   assert.deepEqual(later.went, [["push", { pathname: "/face-profile", params: { bot: "2", from: "home" } }]]);
+});
+
+test("the menu's Bots shortcuts open the existing list directly in the requested state", async t => {
+  sync({ bots: [...some(4), bot("shy", { name: "Shy", hidden: true })] });
+  const order = phone({ botMenu: "order" });
+  const editing = await show(t, el(order.Bots()));
+  assert.ok(editing.labels("Move ").length);
+  assert.deepEqual(editing.labels("Manage "), []);
+  assert.deepEqual(order.went, [["setParams", { botMenu: undefined }]]);
+  await editing.press("Done");
+  assert.equal(editing.labels("Move ").length, 0);
+  const hidden = phone({ botMenu: "hidden" });
+  const expanded = await show(t, el(hidden.Bots()));
+  assert.ok(expanded.labels("Manage Shy").length);
+  assert.equal(expanded.labels("Move ").length, 0);
+  await expanded.press("Edit order");
+  await expanded.press("Show Shy");
+  assert.deepEqual(hidden.called, [["hide", "shy"]], "the editor toggles the hidden bot through the existing handler");
+  await expanded.press("Done");
+  await expanded.press("Hidden bots");
+  assert.deepEqual(expanded.labels("Manage Shy"), []);
 });
 
 test("a member who may only look opens the bot's space and can't create", async (t) => {
