@@ -83,7 +83,7 @@ async fn a_denied_background_command_never_takes_a_lease() {
 
 #[tokio::test]
 async fn waiting_for_a_started_command_resumes_with_one_scrubbed_result_after_steering_or_explicit_launch() {
-    for (moved, phase) in [(false, None), (false, Some("commentary")), (true, Some("final_answer"))] {
+    for (moved, phase) in [(false, None), (false, Some("commentary")), (true, None), (true, Some("final_answer"))] {
         let dir = tempfile::tempdir().unwrap();
         let replay = Replay::start_using(
             Wire::Responses,
@@ -94,7 +94,7 @@ async fn waiting_for_a_started_command_resumes_with_one_scrubbed_result_after_st
                     json!({"command":"echo sent >> effects; while [ ! -f release ]; do sleep 0.05; done; echo result=8123; cat hidden","background":!moved}),
                 ),
                 2 => {
-                    let mut events = answer("Noted. I am waiting for the command to finish", ".");
+                    let mut events = answer(if moved { "Noted, the tests are still running" } else { "Noted. I am waiting for the command to finish" }, ".");
                     if let Some(phase) = phase {
                         events.last_mut().unwrap()["response"]["output"][0]["phase"] = json!(phase);
                     }

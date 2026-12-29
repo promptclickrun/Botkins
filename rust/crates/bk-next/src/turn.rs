@@ -216,17 +216,17 @@ impl Turn {
         if self.shells.running.is_empty() || keep_moving::asks_user(reply) {
             return None;
         }
-        if !self.shells.foreground_timeouts.is_empty()
-            || !keep_moving::open_steps(plan_rows).is_empty()
-            || reply.trim().is_empty()
-            || keep_moving::is_silent(reply)
-        {
+        if reply.trim().is_empty() || keep_moving::is_silent(reply) {
             return Some(ShellWait::Pending);
         }
-        // Only a wait caused by the reply itself is evidence that it was a progress report.
-        (keep_moving::names_next_step(reply)
-            || keep_moving::awaits_command(reply, self.shells.running.iter().filter_map(|shell| self.shells.commands.get(shell)).map(String::as_str)))
-        .then_some(ShellWait::Progress)
+        // A command moved to the background by a steer can also owe a result.
+        // Keep its progress report in work even when waiting was mandatory.
+        if keep_moving::names_next_step(reply)
+            || keep_moving::awaits_command(reply, self.shells.running.iter().filter_map(|shell| self.shells.commands.get(shell)).map(String::as_str))
+        {
+            return Some(ShellWait::Progress);
+        }
+        (!self.shells.foreground_timeouts.is_empty() || !keep_moving::open_steps(plan_rows).is_empty()).then_some(ShellWait::Pending)
     }
 }
 
@@ -1095,15 +1095,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_open_plan_or_a_timed_out_command_does_not_label_the_reply_as_progress() {
+    fn a_required_wait_preserves_the_difference_between_progress_and_an_answer() {
         let (tx, _) = oneshot::channel();
         let mut turn = Turn::new("t", CancellationToken::new(), 0, tx);
         turn.shells.running.insert("j".into());
         turn.shells.commands.insert("j".into(), "sleep 1".into());
-        let reply = "Noted. I am waiting for the command to finish.";
-        assert!(matches!(turn.shell_wait(reply, &json!([])), Some(ShellWait::Progress)));
-        assert!(matches!(turn.shell_wait(reply, &json!([{"status":"pending"}])), Some(ShellWait::Pending)));
+        let progress = "Noted, the tests are still running.";
+        let answer = "The proposal is to keep the full reply in the conversation.";
+        let plan = json!([{"status":"pending"}]);
+        assert!(matches!(turn.shell_wait(progress, &json!([])), Some(ShellWait::Progress)));
+        assert!(turn.shell_wait(answer, &json!([])).is_none());
+        assert!(matches!(turn.shell_wait(progress, &plan), Some(ShellWait::Progress)));
+        assert!(matches!(turn.shell_wait(answer, &plan), Some(ShellWait::Pending)));
         turn.shells.foreground_timeouts.insert("j".into());
-        assert!(matches!(turn.shell_wait(reply, &json!([])), Some(ShellWait::Pending)));
+        assert!(matches!(turn.shell_wait(progress, &json!([])), Some(ShellWait::Progress)));
+        assert!(matches!(turn.shell_wait(answer, &json!([])), Some(ShellWait::Pending)));
     }
 }
