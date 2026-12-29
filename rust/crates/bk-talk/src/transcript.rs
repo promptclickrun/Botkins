@@ -277,9 +277,14 @@ pub fn committed_interims(chat: &Chat, run: &Run, live: &Live) -> Vec<usize> {
         .collect()
 }
 
-/// Whether this turn's interim text is already in the chat.
+/// Whether a silent ending can still deliver a reply. A later progress update
+/// must neither become an answer nor hide an earlier part that can be delivered.
+/// Older providers can commit an interim without recording a cut.
 pub fn has_committed_interim(chat: &Chat, run: &Run, live: &Live) -> bool {
-    !committed_interims(chat, run, live).is_empty()
+    committed_interims(chat, run, live)
+        .into_iter()
+        .rev()
+        .any(|index| live.delivery.candidate(index) || (index >= live.delivery.floor && !live.delivery.cuts.contains_key(&index)))
 }
 
 pattern!(PRESENTATION_TOOL, r"(?:^|__|\.)(?:render_ui|render_card|side_pane_show|react|emote)$");
@@ -510,6 +515,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_silent_end_can_deliver_a_pending_answer_but_never_just_a_status_update() {
+        let mut chat = Chat::default();
+        let mut run = Run { id: "r".into(), ..Default::default() };
+        let mut live = Live::new();
+        live.stream = "Checking.".into();
+        cut(&mut chat, &mut run, &mut live, Boundary::Wait { progress_only: true });
+        assert!(!has_committed_interim(&chat, &run, &live));
+
+        live.stream = "Here are the results.".into();
+        cut(&mut chat, &mut run, &mut live, Boundary::Wait { progress_only: false });
+        assert!(has_committed_interim(&chat, &run, &live));
+
+        live.stream = "Drawing the chart.".into();
+        observe_source(&mut live, &serde_json::json!({"phase":"commentary"}));
+        cut(&mut chat, &mut run, &mut live, Boundary::Presentation);
+        assert!(has_committed_interim(&chat, &run, &live));
+
+        cut(&mut chat, &mut run, &mut live, Boundary::Interruption);
+        assert!(!has_committed_interim(&chat, &run, &live));
+    }
+
+    #[test]
     fn snapshots_keep_source_identity_and_finalization_is_idempotent() {
         let mut chat = Chat::default();
         let mut run = Run { id: "r".into(), ..Default::default() };
@@ -534,7 +561,11 @@ mod tests {
         assert_eq!(chat.messages.len(), 2);
         assert_eq!(first, chat.messages.get(0).unwrap().extra);
         let second = &chat.messages.get(1).unwrap().extra;
-        assert_eq!(first, earlier);
+        assert!(!earlier.has("answerGroup"));
+        let mut expected = earlier;
+        expected.put("answerGroup", expected.at("answerId").clone());
+        assert_eq!(first, expected);
+        assert_eq!(second.at("answerGroup"), first.at("answerGroup"));
         assert_eq!(second.at("answerPartCount"), 2);
         assert!(!first.has("answerPartCount"));
         assert_eq!(first.at("answerId"), second.at("answerId"));
