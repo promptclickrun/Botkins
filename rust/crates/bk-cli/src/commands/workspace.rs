@@ -1539,7 +1539,9 @@ fn turn(context: &mut Context, chat_id: &Value, message: &str, live: bool, typed
             let _ = context.call("chat.stop", [chat_id.clone()]);
         }
         seen = get(&view, "seen").cloned();
-        if yes(get(&view, "working")) && yes(get(&view, "stream")) && live {
+        // Older services deliver an append-only stream. Current previews may be replaced by a correction,
+        // become a progress update, or disappear on Stop. Only a live view can retract those bytes.
+        if live && yes(get(&view, "working")) && yes(get(&view, "stream")) && !yes(get(&view, "provisional")) {
             let text = show(get(&view, "stream"));
             // A reply can hold several messages (a line before a tool call, another after): the live text starts over.
             if !text.starts_with(&printed) {
@@ -1718,11 +1720,14 @@ fn turn(context: &mut Context, chat_id: &Value, message: &str, live: bool, typed
             let status = first(&[field(get(&view, "run"), "status")]).map_or_else(|| "Completed".to_owned(), |status| show(Some(status)));
             let detail = field(get(&view, "run"), "detail").filter(|detail| yes(Some(detail)));
             if live {
-                let last = replies.last().map_or_else(String::new, |entry| show(get(entry, "text")));
-                // What streamed is the reply already; anything else (a reply that never streamed) is shown now.
-                if !last.is_empty() && js::trim(&last) != js::trim(&printed) {
-                    let lead = if !printed.is_empty() && !printed.ends_with('\n') { "\n" } else { "" };
-                    context.stdout.write(&format!("{lead}{last}"));
+                // Plain output must include the same ordered parts as JSON, even if the first read was the last.
+                if let Some(rest) = reply.strip_prefix(&printed) {
+                    context.stdout.write(rest);
+                } else if !reply.is_empty() && js::trim(&reply) != js::trim(&printed) {
+                    if !printed.ends_with('\n') {
+                        context.stdout.write("\n");
+                    }
+                    context.stdout.write(&reply);
                 }
                 context.stdout.write("\n");
                 if status != "Completed" {

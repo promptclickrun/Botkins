@@ -32,6 +32,41 @@ fn recording(seen: &Seen, names: &[&'static str], registry: &mut Registry) {
 }
 
 #[tokio::test]
+async fn a_live_view_is_replaceable_and_the_finished_reply_excludes_drafts() {
+    use bk_core::{Begin, Turn};
+    use bk_state::Message;
+
+    let host = Harness::new().await;
+    let turn = Turn::new(&host.ws, Begin { chat_id: "c".into(), run_id: "r".into(), bot_id: "ada".into(), ..Begin::default() });
+    {
+        let mut state = host.ws.write();
+        state.add_chat(Chat { id: "c".into(), bot_id: "ada".into(), ..Chat::default() });
+        assert!(host.ws.active.begin(&mut state, &turn));
+        turn.state().live.stream = "Draft".into();
+    }
+    let read = || host.call("chat.read", vec![json!("c")]);
+    let live = read().await.unwrap();
+    assert_eq!(live["stream"], "Draft");
+    assert_eq!(live["provisional"], true);
+    {
+        let mut state = host.ws.write();
+        let chat = state.chat_mut("c").unwrap();
+        let mut draft = Message::new("assistant", "Draft", 1);
+        draft.interim = Some(true);
+        chat.messages.push(draft);
+        chat.messages.push(Message::new("assistant", "First", 2));
+        chat.messages.push(Message::new("assistant", "Second", 3));
+        assert!(host.ws.active.end(&mut state, &turn));
+    }
+    let reply = read().await.unwrap();
+    assert_eq!(reply["working"], false);
+    assert!(reply.get("provisional").is_none());
+    let texts: Vec<_> = reply["messages"].as_array().unwrap().iter().map(|row| row["text"].as_str().unwrap()).collect();
+    assert_eq!(texts, ["First", "Second"]);
+    host.close().await;
+}
+
+#[tokio::test]
 async fn a_call_the_service_does_not_have_says_so_in_the_javascript_words() {
     let host = Harness::new().await;
     let error = host.call("nothing.here", vec![]).await.unwrap_err();

@@ -134,8 +134,19 @@ export const DEVICE_TOOLS = [
     name: "phone_calendar_events",
     source: "calendar",
     level: "read",
-    description: "Reads events from the calendars on the person's phone between two times. Use it for what is on their schedule. Returns up to `limit` events with id, title, start, end, all-day, location, notes, calendar and attendees.",
-    parameters: object({ from: when, to: when, query: { ...string, description: "Only events whose title, location or notes contain this." }, calendar: { ...string, description: "Only this calendar, by name or id." }, limit: { ...number, description: "Default 50, at most 200." } }, ["from", "to"]),
+    description: "Read the phone calendar for today, tomorrow or a date range. Use agenda for a schedule and details for notes or guests. Only complete coverage and no remaining pages establish a clear day.",
+    parameters: {
+      ...object({
+        from: when, to: when,
+        day: { ...string, enum: ["today", "tomorrow"], description: "The local day at request time. Omit from and to." },
+        query: { ...string, description: "Only events whose title, location or notes contain this." },
+        calendar: { ...string, description: "Only this calendar, by name or id." },
+        view: { ...string, enum: ["agenda", "details"] },
+        limit: { type: "integer", minimum: 1, maximum: 200, description: "Events per page. Default 50." },
+        cursor: { ...string, description: "Continue the same read with unchanged arguments." },
+      }),
+      oneOf: [{ required: ["from", "to"] }, { required: ["day"] }],
+    },
   },
   {
     name: "phone_calendar_create_event",
@@ -422,8 +433,8 @@ export class DeviceTools {
    * @param onTools  () => the list of tools changed (a phone changed a switch, or was removed)
    * @param botName  (botId) => the bot's name, for the notification
    */
-  constructor({ store, push, uploads, isLive = () => false, privateChat = () => false, changed = () => {}, onTools = () => {}, botName = () => undefined, log = () => {}, now = Date.now }) {
-    Object.assign(this, { store, push, uploads, isLive, privateChat, changed, onTools, botName, log, now });
+  constructor({ store, push, uploads, homeReadback = false, isLive = () => false, privateChat = () => false, changed = () => {}, onTools = () => {}, botName = () => undefined, log = () => {}, now = Date.now }) {
+    Object.assign(this, { store, push, uploads, homeReadback, isLive, privateChat, changed, onTools, botName, log, now });
     this.pending = new Map(); // ask id → { ask, tool, resolve, reject, timers }
   }
 
@@ -456,6 +467,13 @@ export class DeviceTools {
     return DEVICE_TOOLS.flatMap((tool) => {
       const phones = this.candidates(tool, person, botId);
       if (!phones.length) return [];
+      // This reference host has no trusted instruction clock. Keep the
+      // date-range protocol for its clients. Rust negotiates scoped agendas.
+      if (tool.name === "phone_calendar_events") {
+        const { day, view, cursor, ...properties } = tool.parameters.properties;
+        return [{ name: tool.name, source: tool.source, readOnly: true, parameters: object(properties, ["from", "to"]),
+          description: "Read events on the phone between two dates. If the phone does not confirm calendar coverage, the list may be incomplete." }];
+      }
       const parameters = tool.source === "alarms" ? phoneParameters(tool, phones, needsSelection)
         : appleSource(tool.source) ? phoneParameters(tool, phones, phones.length > 1) : tool.parameters;
       return [{ name: tool.name, description: tool.description, readOnly: tool.level === "read", source: tool.source, parameters }];
@@ -563,6 +581,9 @@ export class DeviceTools {
     const id = randomBytes(9).toString("base64url");
     const ask = { id, deviceId: device.id, tool: tool.name, args, at: this.now(), ...(botId && { botId }), ...(chatId && { chatId }), ...(person !== OWNER && { person }) };
     if (attended) ask.attended = true;
+    if (this.homeReadback && tool.name === "phone_home_set" && this.store.sources(device.id)._policy?.homeReadback === true) {
+      ask.homeCheck = randomBytes(16).toString("base64url");
+    }
     return new Promise((resolve, reject) => {
       const done = (settle, value) => {
         const entry = this.pending.get(id);
@@ -622,6 +643,9 @@ export class DeviceTools {
       try { result = homeReading(entry.ask, result); }
       catch { return entry.reject(new Error("The iPhone returned an invalid Apple Home reading.")); }
     } else if (entry.tool.source === "homekit") {
+      if (entry.ask.homeCheck && (this.store.sources(deviceId)._policy?.homeReadback !== true || answer.homeCheck !== entry.ask.homeCheck)) {
+        return entry.reject(new Error("Apple Home didn’t confirm that setting."));
+      }
       if (result?.status !== "applied") return entry.reject(new Error("Apple Home didn't verify the change."));
       result = { status: "applied" };
     }

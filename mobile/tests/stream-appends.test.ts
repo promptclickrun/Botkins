@@ -881,3 +881,26 @@ test("a phone requesting step deltas consumes full runs from older hosts", async
   backend.changed();
   await until(() => useApp.getState().running[id]?.steps?.[0]?.status === "Done");
 });
+
+test("an append carries the pending part through suffixes, a preview and a reset without treating the cursor as a segment", async (t) => {
+  const { phone } = await setup(t);
+  const link = await phone(true) as unknown as {
+    expandText(parts: Record<string, unknown>, watching: string[], requested: boolean): void;
+    publishThinkingPreviews(parts: Record<string, unknown>, watching: string[]): void;
+  };
+  const identity = { answerId: "answer", segmentId: "one" };
+  const read = (id: string, from: number, add: string, more: object = {}) => {
+    const parts = { "text:c": { id, stream: { from, add }, thinking: { from: 0, add: "" }, ...more } };
+    link.expandText(parts, ["c"], true);
+    link.publishThinkingPreviews(parts, ["c"]);
+    return parts["text:c"];
+  };
+  const preview = { run: "r" };
+  assert.deepEqual(read("cursor", 0, "Hi 🕊", identity), { ...identity, stream: "Hi 🕊", thinking: "" });
+  assert.deepEqual(read("cursor", 5, ".", { preview }), { ...identity, stream: "Hi 🕊.", thinking: "" });
+  assert.deepEqual(read("other", 0, "Hi 🕊.", identity), { ...identity, stream: "Hi 🕊.", thinking: "" });
+  assert.deepEqual(read("older", 0, "Legacy"), { stream: "Legacy", thinking: "" });
+  assert.deepEqual(read("older", 0, "Reset", { answerId: "partial" }), { stream: "Reset", thinking: "" });
+  link.expandText({ "text:c": null }, ["c"], true);
+  assert.throws(() => read("older", 5, "stale"));
+});

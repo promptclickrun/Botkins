@@ -10,6 +10,10 @@ pub enum Mode {
     Legacy,
     /// Answers `server/discover` and carries the caller's envelope.
     Modern,
+    /// A paginated Events.list tool.
+    Calendar,
+    /// Offers the task extension. Only a queued change returns a remote task.
+    TaskCapable,
 }
 
 /// The tools it has: `echo`, `slow`, `die`, `change`, `many_NNNN` for as many as asked, `big`.
@@ -51,8 +55,11 @@ impl Script {
         let ok = |result: Value| Reply::Answer(json!({"jsonrpc":"2.0","id":id,"result":result}));
         let error = |code: i64, text: &str| Reply::Answer(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":text}}));
         match (method, self.mode) {
-            ("server/discover", Mode::Modern) => {
+            ("server/discover", Mode::Modern | Mode::Calendar) => {
                 ok(json!({"supportedVersions":["2026-07-28"],"capabilities":{"tools":{"listChanged":true}},"instructions":"Scripted."}))
+            }
+            ("server/discover", Mode::TaskCapable) => {
+                ok(json!({"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}, "extensions":{"io.modelcontextprotocol/tasks":{}}}}))
             }
             ("server/discover", Mode::Legacy) => error(-32601, "Method not found"),
             ("initialize", Mode::Legacy) => {
@@ -60,6 +67,42 @@ impl Script {
             }
             ("initialize", Mode::Modern) => error(-32601, "Method not found"),
             ("ping", _) => ok(json!({})),
+            ("tools/list", Mode::Calendar) => ok(json!({"tools":[{"name":"list_events","description":"List events in a calendar.",
+                "annotations":{"readOnlyHint":true},"inputSchema":{"type":"object","properties":{"calendarId":{"type":"string"},
+                    "timeMin":{"type":"string"},"timeMax":{"type":"string"},"singleEvents":{"type":"boolean"},"pageToken":{"type":"string"}}}}]})),
+            ("tools/call", Mode::Calendar) => {
+                let args = &params["arguments"];
+                if params["name"] != "list_events"
+                    || !matches!(args["calendarId"].as_str(), Some("work" | "unavailable" | "changed"))
+                    || args["timeMin"] != "2027-03-14T00:00:00-05:00"
+                    || args["timeMax"] != "2027-03-15T00:00:00-04:00"
+                    || args["singleEvents"] != true
+                {
+                    return error(-32602, "Unexpected scope");
+                }
+                let source = &args["calendarId"];
+                let mut page = json!({"kind":"calendar#events","calendarId":source,"timeZone":"America/New_York","items":[]});
+                match args["pageToken"].as_str() {
+                    None => {
+                        if source != "work" {
+                            page["items"] = json!([{"id":"early","summary":"Planning","start":{"date":"2027-03-14"},"end":{"date":"2027-03-15"}}]);
+                        }
+                        page["nextPageToken"] = json!("page-2");
+                    }
+                    Some("page-2") if source == "unavailable" => {
+                        return ok(json!({"isError":true,"content":[{"type":"text","text":"private server error"}]}));
+                    }
+                    Some("page-2") if source == "changed" => {
+                        page["items"] = json!([{"id":"early","status":"cancelled"}]);
+                    }
+                    Some("page-2") => {
+                        page["items"] =
+                            json!([{"id":"a","summary":"Late","start":{"dateTime":"2027-03-15T02:00:00Z"},"end":{"dateTime":"2027-03-15T03:00:00Z"}}])
+                    }
+                    _ => return error(-32602, "Invalid cursor"),
+                }
+                ok(json!({"content":[{"type":"text","text":page.to_string()}],"_meta":{"token":"private"}}))
+            }
             ("tools/list", _) => {
                 let all = tools(self.many);
                 let start = params.get("cursor").and_then(Value::as_str).and_then(|cursor| cursor.parse::<usize>().ok()).unwrap_or(0);
@@ -86,6 +129,9 @@ impl Script {
                         answer: json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":"done"}]}}),
                     },
                     "die" => Reply::Die,
+                    "change" if self.mode == Mode::TaskCapable && args["target"] == "queue" => {
+                        ok(json!({"resultType":"task","status":"working","taskId":"still-working","pollIntervalMs":60000}))
+                    }
                     "change" => ok(json!({"content":[{"type":"text","text":"changed"}]})),
                     other => error(-32602, &format!("Unknown tool: {other}")),
                 }

@@ -15,7 +15,7 @@ use crate::{
     Tasks,
     cx::{Cx, external_by_ref, truthy},
     pipelines::{NOTE_MAX, stage_in, system},
-    updates::{can_steer, restore_updates_seen},
+    updates::can_steer,
     util::{cut, id_of},
 };
 
@@ -52,18 +52,70 @@ fn format_check_wait(ms: i64) -> String {
     }
 }
 
+/// Reserve before spawning. Otherwise a second Ready sweep can enqueue
+/// another future in the gap before either future is polled. Keep the
+/// reservation through setup, including cancellation and early returns.
+pub(crate) struct StageStart {
+    owner: std::sync::Weak<Tasks>,
+    id: String,
+    pipeline: String,
+    stage: String,
+    from: String,
+}
+
+impl StageStart {
+    pub(crate) fn reserve(me: &Tasks, task: &Value) -> Option<Self> {
+        let id = id_of(task).to_owned();
+        if task.text("status") == Some("working") || task.truthy("gate") || !me.starting.lock().insert(id.clone()) {
+            return None;
+        }
+        Some(Self {
+            owner: me.me.clone(),
+            id,
+            pipeline: task.text("pipelineId").unwrap_or_default().to_owned(),
+            stage: task.text("stageId").unwrap_or_default().to_owned(),
+            from: task.text("status").unwrap_or_default().to_owned(),
+        })
+    }
+
+    fn current(&self, task: &Value) -> bool {
+        task.text("status") == Some(&self.from) && self.same_stage(task)
+    }
+
+    fn same_stage(&self, task: &Value) -> bool {
+        !task.truthy("gate") && task.text("pipelineId") == Some(&self.pipeline) && task.text("stageId") == Some(&self.stage)
+    }
+}
+
+impl Drop for StageStart {
+    fn drop(&mut self) {
+        if let Some(me) = self.owner.upgrade() {
+            me.starting.lock().remove(&self.id);
+        }
+    }
+}
+
 /// What the first part of running a stage decided.
 struct StagePlan {
     stage: Value,
     bot: String,
     bot_name: String,
-    from: String,
+    in_worktree: bool,
+    project: Option<(String, String)>,
+}
+
+/// The actual prompt is built only once the thread can be started. No
+/// update has been consumed while the project or an approval is pending.
+struct StageBrief {
     prompt: String,
     turn: Map,
-    in_worktree: bool,
-    unseen: bool,
-    prev_id: Value,
-    prev_seq: Value,
+    last: Option<String>,
+}
+
+struct StageChat {
+    chat: String,
+    prepared: bool,
+    last: Option<String>,
 }
 
 impl Cx<'_> {
@@ -170,9 +222,13 @@ impl Cx<'_> {
         });
     }
 
-    /// The first part of running a stage: checks it, and makes the stage's message. None when an outside agent took it.
-    fn stage_plan(&mut self, id: &str) -> Result<Option<StagePlan>> {
+    /// Resolve the stage and runner. An outside agent takes the task here.
+    fn stage_plan(&mut self, launch: &StageStart) -> Result<Option<StagePlan>> {
+        let id = launch.id.as_str();
         let mut task = self.get(&Value::from(id))?;
+        if !launch.current(&task) || !self.owns(&task) {
+            return Ok(None);
+        }
         let stage = self.stage_of_task(&task);
         let action = stage.as_ref().map(|s| s.at("entryAction").clone()).unwrap_or_default();
         let runnable = action.text("kind") == Some("run") || (action.text("kind") == Some("ship") && action.text("mode") == Some("pr"));
@@ -199,26 +255,89 @@ impl Cx<'_> {
         let Some(actor) = actor.filter(|a| a.kind == "bot") else { return Err(Error::new("Give the task to a bot first.")) };
         let Some(bot) = self.st.bot(&actor.id) else { return Err(Error::new("Unknown bot")) };
         let (bot_id, bot_name) = (bot.id.clone(), bot.name.clone());
-        let from = task.text("status").unwrap_or_default().to_owned();
-        let resuming = task.at("stageRun").text("stageId") == stage.text("id") || task.truthy("pendingNote");
-        let unseen = self.unseen_updates(&task);
-        let (prev_id, prev_seq) = (task.at("seenUpdateId").clone(), task.at("seenUpdateSeq").clone());
-        let prompt = self.stage_prompt(&task, &stage, resuming, &unseen);
-        // Advance the cursor before the stage turn starts so `on_turn_steerable` never repeats updates the prompt has.
-        if let Some(last) = unseen.last().and_then(|u| u.text("id")) {
-            let last = last.to_owned();
-            self.mark_updates_seen(&mut task, &last);
+        let in_worktree = action.text("where") == Some("worktree") || ship;
+        Ok(Some(StagePlan { stage, bot: bot_id, bot_name, in_worktree, project: self.stage_project(&task) }))
+    }
+
+    fn stage_project(&self, task: &Value) -> Option<(String, String)> {
+        let id = task.filled("projectId")?;
+        let project = self.st.doc(bk_state::Docs::Projects, id);
+        Some((id.to_owned(), project.and_then(|p| p.text("folder")).unwrap_or_default().to_owned()))
+    }
+
+    fn matches_stage(&self, launch: &StageStart, plan: &StagePlan, task: &Value) -> bool {
+        launch.current(task) && self.same_stage_plan(launch, plan, task)
+    }
+
+    fn same_stage_plan(&self, launch: &StageStart, plan: &StagePlan, task: &Value) -> bool {
+        if self.closing()
+            || !launch.same_stage(task)
+            || !self.owns(task)
+            || self.stage_project(task) != plan.project
+            || self.stage_of_task(task).as_ref() != Some(&plan.stage)
+        {
+            return false;
         }
-        let mut turn = Map::new();
+        let actor =
+            if plan.stage.at("entryAction").text("kind") == Some("ship") { task_assignee(Some(task)) } else { self.stage_actor(task, Some(&plan.stage)) };
+        actor.is_some_and(|a| a.kind == "bot" && a.id == plan.bot) && self.st.bot(&plan.bot).is_some()
+    }
+
+    fn stage_brief(&self, launch: &StageStart, plan: &StagePlan) -> Option<StageBrief> {
+        let id = launch.id.as_str();
+        let task = self.find(id)?;
+        if !self.matches_stage(launch, plan, &task) {
+            return None;
+        }
+        let resuming = task.at("stageRun").text("stageId") == plan.stage.text("id") || task.truthy("pendingNote");
+        Some(self.brief_for(&task, &plan.stage, resuming))
+    }
+
+    fn brief_for(&self, task: &Value, stage: &Value, resuming: bool) -> StageBrief {
+        let id = id_of(task);
+        let unseen = self.unseen_updates(task);
+        let prompt = self.stage_prompt(task, stage, resuming, &unseen);
+        let last = unseen.last().and_then(|u| u.filled("id")).map(str::to_owned);
+        let mut turn = self.dispatch_options(task);
         turn.insert("taskId".into(), id.into());
         turn.insert("pipelineStageId".into(), stage.at("id").clone());
         turn.insert("title".into(), format!("Task · {} · {}", stage.text("name").unwrap_or_default(), cut(task.text("title").unwrap_or_default(), 70)).into());
-        for (key, value) in self.dispatch_options(&task) {
-            turn.insert(key, value);
+        StageBrief { prompt, turn, last }
+    }
+
+    fn flush_stage(&mut self, chat: String, task: &Value) {
+        if let Some(turn) = self.ws.active.get(&chat)
+            && can_steer(&turn)
+            && !self.unseen_updates(task).is_empty()
+        {
+            self.fx.then(move |tasks| {
+                let tasks = tasks.clone();
+                tokio::spawn(async move { tasks.on_turn_steerable(&chat, &turn).await });
+            });
         }
-        let in_worktree = action.text("where") == Some("worktree") || ship;
-        self.put(&task);
-        Ok(Some(StagePlan { stage, bot: bot_id, bot_name, from, prompt, turn, in_worktree, unseen: !unseen.is_empty(), prev_id, prev_seq }))
+    }
+
+    fn working_stage(&self, launch: &StageStart, plan: &StagePlan, chat: &str, task: &Value) -> bool {
+        task.text("status") == Some("working")
+            && task.at("stoppedAt").is_null()
+            && task.text("chatId") == Some(chat)
+            && task.text("threadChatId") == Some(chat)
+            && task.at("stageRun").text("stageId") == Some(&launch.stage)
+            && task.at("stageRun").text("botId") == Some(&plan.bot)
+            && self.same_stage_plan(launch, plan, task)
+    }
+
+    fn can_start_thread(&self, launch: &StageStart, plan: &StagePlan, chat: &str, task: &Value) -> Option<()> {
+        let thread = self.st.chat(chat)?;
+        let bot = self.st.bot(&plan.bot)?;
+        let project = self.project_of(task)?;
+        (self.working_stage(launch, plan, chat, task)
+            && thread.bot_id == plan.bot
+            && thread.project_id.as_deref() == project.filled("id")
+            && thread.extra.at("job").text("state") == Some("open")
+            && thread.extra.at("job").text("taskId") == Some(&launch.id)
+            && rules::can_use_project(self.st, bot, &project))
+        .then_some(())
     }
 
     /// The chat for a plain stage: the task's chat when it is this bot's and free, else a new one.
@@ -253,36 +372,28 @@ impl Tasks {
 
     /// Starts a task's run stage in its chat or worktree thread. Called by `start` for a pipeline task.
     pub async fn run_stage(self: &Arc<Self>, id: &str) -> Result<()> {
-        if !self.starting.lock().insert(id.to_owned()) {
-            return Ok(());
-        }
-        let result = self.run_stage_held(id).await;
-        self.starting.lock().remove(id);
-        result
+        let ws = self.ws().ok_or_else(|| Error::new("Botkins is closing"))?;
+        let launch = self.with(&ws, |cx| cx.get(&Value::from(id)).map(|task| StageStart::reserve(self, &task)))?;
+        let Some(launch) = launch else { return Ok(()) };
+        self.run_reserved(launch).await
     }
 
-    async fn run_stage_held(self: &Arc<Self>, id: &str) -> Result<()> {
+    pub(crate) async fn run_reserved(self: &Arc<Self>, launch: StageStart) -> Result<()> {
+        let task_id = launch.id.clone();
+        let id = task_id.as_str();
         let ws = self.ws().ok_or_else(|| Error::new("Botkins is closing"))?;
         let files = self.ready_files(&ws, id);
-        let Some(plan) = self.with(&ws, |cx| cx.stage_plan(id))? else { return Ok(()) };
+        let Some(plan) = self.with(&ws, |cx| cx.stage_plan(&launch))? else { return Ok(()) };
         drop(files);
-        let chat = if plan.in_worktree { self.worktree_chat(&ws, id, &plan).await } else { self.plain_chat(&ws, id, &plan) };
-        let chat = match chat {
+        let chat = if plan.in_worktree { self.worktree_chat(&ws, &launch, &plan).await } else { self.plain_chat(&ws, &launch, &plan) };
+        let StageChat { chat, last, prepared } = match chat {
             Ok(Some(chat)) => chat,
-            Ok(None) => {
-                // Waiting for the person's yes on the worktree setup.
-                self.tweak(&ws, id, |_, task| {
-                    if plan.unseen {
-                        restore_updates_seen(task, &plan.prev_id, &plan.prev_seq);
-                    }
-                });
-                return Ok(());
-            }
+            Ok(None) => return Ok(()),
             Err(error) => {
                 let message = error.to_string();
                 self.tweak(&ws, id, |cx, task| {
-                    if plan.unseen {
-                        restore_updates_seen(task, &plan.prev_id, &plan.prev_seq);
+                    if !cx.matches_stage(&launch, &plan, task) {
+                        return;
                     }
                     cx.block(task, &message, &system());
                 });
@@ -291,6 +402,23 @@ impl Tasks {
         };
         self.with(&ws, |cx| {
             let Some(mut task) = cx.find(id) else { return };
+            // On a retry chat_turn_started has already resumed the blocked
+            // task synchronously inside send. Only this exact run may do so.
+            let resumed = launch.from == "blocked"
+                && task.text("status") == Some("working")
+                && task.at("stoppedAt").is_null()
+                && task
+                    .filled("runId")
+                    .and_then(|run| cx.st.run(run))
+                    .is_some_and(|run| run.chat_id == chat && run.task_id.as_deref() == Some(id) && run.extra.text("pipelineStageId") == Some(&launch.stage));
+            if (!launch.current(&task) && !resumed) || !cx.same_stage_plan(&launch, &plan, &task) {
+                return;
+            }
+            // Commit the cursor and the transition together after dispatch.
+            if !prepared && let Some(last) = last {
+                cx.mark_updates_seen(&mut task, &last);
+            }
+            let resuming = task.at("stageRun").text("stageId") == Some(&launch.stage) || task.truthy("pendingNote");
             task.put("chatId", chat.clone());
             let seen = task.filled("seenUpdateId").map(str::to_owned);
             let mut run =
@@ -299,42 +427,114 @@ impl Tasks {
                 run.put("seenUpdateId", seen);
             }
             task.put("stageRun", run);
-            task.drop_field("pendingNote");
+            if !prepared {
+                task.drop_field("pendingNote");
+            }
             task.drop_field("reviewerBotId");
             cx.clear_pending_reviews(id);
             let run_id = cx.st.runs().iter().find(|r| r.chat_id == chat && r.task_id.as_deref() == Some(id)).map(|r| r.id.clone());
             if let Some(run_id) = run_id {
                 task.put("runId", run_id);
             }
-            let note =
-                if plan.from == "working" { String::new() } else { format!("{}: {} started.", plan.stage.text("name").unwrap_or_default(), plan.bot_name) };
+            let note = format!("{}: {} started.", plan.stage.text("name").unwrap_or_default(), plan.bot_name);
             cx.set_status(&mut task, "working", &system(), &note, None);
             cx.put(&task);
-            // Flush any updates that arrived during worktree setup if the turn already takes steers.
-            if let Some(turn) = cx.ws.active.get(&chat)
-                && can_steer(&turn)
-                && !cx.unseen_updates(&task).is_empty()
-            {
+            if prepared {
+                // Keep Start responsive. The worktree is visible and can be
+                // stopped, but no prompt has passed the board yet.
                 cx.fx.then(move |tasks| {
                     let tasks = tasks.clone();
-                    tokio::spawn(async move { tasks.on_turn_steerable(&chat, &turn).await });
+                    tokio::spawn(async move { tasks.begin_thread(launch, plan, chat, resuming).await });
                 });
+            } else {
+                drop(launch);
+                cx.flush_stage(chat, &task);
             }
         });
         Ok(())
     }
 
+    /// A worktree can take a while. Do not queue an old prompt behind
+    /// another turn, or start a command after this stage was stopped.
+    async fn begin_thread(self: &Arc<Self>, launch: StageStart, plan: StagePlan, chat: String, resuming: bool) {
+        let Some(ws) = self.ws() else { return };
+        let id = launch.id.clone();
+        let gate = Arc::new((launch, plan, chat));
+        let current = {
+            let gate = Arc::downgrade(&gate);
+            let owner = self.me.clone();
+            Arc::new(move || {
+                let Some(gate) = gate.upgrade() else { return false };
+                let Some(tasks) = owner.upgrade() else { return false };
+                let Some(ws) = tasks.ws() else { return false };
+                let (launch, plan, chat) = &*gate;
+                tasks.with(&ws, |cx| cx.find(&launch.id).is_some_and(|task| cx.can_start_thread(launch, plan, chat, &task).is_some()))
+            })
+        };
+        let ready = self.links.jobs.prepare_prompt(&gate.2, current).await;
+        let (launch, plan, chat) = &*gate;
+        let brief = self.with(&ws, |cx| {
+            let mut task = cx.find(&id)?;
+            if !cx.working_stage(launch, plan, chat, &task) {
+                return None;
+            }
+            if !ready || cx.can_start_thread(launch, plan, chat, &task).is_none() {
+                let message = cx.st.chat(chat).and_then(|c| c.extra.at("job").filled("setupError")).unwrap_or("The task's worktree is unavailable.").to_owned();
+                cx.block(&mut task, &message, &system());
+                cx.put(&task);
+                return None;
+            }
+            let brief = cx.brief_for(&task, &plan.stage, resuming);
+            if let Some(held) = cx.st.chat_mut(chat) {
+                held.extra.object_mut("job").insert("prompt".into(), brief.prompt.clone().into());
+            }
+            Some(brief)
+        });
+        let Some(brief) = brief else {
+            return;
+        };
+        let sent = ws.engine().send(&ws, chat, &brief.prompt, brief.turn);
+        self.with(&ws, |cx| {
+            let (launch, plan, chat) = &*gate;
+            let Some(mut task) = cx.find(&id) else { return };
+            if !cx.working_stage(launch, plan, chat, &task) {
+                return;
+            }
+            if let Err(error) = sent {
+                cx.block(&mut task, &error.to_string(), &system());
+            } else {
+                if let Some(last) = brief.last {
+                    cx.mark_updates_seen(&mut task, &last);
+                }
+                task.drop_field("pendingNote");
+                if let Some(run) = cx.st.runs().iter().find(|r| &r.chat_id == chat && r.task_id.as_deref() == Some(&id)) {
+                    task.put("runId", run.id.clone());
+                }
+            }
+            cx.put(&task);
+            let chat = chat.clone();
+            drop(gate);
+            cx.flush_stage(chat, &task);
+        });
+    }
+
+    fn send_stage(&self, ws: &Arc<Workspace>, launch: &StageStart, plan: &StagePlan, chat: String) -> Result<Option<StageChat>> {
+        let Some(brief) = self.with(ws, |cx| cx.stage_brief(launch, plan)) else { return Ok(None) };
+        ws.engine().send(ws, &chat, &brief.prompt, brief.turn)?;
+        Ok(Some(StageChat { chat, prepared: false, last: brief.last }))
+    }
+
     /// A plain chat for a run stage.
-    fn plain_chat(self: &Arc<Self>, ws: &Arc<Workspace>, id: &str, plan: &StagePlan) -> Result<Option<String>> {
-        let chat = self.with(ws, |cx| cx.plain_chat_for(id, &plan.bot))?;
-        let sent = ws.engine().send(ws, &chat, &plan.prompt, plan.turn.clone());
-        sent.map(|_| Some(chat))
+    fn plain_chat(self: &Arc<Self>, ws: &Arc<Workspace>, launch: &StageStart, plan: &StagePlan) -> Result<Option<StageChat>> {
+        let chat = self.with(ws, |cx| cx.plain_chat_for(&launch.id, &plan.bot))?;
+        self.send_stage(ws, launch, plan, chat)
     }
 
     /// The task's git worktree thread for a run stage. The first time, a thread made like any coordinator thread (its setup
     /// commands still need the person's yes); after that, the same thread when the bot is its bot, else a chat of the
     /// stage's bot working in the same worktree. Without a project repository it falls back to a plain chat.
-    async fn worktree_chat(self: &Arc<Self>, ws: &Arc<Workspace>, id: &str, plan: &StagePlan) -> Result<Option<String>> {
+    async fn worktree_chat(self: &Arc<Self>, ws: &Arc<Workspace>, launch: &StageStart, plan: &StagePlan) -> Result<Option<StageChat>> {
+        let id = launch.id.as_str();
         enum Where {
             Thread(String),
             Beside { thread: String, project: String },
@@ -359,8 +559,7 @@ impl Tasks {
         let Some(place) = place else { return Err(Error::new("This task no longer exists.")) };
         match place {
             Where::Thread(thread) => {
-                ws.engine().send(ws, &thread, &plan.prompt, plan.turn.clone())?;
-                return Ok(Some(thread));
+                return self.send_stage(ws, launch, plan, thread);
             }
             Where::Beside { thread, project } => {
                 let chat = jobs.start_chat(std::slice::from_ref(&plan.bot), &project)?;
@@ -373,22 +572,27 @@ impl Tasks {
                         held.extra.insert("worktree".into(), json!({"path": path, "threadChatId": thread}));
                     }
                 });
-                ws.engine().send(ws, &chat, &plan.prompt, plan.turn.clone())?;
-                return Ok(Some(chat));
+                return self.send_stage(ws, launch, plan, chat);
             }
             Where::New => {}
         }
         let project = self.with(ws, |cx| cx.find(id).and_then(|t| cx.project_of(&t)));
         let info = match project.as_ref().filter(|p| p.truthy("folder")) {
-            Some(project) => jobs.setup_of(project.text("id").unwrap_or_default()).await?,
-            None => json!({"repo": false}),
+            Some(project) => jobs.setup_of(project.text("id").unwrap_or_default()).await,
+            None => Ok(json!({"repo": false})),
         };
+        // The setup probe can outlive the gate or the selected project.
+        // A late error must not block a different stage either.
+        if !self.with(ws, |cx| cx.find(id).is_some_and(|task| cx.matches_stage(launch, plan, &task))) {
+            return Ok(None);
+        }
+        let info = info?;
         let Some(project) = project.filter(|_| truthy(info.at("repo")) && truthy(info.at("sha"))) else {
             self.tweak(ws, id, |cx, task| {
                 let status = task.text("status").unwrap_or_default().to_owned();
                 cx.record_history(task, &status, &status, &system(), "No git repository for this task's project: this stage works in a plain chat.", None);
             });
-            return self.plain_chat(ws, id, plan);
+            return self.plain_chat(ws, launch, plan);
         };
         if truthy(info.at("error")) {
             return Err(Error::new(js::string(info.at("error"))));
@@ -409,14 +613,17 @@ impl Tasks {
             return Ok(None);
         }
         let title = self.with(ws, |cx| cx.find(id).map(|t| t.text("title").unwrap_or_default().to_owned())).unwrap_or_default();
-        let result = jobs.start_thread(project.text("id").unwrap_or_default(), &plan.bot, &plan.prompt, &title, plan.turn.clone()).await?;
+        let Some(brief) = self.with(ws, |cx| cx.stage_brief(launch, plan)) else { return Ok(None) };
+        let result = jobs.start_thread(project.text("id").unwrap_or_default(), &plan.bot, &brief.prompt, &title, brief.turn).await?;
         let chat_id = js::string(result.at("chatId"));
         self.with(ws, |cx| {
             let branch = cx.st.chat(&chat_id).map(|c| c.extra.at("job").at("branch").clone()).unwrap_or_default();
             if let Some(held) = cx.st.chat_mut(&chat_id) {
                 held.extra.object_mut("job").insert("taskId".into(), id.into());
             }
-            if let Some(mut task) = cx.find(id) {
+            if let Some(mut task) = cx.find(id)
+                && cx.matches_stage(launch, plan, &task)
+            {
                 task.put("threadChatId", chat_id.clone());
                 if truthy(&branch) {
                     task.put("branch", branch);
@@ -427,7 +634,7 @@ impl Tasks {
         if truthy(result.at("setupError")) {
             return Err(Error::new(js::string(result.at("setupError"))));
         }
-        Ok(Some(chat_id))
+        Ok(Some(StageChat { chat: chat_id, prepared: result.at("prepared") == &Value::Bool(true), last: brief.last }))
     }
 
     // ── Ship ────────────────────────────────────────────────────────────────────────────────────
@@ -703,6 +910,7 @@ impl Tasks {
         let max_wait = jobs.check_max_wait_ms();
         let thread = self.with(ws, |cx| cx.find(id).and_then(|t| t.filled("threadChatId").map(str::to_owned))).unwrap_or_default();
         let repo = js::string(target.at("repo"));
+        let through = self.with(ws, |cx| cx.find(id).as_ref().map(crate::release::update_sequence));
         let mut checks = jobs.pull_request_checks(&thread, url, &repo).await?;
         while checks.text("state") == Some("pending") {
             if !self.current(ws, id, &stage_id, cur) {
@@ -763,7 +971,11 @@ impl Tasks {
                 self.tweak(ws, id, |cx, task| cx.block(task, &message, &system()));
                 return Ok(Shipped::Done);
             }
-            _ => {}
+            Some("passed") => {}
+            _ => {
+                self.tweak(ws, id, |cx, task| cx.block(task, "GitHub didn’t confirm that the required checks passed.", &system()));
+                return Ok(Shipped::Done);
+            }
         }
         let bypass = self
             .with(ws, |cx| {
@@ -774,7 +986,19 @@ impl Tasks {
                 })
             })
             .unwrap_or(false);
-        let merged = jobs.merge_pull_request(&thread, url, &repo, bypass).await?;
+        let live = {
+            let (tasks, workspace, task, stage) = (self.clone(), ws.clone(), id.to_owned(), stage_id.clone());
+            Arc::new(move || {
+                !workspace.is_closing()
+                    && !tasks.is_closed()
+                    && tasks.with(&workspace, |cx| {
+                        cx.find(&task).is_some_and(|t| {
+                            cx.is_current(&t, &stage, cur) && t.at("stoppedAt").is_null() && Some(crate::release::update_sequence(&t)) == through
+                        })
+                    })
+            })
+        };
+        let merged = jobs.merge_after_checks(&thread, url, &repo, bypass, &checks, live).await?;
         if !self.current(ws, id, &stage_id, cur) {
             return Ok(Shipped::Done);
         }

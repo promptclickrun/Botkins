@@ -44,12 +44,34 @@ impl Jobs for Project {
 
     fn pull_request_checks(&self, thread: &str, url: &str, repo: &str) -> BoxFuture<Result<Value>> {
         let (jobs, thread, url, repo) = (self.feature.jobs.clone(), thread.to_owned(), url.to_owned(), repo.to_owned());
-        Box::pin(async move { Ok(jobs.pull_request_checks(&thread, &url, &repo).await) })
+        Box::pin(async move {
+            Ok(if bk_base::experiments::enabled("release-gates") {
+                jobs.bound_checks(&thread, &url, &repo).await
+            } else {
+                jobs.pull_request_checks(&thread, &url, &repo).await
+            })
+        })
     }
 
     fn merge_pull_request(&self, thread: &str, url: &str, repo: &str, bypass_rules: bool) -> BoxFuture<Result<Value>> {
         let (jobs, thread, url, repo) = (self.feature.jobs.clone(), thread.to_owned(), url.to_owned(), repo.to_owned());
         Box::pin(async move { jobs.merge_pull_request(&thread, Some(&url), Some(&repo), bypass_rules).await })
+    }
+
+    fn merge_after_checks(
+        &self,
+        thread: &str,
+        url: &str,
+        repo: &str,
+        bypass: bool,
+        checks: &Value,
+        current: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) -> BoxFuture<Result<Value>> {
+        if !bk_base::experiments::enabled("release-gates") {
+            return self.merge_pull_request(thread, url, repo, bypass);
+        }
+        let (jobs, thread, url, repo, checks) = (self.feature.jobs.clone(), thread.to_owned(), url.to_owned(), repo.to_owned(), checks.clone());
+        Box::pin(async move { jobs.merge_checked(&thread, &url, &repo, &checks, move || current()).await })
     }
 
     fn bring_in(&self, thread: &str, note: Option<&str>) -> BoxFuture<Result<Value>> {
@@ -75,6 +97,11 @@ impl Jobs for Project {
                 Thread::Declined => Err(Error::new("The worktree setup was declined.")),
             }
         })
+    }
+
+    fn prepare_prompt(&self, thread: &str, current: Arc<dyn Fn() -> bool + Send + Sync>) -> BoxFuture<bool> {
+        let (jobs, thread) = (self.feature.jobs.clone(), thread.to_owned());
+        Box::pin(async move { jobs.prepare_prompt(&thread, move || current()).await })
     }
 
     fn start_chat(&self, bots: &[String], project: &str) -> Result<String> {

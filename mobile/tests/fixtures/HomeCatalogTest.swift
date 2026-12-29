@@ -11,6 +11,12 @@ import Foundation
     precondition(set(["action": "power", "value": true])?.value == .bool(true))
     precondition(set(["action": "lock", "value": false]) == nil, "locks are never written")
     precondition(HomeSetAction.allCases.map(\.rawValue) == ["power", "brightness", "position", "speed", "hue", "saturation", "targetTemperature"])
+    let receipt = set(["action": "power", "value": false, "debug": "ignore"])!.acknowledgment
+    for (field, value) in base { precondition(receipt[field] as? String == value as? String) }
+    precondition(receipt["verified"] as? Bool == true && receipt["debug"] == nil)
+    precondition(receipt["action"] as? String == "power" && HomeValue(receipt["value"]) == .bool(false))
+    let numeric = set(["action": "targetTemperature", "value": 21.5])!.acknowledgment
+    precondition(HomeValue(numeric["value"]) == .number(21.5))
     let gate = HomeCommandGate()
     precondition(gate.permitsRead("read", now: 0))
     gate.cancel("read", now: 1)

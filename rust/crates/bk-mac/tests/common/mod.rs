@@ -337,8 +337,8 @@ impl Around for Stub {
         }
     }
 
-    fn take_send_decision(&self, _turn: &Arc<Turn>, _tool: &str, _args: &Value) -> Option<Value> {
-        self.prior.lock().take()
+    fn take_send_decision(&self, _turn: &Arc<Turn>, _tool: &str, _args: &Value) -> Option<bk_core::SendConsent> {
+        self.prior.lock().take().map(|decision| bk_core::SendConsent { decision, current: Arc::new(|| true) })
     }
 }
 

@@ -15,27 +15,6 @@ pub(super) fn tool_result(call_id: &str, output: &str) -> Value {
     json!({"type": "function_call_output", "call_id": call_id, "output": output})
 }
 
-/// A native sample streams as one section. Only label the whole section if all
-/// its messages agree, ignoring reasoning and other non-message items.
-pub(super) fn message_phase(items: &[Value], response: &Value) -> Option<&'static str> {
-    let mut phase = None;
-    for (index, item) in items.iter().enumerate().filter(|(_, item)| item["type"] == "message") {
-        // The annotation may arrive with the final snapshot after output_item.done.
-        let snapshot = &response["output"][index];
-        let reported = item["phase"].as_str().or_else(|| snapshot["phase"].as_str());
-        let current = match reported {
-            Some("commentary") => "commentary",
-            Some("final_answer") => "final_answer",
-            _ => return None,
-        };
-        if phase.is_some_and(|previous| previous != current) {
-            return None;
-        }
-        phase = Some(current);
-    }
-    phase
-}
-
 #[derive(Debug, PartialEq)]
 pub(super) enum Event {
     Text(String),
@@ -76,11 +55,16 @@ pub(super) struct Sse {
 #[derive(Default)]
 pub(super) struct Decoder {
     sse: Sse,
+    pub(super) reported: Option<Value>,
     slots: BTreeMap<u64, Slot>,
     ids: HashMap<String, u64>,
     calls: HashSet<String>,
     snapshots: BTreeMap<u64, Value>,
+    // The next implicit provider index and the next text we may show can
+    // differ while an earlier item waits for its terminal phase.
     next: u64,
+    visible: u64,
+    phases: BTreeMap<u64, &'static str>,
     done: bool,
     failed: bool,
 }
@@ -91,8 +75,36 @@ struct Slot {
     arguments: String,
     arguments_done: bool,
     // Different message parts, and summary vs reasoning content, have independent deltas.
-    parts: BTreeMap<(u64, Part), String>,
+    parts: BTreeMap<(u64, Part), Words>,
     complete: Option<Value>,
+}
+
+#[derive(Default)]
+struct Words {
+    text: String,
+    sent: usize,
+}
+
+/// Older consumers read the phase on the next outer tool or wait. Only
+/// label the entire section if all the message items agree.
+pub(super) fn message_phase(items: &[Value], response: &Value) -> Option<&'static str> {
+    let mut common = None;
+    for (index, item) in items.iter().enumerate().filter(|(_, item)| item["type"] == "message") {
+        let tag = phase(item).or_else(|| phase(&response["output"][index]))?;
+        if common.is_some_and(|previous| previous != tag) {
+            return None;
+        }
+        common = Some(tag);
+    }
+    common
+}
+
+fn phase(item: &Value) -> Option<&'static str> {
+    match item["phase"].as_str()? {
+        "commentary" => Some("commentary"),
+        "final_answer" => Some("final_answer"),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -117,24 +129,36 @@ fn output_kind(item: &Value) -> Outcome<&str> {
 }
 
 impl Slot {
-    fn words(&mut self, part: Part, index: u64, text: &str, delta: bool, output: &mut Vec<Event>) -> Outcome<()> {
-        let sent = self.parts.entry((index, part)).or_default();
+    fn words(&mut self, part: Part, index: u64, text: &str, delta: bool) -> Outcome<()> {
+        let sent = &mut self.parts.entry((index, part)).or_default().text;
         // A final text, item or response usually repeats everything already streamed.
         let tail = if delta { text } else { text.strip_prefix(sent.as_str()).ok_or_else(invalid)? };
         if sent.len().saturating_add(tail.len()) > MAX_EVENT {
             return Err(invalid());
         }
-        if !tail.is_empty() {
-            sent.push_str(tail);
-            output.push(match part {
-                Part::Text | Part::Refusal => Event::Text(tail.to_owned()),
-                Part::Summary | Part::Reasoning => Event::Reasoning(tail.to_owned()),
-            });
-        }
+        sent.push_str(tail);
         Ok(())
     }
 
-    fn complete(&mut self, mut item: Value, output: &mut Vec<Event>) -> Outcome<()> {
+    // Only the first part can stream before its siblings settle. For the
+    // rest, the final ordered snapshot supplies any missing prefixes.
+    fn show(&mut self, output: &mut Vec<Event>) {
+        for (&(index, part), words) in &mut self.parts {
+            if index > 0 && self.complete.is_none() {
+                break;
+            }
+            if words.text.len() > words.sent {
+                let tail = words.text[words.sent..].to_owned();
+                words.sent = words.text.len();
+                output.push(match part {
+                    Part::Text | Part::Refusal => Event::Text(tail),
+                    Part::Summary | Part::Reasoning => Event::Reasoning(tail),
+                });
+            }
+        }
+    }
+
+    fn complete(&mut self, mut item: Value) -> Outcome<()> {
         let kind = output_kind(&item)?;
         if self.added.as_ref().is_some_and(|added| added["type"] != kind) || kind != "function_call" && (!self.arguments.is_empty() || self.arguments_done) {
             return Err(invalid());
@@ -165,18 +189,21 @@ impl Slot {
                             Some("reasoning_text") if kind == "reasoning" && field == "content" => (Part::Reasoning, "text"),
                             _ => return Err(invalid()),
                         };
-                        self.words(kind, at as u64, part[key].as_str().ok_or_else(invalid)?, false, output)?;
+                        self.words(kind, at as u64, part[key].as_str().ok_or_else(invalid)?, false)?;
                     }
                 }
             }
             _ => return Err(invalid()),
         }
-        // A provider can label the message when it opens, then omit the label at its end.
+        // Some providers mark a message only at opening, others only in
+        // the completed array. A missing phase cannot erase an explicit one.
         if item["type"] == "message"
-            && item["phase"].is_null()
-            && let Some(phase @ ("commentary" | "final_answer")) = self.added.as_ref().and_then(|added| added["phase"].as_str())
+            && let Some(previous) = self.added.as_ref().and_then(phase)
         {
-            item["phase"] = phase.into();
+            if phase(&item).is_some_and(|current| current != previous) {
+                return Err(invalid());
+            }
+            item["phase"] = previous.into();
         }
         // Keep the original item, including encrypted reasoning, annotations and call IDs.
         self.complete = Some(item);
@@ -208,7 +235,8 @@ impl Slot {
             Some(kind @ ("message" | "reasoning")) if !self.parts.is_empty() => {
                 let mut content = Vec::new();
                 let mut summary = Vec::new();
-                for ((_, part), text) in &self.parts {
+                for ((_, part), words) in &self.parts {
+                    let text = &words.text;
                     match (kind, part) {
                         ("message", Part::Text) => content.push(json!({"type":"output_text", "text":text})),
                         ("message", Part::Refusal) => content.push(json!({"type":"refusal", "refusal":text})),
@@ -375,6 +403,10 @@ impl Decoder {
             return Err(interrupted());
         }
         let kind = frame["type"].as_str().unwrap_or_default();
+        if frame["response"]["usage"].is_object() {
+            // Retain only accounting data if item validation or the connection fails later.
+            self.reported = Some(json!({"model":frame["response"]["model"],"usage":frame["response"]["usage"]}));
+        }
         if matches!(kind, "error" | "response.failed" | "response.incomplete" | "response.cancelled" | "response.canceled") || !frame["error"].is_null() {
             return Err(rejected(frame.get("response").unwrap_or(&frame)));
         }
@@ -400,6 +432,7 @@ impl Decoder {
                 let item = slot.fallback()?;
                 self.item(self.next, item, output)?;
             }
+            self.show(output, true);
             if !self.slots.is_empty() {
                 return Err(interrupted());
             }
@@ -451,7 +484,10 @@ impl Decoder {
             } else {
                 "text"
             };
-            slot.words(part, frame[position].as_u64().unwrap_or(0), frame[key].as_str().ok_or_else(invalid)?, delta, output)?;
+            slot.words(part, frame[position].as_u64().unwrap_or(0), frame[key].as_str().ok_or_else(invalid)?, delta)?;
+            if index == self.visible {
+                slot.show(output);
+            }
         } else {
             match kind {
                 "response.output_item.added" => {
@@ -490,10 +526,25 @@ impl Decoder {
         Ok(())
     }
 
-    fn repeated(&self, index: u64, item: &Value) -> Outcome<()> {
+    fn repeated(&mut self, index: u64, item: &Value) -> Outcome<()> {
         match (self.snapshots.get(&index), output_kind(item)?) {
             (Some(call), "function_call") if ["name", "call_id", "arguments"].iter().all(|&key| call[key] == item[key]) => Ok(()),
-            (None, "message" | "reasoning") => Ok(()),
+            (None, "message") => {
+                if let Some(tag) = phase(item) {
+                    if self.phases.get(&index).is_some_and(|previous| *previous != tag) {
+                        return Err(invalid());
+                    }
+                    if let Some(held) = self.slots.get_mut(&index).and_then(|slot| slot.complete.as_mut()) {
+                        if held["type"] != "message" || (held.get("id").is_some() && item.get("id").is_some() && held["id"] != item["id"]) {
+                            return Err(invalid());
+                        }
+                        held["phase"] = tag.into();
+                        self.phases.insert(index, tag);
+                    }
+                }
+                Ok(())
+            }
+            (None, "reasoning") => Ok(()),
             _ => Err(invalid()),
         }
     }
@@ -501,7 +552,10 @@ impl Decoder {
     fn item(&mut self, index: u64, item: Value, output: &mut Vec<Event>) -> Outcome<()> {
         let slot = self.slots.entry(index).or_default();
         if slot.complete.is_none() {
-            slot.complete(item, output)?;
+            slot.complete(item)?;
+            if let Some(tag) = slot.complete.as_ref().and_then(phase) {
+                self.phases.insert(index, tag);
+            }
             if let Some(call) = slot.complete.as_ref().filter(|item| item["type"] == "function_call") {
                 if !self.calls.insert(call["call_id"].as_str().ok_or_else(invalid)?.to_owned()) {
                     return Err(invalid());
@@ -509,12 +563,26 @@ impl Decoder {
                 self.snapshots.insert(index, call.clone());
             }
         }
-        while let Some(item) = self.slots.get_mut(&self.next).and_then(|slot| slot.complete.take()) {
-            self.slots.remove(&self.next);
+        while self.slots.get(&self.next).is_some_and(|slot| slot.complete.is_some()) {
             self.next += 1;
-            output.push(Event::Item(item));
         }
+        self.show(output, false);
         Ok(())
+    }
+
+    fn show(&mut self, output: &mut Vec<Event>, terminal: bool) {
+        while let Some(slot) = self.slots.get_mut(&self.visible) {
+            slot.show(output);
+            let Some(item) = &slot.complete else { break };
+            // The text is live, but a later item's deltas must not be
+            // attributed to it before we can seal this message's boundary.
+            if !terminal && item["type"] == "message" && phase(item).is_none() {
+                break;
+            }
+            output.push(Event::Item(slot.complete.take().expect("complete output item")));
+            self.slots.remove(&self.visible);
+            self.visible += 1;
+        }
     }
 }
 
@@ -536,6 +604,25 @@ mod tests {
         assert!(decoder.is_done());
         assert!(decoder.finish()?.is_empty());
         Ok(events)
+    }
+
+    #[test]
+    fn only_a_consistent_explicit_message_phase_labels_the_streamed_section() -> Outcome<()> {
+        let message = json!({"id":"m","type":"message","role":"assistant","content":[{"type":"output_text","text":"One."}]});
+        let stream = wire(&[
+            json!({"type":"response.output_item.added","output_index":0,"item":{"id":"m","type":"message","phase":"commentary"}}),
+            json!({"type":"response.output_item.done","output_index":0,"item":message}),
+            json!({"type":"response.completed","response":{"output":[message]}}),
+        ]);
+        let events = decode(stream.as_bytes(), 1)?;
+        let [Event::Text(_), Event::Item(early), Event::Done(done)] = &events[..] else { panic!("{events:?}") };
+        assert_eq!(message_phase(std::slice::from_ref(early), done), Some("commentary"));
+        let mut answer = message.clone();
+        answer["phase"] = json!("final_answer");
+        assert_eq!(message_phase(std::slice::from_ref(&message), &json!({"output":[answer]})), Some("final_answer"));
+        assert_eq!(message_phase(&[early.clone(), answer], &Value::Null), None);
+        assert_eq!(message_phase(&[message], &Value::Null), None);
+        Ok(())
     }
 
     #[test]
@@ -564,25 +651,6 @@ mod tests {
     }
 
     #[test]
-    fn only_a_consistent_explicit_message_phase_labels_the_streamed_section() -> Outcome<()> {
-        let message = json!({"id":"m","type":"message","role":"assistant","content":[{"type":"output_text","text":"One."}]});
-        let stream = wire(&[
-            json!({"type":"response.output_item.added","output_index":0,"item":{"id":"m","type":"message","phase":"commentary"}}),
-            json!({"type":"response.output_item.done","output_index":0,"item":message}),
-            json!({"type":"response.completed","response":{"output":[message]}}),
-        ]);
-        let events = decode(stream.as_bytes(), 1)?;
-        let [Event::Text(_), Event::Item(early), Event::Done(done)] = &events[..] else { panic!("{events:?}") };
-        assert_eq!(message_phase(std::slice::from_ref(early), done), Some("commentary"));
-        let mut answer = message.clone();
-        answer["phase"] = json!("final_answer");
-        assert_eq!(message_phase(std::slice::from_ref(&message), &json!({"output":[answer]})), Some("final_answer"));
-        assert_eq!(message_phase(&[early.clone(), answer], &Value::Null), None);
-        assert_eq!(message_phase(&[message], &Value::Null), None);
-        Ok(())
-    }
-
-    #[test]
     fn repeated_snapshots_do_not_repeat_the_answer() -> Outcome<()> {
         let message = json!({"id":"msg","type":"message","status":"completed","role":"assistant",
             "content":[{"type":"output_text","text":"Benchmarked successfully.","annotations":[]}]});
@@ -602,6 +670,65 @@ mod tests {
             assert_eq!(decode(stream.as_bytes(), size)?, expected);
         }
         Ok(())
+    }
+
+    #[test]
+    fn interleaved_output_keeps_each_parts_phase_and_order() -> Outcome<()> {
+        let progress = json!({"type":"message","role":"assistant","id":"p","phase":"commentary","content":[{"type":"output_text","text":"Checking."}]});
+        let answer = json!({"type":"message","role":"assistant","id":"a","phase":"final_answer",
+            "content":[{"type":"output_text","text":"Yes."},{"type":"output_text","text":" And here is why."}]});
+        let mut plain = progress.clone();
+        plain.as_object_mut().unwrap().remove("phase");
+        let completed = json!({"output":[plain,answer]});
+        let stream = wire(&[
+            json!({"type":"response.output_item.added","output_index":0,"item":{"id":"p","type":"message","phase":"commentary"}}),
+            json!({"type":"response.output_text.delta","item_id":"p","delta":"Check"}),
+            json!({"type":"response.output_text.delta","output_index":1,"content_index":1,"delta":" And here"}),
+            json!({"type":"response.output_text.delta","output_index":1,"content_index":0,"delta":"Yes."}),
+            json!({"type":"response.output_item.done","output_index":1,"item":answer}),
+            json!({"type":"response.output_item.done","output_index":0,"item":plain}),
+            json!({"type":"response.completed","response":completed}),
+        ]);
+        for size in [1, 11, stream.len()] {
+            let events = decode(stream.as_bytes(), size)?;
+            let mut words = String::new();
+            let mut delivered = vec![];
+            for event in events {
+                match event {
+                    Event::Text(s) => words.push_str(&s),
+                    Event::Item(item) => delivered.push((std::mem::take(&mut words), item)),
+                    _ => {}
+                }
+            }
+            assert_eq!(delivered, [("Checking.".into(), progress.clone()), ("Yes. And here is why.".into(), answer.clone())]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_unmarked_item_can_learn_its_purpose_from_the_terminal_snapshot() -> Outcome<()> {
+        let plain = json!({"type":"message","role":"assistant","id":"p","content":[{"type":"output_text","text":"Checking."}]});
+        let mut marked = plain.clone();
+        marked["phase"] = json!("commentary");
+        let answer = json!({"type":"message","role":"assistant","id":"a","phase":"final_answer","content":[{"type":"output_text","text":"Yes."}]});
+        let completed = json!({"output":[marked,answer]});
+        let first = wire(&[json!({"type":"response.output_item.done","item":plain})]);
+        let rest = wire(&[json!({"type":"response.output_item.done","item":answer}), json!({"type":"response.completed","response":completed})]);
+        let mut decoder = Decoder::default();
+        assert_eq!(decoder.push(first.as_bytes())?, [Event::Text("Checking.".into())]);
+        assert_eq!(decoder.push(rest.as_bytes())?, [Event::Item(marked), Event::Text("Yes.".into()), Event::Item(answer), Event::Done(completed)]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_final_snapshot_cannot_promote_an_explicit_progress_message() {
+        let stream = wire(&[
+            json!({"type":"response.output_item.added","output_index":0,"item":{"id":"p","type":"message","phase":"commentary"}}),
+            json!({"type":"response.output_item.done","output_index":0,"item":{"id":"p","type":"message","role":"assistant",
+                "phase":"final_answer","content":[{"type":"output_text","text":"Still working."}]}}),
+            json!({"type":"response.completed","response":{"status":"completed"}}),
+        ]);
+        assert!(decode(stream.as_bytes(), 19).is_err());
     }
 
     #[test]

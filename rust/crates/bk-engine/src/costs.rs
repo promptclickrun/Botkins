@@ -142,7 +142,8 @@ impl TurnEngine {
     }
 
     /// Notes the first time a turn reaches a phase.
-    pub(crate) fn mark_time(&self, turn: &Turn, phase: &str) {
+    pub(crate) fn mark_time(&self, turn: &Turn, phase: &'static str) {
+        crate::outcomes::mark(turn, phase);
         self.mark_time_at(turn, phase, now_ms());
     }
 
@@ -165,7 +166,7 @@ impl TurnEngine {
     }
 
     /// Keeps where the wait went with the run, and as a line in the day's file.
-    pub(crate) fn record_timing(&self, ws: &Workspace, turn: &Turn) {
+    pub(crate) fn record_timing(&self, ws: &Workspace, turn: &Arc<Turn>) {
         let (clock, resumed) = {
             let state = turn.state();
             (state.more.at("clock").clone(), state.more.at("resumed").clone())
@@ -173,7 +174,7 @@ impl TurnEngine {
         let reached = clock.at("phases");
         let phases: Map = PHASES.iter().filter(|phase| reached.has(phase)).map(|phase| ((*phase).to_owned(), reached.at(phase).clone())).collect();
         let Some(start) = clock.whole("start").filter(|_| !phases.is_empty()) else { return };
-        let entry = {
+        let mut entry = {
             let mut state = ws.write();
             turn.change_run(&mut state, |run| run.extra.put("timing", Value::Object(phases.clone())));
             let group = state.chat(&turn.chat_id).is_some_and(bk_core::rules::is_group);
@@ -201,6 +202,9 @@ impl TurnEngine {
                 "firstPromptTokens": bk_models::usage::first_prompt_tokens(run), "toolSchemaTokens": nullable(run.extra.at("toolSchema").at("tokens")), "phases": phases,
             })
         };
+        if let Some(summary) = crate::outcomes::finish(ws, turn) {
+            entry.put("outcome", summary);
+        }
         // A line that can't be written never fails a turn.
         let dir = ws.dir().join("spans");
         let day = bk_base::time::iso(start);
@@ -310,7 +314,8 @@ impl TurnEngine {
         let selected = choice.filled("model").filter(|model| !matches!(*model, "auto" | "default"));
         let primary = selected.or_else(|| data.text("resolvedModel")).or_else(|| data.text("model"));
         let rows = Some(data.list("requests")).filter(|rows| !rows.is_empty()).map_or_else(|| vec![data.clone()], <[Value]>::to_vec);
-        let many = rows.len() > 1;
+        let offset = data.at("requestOffset").as_u64().unwrap_or_default();
+        let many = rows.len() > 1 || offset > 0;
         let requests: Vec<CacheRequest> = rows
             .iter()
             .enumerate()
@@ -319,7 +324,7 @@ impl TurnEngine {
                 let model = [row.text("resolvedModel"), row.text("model"), data.text("resolvedModel"), data.text("model"), choice.text("model")].into_iter().flatten().next().unwrap_or("unknown");
                 let aux = row.truthy("agentId") || row.truthy("agent") || primary.is_some_and(|primary| !is_same_model_family(model, primary));
                 let mut request = json!({
-                    "chatId": chat.id, "sessionId": session, "runId": if many { format!("{}#{at}", turn.run_id) } else { turn.run_id.clone() }, "provider": provider,
+                    "chatId": chat.id, "sessionId": session, "runId": if many { format!("{}#{}", turn.run_id, offset.saturating_add(at as u64)) } else { turn.run_id.clone() }, "provider": provider,
                     "model": model, "harness": choice.text("harness").unwrap_or(HARNESS), "api": "", "scope": if aux { "aux" } else { "main" }, "primaryModel": primary,
                     "at": row.number("at").or_else(|| data.number("at")).unwrap_or_else(|| now_ms() as f64),
                     "cacheRetention": if aux { Value::Null } else { retention.into() }, "toolSetHash": if aux { Value::Null } else { more.at("toolSetHash").clone() },

@@ -129,3 +129,20 @@ test("the outcome of a run reads its reply, its run part and its summary", () =>
   assert.deepEqual(outcomeOf("r1", { running: null, messages: [ask, reply, interim], from: 4, runs: {} }), { kind: "completed", index: 5 });
   assert.deepEqual(outcomeOf("r1", { running: null, messages: [ask], from: 0, runs: { r1: run("Completed") } }), { kind: "pending" });
 });
+
+test("the phone jumps to the whole reply only after the page containing its first part arrives", () => {
+  const choice = createCompletions();
+  const first = { ...reply, botId: "b", answerId: "a", segmentId: "one" };
+  const work = { ...first, segmentId: "two", interim: true };
+  const last = { ...first, segmentId: "three", text: "Note", answerPartCount: 2 };
+  const check = (from: number, messages: Message[]) => choice.check("c1", input({ from, messages }));
+  choice.check("c1", input({ running: run("Working") }));
+  assert.deepEqual(check(42, [last]), { kind: "wait" });
+  assert.deepEqual(check(41, [work, last]), { kind: "wait" });
+  assert.deepEqual(check(40, [first, work, last]), { kind: "jump", index: 40, runId: "r1" });
+  choice.done("c1", "r1");
+  assert.deepEqual(check(39, [ask, first, work, last]), { kind: "none" });
+  for (const boundary of [ask, { ...first, botId: "other" }, { ...first, answerId: "other" }]) {
+    assert.deepEqual(outcomeOf("r1", input({ from: 0, messages: [first, boundary, last] })), { kind: "completed", index: 2 });
+  }
+});

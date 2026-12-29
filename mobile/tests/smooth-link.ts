@@ -15,16 +15,30 @@ import { applyParts, forgetComputer, useApp } from "../src/state/store";
 export const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /**
+ * `buildMs`: the simulated CPU time for one snapshot, measured separately from the pump clock.
  * `stream`: the phone can read a direct follow's stream ("sync-stream-v1"); off is a phone from before.
  * `both`: the pairing has the direct address first and a relay entry after it, and each request goes the
  * way its URL says (`wire.directDown` makes the direct address refuse).
  */
-export async function setup(t: TestContext, relay = false, options: Partial<LinkOptions> = {}, { stream = true, both = false } = {}) {
+export async function setup(t: TestContext, relay = false, options: Partial<LinkOptions> = {}, { stream = true, both = false, buildMs = 1 } = {}) {
+  // Link samples CPU time before and after a rebuild. Keep its pause on
+  // the same simulated schedule even if the test runner is under load.
+  let cpuMs = 0;
+  if (typeof process.threadCpuUsage === "function") {
+    t.mock.method(process, "threadCpuUsage", () => ({ user: cpuMs * 1000, system: 0 }));
+  } else {
+    t.mock.method(performance, "now", () => cpuMs);
+  }
   forgetComputer();
   useApp.setState({ parts: {}, texts: {}, chats: {}, running: {}, synced: false });
   const backend = new MockBackend();
   const dir = mkdtempSync(join(tmpdir(), "botkins-smooth-"));
   const link = new LinkHost({ backend, relay: false, port: 0, dir });
+  const rebuild = link.rebuild.bind(link);
+  link.rebuild = (...args) => {
+    cpuMs += buildMs;
+    return rebuild(...args);
+  };
   await link.setEnabled(true);
   const host = "127.0.0.1:" + link.port;
   const paired = await pair(fetch, { hosts: [host], code: link.startPairing().code }, { name: "phone", platform: "ios" });

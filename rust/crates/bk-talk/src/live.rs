@@ -62,13 +62,8 @@ pub struct Live {
     pub cache_state: Option<Value>,
     /// The raw text of a message that was cut from the stream, by the message's place in the chat.
     pub(crate) raw_text: HashMap<usize, String>,
-    /// Tentative answer parts in this reply. The chat index owns the raw text,
-    /// the optional provider id lets us recognize a replay after the next part starts.
-    pub(crate) answer_parts: Vec<(usize, Option<Value>)>,
-    /// Earlier segments were superseded or explicitly marked as progress.
-    pub(crate) progress_before: usize,
-    /// A finished multipart reply must not be appended again on a repeated final snapshot.
-    pub(crate) answer_finished: bool,
+    /// Cuts of this reply only. Never reconstruct purpose from old chat history.
+    pub(crate) delivery: crate::transcript::Delivery,
     /// What the activity record keeps about this turn's run.
     pub track: Track,
 }

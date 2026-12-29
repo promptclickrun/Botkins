@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "pool": "development",
+  "family": "repository",
+  "variant": ["off", "trace"],
+  "roles": ["workspace", "harness", "link"],
+  "blocks": 10,
+  "pairsPerBlock": 10,
+  "primePairs": 1,
+  "idleSeconds": 10,
+  "source": "brief",
+  "firstSeed": 4100,
+  "order": "Two fresh installations per block, one per condition. Alternate first installation by block, then alternate send order each pair. Match source and program across each pair. Use separate chats with fresh projects, no user clicks and no model cache.",
+  "primary": "Ratio of medians of the sum of the three host process CPU clocks in ns. Read immediately before paired client submission and after independent page retrieval and collapsed timeline verification. Include host work during tool use and delivery. Exclude setup, fixture service, client CPU, external measurement and priming. Reject role changes.",
+  "secondary": "From submission to the complete collapsed Link timeline projection on the test client, in microseconds. No physical screen inference. Report setup and prime observations separately.",
+  "budget": "One file read and two model requests, no auxiliary model action or extra answer. Check the task's evidence and the trace accounting, including absence on control. Require all 100 pairs plus primes. Use paired bootstrap by process block. Report failure independently from timing.",
+  "target": 1.02,
+  "idle": "Measure both hosts simultaneously after each block, following a short settling period. Compare CPU clock deltas and provider calls. These samples can reveal activity but cannot certify the absence of every possible wakeup. Also inspect the collection code for periodic work."
+}

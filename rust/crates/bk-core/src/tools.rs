@@ -213,6 +213,11 @@ impl Tool {
         self
     }
 
+    /// Staged tools can open a shared approval and must retain their order.
+    pub fn staged(&self) -> bool {
+        self.prepare.is_some()
+    }
+
     pub fn prepare(&self, used: Use) -> Option<BoxFuture<Result<Prepared>>> {
         Some(Box::pin(stage(used, self.prepare.clone()?, self.wrappers.clone())))
     }

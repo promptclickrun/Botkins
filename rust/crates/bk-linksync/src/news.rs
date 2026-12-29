@@ -311,7 +311,17 @@ pub(crate) fn news(
             let told = match &delta {
                 Words::Nothing => None,
                 Words::Clear => Some((Value::Null, None)),
-                Words::More(more) => Some((more.value(), Some(more.cursor()))),
+                Words::More(more) => {
+                    let mut value = more.value();
+                    if more.stream.from == 0
+                        && !more.stream.add.is_empty()
+                        && let Some((answer, segment)) = raw.and_then(|text| text.part.as_ref())
+                    {
+                        value["answerId"] = Value::from(answer.clone());
+                        value["segmentId"] = Value::from(segment.clone());
+                    }
+                    Some((value, Some(more.cursor())))
+                }
             };
             if let Some((value, at)) = told {
                 answer.add(&format!("text:{chat}"), &js::stringify(&value));

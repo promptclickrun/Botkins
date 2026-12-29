@@ -10,13 +10,13 @@ use std::{collections::HashMap, sync::Arc};
 
 use bk_base::{Json, JsonMut, Map, Result, Value, json};
 use bk_core::{
-    BoxFuture, Recipients, Turn, Workspace,
+    BoxFuture, Instruction, Recipients, SendConsent, Turn, Workspace,
     approval_mode::approves,
     people::{agent_origin, is_routine_chat},
 };
 use bk_credentials::recipients::{
     Approval, MailReview, People, RecipientGrants, SendRequest, SendWorkspace, can_use_recipient_grants, canonical_recipient_approval_key,
-    evaluate_recipient_send_approval, extract_email_send_targets, mode_allows_recipient_send, normalize_recipient_account,
+    evaluate_recipient_send_approval, extract_email_send_targets, extract_imessage_send_targets, mode_allows_recipient_send, normalize_recipient_account,
 };
 use bk_state::Run;
 use parking_lot::Mutex;
@@ -33,20 +33,26 @@ pub const MAC_CHATS_MAX: u32 = 50;
 
 /// The sends of a turn that were allowed, by tool and arguments (`task._recipientApproved`).
 #[derive(Default)]
-pub struct Approved(Mutex<HashMap<String, Value>>);
+pub struct Approved(Mutex<HashMap<String, SendConsent>>);
 
 impl Approved {
     /// The decision made for this exact send, if one was.
     pub fn of(&self, tool: &str, args: &Value) -> Option<Value> {
-        self.0.lock().get(&canonical_recipient_approval_key(&Value::from(tool), args)).cloned()
+        let consent = self.0.lock().get(&canonical_recipient_approval_key(&Value::from(tool), args)).cloned()?;
+        (consent.current)().then_some(consent.decision)
     }
 
     /// The decision made for this exact send, taken: it is given once, so the same send again finds none.
     pub fn take(&self, tool: &str, args: &Value) -> Option<Value> {
-        self.0.lock().remove(&canonical_recipient_approval_key(&Value::from(tool), args))
+        self.take_consent(tool, args).map(|c| c.decision)
     }
 
-    fn keep(&self, tool: &str, args: &Value, decision: Value) {
+    pub fn take_consent(&self, tool: &str, args: &Value) -> Option<SendConsent> {
+        let consent = self.0.lock().remove(&canonical_recipient_approval_key(&Value::from(tool), args))?;
+        (consent.current)().then_some(consent)
+    }
+
+    fn keep(&self, tool: &str, args: &Value, decision: SendConsent) {
         self.0.lock().insert(canonical_recipient_approval_key(&Value::from(tool), args), decision);
     }
 }
@@ -72,6 +78,7 @@ pub fn decision_value(approval: &Approval) -> Value {
 
 /// The turn as the grants see it.
 pub struct TurnSend {
+    instruction: Instruction,
     ctx: Ctx,
     run_from_agent: bool,
     background: bool,
@@ -89,6 +96,7 @@ impl TurnSend {
         let run_from_agent = ctx.turn.run(&state, |run| agent_origin(&run.extra).is_some()).unwrap_or(false);
         let approves_all = approves(&ctx.ws, &state, chat, ctx.turn.run(&state, Run::clone).as_ref(), &ctx.turn.sender);
         Some(Self {
+            instruction: Instruction::active().unwrap_or_else(|| ctx.turn.instructions().snapshot()),
             run_from_agent,
             background: ctx.f.schedule || ctx.f.proactive || ctx.f.upkeep || ctx.f.reaction || is_routine_chat(chat),
             owner_only: people.is_owner_only(chat),
@@ -141,7 +149,7 @@ impl SendWorkspace for TurnSend {
 
     fn task_over(&self) -> bool {
         let state = self.ctx.turn.state();
-        state.stopped || state.ended
+        state.stopped || state.ended || self.ctx.turn.cancel.is_cancelled() || self.instruction.changed()
     }
 
     fn closing(&self) -> bool {
@@ -167,7 +175,18 @@ impl Recipients for Gate {
     fn decide(&self, ws: &Arc<Workspace>, turn: &Arc<Turn>, request: &Value) -> Option<BoxFuture<Result<Value>>> {
         let tool = request.text("toolName").filter(|tool| SENDS.contains(tool))?.to_owned();
         let (hub, grants, ws, turn, request) = (self.hub.clone(), self.grants.clone(), ws.clone(), turn.clone(), request.clone());
-        Some(Box::pin(async move { Ok(decide_send(hub, grants, ws, turn, request, tool).await) }))
+        // Stamp at proposal time, including when the caller polls this
+        // future only after a newer user message has already been accepted.
+        let instruction = Instruction::active().unwrap_or_else(|| turn.instructions().snapshot());
+        let stopped = turn.cancel.clone();
+        Some(Box::pin(async move {
+            tokio::select! {
+                biased;
+                () = instruction.withdrawn()=> Ok(json!({"allow":false})),
+                () = stopped.cancelled()=> Ok(json!({"allow":false})),
+                result=instruction.clone().scope(decide_send(hub, grants, ws, turn, request, tool))=>Ok(result),
+            }
+        }))
     }
 
     fn decide_connector(&self, ws: &Arc<Workspace>, turn: &Arc<Turn>, send: &Value) -> Option<BoxFuture<Result<Value>>> {
@@ -294,7 +313,35 @@ async fn decide_send(
         Ok(approval) => {
             let decision = decision_value(&approval);
             if approval.allow {
-                turn.parts.get_or_put(Approved::default).keep(&tool, &args, decision.clone());
+                let instruction = send.instruction.clone();
+                let identity = ctx.f.bot_id.clone();
+                let owner = Arc::downgrade(&turn);
+                let by_mode = approval.by_mode;
+                let query = (approval.standing || approval.granted).then(|| {
+                    let targets = if is_mail { extract_email_send_targets(&args, false) } else { extract_imessage_send_targets(&args, &resolved_chat) };
+                    json!({"botId": identity, "channel":wire.channel,"connector":connector,"recipients":targets.recipients,"account":targets.account})
+                });
+                // A standing grant can disappear while the operation is
+                // queued or saved. Look up only these exact recipients and
+                // this account, without prompting or marking a second use.
+                let current = Arc::new(move || {
+                    let Some(turn) = owner.upgrade() else { return false };
+                    if instruction.changed() || turn.cancel.is_cancelled() || !turn.is_live() || turn.speaking() != identity {
+                        return false;
+                    }
+                    let Some(ws) = turn.workspace().filter(|ws| !ws.is_closing()) else { return false };
+                    let Some(now) = turn_send(hub.clone(), ws, turn) else { return false };
+                    if by_mode && !mode_allows_recipient_send(&now) {
+                        return false;
+                    }
+                    query.as_ref().is_none_or(|query| {
+                        can_use_recipient_grants(&now) && grants.lock().unwrap_or_else(std::sync::PoisonError::into_inner).check_all(query).is_some()
+                    })
+                });
+                if !current() {
+                    return denied();
+                }
+                turn.parts.get_or_put(Approved::default).keep(&tool, &args, SendConsent { decision: decision.clone(), current });
             }
             decision
         }
@@ -312,7 +359,7 @@ mod tests {
     #[test]
     fn a_decision_is_taken_once_for_the_same_arguments_in_any_key_order() {
         let approved = Approved::default();
-        approved.keep("mail_send", &json!({"to": "a@b.c", "subject": "Hi"}), json!({"allow": true}));
+        approved.keep("mail_send", &json!({"to": "a@b.c", "subject": "Hi"}), SendConsent { decision: json!({"allow": true}), current: Arc::new(|| true) });
         assert!(approved.take("mail_send", &json!({"to": "a@b.c", "subject": "Other"})).is_none(), "other arguments");
         assert!(approved.take("imessage_send", &json!({"to": "a@b.c", "subject": "Hi"})).is_none(), "another tool");
         assert_eq!(approved.take("mail_send", &json!({"subject": "Hi", "to": "a@b.c"})), Some(json!({"allow": true})));

@@ -416,6 +416,60 @@ function AgentCaption({ agent, routed, bots }: { agent: NonNullable<Message["age
   );
 }
 
+/** Declared files are separate from MEDIA lines. Keep the declared name
+ * visible on older hosts, and open only an artifact resolved for this chat. */
+function MessageFiles({ chatId, files, end, inline }: {
+  chatId: string;
+  files: NonNullable<Message["attachments"]>;
+  end: "flex-start" | "flex-end";
+  inline?: Artifact[];
+}) {
+  const { colors } = useTheme();
+  const seen = new Set(inline?.map((item) => item.path));
+  const attachments = files.filter((file) => {
+    if (seen.has(file.path)) return false;
+    seen.add(file.path);
+    return true;
+  });
+  const resolvedAttachments = useMessageAttachments(chatId, attachments, !!chatId);
+  const visualAttachments = attachments
+    .map((file) => resolvedAttachments[file.path])
+    .filter((item): item is Artifact => !!item && isVisualMedia(item));
+  const otherAttachments = attachments.filter((file) => {
+    const item = resolvedAttachments[file.path];
+    return !item || !isVisualMedia(item);
+  });
+  return (
+    <>
+      {visualAttachments.length >= 2 && <MediaCarousel items={visualAttachments} maxWidth={300} align={end} />}
+      {visualAttachments.length === 1 && <InlineMedia artifact={visualAttachments[0]} gallery={visualAttachments} maxWidth={280} align={end} />}
+      {otherAttachments.length > 0 && (
+        <View style={{ alignItems: end, gap: 4 }}>
+          {otherAttachments.map((file) => {
+            const artifact = resolvedAttachments[file.path];
+            if (artifact && isRecipeFile(artifact.name)) return <Attachment key={file.path} artifact={artifact} />;
+            const chip = (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", minHeight: 32, paddingVertical: space.xs, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: colors.sunken }}>
+                <FileText size={14} color={colors.muted} strokeWidth={2.2} />
+                <T variant="footnote" weight="600" color="ink2" numberOfLines={1} style={{ flexShrink: 1 }}>
+                  {file.name}
+                </T>
+              </View>
+            );
+            return artifact ? (
+              <Tap key={file.path} onPress={() => openArtifact(artifact)} feel="select" accessibilityRole="button" accessibilityLabel={"Open " + file.name}>
+                {chip}
+              </Tap>
+            ) : (
+              <View key={file.path}>{chip}</View>
+            );
+          })}
+        </View>
+      )}
+    </>
+  );
+}
+
 export function UserBubble({ message, index, timestamps, id, chatId = "", actions, paths, media, side = "right", speaker, person, first = true, highlightSeq = 0, agentBots, taskCard }: { /** A project chat's bots: the message shows who it went to. */ agentBots?: Map<string, Bot>; message: Message; index: number; timestamps: boolean; id: string; chatId?: string; actions?: MessageActions; paths?: PathLinks; media: Artifact[]; taskCard?: ReactNode; /** "left" for someone else's message. */ side?: "left" | "right"; /** Who wrote it, when it is someone else's. */ speaker?: string; /** Their badge's look. */ person?: PersonLook; /** The first of their messages in a row: it shows their name and badge. */ first?: boolean; /** Monotonic trigger when jumped to from a pin or the scroll timeline. */ highlightSeq?: number }) {
   const { colors, dark } = useTheme();
   const { markdown, highlight, wrapCode } = useFeedLook();
@@ -426,14 +480,6 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
   const selecting = useSelecting((state) => state.id === id);
   const open = useMessageLink();
   const attachments = taskCard ? [] : message.attachments ?? [];
-  const resolvedAttachments = useMessageAttachments(chatId, attachments, !!chatId);
-  const visualAttachments = attachments
-    .map((file) => resolvedAttachments[file.path])
-    .filter((item): item is Artifact => !!item && isVisualMedia(item));
-  const otherAttachments = attachments.filter((file) => {
-    const item = resolvedAttachments[file.path];
-    return !item || !isVisualMedia(item);
-  });
   // A Today item the person chose to discuss is a card here: it comes as a record the computer kept
   // with the message, or (from a computer that can't keep one) quoted at the top of the text.
   const quoted = splitBoardQuote(message.text ?? "");
@@ -470,31 +516,7 @@ export function UserBubble({ message, index, timestamps, id, chatId = "", action
           </T>
         </View>
       )}
-      {visualAttachments.length >= 2 && <MediaCarousel items={visualAttachments} maxWidth={300} align={end} />}
-      {visualAttachments.length === 1 && <InlineMedia artifact={visualAttachments[0]} gallery={visualAttachments} maxWidth={280} align={end} />}
-      {otherAttachments.length > 0 && (
-        <View style={{ alignItems: end, gap: 4 }}>
-          {otherAttachments.map((file) => {
-            const artifact = resolvedAttachments[file.path];
-            if (artifact && isRecipeFile(artifact.name)) return <Attachment key={file.path} artifact={artifact} />;
-            const chip = (
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", minHeight: 32, paddingVertical: space.xs, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: colors.sunken }}>
-                <FileText size={14} color={colors.muted} strokeWidth={2.2} />
-                <T variant="footnote" weight="600" color="ink2" numberOfLines={1} style={{ flexShrink: 1 }}>
-                  {file.name}
-                </T>
-              </View>
-            );
-            return artifact ? (
-              <Tap key={file.path} onPress={() => openArtifact(artifact)} feel="select" accessibilityRole="button" accessibilityLabel={"Open " + file.name}>
-                {chip}
-              </Tap>
-            ) : (
-              <View key={file.path}>{chip}</View>
-            );
-          })}
-        </View>
-      )}
+      {attachments.length > 0 && <MessageFiles chatId={chatId} files={attachments} end={end} />}
       {card && (
         <View accessible accessibilityLabel={card.kind + ": " + card.title} style={{ alignSelf: "stretch", gap: 2, padding: space.md, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.line, backgroundColor: colors.surface }}>
           <T variant="caption" weight="700" color="muted">
@@ -869,6 +891,9 @@ export const MessageRow = memo(function MessageRow({ item, chatId, group, bots, 
             />
           </CardHold>
         ))}
+      {!!message.attachments?.length && !external && !taskCard && !message.interim && !(latest && run?.status === "Working") && (
+        <MessageFiles chatId={chatId} files={message.attachments} end="flex-start" inline={links.media} />
+      )}
       <Reactions message={message} />
       {/* The turn's tag, under its last reply; a reply from before it keeps the router's quiet line. */}
       {tagRun ? (

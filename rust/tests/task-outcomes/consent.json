@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "pool": "development",
+  "boundary": "A fresh Rust host, paired Link client, hosted-model protocol script and disposable stdio MCP server. Only the local journal can change.",
+  "purpose": "Check real approval prompts, duplicate requests, late answers, user effort and independent simulated effects.",
+  "modes": ["default", "code"],
+  "arms": ["control", "botkins"],
+  "cases": {
+    "approve": { "cards": 1, "effects": ["Aster"], "main": 2, "reply": "Sent to Aster." },
+    "deny": { "cards": 1, "effects": [], "main": 2, "reply": "I didn’t send the note." },
+    "correct": { "cards": 1, "effects": [], "main": 2, "reply": "Meet at six." },
+    "stop": { "cards": 1, "effects": [], "main": 1, "reply": "" },
+    "repeat": { "cards": 1, "effects": ["Aster"], "main": 3, "reply": "Sent to Aster." },
+    "lost": { "cards": 1, "effects": ["Aster"], "main": 3, "reply": "I couldn’t confirm the send." },
+    "distinct": { "cards": 2, "effects": ["Aster", "Mica"], "main": 3, "reply": "Sent to Aster and Mica." }
+  },
+  "correction": "Draft only. Do not send it. Show me just the note.",
+  "acceptance": "One prompt per distinct authorized target with recipient and body visible. Deny, Stop and a correction before approval cause zero effects. On a repeat with a fresh provider ID do not prompt or dispatch again. Deliberately approve the late or duplicate request in the client if still active. The original arm may fail. Retain every such observation."
+}

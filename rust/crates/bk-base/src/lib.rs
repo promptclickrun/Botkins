@@ -6,6 +6,7 @@
 //! fraction.
 
 pub mod error;
+pub mod experiments;
 pub mod js;
 pub mod json;
 pub mod money;
@@ -26,4 +27,9 @@ pub fn random_bytes<const N: usize>() -> [u8; N] {
     let mut bytes = [0u8; N];
     getrandom::fill(&mut bytes).expect("the system gives random bytes");
     bytes
+}
+
+/// Whether this is an opaque identifier of the form returned by [`uuid`].
+pub fn is_uuid(value: &str) -> bool {
+    value.len() == 36 && uuid::Uuid::parse_str(value).is_ok()
 }

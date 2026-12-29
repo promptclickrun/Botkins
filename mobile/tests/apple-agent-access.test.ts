@@ -18,6 +18,10 @@ function fake(path: string, exports: unknown) {
 
 test("one grant runs multiple commands; off, per-agent limits, consent and host identity are enforced at execution", async () => {
   const commands: unknown[] = [];
+  const activity: string[] = [];
+  let writes=0, reads=0;
+  let cut = () => {};
+  const target = { homeId:"h", accessoryId:"a", serviceId:"s", characteristicId:"c", action:"power", value:false };
   const answers: { host: string; id: string; answer: DeviceAnswer }[] = [];
   const alerts: string[] = [];
   const app = { currentState: "active" };
@@ -31,13 +35,22 @@ test("one grant runs multiple commands; off, per-agent limits, consent and host 
     request: () => assert.fail("a command cannot request system access"),
     requestControl: async (command: unknown) => { commands.push(command); return true; },
     cancel: () => {},
+    status: async () => "granted",
+    runScene: async () => false,
+    setValue: async () => assert.fail("a typed write cannot fall back to a second write"),
+    setVerified: async () => { writes++; cut(); throw Error("lost after applying"); },
+    snapshot: async () => {
+      reads++;
+      return {homes:[{id:"h",name:"Home",rooms:[],scenes:[],accessories:[{id:"a",name:"Desk",reachable:true,
+        services:[{id:"s",name:"Lamp",type:"light",characteristics:[{id:"c",action:"power",type:"power",readable:true,writable:true,value:false}]}]}]}]};
+    },
   } : null });
   fake("../src/state/keep", { readKept: async () => JSON.stringify({ v: 2, app: "allow" }), keep: async () => {} });
   for (const source of ["alarms", "calendar", "contacts", "health", "location", "mail", "music", "photos"]) {
     fake("../src/device/" + source, { [source + "Tools"]: {} });
   }
-  const pref = create<{ loaded: boolean; sources: DeviceSources; limits: Limit[] }>(() => ({ loaded: true, sources: { homekit: "interact" }, limits: [] }));
-  fake("../src/state/devicePrefs", { useDevicePrefs: pref, loadDevicePrefs: async () => {}, recordActivity() {} });
+  const pref = create<{ loaded: boolean; sources: DeviceSources; limits: Limit[]; homekitV2?: boolean }>(() => ({ loaded: true, sources: { homekit: "interact" }, limits: [] }));
+  fake("../src/state/devicePrefs", { useDevicePrefs: pref, loadDevicePrefs: async () => {}, recordActivity(item: { id:string }) { activity.push(item.id); } });
   const hosts = ["primary", "other"].map(serverId => ({
     pairing: { serverId, deviceId: "ios-" + serverId }, link: "online", synced: true,
     parts: {
@@ -104,6 +117,30 @@ test("one grant runs multiple commands; off, per-agent limits, consent and host 
   platform.OS = "android";
   assert.equal(await dispatch("wrong-platform", hosts[1]), 0);
   platform.OS = "ios";
+  // Lose Link after the native call has taken effect. Only the still-open
+  // original request may resume, and only by reading the exact target.
+  useApp.setState({settingsHostId:"primary"});
+  hosts[0].parts.meta.capabilities.push("device-homekit-v2");
+  pref.setState({homekitV2:true});
+  const before = alerts.length;
+  const restart = { tool:"phone_home_set",homeCheck:"nonce",args:{deviceId:hosts[0].pairing.deviceId,...target} };
+  cut = () => {
+    hosts[0].link="offline";
+    useApp.setState({link:"offline"});
+  };
+  assert.equal(await dispatch("lost",hosts[0],restart),0);
+  assert.equal(writes,1);
+  assert.equal(reads,0);
+  hosts[0].link="online";
+  useApp.setState({link:"online"});
+  assert.equal(await answerPendingAsks(),1);
+  assert.deepEqual(answers.at(-1)?.answer,{ok:true,result:{status:"applied"},homeCheck:"nonce"});
+  assert.equal(alerts.length,before+1,"one necessary confirmation across reconnect");
+  assert.equal(activity.filter(id=>id==="lost").length,1);
+  assert.equal(writes,1);
+  assert.equal(reads,1);
+  assert.equal(await answerPendingAsks(),0);
+  useApp.setState({settingsHostId:"other"});
   await (await import("../src/state/aiChoice")).withdrawAI();
   await dispatch("withdrawn", hosts[1]);
   assert.equal(answers.at(-1)?.answer.ok, false);

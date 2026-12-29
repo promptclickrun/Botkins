@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "pool": "development",
+  "family": "repository",
+  "cases": 60,
+  "order": "Rotate the six arms by scenario index. Reverse the order on alternating blocks of six. Each arm appears ten times in each position.",
+  "arms": {
+    "original": "",
+    "default": "",
+    "ranges": "ranges",
+    "catalog": "project-tools",
+    "both": "ranges,project-tools",
+    "lookup": "ranges,project-tools"
+  },
+  "compare": [["original", "default"], ["default", "ranges"], ["default", "catalog"], ["ranges", "both"], ["original", "both"], ["ranges", "lookup"]],
+  "direct": ["ask_person", "memory_read", "memory_search", "update_plan", "tool_search", "tool_get", "tool_call"],
+  "deferred": ["emote", "memory_save", "react", "subagent_run"],
+  "control": "Only original uses f636d20e. Use one identical subsequent binary for the remaining arms.",
+  "decision": "Repeat the frozen named-location exercise through Link. Credit one exact visible answer with unchanged source, matching model settings, and the required evidence. Require the verified span header whenever ranges were used. Check the provider's actual tool list and instructions. Report errors and misses.",
+  "stress": "Lookup deliberately fetches the full subagent_run schema before reading the same file. Verify the returned schema against the direct definition. No helper is launched. This measures one extra lookup on every task, not the expected frequency or cost of actual delegation.",
+  "economics": "Follow reference.json. Require 60 verified outcomes per arm with no additional interactions and at least 10% lower modeled cost per success in both price scenarios against the matching single-switch control for a promising development result. Report paired 95% intervals and the break-even share of tasks incurring one extra lookup. No performance timing in a tokenizer run.",
+  "limits": "A scripted provider cannot establish which real requests need a deferred tool, nor whether the model will discover one. No automated promotion."
+}

@@ -930,9 +930,12 @@ impl Hub {
                     "[{name} wrote this to you directly while you work. Where it differs from your task, follow it.]\n{}",
                     item.text("text").unwrap_or_default()
                 );
+                let instructions = turn.instructions();
+                let _updating = instructions.order.lock().await;
                 if !steer(json!({"prompt": prompt, "attachments": []})).await.unwrap_or(false) {
                     break;
                 }
+                instructions.advance();
                 hub.take(&ws, &run_id, &id, &[item.text("id").unwrap_or_default().to_owned()], true);
             }
             turn.state().more.remove("steering");
@@ -1044,7 +1047,7 @@ impl Hub {
         let spec_model = agent.at("spec").get("model").filter(|model| !model.is_null()).cloned();
         let scene = Scene { bot, chat, run };
         // The person starts this turn, not the parent's: the parent turn's plugins do not hear it start or stop.
-        let parent = Parent { turn: None, sender: Sender { author, ..Sender::default() }, follow_up: true, earlier };
+        let parent = Parent { turn: None, instruction: None, sender: Sender { author, ..Sender::default() }, follow_up: true, earlier };
         let spec = Spec {
             resume: Some((id.to_owned(), prompt)),
             body: agent.text("prompt").unwrap_or_default().to_owned(),

@@ -5,6 +5,9 @@
 //! cut here is the default of Botkins' own harnesses: 500 lines or 20 KB. Sizes are bytes of UTF-8,
 //! lines are cut at their ends, and every notice reads as in the JavaScript.
 
+mod diagnostics;
+pub(crate) use diagnostics::Diagnostics;
+
 use bk_base::js;
 use serde_json::Value;
 

@@ -9,7 +9,10 @@ export function clip(text: unknown, max = 1000): string | undefined {
   if (typeof text !== "string") return undefined;
   const value = text.trim();
   if (!value) return undefined;
-  return value.length > max ? value.slice(0, max - 1) + "…" : value;
+  // Slicing through an emoji can leave an unpaired surrogate. A strict
+  // JSON reader would reject the entire page, including every other event.
+  if (value.length <= max) return value;
+  return value.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "") + "…";
 }
 
 /** A number rounded to `digits` places. */
@@ -29,7 +32,21 @@ export function compact<T extends Record<string, unknown>>(object: T): Partial<T
   return out as Partial<T>;
 }
 
-const size = (value: unknown) => JSON.stringify(value ?? null).length;
+/** Link limits bytes. A JavaScript string counts UTF-16 code units. */
+export function jsonBytes(value: unknown): number {
+  const text = JSON.stringify(value ?? null);
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    if (unit < 0x80) bytes++;
+    else if (unit < 0x800) bytes += 2;
+    else if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < text.length && (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00) {
+      bytes += 4;
+      i++;
+    } else bytes += 3;
+  }
+  return bytes;
+}
 
 /**
  * An answer that fits: when the list under `key` makes it too large, entries are dropped from its
@@ -37,13 +54,13 @@ const size = (value: unknown) => JSON.stringify(value ?? null).length;
  */
 export function fit<T extends Record<string, unknown>>(result: T, key: keyof T & string, max = MAX_ANSWER): T {
   const list = result[key];
-  if (!Array.isArray(list) || size(result) <= max) return result;
+  if (!Array.isArray(list) || jsonBytes(result) <= max) return result;
   let keep = list.length;
   let next: T = result;
   while (keep > 0) {
     keep = Math.floor(keep * 0.75);
     next = { ...result, [key]: list.slice(0, keep), truncated: true };
-    if (size(next) <= max) return next;
+    if (jsonBytes(next) <= max) return next;
   }
   return { ...result, [key]: [], truncated: true };
 }

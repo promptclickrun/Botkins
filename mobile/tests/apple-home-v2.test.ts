@@ -2,7 +2,7 @@
 // tool runner and HomeKit adapter. Only the native module, OS and saved prefs are stand-ins, and every
 // home, room and accessory below is synthetic.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import Module, { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -247,12 +247,135 @@ test("the native catalog leaves out cameras, credentials and pairing, and guards
   assert.doesNotMatch(inventory + swift("BotkinsHomeModule.swift"), /HMCameraStream|HMAccessorySetupManager|addAndSetupAccessories|setupPayload|startStream/);
 });
 
-test("HomeCatalogRules.swift: actions, values, readback, errors, text and pages", { skip: process.platform !== "darwin" && "needs swiftc on a Mac" }, () => {
-  const folder = mkdtempSync(join(tmpdir(), "botkins-home-"));
+// These rules use Foundation only. Check the same Swift input validation,
+// readback and one-shot dispatch on Linux builders with a Swift toolchain.
+const swiftReady = process.platform === "darwin" ||
+  (process.platform === "linux" && spawnSync("swiftc", ["--version"], { stdio: "ignore" }).status === 0);
+
+function homeRules(name: string, fixture: string, output: string) {
+  test(name, { skip: !swiftReady && "needs swiftc on macOS or Linux" }, () => {
+    const folder = mkdtempSync(join(tmpdir(), "botkins-home-"));
+    try {
+      const binary = join(folder, "home");
+      const ios = join(__dirname, "../modules/botkins-home/ios");
+      execFileSync("swiftc", [
+        join(ios, "HomeControlRules.swift"), join(ios, "HomeCatalogRules.swift"),
+        join(__dirname, "fixtures", fixture), "-o", binary,
+      ]);
+      assert.equal(execFileSync(binary, { encoding: "utf8" }).trim(), output);
+    } finally { rmSync(folder, { recursive: true, force: true }); }
+  });
+}
+
+homeRules("HomeCatalogRules.swift: actions, values, readback, errors, text and pages", "HomeCatalogTest.swift", "ok");
+homeRules("HomeControlRules.swift: only a live request can write, and only once", "HomeControlsTest.swift",
+  "Home controls: exact inputs, unique matches, cancellation, expiry, and one-shot execution passed");
+
+const setTarget = { homeId: H1, accessoryId: LAMP, serviceId: SVC, characteristicId: CHR, action: "power", value: true };
+test("the exact fresh acknowledgment is enough and concurrent duplicate delivery writes once", async () => {
+  reset(synthetic);
+  let writes = 0;
+  native.setVerified = async (request: Record<string,unknown>) => {
+    writes++;
+    await Promise.resolve();
+    return { ...request, verified: true };
+  };
   try {
-    const binary = join(folder, "catalog");
-    const ios = join(__dirname, "../modules/botkins-home/ios");
-    execFileSync("swiftc", [join(ios, "HomeControlRules.swift"), join(ios, "HomeCatalogRules.swift"), join(__dirname, "fixtures/HomeCatalogTest.swift"), "-o", binary]);
-    assert.equal(execFileSync(binary, { encoding: "utf8" }).trim(), "ok");
-  } finally { rmSync(folder, { recursive: true, force: true }); }
+    const ctx = { ...context(), homeCheck: "only-this-ask" };
+    const expected = { ok: true, result: { status: "applied" }, homeCheck: "only-this-ask" };
+    const both = await Promise.all([run("phone_home_set", setTarget, ctx), run("phone_home_set", setTarget, ctx)]);
+    assert.deepEqual(both, [expected, expected]);
+    assert.deepEqual(await run("phone_home_set",setTarget,ctx),expected);
+    assert.equal((await run("phone_home_set",{...setTarget, value:false},ctx)).ok,false);
+    assert.equal((await run("phone_home_set",setTarget,{ ...ctx, agent:"other" })).ok,false);
+    prefs.setState({sources:{homekit:"interact"}});
+    assert.equal((await run("phone_home_set",setTarget,ctx)).ok,false,"an old answer is not valid under a different grant");
+    assert.equal(writes,1);
+    assert.deepEqual(calls,[],"no extra status snapshot");
+  } finally { delete native.setVerified; }
+});
+
+test("a receipt for another target, value, action or operation cannot verify a change", async () => {
+  reset(true);
+  try {
+    for (const key of ["id","homeId","accessoryId","serviceId","characteristicId","action","value","verified"]) {
+      native.setVerified = async (request: object) => ({ ...request, verified:true, [key]:"different" });
+      assert.equal((await run("phone_home_set",setTarget)).ok,false,key);
+    }
+    assert.deepEqual(calls,[]);
+  } finally { delete native.setVerified; }
+});
+
+test("reconnecting distinguishes an interrupted check from a contradictory Home acknowledgment", async () => {
+  const home = synthetic.homes[0];
+  try {
+    for (const issue of ["id", "homeId", "accessoryId", "serviceId", "characteristicId", "action", "value", "verified", "interrupted"]) {
+      reset({ homes: [{ ...home, accessories: [home.accessories[0]] }] });
+      let writes = 0;
+      const before = new AbortController();
+      const same = { ...context(), signal: before.signal, homeCheck: "check" };
+      const after = { ...same, signal: new AbortController().signal, inspectHome: true };
+      native.setVerified = async (request: object) => {
+        writes++;
+        before.abort();
+        return issue === "interrupted" ? false : { ...request, verified: true, [issue]: "wrong" };
+      };
+      assert.equal((await run("phone_home_set", setTarget, same)).ok, false);
+      const answer = await run("phone_home_set", setTarget, after);
+      assert.equal(answer.ok, issue === "interrupted", issue);
+      assert.deepEqual(await run("phone_home_set", setTarget, after), answer);
+      assert.equal(writes, 1);
+      assert.equal(calls.length, issue === "interrupted" ? 1 : 0);
+    }
+  } finally { delete native.setVerified; }
+});
+
+test("a quick reconnect waits for a pending acknowledgment before deciding whether to inspect", async () => {
+  const home = synthetic.homes[0];
+  reset({ homes: [{ ...home, accessories: [home.accessories[0]] }] });
+  const before = new AbortController();
+  const same = { ...context(), signal: before.signal, homeCheck: "still-waiting" };
+  const after = { ...same, signal: new AbortController().signal, inspectHome: true };
+  let writes = 0, joined: ReturnType<typeof run> | undefined;
+  native.setVerified = async (request: object) => {
+    writes++;
+    before.abort();
+    joined = run("phone_home_set", setTarget, after);
+    await new Promise(resolve => setImmediate(resolve));
+    return { ...request, verified: true, id: "another-operation" };
+  };
+  try {
+    assert.equal((await run("phone_home_set", setTarget, same)).ok, false);
+    assert.ok(joined);
+    assert.equal((await joined).ok, false);
+    assert.equal(writes, 1);
+    assert.deepEqual(calls, []);
+  } finally { delete native.setVerified; }
+});
+
+test("loss of the native response inspects exactly one live setting only while authorized", async () => {
+  const home = synthetic.homes[0];
+  reset({homes:[{...home,accessories:[home.accessories[0]]}]});
+  let writes=0;
+  native.setVerified = async () => { writes++; throw Error("lost response with a private name"); };
+  try {
+    const ctx=context();
+    const ok=await run("phone_home_set",setTarget,ctx);
+    assert.deepEqual(ok,{ok:true,result:{status:"applied"}});
+    assert.equal(calls.length,1);
+    const read=calls[0].input as Record<string,unknown>;
+    assert.notEqual(read.id,ctx.askId,"the write id has a native cancellation tombstone");
+    assert.deepEqual({...read,id:""}, {id:"",homeId:H1,accessoryId:LAMP,live:true,limit:1,offset:0});
+    assert.deepEqual(await run("phone_home_set",setTarget,ctx),ok);
+    assert.equal(writes,1);
+    assert.equal(calls.length,1);
+    assert.equal((await run("phone_home_set",{...setTarget,value:false})).ok,false,"state differs");
+    reset({homes:[]});
+    assert.equal((await run("phone_home_set",setTarget)).ok,false);
+    const late = new AbortController();
+    native.setVerified = async () => {late.abort(); throw Error("lost");};
+    reset(synthetic);
+    assert.equal((await run("phone_home_set",setTarget,{...context(),signal:late.signal})).ok,false);
+    assert.deepEqual(calls,[],"no new work after Stop");
+  } finally { delete native.setVerified; }
 });

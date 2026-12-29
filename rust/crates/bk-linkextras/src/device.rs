@@ -230,6 +230,9 @@ impl DeviceHost for NoDevices {}
 /// Who a call is for and where it runs (`call`'s options).
 #[derive(Clone, Debug, Default)]
 pub struct DeviceCall {
+    /// Host-only calendar scope, pinned device and original request time.
+    /// Never take these from the model's tool arguments.
+    pub agenda: Option<Value>,
     /// The bot that calls.
     pub bot_id: Option<String>,
     /// The chat it is working in.
@@ -369,6 +372,30 @@ impl DeviceTools {
                 if phones.is_empty() {
                     return None;
                 }
+                if tool.name == "phone_calendar_events" {
+                    let device = phones.first()?.text("id")?;
+                    let mut shown = json!({"name":tool.name,"source":tool.source,"readOnly":true,"parameters":tool.parameters,"description":tool.description});
+                    let capable = self.sources_of(device).at("_policy").yes("calendarAgenda");
+                    if capable && bk_base::experiments::enabled("agenda") {
+                        // The device is private dispatch metadata, never a tool argument.
+                        shown["agendaDevice"] = json!(device);
+                    } else {
+                        // Keep the ordinary absolute-date interface. A current
+                        // phone can still prove coverage for that single page.
+                        if capable {
+                            shown["coverageDevice"] = json!(device);
+                        } else {
+                            shown["legacyAgenda"] = true.into();
+                        }
+                        let schema = &mut shown["parameters"];
+                        schema.as_object_mut()?.shift_remove("oneOf");
+                        schema["required"] = json!(["from","to"]);
+                        let properties = schema["properties"].as_object_mut()?;
+                        for key in ["view","cursor","day"] {properties.shift_remove(key);}
+                        shown["description"] = json!("Read events on the phone between two dates. If the phone does not confirm calendar coverage, the list may be incomplete.");
+                    }
+                    return Some(shown);
+                }
                 let parameters = if tool.source == "alarms" {
                     phone_parameters(tool, &phones, needs_selection)
                 } else if apple(&tool.source) {
@@ -503,7 +530,7 @@ impl DeviceTools {
     /// Runs a tool on a phone and resolves with its result. Fails with a sentence a bot can read: no phone
     /// allows it, the phone didn't answer, or the phone said no.
     pub async fn call(&self, name: &str, args: &Value, options: DeviceCall) -> Result<Value> {
-        let DeviceCall { bot_id, chat_id, cancel, attended, person } = options;
+        let DeviceCall { bot_id, chat_id, cancel, attended, person, agenda } = options;
         let person = person_of(&person).to_owned();
         let bot = bot_id.as_deref();
         let Some(tool) = tool_named(name) else { return Err(error(&format!("There is no phone tool named {}.", js::head(name, 60)))) };
@@ -556,6 +583,25 @@ impl DeviceTools {
                 phones = self.phone_in_use(phones)?;
             }
         }
+        let calendar = name == "phone_calendar_events";
+        let continuation = calendar && args.contains_key("cursor");
+        if calendar {
+            if let Some(context) = agenda.as_ref() {
+                let Some(pin) = context.filled("deviceId") else { return Err(error("Check the selected calendar phone.")) };
+                if !self.sources_of(pin).at("_policy").yes("calendarAgenda")
+                    || context.filled("scope").is_none()
+                    || context.at("at").as_i64().is_none_or(|at| at <= 0)
+                {
+                    return Err(Error::coded("ACCESS_CHANGED", "Calendar access changed. Check the phone again."));
+                }
+                phones.retain(|phone| phone.at("id") == pin);
+                if phones.is_empty() || continuation && !self.host.is_live(pin) {
+                    return Err(Error::coded("ACCESS_CHANGED", "The phone with this calendar is no longer connected."));
+                }
+            } else if continuation || args.contains_key("day") || args.contains_key("view") {
+                return Err(error("Use a start and end date on this phone."));
+            }
+        }
         let device = phones.iter().find(|phone| (!is_alarm && !is_apple) || args.get("deviceId").is_some_and(|wanted| phone.at("id") == wanted));
         if let Some(device) = device {
             let id = device.text("id").unwrap_or_default();
@@ -604,6 +650,12 @@ impl DeviceTools {
         ask.insert("id".into(), id.clone().into());
         ask.insert("deviceId".into(), device_id.clone().into());
         ask.insert("tool".into(), tool.name.clone().into());
+        if calendar && let Some(context) = agenda {
+            ask.insert("agenda".into(), json!({"at":context.at("at"),"scope":context.at("scope")}));
+        }
+        if tool.name == "phone_home_set" && bk_base::experiments::enabled("verified-home") && self.sources_of(&device_id).at("_policy").yes("homeReadback") {
+            ask.insert("homeCheck".into(), URL_SAFE_NO_PAD.encode(random_bytes::<16>()).into());
+        }
         ask.insert("args".into(), Value::Object(args));
         ask.insert("at".into(), self.host.now().into());
         if let Some(bot) = bot.filter(|bot| !bot.is_empty()) {
@@ -619,7 +671,7 @@ impl DeviceTools {
             ask.insert("attended".into(), true.into());
         }
         let (reply, mut answer) = oneshot::channel();
-        let asleep = !is_alarm && !is_apple && !self.host.present(&device_id);
+        let asleep = !is_alarm && !is_apple && !continuation && !self.host.present(&device_id);
         // A tool the person finishes by hand needs the app in front, so they are told at once.
         if asleep && tool.hands {
             self.nudge(&device_id, tool, bot, chat);
@@ -642,6 +694,9 @@ impl DeviceTools {
                 () = tokio::time::sleep_until(limit) => {
                     let message = if tool.hands { "The person didn't finish this on their phone in time." } else { "The phone didn't answer. It may be off, out of reach, or Botkins may need to be opened on it." };
                     self.settle(&id, Err(message.into()));
+                    if continuation {
+                        return Err(Error::coded("CALENDAR_PAGE_UNAVAILABLE", "The phone didn’t finish sending the remaining calendar events."));
+                    }
                 }
                 () = cancel.cancelled() => self.settle(&id, Err("Stopped.".into())),
                 () = async { tokio::time::sleep_until(nudge_at.unwrap_or(limit)).await }, if !nudged => {
@@ -702,7 +757,8 @@ impl DeviceTools {
         let mut result = answer.at("result").clone();
         let person = ask.text("person").unwrap_or(OWNER);
         let (bot, chat) = (ask.text("botId"), ask.text("chatId"));
-        if !self.permitted(device, tool, bot, ask.at("attended") == &Value::Bool(true), person)
+        if ask.has("agenda") && !self.sources_of(device).at("_policy").yes("calendarAgenda")
+            || !self.permitted(device, tool, bot, ask.at("attended") == &Value::Bool(true), person)
             || (apple(&tool.source) && !self.host.private_chat(chat, bot, person))
         {
             return reject("Device access changed.");
@@ -713,6 +769,9 @@ impl DeviceTools {
                 Err(_) => return reject("The iPhone returned an invalid Apple Home reading."),
             }
         } else if tool.source == "homekit" {
+            if ask.has("homeCheck") && (!self.sources_of(device).at("_policy").yes("homeReadback") || answer.at("homeCheck") != ask.at("homeCheck")) {
+                return reject("Apple Home didn’t confirm that setting.");
+            }
             if result.at("status").as_str() != Some("applied") {
                 return reject("Apple Home didn't verify the change.");
             }

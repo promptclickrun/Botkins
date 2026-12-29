@@ -54,6 +54,8 @@ const OF_LINK_ELSE: [&str; 2] = ["voice", "typing"];
 #[derive(Clone, Debug, Default)]
 pub struct Text {
     pub id: String,
+    /// Opaque host identity of the stream, distinct from its text cursor.
+    pub part: Option<(String, String)>,
     pub stream: String,
     pub thinking: String,
     /// The run it is the reply of, and the place of the last message that was cut from it.
@@ -888,7 +890,18 @@ impl Parts {
             let run_id = run.text("id").map(str::to_owned);
             let interim = page.list("messages").iter().rposition(|message| message.truthy("interim"));
             let boundary = interim.map_or(-1, |at| page.whole("from").unwrap_or(0) + at as i64);
-            let before = self.texts.get(id).cloned();
+            // Only a watched, nonempty stream gets an identity. Scope is
+            // checked again when selecting the visible text for this peer.
+            let part = if stream.is_empty() {
+                None
+            } else {
+                build.ws.active.get(id).filter(|turn| Some(&turn.run_id) == run_id.as_ref()).and_then(|turn| {
+                    let held = turn.state();
+                    let (answer, segment) = held.live.reply_identity(&stream)?;
+                    Some((answer.to_owned(), segment.to_owned()))
+                })
+            };
+            let before = self.texts.get(id).filter(|old| old.stream.is_empty() || old.part == part).cloned();
             let same = |text: &Text| text.run == run_id && text.boundary == boundary && stream.starts_with(&text.stream);
             let goes_on = before.as_ref().filter(|text| same(text) && thinking.starts_with(&text.thinking)).map(|text| text.id.clone());
             let reply_id = before
@@ -899,6 +912,7 @@ impl Parts {
                 .map(|reply| reply.id.clone());
             let mut text = Text {
                 id: goes_on.unwrap_or_else(|| self.text_id()),
+                part,
                 stream: stream.clone(),
                 thinking: thinking.clone(),
                 run: run_id.clone(),

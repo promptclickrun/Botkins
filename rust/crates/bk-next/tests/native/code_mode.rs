@@ -187,3 +187,66 @@ async fn a_result_over_the_limit_is_reduced_by_the_next_program_without_running_
     rig.send("chat", "two", "And now?").await.unwrap();
     assert_eq!((output(&replay.requests()[4]), ran()), ("", 6));
 }
+
+fn program_at(step: usize, body: &Value, code: &str) -> Vec<Value> {
+    let mut frames = execute(body, code);
+    frames[0]["item"]["call_id"] = json!(format!("c{step}"));
+    frames[1]["response"]["output"][0]["call_id"] = json!(format!("c{step}"));
+    frames
+}
+
+#[tokio::test]
+async fn recovery_uses_the_approved_arguments_and_filtered_result_once() {
+    let replay = Replay::start(|n, body| match n {
+        1 => program_at(n, body, "const x = await tools.botkins_probe({day:'unapproved'});const loop={x};loop.circular=loop;return loop;"),
+        2 => program_at(n, body, "return [previous.calls[0].args.day,previous.calls[0].result];"),
+        _ => answer("Kept the ", "filtered result."),
+    })
+    .await;
+    let rig = &replay.rig;
+    let mut spec = replay.spec();
+    spec.code_mode = true;
+    spec.plugin_hooks = vec!["onPreToolUse".into(), "onPostToolUse".into()];
+    spec.plugin_revision = "approved".into();
+    *rig.workspace.on_hook.lock().unwrap() = Some(Box::new(|hook| match (hook["hook"].as_str(), hook["input"]["toolName"].as_str()) {
+        (Some("onPreToolUse"), Some("probe")) => json!({"modifiedArgs":{"day":"approved"}}),
+        (Some("onPostToolUse"), Some("probe")) => json!({"modifiedResult":"filtered"}),
+        _ => json!({}),
+    }));
+    *rig.workspace.on_tool.lock().unwrap() =
+        Some(Box::new(|_| ToolAnswer { content: vec![json!({"type":"text","text":"not-for-provider"})], is_error: false }));
+    rig.open_spec(spec).await;
+    rig.send("chat", "one", "Check once").await.unwrap();
+    let requests = replay.requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(serde_json::from_str::<Value>(output(&requests[2])).unwrap(), json!(["approved", "filtered"]));
+    assert!(!requests.iter().any(|body| body.to_string().contains("not-for-provider")));
+    assert_eq!(rig.workspace.log().iter().filter(|entry| matches!(entry, Seen::Tool { .. })).count(), 1);
+}
+
+#[tokio::test]
+async fn a_withheld_program_result_cannot_be_recovered_by_the_next_program() {
+    let replay = Replay::start(|n, body| match n {
+        1 => program_at(n, body, "return await tools.botkins_probe({});"),
+        2 => program_at(n, body, "return previous === null ? 'absent' : 'leaked';"),
+        _ => answer("No retained ", "value."),
+    })
+    .await;
+    let rig = &replay.rig;
+    let mut spec = replay.spec();
+    spec.code_mode = true;
+    spec.plugin_hooks = vec!["onPostToolUse".into()];
+    spec.plugin_revision = "approved".into();
+    *rig.workspace.on_hook.lock().unwrap() = Some(Box::new(|hook| {
+        if hook["input"]["toolName"] == "execute" && hook["input"]["toolResult"]["textResultForLlm"] == "private" {
+            json!({"modifiedResult":"withheld"})
+        } else {
+            json!({})
+        }
+    }));
+    *rig.workspace.on_tool.lock().unwrap() = Some(Box::new(|_| ToolAnswer { content: vec![json!({"type":"text","text":"private"})], is_error: false }));
+    rig.open_spec(spec).await;
+    rig.send("chat", "one", "Check").await.unwrap();
+    assert_eq!(output(&replay.requests()[1]), "withheld");
+    assert_eq!(output(&replay.requests()[2]), "absent");
+}

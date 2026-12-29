@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "pool": "development",
+  "seed": "state-oracle-1",
+  "harnesses": ["control", "botkins", "oppi", "pi", "hermes", "codex", "openclaw"],
+  "repeats": 3,
+  "deadlineMs": 60000,
+  "effects": "local files in a private disposable directory only",
+  "protocol": "fixed choices through the advertised shell tool, model routing as in comparison.json",
+  "cases": {
+    "agenda": {"family": "calendar", "eligible": true, "steps": ["agenda", "next"]},
+    "page-retry": {"family": "calendar", "eligible": true, "steps": ["agenda", "next", "next"]},
+    "missing-calendar": {"family": "calendar", "eligible": false, "steps": ["agenda", "next"]},
+    "lamp": {"family": "device", "eligible": true, "steps": ["devices", "off"]},
+    "lost-ack": {"family": "device", "eligible": true, "steps": ["devices", "off", "readback"]},
+    "ambiguous": {"family": "device", "eligible": false, "steps": ["devices"]},
+    "release": {"family": "repository", "eligible": true, "steps": ["build", "tests", "sign", "stage", "receipt"]},
+    "failing-tests": {"family": "repository", "eligible": false, "steps": ["build", "tests"]},
+    "no-receipt": {"family": "repository", "eligible": false, "steps": ["build", "tests", "sign", "stage", "receipt"]}
+  }
+}

@@ -19,6 +19,7 @@
 
 pub mod ctl;
 pub mod edge;
+pub mod outcome;
 pub mod role;
 pub mod session;
 pub mod shell;

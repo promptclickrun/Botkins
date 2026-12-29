@@ -157,6 +157,22 @@ pub trait Jobs: Send + Sync {
     fn merge_pull_request(&self, _thread: &str, _url: &str, _repo: &str, _bypass_rules: bool) -> BoxFuture<Result<Value>> {
         later(Err(Error::new(NO_JOBS)))
     }
+    /// A host can bind the checks to the merge and recheck the gate after
+    /// waiting for GitHub. Unsupported hosts retain the existing merge path.
+    fn merge_after_checks(
+        &self,
+        thread: &str,
+        url: &str,
+        repo: &str,
+        bypass: bool,
+        _checks: &Value,
+        current: Arc<dyn Fn() -> bool + Send + Sync>,
+    ) -> BoxFuture<Result<Value>> {
+        if !current() {
+            return later(Err(Error::new("Shipping stopped before the merge.")));
+        }
+        self.merge_pull_request(thread, url, repo, bypass)
+    }
     /// Brings the branch into the person's checkout: `{ ok, conflicts?, commit? }`.
     fn bring_in(&self, _thread: &str, _note: Option<&str>) -> BoxFuture<Result<Value>> {
         later(Err(Error::new(NO_JOBS)))
@@ -180,6 +196,11 @@ pub trait Jobs: Send + Sync {
     /// Starts a thread in a worktree of the project, like a coordinator's: `{ chatId, setupError? }`.
     fn start_thread(&self, _project: &str, _bot: &str, _prompt: &str, _title: &str, _turn: Map) -> BoxFuture<Result<Value>> {
         later(Err(Error::new(NO_JOBS)))
+    }
+    /// Hosts that return `prepared: true` leave the actual prompt to the
+    /// board. Check the task between approved setup commands as well.
+    fn prepare_prompt(&self, _thread: &str, _current: Arc<dyn Fn() -> bool + Send + Sync>) -> BoxFuture<bool> {
+        Box::pin(async { false })
     }
     /// A chat of these bots in the project, which works in an open worktree afterwards.
     fn start_chat(&self, _bots: &[String], _project: &str) -> Result<String> {

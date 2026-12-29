@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { serialize } from "node:v8";
 import { createWindowPush, shapeOf } from "../desktop/window-push.mjs";
 import { applyHot, share, WindowState } from "../src/hotState.ts";
+import { benchStart } from "./perf-updates.mjs";
 
 const bytes = (value) => serialize(value).length;
 
@@ -41,6 +42,25 @@ function makeState({ chats = 200, messages = 100, steps = 40 } = {}) {
     wiki: { revision: 1 },
   };
 }
+
+test("desktop measurements reach a window that is already receiving timestamped host updates", () => {
+  const window = new WindowState();
+  const host = { ...makeState({ chats: 1, messages: 2, steps: 1 }), seq: 4_000_000_000_000 };
+  window.whole(host);
+  const base = benchStart(host);
+  window.whole({ ...host, seq: base });
+  window.whole({ ...host, seq: host.seq + 1 });
+  const append = { name: "streams", chat: "chat-0", from: 0, add: "first reply" };
+  window.hot({ base, seq: base + 1, appends: [append] });
+  assert.equal(window.text("local", "chat-0"), "first reply");
+  const item = { ...host.chats[0], title: "Updated" };
+  const patch = { lists: { chats: { items: [item] } } };
+  assert.equal(window.hot({ base, seq: base + 3, patch }), false, "a gap invalidates the final check");
+  assert.equal(window.hot({ base, seq: base + 2, patch }), true);
+  assert.equal(window.workspace().chats[0].title, "Updated");
+  assert(benchStart(host, base + 2) > base + 2);
+  assert.throws(() => benchStart({ seq: Number.MAX_SAFE_INTEGER }));
+});
 
 /** The window, as the page keeps it (src/app.tsx): whole states replace, hot messages apply. */
 function windowOf() {

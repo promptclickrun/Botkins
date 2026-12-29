@@ -15,6 +15,7 @@ pub(crate) mod moves;
 pub mod pipeline_rules;
 pub mod pipelines;
 pub(crate) mod prompts;
+pub mod release;
 pub(crate) mod scoped;
 pub(crate) mod ships;
 #[cfg(test)]

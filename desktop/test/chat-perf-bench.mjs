@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { atHome, home } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
+import { benchStart } from "./perf-updates.mjs";
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => {
@@ -333,7 +334,7 @@ try {
 
   // ---- A reply streams in: one hot delta every 35 ms from the main process, as the host sends them.
   const snapshot = await page.evaluate(() => window.botkins.snapshot());
-  snapshot.seq = 1e9;
+  snapshot.seq = benchStart(snapshot);
   await app.evaluate(({ BrowserWindow }, snapshot) => {
     globalThis.perfFixture = snapshot;
     BrowserWindow.getAllWindows()[0].webContents.send("changed", snapshot);
@@ -400,7 +401,8 @@ try {
   const streamRun = { id: runId, chatId: A.chat.id, title: "Stream", time: Date.now(), status: "Working", detail: "", steps: [] };
   const chat = snapshot.chats.find((c) => c.id === A.chat.id);
   chat.messages = [...chat.messages];
-  chat.messages.push({ role: "user", text: "Write the planting script for the north fence.", runId, time: Date.now() });
+  const prompt = "Write the planting script for the north fence.";
+  chat.messages.push({ role: "user", text: prompt, runId, time: Date.now() });
   snapshot.runs = [streamRun, ...snapshot.runs];
   snapshot.streams = { ...snapshot.streams, [A.chat.id]: "" };
   snapshot.seq += 1;
@@ -423,7 +425,9 @@ try {
     // The host's own refreshes would carry the real workspace; they are older and the window drops them.
     contents.send("changed", snapshot);
   }, snapshot);
-  await expect(page.locator(".assistant.live")).toHaveCount(1, long).catch(() => {});
+  // The window can defer mounting an empty live reply. Confirm that it
+  // accepted the full snapshot before measuring that reply's deltas.
+  await expect(page.locator(".messages")).toContainText(prompt, long);
   await page.waitForTimeout(600);
   const before = await metrics();
   const commits0 = await page.evaluate(() => window.__perfCommits ?? 0);
@@ -451,7 +455,8 @@ try {
   const commits = (await page.evaluate(() => window.__perfCommits ?? 0)) - commits0;
   const frames = streamed.frames.length || 1;
   const ms = (name) => ((after[name] ?? 0) - (before[name] ?? 0)) * 1000;
-  const shown = await page.evaluate(() => document.querySelector(".assistant.live")?.textContent?.length ?? 0);
+  const reply = page.locator(".messages .assistant.live");
+  const shown = await reply.allTextContents();
   const gap = await page.evaluate(() => {
     const el = document.querySelector(".messages");
     return el.scrollHeight - el.scrollTop - el.clientHeight;
@@ -464,9 +469,17 @@ try {
     taskMsPerFrame: round(ms("TaskDuration") / frames, 2),
     layouts: (after.LayoutCount ?? 0) - (before.LayoutCount ?? 0),
     reactCommits: commits,
-    shownChars: shown,
+    shownChars: shown.join("").length,
+    tailAtSample: shown.length === 1 && shown[0].includes(streamText.slice(-32)),
     endGapPx: round(gap),
   });
+  // Markdown changes character counts. Check both ends outside the
+  // timed interval and keep the actual 400 ms sample above.
+  await expect(reply).toHaveCount(1);
+  await expect(reply).toBeVisible();
+  await expect(reply).toContainText("The planting script");
+  await expect(reply).toContainText(streamText.slice(-32));
+  results.stream.verified = true;
   results.errors = errors;
 } finally {
   await app.close().catch(() => {});

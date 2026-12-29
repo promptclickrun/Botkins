@@ -205,6 +205,8 @@ test("contacts are found by name, company, number or email", () => {
 test("answers stay small", () => {
   assert.equal(clip("  hello  "), "hello");
   assert.equal(clip("abcdef", 4), "abc…");
+  assert.equal(clip("ab📅cd", 4), "ab…");
+  assert.equal(clip("ab📅cd", 5), "ab📅…");
   assert.equal(clip(""), undefined);
   assert.deepEqual(compact({ a: 1, b: undefined, c: [], d: "", e: null, f: false }), { a: 1, f: false });
   const big = { items: Array.from({ length: 2000 }, (_, index) => ({ id: index, text: "x".repeat(200) })) };

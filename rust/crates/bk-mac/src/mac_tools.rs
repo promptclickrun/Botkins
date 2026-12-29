@@ -427,10 +427,12 @@ pub fn catalog_tools(status: Option<&imsg::Status>) -> Vec<Definition> {
 }
 
 fn make_tool(def: Definition, shared: Arc<Shared>, record_types: Option<&Value>) -> Tool {
-    let (name, act, source) = (def.name, def.act, def.source);
+    let def = Arc::new(def);
+    let action = def.clone();
     let mut tool = Tool::new(def.name, def.description.clone(), def.parameters.clone(), move |used: Use| {
         let shared = shared.clone();
-        async move { shared.run(name, act, source, used).await }
+        let action = action.clone();
+        async move { shared.run(action, used).await }
     })
     .family("mac")
     .about("sourceMeta", def.source_meta(record_types));
@@ -438,11 +440,66 @@ fn make_tool(def: Definition, shared: Arc<Shared>, record_types: Option<&Value>)
     tool
 }
 
+/// Per-call admission for a change. The shared adapter never carries one
+/// turn's consent or reservation into another call.
+pub(crate) struct Change {
+    shared: Arc<Shared>,
+    action: Arc<Definition>,
+    used: Use,
+    gate: bk_core::Instruction,
+    pending: Mutex<Option<bk_core::operations::Pending>>,
+}
+
+impl Change {
+    pub(crate) async fn launch<T>(&self, command: &Value, work: impl Future<Output = Result<T>>) -> Result<T> {
+        use bk_core::operations::{Definition, Kind};
+        let Use { ws, turn, cancel, args, .. } = &self.used;
+        let gate = &self.gate;
+        let name = self.action.name;
+        // Fingerprint exactly what will be sent, after address validation,
+        // default options and bridge lookups. Never retain the plaintext.
+        let def = Definition::new(name, &self.action.parameters, Kind::Once);
+        let authority = format!("{}\0{}\0{}", turn.chat_id, turn.bot_id, turn.sender.member().unwrap_or(bk_core::OWNER));
+        let mut pending = turn.instructions().operations.begin(&def, gate.revision(), None, &authority, command)?;
+        gate.admit(gate.revision()).await?;
+        self.check()?;
+        pending.before_approval(ws, turn)?;
+        let consent = if matches!(self.action.act, Act::Send | Act::SendRich | Act::MailSend) {
+            tokio::select! {
+                biased;
+                () = gate.withdrawn() => return Err(Error::coded("SKIPPED", "The request changed.")),
+                () = turn.cancel.cancelled() => return Err(Error::coded("SKIPPED", "Stopped by the user.")),
+                () = cancel.cancelled() => return Err(Error::coded("SKIPPED", "Stopped by the user.")),
+                result = self.shared.recipient_check(ws, turn, name, args) => result?,
+            }
+        } else {
+            None
+        };
+        pending.reserve(ws, turn).await?;
+        gate.dispatch(|| {
+            self.check()?;
+            if consent.is_some_and(|approval| !(approval.current)()) {
+                return Err(Error::coded("DENIED", "The approval no longer applies to this send."));
+            }
+            pending.attempt();
+            *self.pending.lock() = Some(pending);
+            Ok(work)
+        })
+        .await?
+    }
+
+    fn check(&self) -> Result<()> {
+        self.shared.check(&self.action, &self.used)?;
+        self.shared.mac.allow(&self.used.ws, self.action.source, "interact")
+    }
+}
+
 impl Shared {
-    async fn run(&self, name: &'static str, act: Act, source: &'static str, used: Use) -> Result<Answer> {
-        let Use { ws, turn, args, .. } = used;
-        let live = turn.run(&ws.read(), |_| ()).is_some() && turn_live(&ws, &turn);
-        if turn.state().stopped || ws.is_closing() || !live {
+    fn check(&self, def: &Definition, used: &Use) -> Result<()> {
+        let (name, act, source) = (def.name, def.act, def.source);
+        let Use { ws, turn, .. } = used;
+        let live = turn.run(&ws.read(), |_| ()).is_some() && turn_live(ws, turn);
+        if turn.cancel.is_cancelled() || used.cancel.is_cancelled() || turn.state().stopped || ws.is_closing() || !live {
             return Err(Error::new("This turn is no longer active"));
         }
         if self.background && ws.read().settings().at("backgroundSync").at("mac").at(source) == "deny" {
@@ -450,19 +507,34 @@ impl Shared {
             return Err(Error::new(format!("{named} background sync is denied, so it cannot be read in background runs.")));
         }
         let scoped = ScopedTool { name: name.to_owned(), family: "mac", read_only: !matches!(act, a if a.changes()) };
-        if let Err(reason) = self.around.scope(&ws, &turn, &scoped) {
+        if let Err(reason) = self.around.scope(ws, turn, &scoped) {
             return Err(Error::new(if reason.is_empty() { format!("Tool \"{name}\" is not allowed in this turn.") } else { reason }));
         }
-        let args = if args.is_null() { json!({}) } else { args };
-        if matches!(act, Act::MailSend | Act::Send | Act::SendRich) {
-            self.recipient_check(&ws, &turn, name, &args).await?;
+        Ok(())
+    }
+
+    async fn run(self: &Arc<Self>, action: Arc<Definition>, mut used: Use) -> Result<Answer> {
+        if used.args.is_null() {
+            used.args = json!({});
         }
-        let _slot = if act.changes() { Some(self.take_slot()?) } else { None };
-        let result = self.act(&ws, act, &args).await;
-        if result.is_ok() && act.changes() {
+        self.check(&action, &used)?;
+        let act = action.act;
+        if !act.changes() {
+            return Self::act(&self.mac, &used.ws, act, &used.args).await.map(|v| Answer::Text(js::stringify(&v)));
+        }
+        let gate = bk_core::Instruction::active().unwrap_or_else(|| used.turn.instructions().snapshot());
+        gate.admit(gate.revision()).await?;
+        let _slot = self.take_slot()?;
+        let change = Arc::new(Change { shared: self.clone(), action, used, gate, pending: Mutex::default() });
+        let mac = self.mac.with_change(change.clone());
+        let result = Self::act(&mac, &change.used.ws, act, &change.used.args).await.map(|v| Answer::Text(js::stringify(&v)));
+        if let Some(pending) = change.pending.lock().take() {
+            pending.finish(&result);
+        }
+        if result.is_ok() {
             self.counter.lock().changes += 1;
         }
-        Ok(Answer::Text(js::stringify(&result?)))
+        result
     }
 
     /// A call that is refused for what it asked (a bad address) doesn't use up the count; one in
@@ -478,10 +550,13 @@ impl Shared {
 
     /// A send goes only when the person (or a standing grant) allowed it. A decision the harness
     /// already made for these very arguments is used once; one that only a mode made is asked again.
-    async fn recipient_check(&self, ws: &Arc<Workspace>, turn: &Arc<Turn>, name: &str, args: &Value) -> Result<()> {
+    async fn recipient_check(&self, ws: &Arc<Workspace>, turn: &Arc<Turn>, name: &str, args: &Value) -> Result<Option<bk_core::SendConsent>> {
         let prior = self.around.take_send_decision(turn, name, args);
-        if prior.as_ref().is_some_and(|prior| !prior.yes("byMode")) {
-            return Ok(());
+        if let Some(consent) = prior.filter(|c| !c.decision.yes("byMode")) {
+            if !consent.decision.yes("allow") {
+                return Err(Error::coded("DENIED", "The person didn't allow sending this message."));
+            }
+            return Ok(Some(consent));
         }
         let is_mail = name == "mail_send";
         let request = json!({
@@ -491,15 +566,19 @@ impl Shared {
             "label": if is_mail { "Mail / mail_send".to_owned() } else { format!("iMessage / {name}") },
             "preview": bk_talk::display::display_value(Some(args), usize::MAX),
         });
-        let Some(deciding) = ws.recipients().decide(ws, turn, &request) else { return Ok(()) };
-        if !deciding.await?.yes("allow") {
-            return Err(Error::new("The person didn't allow sending this message."));
+        let Some(deciding) = ws.recipients().decide(ws, turn, &request) else { return Ok(None) };
+        let decision = deciding.await?;
+        if !decision.yes("allow") {
+            return Err(Error::coded("DENIED", "The person didn't allow sending this message."));
         }
-        Ok(())
+        let fresh = self.around.take_send_decision(turn, name, args);
+        if fresh.is_none() && ["byMode", "standing", "granted"].iter().any(|field| decision.yes(field)) {
+            return Err(Error::coded("DENIED", "The approval no longer applies to this send."));
+        }
+        Ok(fresh)
     }
 
-    async fn act(&self, ws: &Arc<Workspace>, act: Act, args: &Value) -> Result<Value> {
-        let mac = &self.mac;
+    async fn act(mac: &MacTools, ws: &Arc<Workspace>, act: Act, args: &Value) -> Result<Value> {
         match act {
             Act::Chats => mac.chats(ws, args).await,
             Act::History => mac.history(ws, args).await,

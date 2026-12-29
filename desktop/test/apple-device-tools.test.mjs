@@ -311,3 +311,21 @@ test("a member's turn reaches only that member's own phone, and the owner's turn
   link.setSources("sam", { alarms: "read" });
   assert.throws(() => link.setSources("gadget", { alarms: "read" }), /phone/);
 });
+
+test("a phone can confirm one exact Home ask without sharing the private acknowledgment", async t => {
+  const { link } = devices(t);
+  link.homeReadback = true;
+  const ceiling = { homekit: "interact" };
+  link.setSources("one", ceiling, { v:2, ceiling, overrides:[], homekitV2:true, homeReadback:true });
+  let old;
+  for (const valid of [false,false,true]) {
+    const promise = link.call("phone_home_set", set, ctx);
+    const [ask] = link.asks();
+    assert.equal(typeof ask.homeCheck,"string");
+    assert.equal(ask.args.homeCheck,undefined);
+    link.answer("one",ask.id,{ok:true,homeCheck:valid ? ask.homeCheck : old,result:{status:"applied",other:"private"}});
+    if (valid) assert.deepEqual(await promise,{status:"applied"});
+    else await assert.rejects(promise);
+    old=ask.homeCheck;
+  }
+});

@@ -200,3 +200,120 @@ async fn the_phone_side_lists_nothing_while_the_link_is_not_up() {
     assert_eq!(world.mac.phone.summary(), json!({"tools": 0, "readOnly": 0}));
     let _ = Rec::with(&[]);
 }
+
+use bk_core::{Turn, Use, Workspace};
+use std::sync::Arc;
+
+/// The instruction or grant changes while the recipient prompt is on screen.
+/// Even a late yes cannot let the old send through.
+enum DuringConsent {
+    Correct,
+    Stop,
+    Revoke(Arc<common::Stub>),
+}
+
+impl bk_core::Recipients for DuringConsent {
+    fn decide(&self, _ws: &Arc<Workspace>, turn: &Arc<Turn>, _request: &Value) -> Option<bk_core::BoxFuture<bk_base::Result<Value>>> {
+        let correct = matches!(self, Self::Correct);
+        match self {
+            Self::Revoke(scope) => *scope.refuse.lock() = Some("Grant withdrawn".into()),
+            Self::Stop => turn.cancel.cancel(),
+            Self::Correct => {}
+        }
+        let rules = turn.instructions();
+        Some(Box::pin(async move {
+            if correct {
+                let _permit = rules.order.lock().await;
+                rules.advance();
+            }
+            Ok(json!({"allow":true}))
+        }))
+    }
+}
+
+#[tokio::test]
+async fn late_recipient_consent_cannot_overrule_a_correction_stop_or_revocation() {
+    for change in ["draft only", "stop", "revoke"] {
+        let world = world(&levels("interact", "interact"), "darwin", &[json!({"stdoutJson":[{"id":1}]})], BRIDGE);
+        world.ws.put_recipients(Arc::new(match change {
+            "stop" => DuringConsent::Stop,
+            "revoke" => DuringConsent::Revoke(world.around.clone()),
+            _ => DuringConsent::Correct,
+        }));
+        let result = world.call("imessage_send", json!({"chat_id":7,"text":"Hi"})).await;
+        assert!(world.rec.calls.lock().is_empty(), "{change} should stop dispatch");
+        assert!(result.is_err(), "{change} must not be reported as a send");
+        assert!(!world.turn.instructions().operations.unsettled());
+    }
+}
+
+#[tokio::test]
+async fn a_different_provider_id_or_incidental_argument_cannot_resend_the_same_message() {
+    for (name, first, again) in [
+        ("imessage_send", json!({"to":" +15551234567 ","text":"Hi"}), json!({"to":"+15551234567","text":"Hi","ignored":true})),
+        ("mail_send", json!({"to":["a@example.com"],"subject":"Hi","body":"Hello"}), json!({"to":["a@example.com"],"cc":[],"subject":"Hi","body":"Hello"})),
+    ] {
+        let world = world(&levels("interact", "interact"), "darwin", &vec![json!({"stdoutJson":[{"id":1}]}); 4], BRIDGE);
+        world.call(name, first).await.expect("first send");
+        let result = world
+            .tool(name)
+            .run(Use { ws: world.ws.clone(), turn: world.turn.clone(), call_id: "different".into(), args: again, cancel: Default::default() })
+            .await;
+        assert_eq!(world.rec.calls.lock().len(), 1, "{name} launched twice");
+        assert!(result.is_err_and(|e| e.code() == Some("CHECK_EFFECT")));
+    }
+}
+
+#[tokio::test]
+async fn a_refused_send_can_be_requested_again_but_a_timed_out_send_is_not_replayed() {
+    let world = world(&levels("interact", "off"), "darwin", &[json!({"timedOut":true})], BRIDGE);
+    let gate = Arc::new(Gate { answers: parking_lot::Mutex::new([json!({"allow":false}), json!({"allow":true})].into()), asked: Default::default() });
+    world.ws.put_recipients(gate.clone());
+    let args = json!({"chat_id":7,"text":"Hi"});
+    world.call("imessage_send", args.clone()).await.expect_err("refused");
+    assert!(world.rec.calls.lock().is_empty());
+    world.call("imessage_send", args.clone()).await.expect_err("lost answer");
+    let repeated = world
+        .tool("imessage_send")
+        .run(Use { ws: world.ws.clone(), turn: world.turn.clone(), call_id: "different".into(), args, cancel: Default::default() })
+        .await;
+    assert!(repeated.is_err_and(|e| e.code() == Some("CHECK_EFFECT")));
+    assert_eq!(gate.asked.lock().len(), 2, "do not ask to repeat an uncertain effect");
+    assert_eq!(world.rec.calls.lock().len(), 1);
+}
+
+#[tokio::test]
+async fn changing_the_request_during_a_bridge_lookup_blocks_the_actual_send() {
+    use bk_mac::launch::{Launcher, Run};
+    use tokio::sync::Notify;
+
+    #[derive(Default)]
+    struct Lookup {
+        started: Arc<Notify>,
+        answered: Arc<Notify>,
+    }
+    impl Launcher for Lookup {
+        fn launch(&self, _file: &str, args: &[String], _timeout: std::time::Duration) -> bk_core::BoxFuture<Run> {
+            assert_eq!(args[0], "group", "the only command allowed is a chat lookup");
+            let answer = self.answered.clone();
+            self.started.notify_one();
+            Box::pin(async move {
+                answer.notified().await;
+                Run::ok(r#"[{"guid":"chat-7"}]"#)
+            })
+        }
+    }
+    let lookup = Arc::new(Lookup::default());
+    let world = common::world_with(&levels("interact", "off"), "darwin", &[], BRIDGE, |options, _, _| options.mac.launcher = lookup.clone());
+    let request = world.call("imessage_send_rich", json!({"chat_id":7,"text":"Hi","subject":"A subject"}));
+    let change = async {
+        lookup.started.notified().await;
+        let rules = world.turn.instructions();
+        let _order = rules.order.lock().await;
+        rules.advance();
+        lookup.answered.notify_one();
+    };
+    let (answer, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async { tokio::join!(request, change) }).await.expect("bridge lookup");
+    assert!(answer.is_err());
+    assert!(!world.turn.instructions().operations.unsettled());
+}

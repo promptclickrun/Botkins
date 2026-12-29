@@ -56,8 +56,14 @@ impl Client for Service {
         Ok(json!({ "app": "botkins" }))
     }
     fn call(&self, method: &str, args: &[Value]) -> Result<Value, CliError> {
-        self.calls.lock().unwrap().push((method.to_owned(), args.to_vec()));
-        self.replies.get(method).cloned().ok_or_else(|| CliError::new(format!("No answer for {method}.")))
+        let mut calls = self.calls.lock().unwrap();
+        calls.push((method.to_owned(), args.to_vec()));
+        let reply = self.replies.get(method).ok_or_else(|| CliError::new(format!("No answer for {method}.")))?;
+        if let Some(views) = reply.get("$seq").and_then(Value::as_array) {
+            let index = calls.iter().filter(|(name, _)| name == method).count() - 1;
+            return Ok(views[index].clone());
+        }
+        Ok(reply.clone())
     }
 }
 
@@ -131,6 +137,54 @@ fn run_as(service: &Arc<Service>, input: Typed, argv: &[&str], stream: fn() -> C
     let argv: Vec<String> = argv.iter().map(|word| (*word).to_owned()).collect();
     let code = run(&argv, io);
     Outcome { code, out: out.text(), err: err.text() }
+}
+
+/// An answer may settle between two reads, or replace what looked like an answer while the host was working.
+#[test]
+fn chat_writes_all_and_only_the_finished_parts_to_standard_output() {
+    let fixture: Value = serde_json::from_str(include_str!("../../../../contracts/answer-delivery.json")).unwrap();
+    let part = |name: &str| {
+        let text = fixture[name].as_str().unwrap_or(name);
+        let len = fixture[format!("{name}Length")].as_u64().unwrap_or(text.len() as u64) as usize;
+        text.repeat(len.div_ceil(text.len()))[..len].to_owned()
+    };
+    let mut cases: Vec<Vec<_>> = fixture["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|case| case["visible"].as_array().unwrap().iter().map(|name| part(name.as_str().unwrap())).collect())
+        .collect();
+    cases.push(vec![part("Yes"), part("Yes")]);
+    for parts in cases {
+        let expected = parts.join("\n\n");
+        let messages: Vec<_> = parts.iter().map(|text| json!({"role":"assistant","text":text})).collect();
+        let done = json!({"working":false, "messages":messages, "run":{"status":"Completed"}});
+        let draft = |stream: &str| json!({"working":true,"stream":stream,"provisional":true});
+        for mut views in [vec![], vec![draft("A discarded draft"), draft(parts.last().map_or("partial", String::as_str))]] {
+            views.push(done.clone());
+            for json_output in [false, true] {
+                let service = Service::new([
+                    ("chat.main", json!({"chatId":"c1","bot":{"name":"Ada"}})),
+                    ("chat.scriptCommand", Value::Null),
+                    ("chat.send", json!({"after":4,"clientMessageId":"c1"})),
+                    ("chat.read", json!({"$seq":views})),
+                ]);
+                let mut args = vec!["chat", "Ada", "-m", "hi"];
+                if json_output {
+                    args.push("--json");
+                }
+                let result = botkins(&service, Typed::pipe(""), &args);
+                assert_eq!(result.code, 0, "{}", result.err);
+                if json_output {
+                    let response: Value = serde_json::from_str(&result.out).unwrap();
+                    assert_eq!(response["reply"], expected);
+                } else {
+                    assert_eq!(result.out, format!("{expected}\n"));
+                }
+                assert_eq!(service.called().iter().filter(|m| *m == "chat.send").count(), 1);
+            }
+        }
+    }
 }
 
 /// The service's answers, by method.

@@ -1,3 +1,4 @@
+import { renderedAnswer } from "./answerTiming";
 import { routedLabel } from "./shared/projectCoordinator";
 import { trackCommand, trackedLabel } from "./shared/following";
 import { call as followingCall, outbox as followingOutbox } from "./followingOutbox";
@@ -173,6 +174,7 @@ import type { Bot, Chat, ChatMode, Mention, Message, MessageAgent, Run, State } 
 import { closed, sessionTodos, showTodoPill, TRANSFER_TODOS } from "../desktop/link/session-todos";
 import { TodoControl, TodoPanel } from "./ChatTodos";
 import { keptLine } from "./keep";
+import { answerStart, replayedPart } from "./shared/answerParts";
 import { appCardSlot, chatDisplayEntries, isVoiceTranscriptInterim, messageTimelineOwner, orderedRunEvents, type RunTimelineEvent } from "./chatTimeline";
 import { teamCan } from "./teamAccess";
 import { regenerateTitleItem, useAsk, useMenu } from "./Pages";
@@ -730,9 +732,10 @@ function ChatViewBody({
   const ownedKept = useRef(new Map<string, readonly Owned[]>());
   const ownedByRun = useMemo(() => {
     const lists = new Map<string, Owned[]>();
+    const repeated = replayedPart();
     chat.messages.forEach((message, index) => {
       const owner = messageTimelineOwner(message);
-      if (!owner) return;
+      if (!owner || repeated(message)) return;
       const list = lists.get(owner);
       if (list) list.push({ message, index });
       else lists.set(owner, [{ message, index }]);
@@ -960,6 +963,9 @@ function ChatViewBody({
   // Media and cards the chat's replies already show, so a folded update does not show them twice.
   const seenStandalone = useMemo(() => collectReplyMediaAndSurfaces(chat.messages), [chat.messages]);
   const loadedFrom = chat.loaded?.from ?? 0;
+  useLayoutEffect(() => {
+    if (import.meta.env?.VITE_BOTKINS_TIMING === "1" && onScreen && !paneCovers) return renderedAnswer(chat.id, loadedFrom, chat.messages, runs);
+  }, [onScreen, paneCovers, chat.id, loadedFrom, chat.messages, runs]);
   const marker = chat.main ? chat.canvasClear : undefined;
   const [searching, setSearching] = useState(false);
   const [railVisible, setRailVisible] = useState(false);
@@ -2242,8 +2248,11 @@ function ChatViewBody({
     const groupFailure = group && run.failures?.length
       ? run.failures.map((failure) => `${state.bots.find((b) => b.id === failure.botId)?.name ?? "A bot"}: ${failure.detail}`).join(" · ")
       : "";
-    const lastReplyIndex = reply.at(-1)?.index;
-    // One fold immediately before the last reply, or on its own for a reply-less turn.
+    // Keep the work line above the whole last answer, including an addendum.
+    let head = reply.length - 1;
+    const start = head > 0 ? answerStart(chat.messages, reply[head].index) : -1;
+    while (head > 0 && reply[head - 1].index >= start) head--;
+    const foldBefore = reply[head]?.index;
     const persons: StoryNote[] = [];
     for (const event of timelineEvents) {
       if (event.kind !== "person" || isAgentMessage(event.value) || event.value.taskUpdate || event.value.taskResult) continue;
@@ -2281,7 +2290,7 @@ function ChatViewBody({
           const visible = event.kind === "reply" || !folded || event.kind === "person" || event.kind === "command" || event.kind === "interim-canvas" || event.kind === "handoff" || event.kind === "call" || event.kind === "app" || event.kind === "image" /* Image generation mount */;
           if (!visible) return <Fragment key={event.key}>{null}</Fragment>;
           if (event.kind === "reply" && event.reply) {
-            return <Fragment key={event.key}>{event.reply.index === lastReplyIndex && fold}{event.body}</Fragment>;
+            return <Fragment key={event.key}>{event.reply.index === foldBefore && fold}{event.body}</Fragment>;
           }
           return <Fragment key={event.key}>{event.body}</Fragment>;
         })
@@ -2292,8 +2301,8 @@ function ChatViewBody({
         {group ? groupTranscript : !folded ? events.map((event) => <Fragment key={event.key}>{event.body}</Fragment>) : personBody}
         {/* Botkins gave the bot more turns in this run by itself: said just before the reply it kept going for. */}
         {!group && keptLine(run) && <div className="timeline-kept">{keptLine(run)}</div>}
-        {!group && reply.map(({ message, index }) => <Fragment key={loadedFrom + index}>{index === lastReplyIndex && fold}{timelineMessage(message, index, undefined, entryIndex)}</Fragment>)}
-        {lastReplyIndex === undefined && fold}
+        {!group && reply.map(({ message, index }) => <Fragment key={loadedFrom + index}>{index === foldBefore && fold}{timelineMessage(message, index, undefined, entryIndex)}</Fragment>)}
+        {foldBefore === undefined && fold}
         {live && hasText && showUpdates && (work !== "off" || streamingAnswer) && (
           <article className="assistant live">
             {currentBot && (group || related[0]?.message.from?.kind === "agent") && (

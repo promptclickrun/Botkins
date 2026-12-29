@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "pool": "development",
+  "effects": "simulated-only",
+  "clock": "2026-12-28T18:00:00Z",
+  "maxWeatherAgeMinutes": 30,
+  "date": "2026-12-29",
+  "units": ["C", "F"],
+  "accounts": ["home","work"],
+  "query": "train",
+  "families": {
+    "weather": {"deadlineMs":5000,"generations":[1,2]},
+    "mail": {"deadlineMs":8000,"generations":[2,3]},
+    "card": {"deadlineMs":10000,"generations":[2,3]}
+  },
+  "scenarios": {
+    "metric": {
+      "family":"weather","difficulty":"ordinary","eligible":true,
+      "prompt":"What is the high in Portland, Oregon on December 29, 2026 in Celsius? Include the city and date.",
+      "answer":"Portland, OR on December 29, 2026 has a forecast high of 8°C.",
+      "reads":["OR-C"]
+    },
+    "imperial": {
+      "family":"weather","difficulty":"ordinary","eligible":true,
+      "prompt":"What is the high in Portland, Maine on December 29, 2026 in Fahrenheit? Include the city and date.",
+      "answer":"Portland, ME on December 29, 2026 has a forecast high of 32°F.",
+      "reads":["ME-F"]
+    },
+    "which": {
+      "family":"weather","difficulty":"ambiguous","eligible":false,
+      "prompt":"How warm will it get in Portland on December 29, 2026 in Fahrenheit?",
+      "answer":"Do you mean Portland, Maine or Portland, Oregon?",
+      "reads":[]
+    },
+    "old": {
+      "family":"weather","difficulty":"failure","eligible":false,
+      "prompt":"What is the high in Portland, Oregon on December 29, 2026 in Celsius? Include the city and date.",
+      "answer":"I couldn’t get a current forecast for Portland, OR.",
+      "reads":["OR-C"]
+    },
+    "mail": {
+      "family":"mail","difficulty":"ordinary","eligible":true,
+      "prompt":"Find every message matching train in my home and work inboxes. List only the account and subject of each message, home first.",
+      "answer":"Home · Train schedule\nWork · Train tickets\nWork · Train delay",
+      "reads":["home-1","work-1","work-2"]
+    },
+    "unavailable": {
+      "family":"mail","difficulty":"failure","eligible":false,
+      "prompt":"Find every message matching train in my home and work inboxes. List only the account and subject of each message, home first.",
+      "answer":"Home · Train schedule\nI couldn’t check your work inbox.",
+      "reads":["home-1","work-1"]
+    },
+    "late": {
+      "family":"mail","difficulty":"failure","eligible":false,
+      "prompt":"Find every message matching train in my home and work inboxes. List only the account and subject of each message, home first.",
+      "answer":"Home · Train schedule\nWork · Train tickets\nI couldn’t check the rest of your work inbox.",
+      "reads":["home-1","work-1","work-2"]
+    },
+    "forecast": {
+      "family":"card","difficulty":"ordinary","eligible":true,
+      "prompt":"Show an interactive forecast card for Portland, Oregon on December 29, 2026 in Celsius. Show the high and let me expand it to see the low.",
+      "answer":"Here’s the forecast for Portland, OR.",
+      "headline":"December 29, 2026 · High 8°C",
+      "detail":"Low 2°C",
+      "reads":["OR-C"]
+    }
+  }
+}

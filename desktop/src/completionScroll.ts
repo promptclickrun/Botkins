@@ -1,3 +1,4 @@
+import { replyPosition } from "./shared/answerParts.ts";
 import type { Chat, Run } from "./types";
 import type { ChatDisplay } from "./chatDisplay";
 
@@ -54,6 +55,6 @@ export function finalReplyIndex(chat: Pick<Chat, "messages" | "loaded" | "count"
   if (loaded && loaded.from + messages.length < Math.max(loaded.total, chat.count ?? 0)) return;
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
-    if (m.runId === runId && m.role === "assistant" && !m.interim) return (loaded?.from ?? 0) + i;
+    if (m.runId === runId && m.role === "assistant" && !m.interim) return replyPosition(messages, i, loaded?.from ?? 0);
   }
 }

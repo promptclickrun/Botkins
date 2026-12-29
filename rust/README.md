@@ -90,6 +90,11 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
+Run `node --test tests/task-outcomes/*.test.mjs` with Node 24 to check the independent
+outcome fixtures and scoring rules. [Task outcomes](tests/task-outcomes/README.md)
+describes the paired host, phone, CLI and other harness replays, what each measures
+and which release checks still require a device, a live model or independent review.
+
 The following parity checks also exercise the legacy JavaScript host, which needs its engine fixture.
 
 ```sh

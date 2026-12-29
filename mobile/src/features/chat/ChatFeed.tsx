@@ -9,6 +9,7 @@
 // Code patches in that library are not in the version here, so this file never asks the list for
 // its state while it scrolls (the distance from the end comes from the scroll event itself) and
 // keeps the room for the bar as the content's own padding, not as an inset.
+import { renderedAnswer } from "./answerTiming";
 import { LegendList, type LegendListRef, type LegendListRenderItemProps } from "@legendapp/list/react-native";
 import { type ComponentRef, memo, type ReactNode, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, type NativeScrollEvent, type NativeSyntheticEvent, Platform, View } from "react-native";
@@ -58,6 +59,7 @@ export type ChatFeedHandle = {
 export type ChatFeedProps = {
   ref?: Ref<ChatFeedHandle>;
   rows: readonly FeedRow[];
+  measureDelivery?: boolean;
   /** Present for the turn, independent of which rows the timeline currently has. */
   ripple?: "active" | "still" | "offline";
   /** What goes with Ripple at the end of the list: its log above it, or the words shown while offline (LiveSegment.tsx). */
@@ -99,7 +101,7 @@ const FeedCell = memo(function FeedCell({ row, continues, renderRow, onTouch }: 
   );
 });
 
-export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, room, gutter = space.xl, position, onPosition, earlier, cleared, loadingEarlier, onEarlier, jumping, resume, activityLine }: ChatFeedProps) {
+export function ChatFeed({ ref, rows, measureDelivery, ripple, work, renderRow, me, viewport, room, gutter = space.xl, position, onPosition, earlier, cleared, loadingEarlier, onEarlier, jumping, resume, activityLine }: ChatFeedProps) {
   const list = useRef<LegendListRef>(null);
   const box = useRef<ComponentRef<typeof View>>(null);
   const [shown, setShown] = useState(false);
@@ -203,6 +205,9 @@ export function ChatFeed({ ref, rows, ripple, work, renderRow, me, viewport, roo
 
   // A turn that closes folds its updates. If they were all the reader could see, go to their line.
   const drawn = useRef({ rows, inView: NONE_IN_VIEW });
+  useLayoutEffect(() => {
+    if (measureDelivery && shown) return renderedAnswer(rows, () => drawn.current.inView);
+  }, [measureDelivery, shown, rows]);
   useLayoutEffect(() => {
     const { rows: before, inView } = drawn.current;
     drawn.current.rows = rows;

@@ -145,6 +145,10 @@ pub fn answer_of_run(chat: &Chat, run: &str) -> Option<usize> {
     chat.messages.rposition_filed(run, |message| message.run_id.as_deref() == Some(run) && message.role == "assistant" && message.interim != Some(true))
 }
 
+fn answer_group(message: &Message) -> Option<&str> {
+    message.extra.filled("answerId").or_else(|| message.extra.filled("answerGroup"))
+}
+
 /// The last answer, including any adjacent parts finalized together. An older
 /// transcript without a group retains its original single-message meaning.
 pub struct RunAnswer {
@@ -159,43 +163,72 @@ pub fn run_answer(chat: &Chat, run: &str) -> Option<RunAnswer> {
 
 /// Start from the particular message chosen by the caller (e.g. Copy Reply).
 pub fn answer_at(chat: &Chat, last: usize) -> Option<RunAnswer> {
-    let first = answer_start(chat, last)?;
-    let mut has_card = false;
-    let mut text = String::new();
-    for part in chat.messages.range(first, last + 1) {
-        has_card |= part.extra.truthy("actionCard") || !part.extra.list("a2uiSurfaces").is_empty();
-        if !part.words().is_empty() {
-            if !text.is_empty() {
-                text.push_str("\n\n");
-            }
-            text.push_str(part.words());
-        }
-    }
-    Some(RunAnswer { first, text, has_card })
+    let answer = answer_ending_at(chat, last)?;
+    Some(RunAnswer { first: answer.first, text: answer.text(), has_card: answer.has_card() })
 }
 
-/// Walk only the adjacent parts of the same speaker's answer.
 pub fn answer_start(chat: &Chat, last: usize) -> Option<usize> {
-    let end = chat.messages.get(last)?;
+    Some(answer_ending_at(chat, last)?.first)
+}
+
+/// The terminal answer of one speaker, including all of its ordered parts. Keep
+/// references to the actual messages so cards and attachments stay with their owner.
+/// A legacy message with no group is still one reply. Never read the whole history.
+pub struct AnswerParts<'a> {
+    pub first: usize,
+    pub parts: Vec<&'a Message>,
+}
+
+impl AnswerParts<'_> {
+    pub fn text(&self) -> String {
+        self.parts.iter().filter_map(|part| part.text.as_deref()).filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n\n")
+    }
+
+    pub fn has_card(&self) -> bool {
+        self.parts.iter().any(|part| part.extra.truthy("actionCard") || part.extra.list("a2uiSurfaces").iter().any(|s| !s.truthy("deleted")))
+    }
+}
+
+pub fn complete_answer<'a>(chat: &'a Chat, run: &str) -> Option<AnswerParts<'a>> {
+    answer_ending_at(chat, answer_of_run(chat, run)?)
+}
+
+/// Whole-reply copy skips trailing commands, work updates and file-only rows.
+/// As with task handoff, only a host-assigned group joins parts.
+pub fn latest_reply(chat: &Chat) -> Option<String> {
+    let (last, _) = chat.messages.iter().enumerate().rev().find(|(_, m)| m.role == "assistant" && m.interim != Some(true) && !m.words().is_empty())?;
+    Some(answer_ending_at(chat, last)?.text())
+}
+
+fn answer_ending_at(chat: &Chat, last: usize) -> Option<AnswerParts<'_>> {
+    let message = chat.messages.get(last)?;
     let mut first = last;
-    if end.run_id.is_some()
-        && end.role == "assistant"
-        && end.interim != Some(true)
-        && let Some(group) = end.extra.filled("answerGroup")
+    if message.role == "assistant"
+        && message.interim != Some(true)
+        && message.run_id.as_deref().is_some_and(|id| !id.is_empty())
+        && let Some(group) = answer_group(message)
     {
-        while first > 0
-            && chat.messages.get(first - 1).is_some_and(|m| {
-                m.role == "assistant"
-                    && m.interim != Some(true)
-                    && m.run_id == end.run_id
-                    && m.bot_id == end.bot_id
-                    && m.extra.filled("answerGroup") == Some(group)
-            })
-        {
-            first -= 1;
+        // A marked progress update can fall between two final parts.
+        // Keep neither the update nor unrelated messages in this answer.
+        for index in (0..last).rev() {
+            let Some(part) = chat.messages.get(index) else { break };
+            if part.role != "assistant" || part.run_id != message.run_id || part.bot_id != message.bot_id || answer_group(part) != Some(group) {
+                break;
+            }
+            if part.interim != Some(true) {
+                first = index;
+            } else if part.extra.filled("segmentId").is_none() {
+                break;
+            }
         }
     }
-    Some(first)
+    let mut seen = std::collections::HashSet::new();
+    let parts = chat
+        .messages
+        .range(first, last + 1)
+        .filter(|part| part.interim != Some(true) && part.extra.filled("segmentId").is_none_or(|id| seen.insert(id)))
+        .collect();
+    Some(AnswerParts { first, parts })
 }
 
 /// The bots that answer in a chat.

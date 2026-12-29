@@ -55,6 +55,17 @@ impl ToolSource for Lab {
                         tokio::time::sleep(Duration::from_millis(40)).await;
                         log.calls.lock().push(format!("end {name}"));
                         log.running.fetch_sub(1, Ordering::SeqCst);
+                        if let Some(max) = used.args.at("transient").as_u64() {
+                            let times = log.calls.lock().iter().filter(|entry| **entry == format!("start {name}")).count();
+                            if times <= max as usize {
+                                return Err(bk_core::operations::transient_read("The service is busy.", Duration::from_millis(30)));
+                            }
+                        }
+                        if used.args.yes("correct") {
+                            let instructions = used.turn.instructions();
+                            let _guard = instructions.order.lock().await;
+                            instructions.advance();
+                        }
                         if used.args.text("fail").is_some() {
                             return Err(bk_base::Error::new("It failed."));
                         }
@@ -190,7 +201,10 @@ async fn coding_keeps_questions_and_delegation_direct_and_opens_other_schemas_by
     let args = json!({"name": "render_ui", "args": {"layout": {"id": "abc"}}});
     let ran = run_tool(&world, &turn, &prepared.exposed, "tool_call", args.clone()).await.expect("ran");
     assert_eq!(json_of(ran), *args.at("args"));
+    let scope = || world.ws.policy().authority_for(&world.ws, &world.ws.read(), &turn);
+    let before = scope();
     call(&world, "setBotToolPolicy", vec![json!("pip"), json!("a2ui"), json!("off")]).await.expect("revoked");
+    assert_ne!(before, scope(), "turn-local reuse also loses its grant");
     assert!(run_tool(&world, &turn, &prepared.exposed, "tool_call", args).await.expect_err("blocked").contains("off"));
     assert!(run_tool(&world, &turn, &prepared.exposed, "tool_get", json!({"name":"render_ui"})).await.expect_err("revoked schema").contains("off"));
     let found = json_of(run_tool(&world, &turn, &prepared.exposed, "tool_search", json!({"query":"*","family":"a2ui"})).await.expect("searched"));
@@ -489,6 +503,28 @@ async fn a_batch_runs_adjacent_reads_together_and_each_write_alone_in_order() {
     assert!(world.log.peak.load(Ordering::SeqCst) >= 3);
 }
 
+#[tokio::test]
+async fn an_accepted_correction_preserves_an_inflight_read_and_skips_queued_batch_writes() {
+    let world = world(vec![chat(json!({}))], vec![run_of(json!({}))]);
+    call(&world, "setBotToolPolicy", vec![json!("pip"), json!("wiki"), json!("deferred")]).await.expect("set");
+    let turn = turn_of(&world, "r1");
+    let prepared = prepare(&world, &turn);
+    let calls = json!({"calls": [
+        {"name": "wiki_read", "args": {"correct":true}},
+        {"name": "routine_create"},
+        {"name": "routine_create"}
+    ]});
+    let answer = json_of(turn.instructions().snapshot().scope(run_tool(&world, &turn, &prepared.exposed, "tool_call", calls)).await.expect("results"));
+    let results = answer.list("results");
+    assert_eq!(results.len(), 3);
+    assert_eq!(results[0].at("result"), "wiki_read ran");
+    for skipped in &results[1..] {
+        assert_eq!(skipped.at("ok"), false);
+        assert_eq!(skipped.at("error"), "Skipped because the request changed.");
+    }
+    assert_eq!(*world.log.calls.lock(), ["start wiki_read", "end wiki_read"]);
+}
+
 fn js_name(result: &Value) -> String {
     result.text("name").unwrap_or_default().to_owned()
 }
@@ -663,5 +699,206 @@ fn teammate_delivery_modes_share_the_existing_restrictions() {
         assert_eq!(choice(json!({"tools":{(other):"deferred"}})), "deferred");
         assert_eq!(choice(json!({"tools":{(other):"off",(tool):"always"}})), "off");
         assert_eq!(choice(json!({"families":{"teamwork":"off"}})), "off");
+    }
+}
+
+#[tokio::test]
+async fn instructions_and_search_can_only_describe_the_current_tools() {
+    let world = world(vec![chat(json!({}))], vec![run_of(json!({}))]);
+    call(&world, "setBotToolPolicy", vec![json!("pip"), json!("wiki"), json!("deferred")]).await.expect("set");
+    let turn = turn_of(&world, "r1");
+    let prepared = prepare(&world, &turn);
+    let hint = || world.ws.policy().suggest(&world.ws, &turn, &prepared.deferred, "Search the wiki for headlines.");
+    assert_eq!(hint().unwrap()["name"], "wiki_search");
+    let search = || run_tool(&world, &turn, &prepared.exposed, "tool_search", json!({"query":"search","family":"wiki"}));
+    let entries = json_of(search().await.expect("match"));
+    assert_eq!(entries.at("results")[0].at("name"), "wiki_search");
+    assert_eq!(entries.at("results")[0]["definition"].is_object(), bk_base::experiments::enabled("rich-search"));
+    call(&world, "setBotToolPolicy", vec![json!("pip"), json!("wiki"), json!("off")]).await.expect("revoke");
+    assert_eq!(hint(), None);
+    let entries = json_of(search().await.expect("empty"));
+    assert_eq!(entries.at("results"), &json!([]));
+    assert_eq!(entries.at("family_total"), 0);
+}
+
+#[tokio::test]
+async fn recovery_is_specific_to_a_transient_read_and_never_resubmits_an_uncertain_write() {
+    if !bk_base::experiments::enabled("operations") {
+        return;
+    }
+    use bk_core::operations::State;
+    let world = world(vec![chat(json!({}))], vec![run_of(json!({}))]);
+    call(&world, "setBotToolPolicy", vec![json!("pip"), json!("wiki"), json!("deferred")]).await.expect("defer");
+    let turn = turn_of(&world, "r1");
+    let prepared = prepare(&world, &turn);
+    let run = |args| run_tool(&world, &turn, &prepared.exposed, "tool_call", args);
+    let batch = json_of(
+        run(json!({"calls":[
+            {"name":"wiki_read","args":{"as":"covered"}},
+            {"name":"wiki_search","args":{"as":"last","transient":1}},
+            {"name":"wiki_search","args":{"as":"permanent","fail":"temporary timeout"}},
+            {"name":"wiki_read","args":{"as":"throttled","transient":10}},
+            {"name":"mail_send","args":{"as":"send","transient":1}}
+        ]}))
+        .await
+        .unwrap(),
+    );
+    assert_eq!(batch["results"].as_array().unwrap().iter().map(|v| v["ok"] == true).collect::<Vec<_>>(), [true, true, false, false, false]);
+    let repeat = run(json!({"name":"mail_send","args":{"transient":1,"as":"send"}})).await;
+    assert!(repeat.unwrap_err().contains("already have taken effect"));
+    let calls = world.log.calls.lock().clone();
+    let count = |name: &str| calls.iter().filter(|entry| **entry == format!("start {name}")).count();
+    assert_eq!([count("covered"), count("last"), count("permanent"), count("throttled"), count("send")], [1, 2, 1, 3, 1]);
+    let records = turn.instructions().operations.records();
+    assert_eq!(records[0].state, State::Partial);
+    assert_eq!(records.iter().filter(|r| r.parent == Some(0)).count(), 5);
+    assert!(records.iter().any(|r| r.state == State::Complete && r.attempts == 2));
+    assert!(records.iter().any(|r| r.state == State::Transient && r.attempts == 3));
+    assert!(records.iter().any(|r| r.state == State::UnknownEffect && r.attempts == 1));
+}
+
+#[tokio::test]
+async fn a_direct_read_rechecks_a_revoked_grant_before_retrying() {
+    if !bk_base::experiments::enabled("operations") {
+        return;
+    }
+    let world = world(vec![chat(json!({}))], vec![run_of(json!({}))]);
+    let turn = turn_of(&world, "r1");
+    let prepared = prepare(&world, &turn);
+    let work = run_tool(&world, &turn, &prepared.exposed, "memory_read", json!({"transient":2}));
+    let revoke = async {
+        while world.log.calls.lock().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        call(&world, "setBotToolPolicy", vec![json!("pip"), json!("memory"), json!("off")]).await.unwrap()
+    };
+    let (answer, _) = tokio::join!(work, revoke);
+    assert!(answer.unwrap_err().contains("turned off"));
+    assert_eq!(world.log.calls.lock().len(), 2);
+}
+
+#[tokio::test]
+async fn stop_or_a_correction_cancels_backoff_and_never_opens_a_new_call() {
+    if !bk_base::experiments::enabled("operations") {
+        return;
+    }
+    for stop in [false, true] {
+        let world = world(vec![chat(json!({}))], vec![run_of(json!({}))]);
+        let turn = turn_of(&world, "r1");
+        let prepared = prepare(&world, &turn);
+        let work = run_tool(&world, &turn, &prepared.exposed, "memory_read", json!({"transient":2}));
+        let interrupt = async {
+            while world.log.calls.lock().len() < 2 {
+                tokio::task::yield_now().await;
+            }
+            if stop {
+                turn.cancel.cancel();
+            } else {
+                let instructions = turn.instructions();
+                let _order = instructions.order.lock().await;
+                instructions.advance();
+            }
+        };
+        let (answer, ()) = tokio::join!(work, interrupt);
+        assert!(answer.is_err());
+        assert_eq!(world.log.calls.lock().len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn only_unambiguous_noninteractive_reads_are_advertised_for_scheduling() {
+    let world = world(vec![chat(json!({}))], vec![run_of(json!({}))]);
+    let policy = world.ws.policy();
+    let read = Tool::new("board_list", "List rows", json!({}), |_| async { Ok(Answer::Json(Value::Null)) }).family("board").reads();
+    assert!(policy.independent_read(&read));
+    for alone in [
+        read.clone().asks(),
+        read.clone().writes(),
+        read.clone().about("annotations", json!({"destructiveHint":true})),
+        read.clone().about("sourceMeta", json!({"readOnly":false})),
+        read.clone().about("interactionScope", "connector"),
+        read.clone().about("mcpServer", "external"),
+        read.clone().about("annotations", json!({"readOnlyHint":true})).about("sourceMeta", json!({"readOnly":false})),
+        read.clone().about("family", "mcp:mail").about("annotations", json!({"readOnlyHint":true})),
+        read.clone().preparing(|_| async { unreachable!() }),
+    ] {
+        assert!(!policy.independent_read(&alone));
+    }
+    for name in ["tool_call", "execute", "update_plan", "service__COMPOSIO_MULTI_EXECUTE_TOOL", "ask_person"] {
+        let mut alone = read.clone();
+        alone.name = name.into();
+        assert!(!policy.independent_read(&alone), "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn optional_project_catalog_keeps_questions_direct_and_serves_the_original_schema_on_demand() {
+    let world = world(vec![chat(json!({}))], vec![run_of(json!({}))]);
+    let turn = turn_of(&world, "r1");
+    turn.state().more.put("route", json!({"runner":"botkins", "hosted":true, "coding":true, "choice":{"provider":"codex"}}));
+    let mut tools = candidates(&world, &turn);
+    let schema = json!({"type":"object","properties":{"task":{"type":"string","description":"Use the full request."}},"required":["task"]});
+    let extra = ["subagent_run", "react", "emote"];
+    for name in ["ask_person", "memory_search"].into_iter().chain(extra) {
+        let family = bk_tools::families::family_for_tool(Some(name), None, None);
+        tools.push(Tool::new(name, name, schema.clone(), |used| async move { Ok(Answer::Json(used.args)) }).about("family", family));
+    }
+    let list = |tools, loading| world.ws.policy().prepare(&world.ws, &turn, "pip", tools, &ServersReady::default(), loading);
+    let prepared = list(tools.clone(), None);
+    let trial = bk_base::experiments::enabled("project-tools");
+    for name in ["ask_person", "memory_read", "memory_search"] {
+        assert!(names(&prepared.exposed).contains(&name), "{name}");
+    }
+    for name in extra.into_iter().chain(["memory_save"]) {
+        assert_eq!(names(&prepared.exposed).contains(&name), !trial, "{name}");
+        assert_eq!(prepared.deferred_line.contains(name), trial, "{name}");
+    }
+    tools.reverse();
+    let again = list(tools.clone(), None);
+    assert_eq!(names(&prepared.exposed), names(&again.exposed));
+    assert_eq!(prepared.deferred_line, again.deferred_line);
+    let mut loading = bk_core::Loading::default();
+    loading.kept.put("memory_save", "always");
+    assert!(names(&list(tools.clone(), Some(&loading)).always).contains(&"memory_save"));
+    let mut servers = ServersReady::default();
+    servers.tools.push(tools.iter().find(|t| t.name == "memory_save").unwrap().clone());
+    let served = world.ws.policy().prepare(&world.ws, &turn, "pip", tools.clone(), &servers, None);
+    assert!(names(&served.exposed).contains(&"memory_save"));
+    call(&world, "setBotToolPolicy", vec![json!("pip"), json!("memory_save"), json!("always")]).await.unwrap();
+    assert!(names(&list(tools.clone(), None).always).contains(&"memory_save"));
+    if trial {
+        let get = json!({"name":"subagent_run"});
+        let got = json_of(run_tool(&world, &turn, &prepared.exposed, "tool_get", get.clone()).await.unwrap());
+        assert_eq!(got["parameters"], schema);
+        let args = json!({"name":"subagent_run", "args":{"task":"Inspect the fixture."}});
+        let answer = json_of(run_tool(&world, &turn, &prepared.exposed, "tool_call", args.clone()).await.unwrap());
+        assert_eq!(answer, args["args"]);
+        call(&world, "setBotToolPolicy", vec![json!("pip"), json!("subagents"), json!("off")]).await.unwrap();
+        assert!(run_tool(&world, &turn, &prepared.exposed, "tool_call", args).await.is_err());
+        assert!(run_tool(&world, &turn, &prepared.exposed, "tool_get", get).await.is_err());
+        assert!(!list(tools, None).deferred_line.contains("subagent_run"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn optional_project_catalog_keeps_other_modes_and_automation_unchanged() {
+    for (fields, coding, code_mode, unattended) in [
+        (json!({}), false, false, false),
+        (json!({}), true, true, false),
+        (json!({}), true, false, true),
+        (json!({"scheduleId":"s"}), true, false, false),
+        (json!({"taskId":"t"}), true, false, false),
+        (json!({"planTurn":{"id":"review"}}), true, false, false),
+    ] {
+        let world = world(vec![chat(json!({}))], vec![run_of(fields)]);
+        let turn = turn_of(&world, "r1");
+        world.ws.write().settings_mut().put("codeMode", code_mode);
+        turn.state().more.put("unattended", unattended);
+        turn.state().more.put("route", json!({"runner":"botkins","coding":coding,"choice":{"provider":"codex"}}));
+        let previous = prepare(&world, &turn);
+        turn.state().more.put("route", json!({"runner":"botkins","hosted":true,"coding":coding,"choice":{"provider":"codex"}}));
+        let retained = prepare(&world, &turn);
+        assert_eq!(names(&previous.exposed), names(&retained.exposed));
+        assert_eq!(previous.deferred_line, retained.deferred_line);
     }
 }

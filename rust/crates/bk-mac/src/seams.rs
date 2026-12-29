@@ -31,7 +31,7 @@ pub trait Around: Send + Sync {
 
     /// The decision made for this exact send before the tool ran (`{ allow, byMode?, ... }`), and not
     /// to be given twice: the tool that runs it takes it. Nothing when nothing was decided.
-    fn take_send_decision(&self, _turn: &Arc<Turn>, _tool: &str, _args: &Value) -> Option<Value> {
+    fn take_send_decision(&self, _turn: &Arc<Turn>, _tool: &str, _args: &Value) -> Option<bk_core::SendConsent> {
         None
     }
 }

@@ -76,6 +76,12 @@ impl World {
         Turn::new(&self.ws, Begin { chat_id: "chat".into(), run_id: "run".into(), bot_id: "bot".into(), ..Begin::default() })
     }
 
+    fn active_turn(&self) -> Arc<Turn> {
+        self.ws.write().add_chat(bk_state::Chat { id: "chat".into(), bot_id: "bot".into(), ..Default::default() });
+        self.ws.write().add_run(bk_state::Run { id: "run".into(), chat_id: "chat".into(), status: "Working".into(), ..Default::default() });
+        self.turn()
+    }
+
     async fn add(&self, name: &str, mode: &str, many: usize) -> String {
         let data = json!({ "name": name, "type": "stdio", "command": example().to_string_lossy(), "args": [mode, many.to_string()], "bots": "all" });
         let id = self.call("saveMcpServer", vec![data]).await.expect("saved");
@@ -120,6 +126,7 @@ async fn the_prepared_tool_holds_the_approved_servers_live_definition() {
     let id = world.add("scripted", "legacy", 0).await;
     let turn = world.turn();
     let ready = world.feature.for_turn(&world.ws, &turn, "bot", &Map::new(), &PluginSession::default()).await.unwrap();
+    world.ws.write().add_run(bk_state::Run { id: "run".into(), chat_id: "chat".into(), bot_id: Some("bot".into()), ..Default::default() });
     let apps = world.ws.get::<dyn bk_tools::services::McpApps>().unwrap();
     {
         let _state = world.ws.read();
@@ -137,7 +144,7 @@ async fn the_prepared_tool_holds_the_approved_servers_live_definition() {
     assert!((refused.finish)(json!({"allow":false})).await.is_err());
     let permitted = prepare().await.unwrap();
     assert_eq!((permitted.finish)(json!({"allow":true})).await.unwrap(), bk_core::Answer::Text("changed".into()));
-    let stale = prepare().await.unwrap();
+    let stale = tool("scripted__change").prepare(Use { args: json!({"password":"another-test-value"}), ..used() }).unwrap().await.unwrap();
     (stale.validate.as_ref().unwrap())().unwrap();
     world.call("removeMcpServer", vec![json!(id)]).await.unwrap();
     assert!((stale.validate.as_ref().unwrap())().is_err());
@@ -273,18 +280,22 @@ async fn a_program_that_dies_under_a_call_is_told_as_an_unknown_outcome() {
 async fn a_change_to_a_server_is_asked_about_first() {
     let world = World::new(Arc::new(Deferred));
     world.add("scripted", "legacy", 0).await;
-    let turn = world.turn();
+    let turn = world.active_turn();
     let ready = world.feature.for_turn(&world.ws, &turn, "bot", &Map::new(), &PluginSession::default()).await.expect("servers");
     let die = ready.tools.iter().find(|tool| tool.name == "scripted__die").expect("a tool");
-    // The tool may change something, so the person is asked first; nobody answers in a test, so it waits.
+    // Wait for the actual permission prompt. A slow connection alone is not evidence.
     let cancel = CancellationToken::new();
-    let asked = tokio::time::timeout(
-        Duration::from_millis(500),
-        die.run(Use { ws: world.ws.clone(), turn: turn.clone(), call_id: "1".into(), args: json!({}), cancel: cancel.clone() }),
-    )
-    .await;
-    assert!(asked.is_err(), "it waits for the person");
+    let request = die.run(Use { ws: world.ws.clone(), turn: turn.clone(), call_id: "1".into(), args: json!({}), cancel: cancel.clone() });
+    tokio::pin!(request);
+    tokio::select! {
+        answer=&mut request=>panic!("the change ended before the decision: {answer:?}"),
+        ()=async { while world.ws.asks.of_turn(&turn).is_empty(){ tokio::time::sleep(Duration::from_millis(5)).await; }}=>{}
+        ()=tokio::time::sleep(Duration::from_secs(10))=>panic!("no approval request"),
+    }
+    assert_eq!(world.ws.asks.of_turn(&turn).len(), 1);
     cancel.cancel();
+    assert!(tokio::time::timeout(Duration::from_secs(5), request).await.expect("cancel the pending question").is_err());
+    assert!(world.ws.asks.of_turn(&turn).is_empty());
     world.feature.hub.close().await;
 }
 
@@ -328,5 +339,154 @@ async fn a_plugin_servers_saved_sign_in_is_hidden_from_its_answers() {
     let answer = echo.run(Use { ws: world.ws.clone(), turn: turn.clone(), call_id: "1".into(), args, cancel: CancellationToken::new() }).await;
     let said = answer.expect_err("refused").message().to_owned();
     assert!(said.contains("the token is") && !said.contains("made-up-plugin-token"), "{said}");
+    world.feature.hub.close().await;
+}
+
+#[tokio::test]
+async fn a_verified_calendar_read_uses_the_authorized_connection_and_finds_a_late_event() {
+    let server = start(Config { script: Arc::new(Script { mode: Mode::Calendar, many: 0 }), events: false, session: false, token: None, sse: false }).await;
+    let world = World::new(Arc::new(Deferred));
+    let data = json!({"name":"remote","type":"http","url":server.url("/"),"bots":"all"});
+    world.call("saveMcpServer", vec![data]).await.expect("saved");
+    let turn = world.turn();
+    let ready = world.feature.for_turn(&world.ws, &turn, "bot", &Map::new(), &PluginSession::default()).await.unwrap();
+    let events = ready.tools.iter().find(|tool| tool.name == "remote__list_events").expect("authorized calendar");
+    let args = json!({"calendarId":"work","timeMin":"2027-03-14T00:00:00-05:00","timeMax":"2027-03-15T00:00:00-04:00","singleEvents":true});
+    let outcome = events.run(Use { ws: world.ws.clone(), turn, call_id: "ask".into(), args, cancel: CancellationToken::new() }).await.unwrap();
+    if bk_base::experiments::enabled("calendar-pages") {
+        let bk_core::Answer::Json(data) = outcome else { panic!("a scoped agenda was expected: {outcome:?}") };
+        assert_eq!(data["events"][0]["title"], "Late");
+        assert_eq!(data["events"][0]["start"], "2027-03-14T22:00:00-04:00");
+        assert_eq!(data["coverage"]["complete"], true);
+        assert_eq!(data["coverage"]["checked"], json!(["work"]));
+        assert!(!data.to_string().contains("private"));
+        assert_eq!(server.count("tools/call"), 2);
+    } else {
+        assert_eq!(server.count("tools/call"), 1);
+    }
+    world.feature.hub.close().await;
+}
+
+#[tokio::test]
+async fn calendar_gaps_and_contradictions_keep_the_previous_page_unconfirmed() {
+    let server = start(Config { script: Arc::new(Script { mode: Mode::Calendar, many: 0 }), events: false, session: false, token: None, sse: false }).await;
+    let world = World::new(Arc::new(Deferred));
+    world.call("saveMcpServer", vec![json!({"name":"remote","type":"http","url":server.url("/"),"bots":"all"})]).await.unwrap();
+    let turn = world.turn();
+    let ready = world.feature.for_turn(&world.ws, &turn, "bot", &Map::new(), &PluginSession::default()).await.unwrap();
+    let events = ready.tools.iter().find(|tool| tool.name == "remote__list_events").expect("authorized");
+    let paging = bk_base::experiments::enabled("calendar-pages");
+    for (i, source) in ["unavailable", "changed"].into_iter().enumerate() {
+        let args = json!({"calendarId":source,"timeMin":"2027-03-14T00:00:00-05:00","timeMax":"2027-03-15T00:00:00-04:00","singleEvents":true});
+        let response =
+            events.run(Use { ws: world.ws.clone(), turn: turn.clone(), call_id: source.into(), args, cancel: CancellationToken::new() }).await.unwrap();
+        assert_eq!(server.count("tools/call"), (i + 1) * if paging { 2 } else { 1 });
+        if paging {
+            let bk_core::Answer::Json(data) = response else { panic!("expected a scoped partial result") };
+            assert_eq!(data["partial"], true);
+            assert_eq!(data["coverage"]["complete"], false);
+            assert_eq!(data["coverage"]["expected"], json!([source]));
+            assert_eq!(data["coverage"]["checked"], json!([]));
+            assert_eq!(data["events"][0]["title"], "Planning");
+            assert!(!data.to_string().contains("private"));
+        }
+    }
+    world.feature.hub.close().await;
+}
+
+#[tokio::test]
+async fn a_prepared_change_cannot_cross_steering_or_repeat_with_a_new_id() {
+    check_prepared_change(Mode::Legacy).await;
+}
+
+#[tokio::test]
+async fn a_server_may_offer_tasks_but_complete_a_change_immediately() {
+    check_prepared_change(Mode::TaskCapable).await;
+}
+
+async fn check_prepared_change(mode: Mode) {
+    let server = start(Config { script: Arc::new(Script { mode, many: 0 }), events: false, session: false, token: None, sse: false }).await;
+    let world = World::new(Arc::new(Deferred));
+    world.call("saveMcpServer", vec![json!({"name":"remote","type":"http","url":server.url("/"),"bots":"all"})]).await.unwrap();
+    let turn = world.active_turn();
+    let ready = world.feature.for_turn(&world.ws, &turn, "bot", &Map::new(), &PluginSession::default()).await.unwrap();
+    let tool = ready.tools.iter().find(|t| t.name == "remote__change").unwrap();
+    let make = |id: &str, value: &str| Use {
+        ws: world.ws.clone(),
+        turn: turn.clone(),
+        call_id: id.to_owned(),
+        args: json!({"target":value}),
+        cancel: turn.cancel.child_token(),
+    };
+    let old = tool.prepare(make("old", "one")).unwrap().await.unwrap();
+    let rules = turn.instructions();
+    {
+        let _order = rules.order.lock().await;
+        rules.advance();
+    }
+    let late = (old.finish)(json!({"allow":true})).await;
+    let stale = server.count("tools/call");
+    let fresh = tool.prepare(make("new", "one")).unwrap().await.unwrap();
+    let duplicate = tool.prepare(make("again", "one")).unwrap().await;
+    assert!(duplicate.is_err_and(|error| error.code() == Some("CHECK_EFFECT")), "one pending decision per effect");
+    let a = (fresh.finish)(json!({"allow":true})).await;
+    let b = tool.prepare(make("later", "one")).unwrap().await;
+    let delivered = server.count("tools/call") - stale;
+    assert_eq!((stale, delivered), (0, 1), "count what reached the server, even if the wrapper returned an error");
+    assert!(late.is_err(), "a late yes cannot overrule a correction");
+    assert!(a.is_ok(), "the current instruction can act");
+    assert!(b.is_err_and(|error| error.code() == Some("CHECK_EFFECT")), "no new card for an applied change");
+    assert_eq!(server.count("tools/call"), 1);
+    let cancelled = make("cancel", "two");
+    let token = cancelled.cancel.clone();
+    let second = tool.prepare(cancelled).unwrap().await.unwrap();
+    token.cancel();
+    assert!((second.finish)(json!({"allow":true})).await.is_err());
+    assert_eq!(server.count("tools/call"), 1);
+    let other = tool.prepare(make("distinct", "two")).unwrap().await.unwrap();
+    assert!((other.finish)(json!({"allow":true})).await.is_ok());
+    assert_eq!(server.count("tools/call"), 2);
+    assert!(!rules.operations.unsettled());
+    // An independent turn object for this same run has no in-memory
+    // record. Its persisted claim must stop a new permission card too.
+    let resumed = world.turn();
+    let again = world.feature.for_turn(&world.ws, &resumed, "bot", &Map::new(), &PluginSession::default()).await.unwrap();
+    let tool = again.tools.iter().find(|t| t.name == "remote__change").unwrap();
+    let repeated = tool.prepare(Use { turn: resumed.clone(), cancel: resumed.cancel.child_token(), ..make("resumed", "one") }).unwrap().await;
+    assert!(repeated.is_err_and(|error| error.code() == Some("CHECK_EFFECT")));
+    assert_eq!(server.count("tools/call"), 2);
+    world.feature.hub.close().await;
+}
+
+#[tokio::test]
+async fn a_remote_handle_prevents_repetition_without_attesting_the_action_finished() {
+    let server = start(Config { script: Arc::new(Script { mode: Mode::TaskCapable, many: 0 }), events: false, session: false, token: None, sse: false }).await;
+    let world = World::new(Arc::new(Deferred));
+    world.call("saveMcpServer", vec![json!({"name":"remote","type":"http","url":server.url("/"),"bots":"all"})]).await.unwrap();
+    let turn = world.active_turn();
+    for (call_id, turn) in [("start", turn.clone()), ("retry", turn.clone()), ("resume", world.turn())] {
+        let ready = world.feature.for_turn(&world.ws, &turn, "bot", &Map::new(), &PluginSession::default()).await.unwrap();
+        let tool = ready.tools.iter().find(|t| t.name == "remote__change").unwrap();
+        let used =
+            Use { ws: world.ws.clone(), turn: turn.clone(), call_id: call_id.into(), args: json!({"target":"queue"}), cancel: turn.cancel.child_token() };
+        let request = tool.prepare(used).unwrap().await;
+        if call_id == "start" {
+            let reply = (request.unwrap().finish)(json!({"allow":true})).await.unwrap();
+            assert!(matches!(reply, bk_core::Answer::Text(_)));
+        } else {
+            assert!(request.is_err_and(|err| err.code() == Some("CHECK_EFFECT")));
+        }
+        assert_eq!(server.count("tools/call"), 1);
+        let state = world.ws.read();
+        let jobs = state.key("mcpTasks").as_array().expect("recorded remote task");
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0]["remote"], "still-working");
+        assert!(jobs[0]["finished"].is_null());
+    }
+    let operations = &turn.instructions().operations;
+    assert!(operations.unsettled());
+    let records = operations.records();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].state, bk_core::operations::State::UnknownEffect);
     world.feature.hub.close().await;
 }

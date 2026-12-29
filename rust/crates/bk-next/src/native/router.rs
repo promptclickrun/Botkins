@@ -27,7 +27,7 @@ pub(super) const FAILED: &str = "Tool failed: ";
 #[derive(Clone)]
 enum Handler {
     Shell,
-    File,
+    File(Option<Arc<super::projection::History>>),
     Workspace(String, Option<Arc<Program>>),
     Mcp(Arc<super::mcp::Tool>),
     /// Nothing runs. The model is told why and can go on.
@@ -37,6 +37,7 @@ enum Handler {
 #[derive(Default)]
 pub(super) struct Router {
     pub(super) schemas: Vec<Value>,
+    servers: Vec<super::mcp::Server>,
     handlers: HashMap<String, Handler>,
 }
 
@@ -59,18 +60,51 @@ pub(crate) struct Program {
     handlers: HashMap<String, (String, Handler)>,
     external: std::sync::atomic::AtomicBool,
     /// What the last program came to, for the next one of this turn. It goes with the turn.
-    pub(crate) previous: std::sync::Mutex<Option<Arc<str>>>,
+    previous: std::sync::Mutex<Option<Previous>>,
+}
+
+struct Previous {
+    revision: u64,
+    stored: std::time::Instant,
+    value: Arc<str>,
 }
 
 impl Program {
+    /// A reduction is a turn-local convenience only. Expiration does not
+    /// interrupt the turn or make the underlying operation safe to repeat.
+    pub(crate) fn recall(&self, revision: u64) -> Arc<str> {
+        let mut saved = crate::host::lock(&self.previous);
+        if let Some(previous) = saved.as_ref()
+            && previous.revision == revision
+            && previous.stored.elapsed() < std::time::Duration::from_secs(300)
+        {
+            return previous.value.clone();
+        }
+        *saved = None;
+        Arc::default()
+    }
+
+    pub(crate) fn remember(&self, revision: u64, value: String) {
+        *crate::host::lock(&self.previous) = Some(Previous { revision, stored: std::time::Instant::now(), value: value.into() });
+    }
+
+    pub(crate) fn revoke(&self) {
+        *crate::host::lock(&self.previous) = None;
+    }
+
     /// Workspace and MCP grants can change independently of the folder. Never
     /// sign a reduction containing their results for local history replay.
     pub(crate) fn external_call(&self) {
         self.external.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
-    pub(crate) fn parallel(&self, name: &str) -> bool {
-        matches!(self.handlers.get(name), Some((real, Handler::File)) if NATIVE_READ_TOOLS.contains(&real.as_str()))
+    pub(crate) fn parallel(&self, name: &str, admission: Option<(&Session, &Spec)>) -> bool {
+        let Some((real, Handler::File(_))) = self.handlers.get(name) else { return false };
+        NATIVE_READ_TOOLS.contains(&real.as_str())
+            && admission.is_none_or(|(session, spec)| {
+                let planning = session.lock().plan_mode;
+                spec.plugin_hooks.is_empty() && !spec.sources_only && !planning && session.base_effect(spec, real) == Effect::Allow
+            })
     }
 
     pub(crate) async fn invoke(
@@ -89,7 +123,7 @@ impl Program {
         } else {
             format!("cm_{}", bk_base::uuid())
         };
-        if matches!(handler, Handler::Mcp(_)) || args["background"] == true {
+        if matches!(handler, Handler::Mcp(_)) || args["background"] == true || name == "read" && args.get("snapshot").is_some() {
             self.external_call();
         }
         let call = Call { provider_id: id.clone(), id, name: name.clone(), handler: handler.clone(), args, phase: None, after: None };
@@ -123,10 +157,10 @@ impl Router {
     pub(super) fn catalog(spec: &Spec, plan: bool, bridge: &str, tools: Vec<ToolCard>) -> Outcome<Self> {
         let local = super::local_schemas();
         let capacity = local.len() + tools.len();
-        let mut router = Self { schemas: Vec::with_capacity(capacity), handlers: HashMap::with_capacity(capacity) };
+        let mut router = Self { schemas: Vec::with_capacity(capacity), handlers: HashMap::with_capacity(capacity), servers: Vec::new() };
         for schema in local {
             if available(spec, plan, schema["name"].as_str().unwrap_or_default()) {
-                let handler = if schema["name"] == "shell" { Handler::Shell } else { Handler::File };
+                let handler = if schema["name"] == "shell" { Handler::Shell } else { Handler::File(None) };
                 router.add(schema.clone(), handler)?;
             }
         }
@@ -144,9 +178,61 @@ impl Router {
         Ok(router)
     }
 
-    pub(super) async fn discover(&mut self, session: &Arc<Session>, spec: &Spec, cancel: &CancellationToken) -> Outcome<()> {
-        for server in session.native_servers(spec, cancel).await {
-            for card in &server.tools {
+    pub(super) fn project_history(&mut self, session: &Session, spec: &Spec, input: &[Value], prompt: &str, access: Option<&str>) {
+        let Some(Handler::File(views)) = self.handlers.get_mut("read") else { return };
+        let Some(schema) = self.schemas.iter_mut().find(|s| s["name"] == "read") else { return };
+        let revision = {
+            let state = session.lock();
+            if state.plan_mode {
+                return;
+            }
+            let Some(turn) = state.live.turn.as_ref() else { return };
+            turn.steers.revision
+        };
+        if let Some(history) = super::projection::History::prepare(spec, input, prompt, access, revision) {
+            *views = Some(Arc::new(history));
+            schema["parameters"]["properties"]["snapshot"] = json!({"type":"string",
+                "description":"Optional handle from an earlier filtered read. With that same filePath only, show the saved result, never the current file."});
+        }
+    }
+
+    pub(super) fn projected(&self, session: &Session, body: &Value) -> Option<Value> {
+        let Handler::File(Some(history)) = self.handlers.get("read")? else { return None };
+        let revision = session.lock().live.turn.as_ref()?.steers.revision;
+        history.project(body, revision)
+    }
+
+    pub(super) async fn discover(&mut self, session: &Arc<Session>, spec: &Spec, scope: Option<(&str, &str)>, cancel: &CancellationToken) -> Outcome<usize> {
+        let servers = session.native_servers(spec, scope, cancel).await;
+        let hits = servers.iter().filter(|s| s.cached).count();
+        self.apply_servers(session, spec, &servers)?;
+        if scope.is_some() {
+            self.servers = servers
+        }
+        Ok(hits)
+    }
+
+    pub(super) async fn refresh(&mut self, session: &Session, spec: &Spec, cancel: &CancellationToken) -> Outcome<bool> {
+        let mut changed = false;
+        for server in &mut self.servers {
+            changed |= server.refresh(session, cancel).await?;
+        }
+        if !changed {
+            return Ok(false);
+        }
+        let mut next = Self::new(session, spec)?;
+        next.apply_servers(session, spec, &self.servers)?;
+        if crate::codemode_enabled(spec, session.lock().plan_mode) {
+            next.enforce_code_mode(&session.bridge)?;
+        }
+        next.servers = std::mem::take(&mut self.servers);
+        *self = next;
+        Ok(true)
+    }
+
+    fn apply_servers(&mut self, session: &Session, spec: &Spec, servers: &[super::mcp::Server]) -> Outcome<()> {
+        for server in servers {
+            for card in server.tools.iter() {
                 let Some(raw) = card["name"].as_str().filter(|name| !name.is_empty() && !name.chars().any(char::is_control)) else { continue };
                 let name = format!("{}_{}", server.name, raw.replace(|c: char| !c.is_ascii_alphanumeric() && c != '-', "_"));
                 if !available(spec, session.lock().plan_mode, &name) || session.base_effect(spec, &name) == Effect::Deny {
@@ -198,8 +284,11 @@ impl Router {
                 }
             }
             let description = schema["description"].as_str().unwrap_or_default().to_owned();
-            let local = matches!(handler, Handler::Shell | Handler::File);
+            let local = matches!(handler, Handler::Shell | Handler::File(_));
             program.tools.push(crate::codemode::ToolDef {
+                // The built-in file tools return a string. A server's input
+                // schema alone says nothing about its output.
+                output: (bk_base::experiments::enabled("rich-search") && matches!(handler, Handler::File(_))).then(|| json!({"type":"string"})),
                 name: key.clone(),
                 description: description.clone(),
                 input: if local { schema["parameters"].clone() } else { schema["parameters"].take() },
@@ -244,7 +333,7 @@ impl Router {
     }
 
     pub(super) fn local_allowed(&self, name: &str) -> bool {
-        matches!(self.handlers.get(name), Some(Handler::Shell | Handler::File))
+        matches!(self.handlers.get(name), Some(Handler::Shell | Handler::File(_)))
     }
 
     /// Why a tool isn't there, with the names that are: a wrong name is most often a near miss.
@@ -313,6 +402,33 @@ impl Router {
 }
 
 impl Call {
+    pub(super) fn discovery(&self) -> bool {
+        // The provider sees the bridge prefix. Group by the actual handler
+        // so an unrelated server using a similar name is never miscounted.
+        matches!(&self.handler, Handler::Workspace(tool,None) if matches!(tool.as_str(),"tool_search"|"tool_get"))
+    }
+    pub(super) fn dispatcher(&self) -> Option<&str> {
+        match &self.handler {
+            Handler::Workspace(tool, None) if tool == "tool_call" => Some(tool),
+            Handler::Workspace(tool, Some(_)) if tool == "execute" => Some(tool),
+            _ => None,
+        }
+    }
+
+    pub(super) fn file_read(&self) -> bool {
+        matches!(self.handler, Handler::File(_)) && NATIVE_READ_TOOLS.contains(&self.name.as_str())
+    }
+
+    pub(super) fn independent(&self, session: &Session, spec: &Spec) -> bool {
+        if !spec.plugin_hooks.is_empty() || spec.sources_only || session.lock().plan_mode {
+            return false;
+        }
+        match &self.handler {
+            Handler::File(_) => NATIVE_READ_TOOLS.contains(&self.name.as_str()) && session.base_effect(spec, &self.name) == Effect::Allow,
+            Handler::Workspace(name, None) => crate::codemode::independent(spec, name, &self.args),
+            _ => false,
+        }
+    }
     /// Only independent decisions may wait together. Commands still run
     /// in model order, with a fresh workspace check at the point of use.
     pub(super) fn can_review_together(&self) -> bool {
@@ -356,6 +472,11 @@ impl Call {
     }
 
     async fn run(&self, session: &Arc<Session>, host: &Arc<Host>, spec: &Spec, turn: &str, cancel: &CancellationToken, nested: bool) -> Result<String, String> {
+        if session.has_update() {
+            let output = format!("{FAILED}{}", super::admission::CHANGED);
+            session.lock().filtered.insert(format!("{}\0{output}", self.provider_id), output.clone());
+            return Err(output);
+        }
         if let Handler::Refused(why) = &self.handler {
             tracing::info!(tool = %bk_base::js::head(&self.name, 80), "a model's call was refused");
             let output = format!("{FAILED}{why}");
@@ -393,7 +514,7 @@ impl Call {
                 let mut event = json!({"id":self.id,"content":[{"type":"text","text":text}]});
                 if matches!(self.handler, Handler::Shell) && host.native_shells.pending(session, turn, &self.id) {
                     event["metadata"] = json!({"status":"running","shellID":self.id});
-                } else if !nested && matches!(self.handler, Handler::Shell | Handler::File) {
+                } else if !nested && matches!(self.handler, Handler::Shell | Handler::File(_)) {
                     // A program's intermediate output is not its public result.
                     super::recovery::record(session, spec, turn, &self.id, &self.name, &self.args, &text);
                 }
@@ -419,7 +540,11 @@ impl Call {
     }
 
     async fn local(&self, session: &Arc<Session>, host: &Arc<Host>, spec: &Spec, turn: &str, stop: &CancellationToken) -> Outcome<String> {
-        let denied = || Failure::new("The tool was not allowed.");
+        let pending = session.pending_action(&self.id, stop);
+        let denied = || Failure::new(if session.has_update() { super::admission::CHANGED } else { "The tool was not allowed." });
+        if pending.cancel.is_cancelled() {
+            return Err(denied());
+        }
         let name = self.name.as_str();
         let writes = files::changes(name);
         let action = if writes { "edit" } else { name };
@@ -434,6 +559,10 @@ impl Call {
         }
         if pre.input != self.args {
             return Err(Failure::new("A plugin changed the call. The original arguments were not executed."));
+        }
+        // Rebind and compare a cached schema before displaying an approval.
+        if let Handler::Mcp(tool) = &self.handler {
+            tool.prepare(session, &pending.cancel).await?;
         }
         let read = NATIVE_READ_TOOLS.contains(&name);
         // Even an earlier "all" grant must be checked against the current chat,
@@ -464,25 +593,36 @@ impl Call {
                 let mut state = session.lock();
                 crate::scrub::scrub_details(&session.ctx(&mut state).scrubber, &card)
             };
-            if !host.desk().allows(&session.id, turn, &card, stop).await {
+            if !host.desk().allows(&session.id, turn, &card, &pending.cancel).await {
                 return Err(denied());
             }
         }
         if let Some(earlier) = &self.after {
             tokio::select! {
                 () = earlier.cancelled() => {},
-                () = stop.cancelled() => return Err(denied()),
+                () = pending.cancel.cancelled() => return Err(denied()),
             }
         }
-        if !host.desk().on_record(&session.id, turn, &self.id, name, read, stop).await
+        if !host.desk().on_record(&session.id, turn, &self.id, name, read, &pending.cancel).await
             || session.stopped_or(stop)
             || !available(spec, session.lock().plan_mode, name)
         {
             return Err(denied());
         }
+        if let Handler::Mcp(tool) = &self.handler {
+            tool.prepare(session, &pending.cancel).await?;
+        }
+        if let Handler::File(Some(history)) = &self.handler
+            && self.args.get("snapshot").is_some()
+        {
+            session.workspace.validate_native(&session.id, Some(&history.access), &pending.cancel).await?;
+            let revision = pending.dispatch().map_err(Failure::new)?;
+            return history.expand(&self.args, revision);
+        }
+        pending.dispatch().map_err(Failure::new)?;
         match self.handler {
             Handler::Shell => shell::run(spec, host, session, &self.id, &self.args, stop.clone()).await,
-            Handler::File => files::run(session, Path::new(&spec.folder), name, &self.args, stop).await,
+            Handler::File(_) => files::run(session, Path::new(&spec.folder), name, &self.args, stop).await,
             Handler::Mcp(ref tool) => tool.run(session, &self.args, stop).await,
             Handler::Workspace(..) | Handler::Refused(_) => Err(denied()),
         }

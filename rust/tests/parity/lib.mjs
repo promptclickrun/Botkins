@@ -73,11 +73,21 @@ export function withEngine(root, engine = ENGINE, name = "opencode") {
  * Nothing leaves this computer: every address but its own goes to a proxy here that refuses it
  * (price tables, model lists and the like). Both hosts are told to use it.
  */
+// A host can be torn down while its offline proxy is refusing a CONNECT,
+// or while the tied lifetime pipe is still open. These two sockets carry no
+// task results. Keep transport errors on Link, the model and ctl observable.
+function closedPeer(error) {
+  if (error.code !== "ECONNRESET" && error.code !== "EPIPE") throw error;
+}
+
 let refusing;
 const offline = () =>
   (refusing ??= new Promise((done) => {
     const proxy = createServer((_request, response) => response.writeHead(403).end());
-    proxy.on("connect", (_request, socket) => socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"));
+    proxy.on("connect", (_request, socket) => {
+      socket.on("error", closedPeer);
+      socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
+    });
     proxy.listen(0, "127.0.0.1", () => {
       proxy.unref();
       const closed = "http://127.0.0.1:" + proxy.address().port;
@@ -251,6 +261,7 @@ export async function startRust({ env: asked = {}, folder, port: wanted = 0, pro
   let log = "";
   const start = () => {
     child = spawn(...command(["run", "--tied", "--link-port", String(wanted)]), { stdio: ["pipe", "ignore", "pipe"], env: own });
+    child.stdin.on("error", closedPeer);
     child.stderr.on("data", (chunk) => { log += chunk; });
   };
   const ctl = async (...args) => {
@@ -339,12 +350,15 @@ export function across(client, border) {
  * The phone, paired with a host. It keeps the parts it was sent, as the app does. `known` is a
  * pairing from before: the phone comes back with it, and pairs with nobody.
  */
-export async function phone(host, device = { name: "Parity phone", platform: "ios" }, known) {
+export async function phone(host, device = { name: "Parity phone", platform: "ios" }, known, observe) {
   const hosts = ["127.0.0.1:" + host.port];
   const pairing = known ? { ...known, hosts } : await pair(fetch, { ...parsePairingUrl(host.url), hosts }, device);
   const parts = {};
   const border = host.border;
-  const client = across(new LinkClient(pairing, { fetch, onParts: (next) => Object.assign(parts, border ? border.here(next) : next), onState() {} }), border);
+  const client = across(new LinkClient(pairing, { fetch, onParts: (next) => {
+    Object.assign(parts, border ? border.here(next) : next);
+    observe?.(parts, next);
+  }, onState() {} }), border);
   client.start();
   const until = async (check, what = "a change", ms = 10000) => {
     for (const end = Date.now() + ms * SLOW; ; await sleep(15)) {

@@ -70,6 +70,28 @@ fn rule(action: impl Into<String>, effect: Effect) -> Rule {
 }
 
 fn matches(pattern: &str, action: &str) -> bool {
+    if bk_base::experiments::enabled("literal-rules")
+        && let Some(found) = literal_match(pattern, action)
+    {
+        return found;
+    }
+    regex_match(pattern, action)
+}
+
+/// Built-in, bridge and server rules use literal names or one trailing
+/// wildcard. Keep the existing matcher for other shapes and newline handling.
+fn literal_match(pattern: &str, action: &str) -> Option<bool> {
+    if !pattern.contains('*') {
+        return Some(pattern == action);
+    }
+    let prefix = pattern.strip_suffix('*')?;
+    if prefix.contains('*') || action.contains('\n') {
+        return None;
+    }
+    Some(action.starts_with(prefix))
+}
+
+fn regex_match(pattern: &str, action: &str) -> bool {
     let source = format!("^{}$", pattern.split('*').map(regex::escape).collect::<Vec<_>>().join(".*"));
     jsre::pattern(&source, false).is_match(action)
 }
@@ -232,6 +254,21 @@ mod tests {
         assert_eq!(all.base_effect("opencode_sessions"), Effect::Deny);
         assert_eq!(all.base_effect("botkins-bbbbbbbbbbbbbbbb_read"), Effect::Deny);
         assert_eq!(all.base_effect("botkins-aaaaaaaaaaaaaaaa_read"), Effect::Allow);
+    }
+
+    #[test]
+    fn common_rules_match_the_existing_decision_including_escaped_names_and_fallthroughs() {
+        let names =
+            ["", "git", "git_", "git_hub_push", "git_☀", "git_\n", "git_\r", "g.it+[]$", r"g\d", "g.你好", "botkins-bridge_1", "opencode_", "file", "✶"];
+        for pattern in names.into_iter().chain(["*", "git_*", "botkins-*", "opencode_*", "g.*", r"g\d*", "git**", "g*t*", "*file", "✶*"]) {
+            for name in names {
+                let slow = regex_match(pattern, name);
+                assert_eq!(literal_match(pattern, name).unwrap_or(slow), slow, "{pattern:?} against {name:?}");
+            }
+        }
+        for pattern in ["g*t", "g**", "file*x*", "git*push"] {
+            assert_eq!(literal_match(pattern, "git"), None);
+        }
     }
 
     #[test]

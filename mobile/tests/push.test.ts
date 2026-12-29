@@ -1226,17 +1226,24 @@ test("routine notification targets route pushes to exact people and devices, sup
       cadence: { kind: "daily", time: "09:00" },
       notifyTargets: { people: [sarah.memberId] },
     });
+    // Only a person's own turns appear on the card. Flush the initial demo
+    // state and give the owner a specific active chat alongside the routine.
+    link.push.look();
     sent.length = 0;
+    backend.state.runs.unshift({ id: "owner-working", chatId: "chat-blog", time: Date.now(), status: "Working", steps: [] });
+    backend.state.streams["chat-blog"] = "Working";
+    backend.changed();
     await call("runRoutine", routineId);
     await until(() => sent.some((item) => item.type === "alert" && item.token === SARAH_TOKEN), "Sarah alert");
-    // The Live Activity and alert use separate delivery paths. Allow both to settle before
-    // checking that no other phone received an alert, including on a busy CI runner.
-    await until(() => sent.some((item) => item.token === ACTIVITY), "the owner's Live Activity");
+    const liveRows = () => sent
+      .filter((item) => item.token === ACTIVITY && item.payload.aps.event === "update")
+      .flatMap((item) => item.payload.aps["content-state"]?.chats ?? []);
+    await until(() => liveRows().some((row) => row.id === "chat-blog" && row.phase === "working"), "the owner's active chat");
     await delay(250);
     const alerts1 = sent.filter((item) => item.type === "alert");
     assert.deepEqual(alerts1.map((a) => a.token), [SARAH_TOKEN], "only Sarah's phone gets the routine alert");
     assert.equal(unseal(sarah.pairing, alerts1[0].payload.b).k, "routine");
-    assert.ok(sent.some((item) => item.token === ACTIVITY), "Live Activity on owner's phone still updated");
+    assert.ok(!liveRows().some((row) => row.id === routineId), "the scheduled routine stays off the owner's Live Activity");
 
     // 2. Device-only targeting: only Owner iPad gets the alert (not Owner's primary phone or Sarah).
     await call("updateRoutine", routineId, { notifyTargets: { devices: [owner2Paired.deviceId] } });

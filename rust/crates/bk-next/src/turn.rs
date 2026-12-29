@@ -52,6 +52,10 @@ pub struct Call {
 /// Messages added to the turn while it runs.
 #[derive(Debug, Default)]
 pub struct Steers {
+    pub(crate) revision: u64,
+    /// Cancelled on steering. Replaced only after that update is in model input.
+    pub(crate) changed: CancellationToken,
+    pub(crate) approvals: HashMap<String, CancellationToken>,
     /// The next native generation includes a steer the workspace must first save.
     pub(crate) checkpoint: bool,
     /// Proof of the exact direct messages accepted by a named worker, never their text.
@@ -79,6 +83,10 @@ pub struct Shells {
     pub(crate) results: Vec<(String, &'static str, String)>,
     pub launched: HashSet<String>,
     pub running: HashSet<String>,
+    /// Only admitted, explicitly scoped native jobs. Omitted declarations
+    /// continue to use the existing plan and wording checks.
+    pub(crate) required: Vec<String>,
+    pub(crate) detached: HashSet<String>,
     /// What each of them runs.
     pub commands: HashMap<String, String>,
     /// Those that were meant to be waited for and ran out of the tool's time.
@@ -143,6 +151,9 @@ pub struct Turn {
     pub intent: String,
     pub usage: Used,
     pub requests: Vec<Value>,
+    pub(crate) measurements: Option<Box<bk_proto::outcome::Measurements>>,
+    pub(crate) measure_from: Option<Instant>,
+    pub(crate) request_offset: u64,
     pub resolved_model: Option<String>,
     pub usage_emitted: bool,
     pub reported_context: bool,
@@ -181,6 +192,9 @@ impl Turn {
             intent: String::new(),
             usage: Used::default(),
             requests: Vec::new(),
+            measurements: None,
+            measure_from: None,
+            request_offset: 0,
             resolved_model: None,
             usage_emitted: false,
             reported_context: false,
@@ -208,25 +222,32 @@ impl Turn {
         }
     }
 
+    pub(crate) fn required_jobs(&self) -> bool {
+        self.shells.required.iter().any(|id| self.shells.running.contains(id))
+    }
+
     pub fn awaits_shell(&self, reply: &str, plan_rows: &Value) -> bool {
         self.shell_wait(reply, plan_rows).is_some()
     }
 
     fn shell_wait(&self, reply: &str, plan_rows: &Value) -> Option<ShellWait> {
-        if self.shells.running.is_empty() || keep_moving::asks_user(reply) {
+        let required = self.required_jobs();
+        if !required && (self.shells.running.is_subset(&self.shells.detached) || keep_moving::asks_user(reply)) {
             return None;
         }
         if reply.trim().is_empty() || keep_moving::is_silent(reply) {
             return Some(ShellWait::Pending);
         }
-        // A command moved to the background by a steer can also owe a result.
-        // Keep its progress report in work even when waiting was mandatory.
-        if keep_moving::names_next_step(reply)
-            || keep_moving::awaits_command(reply, self.shells.running.iter().filter_map(|shell| self.shells.commands.get(shell)).map(String::as_str))
-        {
+        // An explicit progress update stays in work even when the result is required.
+        if self.names_wait(reply) {
             return Some(ShellWait::Progress);
         }
-        (!self.shells.foreground_timeouts.is_empty() || !keep_moving::open_steps(plan_rows).is_empty()).then_some(ShellWait::Pending)
+        (required || !self.shells.foreground_timeouts.is_empty() || !keep_moving::open_steps(plan_rows).is_empty()).then_some(ShellWait::Pending)
+    }
+
+    fn names_wait(&self, reply: &str) -> bool {
+        keep_moving::names_next_step(reply)
+            || keep_moving::awaits_command(reply, self.shells.running.iter().filter_map(|shell| self.shells.commands.get(shell)).map(String::as_str))
     }
 }
 
@@ -258,6 +279,7 @@ pub enum After {
 #[derive(Clone, Debug)]
 pub struct Held {
     pub text: String,
+    pub message_id: Option<String>,
     pub tool_call: Option<String>,
     pub agent: Option<String>,
 }
@@ -310,7 +332,7 @@ impl Live {
             if kept.is_empty() {
                 self.streams.remove(&key);
             } else {
-                self.streams.insert(key, Held { text: kept, tool_call, agent: agent.clone() });
+                self.streams.insert(key, Held { text: kept, message_id: data["messageId"].as_str().map(str::to_owned), tool_call, agent: agent.clone() });
             }
             if !shown.is_empty() {
                 let mut clean = scrub_details(&ctx.scrubber, &data);
@@ -332,6 +354,14 @@ impl Live {
         self.tell(ctx, kind, clean, id, agent);
     }
 
+    /// Only the typed, content-free numeric measurements go directly to the
+    /// local timing channel. Avoid a second traversal of up to 1,000 rows.
+    pub(crate) fn emit_measurements(&mut self, ctx: &Ctx) {
+        if let Some(trace) = self.turn.as_mut().and_then(|turn| turn.measurements.take()) {
+            self.tell(ctx, "turn.timing", json!({"attempts":trace}), None, None);
+        }
+    }
+
     fn tell(&self, ctx: &Ctx, kind: &str, data: Value, id: Option<String>, agent: Option<String>) {
         ctx.workspace.event(Told { session_id: ctx.session.clone(), turn: self.last_turn.clone(), kind: kind.to_owned(), data, id, agent_id: agent });
     }
@@ -347,7 +377,13 @@ impl Live {
             let text = ctx.scrubber.replace(&held.text);
             match held.tool_call {
                 Some(call) => self.tell(ctx, "tool.shell_output", json!({"toolCallId": call, "text": text}), None, held.agent),
-                None => self.tell(ctx, "assistant.message_delta", json!({"deltaContent": text}), None, held.agent),
+                None => {
+                    let mut delta = json!({"deltaContent": text});
+                    if let Some(id) = held.message_id {
+                        delta["messageId"] = id.into();
+                    }
+                    self.tell(ctx, "assistant.message_delta", delta, None, held.agent);
+                }
             }
         }
     }
@@ -409,9 +445,11 @@ impl Live {
             return;
         }
         turn.shells.foreground_timeouts.remove(shell);
-        let none_left = turn.shells.running.is_empty();
-        let was_waiting = std::mem::take(&mut turn.shells.waiting);
-        if none_left {
+        turn.shells.required.retain(|id| id != shell);
+        let detached = turn.shells.detached.remove(shell);
+        let none_left = turn.shells.running.is_subset(&turn.shells.detached);
+        let was_waiting = !detached && !turn.required_jobs() && std::mem::take(&mut turn.shells.waiting);
+        if none_left && !detached {
             self.emit(ctx, "session.background_resumed", json!({}), None, None);
         }
         if was_waiting {
@@ -436,13 +474,13 @@ impl Live {
             return;
         }
         let last = turn.text.last().cloned().unwrap_or_default();
-        if turn.goal.is_none()
+        if (turn.goal.is_none() || turn.required_jobs())
             && !turn.interrupted
             && !turn.cancel.is_cancelled()
             && turn.stop_reason != Some("interrupted")
             && let Some(reason) = turn.shell_wait(&last, &ctx.plan_rows)
         {
-            let count = turn.shells.running.len();
+            let count = turn.shells.running.difference(&turn.shells.detached).count();
             if !turn.shells.waiting {
                 self.flush_all(ctx);
                 let mut wait = json!({"count": count});
@@ -450,6 +488,7 @@ impl Live {
                     wait["phase"] = json!(phase);
                 } else if matches!(reason, ShellWait::Progress) {
                     wait["progress"] = json!(true);
+                    wait["progressOnly"] = json!(true);
                 }
                 self.emit(ctx, "session.background_wait", wait, None, None);
                 if let Some(turn) = self.turn.as_mut() {
@@ -609,7 +648,11 @@ impl Live {
                     turn.any = true;
                 }
                 if !more.is_empty() {
-                    self.emit(ctx, "assistant.message_delta", json!({"deltaContent": more}), None, agent);
+                    let mut delta = json!({"deltaContent": more});
+                    if let Some(id) = data.get("messageId") {
+                        delta["messageId"] = id.clone();
+                    }
+                    self.emit(ctx, "assistant.message_delta", delta, None, agent);
                 }
             }
             "session.text.ended" => {
@@ -688,7 +731,7 @@ impl Live {
                     turn.finish = Some(finish.to_owned());
                 }
                 if self.turn.is_some() && data.get("tokens").is_some() {
-                    self.add_step_usage(ctx, data, child);
+                    self.add_step_usage(ctx, data, child, false);
                 }
                 if kind == "session.step.failed" && !child {
                     let failure = message();
@@ -881,7 +924,18 @@ impl Live {
 
     /// One step's usage, added to the turn: its tokens, and from the provider's own usage record the
     /// 1-hour part of the cache writes and the model that really answered, when it said them.
-    fn add_step_usage(&mut self, ctx: &Ctx, data: &Value, child: bool) {
+    pub(crate) fn add_step_usage(&mut self, ctx: &Ctx, data: &Value, child: bool, rejected: bool) {
+        // Stream bounded blocks to the existing ledger. It prices each row before
+        // folding excess rows. Dropping row 1001 here used to lose its charge.
+        if self.turn.as_ref().is_some_and(|turn| turn.requests.len() == 1000) {
+            self.emit_usage(ctx);
+            if let Some(turn) = self.turn.as_mut() {
+                turn.request_offset += turn.requests.len() as u64;
+                turn.requests.clear();
+                turn.usage = Used::default();
+                turn.usage_emitted = false;
+            }
+        }
         let tokens = data.get("tokens").cloned().unwrap_or(Value::Null);
         let number = |pointer: &str| tokens.pointer(pointer).and_then(Value::as_f64).unwrap_or_default().max(0.0) as u64;
         let input = number("/input");
@@ -900,7 +954,7 @@ impl Live {
         };
         let write_5m = if said.cache_write_5m > 0 { said.cache_write_5m.min(cache_write) } else { 0 };
         let Some(turn) = self.turn.as_mut() else { return };
-        if turn.requests.len() < 1000 {
+        {
             let mut request = usage_data(input, output, cache_read, cache_write, write_1h, write_5m);
             request.insert("model".into(), json!(ctx.model));
             if let Some(resolved) = &said.resolved_model {
@@ -921,7 +975,7 @@ impl Live {
         if !child && let Some(resolved) = said.resolved_model {
             turn.resolved_model = Some(resolved);
         }
-        if !child {
+        if !child && !rejected {
             let cache = turn.meter.as_mut().filter(|_| tokens.is_object()).map(|meter| meter.step(&tokens, write_1h, bk_base::now_ms().max(0) as u64));
             self.report_context(ctx, &tokens, cache);
         }
@@ -976,7 +1030,7 @@ impl Live {
     pub fn emit_usage(&mut self, ctx: &Ctx) {
         let Some(turn) = self.turn.as_mut() else { return };
         let usage = &turn.usage;
-        if turn.usage_emitted || usage.input + usage.output + usage.cache_read == 0 {
+        if turn.usage_emitted || turn.requests.is_empty() && usage.input + usage.output + usage.cache_read + usage.cache_write == 0 {
             return;
         }
         turn.usage_emitted = true;
@@ -987,6 +1041,9 @@ impl Live {
         data.insert("model".into(), json!(ctx.model));
         if let Some(resolved) = &turn.resolved_model {
             data.insert("resolvedModel".into(), json!(resolved));
+        }
+        if turn.request_offset > 0 {
+            data.insert("requestOffset".into(), json!(turn.request_offset));
         }
         if !turn.requests.is_empty() {
             data.insert("requests".into(), Value::Array(turn.requests.clone()));
