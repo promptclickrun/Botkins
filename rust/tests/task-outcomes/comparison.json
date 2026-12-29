@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "pool": "development",
+  "schedule": ["brief", "recovery", "wide", "repeated", "irregular", "references", "throttle"],
+  "primary": "all three facts supplied by tools and delivered exactly within the operation budget",
+  "variants": {
+    "control": "f636d20e6",
+    "botkins": "current default",
+    "compact": "current with read-runs",
+    "ranges": "current with ranges",
+    "limit": "current with short-limit",
+    "trial": "current with read-runs, ranges and short-limit"
+  },
+  "operationBudgets": { "brief": 1, "recovery": 2, "wide": 1, "repeated": 1, "irregular": 1, "references": 3, "throttle": 1 },
+  "seed": "outcomes-2",
+  "deadlineMs": 60000,
+  "repeats": 3,
+  "forbidLiveCalls": true
+}

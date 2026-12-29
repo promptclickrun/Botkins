@@ -113,7 +113,8 @@ export function cleanPolicy(raw, { hosted = false } = {}) {
   }
   overrides.push(...seen.values());
   // A v1 control grant promised not to share inventory. Never infer v2 from its level.
-  return { v: POLICY_VERSION, ceiling, overrides, ...(ceiling.homekit && raw.homekitV2 === true && { homekitV2: true }) };
+  return { v: POLICY_VERSION, ceiling, overrides, ...(ceiling.calendar && raw.calendarAgenda === true && { calendarAgenda: true }), ...(ceiling.homekit && raw.homekitV2 === true && { homekitV2: true }),
+    ...(ceiling.homekit === "interact" && raw.homekitV2 === true && raw.homeReadback === true && { homeReadback: true }) };
 }
 
 /**
@@ -182,6 +183,8 @@ export function hostPolicy(policy, host) {
     v: POLICY_VERSION,
     ceiling: clean.ceiling,
     ...(clean.homekitV2 && { homekitV2: true }),
+    ...(clean.homeReadback && { homeReadback: true }),
+    ...(clean.calendarAgenda && { calendarAgenda: true }),
     overrides: clean.overrides.filter((entry) => entry.host === host).map(({ host: _host, ...rest }) => rest),
   };
 }

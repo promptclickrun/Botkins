@@ -583,7 +583,8 @@ impl Upstream {
                 }
             }
             params.put("name", name);
-            let answer = self.request(&link, link.conn.call_tool(params, &how)).await?;
+            let request = self.request(&link, link.conn.call_tool(params, &how));
+            let answer = crate::dispatch::issue(alive, request).await?;
             if tracked && let Some(tracking) = tracking {
                 let receipt = tracking.accept(answer).map_err(Fault::Plain)?;
                 tracking.settle().await;

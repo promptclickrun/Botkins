@@ -1013,7 +1013,7 @@ impl AgentSession for Session {
             if !self.desk.on_record(&self.id, &turn, call_id.as_deref().unwrap_or_default(), &call.tool, false, &cancel).await {
                 return Err(Failure::new("Botkins couldn't note that this was about to run, so it didn't."));
             }
-            self.desk.workspace.tool(&self.id, Some(&turn), call_id.as_deref().unwrap_or(&call.call_id), &call.tool, &call.input, &cancel).await
+            self.desk.workspace.tool(&self.id, Some(&turn), call_id.as_deref().unwrap_or(&call.call_id), &call.tool, &call.input, &cancel, None).await
         };
         tokio::select! {
             biased;

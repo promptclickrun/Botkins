@@ -88,6 +88,39 @@ fn sends_email(slug: &str) -> bool {
     is_composio_email_send_tool(&Value::from(slug))
 }
 
+pub(crate) fn contains_email(name: &str, args: &Value) -> bool {
+    sends_email(name)
+        || (raw_mcp_operation_name(Some(name), None).eq_ignore_ascii_case("COMPOSIO_MULTI_EXECUTE_TOOL")
+            && args.list("tools").iter().any(|item| sends_email(&slug_of(item))))
+}
+
+fn batch_email(item: &Value) -> Option<(String, &Value)> {
+    let slug = slug_of(item);
+    if !sends_email(&slug) {
+        return None;
+    }
+    let args = ["arguments", "args", "input"].iter().map(|key| item.at(key)).find(|v| !v.is_null()).unwrap_or(&Value::Null);
+    Some((slug, args))
+}
+
+/// A send inside a batch is still the same effect when proposed again
+/// outside it. Changing another batch entry cannot erase the first send.
+pub(crate) fn changes<'a>(name: &str, args: &'a Value) -> Vec<(String, &'a Value)> {
+    let operation = raw_mcp_operation_name(Some(name), None);
+    if operation.eq_ignore_ascii_case("COMPOSIO_MULTI_EXECUTE_TOOL") {
+        let emails = args.list("tools").iter().filter_map(batch_email).map(|(slug, values)| (slug.to_ascii_uppercase(), values)).collect::<Vec<_>>();
+        if !emails.is_empty() {
+            return emails;
+        }
+    }
+    vec![(if sends_email(name) { operation.to_ascii_uppercase() } else { name.to_owned() }, args)]
+}
+
+pub(crate) fn mail_review(server: &Server, args: &Value) -> Result<bk_secure::himalaya::MessageReview> {
+    let allows = allows_of(&server.row.list("args").iter().map(js::string).collect::<Vec<_>>());
+    himalaya_message_review(args, allows.organize)
+}
+
 impl Call<'_> {
     /// Approves what this call would send. Nothing when it sends no email, or this host keeps no rules for recipients:
     /// the ordinary approval applies.
@@ -111,12 +144,9 @@ impl Call<'_> {
         let batch = self.args.at("tools").as_array().map(Vec::as_slice).unwrap_or_default();
         let mut sends = Vec::new();
         for item in batch {
-            let slug = slug_of(item);
-            if !sends_email(&slug) {
-                continue;
-            }
+            let Some((slug, inner)) = batch_email(item) else { continue };
             let none = json!({});
-            let inner = ["arguments", "args", "input"].iter().map(|key| item.at(key)).find(|value| !value.is_null()).unwrap_or(&none);
+            let inner = if inner.is_null() { &none } else { inner };
             let label = format!("{server} / {slug}");
             let send = self.composio(&slug, inner, format!("Send email via {server} ({slug})?"), &label);
             let Some(decision) = self.ask(&send, &format!("The person didn't allow {label}.")).await? else { return Ok(None) };
@@ -142,7 +172,7 @@ impl Call<'_> {
         let toolkit = composio_toolkit_from_slug(Some(slug), None);
         let toolkit = if toolkit.is_empty() { "email" } else { toolkit.as_str() };
         json!({"connector": format!("composio:{toolkit}"), "args": args, "account": grant_account(&self.server.id, args),
-            "title": title, "label": label, "preview": (self.preview)(args), "allowAngleBracket": true})
+            "title": title, "label": label, "preview": (self.preview)(args), "allowAngleBracket": true, "recheckGrants":true})
     }
 
     /// The decision of an allowed send; nothing when there are no rules for recipients here.
@@ -175,8 +205,7 @@ impl Call<'_> {
         }
         let account = himalaya_send_account(self.ws.dir(), &self.server.row).filter(|account| self.connected == Some(account.key.as_str()));
         let Some(account) = account else { return Err(Error::new(ACCOUNT_CHANGED)) };
-        let allows = allows_of(&self.server.row.list("args").iter().map(js::string).collect::<Vec<_>>());
-        let review = himalaya_message_review(self.args, allows.organize)?;
+        let review = mail_review(self.server, self.args)?;
         let detail = format!("Account: {} ({})\n{}", account.email, account.smtp, review.detail);
         if self.hub.scrub_for(Some(self.server))(&detail) != detail {
             return Err(Error::new("This mail contains a saved credential and cannot be sent."));
@@ -202,6 +231,18 @@ mod tests {
         credentials::Memory,
         feature::{Options, install_with},
     };
+
+    #[test]
+    fn changing_the_wrapper_does_not_change_the_send() {
+        let body = json!({"to":"a@example.com","subject":"Hi","body":"hello"});
+        let wrapped = json!({"tools":[{"tool_slug":"GMAIL_FETCH_EMAILS","arguments":{}},{"name":"GMAIL_SEND_EMAIL","args":body}]});
+        let twice = json!({"tools":[{"toolSlug":"GMAIL_SEND_EMAIL","input":body},{"slug":"GMAIL_SEND_EMAIL","arguments":body}]});
+        let direct = changes("GMAIL_SEND_EMAIL", &body);
+        assert_eq!(direct, changes("COMPOSIO_MULTI_EXECUTE_TOOL", &wrapped));
+        assert_eq!(changes("COMPOSIO_MULTI_EXECUTE_TOOL", &twice), [direct.clone(), direct].concat());
+        assert!(contains_email("COMPOSIO_MULTI_EXECUTE_TOOL", &twice));
+        assert!(!contains_email("GMAIL_FETCH_EMAILS", &body));
+    }
 
     /// Allows every send but one to "no@example.com", and keeps what it was asked.
     #[derive(Default)]

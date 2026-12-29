@@ -163,7 +163,9 @@ export async function openBotPage(page, name) {
     await openBot(page, name);
     await page.locator(".face-head-avatar").click();
   }
-  await page.locator(".face-profile").getByRole("button", { name: "Bot page", exact: true }).click();
+  // In a wide chat the same profile opens in the work pane. Only the
+  // standalone sheet has a .face-profile dialog around these actions.
+  await page.locator(".face-profile-doors").getByRole("button", { name: "Bot page", exact: true }).click();
   await page.getByRole("region", { name, exact: true }).waitFor();
 }
 

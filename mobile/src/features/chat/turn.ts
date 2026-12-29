@@ -16,6 +16,7 @@
 // its one action sits above Ripple (LiveSegment.tsx): the chat shows only the newest thought as it
 // streams, then the reply. No step, helper or crew is a row of its own in the chat; the turn's
 // activity has every one.
+import { answerStart, replayedPart, sameAnswer } from "../../../../desktop/src/shared/answerParts";
 import { isSilentMessage } from "../../../link-host/silent-reply.mjs";
 import { a2uiPromptKind } from "../../../link-host/a2ui-prompt.mjs";
 import type { McpAppCard, Message, PanePanel, Reasoning, Run, Step, Subagent } from "@/link/types";
@@ -69,6 +70,8 @@ export type Item =
       run?: Run;
       /** The run's last reply: its cards go under it. */
       end: boolean;
+      /** Earliest visible row sharing this answer, in the whole chat. */
+      answerFrom?: number;
       /** The newest message in the chat. */
       latest: boolean;
       /** This user message is a quiet answer receipt ("You answered · Allow once"). */
@@ -163,6 +166,8 @@ export type TimelineInput = {
 };
 
 export type MessageOwnership = {
+  repeats?: ReadonlySet<number>;
+  savedParts?: ReadonlyMap<string, string>;
   owners: (string | undefined)[];
   byRun: Map<string, number[]>;
 };
@@ -183,18 +188,35 @@ export function isA2uiProtocolPrompt(message: Pick<Message, "role" | "text">): b
 export function indexMessageOwnership(messages: Message[]): MessageOwnership {
   const owners: (string | undefined)[] = [];
   const byRun = new Map<string, number[]>();
+  const repeated = replayedPart();
+  let repeats: Set<number> | undefined;
+  let savedParts: Map<string, string> | undefined;
   messages.forEach((message, index) => {
     const owner = isVoiceTranscriptInterim(message) ? undefined : (personOf(message) ?? message.runId);
     owners.push(owner);
     if (!owner || isSilentMessage(message)) return;
+    if (message.role === "assistant" && message.segmentId && message.answerId) {
+      (savedParts ??= new Map()).set(message.segmentId, message.answerId);
+    }
+    if (repeated(message)) {
+      (repeats ??= new Set()).add(index);
+      return;
+    }
     const indices = byRun.get(owner);
     if (indices) indices.push(index);
     else byRun.set(owner, [index]);
   });
-  return { owners, byRun };
+  return { owners, byRun, ...(repeats && { repeats }), ...(savedParts && { savedParts }) };
 }
 
-export type LiveBody = { stream: string; thinking: string } | undefined;
+export type LiveBody = { stream: string; thinking: string; answerId?: string; segmentId?: string } | undefined;
+
+/** A delayed stream clear can follow its saved page. Show the part once.
+ * The check uses the page index, never the growing text or the time. */
+export function pendingStream(ownership: MessageOwnership, body: LiveBody) {
+  return typeof body?.stream === "string" &&
+    (!body.answerId || !body.segmentId || ownership.savedParts?.get(body.segmentId) !== body.answerId);
+}
 
 type MaybeRun = Run | null | undefined;
 
@@ -465,7 +487,8 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const message = legacyVoice ? { ...raw, interim: undefined, runId: undefined } : raw;
     const receipt = isAnswerReceipt(message, index > 0 ? messages[index - 1] : scope?.before) || undefined;
     const externalReply = message.role === "assistant" && externalTurn(message.runId);
-    return { kind: "message", key: "m" + (from + index), message, index: from + index, run: legacyVoice ? undefined : runOf(message.runId), end: false, latest: ends && index === messages.length - 1, ...(receipt && { receipt }), ...(externalReply && { externalReply }), ...more };
+    const first = more.end && message.answerId ? answerStart(messages, index) : index;
+    return { kind: "message", key: "m" + (from + index), message, index: from + index, run: legacyVoice ? undefined : runOf(message.runId), end: false, latest: ends && index === messages.length - 1, ...(receipt && { receipt }), ...(externalReply && { externalReply }), ...(first < index && { answerFrom: from + first }), ...more };
   };
   const surfacedInterimItem = (
     index: number,
@@ -554,7 +577,12 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const allReplies = isLive || said.some((i) => messages[i].role !== "command") ? said.filter((i) => messages[i].role !== "command") : said;
     // A run the computer kept going has a reply for each turn. Those before the last are drawn where they came
     // (all of them while it runs: the live text is the next one), and the last is the run's reply.
-    const early = run?.continued && !group ? (isLive ? allReplies : allReplies.slice(0, -1)) : [];
+    let head = allReplies.length - 1;
+    if (run?.continued && !group && !isLive && head > 0) {
+      const first = answerStart(messages, allReplies[head]);
+      while (head > 0 && allReplies[head - 1] >= first) head--;
+    }
+    const early = run?.continued && !group ? (isLive ? allReplies : allReplies.slice(0, head)) : [];
     const replies = allReplies.filter((i) => !early.includes(i));
     const inside = mine.filter((i) => i !== start && !replies.includes(i));
     const kept = (): Item[] => (run && keptLine(run) ? [{ kind: "kept", key: "k" + run.id, run, line: keptLine(run) as string }] : []);
@@ -810,7 +838,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
   const seenRunIds = new Set<string>();
   for (let i = 0; i < messages.length; i++) {
     const owner = owners[i];
-    if (!owner) continue;
+    if (!owner || ownership.repeats?.has(i)) continue;
     lastIndexByRun.set(owner, i);
     if (!seenRunIds.has(owner)) {
       seenRunIds.add(owner);
@@ -850,7 +878,7 @@ export function chatTimeline(input: TimelineInput): Item[] {
     const owner = owners[i];
     const run = runOf(owner);
     if (!owner || !run) {
-      if (!isA2uiProtocolPrompt(messages[i]) && !isSilentMessage(messages[i])) {
+      if (!ownership.repeats?.has(i) && !isA2uiProtocolPrompt(messages[i]) && !isSilentMessage(messages[i])) {
         if (messages[i].interim && !isVoiceTranscriptInterim(messages[i])) {
           const showInline = Boolean(showUpdates && clean(messages[i].text));
           if (showInline) items.push({ kind: "text", key: "i" + (from + i), text: clean(messages[i].text) });
@@ -931,7 +959,15 @@ export function inlineFinishedFolds(items: Item[]): Item[] {
     if (item.kind === "fold") {
       const prev = out.at(-1);
       if (prev && prev.kind === "message" && prev.end && prev.message.role === "assistant" && prev.run?.id === item.run.id) {
-        out[out.length - 1] = { ...prev, fold: item };
+        let head = out.length - 1;
+        while (head > 0) {
+          const earlier = out[head - 1];
+          if (earlier.kind !== "message" || !sameAnswer(earlier.message, prev.message)) break;
+          if (prev.answerFrom === undefined ? earlier.index + (out.length - head) !== prev.index : earlier.index < prev.answerFrom) break;
+          head--;
+        }
+        const first = out[head];
+        if (first.kind === "message") out[head] = { ...first, fold: item };
         continue;
       }
     }

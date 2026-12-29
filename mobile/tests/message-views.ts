@@ -3,7 +3,7 @@ import { createContext } from "react";
 import { replyTagRun } from "../src/features/chat/turn";
 import { phoneModule } from "./render-phone";
 
-export function messageViews(imports: Record<string, unknown>) {
+export function messageViews(imports: Record<string, unknown>, platform: "ios" | "android" = "ios") {
   return phoneModule("../src/features/chat/Messages", {
     "./AnswerText": { AnswerText: "Markdown" },
     "./feedLook": { useFeedLook: () => ({ rich: true, chatBotId: "agent" }), useFeedWidth: () => 300 }, "./ChatPeopleLook": { useChatPeople: () => ({}) },
@@ -17,5 +17,5 @@ export function messageViews(imports: Record<string, unknown>) {
     "./IncomingAgentMessage": {}, "./TaskMessageCard": {}, "@/features/projects/ProjectResultCard": {}, "./PersonBadge": {}, "./personLook": {}, "./selecting": { useSelecting: () => false },
     "./fold": { runActivityMenuSummary: () => null }, "./FoldRow": {}, "./turn": { replyTagRun }, "./WorkRows": {}, "@/ui/LinkHold": {}, "@/ui/HtmlFrame": {}, "./messageReminder": {}, "./messageExport": {}, "./messageMenuOpen": {},
     ...imports,
-  });
+  }, platform);
 }

@@ -5,12 +5,12 @@
 // It seeds a workspace with N chats of one bot (a few pinned, some unread and a few group chats, M
 // messages each) and measures, on that bot's page:
 //   - elements and chat rows in the DOM;
-//   - time from the click on its door in the profile to the list's first row painted, and to its last row mounted;
+//   - time from the click on All threads to the first row and to the last row of the initial page;
 //   - while a script scrolls the list for five seconds: the frame intervals (median, p95, worst,
 //     share over 20 ms) and the long tasks;
 //   - for P simulated publishes of each kind (a message added to another chat; a thinking delta in
 //     another chat; a step added to another chat's turn): the renderer's main-thread time each takes
-//     (Chrome's TaskDuration, less the same wait with nothing sent) and how many list rows rendered.
+//     (Chrome's TaskDuration, also shown less the same wait with nothing sent) and how many list rows rendered.
 // The publishes are sent the way the main process sends them (desktop/window-push.mjs): "changed"
 // with a whole state, "changed-hot" with only the live parts (a thinking delta: the thinking text and
 // the run's thinking block, each as an append; until 2026-12-09 the run's fields went whole). Their `seq` is far above the main
@@ -19,8 +19,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron } from "@playwright/test";
-import { atHome, goHome, home } from "./welcome-helper.mjs";
+import { atHome, home, openBotPage } from "./welcome-helper.mjs";
 import { seedApp } from "./starter.mjs";
+import { benchStart } from "./perf-updates.mjs";
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => {
@@ -164,9 +165,10 @@ function scrollFrames(listSelector, ms = 5000) {
 const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 0)))));
 
 // The bench's base state lives in the main process, so a publish does not cross from Node each time.
-let seq = 2e9;
+let seq = 0;
 async function base(otherChatId) {
   const snap = await page.evaluate(() => window.botkins.snapshot());
+  seq = benchStart(snap, seq);
   await app.evaluate((_, { snap, otherChatId }) => {
     globalThis.__bench = { snap, otherChatId };
   }, { snap, otherChatId });
@@ -188,7 +190,7 @@ async function idleCost(n) {
 }
 
 /** P publishes of one kind: what each costs the renderer, and how many list rows rendered. */
-async function publishes(kind) {
+async function publishes(kind, visibleId) {
   // A clean base each time: the snapshot as the window has it.
   await sendWhole(null);
   await settle();
@@ -244,10 +246,21 @@ async function publishes(kind) {
     window.__botkinsBench = undefined;
     return n;
   });
+  // Outside the timer, change the title of a listed chat. The window only
+  // applies this patch if it reached the final sequence number above.
+  const marker = "After " + kind + " " + seq;
+  const lastBase = kind === "message" ? seq : hotBase;
+  const row = await app.evaluate((_, id) => globalThis.__bench.snap.chats.find((c) => c.id === id), visibleId);
+  await sendHot({ base: lastBase, seq: ++seq, patch: { lists: { chats: { items: [{ ...row, title: marker }] } } } });
+  await page.getByRole("region", { name: "Threads", exact: true }).getByText(marker, { exact: true }).waitFor();
   // Back to the plain state for the next kind.
   await base(await app.evaluate(() => globalThis.__bench.otherChatId));
   return {
     kind,
+    verified: true,
+    // Subtraction can be noisy and even negative. Keep both observations.
+    taskMsEach: round((after.task - before.task) / PUBLISHES),
+    idleMsEach: round(idle),
     msPerPublish: round((after.task - before.task) / PUBLISHES - idle),
     scriptMsPerPublish: round((after.script - before.script) / PUBLISHES),
     layoutStyleMsPerPublish: round((after.layout + after.style - before.layout - before.style) / PUBLISHES),
@@ -256,12 +269,14 @@ async function publishes(kind) {
 }
 
 const results = {};
-const rows = ".profile-chats .chatrow";
+const rows = '.face-page[aria-label="Threads"] .chatrow';
 if (process.env.BENCH_SHOTS) await page.screenshot({ path: join(process.env.BENCH_SHOTS, "start.png") });
 try {
-  await goHome(page);
-  await page.locator(`[data-face-band="${botId}"]`).click({ button: "right" });
-  const opened = await mountTimes(page.locator(".face-profile").getByRole("button", { name: "Bot page", exact: true }), rows);
+  await openBotPage(page, "Pip");
+  const opened = await mountTimes(page.getByRole("button", { name: "All threads", exact: true }), rows);
+  const index = (await page.locator(rows).first().textContent())?.match(/Bench chat (\d+):/);
+  if (!index || !Number.isFinite(opened.firstRowMs)) throw new Error("The seeded thread list did not open.");
+  const visibleId = "bench-" + index[1].padStart(4, "0");
   await page.waitForTimeout(800);
   if (process.env.BENCH_SHOTS) await page.screenshot({ path: join(process.env.BENCH_SHOTS, "threads.png") });
   results.threads = {
@@ -272,7 +287,7 @@ try {
   // A chat in the list that isn't open.
   await base("bench-" + String(Math.floor(CHATS / 2)).padStart(4, "0"));
   results.threads.publishes = [];
-  for (const kind of ["message", "thinking", "step"]) results.threads.publishes.push(await publishes(kind));
+  for (const kind of ["message", "thinking", "step"]) results.threads.publishes.push(await publishes(kind, visibleId));
 } finally {
   await app.close();
 }

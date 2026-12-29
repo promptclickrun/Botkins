@@ -409,3 +409,65 @@ async fn a_growing_reply_looks_at_nothing_else() {
     assert!(spent / 300 < Duration::from_millis(3), "{:?} for one piece", spent / 300);
     gate.add_permits(1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reconnected_phone_sees_the_same_opaque_parts_on_the_stream_and_the_saved_answer() {
+    let folder = tempfile::tempdir().unwrap();
+    let gate = Arc::new(Semaphore::new(0));
+    let held = gate.clone();
+    let link = link(start(folder.path(), &["a"], move |_, _| says("Second.").when(&held)));
+    let mut phone = Phone::new(&link, "phone", &["a"]);
+    phone.sync(0).await;
+    let sent = link.host.send("a", "Write");
+    link.host.until("it is asked", |host| !host.harness.prompts().is_empty()).await;
+    let turn = link.host.ws.active.get("a").unwrap();
+    let event = |(kind, data): (&str, Value)| {
+        let event = json!({"sessionId": "a", "turn": turn.run_id, "type": kind, "data": data});
+        link.host.engine.heard(&link.host.ws, bk_proto::session::tell::EVENT, event)
+    };
+    async fn next(phone: &mut Phone) -> Value {
+        let request = phone.request(0);
+        let answer = phone.link.sync(phone.asking(CancellationToken::new()), &request).await.unwrap();
+        phone.take(&answer);
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        answer["parts"]["text:a"].clone()
+    }
+    event(delta("untold-provider-id-1", "First")).await;
+    let first = next(&mut phone).await;
+    assert!(first.filled("segmentId").is_some(), "{first}");
+    assert!(first.filled("answerId").is_some());
+    assert!(!first.to_string().contains("untold-provider"));
+    event(delta("untold-provider-id-1", ".")).await;
+    let suffix = next(&mut phone).await;
+    assert_eq!(suffix["stream"], json!({"from":5,"add":"."}));
+    assert!(!suffix.has("segmentId"), "no repeated metadata on small suffixes");
+    let mut unknown = Phone::new(&link, "unpaired", &["a"]);
+    assert!(next(&mut unknown).await.is_null());
+    link.desk.people.lock().insert("second-phone".into(), Principal::owner(false));
+    let mut second_phone = Phone::new(&link, "second-phone", &["a"]);
+    let reconnected = next(&mut second_phone).await;
+    assert_eq!(reconnected["segmentId"], first["segmentId"]);
+    assert_eq!(reconnected["stream"]["add"], "First.");
+    event(("session.background_wait", json!({"count":1}))).await;
+    event(delta("untold-provider-id-2", "Second.")).await;
+    let second = next(&mut phone).await;
+    assert_ne!(second["segmentId"], first["segmentId"]);
+    assert_eq!(second["answerId"], first["answerId"]);
+    event(("assistant.message_phase", json!({"messageId":"untold-provider-id-1","phase":"commentary"}))).await;
+    assert_eq!(turn.state().live.stream, "Second.");
+    gate.add_permits(1);
+    sent.finished().await.unwrap();
+    link.host.quiet().await;
+    for phone in [&mut phone, &mut second_phone] {
+        phone.sync(0).await;
+        let rows = phone.parts["chat:a"].list("messages").iter().filter(|m| m.text("role") == Some("assistant") && !m.truthy("interim")).collect::<Vec<_>>();
+        assert_eq!(rows.len(), 2);
+        for (message, part) in rows.iter().zip([&first, &second]) {
+            assert_eq!(message["answerId"], part["answerId"]);
+            assert_eq!(message["segmentId"], part["segmentId"]);
+        }
+        assert_eq!(rows[0]["text"], "First.");
+        assert_eq!(rows[1]["text"], "Second.");
+        assert_eq!(phone.reply("a"), "");
+    }
+}

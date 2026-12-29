@@ -17,6 +17,9 @@ pub(crate) fn page(chat: &Chat, end: usize, limit: usize) -> Vec<Value> {
 /// reasoning on disk until that run is opened, including when the list itself is rebuilt.
 pub(crate) fn summary(run: &Run) -> Value {
     let mut row = run.to_map();
+    for &name in bk_engine::PRIVATE_RUN_FIELDS {
+        row.shift_remove(name);
+    }
     for name in ["recovery", "reasoning", "toolSchema", "instructions", "prompt", "input", "output", "raw", bk_core::BACKGROUND_JOBS] {
         row.shift_remove(name);
     }
@@ -32,6 +35,9 @@ fn cached_summary_keeps_delegated_commands_in_the_worker_view() {
     let mut run = Run::default();
     run.extra.put("teamwork", json!([{"id":"job","delegated":true,"reply":"private reply","status":"answered"}]));
     run.extra.put(bk_core::BACKGROUND_JOBS, json!([{"agentId":"job","command":"private command"}]));
+    for &name in bk_engine::PRIVATE_RUN_FIELDS {
+        run.extra.put(name, "private marker");
+    }
     let shown = summary(&run);
     assert_eq!(shown.list("teamwork")[0].at("status"), "answered");
     assert!(!shown.to_string().contains("private"));

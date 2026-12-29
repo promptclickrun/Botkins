@@ -42,6 +42,8 @@ export type HomeKitNative = {
   runScene?(input: HomeSceneRequest): Promise<boolean>;
   /** v2: true only after the device reads back the value written. */
   setValue?(input: HomeSetRequest): Promise<boolean>;
+  /** On-device only. Every field comes from the operation whose fresh reading matched. */
+  setVerified?(input: HomeSetRequest): Promise<(HomeSetRequest & { verified: true }) | false>;
   cancel(id: string): void;
 };
 

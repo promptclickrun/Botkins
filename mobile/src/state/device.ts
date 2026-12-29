@@ -2,6 +2,7 @@
 // device access switches. What a tool reads goes only into its answer: never into a log, a toast,
 // the store or the activity list.
 import { Alert, AppState, Platform } from "react-native";
+import { clearAgendas } from "@/device/agenda";
 import { runDeviceTool } from "@/device/run";
 import { devicePolicyForHost } from "@/device/policy";
 import { APPLE_ACCESS, HOME_V2, cleanSources, isAppleSource, sameSources, toolOf } from "@/device/tools";
@@ -26,6 +27,9 @@ const personOf = (host: Host) => (host.parts.meta?.you?.kind === "member" ? host
 const memberBlocked = (host: Host) => (!!host.pairing?.member || host.parts.meta?.you?.kind === "member") && !host.parts.meta?.capabilities?.includes(MEMBER_DEVICE);
 
 const started = new Set<string>();
+// One read-only resumption on the next normal Link sync. No extra wake,
+// listener, timer or prompt. The setter also requires the original grant.
+const inspectAfterReconnect = new Map<string, number>();
 /** One name for an ask on its computer. Its id is scoped or not by which computer is the main one, and that can change while it waits. */
 function startedKey(ask: DeviceAsk) {
   const scoped = parseScopedId(ask.id);
@@ -122,9 +126,11 @@ async function handle(ask: DeviceAsk): Promise<boolean> {
     const now=useApp.getState();
     const peer=now.unified ? pooledEntries().find(p=>p.pairing?.serverId===host) : now;
     return !!peer && !now.hostedDemo && !memberBlocked(peer) && peer.pairing?.serverId===host && peer.pairing?.deviceId===ask.deviceId && peer.link==='online' && (isCurrent?.() ?? true) &&
-      (now.parts.asks??[]).some(x=>x.id===ask.id && x.tool===ask.tool && x.botId===ask.botId && x.chatId===ask.chatId && x.deviceId===ask.deviceId && x.at===ask.at && x.attended===ask.attended && JSON.stringify(x.args)===JSON.stringify(ask.args));
+      (now.parts.asks??[]).some(x=>x.id===ask.id && x.tool===ask.tool && x.botId===ask.botId && x.chatId===ask.chatId && x.deviceId===ask.deviceId && x.at===ask.at && x.attended===ask.attended && x.homeCheck===ask.homeCheck && x.agenda?.scope===ask.agenda?.scope && x.agenda?.at===ask.agenda?.at && JSON.stringify(x.args)===JSON.stringify(ask.args));
   };
-  const context = { askId: ask.id, deviceId: ask.deviceId, isCurrent: live, host, agent, at:ask.at, attended:ask.attended };
+  const key = startedKey(ask);
+  const inspectHome = ask.tool === "phone_home_set" && inspectAfterReconnect.delete(key);
+  const context = { inspectHome, homeCheck: ask.homeCheck, agenda: ask.agenda, chat: ask.chatId, askId: ask.id, deviceId: ask.deviceId, isCurrent: live, host, agent, at:ask.at, attended:ask.attended };
   let answer: DeviceAnswer;
   let sent: boolean;
   const consent = await import("./aiChoice");
@@ -136,7 +142,17 @@ async function handle(ask: DeviceAsk): Promise<boolean> {
     const signal = controller.signal;
     const stop = () => controller.abort();
     const valid = () => !signal.aborted && live();
-    const changed = () => { if (!live()) stop(); };
+    let disconnected = false;
+    const changed = () => {
+      if (signal.aborted || live()) return;
+      if (ask.tool === "phone_home_set" && ask.homeCheck && !inspectHome) {
+        const state = useApp.getState();
+        const peer = state.unified ? pooledEntries().find(p => p.pairing?.serverId === host) : state;
+        disconnected = !!peer && peer.pairing?.serverId === host && peer.pairing?.deviceId === ask.deviceId &&
+          selectedHost(state) === host && peer.link !== "online" && AppState.currentState === "active";
+      }
+      stop();
+    };
     const disconnect = useApp.subscribe(changed);
     const foreground = spec?.source === "homekit" ? AppState.addEventListener?.("change", state => {
       if (state !== "active") stop();
@@ -158,10 +174,23 @@ async function handle(ask: DeviceAsk): Promise<boolean> {
       foreground?.remove();
       withdraw(); unwatch(); disconnect(); stop();
     }
+    if (!sent && disconnected) {
+      const now = Date.now();
+      for (const [id, expiry] of inspectAfterReconnect) if (expiry <= now) inspectAfterReconnect.delete(id);
+      if (inspectAfterReconnect.size < 256 && ask.at + 45_000 > now) {
+        inspectAfterReconnect.set(key, ask.at + 45_000);
+        started.delete(key);
+        // A very quick reconnect can arrive while the native call unwinds.
+        if (selectedTarget(ask)) void pump();
+        return false;
+      }
+    }
   } else {
     answer = await runDeviceTool(ask.tool, ask.args, context);
     sent = stillOpen(ask.id) ? await send(ask.id, answer, target, isCurrent) : false;
   }
+  // Continuations are parts of the original calendar read, not new activity.
+  if (ask.tool === "phone_calendar_events" && ask.agenda && ask.args.cursor) return sent;
   const bot = ask.botId ? useApp.getState().parts.bots?.find((candidate) => candidate.id === ask.botId)?.name : undefined;
   recordActivity({
     id: ask.id,
@@ -336,6 +365,7 @@ export function startDeviceAnswers() {
       ready = next;
     }
     const routeChanged = joined || state.unified !== before.unified || selectedHost(state) !== selectedHost(before);
+    if (routeChanged || state.pairing !== before.pairing) clearAgendas();
     if (routeChanged || state.parts.asks !== before.parts.asks || state.pairing !== before.pairing || state.synced !== before.synced || state.link !== before.link) void pump();
     // A new connection, a new computer, or the computer's copy changed.
     const connected = state.link === "online" && before.link !== "online";
@@ -343,6 +373,7 @@ export function startDeviceAnswers() {
     else if (state.parts.phones !== before.parts.phones) void syncSources();
   });
   useDevicePrefs.subscribe((state, before) => {
+    if (state.sources !== before.sources || state.limits !== before.limits) clearAgendas();
     if (state.sources !== before.sources || state.limits !== before.limits || state.homekitV2 !== before.homekitV2) void syncSources(true);
   });
   // A mail waits for the app to come to the front.

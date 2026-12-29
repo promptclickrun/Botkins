@@ -25,10 +25,10 @@ struct Reply {
 /// The reply of a run: the closing message, the media its updates named, and the cards.
 fn reply_of(chat: &Chat, run: &str) -> Option<Reply> {
     let of_run = |message: &&Message| message.run_id.as_deref() == Some(run) && message.role == "assistant";
-    let closing = chat.messages.iter().rev().find(|message| of_run(message) && message.interim != Some(true));
+    let closing = bk_core::rules::complete_answer(chat, run);
     let interims: Vec<&Message> =
         chat.messages.iter().filter(|message| of_run(message) && message.interim == Some(true) && !message.extra.truthy("voiceId")).collect();
-    let base = closing.and_then(|message| message.text.as_deref()).map(js::trim).unwrap_or("").to_owned();
+    let base = closing.as_ref().map(|answer| js::trim(&answer.text()).to_owned()).unwrap_or_default();
     let mut seen: HashSet<String> =
         if base.contains("MEDIA:") { find_path_spans(&base).into_iter().filter(|span| span.media).map(|span| span.path).collect() } else { HashSet::new() };
     let mut media_lines = Vec::new();
@@ -43,7 +43,7 @@ fn reply_of(chat: &Chat, run: &str) -> Option<Reply> {
     }
     // The cards of the updates and the reply, a later one of the same surface taking the place of the earlier.
     let mut surfaces: Vec<Value> = Vec::new();
-    for message in interims.iter().copied().chain(closing) {
+    for message in interims.iter().copied().chain(closing.iter().flat_map(|answer| answer.parts.iter().copied())) {
         for surface in message.extra.list("a2uiSurfaces") {
             if surface.is_null() || surface.truthy("deleted") {
                 continue;
@@ -55,7 +55,8 @@ fn reply_of(chat: &Chat, run: &str) -> Option<Reply> {
         }
     }
     let surfaces = (!surfaces.is_empty()).then_some(surfaces);
-    let from_cards = closing.is_some_and(|message| message.extra.truthy("textFromCards")) && media_lines.is_empty() && surfaces.is_some();
+    let from_cards =
+        closing.is_some_and(|answer| answer.parts.iter().all(|message| message.extra.truthy("textFromCards"))) && media_lines.is_empty() && surfaces.is_some();
     let mut parts = media_lines;
     if !base.is_empty() && !from_cards {
         parts.push(base.clone());

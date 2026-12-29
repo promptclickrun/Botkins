@@ -48,7 +48,10 @@ fn canonical(value: &Value) -> Value {
 
 /// Runs `run` on every recorded input and compares; reports the first differences with the input.
 fn replay(file: &str, name: &str, run: impl Fn(&Value) -> Result<Value, String>) {
-    let all = cases(file, name);
+    replay_cases(file, name, cases(file, name), run);
+}
+
+fn replay_cases(file: &str, name: &str, all: Vec<Case>, run: impl Fn(&Value) -> Result<Value, String>) {
     let mut wrong = Vec::new();
     for case in &all {
         let got = run(&case.input).map(shrink);
@@ -597,7 +600,23 @@ fn paths_are_whole_or_refused() {
 #[test]
 fn file_details_follow_the_disk() {
     let fixture = fixture();
-    replay("files", "details", |input| {
+    let mut expected = cases("files", "details");
+    // A directory containing a regular file has three links on the macOS
+    // fixture volume, two on Linux. Assert the count this volume reports.
+    // Regular files, including refusal of symlinks, still use the golden.
+    #[cfg(unix)]
+    for case in &mut expected {
+        use std::os::unix::fs::MetadataExt;
+        if let Ok(folder) = &mut case.output
+            && folder["kind"] == "folder"
+        {
+            let path = swap(&case.input, "{D}", &fixture.root);
+            let meta = std::fs::symlink_metadata(path.as_str().unwrap()).unwrap();
+            assert!(meta.is_dir());
+            folder["links"] = meta.nlink().into();
+        }
+    }
+    replay_cases("files", "details", expected, |input| {
         let path = swap(input, "{D}", &fixture.root);
         let found = bk_cards::artifact_files::file_details(path.as_str().unwrap_or_default());
         let out = found.map_or(

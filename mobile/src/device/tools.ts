@@ -30,7 +30,7 @@ export const PHONE_TOOLS = {
   phone_alarm_create: { source: "alarms", level: "interact", args: ["deviceId", "title", "at"], label: "Set an alarm" },
   phone_alarm_cancel: { source: "alarms", level: "interact", args: ["deviceId", "id"], label: "Cancelled an alarm" },
   phone_calendar_list: { source: "calendar", level: "read", args: [], label: "Listed your calendars" },
-  phone_calendar_events: { source: "calendar", level: "read", args: ["from", "to", "query", "calendar", "limit"], label: "Read your calendar" },
+  phone_calendar_events: { source: "calendar", level: "read", args: ["from", "to", "query", "calendar", "limit", "day", "view", "cursor"], label: "Read your calendar" },
   phone_calendar_create_event: { source: "calendar", level: "interact", args: ["title", "start", "end", "allDay", "location", "notes", "url", "calendar", "alertMinutes"], label: "Added an event" },
   phone_calendar_update_event: { source: "calendar", level: "interact", args: ["id", "title", "start", "end", "allDay", "location", "notes", "url"], label: "Changed an event" },
   phone_calendar_delete_event: { source: "calendar", level: "interact", args: ["id"], label: "Deleted an event" },

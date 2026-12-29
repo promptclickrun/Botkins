@@ -16,7 +16,6 @@ use bk_state::State;
 use bk_talk::{
     activity::{is_reaction_call, record_activity_apart},
     canvas::{record_canvas, record_progress},
-    transcript::Boundary,
 };
 use regex::Regex;
 
@@ -130,6 +129,12 @@ impl TurnEngine {
             run.extra.put("recovery", checkpoint);
         });
 
+        // Match the exact request before adding the local clock or speaker
+        // context. Never strip user-supplied text to make a request eligible.
+        input.set("goal", self.goal_for(ws, turn)?);
+        if !recovering && !note {
+            crate::harness::completion::start(ws, &session.open, &mut input);
+        }
         let prompt = self.told_prompt(ws, turn, session, bot, input.text("prompt").unwrap_or_default(), note, recovering);
         input.put("prompt", prompt);
         // The wait for the first word is measured from here, the same way for every turn.
@@ -146,7 +151,6 @@ impl TurnEngine {
             self.mark_time(turn, "sent");
         }
         input.set("meter", self.meter_for(ws, turn));
-        input.set("goal", self.goal_for(ws, turn)?);
         session.send(ws, input).await
     }
 
@@ -235,6 +239,9 @@ impl TurnEngine {
         };
         let mut prompt =
             if note { request } else { people.speaker_prompt(&request, chat, run, &turn.sender, Said { labelled: rules::is_group(chat), ..Said::default() }) };
+        if !note && !recovering && run.is_some_and(|r| r.extra.at("retriedRevision").as_u64().is_some_and(|v| v > 0)) {
+            prompt.push_str("\n\n[Botkins] This is a retry. Follow the latest changes above. Verify earlier actions before continuing. If an action might have happened and you cannot check, ask before repeating it.");
+        }
         let given = turn.parts.get::<Given>();
         let zone = given.as_ref().and_then(|given| given.message.extra.text("tz").map(str::to_owned));
         let zone = zone.or_else(|| run.and_then(|run| run.extra.at("recovery").text("tz").map(str::to_owned)));
@@ -279,6 +286,9 @@ impl TurnEngine {
         let kind = kind.as_str();
         let agent = agent_id.as_deref();
         let own = agent.is_none();
+        if own && open.begun.native.get().is_some() && told.turn == turn.run_id {
+            crate::outcomes::observe(turn, kind, data);
+        }
         // The text of a plan belongs to its reader, not to the live reply.
         if matches!(kind, "assistant.message_delta" | "assistant.message") && turn.run(&ws.read(), drafting).unwrap_or(false) {
             return;
@@ -288,23 +298,41 @@ impl TurnEngine {
         }
         if own && data.at("parentToolCallId").is_null() {
             match kind {
-                "tool.execution_start" | "session.background_wait" => {
-                    let phase = data.text("phase");
-                    let wait = kind == "session.background_wait";
-                    let cut = if phase == Some("commentary") || (wait && phase.is_none() && data.yes("progress")) {
-                        Boundary::Progress
-                    } else if wait {
-                        Boundary::Wait
-                    } else {
-                        Boundary::tool(data.text("toolName").unwrap_or_default())
+                "tool.execution_start" | "session.background_wait" => self.text_before_work(ws, turn, data, kind == "session.background_wait"),
+                "assistant.message_boundary" => {
+                    // A completed native output item is still unmarked. Leave
+                    // it in work until the turn succeeds without new work or
+                    // steering. A late boundary cannot cut another item.
+                    let current = {
+                        let held = turn.state();
+                        !held.more.truthy("routerHold")
+                            && !held.live.stream.is_empty()
+                            && data.filled("messageId").is_some_and(|id| held.live.source_message_id.as_ref().and_then(Value::as_str) == Some(id))
                     };
-                    self.text_before_work(ws, turn, data, cut);
+                    if current {
+                        let event = turn.cut_in(&mut ws.write(), bk_talk::transcript::Boundary::Message);
+                        if let Some(said) = event {
+                            ws.tell(said);
+                        }
+                    }
+                }
+                "assistant.message_phase" => {
+                    let current = bk_talk::transcript::observe_source(&mut turn.state().live, data);
+                    if current && data.text("phase") == Some("commentary") {
+                        self.text_before_work(ws, turn, data, true);
+                    }
                 }
                 "assistant.message" => {
                     let mut state = ws.write();
+                    let mut split = None;
                     if turn.run(&state, |run| run.extra.truthy("noOutput")) == Some(false) {
                         let changed = {
                             let mut held = turn.state();
+                            if !held.more.truthy("routerHold") && held.live.split_before(data) {
+                                drop(held);
+                                split = turn.cut_in(&mut state, bk_talk::transcript::Boundary::Message);
+                                held = turn.state();
+                            }
                             let before = held.live.stream.len();
                             bk_talk::transcript::whole_message(&mut held.live, data);
                             let changed = held.live.stream.len() != before;
@@ -318,6 +346,9 @@ impl TurnEngine {
                         }
                     }
                     drop(state);
+                    if let Some(said) = split {
+                        ws.tell(said);
+                    }
                     self.reveal(ws, turn);
                     ws.mark("live");
                 }
@@ -433,7 +464,7 @@ impl TurnEngine {
     }
 
     /// Text before a tool call is an update of its own. A reaction's turn that really works is shown.
-    fn text_before_work(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>, data: &Value, boundary: Boundary) {
+    fn text_before_work(self: &Arc<Self>, ws: &Arc<Workspace>, turn: &Arc<Turn>, data: &Value, waiting: bool) {
         static SERVER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^mcp__[^_]+__").expect("a fixed pattern"));
         let name = SERVER.replace(data.text("toolName").unwrap_or_default(), "").into_owned();
         let works = !name.is_empty() && !is_reaction_call(data) && name != "emote";
@@ -444,8 +475,20 @@ impl TurnEngine {
         if turn.state().more.truthy("routerHold") {
             crate::steer::hold_interim(turn);
         } else if self.reveal(ws, turn) {
-            turn.cut_reply(ws, boundary);
-            ws.channels().interim(ws, turn);
+            // Some providers only label the preceding message at the cut.
+            if let Some(phase @ ("commentary" | "final_answer")) = data.text("phase") {
+                bk_talk::transcript::observe_source(&mut turn.state().live, &bk_base::json!({"phase":phase}));
+            }
+            let boundary = if waiting {
+                bk_talk::transcript::Boundary::Wait { progress_only: data.yes("progressOnly") || data.yes("progress") }
+            } else {
+                bk_talk::transcript::tool_boundary(&name)
+            };
+            let said = turn.cut_in(&mut ws.write(), boundary);
+            if let Some(said) = said {
+                ws.tell(said);
+                ws.channels().interim(ws, turn);
+            }
         } else {
             turn.state().live.stream.clear();
         }
@@ -482,6 +525,17 @@ impl TurnEngine {
         let piece = data.text("deltaContent").unwrap_or_default();
         let held_back = {
             let mut state = turn.state();
+            if !state.more.truthy("routerHold") && state.live.split_before(data) {
+                drop(state);
+                let event = turn.cut_in(&mut ws.write(), bk_talk::transcript::Boundary::Message);
+                if let Some(said) = event {
+                    ws.tell(said);
+                }
+                state = turn.state();
+            }
+            if !bk_talk::transcript::observe_source(&mut state.live, data) {
+                return;
+            }
             if !piece.is_empty() && state.more.truthy("showingDraft") {
                 state.live.stream.clear();
                 state.more.put("showingDraft", false);

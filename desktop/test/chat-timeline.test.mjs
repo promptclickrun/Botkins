@@ -361,3 +361,57 @@ test("each Settings > Chat switch hides only its own kind in orderedRunEvents an
     ["interim", "person", "command", "reply"],
   );
 });
+
+test("a collapsed, reconnected turn keeps the ordered answer and its addendum", async () => {
+  const { deliveries } = await import("../../contracts/answer-delivery.mjs");
+  for (const { name, messages, expected } of deliveries(run.id, run.time)) {
+    const collapsed = rows => orderedRunEvents(run, rows, { includeReplies: true, updates: false, thinking: false, tools: false })
+      .filter(event => event.kind === "reply");
+    const live = collapsed(messages);
+    const again = collapsed(JSON.parse(JSON.stringify(messages)));
+    assert.deepEqual(live.map(event => event.value.text), expected, name);
+    assert.deepEqual(again.map(event => event.key), live.map(event => event.key), name);
+    assert.equal(new Set(live.map(event => event.key)).size, expected.length);
+  }
+});
+
+test("copy and a repeated Link page preserve the whole ordered reply once", async () => {
+  const { deliveries } = await import("../../contracts/answer-delivery.mjs");
+  const { latestReply } = await import("../src/shared/answerParts.ts");
+  for (const { name, messages, expected } of deliveries(run.id, run.time)) {
+    const parts = messages.filter((m) => m.segmentId);
+    const repeated = [...messages, ...structuredClone(parts)];
+    const displayed = orderedRunEvents(run, repeated, { includeReplies: true, updates: false }).filter((e) => e.kind === "reply");
+    assert.deepEqual(
+      displayed.map((e) => e.value.text),
+      expected,
+      name,
+    );
+    assert.equal(latestReply(repeated), expected.join("\n\n") || undefined, name);
+    const standalone = chatDisplayEntries(repeated, new Map()).filter((e) => e.message.segmentId);
+    assert.equal(standalone.length, parts.length);
+  }
+});
+
+test("copy stops at a different speaker, turn, interim or answer, and keeps identical words on separate parts", async () => {
+  const { latestReply } = await import("../src/shared/answerParts.ts");
+  const m = { role: "assistant", botId: "b", runId: "r", answerId: "a", segmentId: "one", text: "Again." };
+  const n = { ...m, segmentId: "two" };
+  assert.equal(latestReply([m, n, m]), "Again.\n\nAgain.");
+  assert.equal(latestReply([{ ...m, text: "First" }, n, { ...n, text: "", segmentId: "attachment" }]), "First\n\nAgain.");
+  for (const change of [{ botId: "b2" }, { runId: "r2" }, { answerId: "a2" }, { answerId: undefined }, { interim: true }, { role: "user" }]) {
+    assert.equal(latestReply([{ ...m, ...change }, n]), "Again.");
+  }
+  assert.equal(latestReply([]), undefined);
+});
+
+test("a work update in a multipart answer stays out of the clipboard without losing a part", async () => {
+  const { latestReply } = await import("../src/shared/answerParts.ts");
+  const m = { role: "assistant", botId: "b", runId: "r", answerId: "a", segmentId: "one", text: "Plan" };
+  const work = { ...m, segmentId: "update", interim: true, text: "Checking." };
+  const n = { ...m, segmentId: "two", text: "Cost", answerPartCount: 2 };
+  assert.equal(latestReply([m, work, n]), "Plan\n\nCost");
+  for (const change of [{ role: "user" }, { botId: "b2" }, { runId: "r2" }, { answerId: "a2" }, { segmentId: undefined }]) {
+    assert.equal(latestReply([m, { ...work, ...change }, n]), "Cost");
+  }
+});

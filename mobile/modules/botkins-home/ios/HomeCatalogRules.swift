@@ -106,6 +106,20 @@ struct HomeSetInput: Sendable {
   let action: HomeSetAction
   let value: HomeValue
 
+  // Only used after HomeCatalog.verify succeeds on this exact characteristic.
+  // No native names, extra fields or diagnostics cross the bridge.
+  var acknowledgment: [String: Any] {
+    var fields: [String: Any] = [
+      "id": id, "homeId": homeId, "accessoryId": accessoryId, "serviceId": serviceId,
+      "characteristicId": characteristicId, "action": action.rawValue, "verified": true
+    ]
+    switch value {
+    case .bool(let bit): fields["value"] = bit
+    case .number(let number): fields["value"] = number
+    }
+    return fields
+  }
+
   init?(_ fields: [String: Any]) {
     guard let id = requestId(fields),
           let home = homeText(fields, "homeId", required: true) ?? nil,

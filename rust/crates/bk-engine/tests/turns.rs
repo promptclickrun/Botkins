@@ -517,3 +517,132 @@ async fn memory_removed_while_a_session_begins_is_not_told_to_it() {
         std::fs::read_dir(folder.path().join("session-prompts")).unwrap().flatten().map(|file| std::fs::read_to_string(file.path()).unwrap()).collect();
     assert!(!kept.is_empty() && kept.iter().all(|record| !record.contains("the old address")), "{kept:?}");
 }
+
+#[tokio::test]
+async fn stale_todos_cannot_extend_a_confirmed_delivery_and_shadow_does_not_override_the_loop() {
+    use bk_core::objective::Objective;
+    use bk_proto::session::{CompletionCheck, ask};
+    use sha2::{Digest, Sha256};
+    use tokio_util::sync::CancellationToken;
+    let active = bk_base::experiments::enabled("templates");
+    if !active && !bk_base::experiments::enabled("shadow") {
+        return;
+    }
+    for confirm in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let gate = Arc::new(Semaphore::new(0));
+        let wait = gate.clone();
+        let answer = "Your calendar is clear tomorrow.";
+        let question = "What’s on my calendar tomorrow?";
+        let host = start(folder.path(), &["c"], move |_, prompt| if prompt.contains(question) { says(answer).when(&wait) } else { says("Checked again.") });
+        host.harness.native_history.set(()).unwrap();
+        let sent = host.send("c", question);
+        host.until("a native send", |h| !h.harness.called(call::SEND).is_empty()).await;
+        let first = &host.harness.called(call::SEND)[0];
+        let session = first.text("sessionId").unwrap();
+        assert_eq!(first["message"]["checkCompletion"], true, "{}", first["message"]["prompt"]);
+        let history = host.engine.asked(&host.ws, ask::HISTORY, json!({"sessionId":session,"nativeHistory":false}), CancellationToken::new()).await.unwrap();
+        let access = history.filled("access").unwrap();
+        let turn = host.ws.active.get("c").unwrap();
+        let objective = turn.parts.get::<Objective>().unwrap();
+        let result = json!({"events":[]});
+        let mut check = CompletionCheck { revision: 0, generations: 1, results: vec![Sha256::digest(result.to_string().as_bytes()).into()], confirm: false };
+        let query = |probe: &CompletionCheck| {
+            host.engine.asked(&host.ws, ask::NATIVE_ACCESS, json!({"sessionId":session,"access":access,"completion":probe}), CancellationToken::new())
+        };
+        assert_eq!(query(&check).await.unwrap(), true, "a forged model result is insufficient");
+        objective.empty_agenda(&result, Arc::new(|| true));
+        let preview = query(&check).await.unwrap();
+        if active {
+            assert_eq!(preview["answer"], answer)
+        } else {
+            assert_eq!(preview, true)
+        }
+        host.ws.write().run_mut(&turn.run_id).unwrap().extra.insert("todos".into(), json!([{"status":"pending","content":"Old plan"}]));
+        if confirm {
+            check.confirm = true;
+            assert_eq!(query(&check).await.unwrap(), preview);
+        }
+        gate.add_permits(1);
+        sent.finished().await.unwrap();
+        let sends = host.harness.called(call::SEND);
+        assert_eq!(sends.len(), if confirm && active { 1 } else { 2 });
+        if let Some(next) = sends.get(1) {
+            assert!(next["message"].get("checkCompletion").is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn short_limit_trial_never_displaces_a_selected_backup() {
+    let active = bk_base::experiments::enabled("short-limit");
+    for configure in ["none", "bot", "workspace"] {
+        let folder = tempfile::tempdir().unwrap();
+        let host = start(folder.path(), &["c"], |_, _| says("Done."));
+        host.harness.native_history.set(()).unwrap();
+        let backup = json!({"model":"alternate","provider":"other"});
+        {
+            let mut state = host.ws.write();
+            if configure == "workspace" {
+                state.settings_mut()["backupModel"] = backup;
+            } else if configure == "bot" {
+                let id = state.chat("c").unwrap().bot_id.clone();
+                state.bot_mut(&id).unwrap().extra.insert("backupModel".into(), backup);
+            }
+        }
+        host.send("c", "Check the log.").finished().await.unwrap();
+        let requests = host.harness.called(call::SEND);
+        assert_eq!(requests.len(), 1);
+        let message = &requests[0]["message"];
+        assert_eq!(message["retryShortLimit"] == true, active && configure == "none", "{configure}");
+    }
+}
+
+#[tokio::test]
+async fn segment_classifications_distinguish_explicit_replies_from_unmarked_waits_privately() {
+    for consent in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let host = start(folder.path(), &["c"], |_, _| {
+            says("Private expense").after(vec![
+                delta("secret-id", "Private update"),
+                ("assistant.message_phase", json!({"messageId":"secret-id","phase":"commentary"})),
+                delta("untrusted-id", "Private words"),
+                ("session.background_wait", json!({"count":1})),
+                ("session.background_resumed", json!({})),
+                delta("another-id", "Private expense"),
+                ("assistant.message_phase", json!({"messageId":"another-id","phase":"final_answer"})),
+            ])
+        });
+        host.ws.services.put(Arc::new(bk_core::OutcomeDiagnostics(Box::new(move || consent))));
+        host.send("c", "Private question").finished().await.unwrap();
+        host.quiet().await;
+        let path = std::fs::read_dir(host.ws.dir().join("spans"))
+            .unwrap()
+            .map(|p| p.unwrap().path())
+            .find(|p| p.file_name().unwrap().to_string_lossy().starts_with("turn-timing-"))
+            .unwrap();
+        let span: Value = serde_json::from_str(std::fs::read_to_string(path).unwrap().trim()).unwrap();
+        if !consent {
+            assert!(!span.has("outcome"));
+            continue;
+        }
+        let rows = span.at("outcome").list("segments");
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["reason"], "commentary");
+        assert_eq!(rows[0]["final"], false);
+        assert_eq!(rows[1]["boundary"], "wait");
+        assert_eq!(rows[1]["reason"], "unmarked-wait");
+        assert_eq!(rows[1]["final"], true);
+        assert_eq!(rows[2]["purpose"], "answer");
+        assert_eq!(rows[2]["reason"], "terminal");
+        assert_ne!(rows[1]["segment"], rows[2]["segment"]);
+        for row in rows {
+            assert_eq!(row["revision"], 0);
+            assert_eq!(row["speaker"], 0);
+        }
+        let logged = span.at("outcome").to_string();
+        for secret in ["Private", "secret-id", "untrusted-id", "another-id", r#""ada""#] {
+            assert!(!logged.contains(secret));
+        }
+    }
+}

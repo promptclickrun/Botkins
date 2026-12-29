@@ -212,7 +212,7 @@ impl Desk {
         let work = async {
             // The call was never told under this id: its start can't be waited for by name.
             self.workspace.started(session, turn, "", &call.tool, &stop).await?;
-            self.workspace.tool(session, Some(turn), &call.call_id, &call.tool, &call.input, &stop).await
+            self.workspace.tool(session, Some(turn), &call.call_id, &call.tool, &call.input, &stop, None).await
         };
         tokio::pin!(work);
         let result = tokio::select! {

@@ -13,7 +13,7 @@ import { parsePairingUrl } from "../src/link/pairing";
 import type { ChatDetail, Live, Message, PanePanel, Run, Step, Subagent } from "../src/link/types";
 import { sessionTodos, showTodoPill, todoLabel, todoProgress } from "../link-host/session-todos";
 import { helperDetail, latestTurn, railLabel } from "../src/features/chat/helpers";
-import { answerText, chatTimeline, createTimelineRunSelector, endingOf, indexMessageOwnership, inlineFinishedFolds, isA2uiProtocolPrompt, liveRowVisible, replyTagRun, resolveLiveBody, type Item, markKeys, noteMarks, type RunMarks, stepLabel, TIMELINE_V1, type TimelineInput, underWay, workSummary } from "../src/features/chat/turn";
+import { answerText, chatTimeline, inlineFinishedFolds, createTimelineRunSelector, endingOf, indexMessageOwnership, pendingStream, isA2uiProtocolPrompt, liveRowVisible, replyTagRun, resolveLiveBody, type Item, markKeys, noteMarks, type RunMarks, stepLabel, TIMELINE_V1, type TimelineInput, underWay, workSummary } from "../src/features/chat/turn";
 import { mergeChat } from "../src/state/store";
 
 const T0 = 1_700_000_000_000;
@@ -167,28 +167,6 @@ test("a computer with turn-timeline-v1 sends interim text and answers as message
   // Finished, the thinking, the updates, the steps and the answer are in the line, where each happened.
   assert.deepEqual(shape(after), ["user:Do the thing", "user:Staging", "assistant:Deployed.", "fold"]);
   assert.deepEqual(inside(after), ["thought:Read the logs first.", "text:Let me look at the logs.", "step:a", "step:b", "you:Which environment?: Staging", "text:Staging it is.", "step:c"]);
-});
-
-test("a proposal and its addendum survive folding, a repeated final page and a fresh load", () => {
-  const { run, messages, replyLengths }: { run: Run; messages: (Message & { answerGroup?: string })[]; replyLengths: number[] } =
-    JSON.parse(readFileSync(new URL("../../contracts/answer-delivery.json", import.meta.url), "utf8"));
-  const replies = messages.slice(-2);
-  replies.forEach((reply, i) => { reply.text = reply.text.padEnd(replyLengths[i], "."); });
-  const page: ChatDetail = { id: run.chatId, from: 0, total: messages.length, messages, runs: [run] };
-  const running: Run = { ...run, status: "Working", finished: undefined };
-  const pending = [...messages.slice(0, -2), { ...replies[0], interim: true }];
-  const held = mergeChat(undefined, { ...page, total: pending.length, messages: pending, runs: [running] });
-  const live = chatTimeline(input({ ...held, running, timeline: true, live: { stream: replies[1].text } }));
-  assert.ok(live.some(item => item.kind === "live" && item.text === replies[1].text));
-  const done = mergeChat(held, page);
-  const replayed = mergeChat(done, structuredClone(page));
-  const reloaded = mergeChat(undefined, { ...page, messages: messages.map(({ answerGroup, ...message }) => message) });
-  for (const view of [done, replayed, reloaded]) {
-    const rows = chatTimeline(input({ ...view, timeline: true }));
-    assert.deepEqual(inside(rows), ["text:Checking the plan.", "you:What else?: Include cost.", "step:read-plan"]);
-    const visible = inlineFinishedFolds(rows).flatMap(item => item.kind === "message" && item.message.role === "assistant" ? [item.message.text] : []);
-    assert.deepEqual(visible, replies.map(reply => reply.text));
-  }
 });
 
 test("helper-attributed calls stay ordered in the turn and remain drillable in helper activity", () => {
@@ -1057,5 +1035,92 @@ test("model-switch dividers: their own rows, in order, never inside a turn's fol
     const rows = items.filter((item) => item.kind === "message").map((item) => (item.kind === "message" ? item.message.text : ""));
     assert.deepEqual(rows.filter((t) => t.includes("→")), ["A → B", "B → C"], "both dividers, in order");
     assert.ok(rows.indexOf("one") < rows.indexOf("A → B") && rows.indexOf("B → C") < rows.indexOf("second"), rows.join(" | "));
+  }
+});
+
+test("a collapsed, reconnected turn keeps the ordered answer and its addendum", async () => {
+  const { deliveries } = await import("../../contracts/answer-delivery.mjs");
+  const finished = run({ status: "Completed", steps: [step("a", 0.05)], finished: at(4) });
+  for (const { name, messages, expected } of deliveries(finished.id, T0)) {
+    for (const work of ["lines", "off", "full"] as const) {
+      const collapsed = (rows: Message[]) => inlineFinishedFolds(chatTimeline(input({
+        timeline: true, messages: rows, runs: { r1: finished }, prefs: { work },
+      }))).flatMap(item => item.kind === "message" && item.message.role === "assistant" ? [{ key: item.key, text: item.message.text }] : []);
+      const live = collapsed(messages);
+      assert.deepEqual(live.map(row => row.text), expected, name);
+      assert.deepEqual(collapsed(JSON.parse(JSON.stringify(messages))), live, name);
+      assert.equal(new Set(live.map(row => row.key)).size, expected.length);
+    }
+  }
+});
+
+test("a re-sent page keeps one card and a single work line above the entire answer", () => {
+  const finished = run({ status: "Completed", steps: [step("a", 0.05)], finished: at(4) });
+  const first: Message = { role: "assistant", time: T0 + 300, runId: finished.id, botId: "b", answerId: "a", segmentId: "one", text: "First" };
+  const last: Message = { ...first, time: T0 + 340, text: "Second", segmentId: "two" };
+  const messages = [first, last, { ...first }, { ...last }];
+  for (const group of [false, true]) {
+    for (const runs of [{ r1: finished }, {}] as Record<string, Run>[]) {
+      const items = inlineFinishedFolds(chatTimeline(input({ timeline: true, messages, runs, group, prefs: { work: "lines" } })));
+      const said = items.filter((i) => i.kind === "message");
+      assert.deepEqual(
+        said.map((i) => i.message.text),
+        ["First", "Second"],
+      );
+      assert.deepEqual(
+        said.map((i) => i.index),
+        [0, 1],
+      );
+      if (runs.r1) assert.equal(said[0].fold?.run.id, finished.id);
+      assert.ok(!said[1].fold);
+      assert.ok(said[1].end);
+    }
+  }
+});
+
+test("a late stream clear never duplicates the corresponding stored part or suppresses another reply", () => {
+  const m: Message = { role: "assistant", text: "Yes", time: T0, answerId: "a", segmentId: "s", runId: "r" };
+  const body = { stream: "Yes", thinking: "", answerId: "a", segmentId: "s" };
+  for (const interim of [false, true]) {
+    const ownership = indexMessageOwnership([{ ...m, interim }]);
+    assert.equal(pendingStream(ownership, body), false);
+    assert.equal(pendingStream(ownership, { ...body, segmentId: "another" }), true);
+    assert.equal(pendingStream(ownership, { ...body, answerId: "another" }), true);
+    assert.equal(pendingStream(ownership, { stream: "Yes", thinking: "" }), true);
+    assert.equal(pendingStream(ownership, undefined), false);
+  }
+});
+
+test("a work update between two answer parts keeps the fold above the whole continued reply", () => {
+  const finished = run({ status: "Completed", steps: [step("a", 0.05)], finished: at(4), continued: { count: 1, limit: 3, reason: "plan", open: 1 } });
+  const first: Message = { role: "assistant", time: T0 + 300, runId: finished.id, botId: "b", answerId: "a", segmentId: "one", text: "Plan" };
+  const progress: Message = { ...first, segmentId: "progress", interim: true, time: at(1), text: "Checking." };
+  const last: Message = { ...first, segmentId: "two", text: "Cost", answerPartCount: 2, time: at(2) };
+  const items = inlineFinishedFolds(chatTimeline(input({ timeline: true, messages: [first, progress, last], runs: { r1: finished }, prefs: { work: "lines" } })));
+  const said = items.filter((i) => i.kind === "message");
+  assert.deepEqual(said.map((i) => i.message.text), ["Plan", "Cost"]);
+  assert.equal(said[0].fold?.run.id, finished.id);
+  assert.ok(!said[1].fold);
+});
+
+test("a proposal and its addendum survive folding, a repeated final page and a fresh load", () => {
+  const { run, messages, replyLengths }: { run: Run; messages: (Message & { answerGroup?: string })[]; replyLengths: number[] } =
+    JSON.parse(readFileSync(new URL("../../contracts/answer-delivery.json", import.meta.url), "utf8"));
+  const replies = messages.slice(-2);
+  replies.forEach((reply, i) => { reply.text = reply.text.padEnd(replyLengths[i], "."); });
+  const page: ChatDetail = { id: run.chatId, from: 0, total: messages.length, messages, runs: [run] };
+  const running: Run = { ...run, status: "Working", finished: undefined };
+  const pending = [...messages.slice(0, -2), { ...replies[0], interim: true }];
+  const held = mergeChat(undefined, { ...page, total: pending.length, messages: pending, runs: [running] });
+  const live = chatTimeline(input({ ...held, running, timeline: true, live: { stream: replies[1].text } }));
+  assert.ok(live.some(item => item.kind === "live" && item.text === replies[1].text));
+  const done = mergeChat(held, page);
+  const replayed = mergeChat(done, structuredClone(page));
+  const reloaded = mergeChat(undefined, { ...page, messages: messages.map(({ answerGroup, ...message }) => message) });
+  for (const view of [done, replayed, reloaded]) {
+    const rows = chatTimeline(input({ ...view, timeline: true }));
+    assert.deepEqual(inside(rows), ["text:Checking the plan.", "you:What else?: Include cost.", "step:read-plan"]);
+    const visible = inlineFinishedFolds(rows).flatMap(item => item.kind === "message" && item.message.role === "assistant" ? [item.message.text] : []);
+    assert.deepEqual(visible, replies.map(reply => reply.text));
   }
 });

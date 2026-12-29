@@ -7,6 +7,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, refuse};
+use bk_core::operations::Pending;
 use bk_core::{Answer, BoxFuture, Feature, PluginSession, Prepared, Registry, Servers, ServersReady, Tool, Turn, Use, Workspace};
 use bk_secure::himalaya::{allows_of, himalaya_send_kind, is_himalaya_server};
 use bk_tools::{
@@ -200,6 +201,7 @@ struct Verified {
     live: Arc<Vec<Value>>,
     commit: Commit,
     alive: Alive,
+    instruction: bk_core::Instruction,
     /// What was approved by its recipients, when this call sends mail.
     sends: Option<Arc<sends::Decided>>,
     /// What the model said of showing the tool's view.
@@ -208,7 +210,7 @@ struct Verified {
 
 impl Verified {
     fn writes(&self) -> bool {
-        !self.found.at("annotations").yes("readOnlyHint")
+        !safe_to_repeat(&self.found) || sends::contains_email(&self.name, &self.args)
     }
 
     /// Composio as the person set it up: the only connection a standing approval of recipients is good for.
@@ -273,6 +275,7 @@ impl Verified {
             return Err(Error::new("This tool changed. Request it separately."));
         }
         let request = self.request();
+        let planned = Mutex::new(Some(self.plan_changes()?));
         let call = Arc::new(self);
         let check = call.clone();
         Ok(Prepared {
@@ -282,12 +285,93 @@ impl Verified {
             validate: Some(Arc::new(move || check.validate())),
             finish: Arc::new(move |decision| {
                 let call = call.clone();
-                Box::pin(async move { call.finish(decision).await })
+                let pending = planned.lock().take();
+                Box::pin(async move {
+                    let changes = pending.ok_or_else(|| Error::coded("CHECK_EFFECT", "This decision has already been used."))?;
+                    call.finish(decision, changes).await
+                })
             }),
         })
     }
 
-    async fn finish(&self, decision: Value) -> Result<Answer> {
+    /// No generic "next URL" loop. Only send a calendar token back through
+    /// the identical, live, verified operation. Hub owns transport retry.
+    async fn calendar(&self, mut page: Value, mut pages: crate::calendar::Pages) -> Result<Answer> {
+        let Self { feature, ctx, server, found, alive, commit, .. } = self;
+        let gate = bk_core::Instruction::active().unwrap_or_else(|| ctx.turn.instructions().snapshot());
+        let mut gap = None;
+        while let Some(next) = pages.append(&page) {
+            gate.admit(gate.revision()).await?;
+            alive().map_err(fault)?;
+            let (upstream, live) = feature.hub.verified_list(server, &self.name, alive, commit).await.map_err(fault)?;
+            let asked = Asked { ws: &ctx.ws, turn: &ctx.turn, bot: &ctx.bot };
+            if !commit.ok(true)
+                || !Arc::ptr_eq(&upstream, &self.upstream)
+                || !live.iter().any(|t| t == found)
+                || feature.hooks.refuses(&ctx.ws, &ctx.turn).is_some()
+                || feature.hooks.check_arguments(&asked, &server.row, found, &next).is_some()
+            {
+                return Err(Error::coded("ACCESS_CHANGED", "The calendar connection changed. Check access before continuing."));
+            }
+            gate.admit(gate.revision()).await?;
+            let result = feature.hub.call(server, found, &next, Some(&ctx.turn.run_id), alive, commit, None).await;
+            alive().map_err(fault)?;
+            let result = match result {
+                Ok(result) => result,
+                Err(Fault::Call(e)) if e.code == "mcp_timeout" || e.code == "mcp_unreachable" => {
+                    gap = Some("The calendar didn’t return the remaining events.");
+                    break;
+                }
+                Err(Fault::Call(e)) if e.code == "mcp_auth" => return Err(Error::coded("ACCESS_CHANGED", "Sign in again to check this calendar.")),
+                Err(e) => return Err(fault(e)),
+            };
+            let result = feature.hooks.narrowed(&asked, &server.row, found, result);
+            let done = crate::hooks::Completed { asked, server, upstream: &self.upstream, tool: found, args: &next, result: &result, alive };
+            if let Some(told) = feature.hooks.answered(done).await {
+                return Ok(Answer::Text(told));
+            }
+            let Some(data) = crate::calendar::data(&result) else {
+                gap = Some("The calendar didn’t confirm its last page.");
+                break;
+            };
+            page = data;
+        }
+        gate.admit(gate.revision()).await?;
+        alive().map_err(fault)?;
+        if !commit.ok(true) {
+            return Err(Error::coded("ACCESS_CHANGED", "The calendar connection changed."));
+        }
+        Ok(Answer::Json(pages.result(gap)))
+    }
+
+    /// Always reserve a write, even on a task-capable connection. The
+    /// server may return an ordinary result and discard its task entry.
+    /// Match managed mail on the same effective arguments the owner sees.
+    fn plan_changes(&self) -> Result<Vec<Pending>> {
+        if self.mails() {
+            let review = sends::mail_review(&self.server, &self.args)?;
+            return self.changes(&review.args);
+        }
+        if self.writes() { self.changes(&self.args) } else { Ok(Vec::new()) }
+    }
+
+    fn changes(&self, args: &Value) -> Result<Vec<Pending>> {
+        use bk_core::operations::{Definition, Kind};
+        let ctx = &self.ctx;
+        let authority = format!("{}\0{}\0{}", ctx.turn.chat_id, ctx.bot, ctx.person);
+        let rules = ctx.turn.instructions();
+        let mut changes = Vec::new();
+        for (operation, input) in sends::changes(&self.name, args) {
+            let key = format!("mcp\0{}\0{}", self.server.id, operation);
+            let def = Definition::new(&key, self.found.at("inputSchema"), Kind::Once);
+            let pending = rules.operations.begin(&def, self.instruction.revision(), None, &authority, input)?;
+            pending.before_approval(&ctx.ws, &ctx.turn)?;
+            changes.push(pending);
+        }
+        Ok(changes)
+    }
+
+    async fn finish(&self, decision: Value, mut changes: Vec<Pending>) -> Result<Answer> {
         if self.writes() || self.mails() {
             if !decision.yes("allow") {
                 return Err(Error::new(format!("The person didn't allow {} / {}.", self.server.name, self.name)));
@@ -315,7 +399,17 @@ impl Verified {
         } else {
             feature.tasks.tracking(&ctx.turn, &ctx.bot, server, found, args)
         };
-        let result = feature.hub.call(server, found, args, Some(&ctx.turn.run_id), alive, commit, tracking.as_ref()).await.map_err(fault)?;
+        let call = feature.hub.call(server, found, args, Some(&ctx.turn.run_id), alive, commit, tracking.as_ref());
+        let result = if self.writes() || self.mails() {
+            for pending in &mut changes {
+                pending.reserve(&ctx.ws, &ctx.turn).await?;
+            }
+            self.validate()?;
+            crate::dispatch::run(self.instruction.clone(), changes, tracking.as_deref(), call).await
+        } else {
+            call.await
+        }
+        .map_err(fault)?;
         alive().map_err(fault)?;
         if tracking.as_ref().is_some_and(|tracking| tracking.detached()) {
             return Ok(Answer::Text(crate::names::result_text(&result)));
@@ -342,6 +436,17 @@ impl Verified {
         }
         if feature.hooks.collecting(&ctx.turn) {
             return Ok(Answer::Whole(result));
+        }
+        if bk_base::experiments::enabled("calendar-pages")
+            && !ctx.background
+            && !self.composio()
+            && !self.mails()
+            && crate::hub::view_of(found).is_none()
+            && crate::calendar::supports(found, args)
+            && let Some(page) = crate::calendar::data(&result)
+            && let Some(pages) = crate::calendar::Pages::new(args, &page)
+        {
+            return self.calendar(page, pages).await;
         }
         if let Some(uri) = crate::hub::view_of(found) {
             feature
@@ -648,6 +753,7 @@ impl McpFeature {
         let (cancel, id) = (used.cancel.clone(), used.call_id.clone());
         let mut call = self.verify(ctx, server, stored, used, asks).await?;
         let writes = call.writes() || call.mails();
+        let changes = call.plan_changes()?;
         // An email is approved by who it is written to; "always allow this tool" says nothing of that.
         let sends = if writes { call.approve_sends().await? } else { None };
         let covered = sends.as_ref().is_some_and(|sends| sends.covers);
@@ -661,7 +767,7 @@ impl McpFeature {
                 ctx.ws.asks.permission(&ctx.ws, &ctx.turn, request, &cancel).await?
             }
         };
-        call.finish(decision).await
+        call.finish(decision, changes).await
     }
 
     /// `asks` says that the tool was offered with the argument about its view, which is taken out here.
@@ -675,7 +781,10 @@ impl McpFeature {
         let show = if asks { show_view::take(&mut used.args) } else { None };
         let name = js::string(stored.at("name"));
         let commit = self.hub.commit_guard(server, false);
-        let alive = self.alive(ctx, server, stored, used.cancel.clone());
+        // Prepared calls may finish outside the task that proposed them.
+        let instruction = bk_core::Instruction::active().unwrap_or_else(|| ctx.turn.instructions().snapshot());
+        instruction.admit(instruction.revision()).await?;
+        let alive = self.alive(ctx, server, stored, used.cancel.clone(), instruction.clone());
         // The list of the connection that will run the call decides whether the tool exists and whether it only reads.
         let verified = self.hub.verified_list(server, &name, &alive, &commit).await;
         let (upstream, live) = match verified {
@@ -701,14 +810,31 @@ impl McpFeature {
         if let Some(why) = self.hooks.check_arguments(&asked, &server.row, &found, &args) {
             return Err(Error::new(why));
         }
-        Ok(Verified { feature: self.clone(), ctx: ctx.clone(), server: server.clone(), name, found, args, upstream, live, commit, alive, sends: None, show })
+        Ok(Verified {
+            feature: self.clone(),
+            ctx: ctx.clone(),
+            server: server.clone(),
+            name,
+            found,
+            args,
+            upstream,
+            live,
+            commit,
+            alive,
+            instruction,
+            sends: None,
+            show,
+        })
     }
 
     /// Fails once the turn may no longer go on, or the tool may no longer run for this bot.
-    fn alive(&self, ctx: &Context, server: &Server, tool: &Value, cancel: tokio_util::sync::CancellationToken) -> Alive {
+    fn alive(&self, ctx: &Context, server: &Server, tool: &Value, cancel: tokio_util::sync::CancellationToken, instruction: bk_core::Instruction) -> Alive {
         let (hub, ctx, server, tool) = (self.hub.clone(), ctx.clone(), server.clone(), tool.clone());
         Arc::new(move || {
-            if cancel.is_cancelled() || !ctx.turn.is_live() || ctx.ws.is_closing() || ctx.turn.state().stopped {
+            if instruction.changed() {
+                return Err(Fault::Plain("Skipped because the request changed.".into()));
+            }
+            if cancel.is_cancelled() || ctx.turn.cancel.is_cancelled() || !ctx.turn.is_live() || ctx.ws.is_closing() {
                 return Err(Fault::Plain("This turn is no longer active".into()));
             }
             // Switched off, taken from this bot, or set to Off since the turn began: nothing connects or runs.
@@ -827,6 +953,10 @@ fn preview(args: &Value) -> String {
 }
 
 impl Servers for McpFeature {
+    fn catalog_generation(&self) -> u64 {
+        self.hub.catalog_generation.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     fn forget_person(&self, person: &str) {
         // Sessions that are open now still hold the servers that went.
         if self.integrations.forget_person(person) > 0 {

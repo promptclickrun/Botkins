@@ -123,12 +123,7 @@ pub fn routine_run_detail(state: &State, chat: &str, run: &str, read_step: Optio
             step.output.clone()
         }
     });
-    let reply = chat
-        .messages
-        .iter()
-        .rev()
-        .find(|message| message.run_id.as_deref() == Some(run.id.as_str()) && message.role == "assistant" && message.interim != Some(true))
-        .and_then(|message| message.text.clone());
+    let reply = bk_core::rules::complete_answer(chat, &run.id).map(|answer| answer.text());
     let Value::Object(mut detail) = routine_run_row(run) else { return None };
     if let Some(output) = output {
         detail.put("scriptOutput", clip(&output, ROUTINE_RUN_TEXT));

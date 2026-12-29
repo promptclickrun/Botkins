@@ -20,13 +20,17 @@ mod events;
 mod features;
 pub mod heads;
 mod host;
+mod instruction;
 mod notices;
+pub mod objective;
+pub mod operations;
 pub mod people;
 mod registry;
 pub mod rules;
 mod services;
 mod tools;
 mod turns;
+pub use instruction::{Instruction, Instructions};
 pub mod work;
 mod workspace;
 
@@ -53,3 +57,7 @@ pub fn platform() -> &'static str {
         other => other,
     }
 }
+
+/// Read at the beginning and end of a turn. The home host owns consent and
+/// can withdraw it while the model is busy. Nothing here sends diagnostics.
+pub struct OutcomeDiagnostics(pub Box<dyn Fn() -> bool + Send + Sync>);

@@ -842,7 +842,11 @@ impl Session {
         let me = self.clone();
         let (tool, original, turn, call_id) = (tool.to_owned(), original.clone(), turn.to_owned(), call_id.to_owned());
         let stop = stop.clone();
+        let pending = me.pending_action(&call_id, &stop);
         let admit = |me: &Session| -> Result<(), String> {
+            if pending.cancel.is_cancelled() && !stop.is_cancelled() {
+                return Err("Skipped because the request changed. Follow the latest message.".into());
+            }
             if stop.is_cancelled() {
                 return Err("Stopped by the user.".into());
             }
@@ -867,29 +871,35 @@ impl Session {
                 let mut state = me.lock();
                 crate::scrub::scrub_details(&me.ctx(&mut state).scrubber, &card)
             };
-            let answer = host.workspace.permission(&me.id, &turn, &card, &stop).await;
+            let answer = host.workspace.permission(&me.id, &turn, &card, &pending.cancel).await;
             admit(&me)?;
             if answer.ok().and_then(|answer| answer.get("allow").and_then(Value::as_bool)) != Some(true) {
                 return Err("The person didn't allow this.".into());
             }
         }
         admit(&me)?;
+        crate::codemode::effective(|| crate::scrub::scrub_details(&me.ctx(&mut me.lock()).scrubber, &pre.input));
         let answer = if tool == "skill_read" && me.skill_support(spec).tools.iter().any(|card| card.name == "skill_read") {
             let list = me.skill_support(spec).list.clone();
             crate::skills::read(&list, pre.input.get("name").unwrap_or(&Value::Null))
                 .map(|text| ToolAnswer { content: vec![json!({"type": "text", "text": text})], is_error: false })
                 .map_err(Failure::new)
         } else if tool == "update_plan" && !spec.temporary && !spec.sources_only {
+            pending.dispatch()?;
             me.save_plan(spec, &pre.input)
         } else if tool == "execute" && crate::codemode_enabled(spec, me.lock().plan_mode) {
-            me.run_program(host, spec, &turn, &pre.input, &stop, program).await
+            pending.dispatch()?;
+            me.run_program(host, spec, &turn, &pre.input, &stop, program.clone()).await
         } else {
             // A call the engine's events don't have yet wasn't told: its start can't be waited for by name.
             let told = call_id.starts_with(PROGRAM_CALL) || me.lock().live.calls.get(&call_id).is_some_and(|call| call.started);
-            let known = host.workspace.started(&me.id, &turn, if told { &call_id } else { "" }, &tool, &stop).await;
+            let known = host.workspace.started(&me.id, &turn, if told { &call_id } else { "" }, &tool, &pending.cancel).await;
             admit(&me)?;
             match known {
-                Ok(()) => host.workspace.tool(&me.id, Some(&turn), &call_id, &tool, &pre.input, &stop).await,
+                Ok(()) => {
+                    let revision = pending.dispatch()?;
+                    host.workspace.tool(&me.id, Some(&turn), &call_id, &tool, &pre.input, &stop, revision).await
+                }
                 Err(failure) => Err(failure),
             }
         };
@@ -903,6 +913,13 @@ impl Session {
                     .collect::<Vec<_>>()
                     .join("\n");
                 let hooked = me.post_tool_use(&tool, &pre.input, &text, answer.is_error, &call_id).await;
+                if let Some(program) = &program
+                    && hooked != text
+                {
+                    // A post-hook withheld or replaced the program's own
+                    // projection. Do not give its original to another call.
+                    program.revoke();
+                }
                 let mut content = Vec::new();
                 let mut placed = false;
                 for part in answer.content {
@@ -948,6 +965,7 @@ impl Session {
             .iter()
             .map(|card| crate::codemode::ToolDef {
                 name: format!("botkins_{}", card.name),
+                output: card.output_schema.clone(),
                 description: card.description.clone(),
                 input: if card.parameters.is_null() { json!({"type": "object"}) } else { card.parameters.clone() },
             })
@@ -963,6 +981,7 @@ impl Session {
         let me = self.clone();
         let (host, spec, turn) = (host.clone(), Arc::new(spec.clone()), turn.to_owned());
         let dispatch = program.clone();
+        let schedule = spec.clone();
         let call: crate::codemode::Caller = Arc::new(move |key, args, token| {
             let (me, host, spec, turn, dispatch) = (me.clone(), host.clone(), spec.clone(), turn.clone(), dispatch.clone());
             Box::pin(async move {
@@ -1006,15 +1025,30 @@ impl Session {
                 }
             })
         });
-        let parallel = |key: &str| match key.strip_prefix("botkins_") {
+        let resolved = bk_base::experiments::enabled("parallel-reads");
+        let parallel = |key: &str, args: &Value| match key.strip_prefix("botkins_") {
+            Some(name) if resolved => crate::codemode::independent(&schedule, name, args),
             Some(name) => reads.contains(name),
-            None => program.as_ref().is_some_and(|native| native.parallel(key)),
+            None => program.as_ref().is_some_and(|native| native.parallel(key, resolved.then_some((self, &schedule)))),
         };
-        let previous = program.as_ref().map(|native| crate::host::lock(&native.previous).clone().unwrap_or_default());
+        let revision = self.lock().live.turn.as_ref().map_or(0, |t| t.steers.revision);
+        let previous = program.as_ref().map(|native| native.recall(revision));
         let ran = crate::codemode::execute_named(code, tools, previous.as_deref(), parallel, call, stop.clone()).await;
+        let completed_read = if bk_base::experiments::enabled("formatter")
+            && ran.answer.is_err()
+            && !stop.is_cancelled()
+            && self.lock().live.turn.as_ref().is_some_and(|turn| turn.steers.revision == revision)
+        {
+            ran.kept.as_deref().and_then(crate::codemode::agenda_after_failure)
+        } else {
+            None
+        };
         // A program that failed before its first call leaves what the one before it kept.
         if let (Some(native), Some(kept)) = (&program, ran.kept) {
-            *crate::host::lock(&native.previous) = Some(kept.into());
+            native.remember(revision, kept);
+        }
+        if let Some(read) = completed_read {
+            return Ok(ToolAnswer { content: vec![json!({"type":"text","text":read.to_string()})], is_error: true });
         }
         let value = ran.answer.map_err(Failure::new)?;
         let text = match value {

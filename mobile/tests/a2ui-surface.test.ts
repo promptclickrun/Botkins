@@ -71,6 +71,7 @@ function loadSurface(
   wallet?: { ui: Record<string, unknown>; panel: unknown; send: (context: unknown) => Promise<unknown> },
   plan?: Record<string, unknown>,
   playersAvailable = true,
+  platform: "ios" | "android" = "ios",
 ) {
   const iconStubs = new Proxy(
     {},
@@ -117,6 +118,7 @@ function loadSurface(
       }),
     },
     "react-native": {
+      Platform: { OS: platform },
       Image: "Image",
       Linking: { openURL: (url: string) => calls.external?.(url) },
       Modal: "Modal",
@@ -192,7 +194,7 @@ function loadSurface(
       openChat: (id: string) => calls.openedChats.push(id),
       openSpace: (spaceId: string, panelKey?: string) => calls.openedSpaces.push({ spaceId, panelKey }),
     },
-  }) as {
+  }, platform) as {
     pendingDecision: (surface: A2uiSurfaceData) => boolean;
     LiveCardIds: Context<ReadonlySet<string> | null>;
     pendingPurchase: (surface: A2uiSurfaceData) => boolean;
@@ -3573,4 +3575,122 @@ test("a saved working face moves only while the work it belongs to is live", asy
   // Outside one: what the bot is doing now.
   assert.deepEqual(await face("idle"), ["idle", false]);
   assert.deepEqual(await face("coding"), ["coding", true]);
+});
+
+for (const platform of ["ios", "android"] as const) test(`a multipart answer keeps its own card and file after a Link replay on ${platform}`, async (t) => {
+  const original = windowSize;
+  t.after(() => { windowSize = original; });
+  const { deliveries } = await import("../../contracts/answer-delivery.mjs");
+  const { messages, expected } = deliveries("r1", 100)[0];
+  const file = { path: "/fixture/proposal.pdf", name: "proposal.pdf", kind: "file" };
+  const artifact = { ...file, id: "authorized" };
+  const card = {
+    surfaceId: "status",
+    version: "1.0",
+    catalogId: "https://botkins.app/a2ui/catalog/v1.json",
+    dataModel: {},
+    components: [
+      { id: "root", component: "Card", child: "summary" },
+      { id: "summary", component: "Column", children: ["title", "ack"] },
+      { id: "title", component: "Text", variant: "h3", text: "Budget breakdown" },
+      { id: "ack", component: "Button", labelTemplate: "Got it", action: { event: { name: "dismiss" } } },
+    ],
+  };
+  Object.assign(messages[3], { attachments: [file], a2uiSurfaces: [card] });
+  const calls = makeCalls();
+  const opened: string[] = [];
+  const { MessageRow } = messageViews({
+    "./A2uiSurface": loadSurface(calls, undefined, undefined, undefined, true, platform),
+    "expo-router": {},
+    "react-native-reanimated": {},
+    "lucide-react-native": { FileText: "FileText" },
+    "react-native": { View: "View", Platform: { OS: platform }, StyleSheet: { hairlineWidth: 1 } },
+    "./FeedTouch": { SwipeTarget: "SwipeTarget", TwiceTarget: "TwiceTarget" },
+    "./FoldRow": { WorkStory: "WorkStory" },
+    "@/ui": {
+      ...decisionKit(),
+      T: "T",
+      Tap: "Tap",
+      MessageHold: "MessageHold",
+      useMessageLink: () => null,
+      radius: { sm: 10, lg: 20, pill: 24 },
+      space: { xs: 4, sm: 8, md: 12 },
+      useTheme: () => ({ colors: {} }),
+    },
+    "@/state/hooks": { useHostMember: () => false, useHostCapability: () => true },
+    "@/state/unified": { parseScopedId: () => null },
+    "@/state/store": {},
+    "@/features/bots/AlertActions": {},
+    "@/state/link": {},
+    "@/features/artifacts/logic": { isVisualMedia: () => false },
+    "@/features/market/recipeIntent": { isRecipeFile: () => false },
+    "@/features/artifacts/data": {
+      useMessageLinks: () => ({ media: [] }),
+      useMessageAttachments: (id: string) => (id === "main" ? { [file.path]: artifact } : {}),
+      openArtifact: (a: typeof artifact) => opened.push(a.id),
+    },
+  }, platform);
+  const feed = createFeedTimeline();
+  const input: TimelineInput = {
+    messages,
+    from: 0,
+    runs: { r1: { id: "r1", title: "Proposal", chatId: "main", time: 100, finished: 260, steps: [], status: "Completed" } },
+    group: false,
+    timeline: true,
+    prefs: { work: "off" },
+  };
+  const draw = (again: boolean) =>
+    el(
+      "View",
+      {},
+      feed
+        .build({
+          ...input,
+          messages: again ? [...messages, ...structuredClone(messages.slice(3))] : messages,
+        })
+        .map((item) =>
+          item.kind === "message" && item.message.role === "assistant"
+            ? el(MessageRow, { key: item.key, item, chatId: "main", bots: new Map() })
+            : null,
+        ),
+    );
+  const screen = await mount(draw(false));
+  t.after(screen.unmount);
+  const tree = screen.root.root;
+  const answers = () =>
+    tree
+      .findAllByType("Markdown" as never)
+      .map((node) => node.props.text)
+      .filter((text) => expected.includes(text));
+  assert.deepEqual(answers(), expected);
+  const control = tree.findByProps({ accessibilityLabel: "Got it" });
+  // Change the available pane while the same conversation is mounted.
+  // These are layout checks. Only a device can establish focus at a hinge.
+  for (const width of [288, 343, 580, 343]) {
+    windowSize = { width, height: 844 };
+    await act(async () => screen.root.update(draw(true)));
+    assert.deepEqual(answers(), expected);
+    assert.ok(tree.findByProps({ accessibilityLabel: "Got it" }) === control);
+    const layout = screen.root.toJSON();
+    assert.ok(layout && !Array.isArray(layout));
+    assert.deepEqual(await findSpills(layout, width), []);
+  }
+  assert.deepEqual(calls.toasts, []);
+  assert.deepEqual(calls.actions, []);
+  assert.deepEqual(opened, []);
+  const open = tree.findByProps({ accessibilityLabel: "Open proposal.pdf" });
+  assert.equal(open.props.accessibilityRole, "button");
+  await act(async () => open.props.onPress());
+  assert.deepEqual(opened, ["authorized"]);
+  assert.equal(calls.actions.length, 0);
+  await act(async () => { await control.props.onPress(); });
+  assert.equal(calls.actions.length, 1);
+  const [chat, data] = calls.actions[0];
+  assert.equal(chat, "main");
+  const event = data as { surfaceId: string; name: string; sourceComponentId: string };
+  assert.deepEqual([event.surfaceId, event.sourceComponentId, event.name], ["status", "ack", "dismiss"]);
+  await act(async () => screen.root.update(draw(true)));
+  assert.deepEqual(answers(), expected);
+  assert.equal(calls.actions.length, 1);
+  assert.deepEqual(opened, ["authorized"]);
 });

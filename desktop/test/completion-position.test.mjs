@@ -89,3 +89,63 @@ test("opening an older remote transcript cannot turn delayed run history into a 
   scroll.observe([chat], [done], "beginning");
   assert.equal(scroll.take(chat.id, { visible: true, rendered: done.id }), false);
 });
+
+test("go to the proposal, even if work and a short note follow it on another page", () => {
+  const part = { role: "assistant", botId: "b", runId: done.id, answerId: "a", segmentId: "1", text: "Proposal" };
+  const update = { ...part, text: "Checking", segmentId: "2", interim: true };
+  const note = { ...part, segmentId: "3", text: "Note", answerPartCount: 2 };
+  const index = (messages, from = 25) => finalReplyIndex({ messages, loaded: { from, total: from + messages.length } }, done.id);
+  assert.equal(index([part, update, note]), 25);
+  assert.equal(index([update, note], 26), undefined);
+  assert.equal(index([note], 27), undefined);
+  assert.equal(index([part, { ...part, role: "user" }, note]), 27);
+  assert.equal(index([{ ...part, botId: "someone else" }, note]), 26);
+  assert.equal(index([{ ...part, answerId: undefined }, { ...note, answerId: undefined }]), 26);
+});
+
+test("only a missing part at the page boundary triggers a read", async () => {
+  const { earlierAnswer } = await import("../src/shared/answerParts.ts");
+  const part = { role: "assistant", runId: "run", botId: "b", answerId: "a", segmentId: "s", text: "reply" };
+  const last = { ...part, segmentId: "s2", answerPartCount: 2 };
+  assert.equal(earlierAnswer([last], 1), "a");
+  assert.equal(earlierAnswer([last, last], 1), "a");
+  assert.equal(earlierAnswer([{ ...part, interim: true }, last], 1), "a");
+  assert.equal(earlierAnswer([part, last], 1), undefined);
+  assert.equal(earlierAnswer([last], 0), undefined);
+  for (const change of [{ runId:"other" }, { botId:"other" }, { role:"user" }, { segmentId:undefined }, { answerId:"other" }]) {
+    assert.equal(earlierAnswer([{ ...part, ...change }, last], 10), undefined);
+  }
+  for (const answerPartCount of [0, NaN, 1.5, 1, 4, "2", undefined]) assert.equal(earlierAnswer([{...last, answerPartCount}], 2), undefined);
+});
+
+test("a paired computer copies a paged answer in order and refuses a stale or missing prefix", async () => {
+  const { replyForCopy } = await import("../src/windowHistory.ts");
+  const part = { role: "assistant", runId: "run", botId: "b", answerId: "a", segmentId: "s", text: "Plan" };
+  const work = { ...part, segmentId: "s1", text: "Checking", interim: true };
+  const last = { ...part, segmentId: "s2", text: "Note", answerPartCount: 2 };
+  const view = { id: "chat", loaded: { from: 40, total: 41 }, messages: [last] };
+  const original = globalThis.window;
+  try {
+    let calls = [];
+    const previous = new Map([[40, work], [39, part]]);
+    globalThis.window = { botkins: { artifactMessagePage: async (id, index) => {
+      assert.equal(id, "chat");
+      const cursor = index + 11;
+      calls.push(cursor);
+      return previous.has(cursor) ? { from:cursor - 1, messages:[previous.get(cursor)] } : null;
+    } } };
+    assert.equal(await replyForCopy(view), "Plan\n\nNote");
+    assert.deepEqual(calls, [40,39]);
+    calls = [];
+    assert.equal(await replyForCopy({...view, messages:[part, work, last], loaded: {from:38, total:41}}), "Plan\n\nNote");
+    assert.deepEqual(calls, []);
+    previous.set(40, {...part, runId: "old"});
+    await assert.rejects(replyForCopy(view));
+    previous.clear();
+    await assert.rejects(replyForCopy(view));
+    assert.deepEqual(calls, [40,40]);
+  } finally {
+    if(original === undefined) delete globalThis.window;
+    else globalThis.window = original;
+  }
+});

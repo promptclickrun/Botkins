@@ -4,6 +4,8 @@
 //! The JavaScript keeps the raw text of each cut segment in a `WeakMap` by message object. Here it
 //! is [`Live::raw_text`], by the message's place in the chat.
 
+use std::collections::{HashMap, HashSet};
+
 use bk_base::{Json, JsonMut, Value, js, now_ms, uuid};
 use bk_state::{Chat, Message, Run};
 
@@ -14,6 +16,187 @@ use crate::{
     silent_reply::{is_silent, spoken},
     util::{join, same},
 };
+
+/// A cut is classified by its cause, never by the amount or shape of the text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Boundary {
+    Wait { progress_only: bool },
+    Presentation,
+    Message,
+    Work,
+    Progress,
+    Interruption,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Purpose {
+    #[default]
+    Unmarked,
+    Commentary,
+    Answer,
+}
+
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Delivery {
+    purpose: Purpose,
+    // Chat positions are stable within a live reply, including across full snapshots.
+    cuts: HashMap<usize, (Boundary, Purpose)>,
+    // A later action or steer invalidates even a wait with the very same clock reading.
+    floor: usize,
+    previous: HashSet<String>,
+    // Host-generated identifiers. A provider's own IDs can contain private
+    // data. Several sources can form one visible segment without a cut.
+    answer: Option<String>,
+    segment: Option<String>,
+    finalized: bool,
+}
+
+/// Link can associate the beginning of a visible stream with its eventual
+/// message, without changing cursor offsets or exposing provider IDs.
+impl Live {
+    /// A new provider item following an explicit answer can be commentary.
+    /// Seal the answer before a later phase marker can relabel its text.
+    /// Ignore stale snapshots, empty deltas and continuations of this item.
+    pub fn split_before(&self, data: &Value) -> bool {
+        if self.stream.is_empty() || self.delivery.finalized || (self.delivery.purpose == Purpose::Unmarked && data.text("phase") != Some("commentary")) {
+            return false;
+        }
+        let Some(id) = data.filled("messageId") else { return false };
+        self.source_message_id.as_ref().and_then(Value::as_str).is_some_and(|previous| previous != id)
+            && !self.delivery.previous.contains(id)
+            && (data.filled("deltaContent").is_some() || data.filled("content").is_some())
+    }
+
+    pub fn ends_with_commentary(&self) -> bool {
+        self.delivery.purpose == Purpose::Commentary && !self.stream.is_empty()
+    }
+
+    /// Closed labels for the internal diagnostic. No provider ID, text,
+    /// original chat position or author identifier enters this record.
+    pub fn classification(&self, index: usize, delivered: bool) -> (&'static str, &'static str, &'static str) {
+        let cut = self.delivery.cuts.get(&index);
+        let (boundary, purpose) = cut.map_or(("end", self.delivery.purpose), |&(boundary, purpose)| {
+            (
+                match boundary {
+                    Boundary::Wait { progress_only: true } => "progress-wait",
+                    Boundary::Wait { progress_only: false } => "wait",
+                    Boundary::Presentation => "presentation",
+                    Boundary::Message => "message",
+                    Boundary::Work => "work",
+                    Boundary::Progress => "progress",
+                    Boundary::Interruption => "interruption",
+                },
+                purpose,
+            )
+        });
+        let intention = match purpose {
+            Purpose::Commentary => "commentary",
+            Purpose::Answer => "answer",
+            Purpose::Unmarked => "unmarked",
+        };
+        let reason = match (delivered, boundary, purpose) {
+            (true, "end", _) => "terminal",
+            (true, "wait", Purpose::Unmarked) => "unmarked-wait",
+            (true, "message", Purpose::Unmarked) => "unmarked-item",
+            (true, _, Purpose::Answer) => "explicit-answer",
+            (true, _, _) => "presentation",
+            (false, _, Purpose::Commentary) => "commentary",
+            (false, "progress-wait" | "progress", _) => "progress",
+            (false, "work" | "interruption", _) => boundary,
+            (false, _, _) if !self.delivery.finalized => "unfinished",
+            (false, _, _) if index < self.delivery.floor => "superseded",
+            (false, _, _) => "intervening-message",
+        };
+        (boundary, intention, reason)
+    }
+
+    pub fn reply_identity(&self, stream: &str) -> Option<(&str, &str)> {
+        if stream.is_empty() || self.delivery.finalized || !self.stream.starts_with(stream) {
+            return None;
+        }
+        Some((self.delivery.answer.as_deref()?, self.delivery.segment.as_deref()?))
+    }
+}
+
+impl Delivery {
+    fn begin_segment(&mut self) {
+        self.answer.get_or_insert_with(uuid);
+        self.segment.get_or_insert_with(uuid);
+    }
+
+    fn stamp(&mut self, message: &mut Message) {
+        if let Some(segment) = self.segment.take()
+            && let Some(group) = &self.answer
+        {
+            message.extra.put("segmentId", segment);
+            message.extra.put("answerId", group.clone());
+        }
+    }
+
+    fn candidate(&self, index: usize) -> bool {
+        index >= self.floor
+            && matches!(
+                self.cuts.get(&index),
+                Some(
+                    (Boundary::Presentation | Boundary::Message | Boundary::Wait { progress_only: false }, Purpose::Answer | Purpose::Unmarked)
+                        | (Boundary::Wait { .. }, Purpose::Answer)
+                )
+            )
+    }
+}
+
+pub fn tool_boundary(name: &str) -> Boundary {
+    if PRESENTATION_TOOL.is_match(name) { Boundary::Presentation } else { Boundary::Work }
+}
+
+/// The same source ID names the deltas and their final snapshot. A snapshot from a
+/// previous item can be replayed when the transport reconnects.
+pub fn observe_source(live: &mut Live, data: &Value) -> bool {
+    if live.delivery.finalized {
+        return false;
+    }
+    if let Some(id) = data.text("messageId")
+        && live.source_message_id.as_ref().and_then(Value::as_str) != Some(id)
+    {
+        if live.delivery.previous.contains(id) {
+            return false;
+        }
+        if live.stream.is_empty() {
+            live.delivery.purpose = Purpose::Unmarked;
+        }
+        if let Some(old) = live.source_message_id.as_ref().and_then(Value::as_str) {
+            live.delivery.previous.insert(old.to_owned());
+        }
+    }
+    if live.delivery.segment.is_none() && data.filled("messageId").is_some() && (data.filled("deltaContent").is_some() || data.filled("content").is_some()) {
+        live.delivery.begin_segment();
+    }
+    match data.text("phase") {
+        Some("commentary") => live.delivery.purpose = Purpose::Commentary,
+        Some("final_answer") => live.delivery.purpose = Purpose::Answer,
+        _ => {}
+    }
+    true
+}
+
+/// A background yield can split an answer without any subsequent action. Keep
+/// the candidate in work until successful completion, so Stop never exposes a draft.
+pub fn cut(chat: &mut Chat, run: &mut Run, live: &mut Live, boundary: Boundary) {
+    let index = chat.messages.len();
+    let purpose = std::mem::take(&mut live.delivery.purpose);
+    commit_interim(chat, run, live);
+    if chat.messages.len() > index {
+        live.delivery.cuts.insert(index, (boundary, purpose));
+        if let Some(message) = chat.messages.get_mut(index) {
+            live.delivery.stamp(message);
+        }
+    }
+    if matches!(boundary, Boundary::Work | Boundary::Interruption) {
+        live.delivery.floor = chat.messages.len();
+        live.delivery.answer = None;
+        live.delivery.segment = None;
+    }
+}
 
 /// The text a segment had when it was cut from the stream: before it was changed, when it was.
 pub fn raw_segment_text<'a>(live: &'a Live, chat: &'a Chat, index: usize) -> Option<&'a str> {
@@ -94,82 +277,20 @@ pub fn committed_interims(chat: &Chat, run: &Run, live: &Live) -> Vec<usize> {
         .collect()
 }
 
-/// Whether a committed interim can still provide the answer if the last
-/// message is silent. Progress by itself must not suppress silent delivery.
+/// Whether a silent ending can still deliver a reply. A later progress update
+/// must neither become an answer nor hide an earlier part that can be delivered.
+/// Older providers can commit an interim without recording a cut.
 pub fn has_committed_interim(chat: &Chat, run: &Run, live: &Live) -> bool {
-    committed_interims(chat, run, live).last().is_some_and(|&last| last >= live.progress_before)
+    committed_interims(chat, run, live)
+        .into_iter()
+        .rev()
+        .any(|index| live.delivery.candidate(index) || (index >= live.delivery.floor && !live.delivery.cuts.contains_key(&index)))
 }
 
 pattern!(PRESENTATION_TOOL, r"(?:^|__|\.)(?:render_ui|render_card|side_pane_show|react|emote)$");
 
-/// What caused a live reply to be split. A wait for existing work can separate
-/// parts of the answer even though no new tool appears in the activity log.
-#[derive(Clone, Copy, Debug)]
-pub enum Boundary {
-    Progress,
-    Work,
-    Wait,
-    Presentation,
-}
-
-impl Boundary {
-    pub fn tool(name: &str) -> Self {
-        if PRESENTATION_TOOL.is_match(name) { Self::Presentation } else { Self::Work }
-    }
-}
-
-/// Retain the cut's purpose on the live reply. Only a successful finalization
-/// may expose the candidate as an answer. An interruption leaves an interim.
-pub fn cut(chat: &mut Chat, run: &mut Run, live: &mut Live, boundary: Boundary) {
-    let at = chat.messages.len();
-    commit_interim(chat, run, live);
-    match boundary {
-        Boundary::Wait | Boundary::Presentation => {
-            if chat.messages.len() > at {
-                live.answer_parts.push((at, live.stream_message.clone()));
-            }
-        }
-        Boundary::Progress => {
-            live.answer_parts.clear();
-            live.progress_before = chat.messages.len();
-        }
-        Boundary::Work => {
-            if !live.answer_parts.is_empty() {
-                live.answer_parts.clear();
-                live.progress_before = at;
-            }
-        }
-    }
-}
-
-/// Promote only an uninterrupted tail of this speaker's current reply. The
-/// group is persisted on ordinary reply messages for readers of a single result.
-fn finish_parts(chat: &mut Chat, run: &Run, live: &mut Live, before: usize) {
-    let parts = std::mem::take(&mut live.answer_parts);
-    let Some(&(start, _)) = parts.first() else { return };
-    if start < live.from()
-        || !parts.iter().map(|(at, _)| *at).eq(start..before)
-        || !chat.messages.since(start).all(|m| {
-            m.role == "assistant" && m.bot_id == live.speaker && m.run_id.as_deref() == Some(&run.id) && !m.extra.truthy("answer") && !m.extra.truthy("voiceId")
-        })
-    {
-        return;
-    }
-    let group = (chat.messages.len() > start + 1).then(uuid);
-    for index in start..chat.messages.len() {
-        if let Some(message) = chat.messages.get_mut(index) {
-            message.interim = None;
-            message.extra.shift_remove("interim");
-            if let Some(id) = &group {
-                message.extra.put("answerGroup", id.clone());
-            }
-        }
-    }
-    live.answer_finished = true;
-}
-
 /// The last committed updates that were followed by presentation tools only become replies.
-fn promote_presentation_tail(chat: &mut Chat, run: &Run, segments: &[usize]) {
+fn promote_presentation_tail(chat: &mut Chat, run: &Run, live: &Live, segments: &[usize]) {
     let steps: Vec<(i64, bool)> = run
         .steps
         .iter()
@@ -179,7 +300,13 @@ fn promote_presentation_tail(chat: &mut Chat, run: &Run, segments: &[usize]) {
         let Some(segment) = chat.messages.get(index) else { return };
         let time = segment.time.unwrap_or(0);
         let mut after = steps.iter().filter(|(started, _)| *started >= time).peekable();
-        if after.peek().is_none() || !after.all(|(_, presentation)| *presentation) {
+        // Use the observed boundary on new turns. Keep the old presentation
+        // rule for other harnesses which do not supply one.
+        if live.delivery.cuts.contains_key(&index) {
+            if !live.delivery.candidate(index) {
+                continue;
+            }
+        } else if index < live.delivery.floor || after.peek().is_none() || !after.all(|(_, presentation)| *presentation) {
             return;
         }
         // An answer, a person's message or another bot's line after it means the turn went on past it.
@@ -200,15 +327,57 @@ fn promote_presentation_tail(chat: &mut Chat, run: &Run, segments: &[usize]) {
 
 /// Ends the reply: what is left of the stream, or the final text, becomes the turn's last message.
 pub fn finish_reply(chat: &mut Chat, run: &Run, live: &mut Live, final_text: Option<&str>) {
-    if run.extra.truthy("noOutput") || live.answer_finished {
+    if run.extra.truthy("noOutput") || (live.delivery.finalized && live.stream.is_empty()) {
         return;
     }
-    let before = chat.messages.len();
+    live.delivery.finalized = true;
     let segments = committed_interims(chat, run, live);
+    let from = segments.iter().copied().find(|index| live.delivery.candidate(*index)).unwrap_or_else(|| chat.messages.len());
+    let last = chat.messages.len();
     finish_reply_text(chat, run, live, final_text, &segments);
-    finish_parts(chat, run, live, before);
-    let interim: Vec<usize> = segments.into_iter().filter(|&index| index >= live.progress_before && chat.messages.get(index).is_some_and(is_interim)).collect();
-    promote_presentation_tail(chat, run, &interim);
+    if let Some(message) = chat.messages.get_mut(last) {
+        live.delivery.stamp(message);
+    }
+    let interim: Vec<usize> = segments.into_iter().filter(|&index| chat.messages.get(index).is_some_and(is_interim)).collect();
+    promote_presentation_tail(chat, run, live, &interim);
+    // Keep ordinary, readable messages for older clients. Backfill IDs if the
+    // provider emitted only a terminal string. A continuation starts a new group.
+    let parts: Vec<_> = chat
+        .messages
+        .since(from)
+        .enumerate()
+        .filter_map(|(offset, message)| {
+            (message.role == "assistant"
+                && message.run_id.as_deref() == Some(&run.id)
+                && message.bot_id == live.speaker
+                && !is_interim(message)
+                && !message.extra.truthy("voiceId")
+                && !message.extra.truthy("answer"))
+            .then_some(from + offset)
+        })
+        .collect();
+    if let Some(&end) = parts.last()
+        && let Some(row) = chat.messages.get_mut(end)
+    {
+        // Clients can distinguish a complete group from the tail of a page.
+        // A stream never carries this field.
+        row.extra.put("answerPartCount", parts.len());
+    }
+    if parts.len() > 1 {
+        let group = live.delivery.answer.get_or_insert_with(uuid);
+        let adjacent = parts.windows(2).all(|pair| pair[1] == pair[0] + 1);
+        for index in parts {
+            if let Some(message) = chat.messages.get_mut(index) {
+                message.extra.put("answerId", group.clone());
+                if adjacent {
+                    message.extra.put("answerGroup", group.clone());
+                }
+                if !message.extra.has("segmentId") {
+                    message.extra.put("segmentId", uuid());
+                }
+            }
+        }
+    }
 }
 
 fn finish_reply_text(chat: &mut Chat, run: &Run, live: &mut Live, final_text: Option<&str>, segments: &[usize]) {
@@ -229,31 +398,14 @@ fn finish_reply_text(chat: &mut Chat, run: &Run, live: &mut Live, final_text: Op
             prefixes.push(by_text);
         }
         let last_texts = [raw_segment_text(live, chat, last).map(str::to_owned), chat.messages.get(last).and_then(|m| m.text.clone())];
-        // A final snapshot may repeat only the answer since the clarification,
-        // leaving out the progress committed before it.
-        if let Some(&(first, _)) = live.answer_parts.first()
-            && let Some(offset) = segments.iter().position(|&at| at == first).filter(|&at| at > 0)
-        {
-            for values in [&raws, &shown] {
-                let tail = join(&values[offset..], "\n\n");
-                if !prefixes.contains(&tail) {
-                    prefixes.push(tail);
-                }
-            }
-        }
-        let matched = prefixes
-            .iter()
-            .filter(|prefix| {
-                text.strip_prefix(prefix.as_str()).is_some_and(|rest| !rest.is_empty() && (live.answer_parts.is_empty() || rest.starts_with("\n\n")))
-            })
-            .max_by_key(|prefix| prefix.len());
+        let matched = prefixes.iter().find(|prefix| text.starts_with(prefix.as_str()) && text.len() > prefix.len()).cloned();
         if !live_text.is_empty() {
             text = live_text;
+        } else if let Some(prefix) = matched {
+            text = js::trim(&text[prefix.len()..]).to_owned();
         } else if text.is_empty() || last_texts.iter().flatten().any(|seen| *seen == text) || prefixes.contains(&text) {
-            // Pending parts still have to pass the run, speaker and adjacency
-            // checks in finish_parts, including when the addendum is silent.
-            if live.answer_parts.is_empty()
-                && last >= live.progress_before
+            if !live.delivery.cuts.contains_key(&last)
+                && last >= live.delivery.floor
                 && let Some(message) = chat.messages.get_mut(last)
             {
                 message.interim = None;
@@ -261,8 +413,6 @@ fn finish_reply_text(chat: &mut Chat, run: &Run, live: &mut Live, final_text: Op
             }
             live.stream.clear();
             return;
-        } else if let Some(prefix) = matched {
-            text = js::trim(&text[prefix.len()..]).to_owned();
         }
     }
     let text = js::trim(&spoken(&text)).to_owned();
@@ -284,14 +434,7 @@ fn finish_reply_text(chat: &mut Chat, run: &Run, live: &mut Live, final_text: Op
 pub fn whole_message(live: &mut Live, data: &Value) {
     let Some(content) = data.filled("content") else { return };
     let id = data.at("messageId");
-    if id.is_null() || live.answer_finished {
-        return;
-    }
-    if live
-        .answer_parts
-        .iter()
-        .any(|(at, source)| source.as_ref().is_some_and(|known| same(known, id)) && live.raw_text.get(at).is_some_and(|text| text == js::trim(content)))
-    {
+    if id.is_null() || !observe_source(live, data) {
         return;
     }
     if live.source_message_id.as_ref().is_some_and(|known| same(known, id)) {
@@ -303,7 +446,8 @@ pub fn whole_message(live: &mut Live, data: &Value) {
             }
             live.stream.push_str(missing);
         }
-        live.source_text = Some(content.to_owned());
+        // A stale, shorter snapshot cannot move the source cursor backwards.
+        live.source_text = Some(if content.starts_with(&previous) { content.to_owned() } else { previous });
         return;
     }
     live.source_message_id = Some(id.clone());
@@ -371,78 +515,90 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_final_snapshot_can_repeat_the_answer_without_earlier_progress() {
-        let (mut chat, mut run) = (Chat::default(), Run { id: "r".into(), ..Run::default() });
-        let mut live = Live { stream: "Checking".into(), ..Live::default() };
-        cut(&mut chat, &mut run, &mut live, Boundary::Progress);
-        chat.messages.push(Message::new("user", "Use Monday", now_ms()));
-        live.stream = "Yes".into();
-        cut(&mut chat, &mut run, &mut live, Boundary::Wait);
-        live.stream = "Here is why.".into();
+    fn a_silent_end_can_deliver_a_pending_answer_but_never_just_a_status_update() {
+        let mut chat = Chat::default();
+        let mut run = Run { id: "r".into(), ..Default::default() };
+        let mut live = Live::new();
+        live.stream = "Checking.".into();
+        cut(&mut chat, &mut run, &mut live, Boundary::Wait { progress_only: true });
+        assert!(!has_committed_interim(&chat, &run, &live));
+
+        live.stream = "Here are the results.".into();
+        cut(&mut chat, &mut run, &mut live, Boundary::Wait { progress_only: false });
+        assert!(has_committed_interim(&chat, &run, &live));
+
+        live.stream = "Drawing the chart.".into();
+        observe_source(&mut live, &serde_json::json!({"phase":"commentary"}));
         cut(&mut chat, &mut run, &mut live, Boundary::Presentation);
-        let card = bk_base::json!([{"surfaceId":"agenda"}]);
-        let file = vec![bk_base::json!({"name":"agenda.pdf"})];
-        let part = chat.messages.get_mut(3).unwrap();
-        part.extra.put("a2uiSurfaces", card.clone());
-        part.attachments = Some(file.clone());
-        let text = "Yes\n\nHere is why.\n\nMonday is free.";
-        for _ in 0..2 {
-            finish_reply(&mut chat, &run, &mut live, Some(text));
+        assert!(has_committed_interim(&chat, &run, &live));
+
+        cut(&mut chat, &mut run, &mut live, Boundary::Interruption);
+        assert!(!has_committed_interim(&chat, &run, &live));
+    }
+
+    #[test]
+    fn snapshots_keep_source_identity_and_finalization_is_idempotent() {
+        let mut chat = Chat::default();
+        let mut run = Run { id: "r".into(), ..Default::default() };
+        let mut live = Live::new();
+        let snapshot = |id: &str, content: &str| serde_json::json!({"messageId":id,"content":content});
+        for value in ["Part", "Part one", "Part", "Part one"] {
+            whole_message(&mut live, &snapshot("a", value));
         }
-        assert_eq!(chat.messages.len(), 5);
-        assert!(is_interim(chat.messages.get(0).unwrap()));
-        let id = chat.messages.get(2).unwrap().extra.filled("answerGroup").unwrap();
-        assert!(chat.messages.since(2).all(|m| !is_interim(m) && m.extra.filled("answerGroup") == Some(id)));
-        assert_eq!(chat.messages.since(2).map(Message::words).collect::<Vec<_>>().join("\n\n"), text);
-        let owners: Vec<_> = chat.messages.iter().filter(|m| m.attachments.is_some() || m.extra.has("a2uiSurfaces")).collect();
-        assert_eq!(owners.len(), 1);
-        assert_eq!(owners[0].words(), "Here is why.");
-        assert_eq!(owners[0].attachments.as_ref(), Some(&file));
-        assert_eq!(owners[0].extra.at("a2uiSurfaces"), &card);
-    }
-
-    #[test]
-    fn an_addendum_can_start_with_the_same_letters_as_the_answer() {
-        let (mut chat, mut run) = (Chat::default(), Run { id: "r".into(), ..Run::default() });
-        let mut live = Live { stream: "Yes".into(), ..Live::default() };
-        cut(&mut chat, &mut run, &mut live, Boundary::Wait);
-        let note = format!("Yesterday's report {}", ".".repeat(8_022));
-        finish_reply(&mut chat, &run, &mut live, Some(&note));
+        assert_eq!(live.stream, "Part one");
+        cut(&mut chat, &mut run, &mut live, Boundary::Wait { progress_only: false });
+        let earlier = chat.messages.get(0).unwrap().extra.clone();
+        whole_message(&mut live, &snapshot("b", "Part two"));
+        let (answer, second_id) = live.reply_identity("Part two").unwrap();
+        assert_eq!(answer, earlier.at("answerId"));
+        let second_id = second_id.to_owned();
+        assert!(live.reply_identity("An unrelated stream").is_none());
+        assert!(!observe_source(&mut live, &serde_json::json!({"messageId":"a","phase":"commentary"})));
+        whole_message(&mut live, &snapshot("a", "Part one"));
+        finish_reply(&mut chat, &run, &mut live, Some("Part two"));
+        let first = chat.messages.get(0).unwrap().extra.clone();
+        finish_reply(&mut chat, &run, &mut live, Some("Part two"));
         assert_eq!(chat.messages.len(), 2);
+        assert_eq!(first, chat.messages.get(0).unwrap().extra);
+        let second = &chat.messages.get(1).unwrap().extra;
+        assert!(!earlier.has("answerGroup"));
+        let mut expected = earlier;
+        expected.put("answerGroup", expected.at("answerId").clone());
+        assert_eq!(first, expected);
+        assert_eq!(second.at("answerGroup"), first.at("answerGroup"));
+        assert_eq!(second.at("answerPartCount"), 2);
+        assert!(!first.has("answerPartCount"));
+        assert_eq!(first.at("answerId"), second.at("answerId"));
+        assert_eq!(second.at("segmentId"), &second_id);
+        whole_message(&mut live, &snapshot("b", "Part two later"));
+        assert!(live.stream.is_empty());
+        assert_ne!(first.at("segmentId"), second.at("segmentId"));
         assert!(chat.messages.iter().all(|m| !is_interim(m)));
-        assert_eq!(chat.messages.last().unwrap().words(), note);
     }
 
     #[test]
-    fn a_silent_finish_cannot_promote_a_draft_across_another_group_reply() {
-        let (mut chat, mut run) = (Chat::default(), Run { id: "r".into(), ..Run::default() });
-        let mut live = Live { stream: "Draft".into(), speaker: Some("pip".into()), ..Live::default() };
-        cut(&mut chat, &mut run, &mut live, Boundary::Wait);
-        let mut other = Message::new("assistant", "Tom's answer", now_ms());
-        other.bot_id = Some("tom".into());
-        other.run_id = Some(run.id.clone());
-        chat.messages.push(other);
-        finish_reply(&mut chat, &run, &mut live, Some("[SILENT]"));
-        assert!(is_interim(chat.messages.get(0).unwrap()));
-        assert_eq!(chat.messages.len(), 2);
-        assert!(chat.messages.iter().all(|m| !m.extra.has("answerGroup")));
-    }
-
-    #[test]
-    fn a_new_task_or_another_speaker_ends_the_waiting_reply() {
-        for boundary in [Some(Boundary::Work), Some(Boundary::Progress), None] {
-            let (mut chat, mut run) = (Chat::default(), Run { id: "r".into(), ..Run::default() });
-            let mut live = Live { stream: "Draft".into(), speaker: Some("pip".into()), ..Live::default() };
-            cut(&mut chat, &mut run, &mut live, Boundary::Wait);
-            if let Some(cut_at) = boundary {
-                cut(&mut chat, &mut run, &mut live, cut_at);
+    fn later_work_steering_or_another_speaker_invalidates_a_wait_without_using_timestamps() {
+        for cause in [Some(Boundary::Work), Some(Boundary::Interruption), None] {
+            let mut chat = Chat::default();
+            let mut run = Run { id: "r".into(), ..Default::default() };
+            let mut live = Live::kept("Obsolete draft".into(), Some("a".into()));
+            cut(&mut chat, &mut run, &mut live, Boundary::Wait { progress_only: false });
+            if let Some(boundary) = cause {
+                cut(&mut chat, &mut run, &mut live, boundary);
             } else {
-                live.speaker = Some("tom".into());
+                chat.messages.push(Message {
+                    role: "assistant".into(),
+                    bot_id: Some("b".into()),
+                    run_id: Some("r".into()),
+                    text: Some("From B".into()),
+                    ..Default::default()
+                });
             }
-            finish_reply(&mut chat, &run, &mut live, Some("Confirmed."));
+            finish_reply(&mut chat, &run, &mut live, Some("Correction"));
             assert!(is_interim(chat.messages.get(0).unwrap()));
-            assert_eq!(chat.messages.last().unwrap().words(), "Confirmed.");
-            assert!(chat.messages.iter().all(|m| !m.extra.has("answerGroup")));
+            assert_eq!(chat.messages.last().unwrap().words(), "Correction");
+            assert_eq!(chat.messages.last().unwrap().extra.at("answerPartCount"), 1);
+            assert!(!chat.messages.last().unwrap().extra.has("answerId"));
         }
     }
 

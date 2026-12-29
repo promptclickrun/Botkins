@@ -1,7 +1,9 @@
 //! The MCP servers a bot has: the person's list, their sign-in, a client for them, and the tools a turn gets.
 
+mod calendar;
 pub mod client;
 pub mod credentials;
+mod dispatch;
 pub mod feature;
 pub mod hooks;
 pub mod hub;

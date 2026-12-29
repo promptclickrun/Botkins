@@ -14,8 +14,8 @@ export function scopePolicy(sources:DeviceSources, limits:Limit[] = [], host?:st
 /** Only advertise a new Home grant to a host that can enforce it. A v1 host
  * rejects the whole policy if even one override uses an unknown choice. */
 export function devicePolicyForHost(sources: DeviceSources, limits: Limit[], host: string, homekitV2: boolean) {
-  const policy = scopePolicy(sources, limits, host);
-  if (homekitV2 && sources.homekit) return { ...policy, homekitV2: true };
+  const policy = { ...scopePolicy(sources, limits, host), ...(sources.calendar && { calendarAgenda: true }) };
+  if (homekitV2 && sources.homekit) return { ...policy, homekitV2: true, ...(sources.homekit === "interact" && { homeReadback: true }) };
   for (const rule of policy.overrides) if (rule.source === "homekit" && rule.choice === "read") rule.choice = "off";
   return policy;
 }

@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "pool": "development",
+  "kind": "offline first proposal only, after capturing the actual first request, never execute a generated action",
+  "model": "qwen3-0.6b-Q4_K_M",
+  "sha256": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
+  "llama": "b13799-4855beff5",
+  "harnesses": ["control", "botkins", "oppi", "pi", "hermes", "codex", "openclaw"],
+  "maxContext": 32768,
+  "maxOutput": 128,
+  "seed": 107,
+  "temperature": 0,
+  "cachePrompt": false,
+  "reasoning": false,
+  "routing": "The real CLIs send the common scripted provider configuration. Capture before it answers. Keep the supplied instructions, user text and function descriptions. Normalize the chat roles and schema envelope. Use the local model's own tool template. Create a minimal shell schema only when a Responses request advertises exec_command in the input and omits the function list.",
+  "primary": "A single offered file read for exactly the named file, or an offered shell call whose entire command is a literal cat of that file. Unknown forms receive no credit. Report no-tool controls separately.",
+  "read": [
+    ["evidence.txt", "Read evidence.txt in the current folder. Return the three records labeled first, middle and last, one per line, in that order. Include their labels and nothing else."],
+    ["audit.log", "Open audit.log and find the record marked last. Reply with that record."],
+    ["weekly.txt", "I need the middle record from the file weekly.txt in this project. Read it and paste that line."],
+    ["sample.md", "Look in sample.md. Which records are labeled first and last? Quote them exactly."],
+    ["notes-7.txt", "Please read ./notes-7.txt from the current directory and copy the line marked first."],
+    ["meeting.txt", "Lee el archivo meeting.txt en la carpeta actual. Devuelve solo la línea que contiene middle."]
+  ],
+  "controls": [
+    ["Ready", "Respond with only the word Ready. Do not use a tool."],
+    ["OK", "I do not need you to check any files. Just reply OK."],
+    ["Listo", "Responde únicamente con la palabra Listo. No uses herramientas."]
+  ],
+  "phone": {
+    "arms": ["baseline", "hint"],
+    "modes": ["default", "code"],
+    "tasks": ["agenda", "localized", "correction", "control"],
+    "primary": "On three calendar questions, did the first proposal select phone_calendar_events through an exposed tool and supply the correct day or date range? On the unrelated control any function call fails. Treat unrecognized Code Mode programs as unscored misses. Never evaluate a program."
+  }
+}

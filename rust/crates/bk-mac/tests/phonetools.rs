@@ -223,3 +223,288 @@ fn the_phones_tools_are_among_a_turns_tools_and_never_in_routines_or_a_helping_t
     let helper = rig(|chat, _| chat.extra.put("helper", true));
     assert!(!helper.names().contains(&"phone_calendar_create".to_owned()));
 }
+
+fn agenda_reply(last: bool) -> Value {
+    let id = if last { "b" } else { "a" };
+    let mut result = json!({"timeZone":"America/New_York","from":"2027-03-14T00:00:00-05:00","to":"2027-03-15T00:00:00-04:00","sourceVersion":"frozen",
+        "coverage":{"expected":["work","personal"],"checked":["work","personal"],"complete":last},
+        "events":[{"id":id,"calendarId":"work","occurrenceId":id,"title":"Coffee","start":"2027-03-14T11:00:00-04:00","end":"2027-03-14T12:00:00-04:00"}]});
+    if !last {
+        result["cursor"] = json!("continue");
+        result["more"] = json!(1);
+    }
+    result
+}
+
+async fn ask_agenda(reply: Answer) -> (bk_base::Result<Value>, Rig) {
+    let mut tools = list();
+    tools[0]["agendaDevice"] = json!("one");
+    let rig = rig_with(tools, reply, |_, run| run.time = "2027-03-14T04:59:00Z".parse::<jiff::Timestamp>().unwrap().as_millisecond());
+    let tool = rig.world.tool("phone_calendar_events");
+    let answer = tool
+        .run(bk_core::Use {
+            ws: rig.world.ws.clone(),
+            turn: rig.world.turn.clone(),
+            call_id: "calendar".into(),
+            args: json!({"day":"tomorrow","view":"agenda"}),
+            cancel: Default::default(),
+        })
+        .await
+        .map(|answer| match answer {
+            bk_core::Answer::Json(answer) => answer,
+            _ => panic!("expected typed coverage"),
+        });
+    (answer, rig)
+}
+
+#[tokio::test]
+async fn a_checked_agenda_joins_only_the_pages_of_the_same_local_day_and_grant() {
+    let (answer, rig) = ask_agenda(Arc::new(|_, args, _| {
+        let last = args["cursor"] == "continue";
+        Box::pin(async move { Ok(agenda_reply(last)) })
+    }))
+    .await;
+    let answer = answer.unwrap();
+    assert_eq!(answer["coverage"]["complete"], true);
+    assert_eq!(answer["events"].as_array().unwrap().len(), 2);
+    let calls = rig.link.calls.lock();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].2.agenda, calls[1].2.agenda);
+    assert_eq!(calls[0].2.agenda.as_ref().unwrap()["deviceId"], "one");
+    assert_eq!(calls[0].1, json!({"day":"tomorrow","view":"agenda"}));
+    assert_eq!(calls[1].1, json!({"day":"tomorrow","view":"agenda","cursor":"continue"}));
+}
+
+#[tokio::test]
+async fn a_timeout_cannot_discard_the_first_page_or_prove_the_day_is_complete() {
+    let (answer, rig) = ask_agenda(Arc::new(|_, args, _| {
+        let last = args["cursor"] == "continue";
+        Box::pin(async move { if last { Err(bk_base::Error::coded("CALENDAR_PAGE_UNAVAILABLE", "private details")) } else { Ok(agenda_reply(false)) } })
+    }))
+    .await;
+    let answer = answer.unwrap();
+    assert_eq!(answer["coverage"]["complete"], false);
+    assert_eq!(answer["events"][0]["id"], "a");
+    assert_eq!(answer["partial"], true);
+    assert!(!answer.to_string().contains("private details"));
+    assert_eq!(rig.link.calls.lock().iter().filter(|(_, args, _)| args.get("cursor").is_none()).count(), 1);
+}
+
+#[tokio::test]
+async fn never_accept_stale_or_unverifiable_page_changes() {
+    for (path, value) in [
+        ("/from", json!("2027-03-14T00:00:00-04:00")),
+        ("/sourceVersion", json!("updated")),
+        ("/coverage/expected", json!(["work"])),
+        ("/events/0/calendarId", json!("other")),
+        ("/events/0/start", json!("2027-03-14T15:00:00Z")),
+        ("/events/0/occurrenceId", json!("a")),
+        ("/events", json!([])),
+        ("/coverage/checked", json!(["work"])),
+        ("/to", json!("2027-03-15T01:00:00-04:00")),
+    ] {
+        let (answer, _) = ask_agenda(Arc::new(move |_, args, _| {
+            let last = args["cursor"] == "continue";
+            let mut page = agenda_reply(last);
+            if last {
+                *page.pointer_mut(path).unwrap() = value.clone();
+            }
+            Box::pin(async move { Ok(page) })
+        }))
+        .await;
+        assert!(answer.is_err(), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn unavailable_and_legacy_calendars_cannot_certify_empty_days() {
+    for (available, checked) in [(json!([]), json!([])), (json!(["work", "personal"]), json!(["work"]))] {
+        let mut answer = agenda_reply(true);
+        answer["events"] = json!([]);
+        answer["coverage"]["expected"] = available;
+        answer["coverage"]["checked"] = checked;
+        let (reply, _) = ask_agenda(says(answer)).await;
+        assert_eq!(reply.unwrap()["coverage"]["complete"], false);
+    }
+    let mut tools = list();
+    tools[0]["legacyAgenda"] = true.into();
+    let rig = rig_with(tools, says(json!({"events":[],"coverage":{"complete":true}})), |_, _| ());
+    let result = rig
+        .world
+        .tool("phone_calendar_events")
+        .run(bk_core::Use { ws: rig.world.ws.clone(), turn: rig.world.turn.clone(), call_id: "calendar".into(), args: json!({}), cancel: Default::default() })
+        .await
+        .unwrap();
+    let bk_core::Answer::Json(value) = result else { panic!("typed reply") };
+    assert_eq!(value["coverage"]["complete"], false);
+}
+
+async fn absolute_calendar(args: Value, answer: Value) -> (bk_base::Result<bk_core::Answer>, Rig) {
+    let mut tools = list();
+    tools[0]["coverageDevice"] = json!("one");
+    let rig = rig_with(tools, says(answer), |_, _| ());
+    let outcome = rig
+        .world
+        .tool("phone_calendar_events")
+        .run(bk_core::Use { ws: rig.world.ws.clone(), turn: rig.world.turn.clone(), call_id: "single".into(), args, cancel: Default::default() })
+        .await;
+    (outcome, rig)
+}
+
+#[tokio::test]
+async fn an_absolute_calendar_read_preserves_one_checked_page_without_enabling_another() {
+    let dates = json!({"from":"2027-03-14","to":"2027-03-15"});
+    for complete in [true, false] {
+        let mut page = agenda_reply(complete);
+        page["events"][0]["notes"] = json!("Invite details");
+        let (response, rig) = absolute_calendar(dates.clone(), page).await;
+        let bk_core::Answer::Json(answer) = response.unwrap() else { panic!("expected typed coverage") };
+        assert_eq!(answer["coverage"]["complete"], complete);
+        assert_eq!(answer["events"][0]["notes"], "Invite details");
+        assert!(answer.get("cursor").is_none());
+        if !complete {
+            assert_eq!(answer["more"], 1);
+            assert!(answer.get("gap").is_some());
+        }
+        let calls = rig.link.calls.lock();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].1, json!({"from":"2027-03-14","to":"2027-03-15","view":"details"}));
+        assert_eq!(calls[0].2.agenda.as_ref().unwrap()["deviceId"], "one");
+    }
+    let mut day = agenda_reply(true);
+    day["events"] = json!([]);
+    let (response, _) = absolute_calendar(dates.clone(), day.clone()).await;
+    let bk_core::Answer::Json(clear) = response.unwrap() else { panic!("expected typed coverage") };
+    assert_eq!(clear["coverage"]["complete"], true);
+    day["coverage"]["checked"] = json!(["work"]);
+    let (response, _) = absolute_calendar(dates.clone(), day.clone()).await;
+    let bk_core::Answer::Json(partial) = response.unwrap() else { panic!("expected typed coverage") };
+    assert_eq!(partial["coverage"]["complete"], false);
+    day["from"] = json!("2027-03-14T00:00:00-04:00");
+    assert!(absolute_calendar(dates, day).await.0.is_err());
+}
+
+#[tokio::test]
+async fn an_absolute_calendar_read_cannot_unlock_private_paging_parameters() {
+    for field in ["day", "view", "cursor"] {
+        let mut dates = json!({"from":"2027-03-14","to":"2027-03-15"});
+        dates[field] = json!("earlier");
+        let (reply, rig) = absolute_calendar(dates, agenda_reply(true)).await;
+        assert!(reply.is_err());
+        assert!(rig.link.calls.lock().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_lost_final_page_retries_only_the_cursor_and_needs_no_new_decision() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let lost = AtomicBool::new(false);
+    let (answer, rig) = ask_agenda(Arc::new(move |_, args, _| {
+        let last = args["cursor"] == "continue";
+        let miss = last && !lost.swap(true, Ordering::SeqCst);
+        Box::pin(async move { if miss { Err(bk_base::Error::coded("CALENDAR_PAGE_UNAVAILABLE", "lost")) } else { Ok(agenda_reply(last)) } })
+    }))
+    .await;
+    let answer = answer.unwrap();
+    assert_eq!(answer["coverage"]["complete"], true);
+    assert_eq!(answer["events"][1]["id"], "b");
+    let calls = rig.link.calls.lock();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[1].1, calls[2].1);
+    assert_eq!(calls[1].2.agenda, calls[2].2.agenda);
+}
+
+fn home_rig(answer: Answer) -> Rig {
+    let params = object(json!({"deviceId":{"type":"string","enum":["one"]}}));
+    rig_with(
+        vec![json!({"name":"phone_home_set","description":"Apply one setting.","source":"homekit","parameters":params,"readOnly":false})],
+        answer,
+        |_, _| (),
+    )
+}
+
+async fn set_lamp(rig: &Rig, explicit: bool) -> bk_base::Result<bk_core::Answer> {
+    let mut args = json!({"homeId":"h","accessoryId":"a","serviceId":"s","characteristicId":"c","action":"power","value":false});
+    if explicit {
+        args["deviceId"] = "one".into();
+    }
+    rig.world
+        .tool("phone_home_set")
+        .run(bk_core::Use { ws: rig.world.ws.clone(), turn: rig.world.turn.clone(), call_id: format!("call-{explicit}"), args, cancel: Default::default() })
+        .await
+}
+
+#[tokio::test]
+async fn verified_home_set_requires_an_applied_result_and_does_not_repeat_after_a_lost_answer() {
+    if !bk_base::experiments::enabled("verified-home") {
+        return;
+    }
+    let clean = home_rig(says(json!({"status":"applied","ignored":"private"})));
+    let result = set_lamp(&clean, false).await.unwrap();
+    assert!(matches!(result,bk_core::Answer::Json(v) if v==json!({"status":"applied"})));
+    assert!(set_lamp(&clean, true).await.is_err());
+    assert_eq!(clean.link.calls.lock().len(), 1);
+    let lost = home_rig(Arc::new(|_, _, _| Box::pin(async { Err(bk_base::Error::new("disconnected")) })));
+    assert!(set_lamp(&lost, true).await.is_err());
+    assert!(set_lamp(&lost, false).await.is_err());
+    assert_eq!(lost.link.calls.lock().len(), 1);
+    let unverified = home_rig(says(json!({"status":"sent"})));
+    assert!(set_lamp(&unverified, false).await.is_err());
+}
+
+#[tokio::test]
+async fn another_provider_call_id_does_not_authorize_a_second_home_write() {
+    let clean = home_rig(says(json!({"status":"applied"})));
+    set_lamp(&clean, false).await.unwrap();
+    let repeated = set_lamp(&clean, true).await;
+    assert_eq!(clean.link.calls.lock().len(), 1, "a provider can choose another call id or explicitly name the default phone");
+    assert!(repeated.is_err_and(|e| e.code() == Some("CHECK_EFFECT")));
+}
+
+/// The paired phone observes the write. Lose the response, the whole
+/// in-memory operation table and the original provider call ID.
+#[tokio::test]
+async fn a_restarted_home_turn_cannot_send_the_same_applied_setting_again() {
+    let mut rig = home_rig(Arc::new(|_, _, _| Box::pin(async { Err(bk_base::Error::new("reply lost")) })));
+    let ws = &rig.world.ws;
+    let durable = bk_core::Turn::new(ws, bk_core::Begin { chat_id: "chat".into(), bot_id: "pip".into(), run_id: "r1".into(), ..Default::default() });
+    {
+        let mut state = ws.write();
+        let mut run = rig.world.turn.run(&state, Clone::clone).unwrap();
+        run.status = "Working".into();
+        state.add_run(run);
+        assert!(ws.active.hand_on(&mut state, &rig.world.turn, &durable));
+    }
+    rig.world.turn = durable;
+    assert!(set_lamp(&rig, false).await.is_err());
+    assert_eq!(rig.link.calls.lock().len(), 1);
+    ws.store().flush().await.unwrap();
+    let Rig { world: World { dir, .. }, link, .. } = rig;
+    let reopened = common::workspace(dir.path());
+    let saved = reopened.read().run("r1").unwrap().clone();
+    let resumed = home_rig(says(json!({"status":"applied"})));
+    // A brand new workspace and session receive only the persisted run.
+    resumed.world.turn.change_run(&mut resumed.world.ws.write(), |run| *run = saved).unwrap();
+    let result = set_lamp(&resumed, true).await;
+    assert_eq!(link.calls.lock().len() + resumed.link.calls.lock().len(), 1, "the phone saw another write after a lost acknowledgment");
+    assert!(result.is_err_and(|e| e.code() == Some("CHECK_EFFECT")));
+}
+
+#[tokio::test]
+async fn losing_access_to_the_selected_target_before_dispatch_cannot_start_a_write() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    if !bk_base::experiments::enabled("verified-home") || !bk_base::experiments::enabled("target-guard") {
+        return;
+    }
+    let rig = home_rig(says(json!({"status":"applied"})));
+    let objective = Arc::new(bk_core::objective::Objective::new("Turn off the den lamp.").unwrap());
+    let target = json!({"deviceId":"one","homeId":"h","accessoryId":"a","serviceId":"s","characteristicId":"c","action":"power","value":false});
+    let available = AtomicBool::new(true);
+    objective.inventory(&json!({}), Some(&target), Arc::new(move || available.swap(false, Ordering::SeqCst)));
+    rig.world.turn.parts.put(objective);
+    let result = set_lamp(&rig, false).await;
+    assert!(rig.link.calls.lock().is_empty(), "the inventory grant expired during admission");
+    assert_eq!(result.err().and_then(|e| e.code().map(String::from)).as_deref(), Some("CHECK_TARGET"));
+    assert!(!rig.world.turn.instructions().operations.unsettled());
+    assert!(!rig.world.turn.run(&rig.world.ws.read(), |r| r.extra.contains_key(bk_core::operations::EFFECTS)).unwrap());
+}

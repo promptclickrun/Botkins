@@ -234,8 +234,16 @@ impl Session {
                     state.live.finish_execution_with_phase(&ctx, &mut Vec::new(), phase);
                 }
                 let Some(turn) = state.live.turn.as_mut().filter(|t| t.shells.waiting) else { return Ok(false) };
-                if !turn.shells.results.is_empty() {
-                    break std::mem::take(&mut turn.shells.results);
+                // The receiver was registered once at launch. Recheck the
+                // retained results under the same lock before parking. A fast
+                // sibling must not buy a model call to wait for the slow one.
+                let ready = turn.shells.required.iter().filter(|id| turn.shells.running.contains(*id)).all(|id| turn.shells.results.iter().any(|r| &r.0 == id));
+                if ready && !turn.shells.results.is_empty() {
+                    let mut done = std::mem::take(&mut turn.shells.results);
+                    if !turn.shells.required.is_empty() {
+                        done.sort_by_key(|r| turn.shells.required.iter().position(|id| id == &r.0).unwrap_or(usize::MAX));
+                    }
+                    break done;
                 }
                 turn.shells.wake.get_or_insert_with(Default::default).clone()
             };

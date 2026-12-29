@@ -1,4 +1,5 @@
 import { isSilentMessage } from "../desktop/link/silent-reply.mjs";
+import { latestReply, replayedPart } from "./shared/answerParts.ts";
 import { updateWords } from "./shared/workStory.ts";
 import type { Message, Reasoning, Run, Step } from "./types";
 
@@ -16,18 +17,7 @@ export type ChatDisplayEntry =
 
 /** /copy uses the loaded chat for another computer. Older hosts give no grouping hint. */
 export function remoteReplyText(messages: readonly Message[]): string | undefined {
-  for (let last = messages.length - 1; last >= 0; last--) {
-    const reply = messages[last];
-    if (reply.role !== "assistant" || reply.interim || !reply.text) continue;
-    if (!reply.answerGroup || !reply.runId) return reply.text;
-    const parts = [reply.text];
-    for (let i = last - 1; i >= 0; i--) {
-      const part = messages[i];
-      if (part.role !== "assistant" || part.interim || part.runId !== reply.runId || part.botId !== reply.botId || part.answerGroup !== reply.answerGroup) break;
-      if (part.text) parts.push(part.text);
-    }
-    return parts.reverse().join("\n\n");
-  }
+  return latestReply(messages);
 }
 
 /** Assistant voice lines were previously saved as run-owned interims; treat them as normal chat messages. */
@@ -52,6 +42,8 @@ export function chatDisplayEntries(
   runs: ReadonlyMap<string, Run>,
   liveRun?: Run,
 ): ChatDisplayEntry[] {
+  const repeated = replayedPart();
+  let repeats: Set<number> | undefined;
   const initialIndexOf = new Map<string, number>();
   const lastIndexOf = new Map<string, number>();
   const hasReplyOf = new Set<string>();
@@ -59,6 +51,10 @@ export function chatDisplayEntries(
   const seenRunIds = new Set<string>();
 
   messages.forEach((message, index) => {
+    if (repeated(message)) {
+      (repeats ??= new Set()).add(index);
+      return;
+    }
     const owner = messageTimelineOwner(message);
     const run = owner ? runs.get(owner) : undefined;
     if (!run) return;
@@ -104,7 +100,7 @@ export function chatDisplayEntries(
     const message = messages[i];
     const owner = messageTimelineOwner(message);
     const run = owner ? runs.get(owner) : undefined;
-    if (!run || initialIndexOf.get(run.id) === i) {
+    if (!repeats?.has(i) && (!run || initialIndexOf.get(run.id) === i)) {
       entries.push({ kind: "message", index: i, message });
     }
     const anchored = anchorsAt.get(i);
@@ -180,10 +176,11 @@ export function orderedRunEvents(
   const showThinking = options.thinking !== false;
   const showTools = options.tools !== false;
   const from = options.from ?? 0;
+  const repeated = replayedPart();
   const events: RunTimelineEvent[] = [];
   messages.forEach((message, index) => {
     const belongs = messageTimelineOwner(message) === run.id;
-    if (!belongs || isSilentMessage(message)) return;
+    if (!belongs || isSilentMessage(message) || repeated(message)) return;
     if (message.interim) {
       if (showUpdates) {
         events.push({ kind: "interim", at: message.time ?? Number.POSITIVE_INFINITY, order: 2, sequence: index, key: "interim-" + (from + index), value: message, index });

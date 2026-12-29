@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    caps::{BASH_DEFAULT_MAX_BYTES, BASH_DEFAULT_MAX_LINES, truncate_tail},
+    caps::{BASH_DEFAULT_MAX_BYTES, BASH_DEFAULT_MAX_LINES, Diagnostics, truncate_tail},
     config,
     failure::{Failure, Outcome},
     host::{Host, lock},
@@ -22,7 +22,7 @@ use crate::{
 
 pub(super) fn schema() -> Value {
     let shell = if cfg!(windows) { "cmd.exe" } else { "/bin/sh" };
-    json!({
+    let mut schema = json!({
         "type": "function", "name": "shell", "strict": false,
         "description": format!("Run a command in a fresh {shell} in the session folder. Wait unless background is true."),
         "parameters": {
@@ -34,13 +34,21 @@ pub(super) fn schema() -> Value {
             },
             "required": ["command"], "additionalProperties": false
         }
-    })
+    });
+    if bk_base::experiments::enabled("required-jobs") {
+        schema["parameters"]["properties"]["requiredForAnswer"] = json!({"type":"boolean",
+            "description":"For background commands only. True for checks that must finish before answering. False for a detached watcher. Omit when unsure."});
+    }
+    schema
 }
 
 fn command(args: &Value) -> Outcome<&str> {
     let invalid = || Failure::new("Provide a shell command, optionally a description and a background flag.");
     let fields = args.as_object().ok_or_else(invalid)?;
     for (name, value) in fields {
+        if name == "requiredForAnswer" && args["background"] == true && value.is_boolean() && bk_base::experiments::enabled("required-jobs") {
+            continue;
+        }
         if name == "background" && value.is_boolean() {
             continue;
         }
@@ -77,16 +85,25 @@ fn options(spec: &Spec, owner: Execution, id: &str, command: &str, base: &Env) -
     }
 }
 
-/// Keep draining both pipes even after the output no longer fits. Only the tail is
-/// retained, in arrival order, so a large test log can't fill memory or the prompt.
-#[derive(Default)]
+/// Keep draining both pipes. Reserve room for early failure locations only
+/// when the command failed and the normal rolling tail would omit them.
 struct Output {
     bytes: VecDeque<u8>,
     clipped: bool,
+    diagnostics: Option<Diagnostics>,
+}
+
+impl Default for Output {
+    fn default() -> Self {
+        Self { bytes: VecDeque::new(), clipped: false, diagnostics: bk_base::experiments::enabled("error-lines").then(Diagnostics::default) }
+    }
 }
 
 impl Output {
     fn push(&mut self, chunk: &[u8]) {
+        if let Some(log) = &mut self.diagnostics {
+            log.push(chunk);
+        }
         let skip = (self.bytes.len() + chunk.len()).saturating_sub(BASH_DEFAULT_MAX_BYTES);
         self.clipped |= skip > 0;
         let old = self.bytes.len().min(skip);
@@ -95,6 +112,7 @@ impl Output {
     }
 
     fn finish(&mut self, result: bk_compute::Outcome) -> Outcome<String> {
+        let failed = result.code != Some(0) || result.signal.is_some();
         let status = if result.failed {
             return Err(Failure::new("The shell could not start."));
         } else if let Some(signal) = result.signal {
@@ -107,8 +125,12 @@ impl Output {
         let text = String::from_utf8_lossy(self.bytes.make_contiguous());
         let cut = truncate_tail(&text, BASH_DEFAULT_MAX_LINES, BASH_DEFAULT_MAX_BYTES);
         let notice = if self.clipped || cut.truncated { "[Earlier output truncated]\n" } else { "" };
-        let newline = if cut.text.is_empty() || cut.text.ends_with('\n') { "" } else { "\n" };
-        Ok(format!("{notice}{}{newline}{status}", cut.text))
+        let shown = match &self.diagnostics {
+            Some(log) if failed && !notice.is_empty() => log.add_missing(&text, cut),
+            _ => cut.text,
+        };
+        let newline = if shown.is_empty() || shown.ends_with('\n') { "" } else { "\n" };
+        Ok(format!("{notice}{shown}{newline}{status}"))
     }
 }
 
@@ -176,9 +198,20 @@ async fn supervised(
 pub(super) async fn run(spec: &Spec, host: &Arc<Host>, session: &Arc<Session>, id: &str, args: &Value, cancel: CancellationToken) -> Outcome<String> {
     let (compute, options) = prepare(spec, host.compute(), id, args, &cancel).await?;
     if options.request.background {
-        let turn = session.lock().live.turn.as_ref().map(|t| t.id.clone()).ok_or_else(|| Failure::new("This turn is no longer active."))?;
+        let (turn, revision) =
+            session.lock().live.turn.as_ref().map(|t| (t.id.clone(), t.steers.revision)).ok_or_else(|| Failure::new("This turn is no longer active."))?;
         let ticket = host.native_shells.reserve(&session.id, session.owner, &turn, id)?;
-        return background(compute, options, ticket, cancel).await;
+        let text = background(compute, options, ticket, cancel).await?;
+        if let Some(required) = args["requiredForAnswer"].as_bool()
+            && let Some(t) = session.lock().live.turn.as_mut().filter(|t| t.id == turn && t.steers.revision == revision)
+        {
+            if required {
+                t.shells.required.push(id.into());
+            } else {
+                t.shells.detached.insert(id.into());
+            }
+        }
+        return Ok(text);
     }
     let movable = (!spec.temporary && options.request.run.is_some() && options.request.chat.is_some()).then_some((host, session, id));
     supervised(compute, options, cancel, movable).await
@@ -301,6 +334,24 @@ mod tests {
         assert_eq!(opts.request.chat.as_deref(), Some("chat"));
         assert_eq!(opts.request.tool.as_deref(), Some("call"));
         assert!(opts.request.interactive && !opts.request.background && !opts.inherit);
+    }
+
+    #[test]
+    fn failed_test_keeps_the_early_diagnostic_and_location_within_the_same_budget() {
+        let mut output = Output::default();
+        for chunk in "error[E0425]: no such value é\n --> crates/check.rs:4801:19\n".as_bytes().chunks(3) {
+            output.push(chunk);
+        }
+        output.push("successful test\n".repeat(4000).as_bytes());
+        output.push(b"last message");
+        let text = output.finish(bk_compute::Outcome { code: Some(101), ..Default::default() }).unwrap();
+        assert_eq!(text.contains("error[E0425]: no such value é"), bk_base::experiments::enabled("error-lines"));
+        assert_eq!(text.contains("crates/check.rs:4801:19"), bk_base::experiments::enabled("error-lines"));
+        assert!(text.ends_with("last message\nExit code: 101"));
+        assert!(text.len() <= BASH_DEFAULT_MAX_BYTES + 64);
+        assert!(text.lines().count() <= BASH_DEFAULT_MAX_LINES + 2);
+        let ok = output.finish(bk_compute::Outcome { code: Some(0), ..Default::default() }).unwrap();
+        assert!(!ok.contains("crates/check.rs:4801"));
     }
 
     #[test]

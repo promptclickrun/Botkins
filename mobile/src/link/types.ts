@@ -480,6 +480,12 @@ export type ProjectThreadStatus = {
   tasks: { id: string; title: string; kind: string; status: string; bot: string | null; chatId?: string; problem?: string; result?: string }[];
 };
 export type Message = TaskMessageFields & {
+  /** Host-assigned identity for multipart replies. Older hosts omit these. */
+  answerId?: string;
+  answerGroup?: string;
+  segmentId?: string;
+  /** Total visible segments, carried on the terminal part of a saved answer. */
+  answerPartCount?: number;
   /** In a project chat: a result card about a thread or a task of the project ("project-coordinator-v1"). */
   projectCard?: ProjectCard;
   /** In a project chat: the agent (and model) the person handed this message to ("project-chat-v1"). */
@@ -3726,9 +3732,9 @@ export type DeviceSource = "alarms" | "calendar" | "reminders" | "homekit" | "co
 export type DeviceLevel = "off" | "read" | "interact";
 export type DeviceSources = Partial<Record<DeviceSource, DeviceLevel>>;
 /** One call of a phone tool, waiting for the phone named in `deviceId` to answer it. */
-export type DeviceAsk = { id: string; deviceId: string; tool: string; args: Record<string, unknown>; at: number; botId?: string; chatId?: string; attended?: boolean };
+export type DeviceAsk = { homeCheck?: string; agenda?: { at: number; scope: string }; id: string; deviceId: string; tool: string; args: Record<string, unknown>; at: number; botId?: string; chatId?: string; attended?: boolean };
 /** A phone's answer: `result` is what the bot gets (it must be JSON, and small); `error` is one plain sentence. */
-export type DeviceAnswer = { ok: true; result: unknown } | { ok: false; error: string };
+export type DeviceAnswer = { ok: true; result: unknown; homeCheck?: string } | { ok: false; error: string };
 
 // ---------------------------------------------------------------------------------------------
 // Voice (capability "voice-v1"). Keys stay on the computer. See link-host/VOICE.md.

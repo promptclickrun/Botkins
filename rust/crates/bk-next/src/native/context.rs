@@ -119,7 +119,13 @@ pub(super) fn completed(spec: &Spec, prompt: &str, items: &[Value], router: &Rou
         if filtered.get(&format!("{id}\0{text}")).is_none_or(|s| s != text) {
             return None;
         }
-        pair(&mut hash, id, name, &serde_json::from_str(args).ok()?, text)?;
+        let args: Value = serde_json::from_str(args).ok()?;
+        // An expansion is never a new file observation. Do not sign a
+        // receipt that could give this transient handle another lifetime.
+        if name == "read" && args.get("snapshot").is_some() {
+            return None;
+        }
+        pair(&mut hash, id, name, &args, text)?;
     }
     if count == 0 || outputs.next().is_some() {
         return None;
@@ -163,6 +169,9 @@ impl Replay<'_> {
                 return None;
             };
             let args: Value = serde_json::from_str(step["input"].as_str()?).ok()?;
+            if name == "read" && args.get("snapshot").is_some() {
+                return None;
+            }
             let text = step["output"].as_str()?;
             pair(&mut hash, step["id"].as_str()?, name, &args, text)?;
             // Rotate the scrubber with the workspace. Never send even part of

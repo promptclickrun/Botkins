@@ -343,7 +343,7 @@ pub fn sender_key(item: &Value) -> String {
 /// would run again.
 pub fn mergeable(item: &Value) -> bool {
     item.text("text").is_some_and(|text| !text.starts_with('/'))
-        && ["voiceId", "taskId", "taskReviewId", "recipeEvent", "hookChain"].iter().all(|key| !item.truthy(key))
+        && ["voiceId", "taskId", "taskReviewId", "recipeEvent", "hookChain", "retryOf"].iter().all(|key| !item.truthy(key))
 }
 
 /// `isDeepStrictEqual` for JSON: the same values, whatever order an object's fields are in.

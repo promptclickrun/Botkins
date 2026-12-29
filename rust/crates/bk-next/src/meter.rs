@@ -12,6 +12,7 @@ use bk_base::{Json, Value, js, json::number};
 use bk_models::cache_windows::{CacheRequest, CacheRow, EventKind, StateAsk, TtlAsk, compute_cache_window_row, meter_cache_text, state_from_row};
 use bk_models::pricing::{Pricer, RateTable, Request, Speed, speed_of_value};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 /// The harness the rows are made for.
 const HARNESS: &str = "botkins";
@@ -22,14 +23,21 @@ fn first_text(values: [&Value; 3]) -> Option<&str> {
 }
 
 /// The table a turn prices with: the one saved in `dir` when it holds prices, else the shipped one.
-fn table_in(dir: Option<&str>) -> Arc<RateTable> {
-    let saved = dir
-        .filter(|dir| !dir.is_empty())
-        .and_then(|dir| fs::read_to_string(Path::new(dir).join("prices.json")).ok())
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .map(|document| RateTable::parse(&document))
-        .filter(|table| !table.is_empty());
-    saved.map_or_else(|| RateTable::shipped().clone(), Arc::new)
+fn table_in(dir: Option<&str>) -> (Arc<RateTable>, u64) {
+    if let Some(text) = dir.filter(|dir| !dir.is_empty()).and_then(|dir| fs::read_to_string(Path::new(dir).join("prices.json")).ok())
+        && let Ok(document) = serde_json::from_str::<Value>(&text)
+        && let table = RateTable::parse(&document)
+        && !table.is_empty()
+    {
+        return (Arc::new(table), version(text.as_bytes()));
+    }
+    static SHIPPED: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| version(include_bytes!("../../../../desktop/desktop/pricing/prices.json")));
+    (RateTable::shipped().clone(), *SHIPPED)
+}
+
+fn version(bytes: &[u8]) -> u64 {
+    // Integer is exactly representable by both the host and JSON consumers.
+    u64::from_le_bytes(Sha256::digest(bytes)[..8].try_into().unwrap()) >> 12
 }
 
 /// The cache row a chat's saved state stands for, which the first step continues from.
@@ -86,6 +94,8 @@ fn time(ms: f64) -> String {
 #[derive(Debug, Default)]
 pub struct Meter {
     pricer: Pricer,
+    price_version: u64,
+    last_price: Option<f64>,
     speed: Option<Speed>,
     provider: Option<String>,
     model: Option<String>,
@@ -118,8 +128,12 @@ impl Meter {
         let provider = first_text([spec.at("provider"), model.at("provider"), model.at("source")]).map(str::to_owned);
         let name = model.text("model").map(str::to_owned);
         let retention = Some(retention).filter(|each| !each.is_empty()).or_else(|| spec.text("cacheRetention")).map(str::to_owned);
-        let table = table_in(spec.text("pricesDir"));
+        let (table, mut price_version) = table_in(spec.text("pricesDir"));
+        if let Some(overrides) = spec.object("overrides").filter(|v| !v.is_empty()) {
+            price_version ^= version(&serde_json::to_vec(overrides).unwrap_or_default());
+        }
         Self {
+            price_version,
             pricer: Pricer::new(table, spec.at("overrides"), None),
             speed: Some(spec.at("speed")).filter(|speed| bk_base::json::truthy(speed)).and_then(speed_of_value),
             previous: seeded(spec.at("cache"), provider.as_deref(), name.as_deref()),
@@ -133,6 +147,26 @@ impl Meter {
             limit: spec.number("contextLimit").filter(|limit| *limit != 0.0).or(window.filter(|window| *window != 0).map(|window| window as f64)),
             ..Self::default()
         }
+    }
+
+    /// A quote for diagnostics only. Never update cache state or count another step.
+    pub(crate) fn quote(&self, counts: bk_proto::outcome::Tokens, native: &Value, priority: bool, accepted: bool) -> Option<(f64, u64)> {
+        let name = self.model.as_deref()?;
+        let usage = crate::usage::native_usage(Some(native), name);
+        if accepted && usage.resolved_model.is_none() && priority == self.speed.is_some() {
+            return self.last_price.map(|cost| (cost, self.price_version));
+        }
+        let request = Request {
+            model: name.into(),
+            resolved_model: usage.resolved_model,
+            input: counts.fresh as f64,
+            output: counts.output as f64,
+            cache_read: counts.read as f64,
+            cache_write: counts.write as f64,
+            cache_write_1h: usage.cache_write_1h.min(counts.write) as f64,
+            speed: priority.then_some(self.speed.unwrap_or(Speed::Fast)),
+        };
+        self.pricer.cost(&request).map(|cost| (cost, self.price_version))
     }
 
     /// Adds a step that ended: `tokens` as the engine reports them (`input`, `output`, `reasoning`,
@@ -160,7 +194,8 @@ impl Meter {
             speed: self.speed,
             ..Request::default()
         };
-        match self.pricer.cost(&request) {
+        self.last_price = self.pricer.cost(&request);
+        match self.last_price {
             Some(cost) => self.cost += cost,
             None => self.unpriced = true,
         }

@@ -194,6 +194,7 @@ impl Coordinator {
         });
         let title = title.map(js::trim).filter(|title| !title.is_empty());
         let chat_id;
+        let prepared = by == "pipeline" && where_ == "worktree" && context.turn.is_some();
         if where_ == "chat" {
             let (id, access) = {
                 let mut state = ws.write();
@@ -280,7 +281,7 @@ impl Coordinator {
             if let Some(display) = &display {
                 options.insert("handoffFrom".into(), display.clone());
             }
-            let ids = self.jobs.start(project_id, &Value::Object(options), context.author.as_ref()).await?;
+            let ids = self.jobs.start_jobs(project_id, &Value::Object(options), context.author.as_ref(), prepared).await?;
             chat_id = ids.first().cloned().ok_or_else(|| Error::new("No thread was started."))?;
             let mut state = ws.write();
             if let Some(chat) = state.chat_mut(&chat_id) {
@@ -313,6 +314,9 @@ impl Coordinator {
         result.insert("where".into(), where_.into());
         if let Some(branch) = job.filled("branch") {
             result.insert("branch".into(), branch.into());
+        }
+        if prepared {
+            result.insert("prepared".into(), true.into());
         }
         if job.text("setup") == Some("failed") {
             result.insert("setupError".into(), job.at("setupError").clone());

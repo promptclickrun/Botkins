@@ -225,11 +225,7 @@ fn answer(registry: &mut Registry, engine: &Arc<TurnEngine>) {
         let reply = {
             let state = call.ws.read();
             let chat = rules::chat(&state, &text(call, 0))?;
-            chat.messages
-                .iter()
-                .rposition(|message| message.role == "assistant" && message.interim != Some(true) && !message.words().is_empty())
-                .and_then(|at| rules::answer_at(chat, at))
-                .map(|answer| answer.text)
+            rules::latest_reply(chat)
         };
         let Some(reply) = reply else { refuse!("This chat has no reply to copy.") };
         call.ws.host.write_clipboard(&reply).map(|()| Value::Null)

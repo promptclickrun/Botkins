@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "pool": "development",
+  "primary": "median submission to receipt of all visible answer text in a collapsed phone timeline over Link",
+  "blocks": 6,
+  "policy": "cold disposable process for each arm and block, one priming request, then a new chat for each measurement",
+  "providerCache": "disabled",
+  "mode": "default",
+  "calendar": {
+    "variants": ["original", "baseline", "shadow", "narrow"],
+    "prime": "morning",
+    "tasks": ["morning", "empty", "busy", "empty", "morning", "empty"],
+    "pair": ["shadow", "narrow"]
+  },
+  "device": {
+    "variants": ["original", "baseline", "protected", "guarded"],
+    "prime": "clean",
+    "tasks": ["clean", "already", "lost", "clean", "already", "clean"],
+    "pair": ["protected", "guarded"]
+  },
+  "repository": {
+    "variants": ["original", "baseline", "ranges"],
+    "prime": "first six nonpilot fixtures in frozen order by block",
+    "tasks": "five consecutive pilot fixtures per block in frozen order",
+    "pair": ["baseline", "ranges"]
+  },
+  "clock": "Start immediately before Link send. End on the first completed update with all final parts, then require visibility through the actual client timeline and a matching persisted answer. No estimate of physical rendering.",
+  "acceptance": "Independently check the same source, state, scope, format, operation counts and effort used by the corresponding cold replay. Count every generation and payload byte, including priming separately. Keep all failures. No live model, production spend or promotion claim."
+}

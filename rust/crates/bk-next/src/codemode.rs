@@ -12,6 +12,10 @@
 //! It is not the library's own interpreter: the language is QuickJS's JavaScript, `search` ranks
 //! simply (name, then description, then parameter names) and a result that is not JSON is an error.
 
+mod finished;
+pub(crate) use finished::agenda_after_failure;
+pub(crate) use finished::effective;
+
 use std::{
     collections::VecDeque,
     sync::{
@@ -41,10 +45,32 @@ pub const MEMORY_BYTES: usize = 128 * 1024 * 1024;
 /// How many verified reads run together.
 pub const MAX_PARALLEL_READS: usize = 4;
 
+/// Only one layer spends the four slots at a time. A batch or program owns
+/// the entire caller while its own scheduler runs. Only individual resolved
+/// leaves can share slots. No semaphore is held while starting a child.
+pub(crate) fn independent(spec: &bk_proto::session::Spec, name: &str, args: &Value) -> bool {
+    if !spec.plugin_hooks.is_empty() || spec.sources_only || !args.is_object() {
+        return false;
+    }
+    let resolved = if name == "tool_call" {
+        if args.as_object().is_none_or(|a| a.len() != 2) || !args["args"].is_object() {
+            return false;
+        }
+        let Some(tool) = args["name"].as_str() else { return false };
+        tool
+    } else {
+        name
+    };
+    !matches!(resolved, "tool_call" | "execute" | "ask_person" | "update_plan")
+        && !resolved.eq_ignore_ascii_case("COMPOSIO_MULTI_EXECUTE_TOOL")
+        && spec.more.get("parallelReads").and_then(Value::as_array).is_some_and(|names| names.iter().any(|n| n == resolved))
+}
+
 /// A tool the program can call, as `tools.<name>`.
 #[derive(Clone, Debug)]
 pub struct ToolDef {
     pub name: String,
+    pub output: Option<Value>,
     pub description: String,
     /// The tool's JSON Schema, for the signature `search` shows.
     pub input: Value,
@@ -65,6 +91,10 @@ pub fn tool_card() -> bk_proto::session::ToolCard {
 pub type Caller = Arc<dyn Fn(String, Value, CancellationToken) -> BoxFuture<Result<String, String>> + Send + Sync>;
 
 enum Out {
+    /// An await point after the interpreter consumed this many replies.
+    /// Do not launch a queued effect while an earlier rejection can still
+    /// unwind the program.
+    Awaiting(usize),
     Call {
         id: u64,
         name: String,
@@ -107,31 +137,24 @@ const PRELUDE: &str = r#"
     return value;
   };
   const DISPATCH = "botkins_tool_call";
-  // Finished calls, for the next program when this one fails.
-  const calls = [];
   const catalog = decode(__catalog);
   const words = (text) => String(text).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   const expression = (name) => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? "tools." + name : "tools[" + JSON.stringify(name) + "]";
   const call = (name, args) => new Promise((resolve, reject) => {
     if (!args || typeof args !== "object" || Array.isArray(args)) return reject(new Error("Expected an available tool and an argument object."));
-    const id = __call(name, JSON.stringify(args));
+    const text = JSON.stringify(args);
+    const id = __call(name, text);
     if (id < 0) return reject(new Error("ToolCallLimitExceeded: Execution exceeded its tool-call limit of " + __limit + "."));
-    pending.set(id, { resolve, reject, name, args });
+    pending.set(id, { resolve, reject, batchInput: name === DISPATCH && Array.isArray(decode(text).calls) });
   });
   globalThis.__reply = (id, ok, text) => {
     const task = pending.get(id);
     if (!task) return;
     pending.delete(id);
-    const { name, args } = task;
-    if (!ok) {
-      calls.push({ name, args, error: text });
-      return task.reject(new Error(text));
-    }
+    if (!ok) return task.reject(new Error(text));
     let result = text;
     try { result = decode(text); } catch {}
-    if (name === DISPATCH && args.calls) result = batch(result);
-    // As text: the program may change the object it gets.
-    calls.push({ name, args, text: JSON.stringify(result) });
+    if (task.batchInput) result = batch(result);
     task.resolve(result);
   };
   const search = (input) => {
@@ -212,7 +235,6 @@ const PRELUDE: &str = r#"
     try { value = await run(); } catch (error) {
       const said = error instanceof Error ? error.message : format(error);
       const printed = logs.join("\n");
-      if (calls.length) globalThis.__kept = JSON.stringify({ error: said, calls: calls.map(({ text, ...call }) => (text === undefined ? call : { ...call, result: decode(text) })) });
       throw new Error(printed ? said + "\nPrinted before it failed:\n" + (printed.length > __printed ? "[earlier lines left out]\n" + printed.slice(-__printed) : printed) : said);
     }
     let text;
@@ -223,7 +245,7 @@ const PRELUDE: &str = r#"
 "#;
 
 /// `(input: {...})` the way the catalog writes a tool's parameters in TypeScript.
-fn signature(schema: &Value) -> String {
+fn signature(schema: &Value, output: Option<&Value>) -> String {
     fn kind(schema: &Value) -> String {
         match schema.get("type").and_then(Value::as_str) {
             Some("string") => schema
@@ -248,7 +270,9 @@ fn signature(schema: &Value) -> String {
         }
     }
     let empty = schema.get("properties").and_then(Value::as_object).is_none_or(Map::is_empty);
-    if empty { "(): Promise<unknown>".to_owned() } else { format!("({}): Promise<unknown>", kind(schema)) }
+    let input = if empty { String::new() } else { kind(schema) };
+    let output = output.map_or_else(|| "unknown".to_owned(), kind);
+    format!("({input}): Promise<{output}>")
 }
 
 fn catalog(tools: &[ToolDef]) -> Value {
@@ -258,7 +282,7 @@ fn catalog(tools: &[ToolDef]) -> Value {
             .map(|tool| {
                 let parameters: Vec<&String> =
                     tool.input.get("properties").and_then(Value::as_object).map(|properties| properties.keys().collect()).unwrap_or_default();
-                json!({"name": tool.name, "description": tool.description, "signature": signature(&tool.input), "parameters": parameters})
+                json!({"name": tool.name, "description": tool.description, "signature": signature(&tool.input, tool.output.as_ref()), "parameters": parameters})
             })
             .collect(),
     )
@@ -300,7 +324,6 @@ fn interpret(
         let setup = || -> rquickjs::Result<()> {
             globals.set("__catalog", tools.to_string())?;
             globals.set("__previous", previous)?;
-            globals.set("__kept", "")?;
             globals.set("__limit", MAX_CALLS as i64)?;
             globals.set("__printed", MAX_FAILED_LOG as i64)?;
             let counted = calls.clone();
@@ -340,6 +363,7 @@ fn interpret(
                 Err(rquickjs::Error::WouldBlock) => {}
                 Err(error) => return Err(describe(error, &ctx)),
             }
+            let _ = out.send(Out::Awaiting(replied));
             // Nothing can go on until the answer to a call comes.
             match input.recv() {
                 Ok(In::Reply { id, answer }) => {
@@ -359,7 +383,7 @@ fn interpret(
     let result = result.and_then(|text| serde_json::from_str::<Value>(&text).map_err(|error| error.to_string()));
     let kept = match &result {
         Ok(answer) => Some(answer.get("value").unwrap_or(&Value::Null).to_string()),
-        Err(_) => context.with(|ctx| ctx.globals().get::<_, String>("__kept").ok()).filter(|kept| !kept.is_empty()),
+        Err(_) => None,
     };
     let _ = out.send(Out::Done(result, kept.filter(|kept| kept.len() <= MAX_KEPT_BYTES)));
 }
@@ -470,7 +494,7 @@ pub async fn execute(
 ) -> Result<Value, String> {
     // Retain the workspace-only API for existing consumers.
     let short: Caller = Arc::new(move |name, args, token| call(name.strip_prefix("botkins_").unwrap_or(&name).to_owned(), args, token));
-    execute_named(code, tools, None, |name| name.strip_prefix("botkins_").is_some_and(&parallel), short, cancel).await.answer
+    execute_named(code, tools, None, |name, _| name.strip_prefix("botkins_").is_some_and(&parallel), short, cancel).await.answer
 }
 
 /// Keep the full catalog key until dispatch. In particular, tools.read and
@@ -481,7 +505,7 @@ pub(crate) async fn execute_named(
     code: &str,
     known: Vec<ToolDef>,
     previous: Option<&str>,
-    parallel: impl Fn(&str) -> bool + Send + Sync,
+    parallel: impl Fn(&str, &Value) -> bool + Send + Sync,
     call: Caller,
     cancel: CancellationToken,
 ) -> Ran {
@@ -504,34 +528,41 @@ pub(crate) async fn execute_named(
     let mut running = tokio::task::JoinSet::new();
     let mut queued: VecDeque<(u64, String, Value)> = VecDeque::new();
     let mut writing = false;
-    let outcome = loop {
+    let mut history = finished::History::default();
+    let mut ready = None;
+    let mut sent = 0;
+    let mut outcome = loop {
         // Admit up to four adjacent verified reads. A write, a dispatcher or an unknown tool waits for
         // what came before it and runs alone.
-        while !writing && running.len() < MAX_PARALLEL_READS {
-            let Some((_, name, _)) = queued.front() else { break };
-            let read = parallel(name);
+        while ready == Some(sent) && !writing && running.len() < MAX_PARALLEL_READS {
+            let Some((_, name, args)) = queued.front() else { break };
+            let read = parallel(name, args);
             if !read && !running.is_empty() {
                 break;
             }
             let Some((id, name, args)) = queued.pop_front() else { break };
             writing = !read;
             let (call, token) = (call.clone(), calls.child_token());
-            running.spawn(async move { (id, call(name, args, token).await) });
+            running.spawn(finished::run(id, name, args, call, token, keeps));
         }
         tokio::select! {
             _ = cancel.cancelled() => break Err("Stopped by the user.".to_owned()),
             Some(done) = running.join_next(), if !running.is_empty() => {
-                let Ok((id, answer)) = done else { break Err("A program tool did not finish.".to_owned()) };
+                let Ok(done) = done else { break Err("A program tool did not finish.".to_owned()) };
+                if keeps {history.record(&done);}
+                sent+=1;
                 if running.is_empty() {
                     writing = false;
                 }
-                let _ = in_tx.send(In::Reply { id, answer });
+                let _ = in_tx.send(In::Reply {id:done.id,answer:done.result});
             }
             message = out_rx.recv() => match message {
+                Some(Out::Awaiting(replied))=> ready=Some(replied),
                 // The program can call the interpreter binding directly. The JS
                 // proxy and its apparent list of functions are not a security boundary.
                 Some(Out::Call { id, name, args }) => {
                     if !args.is_object() || !known.iter().any(|tool| tool.name == name) {
+                        sent+=1;
                         let _ = in_tx.send(In::Reply { id, answer: Err("Expected an available tool and an argument object.".into()) });
                     } else {
                         queued.push_back((id, name, args));
@@ -543,8 +574,6 @@ pub(crate) async fn execute_named(
                     kept = whole.filter(|_| keeps);
                     break match result {
                         Ok(answer) => Ok(bound(&answer, kept.is_some())),
-                        // The calls are done, whatever went wrong after them.
-                        Err(error) if kept.is_some() => Err(format!("{error}\nThe calls that finished are in `previous.calls` for your next program, each with name, args and result. Use them and don't repeat the calls.")),
                         Err(error) => Err(error),
                     };
                 }
@@ -552,11 +581,27 @@ pub(crate) async fn execute_named(
             },
         }
     };
-    calls.cancel();
     let _ = in_tx.send(In::Stop);
-    // Promise.all can reject while sibling reads are still active. End those
-    // calls before publishing the wrapper's receipt or sampling again.
-    while running.join_next().await.is_some() {}
+    // A rejected Promise.all may leave a started sibling. Settle it under
+    // the original Stop token without admitting any unstarted work.
+    if outcome.is_ok() || cancel.is_cancelled() {
+        calls.cancel();
+    }
+    while let Some(done) = running.join_next().await {
+        if keeps && let Ok(done) = done {
+            history.record(&done);
+        }
+    }
+    calls.cancel();
+    if cancel.is_cancelled() {
+        return Ran { answer: Err("Stopped by the user.".into()), kept: None };
+    }
+    if keeps && let Err(error) = &mut outcome {
+        kept = history.failed(error);
+        if kept.is_some() {
+            error.push_str("\nThe calls that finished are in `previous.calls` for your next program. Check errors and truncation. Use completed results and don't repeat the calls.");
+        }
+    }
     Ran { answer: outcome, kept }
 }
 
@@ -566,14 +611,38 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn a_batch_a_mutating_hook_or_an_unknown_operation_never_uses_a_shared_slot() {
+        let mut spec = bk_proto::session::Spec::default();
+        let single = json!({"name":"read_rows","args":{}});
+        assert!(!independent(&spec, "tool_call", &single));
+        spec.more.insert("parallelReads".into(), json!(["read_rows", "tool_call", "execute", "COMPOSIO_MULTI_EXECUTE_TOOL"]));
+        assert!(independent(&spec, "tool_call", &single));
+        assert!(independent(&spec, "read_rows", &json!({})));
+        for args in [
+            json!({"calls":[single]}),
+            json!({"name":"read_rows","args":{},"calls":[single]}),
+            json!({"name":"write","args":{}}),
+            json!({"name":"execute","args":{}}),
+            json!({"name":"tool_call","args":single}),
+            json!({"name":"COMPOSIO_MULTI_EXECUTE_TOOL","args":{}}),
+        ] {
+            assert!(!independent(&spec, "tool_call", &args), "{args}");
+        }
+        spec.plugin_hooks.push("onPreToolUse".into());
+        assert!(!independent(&spec, "tool_call", &single));
+    }
+
     fn tools() -> Vec<ToolDef> {
         vec![
             ToolDef {
+                output: None,
                 name: "botkins_read_note".into(),
                 description: "Read a note by title".into(),
                 input: json!({"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]}),
             },
             ToolDef {
+                output: None,
                 name: "botkins_save_note".into(),
                 description: "Save a note".into(),
                 input: json!({"type": "object", "properties": {"title": {"type": "string"}, "body": {"type": "string"}}, "required": ["title", "body"]}),
@@ -606,6 +675,18 @@ mod tests {
         assert!(found["items"][0]["signature"].as_str().unwrap_or_default().starts_with("tools.botkins_"));
     }
 
+    #[test]
+    fn a_result_signature_needs_an_actual_schema() {
+        let mut defs = tools();
+        defs[0].output = Some(json!({"type":"object","required":["count"],"properties":{
+            "count":{"type":"integer"},"next":{"type":"string"},"values":{"type":"array","items":{"type":"boolean"}}
+        }}));
+        let list = catalog(&defs);
+        let result = list[0]["signature"].as_str().unwrap();
+        assert!(result.contains("count: number") && result.contains("next?: string") && result.contains("Array<boolean>"));
+        assert!(list[1]["signature"].as_str().unwrap().ends_with("Promise<unknown>"));
+    }
+
     #[tokio::test]
     async fn calls_are_limited_and_output_is_cut() {
         let error = run("for (let i = 0; i < 40; i++) await tools.botkins_read_note({title: 'x'}); return 1").await.expect_err("too many calls");
@@ -619,10 +700,12 @@ mod tests {
     }
 
     /// One turn's programs: each has what the one before it kept.
+    mod operations;
+
     async fn turn(programs: &[&str], tools: Vec<ToolDef>, call: Caller) -> Vec<Result<Value, String>> {
         let (mut previous, mut answers) = (String::new(), Vec::new());
         for code in programs {
-            let ran = execute_named(code, tools.clone(), Some(&previous), |_| false, call.clone(), CancellationToken::new()).await;
+            let ran = execute_named(code, tools.clone(), Some(&previous), |_, _| false, call.clone(), CancellationToken::new()).await;
             previous = ran.kept.unwrap_or(previous);
             answers.push(ran.answer);
         }
@@ -653,7 +736,7 @@ mod tests {
             };
             Box::pin(async move { Ok(answer) })
         });
-        (vec![ToolDef { name: "botkins_tool_call".into(), description: "Run".into(), input: json!({"type":"object"}) }], call, ran)
+        (vec![ToolDef { output: None, name: "botkins_tool_call".into(), description: "Run".into(), input: json!({"type":"object"}) }], call, ran)
     }
 
     const SIX: &str =

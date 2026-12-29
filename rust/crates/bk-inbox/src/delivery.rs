@@ -829,13 +829,7 @@ impl Delivery {
         let (reference, status, reply) = {
             let state = ws.read();
             let Some(run) = state.run(run_id) else { return Ok(()) };
-            let reply = state.chat(&run.chat_id).and_then(|chat| {
-                chat.messages
-                    .iter()
-                    .rev()
-                    .find(|m| m.role == "assistant" && m.run_id.as_deref() == Some(run_id) && m.interim != Some(true))
-                    .and_then(|m| m.text.clone())
-            });
+            let reply = state.chat(&run.chat_id).and_then(|chat| bk_core::rules::complete_answer(chat, run_id).map(|answer| answer.text()));
             (InboxRef::from_value(run.extra.at("inbox")), run.status.clone(), reply)
         };
         let Some(reference) = reference else { return Ok(()) };

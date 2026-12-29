@@ -224,8 +224,14 @@ pub fn clean_policy(raw: Option<&Value>, hosted: bool) -> Value {
     out.insert("ceiling".into(), Value::Object(ceiling.clone()));
     out.insert("overrides".into(), Value::Array(kept_entries.into_iter().map(|(_, entry)| entry).collect()));
     // A v1 control grant promised not to share inventory. Never infer v2 from its level.
+    if ceiling.contains_key("calendar") && raw.g("calendarAgenda").is_true() {
+        out.insert("calendarAgenda".into(), true.into());
+    }
     if ceiling.contains_key("homekit") && raw.g("homekitV2").is_true() {
         out.insert("homekitV2".into(), true.into());
+        if ceiling.get("homekit").and_then(Value::as_str) == Some("interact") && raw.g("homeReadback").is_true() {
+            out.insert("homeReadback".into(), true.into());
+        }
     }
     Value::Object(out)
 }
@@ -342,6 +348,12 @@ pub fn host_policy(policy: Option<&Value>, host: Option<&Value>) -> Value {
     out.insert("ceiling".into(), clean.g("ceiling").0.cloned().unwrap_or(Value::Null));
     if clean.g("homekitV2").truthy() {
         out.insert("homekitV2".into(), true.into());
+    }
+    if clean.g("homeReadback").truthy() {
+        out.insert("homeReadback".into(), true.into());
+    }
+    if clean.g("calendarAgenda").truthy() {
+        out.insert("calendarAgenda".into(), true.into());
     }
     let overrides = clean
         .g("overrides")

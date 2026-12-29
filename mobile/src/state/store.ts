@@ -28,7 +28,7 @@ export type Toast = { id: number; text: string; tone: "info" | "success" | "erro
 
 export type QuietLive = Omit<Live, "streams" | "thinking"> & { streams: Record<string, boolean>; thinking: Record<string, boolean> };
 export type PhoneParts = Omit<Parts, "live"> & { live: QuietLive };
-type ChatText = { stream: string; thinking: string };
+type ChatText = { stream: string; thinking: string; answerId?: string; segmentId?: string };
 
 export type AppState = {
   /** Saved choices and the pairing were read from the phone's storage. */
@@ -270,7 +270,8 @@ export function applyParts(
     let texts = state.texts;
     const putText = (id: string, next: ChatText | null) => {
       const held = texts[id];
-      if (held?.stream === next?.stream && held?.thinking === next?.thinking) return;
+      if (held?.stream === next?.stream && held?.thinking === next?.thinking &&
+          held?.answerId === next?.answerId && held?.segmentId === next?.segmentId) return;
       if (texts === state.texts) texts = Object.assign(Object.create(null), texts);
       if (next) texts[id] = next;
       else delete texts[id];

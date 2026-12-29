@@ -15,6 +15,7 @@
 //   during the stream and kept with the run: a reply that arrives all at once (the app was away)
 //   moves the list by itself, which is not the person scrolling.
 // Plain logic with no React Native imports: tests/completion.test.ts runs it.
+import { replyPosition } from "../../../../desktop/src/shared/answerParts";
 import type { Message, Run } from "@/link/types";
 import type { CompletionPosition } from "../../../../desktop/src/shared/completionPosition";
 
@@ -39,7 +40,10 @@ export function outcomeOf(runId: string, chat: { running: Run | null | undefined
   // The final reply: the run's last message from a bot that isn't text written on the way.
   for (let i = chat.messages.length - 1; i >= 0; i--) {
     const message = chat.messages[i];
-    if (message.role === "assistant" && !message.interim && message.runId === runId) return { kind: "completed", index: chat.from + i };
+    if (message.role === "assistant" && !message.interim && message.runId === runId) {
+      const index = replyPosition(chat.messages, i, chat.from);
+      return index === undefined ? { kind: "pending" } : { kind: "completed", index };
+    }
   }
   // Finished, but its reply isn't here yet.
   return { kind: "pending" };

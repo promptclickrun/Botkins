@@ -269,3 +269,46 @@ fn token_units_and_dollars_follow_javascript_rounding() {
     assert!(line(3).ends_with(" · 0 in · 0 out · $0.000 API · chat $101 · 5s"));
     assert!(line(4).ends_with(" · 0 in · 0 out · $0.000 API · chat $0.13 · 5s"));
 }
+
+#[test]
+fn astra_charge_survives_1001_requests_with_fresh_read_write_and_output() {
+    use bk_next::{
+        scrub::Scrubber,
+        turn::{Ctx, Live, Turn},
+        workspace::testing::Scripted,
+    };
+    use std::sync::Arc;
+    let workspace = Arc::new(Scripted::default());
+    let ctx = Ctx {
+        session: "test".into(),
+        bridge: "bridge".into(),
+        workspace: workspace.clone(),
+        scrubber: Arc::new(Scrubber::new::<String>(&[])),
+        model: "gpt-6.2-astra".into(),
+        window: None,
+        mcp_servers: vec![],
+        plan_rows: json!([]),
+        sources_only: false,
+    };
+    let (tx, _rx) = tokio::sync::oneshot::channel();
+    let mut turn = Turn::new("turn", tokio_util::sync::CancellationToken::new(), T0, tx);
+    turn.meter = Some(Meter::new(&json!({"on":true}), &json!({"model":ctx.model,"provider":"openai"}), "openai-responses", "", None, T0));
+    let mut live = Live { turn: Some(turn), ..Default::default() };
+    let mut after = Vec::new();
+    for i in 0..1001 {
+        let data = json!({"tokens":tokens(if i==1000 {40} else {20},10,8,2)});
+        live.hear(&ctx, "session.step.ended", &data, false, &mut after);
+    }
+    live.emit_usage(&ctx);
+    live.emit_usage(&ctx);
+    let events = workspace.events("assistant.usage");
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].data["requests"].as_array().unwrap().len(), 1000);
+    assert_eq!(events[1].data["requests"].as_array().unwrap().len(), 1);
+    assert_eq!(events[1].data["requestOffset"], 1000);
+    let total = |key: &str| events.iter().map(|event| event.data[key].as_u64().unwrap()).sum::<u64>();
+    assert_eq!((total("inputTokens"), total("cacheReadTokens"), total("cacheWriteTokens"), total("outputTokens")), (20040, 8008, 2002, 10010));
+    let cost = live.turn.unwrap().meter.unwrap().turn()["apiCost"].as_f64().unwrap();
+    let expected = (20_040. * 8. + 8008. * 0.40 + 2002. * 10. + 10_010. * 40.) / 1_000_000.;
+    assert!((cost - expected).abs() < 0.000001, "{cost} vs {expected}");
+}

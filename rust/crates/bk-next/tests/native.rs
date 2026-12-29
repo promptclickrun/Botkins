@@ -1,6 +1,12 @@
 //! Exercise the Rust turn through the harness contract. The only model endpoint is
 //! a loopback stream. The fake engine in the shared rig must stay idle.
 
+#[path = "native/completion.rs"]
+mod completion;
+#[path = "native/parallel.rs"]
+mod parallel;
+#[path = "native/projection.rs"]
+mod projection;
 mod support;
 
 use std::{
@@ -74,10 +80,18 @@ impl Replay {
                 let frames = script(step, &body);
                 // A script can refuse a request instead of streaming a reply.
                 if let Some(status) = frames.first().and_then(|frame| frame["httpStatus"].as_u64()) {
+                    if let Some(retry) = frames[0]["retryAfter"].as_str() {
+                        return Ok(Response::builder().status(status as u16).header("retry-after", retry).body(Body::empty()).unwrap());
+                    }
                     return Err(StatusCode::from_u16(status as u16).unwrap());
                 }
-                let frames = frames.into_iter().map(|frame| Ok::<_, Infallible>(Bytes::from(format!("data: {frame}\n\n"))));
-                Ok(Response::builder().header("content-type", "text/event-stream").body(Body::from_stream(tokio_stream::iter(frames))).unwrap())
+                let frames = tokio_stream::StreamExt::then(tokio_stream::iter(frames), |frame| async move {
+                    if frame["holdStream"] == true {
+                        std::future::pending::<()>().await;
+                    }
+                    Ok::<_, Infallible>(Bytes::from(format!("data: {frame}\n\n")))
+                });
+                Ok(Response::builder().header("content-type", "text/event-stream").body(Body::from_stream(frames)).unwrap())
             }
         };
         let app = Router::new().route(path, post(respond));
@@ -297,7 +311,17 @@ async fn a_provider_in_trouble_is_asked_again_without_repeating_a_tool() {
     .await;
     let rig = &replay.rig;
     rig.open_spec(replay.spec()).await;
-    assert_eq!(rig.send("chat", "t1", "Check.").await.unwrap().text, "All done.");
+    let answer = rig.call(call::SEND, json!({"sessionId":"chat","turn":"t1","message":{"measureOutcomes":true,"prompt":"Check."}})).await.unwrap();
+    assert_eq!(answer["text"], "All done.");
+    let trace = measured(rig);
+    assert_eq!(trace["attempts"], 5);
+    assert_eq!(trace["accepted"], 2);
+    assert_eq!(trace["unknownUsage"], 3);
+    assert_eq!(trace["unknownPrice"], 5);
+    assert_eq!(trace["tokens"], json!({"fresh":24,"read":16,"write":0,"output":8}));
+    assert_eq!(trace["rows"][0]["status"], 503);
+    assert_eq!(trace["rows"][3]["accepted"], false);
+    assert_eq!(trace["rows"][4]["purpose"], "repetition");
     let requests = replay.requests();
     assert_eq!(requests.len(), 5);
     assert_eq!(requests[0], requests[1]);
@@ -306,6 +330,114 @@ async fn a_provider_in_trouble_is_asked_again_without_repeating_a_tool() {
     // The person sees that it is trying, and the notice goes once it went through.
     let notices: Vec<String> = rig.workspace.events("assistant.intent").iter().map(|event| event.data["intent"].as_str().unwrap().to_owned()).collect();
     assert_eq!(notices, ["Retrying…", "", "Retrying…", "Retrying…", ""]);
+}
+
+#[tokio::test]
+async fn short_limit_retries_only_the_unseen_synthesis_once_after_a_file_read() {
+    let experiment = bk_base::experiments::enabled("short-limit");
+    for (permit, read, header, reject_twice) in [
+        (true, true, "0", false),
+        (true, true, "0", true),
+        (false, true, "0", false),
+        (true, false, "0", false),
+        (true, true, "30", false),
+        (true, true, "invalid", false),
+        (true, true, "", false),
+    ] {
+        let replay = Replay::start(move |step, body| match step {
+            1 if read => tool("read", json!({"filePath":"record"})),
+            1 => probe(body),
+            2 => vec![json!({"httpStatus":429,"retryAfter":header})],
+            3 if reject_twice => vec![json!({"httpStatus":429,"retryAfter":"0"})],
+            _ => answer("Result: ", "ready."),
+        })
+        .await;
+        let rig = &replay.rig;
+        let mut spec = replay.spec();
+        spec.coding = true;
+        std::fs::write(std::path::Path::new(&spec.folder).join("record"), "ready").unwrap();
+        rig.open_spec(spec).await;
+        let sent =
+            rig.call(call::SEND, json!({"sessionId":"chat","turn":"t1","message":{"measureOutcomes":true,"retryShortLimit":permit,"prompt":"Check."}})).await;
+        let retry = experiment && permit && read && header == "0";
+        let requests = replay.requests();
+        assert_eq!(requests.len(), 2 + usize::from(retry), "permit={permit}, read={read}, header={header}");
+        assert!(rig.workspace.events("assistant.intent").is_empty());
+        assert_eq!(rig.workspace.events("tool.execution_start").len(), 1);
+        if retry {
+            assert_eq!(requests[1], requests[2]);
+            assert!(requests[1].to_string().contains("ready"));
+        }
+        if retry && !reject_twice {
+            assert_eq!(sent.unwrap()["text"], "Result: ready.");
+            let trace = measured(rig);
+            assert_eq!(trace["attempts"], 3);
+            assert_eq!(trace["accepted"], 2);
+            assert_eq!(trace["unknownUsage"], 1);
+            assert_eq!(trace["rows"][1]["status"], 429);
+            assert_eq!(trace["rows"][2]["purpose"], "repetition");
+        } else {
+            assert!(sent.unwrap_err().message.contains("HTTP 429"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_correction_during_a_short_limit_replaces_the_waiting_request() {
+    if !bk_base::experiments::enabled("short-limit") {
+        return;
+    }
+    let replay = Replay::start(|step, body| match step {
+        1 => tool("read", json!({"filePath":"record"})),
+        2 => vec![json!({"httpStatus":429,"retryAfter":"1"})],
+        _ if body["input"].to_string().contains("Answer only yes.") => answer("Ye", "s."),
+        _ => answer("Outdated", "."),
+    })
+    .await;
+    let rig = &replay.rig;
+    let mut spec = replay.spec();
+    spec.coding = true;
+    std::fs::write(std::path::Path::new(&spec.folder).join("record"), "ready").unwrap();
+    rig.open_spec(spec).await;
+    let amend = async {
+        eventually("the synthesis attempt", || replay.requests.lock().unwrap().len() > 1).await;
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert_eq!(rig.call(call::STEER, json!({"sessionId":"chat","message":{"prompt":"Answer only yes."}})).await.unwrap(), true);
+    };
+    let send = rig.call(call::SEND, json!({"sessionId":"chat","turn":"t1","message":{"measureOutcomes":true,"retryShortLimit":true,"prompt":"Check."}}));
+    let (sent, ()) = timeout(Duration::from_secs(5), async { tokio::join!(send, amend) }).await.unwrap();
+    assert_eq!(sent.unwrap()["text"], "Yes.");
+    let requests = replay.requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[2]["input"].to_string().matches("Answer only yes.").count(), 1);
+    let trace = measured(rig);
+    assert_eq!(trace["rows"][2]["revision"], 1);
+    assert_eq!(trace["rows"][2]["purpose"], "decision");
+    assert_eq!(rig.workspace.events("tool.execution_start").len(), 1);
+}
+
+#[tokio::test]
+async fn short_limit_does_not_hold_a_stop_or_restart_after_one() {
+    if !bk_base::experiments::enabled("short-limit") {
+        return;
+    }
+    let replay =
+        Replay::start(|step, _| if step == 1 { tool("read", json!({"filePath":"record"})) } else { vec![json!({"httpStatus":429,"retryAfter":"1"})] }).await;
+    let rig = &replay.rig;
+    let mut spec = replay.spec();
+    spec.coding = true;
+    std::fs::write(std::path::Path::new(&spec.folder).join("record"), "ready").unwrap();
+    rig.open_spec(spec).await;
+    let stop = async {
+        eventually("the synthesis attempt", || replay.requests.lock().unwrap().len() > 1).await;
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        rig.call(call::ABORT, json!({"sessionId":"chat"})).await.unwrap();
+    };
+    let send = rig.call(call::SEND, json!({"sessionId":"chat","turn":"t1","message":{"measureOutcomes":true,"retryShortLimit":true,"prompt":"Check."}}));
+    let (answer, ()) = timeout(Duration::from_millis(850), async { tokio::join!(send, stop) }).await.unwrap();
+    assert_eq!(answer.unwrap()["text"], "");
+    assert_eq!(replay.requests().len(), 2);
+    assert_eq!(rig.workspace.events("tool.execution_start").len(), 1);
 }
 
 #[tokio::test]
@@ -657,3 +789,197 @@ mod reuse;
 
 #[path = "native/code_mode.rs"]
 mod code_mode;
+
+#[tokio::test]
+async fn native_output_items_keep_their_phase_and_segment_identity_through_a_snapshot() {
+    let replay = Replay::start(|_, _| {
+        let progress = json!({"type":"message","id":"p","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"Checking."}]});
+        let final_item = json!({"type":"message","id":"f","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"Yes."}]});
+        vec![
+            json!({"type":"response.output_text.delta","output_index":0,"delta":"Check"}),
+            json!({"type":"response.output_item.done","output_index":0,"item":progress}),
+            json!({"type":"response.completed","response":{"status":"completed","output":[progress,final_item]}}),
+        ]
+    })
+    .await;
+    let rig = &replay.rig;
+    rig.open_spec(replay.spec()).await;
+    assert_eq!(rig.send("chat", "t1", "Check.").await.unwrap().text, "Checking.\n\nYes.");
+    let phases = rig.workspace.events("assistant.message_phase");
+    assert_eq!(phases.iter().map(|e| e.data["phase"].as_str().unwrap()).collect::<Vec<_>>(), ["commentary", "final_answer"]);
+    assert_ne!(phases[0].data["messageId"], phases[1].data["messageId"]);
+    for (phase, expected) in phases.iter().zip(["Checking.", "Yes."]) {
+        let words: String = rig
+            .workspace
+            .events("assistant.message_delta")
+            .iter()
+            .filter(|e| e.data["messageId"] == phase.data["messageId"])
+            .filter_map(|e| e.data["deltaContent"].as_str())
+            .collect();
+        assert_eq!(words, expected);
+    }
+}
+
+fn measured(rig: &Rig) -> Value {
+    let blocks = rig.workspace.events("turn.timing").into_iter().filter_map(|e| e.data.get("attempts").cloned()).collect::<Vec<_>>();
+    assert_eq!(blocks.len(), 1);
+    blocks.into_iter().next().unwrap()
+}
+
+#[tokio::test]
+async fn rejected_and_interrupted_streams_keep_their_known_charges_once() {
+    for cut in [false, true] {
+        let replay = Replay::start(move |n, _| {
+            if n > 1 {
+                return answer("Good", " answer");
+            }
+            let mut first = json!({"type":"response.failed","response":{"status":"failed","error":{"code":"server_error","message":"private error"},
+                "model":"m1","usage":{"input_tokens":15,"output_tokens":3,"input_tokens_details":{"cached_tokens":4},"cache_creation_input_tokens":7}}});
+            if cut {
+                first["type"] = "response.in_progress".into();
+                first["response"].as_object_mut().unwrap().shift_remove("error");
+                first["response"]["status"] = "in_progress".into();
+                vec![first, answer("Half", " a reply").remove(0)]
+            } else {
+                vec![first]
+            }
+        })
+        .await;
+        let rig = &replay.rig;
+        rig.open_spec(replay.spec()).await;
+        let result = rig
+            .call(call::SEND, json!({"sessionId":"chat","turn":"t1","message":{"measureOutcomes":true,"prompt":"private prompt","instructionRevision":2}}))
+            .await;
+        assert_eq!(result.is_err(), cut);
+        let trace = measured(rig);
+        assert_eq!(trace["attempts"], if cut { 1 } else { 2 });
+        assert_eq!(trace["accepted"], if cut { 0 } else { 1 });
+        assert_eq!(trace["rows"][0]["revision"], 2);
+        for key in ["queueUs", "routeUs", "promptUs", "historyUs", "restoreUs"] {
+            assert!(trace["setup"][key].as_u64().is_some(), "{key}");
+        }
+        assert_eq!(trace["rows"][0]["tokens"], json!({"fresh":11,"read":4,"write":7,"output":3}));
+        assert!(!trace.to_string().contains("private"));
+        let events = rig.workspace.events("assistant.usage");
+        assert_eq!(events.len(), 1);
+        let charged = &events[0].data;
+        assert_eq!(charged["requests"].as_array().unwrap().len(), if cut { 1 } else { 2 });
+        assert_eq!(charged["inputTokens"], if cut { 11 } else { 23 });
+        assert_eq!(charged["cacheWriteTokens"], 7);
+        assert_eq!(charged["outputTokens"], if cut { 3 } else { 7 });
+    }
+}
+
+#[tokio::test]
+async fn diagnostics_stay_local_and_off_by_default() {
+    let replay = Replay::start(|_, _| answer("Done", ".")).await;
+    replay.rig.open_spec(replay.spec()).await;
+    replay.rig.send("chat", "t1", "private prompt").await.unwrap();
+    assert!(replay.rig.workspace.events("turn.timing").iter().all(|e| e.data.get("attempts").is_none()));
+    assert!(!replay.requests()[0].to_string().contains("measureOutcomes"));
+}
+
+#[tokio::test]
+#[ignore = "developer benchmark, run separately without concurrent builds"]
+async fn paired_local_measurement_overhead() {
+    use std::time::Instant;
+    let replay = Replay::start(|step, body| if step % 2 == 1 { probe(body) } else { answer("Verified", ".") }).await;
+    let rig = &replay.rig;
+    rig.open_spec(replay.spec()).await;
+    let mut samples = [Vec::new(), Vec::new()];
+    let mut rows = Vec::new();
+    // Alternate order and warm both paths identically. Subtract no estimate
+    // of networking time. Every sample includes the same loopback server.
+    for i in 0..110 {
+        let mut pair = [0u128; 2];
+        for j in 0..2 {
+            let arm = (i + j) % 2;
+            let before = Instant::now();
+            let sent = rig
+                .call(call::SEND, json!({"sessionId":"chat","turn":format!("t{i}-{j}"),"message":{"prompt":"Check.","measureOutcomes":arm==1}}))
+                .await
+                .unwrap();
+            pair[arm] = before.elapsed().as_micros();
+            assert_eq!(sent["text"], "Verified.");
+            if i >= 10 {
+                samples[arm].push(pair[arm]);
+            }
+        }
+        if i >= 10 {
+            rows.push(pair);
+        }
+    }
+    assert_eq!(rig.workspace.log().iter().filter(|entry| matches!(entry, Seen::Tool { .. })).count(), 220);
+    assert_eq!(replay.requests().len(), 440);
+    assert_eq!(rig.workspace.events("turn.timing").iter().filter(|e| e.data.get("attempts").is_some()).count(), 110);
+    for s in &mut samples {
+        s.sort_unstable();
+    }
+    let median = |i: usize| (samples[i][49] + samples[i][50]) as f64 / 2.0;
+    println!("{}", json!({"label":"loopback","disabledUs":median(0),"enabledUs":median(1),"change":median(1)/median(0)-1.0,"pairs":rows}));
+}
+
+#[path = "native/revisions.rs"]
+mod revisions;
+
+#[tokio::test]
+async fn native_discovery_uses_the_bound_handler_not_the_provider_prefix() {
+    for method in ["tool_search", "tool_get", "mail_tool_search"] {
+        let replay = Replay::start(move |step, body| {
+            if step == 1 {
+                let name =
+                    body["tools"].as_array().unwrap().iter().find_map(|card| card["name"].as_str().filter(|n| n.ends_with(&format!("_{method}")))).unwrap();
+                tool(name, json!({}))
+            } else {
+                answer("Found", ".")
+            }
+        })
+        .await;
+        let rig = &replay.rig;
+        let mut spec = replay.spec();
+        spec.tools.push(ToolCard {
+            name: method.into(),
+            description: "One fixture".into(),
+            parameters: json!({"type":"object","properties":{}}),
+            ..Default::default()
+        });
+        rig.open_spec(spec).await;
+        rig.call(call::SEND, json!({"sessionId":"chat","turn":"once","message":{"prompt":"Look","measureOutcomes":true}})).await.unwrap();
+        let rows = measured(rig);
+        assert_eq!(rows["rows"][0]["purpose"], if method == "mail_tool_search" { "decision" } else { "discovery" });
+        assert_eq!(rows["rows"][1]["purpose"], "synthesis");
+    }
+}
+
+#[tokio::test]
+async fn an_unmarked_item_ends_before_a_differently_tagged_next_item() {
+    let replay = Replay::start(|_, _| {
+        let plain = json!({"type":"message","id":"a","role":"assistant","content":[{"type":"output_text","text":"Plan."}]});
+        let progress = json!({"type":"message","id":"b","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"Checking."}]});
+        let note = json!({"type":"message","id":"c","role":"assistant","content":[{"type":"output_text","text":"Cost."}]});
+        vec![
+            json!({"type":"response.output_item.done","output_index":0,"item":plain}),
+            json!({"type":"response.completed","response":{"status":"completed","output":[plain,progress,note]}}),
+        ]
+    })
+    .await;
+    let rig = &replay.rig;
+    rig.open_spec(replay.spec()).await;
+    assert_eq!(rig.send("chat", "t1", "Write the plan.").await.unwrap().text, "Plan.\n\nChecking.\n\nCost.");
+    let ends = rig.workspace.events("assistant.message_boundary");
+    let tags = rig.workspace.events("assistant.message_phase");
+    assert_eq!(ends.len(), 1);
+    assert_eq!(tags.len(), 1);
+    assert_eq!(tags[0].data["phase"], "commentary");
+    assert_ne!(ends[0].data["messageId"], tags[0].data["messageId"]);
+    for (event, expected) in [(&ends[0], "Plan."), (&tags[0], "Checking.")] {
+        let words: String = rig
+            .workspace
+            .events("assistant.message_delta")
+            .iter()
+            .filter(|e| e.data["messageId"] == event.data["messageId"])
+            .filter_map(|e| e.data["deltaContent"].as_str())
+            .collect();
+        assert_eq!(words, expected);
+    }
+}

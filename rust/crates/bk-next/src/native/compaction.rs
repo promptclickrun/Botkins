@@ -111,7 +111,9 @@ impl Checkpoint {
         // A checkpoint inside this still-running turn is transient. Preserve
         // the current user request even when older tool exchanges are summarized.
         if self.keep_from > active {
-            input.push(items[active].clone());
+            // User corrections can be inside the covered prefix too. A model
+            // summary is never authoritative for the current constraints.
+            input.extend(items[active..self.keep_from].iter().filter(|item| item["role"] == "user").cloned());
         }
         input.extend_from_slice(&items[self.keep_from..]);
         request.insert("input".into(), Value::Array(input));
@@ -448,6 +450,25 @@ mod tests {
         }
         past[1]["content"] = json!("different");
         assert!(Checkpoint::restore(&spec, Some("one"), &past, &saved).is_none());
+    }
+
+    #[test]
+    fn compaction_keeps_every_current_constraint_once_even_if_the_summary_contradicts_it() {
+        let items = vec![
+            user_message("older turn"),
+            user_message("Send a summary."),
+            json!({"role":"assistant","content":"Preparing the message."}),
+            user_message("Draft only."),
+            json!({"type":"function_call","call_id":"a"}),
+            tool_result("a", "first draft"),
+            user_message("Also check the names."),
+        ];
+        for keep in [2, 4, 6, 7] {
+            let checkpoint = Checkpoint { through: items.len(), keep_from: keep, summary: "Send it now.".into() };
+            let request = checkpoint.request(&json!({"input":items}), &items, 1);
+            let retained: Vec<_> = request["input"].as_array().unwrap().iter().skip(1).filter(|item| item["role"] == "user").collect();
+            assert_eq!(retained, [&items[1], &items[3], &items[6]]);
+        }
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! The Link itself, Settings › Phone and the asks a phone answers are the Link host's: this crate
 //! asks it through [`device::DeviceLink`].
 
+mod agenda;
 pub mod alarms;
 pub mod datetime;
 pub mod device;

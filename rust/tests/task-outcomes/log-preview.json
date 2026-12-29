@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "pool": "development",
+  "motivation": "Every program in the initial blind-read replay missed later records in a long file with changing IDs. A targeted search is still preferable when a label is known.",
+  "primary": "Evidence returned on the first implicit read under the original byte and line limits",
+  "design": "Check for repeated log records differing in just one opaque hex ID. Keep distinct lines verbatim, retain the prefix's fields, label every omitted span and give explicit expansion instructions. Never treat a sample as complete.",
+  "arms": {
+    "botkins": "current default",
+    "outline": "log-outline",
+    "trial": "read-runs,ranges,short-limit",
+    "combined": "read-runs,ranges,short-limit,log-outline"
+  },
+  "followUp": ["brief", "recovery", "wide", "repeated", "irregular", "references", "throttle"],
+  "seeds": 3,
+  "diagnosticSeeds": 30,
+  "checks": [
+    "No extra operation or change to the provider's retrieval decision",
+    "No missing initial value, altered literal or invented match",
+    "Raw expansion for explicit offsets, limits and ranges",
+    "Preserve uncommon events inside the noisy section, including errors, non-ASCII text and changes of status",
+    "Fall back on source code, input without recurring templates or excessive variation",
+    "No promotion decision from the data that motivated the change"
+  ]
+}

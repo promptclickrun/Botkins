@@ -12,7 +12,7 @@ import { type ChatView, useApp } from "@/state/store";
 import { useTurnMarks } from "@/state/turnMarks";
 import { createFeedTimeline, visibleTaskRows, withoutUpdates } from "./feedTimeline";
 import { type FeedRow, feedRows } from "./feedModel";
-import { indexMessageOwnership, type Item, liveRowVisible, TIMELINE_V1, type TurnPrefs, underWay } from "./turn";
+import { indexMessageOwnership, type Item, liveRowVisible, pendingStream, TIMELINE_V1, type TurnPrefs, underWay } from "./turn";
 import { useChatWorkers } from "./workers";
 import { sharedChat } from "../../../../desktop/src/shared/agentCalls";
 import { CHAT_UPDATES_CAP, tucksUpdates } from "../../../../desktop/src/shared/chatUpdates";
@@ -48,11 +48,11 @@ export function useFeedItems({ chatId, view, runPart, streaming, group, pending,
   const { work, updates, showThinking, tools } = useChatPrefs(
     useShallow((all) => ({ work: all.work, updates: all.updates, showThinking: all.showThinking, tools: all.tools })),
   );
-  const streamOpen = useApp((state) => streaming && typeof state.texts[chatId]?.stream === "string");
+  const ownership = useMemo(() => indexMessageOwnership(view.messages), [view.messages]);
+  const streamOpen = useApp((state) => streaming && pendingStream(ownership, state.texts[chatId]));
   // Subscribe to the boundary, never to the body. Legacy streams include text already cut into earlier rows.
   const cut = useMemo(() => timeline || group || !runPart ? 0 : Math.max(0, ...Object.values(markPositions[runPart.id] ?? {})), [timeline, group, runPart, markPositions]);
   const hasAnswer = useApp(state => streamOpen && updates !== false && /\S/.test(state.texts[chatId]?.stream.slice(cut) ?? ""));
-  const ownership = useMemo(() => indexMessageOwnership(view.messages), [view.messages]);
   const prefs = useMemo<TurnPrefs>(() => ({ work, updates, showThinking, tools }), [work, updates, showThinking, tools]);
   const chatWorkers = useChatWorkers(chatId);
   const ledgerWorkerIds = useMemo(() => new Set(chatWorkers.map((worker) => worker.id)), [chatWorkers]);

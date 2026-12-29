@@ -99,6 +99,9 @@ pub fn clean_sources(sources: &Value) -> Map {
 /// What a call to a phone tool knows of who makes it.
 #[derive(Clone, Debug, Default)]
 pub struct CallOptions {
+    /// Host-only calendar scope, pinned device and original request time.
+    /// Never take these from the model's tool arguments.
+    pub agenda: Option<Value>,
     pub bot_id: Option<String>,
     pub chat_id: Option<String>,
     /// A person is watching the chat.

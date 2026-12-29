@@ -535,3 +535,73 @@ async fn a_text_goes_to_the_iphone_in_use_and_an_old_one_is_no_obstacle() {
     let call = start(&world, "phone_messages_compose", json!({ "body": "Hi" }), DeviceCall { attended: false, ..ctx() });
     assert_eq!(failure(call).await, "Use this iPhone tool in a private chat.");
 }
+
+#[tokio::test]
+async fn agenda_pages_stay_on_one_current_phone_and_never_send_another_alert() {
+    let world = two_iphones();
+    let advertise = |id: &str, modern: bool| {
+        world.link.set_sources(id, &json!({}), &json!({"v":2,"ceiling":{"calendar":"read"},"calendarAgenda":modern,"overrides":[]})).unwrap();
+    };
+    let shown = || world.link.tools(Some("bot"), "owner").into_iter().find(|tool| tool.at("name") == "phone_calendar_events").unwrap();
+    advertise("one", false);
+    assert!(shown()["parameters"]["properties"].get("view").is_none());
+    assert!(shown().get("coverageDevice").is_none());
+    assert_eq!(shown()["legacyAgenda"], true);
+    advertise("one", true);
+    if bk_base::experiments::enabled("agenda") {
+        assert_eq!(shown()["agendaDevice"], "one");
+        assert!(shown()["parameters"]["properties"].get("view").is_some());
+    } else {
+        assert_eq!(shown()["coverageDevice"], "one");
+        assert!(shown().get("agendaDevice").is_none());
+        assert!(shown().get("legacyAgenda").is_none());
+        assert!(shown()["parameters"]["properties"].get("view").is_none());
+    }
+    advertise("two", true);
+    let context = || DeviceCall { agenda: Some(json!({"deviceId":"two","scope":"q","at":1234})), ..ctx() };
+    let page = json!({"day":"tomorrow","cursor":"next"});
+    let read = start(&world, "phone_calendar_events", page.clone(), context());
+    let asks = asks_after(&world, &read).await;
+    assert_eq!(asks.len(), 1);
+    assert_eq!(asks[0]["deviceId"], "two");
+    assert_eq!(asks[0]["agenda"], json!({"scope":"q","at":1234}));
+    assert_eq!(asks[0]["args"], page);
+    assert!(world.host.log.lock().is_empty());
+    world.link.answer("two", &asks[0]["id"], &json!({"ok":true,"result":{"events":[]}})).unwrap();
+    read.await.unwrap().unwrap();
+    advertise("two", false);
+    assert!(failure(start(&world, "phone_calendar_events", page.clone(), context())).await.contains("changed"));
+    assert!(failure(start(&world, "phone_calendar_events", page, ctx())).await.contains("start"));
+    assert!(world.link.asks().is_empty());
+}
+
+#[tokio::test]
+async fn only_the_current_home_acknowledgment_can_settle_an_exact_action() {
+    let world = two_iphones();
+    let grant = json!({"v":2,"ceiling":{"homekit":"interact"},"overrides":[],"homekitV2":true,"homeReadback":true});
+    world.link.set_sources("one", &json!({"homekit":"interact"}), &grant).unwrap();
+    let args = json!({"homeId":"h","accessoryId":"a","serviceId":"s","characteristicId":"c","action":"power","value":false});
+    let trial = bk_base::experiments::enabled("verified-home");
+    let mut old = Value::Null;
+    for i in 0..3 {
+        let pending = start(&world, "phone_home_set", args.clone(), ctx());
+        let asks = asks_after(&world, &pending).await;
+        let ask = &asks[0];
+        let check = ask.at("homeCheck").clone();
+        assert_eq!(check.is_string(), trial);
+        assert!(!ask.at("args").has("homeCheck"));
+        let mut reply = json!({"ok":true,"result":{"status":"applied","private":"never shared"}});
+        if i > 0 {
+            reply["homeCheck"] = if i == 1 { old.clone() } else { check.clone() };
+        }
+        world.link.answer("one", ask.at("id"), &reply).expect("answer the pending call");
+        let result = pending.await.unwrap();
+        if trial && i < 2 {
+            assert!(result.is_err())
+        } else {
+            assert_eq!(result.unwrap(), json!({"status":"applied"}))
+        }
+        old = check;
+        assert!(world.link.answer("one", ask.at("id"), &reply).is_err());
+    }
+}

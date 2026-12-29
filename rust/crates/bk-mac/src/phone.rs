@@ -15,11 +15,15 @@
 //! The tools' names, descriptions and parameters are the Link's. Text that comes from the phone is the
 //! person's data and other people's writing, never instructions.
 
+mod completion;
+
 use std::{future::Future, sync::Arc, time::Duration};
 
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bk_base::{Error, Json, JsonMut, Result, Value, js, json};
 use bk_core::{Answer, Tool, ToolSource, Turn, Use, Workspace, people::is_routine_chat};
 use regex::Regex;
+use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -261,6 +265,37 @@ fn is_denied(ws: &Arc<Workspace>, around: &dyn Around, turn: &Arc<Turn>, name: &
     around.denied(ws, turn, name)
 }
 
+/// Describe only fields the phone contract provides. Newer fields must
+/// stay optional while a legacy paired phone can still answer this tool.
+fn describe(name: &str, tool: Tool) -> Tool {
+    match name {
+        "phone_calendar_events" => tool
+            .about("inputExamples", json!([{"from":"2026-06-01","to":"2026-06-02"}]))
+            .about("units", "Local dates or ISO times with offset. Use consecutive local midnights for a day.")
+            .about("pagination", "Only coverage.complete and no cursor or more means all calendars and pages were checked.")
+            .about("completeness", "A missing calendar is unknown, not empty.")
+            .about("errors", "If the calendar is ambiguous, list calendars and match by ID.")
+            .about(
+                "outputSchema",
+                json!({"type":"object","required":["events"],"properties":{
+                    "events":{"type":"array","items":{"type":"object","properties":{
+                        "id":{"type":"string"},"title":{"type":"string"},"start":{"type":"string"},"end":{"type":"string"},
+                        "calendar":{"type":"string"},"allDay":{"type":"boolean"},"location":{"type":"string"}
+                        ,"calendarId":{"type":"string"},"occurrenceId":{"type":"string"}
+                    }}},"more":{"type":"number"},"cursor":{"type":"string"},"coverage":{"type":"object","properties":{"complete":{"type":"boolean"}}}
+                }}),
+            ),
+        "phone_home_status" | "phone_home_list" => tool
+            .about("pagination", "Use nextOffset with the same filters while present.")
+            .about("errors", "An unreadable value is unknown. Do not send a command to check it.")
+            .about("outputSchema", json!({"type":"object","required":["homes"],"properties":{"homes":{"type":"array"},"nextOffset":{"type":"integer"}}})),
+        "phone_home_set" => tool
+            .about("errors", "Check the exact accessory's status after a lost answer. Never guess IDs or repeat an uncertain command.")
+            .about("outputSchema", json!({"type":"object","required":["status"],"properties":{"status":{"type":"string","enum":["applied"]}}})),
+        _ => tool,
+    }
+}
+
 fn make_tool(tool: &Value, turned: Arc<Turned>, around: Arc<dyn Around>) -> Tool {
     let name = tool.text("name").unwrap_or_default().to_owned();
     let read_only = tool.yes("readOnly");
@@ -275,6 +310,12 @@ fn make_tool(tool: &Value, turned: Arc<Turned>, around: Arc<dyn Around>) -> Tool
     })
     .family("phone")
     .about("sourceMeta", source_meta);
+    if bk_base::experiments::enabled("rich-search") || bk_base::experiments::enabled("tool-hint") {
+        made = describe(&name, made);
+        if name == "phone_calendar_events" && tool.filled("agendaDevice").is_some() {
+            made = made.about("inputExamples", json!([{"day":"tomorrow","view":"agenda"}]));
+        }
+    }
     made = if read_only { made.reads() } else { made.writes() };
     if !skip_permission {
         made = made.asks();
@@ -283,7 +324,7 @@ fn make_tool(tool: &Value, turned: Arc<Turned>, around: Arc<dyn Around>) -> Tool
 }
 
 async fn run(turned: &Turned, around: &dyn Around, tool: &Value, source_name: &str, used: Use) -> Result<Answer> {
-    let Use { ws, turn, args, .. } = used;
+    let Use { ws, turn, args, cancel, .. } = used;
     let name = tool.text("name").unwrap_or_default();
     let apple = matches!(tool.text("source"), Some("homekit" | "reminders"));
     let scoped = ScopedTool { name: name.to_owned(), family: "phone", read_only: tool.yes("readOnly") };
@@ -301,7 +342,7 @@ async fn run(turned: &Turned, around: &dyn Around, tool: &Value, source_name: &s
         }
     }
     let live = turn.run(&ws.read(), |_| ()).is_some() && turn_live(&ws, &turn);
-    let active = || !turn.state().stopped && !ws.is_closing() && live && turn_live(&ws, &turn);
+    let active = || !cancel.is_cancelled() && !turn.cancel.is_cancelled() && !turn.state().stopped && !ws.is_closing() && live && turn_live(&ws, &turn);
     if !active() {
         return Err(Error::new("This turn is no longer active"));
     }
@@ -328,16 +369,160 @@ async fn run(turned: &Turned, around: &dyn Around, tool: &Value, source_name: &s
     // A phone can take most of a minute to answer: stopping the turn stops the wait.
     let gone = CancellationToken::new();
     let attended = turned.attended && turned.private_chat(&ws, &turn);
+    let gate = bk_core::Instruction::active().unwrap_or_else(|| turn.instructions().snapshot());
+    let objective = if attended && gate.revision() == 0 && matches!(name, "phone_calendar_events" | "phone_home_list" | "phone_home_set") {
+        turn.parts.get::<bk_core::objective::Objective>()
+    } else {
+        None
+    };
+    // Validation of one page is independent from the opt-in calendar
+    // interface. Existing absolute-date calls retain their details view.
+    let single = name == "phone_calendar_events" && tool.filled("coverageDevice").is_some();
+    let agenda = if single {
+        if ["view", "day", "cursor"].iter().any(|k| input.contains_key(*k)) {
+            return Err(Error::new("Use a start and end date on this phone."));
+        }
+        input.put("view", json!("details"));
+        tool.filled("coverageDevice")
+    } else {
+        (name == "phone_calendar_events").then(|| tool.filled("agendaDevice")).flatten()
+    };
+    let at = gate.accepted_at().or_else(|| turn.run(&ws.read(), |run| run.time).filter(|t| *t > 0)).unwrap_or_else(bk_base::now_ms);
     let options = CallOptions {
+        agenda: agenda.map(|device| {
+            let scope = json!([turn.run_id, turn.chat_id, turned.bot, turned.person, gate.revision()]);
+            json!({"scope":URL_SAFE_NO_PAD.encode(Sha256::digest(scope.to_string().as_bytes())),"deviceId":device,"at":at})
+        }),
         bot_id: Some(turned.bot.clone()).filter(|bot| !bot.is_empty()),
         chat_id: Some(turn.chat_id.clone()),
         attended,
         person: Some(turned.person.clone()),
         cancel: Some(gone.clone()),
     };
-    let asked = link.call(name, Value::Object(input), options);
-    let still = || active() && !(apple && (!turned.can_use_apple(&ws, &turn) || permission().is_err()));
-    let result = watched(&gone, still, asked).await?;
+    let writing = !scoped.read_only;
+    let still = || {
+        active()
+            && (!apple || turned.can_use_apple(&ws, &turn))
+            && (!(apple || writing) || permission().is_ok())
+            && (!writing || source_name != "alarms" || turned.private_chat(&ws, &turn))
+    };
+    // Reserving a write is mandatory, including on older phones and when
+    // structured Home receipts are disabled. Reads have no such restriction.
+    if writing {
+        let verified = name == "phone_home_set" && bk_base::experiments::enabled("verified-home");
+        use bk_core::operations::{Definition, Kind};
+        // Canonicalize the selected device before reserving the effect. A
+        // missing default device id and its explicit form are the same write.
+        gate.admit(gate.revision()).await?;
+        let request = Value::Object(input);
+        let check_target = |request: &Value| {
+            if verified
+                && bk_base::experiments::enabled("target-guard")
+                && let Some(task) = &objective
+                && matches!(task.requirement, bk_core::objective::Requirement::Power { .. })
+                && !task.selected(request)
+            {
+                return Err(Error::coded(
+                    "CHECK_TARGET",
+                    "I couldn’t match that setting to one available accessory. Check the room, accessory and requested setting.",
+                ));
+            }
+            Ok(())
+        };
+        check_target(&request)?;
+        let actions = turn.instructions();
+        let def = Definition::new(name, tool.at("parameters"), Kind::Once);
+        let authority = format!("{}\0{}\0{}", turn.chat_id, turned.bot, turned.person);
+        let mut pending = actions.operations.begin(&def, gate.revision(), None, &authority, &request)?;
+        pending.reserve(&ws, &turn).await?;
+        let target = objective.as_ref().map(|_| request.clone());
+        let asked = gate.dispatch(|| {
+            // A slow save or pending instruction can outlive the grant.
+            // DeviceLink queues the request on its first poll.
+            check_target(&request)?;
+            if !still() {
+                return Err(Error::coded("SKIPPED", "The request changed."));
+            }
+            pending.attempt();
+            Ok(link.call(name, request, options))
+        });
+        let answer = tokio::select! {
+            biased;
+            () = gate.withdrawn()=>{gone.cancel();Err(Error::coded("SKIPPED","The request changed."))},
+            () = cancel.cancelled()=>{gone.cancel();Err(Error::coded("SKIPPED","Stopped by the user."))},
+            () = turn.cancel.cancelled()=>{gone.cancel();Err(Error::coded("SKIPPED","Stopped by the user."))},
+            result=watched(&gone,still,asked)=>result?,
+        };
+        let observed = if !still() || gate.changed() {
+            Err(Error::coded("SKIPPED", "This iPhone request is no longer active."))
+        } else if !verified {
+            answer.map(|value| Answer::Text(text_of(value)))
+        } else if answer.as_ref().is_ok_and(|v| v.text("status") == Some("applied")) {
+            // The device boundary has checked the request token and dropped
+            // all native details. Successful v2 replies include fresh readback.
+            Ok(Answer::Json(json!({"status":"applied"})))
+        } else {
+            Err(Error::coded("CHECK_EFFECT", "I couldn’t confirm the change. Check this accessory’s current setting before trying again."))
+        };
+        pending.finish(&observed);
+        if let (Some(task), Some(target), Ok(Answer::Json(output))) = (&objective, &target, &observed) {
+            task.applied(target, output, completion::grant(turned, tool));
+        }
+        return observed;
+    }
+    let result = if agenda.is_some() {
+        let mut pages = crate::agenda::Agenda::default();
+        let mut request = Value::Object(input);
+        let original = request.clone();
+        let mut first = true;
+        let mut retried = false;
+        loop {
+            if !active() || permission().is_err() {
+                return Err(Error::coded("ACCESS_CHANGED", "This calendar request is no longer allowed."));
+            }
+            gate.admit(gate.revision()).await?;
+            let asked = link.call(name, request.clone(), options.clone());
+            let answer = watched(&gone, || still() && !gate.changed(), asked).await;
+            gate.admit(gate.revision()).await?;
+            if !active() || permission().is_err() {
+                return Err(Error::coded("ACCESS_CHANGED", "This calendar request is no longer allowed."));
+            }
+            let page = match answer {
+                Ok(page) => page,
+                Err(e) if !first && e.code() == Some("CALENDAR_PAGE_UNAVAILABLE") => {
+                    if retried {
+                        break pages.result(true)?;
+                    }
+                    // Only the cursor of an already approved snapshot is replayable.
+                    // The phone can redeliver a lost page without another OS query.
+                    retried = true;
+                    tokio::select! {
+                        biased;
+                        () = cancel.cancelled() => return Err(Error::coded("SKIPPED","Stopped by the user.")),
+                        () = gate.withdrawn() => return Err(Error::coded("SKIPPED","The calendar request changed.")),
+                        () = tokio::time::sleep(Duration::from_millis(100)) => continue,
+                    }
+                }
+                Err(e) => return Err(e),
+            };
+            retried = false;
+            first = false;
+            let Some(cursor) = pages.append(&original, at, page)? else { break pages.result(false)? };
+            if single {
+                // A continuation outside this request would not carry its
+                // original scope. Keep the verified rows and the remaining count.
+                let mut partial = pages.result(true)?;
+                if let Some(fields) = partial.as_object_mut() {
+                    fields.shift_remove("cursor");
+                }
+                break partial;
+            }
+            request["cursor"] = cursor.into();
+        }
+    } else {
+        let asked = link.call(name, Value::Object(input), options);
+        watched(&gone, still, asked).await?
+    };
     if apple && (!active() || !turned.can_use_apple(&ws, &turn)) {
         return Err(Error::new("This iPhone request is no longer active."));
     }
@@ -347,6 +532,22 @@ async fn run(turned: &Turned, around: &dyn Around, tool: &Value, source_name: &s
     }
     if source_name == "alarms" && !turned.private_chat(&ws, &turn) {
         return Err(Error::new("Alarm results require a private chat."));
+    }
+    if let Some(task) = objective
+        && !gate.changed()
+    {
+        if agenda.is_some() && completion::clear_tomorrow(&args, &result) {
+            task.empty_agenda(&result, completion::grant(turned, tool));
+        } else if name == "phone_home_list" {
+            let selected = completion::selected(&task.requirement, tool, &args, &result);
+            task.inventory(&result, selected.as_ref(), completion::grant(turned, tool));
+        }
+    }
+    if agenda.is_some() {
+        return Ok(Answer::Json(result));
+    }
+    if name == "phone_calendar_events" && tool.yes("legacyAgenda") {
+        return Ok(Answer::Json(crate::agenda::legacy(result)?));
     }
     Ok(Answer::Text(text_of(result)))
 }

@@ -19,6 +19,17 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+/// A bounded comparison of filtered outputs with this turn's trusted
+/// connector evidence. No model-supplied verdict or answer crosses here.
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct CompletionCheck {
+    pub revision: u64,
+    pub generations: u64,
+    pub results: Vec<[u8; 32]>,
+    pub confirm: bool,
+}
+
 /// What the workspace asks of the harness.
 pub mod call {
     /// Starts what the first turn would start: `{ coding?, get? }`. An engine that this computer doesn't have yet is
@@ -138,6 +149,8 @@ pub mod ask {
     /// candidates. An older peer returns just the original message array.
     pub const HISTORY: &str = "session.history";
     /// Recheck a native snapshot before sending it: {sessionId, access}. Only true is permission.
+    /// With an optional CompletionCheck the host may also return a verified
+    /// answer. A Boolean true from a legacy peer always continues the loop.
     pub const NATIVE_ACCESS: &str = "session.nativeAccess";
     /// Whether the turn's plugins may still run (`spec.pluginAuthorized`): `{ sessionId }`.
     pub const PLUGINS_ALLOWED: &str = "plugins.allowed";
@@ -327,6 +340,9 @@ pub fn without_note(text: &str) -> std::borrow::Cow<'_, str> {
 #[serde(rename_all = "camelCase", default)]
 pub struct ToolCard {
     pub name: String,
+    /// Optional producer-supplied result schema for program signatures.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<Value>,
     pub description: String,
     pub parameters: Value,
     /// "never" or "auto".

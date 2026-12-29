@@ -1,4 +1,23 @@
 {
+  "version": 1,
+  "request": "Write the proposal and include the cost.",
+  "question": "Which option?",
+  "clarification": "The second one.",
+  "progress": "I’ll check the two options.",
+  "proposal": "Use the second option. Review https://github.com/example/demo/pull/42 for details. ",
+  "proposalLength": 8022,
+  "note": "The estimate includes the setup fee. ",
+  "noteLength": 347,
+  "cases": [
+    { "name": "proposal and note", "parts": ["proposal", "note"], "visible": ["proposal", "note"] },
+    { "name": "note and proposal", "parts": ["note", "proposal"], "visible": ["note", "proposal"] },
+    { "name": "explicit progress", "parts": ["proposal", "Yes"], "phase": "commentary", "visible": ["Yes"] },
+    { "name": "wait for a named next step", "parts": ["proposal", "Yes"], "progressOnly": true, "visible": ["Yes"] },
+    { "name": "intervening work", "parts": ["proposal", "note"], "work": true, "visible": ["note"] },
+    { "name": "explicit final", "parts": ["proposal", "note"], "phase": "final_answer", "visible": ["proposal", "note"] },
+    { "name": "silent resume", "parts": ["proposal", "[SILENT]"], "visible": ["proposal"] },
+    { "name": "silent after commentary", "parts": ["proposal", "[SILENT]"], "phase": "commentary", "visible": [] }
+  ],
   "run": {
     "id": "r1",
     "chatId": "c1",
