@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, type ReactElement } from "react";
 import { StyleSheet, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import { runThreadAction, threadMenu, type ThreadRules } from "@/features/chat/threadMenu";
@@ -15,10 +15,11 @@ type Props = {
   first: boolean;
   last: boolean;
   close: () => void;
+  children?: ReactElement;
 };
 
 /** Use the thread's own computer for actions, even when Settings is looking at another one. */
-export const SidebarThread = memo(function SidebarThread({ chat, viewer, first, last, close }: Props) {
+export const SidebarThread = memo(function SidebarThread({ chat, viewer, first, last, close, children }: Props) {
   const { colors } = useTheme();
   const prompt = useTextPrompt();
   const sections = usePart("chatSections");
@@ -51,12 +52,14 @@ export const SidebarThread = memo(function SidebarThread({ chat, viewer, first, 
       accessibilityHint={actions.length ? "Long press for more" : undefined}
       accessibilityActions={spoken}
       onAccessibilityAction={event => pick(event.nativeEvent.actionName)}
-      style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: FACE_TOUCH,
+      style={children ? undefined : { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: FACE_TOUCH,
         paddingStart: 50, paddingEnd: space.lg, paddingVertical: space.xs }}>
-      <View pointerEvents="none" style={{ position: "absolute", start: 23, top: first ? 6 : 0, bottom: last ? 6 : 0,
-        width: StyleSheet.hairlineWidth, backgroundColor: tint(colors.ink, 0.18) }} />
-      <T variant="subhead" color="muted" numberOfLines={1} style={{ flex: 1 }}>{title}</T>
-      {unread && <Dot size={7} />}
+      {children ?? <>
+        <View pointerEvents="none" style={{ position: "absolute", start: 23, top: first ? 6 : 0, bottom: last ? 6 : 0,
+          width: StyleSheet.hairlineWidth, backgroundColor: tint(colors.ink, 0.18) }} />
+        <T variant="subhead" color="muted" numberOfLines={1} style={{ flex: 1 }}>{title}</T>
+        {unread && <Dot size={7} />}
+      </>}
     </Tap>
   );
   if (!actions.length) return line;

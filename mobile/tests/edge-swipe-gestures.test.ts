@@ -652,7 +652,17 @@ for (const os of ["ios", "android"] as const) {
       "./RosterWindow": { RosterWindow: "Roster", useScreenReader: () => false }, "./tokens": { useMoreContrast: () => false },
       "./BandFace": {}, "./FaceFlight": {}, "./useFaceAttention": {},
     }, os);
+    const phoneBots = phoneModule("../src/features/bots/PhoneBots", {
+      ...common, "@/features/face/FacePage": page, "@/features/face/tokens": { FACE_TOUCH: 44 },
+      "@/features/home/CreateMenu": { CreateMenu: "Create" }, "@/features/home/RosterLayout": { RosterPins: "Pins" },
+      "@/features/home/SidebarThread": {}, "@/features/home/useSidebarSections": { useRecentBotThreads: () => undefined },
+      "@/features/home/useSidebarBotActions": { useSidebarBotActions: () => ({}) },
+      "./RosterFilter": { RosterFilter: "Filter" }, "./RosterHeading": {}, "./menus": {},
+      "./useHiddenSections": { useHiddenSections: () => ({ hidden: new Set() }) },
+      "./primary": { usePrimary: () => ({}) }, "./FaceScroll": { useFaceInsets: () => ({}) },
+    }, os);
     const list = phoneModule("../src/features/bots/BotsPage", {
+      "@/ui/useShape": { useTablet: () => false }, "./PhoneBots": phoneBots,
       ...common, "@/features/face/FacePage": page, "@/features/face/FaceHome": faces, "@react-native-menu/menu": {},
       "@/features/face/tokens": {}, "@/features/face/useFaceAttention": {}, "@/features/home/BotBoard": {}, "@/features/chat/open": {},
       "@/features/home/useHeldOrder": { useHeldOrder: () => ({ shown: bots }) }, "./FaceScroll": { useFaceInsets: () => ({}) },

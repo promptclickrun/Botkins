@@ -22,13 +22,32 @@ export type SidebarItem =
 type Section = { title: string; data: SidebarItem[] };
 export type SidebarFolds = { bots?: boolean; channels?: boolean; threads?: ReadonlySet<string> };
 
+/** The Bots page and the chat drawer use the same per-bot limit, cutoff and refresh. */
+export function useRecentBotThreads(chats: readonly ChatSummary[], visible: readonly Bot[]) {
+  const showRecent = useChatPrefs(prefs => prefs.showRecentThreads);
+  const routines = usePart("settings")?.showRoutineChats;
+  const active = useAppActive(useOnShow(showRecent, true));
+  // Refresh at the first expiry, on foregrounding or on a new snapshot. No polling
+  // and no request for a transcript, including on a long-lived tablet sidebar.
+  const [revision, refresh] = useState(0);
+  const recent = useMemo(() => {
+    if (!showRecent) return;
+    return recentBotThreads(chats, visible, routines ? undefined : isQuietRoutineChat);
+  }, [showRecent, chats, visible, routines, revision, active]);
+  useEffect(() => {
+    if (!active || !recent) return;
+    const delay = nextThreadExpiry(recent);
+    if (delay === undefined) return;
+    const timer = setTimeout(() => refresh(value => value + 1), delay);
+    return () => clearTimeout(timer);
+  }, [active, recent]);
+  return recent;
+}
+
 export function useSidebarSections(bots: Bot[], primary: string | undefined, filter: BotFilter, folds: SidebarFolds,
   canOpenChannels: boolean, access: AccessFor) {
   const { attentionFor } = useFaceAttention();
   const chats = useChats();
-  const showRecent = useChatPrefs(prefs => prefs.showRecentThreads);
-  const routines = usePart("settings")?.showRoutineChats;
-  const active = useAppActive(useOnShow(showRecent, true));
   const showChannels = filter === "All bots" && canOpenChannels;
   const channels = useChannels(showChannels && !folds.channels);
 
@@ -37,21 +56,8 @@ export function useSidebarSections(bots: Bot[], primary: string | undefined, fil
     return decision + failure;
   }, primary ?? null), [bots, primary, filter, attentionFor]);
 
-  // Refresh at the first expiry, on foregrounding or on a new snapshot. No polling
-  // and no request for a transcript, including on a long-lived tablet sidebar.
-  const [revision, refresh] = useState(0);
-  const recent = useMemo(() => {
-    if (!showRecent) return;
-    const visible = groups.flatMap(group => group.name === "Bots" && folds.bots ? [] : group.bots);
-    return recentBotThreads(chats, visible, routines ? undefined : isQuietRoutineChat);
-  }, [showRecent, chats, groups, folds.bots, routines, revision, active]);
-  useEffect(() => {
-    if (!active || !recent) return;
-    const delay = nextThreadExpiry(recent);
-    if (delay === undefined) return;
-    const timer = setTimeout(() => refresh(value => value + 1), delay);
-    return () => clearTimeout(timer);
-  }, [active, recent]);
+  const visible = useMemo(() => groups.flatMap(group => group.name === "Bots" && folds.bots ? [] : group.bots), [groups, folds.bots]);
+  const recent = useRecentBotThreads(chats, visible);
 
   const channelRows = useMemo(() => sidebarChannels(channels, chats)
     .filter(({ channel }) => {

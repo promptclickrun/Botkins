@@ -20,6 +20,14 @@ test("Undo rechecks the latest record, scope, and every value before a write", (
   assert.equal(restoreLatest(changes, change, "A", after), undefined);
 });
 
+test("undoing the Home choice restores the device default and its automatic selection", () => {
+  const before = { homeScreen: "bots", homeScreenPicked: false } as const;
+  const after = { homeScreen: "primary", homeScreenPicked: true } as const;
+  const item = makeChange("appearance", "A", before, after)!;
+  assert.equal(item.title, "Home screen");
+  assert.deepEqual(restoreLatest([item], item, "A", after), before);
+});
+
 test("only explicit, changed display preferences may enter history", () => {
   const before = { haptics: true, settingsHost: "a" };
   for (const patch of [{ settingsHost: "b" }, { haptics: true }, { haptics: false, key: "private" }, { grants: true }, { clearCache: true }]) {

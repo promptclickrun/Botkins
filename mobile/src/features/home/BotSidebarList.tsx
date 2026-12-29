@@ -1,20 +1,21 @@
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
-import { ChevronDown, ChevronLeft, ChevronRight, Ellipsis, LayoutGrid, ListFilter, PanelLeft, Plus, Search, Star } from "lucide-react-native";
-import { type Dispatch, type SetStateAction, useState } from "react";
+import { ChevronDown, ChevronLeft, ChevronRight, Ellipsis, LayoutGrid, ListFilter, PanelLeft, Plus, Search } from "lucide-react-native";
+import { type Dispatch, type SetStateAction, useMemo, useState } from "react";
 import { I18nManager, SectionList, StyleSheet, View } from "react-native";
 import { openSearch } from "@/features/all/open";
 import { PersonBadge } from "@/features/chat/PersonBadge";
 import { useFacePlaces } from "@/features/face/FaceMenu";
 import { goFaceHome } from "@/features/face/navigation";
 import { FACE_TOUCH } from "@/features/face/tokens";
+import { channelFaces } from "@/features/channels/channelFaces";
 import { ChannelRow } from "@/features/channels/ChannelsPage";
 import { useCanCreateTopicChannel, useTopicChannelAccess } from "@/features/chat/useTopicChannelAccess";
 import { BrandIcon } from "@/features/market/art";
 import { CATALOG_CAPABILITY } from "@/features/market/catalog";
 import { useProfilePerson } from "@/features/settings/useProfilePerson";
 import type { Bot } from "@/link/types";
-import { useCan, useHostCapability, usePart } from "@/state/hooks";
+import { useBots, useCan, useHostCapability, usePart } from "@/state/hooks";
 import { BotAvatar, Glass, IconButton, radius, space, T, Tap, tint, useTheme } from "@/ui";
 import { chatIdentity } from "../../../../desktop/src/shared/chatIdentity";
 import { SidebarThread } from "./SidebarThread";
@@ -76,6 +77,9 @@ export function BotSidebarList({ bots, current, primary, landing, beside, pad, t
   const places = useFacePlaces();
   const channels = places.find(item => item.place === "Channels");
   const sections = useSidebarSections(bots, primary, filter, folds, !!channels, access);
+  // A channel can include a visible bot that isn't in the swipeable chat roster.
+  const all = useBots();
+  const byId = useMemo(() => new Map(all.map(bot => [bot.id, bot])), [all]);
   const botActions = useSidebarBotActions(bots, primary, close, access);
   const topicAccess = useTopicChannelAccess();
   const canCreateChannel = useCanCreateTopicChannel();
@@ -122,7 +126,7 @@ export function BotSidebarList({ bots, current, primary, landing, beside, pad, t
     if (item.kind === "channel") {
       const { channel, chat } = item;
       const viewer = access(channel.id);
-      return <ChannelRow id={channel.id} title={channel.title} chat={chat} closeSidebar={close}
+      return <ChannelRow id={channel.id} title={channel.title} members={channelFaces(channel, byId)} chat={chat} closeSidebar={close}
         canView={!!viewer?.live && viewer.view} canChat={!!viewer?.live && viewer.chat} canEdit={topicAccess.canEdit(chat)} />;
     }
     const { bot, hasThreads } = item;
@@ -139,10 +143,7 @@ export function BotSidebarList({ bots, current, primary, landing, beside, pad, t
             <Tap accessibilityLabel={first ? `${title}, primary bot` : title} accessibilityState={{ selected: active }}
               onPress={() => select(bot.id)} feel="select" hitSlop={0}
               style={[line, { minHeight: 48, paddingVertical: space.sm, paddingStart: space.sm, paddingEnd: hasThreads ? 0 : space.sm, gap: space.md }]}>
-              <View>
-                <BotAvatar bot={bot} size={30} still />
-                {first && <Star size={14} color={colors.warning} fill={colors.warning} style={{ position: "absolute", end: -1, bottom: -1 }} />}
-              </View>
+              <BotAvatar bot={bot} size={30} still />
               <T numberOfLines={1} style={{ flex: 1 }}>
                 {name}{!!role && <T variant="subhead" color={tint(colors.ink, 0.86)}>{role}</T>}
               </T>
@@ -156,9 +157,10 @@ export function BotSidebarList({ bots, current, primary, landing, beside, pad, t
       </View>
     );
   };
+  const botsHome = botActions.listHome && places.some(({ place }) => place === "Bots");
   const destinations = [
-    ...(landing ? [] : [{ place: "Home", open: goFaceHome }]),
-    ...places,
+    ...(landing || botsHome ? [] : [{ place: "Home", open: goFaceHome }]),
+    ...places.map(item => botsHome && item.place === "Bots" ? { ...item, open: goFaceHome } : item),
   ];
   return (
     <View style={{ flex: 1, backgroundColor: dark ? colors.surface : colors.sunken,

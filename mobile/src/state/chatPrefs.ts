@@ -5,8 +5,7 @@ import { settleWork, type WorkInChat } from "@/features/chat/fold";
 import { isWorkInChat, settleWorkSwitches } from "../../../desktop/src/shared/workStory";
 import { type BotTap, botTapOf } from "@/features/chat/habits";
 import { keep, readKept } from "@/state/keep";
-import { isTablet } from "@/ui/shape";
-import { Dimensions, Platform } from "react-native";
+import { tabletAtStart } from "./tabletAtStart";
 import { create } from "zustand";
 import { useApp } from "./store";
 import { type PreferenceEdit, preferenceWrites } from "./preferenceWrites";
@@ -79,16 +78,6 @@ export function textMode(on: boolean, route: "direct" | "relay" | null, capabili
   return route === "direct" ? "live" : "whole";
 }
 
-/** The window at launch is tablet sized (isTablet in src/ui/shape.ts): an iPad, an Android tablet or an opened foldable. */
-function tabletAtStart(): boolean {
-  try {
-    const { width, height } = Dimensions.get("window");
-    return isTablet({ width, height, ios: Platform.OS === "ios", pad: Platform.OS === "ios" && !!Platform.isPad });
-  } catch {
-    return false;
-  }
-}
-
 export const chatPrefDefaults: ChatPrefs = {
   showNameAndRole: true,
   showRecentThreads: false,
@@ -111,7 +100,7 @@ export const chatPrefDefaults: ChatPrefs = {
   inboxPinView: "half",
   busyDelivery: "steer",
   // A phone has no Shift key, so Return makes a new line unless asked otherwise. A tablet with a keyboard may prefer sending.
-  enterSends: tabletAtStart(),
+  enterSends: tabletAtStart,
   composerStyle: "full",
   keepKeyboardOpenAfterSend: false,
   readAloud: false,

@@ -8,7 +8,7 @@ import type { LinkState } from "../src/link/client";
 import { LAUNCH_TIMEOUT_MS, LINK_BANNER_GRACE_MS, launchHolds, linkBanner } from "../src/state/launch";
 import { mount, phoneModule } from "./render-phone";
 
-type App = { link: LinkState; synced: boolean; hydrated: boolean; pairing: { name: string }; hostedDemo: boolean; bots: { id: string }[]; connectingForMs: number; homeScreen?: "primary" | "faces" | "bots"; primary?: "away" | "missing" | "ok" };
+type App = { link: LinkState; synced: boolean; hydrated: boolean; pairing: { name: string }; hostedDemo: boolean; bots: { id: string; hidden?: boolean }[]; connectingForMs: number; homeScreen?: "primary" | "faces" | "bots"; primary?: "away" | "missing" | "ok" };
 
 async function open(t: TestContext, start: Partial<App>) {
   const calls: string[] = [];
@@ -41,7 +41,7 @@ async function open(t: TestContext, start: Partial<App>) {
     "@/features/face/FaceConnecting": connecting, "@/features/face/FaceHome": { default: "FaceHome", __esModule: true }, "@/features/home/Home": { default: "Home", __esModule: true },
     "@/features/bots/primary": { usePrimary: () => ({ status: { kind: useApp(s => s.primary) } }) },
     "@/features/home/BotHome": { default: "BotHome", __esModule: true },
-    "@/features/home/homeBot": { homeBots: (bots: unknown[]) => bots }, "@/features/home/useWorkAccess": { useWorkAccess: () => undefined },
+    "@/features/home/useWorkAccess": { useWorkAccess: () => (id: string) => ({ view: true, viewChats: true, chat: id !== "read-only", createChat: id !== "read-only" }) },
     "@/state/hooks": { useBots: () => useApp((s) => s.bots), useReady: () => useApp((s) => s.synced || s.hydrated) },
   });
   const screen = await mount(el(Face));
@@ -114,8 +114,11 @@ test("Home from the last session says when the computer can't be reached, with R
   assert.deepEqual(page.calls, ["wake"]);
 });
 
-test("Home opens the primary Main chat by default and still honors Faces and the list", async (t) => {
-  const page = await open(t, { synced: true, link: "online", bots: [{ id: "a" }] });
+test("Home opens Bots on the phone and honors a change to Main chat or Faces", async (t) => {
+  const { usePrefs } = phoneModule("../src/state/prefs", { "@/state/keep": {} });
+  const page = await open(t, { synced: true, link: "online", bots: [{ id: "a" }], homeScreen: usePrefs.getState().homeScreen });
+  assert.equal(page.all("BotsPage").length, 1);
+  await page.set({ homeScreen: "primary" });
   assert.equal(page.all("BotHome")[0]?.props.landing, true);
   assert.equal(page.all("Screen")[0]?.props.options.statusBarStyle, "light");
   await page.set({ primary: "away" });
@@ -130,7 +133,22 @@ test("Home opens the primary Main chat by default and still honors Faces and the
   assert.deepEqual([page.all("FaceHome").length, page.all("BotsPage").length], [1, 0]);
 });
 
-test("with the list as Home, a phone with no bot yet still gets the first steps", async (t) => {
-  const page = await open(t, { synced: true, link: "online", homeScreen: "bots" });
+test("Bots Home keeps connection recovery until a first sync and first steps for an empty roster", async (t) => {
+  const page = await open(t, { link: "offline", homeScreen: "bots" });
+  assert.match(page.text(), /Can't reach Studio Mac/);
+  await page.set({ link: "connecting" });
+  assert.equal(page.all("LoadingGrid").length, 1);
+  await page.set({ synced: true, link: "online" });
   assert.deepEqual([page.all("Home").length, page.all("BotsPage").length], [1, 0]);
+});
+
+test("Bots Home can unhide the last bot and list read-only bots even when no chat can open", async (t) => {
+  const page = await open(t, { synced: true, link: "online", homeScreen: "bots", bots: [{ id: "a", hidden: true }] });
+  assert.equal(page.all("BotsPage").length, 1, "Hidden stays reachable");
+  await page.set({ bots: [{ id: "read-only" }] });
+  assert.equal(page.all("BotsPage").length, 1, "viewing a bot doesn't require starting a chat");
+  for (const homeScreen of ["primary", "faces"] as const) {
+    await page.set({ homeScreen });
+    assert.equal(page.all("Home").length, 1, `${homeScreen} still needs a chat-capable bot`);
+  }
 });

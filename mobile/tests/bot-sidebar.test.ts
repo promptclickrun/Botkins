@@ -19,16 +19,17 @@ test("Home keeps the chat mounted across swipes, docking and work, with live sho
   let back: (() => void) | undefined;
   const useAllowed = create(() => true);
   const useStatus = create(() => "ok");
+  const useBotsHome = create(() => false);
   const useChatPrefs = create(() => ({ showRecentThreads: false }));
   const chats = [
     { id: "weekly", title: "Weekly priorities", botId: "a", time: Date.now() },
     { id: "research", title: "Benchmarks", botId: "c", time: Date.now() },
     { id: "topic", title: "Launch", botId: "a", time: Date.now(), topicChannel: {} },
   ];
-  const channelRows = [{ id: "topic", title: "Launch", chatId: "topic" }, { id: "private", title: "Other computer" }];
+  const channelRows = [{ id: "topic", title: "Launch", chatId: "topic", botIds: ["a", "c", "d"], leadId: "c" }, { id: "private", title: "Other computer" }];
   const access = (id: string) => id === "private" ? undefined : { view: true, live: true, chat: true, viewChats: true, projects: true };
   const attentionFor = (id: string) => id === "b" ? [{ group: "decision" }] : [];
-  const hooks = { useChats: () => chats, useCan: () => useAllowed(), useHostCapability: () => true,
+  const hooks = { useBots: () => [...bots, { id: "d", name: "Sam" }], useChats: () => chats, useCan: () => useAllowed(), useHostCapability: () => true,
     usePart: (key: string) => key === "mcp" ? [{ id: "github", enabled: true }, { id: "slack", enabled: false }] : undefined };
   const actions: unknown[] = [];
   const router = { push: (path: string) => actions.push(path), dismissTo: (path: string) => actions.push(path) };
@@ -55,13 +56,13 @@ test("Home keeps the chat mounted across swipes, docking and work, with live sho
   const list = phoneModule("../src/features/home/BotSidebarList", {
     ...common, "@react-native-menu/menu": { MenuView: "Menu" }, "lucide-react-native": { ChevronDown: "Down", ChevronRight: "Right", Star: "Star", Plus: "Plus", ListFilter: "Filter", Ellipsis: "More", LayoutGrid: "Grid" },
     "@/features/all/open": { openSearch: () => router.push("/search") }, "@/features/chat/PersonBadge": { PersonBadge: "Account" },
-    "@/features/face/FaceMenu": { useFacePlaces: () => [{ place: "Channels", open: () => router.push("/channels") }] },
+    "@/features/face/FaceMenu": { useFacePlaces: () => [{ place: "Bots", open: () => router.push("/bots") }, { place: "Channels", open: () => router.push("/channels") }] },
     "@/features/face/tokens": { FACE_TOUCH: 44 }, "@/features/market/art": { BrandIcon: "Brand" },
     "./useSidebarSections": sectionHooks,
     "@/features/channels/ChannelsPage": { ChannelRow: "Channel" },
     "@/features/chat/useTopicChannelAccess": { useTopicChannelAccess: () => ({ canEdit: () => false }), useCanCreateTopicChannel: () => true },
     "./SidebarThread": { SidebarThread: "Thread" },
-    "./useSidebarBotActions": { useSidebarBotActions: () => ({ menu: [{ id: "order", title: "Edit order" }], wrap: (_: object, button: unknown) => button }) },
+    "./useSidebarBotActions": { useSidebarBotActions: () => ({ listHome: useBotsHome(), menu: [{ id: "order", title: "Edit order" }], wrap: (_: object, button: unknown) => button }) },
     "@/features/settings/useProfilePerson": { useProfilePerson: () => ({ name: "My account" }) },
     "@/state/hooks": hooks,
     "./useWorkAccess": { useWorkViewers: () => ({ access, botHosts: useAllowed() ? [{}] : [] }) },
@@ -101,13 +102,14 @@ test("Home keeps the chat mounted across swipes, docking and work, with live sho
   assert.equal(chat().covered, false);
   await act(async () => chat().toggle());
   assert.equal(all("Brand").length, 1, "only connected apps");
-  assert.equal(all("Star").length, 1);
+  assert.equal(all("Star").length, 0);
   assert.ok(button("Morty · Chief of Staff, primary bot").accessibilityState.selected);
   assert.deepEqual(all("Avatar").map(view => view.bot.id), ["a", "b", "c"]);
   const threadIds = () => all("Thread").map(row => row.chat.id);
   const press = async (label: string) => act(async () => button(label).onPress());
   assert.deepEqual(threadIds(), [], "default keeps the drawer compact");
   assert.deepEqual(all("Channel").map(row => row.id), ["topic"], "other computers need their own viewer");
+  assert.deepEqual(all("Channel")[0].members.map((bot: Props) => bot.id), ["c", "a", "d"], "the stack includes visible participants outside the chat roster");
   assert.ok(!button("Recent threads for Morty"));
   await act(async () => useChatPrefs.setState({ showRecentThreads: true }));
   assert.deepEqual(threadIds(), ["weekly", "research"]);
@@ -119,6 +121,7 @@ test("Home keeps the chat mounted across swipes, docking and work, with live sho
   assert.deepEqual(all("Avatar").map(view => view.bot.id), ["a", "b"]);
   assert.equal(button("Bots").accessibilityState.expanded, false);
   assert.equal(all("Channel").length, 1);
+  assert.deepEqual(all("Channel")[0].members.map((bot: Props) => bot.id), ["c", "a", "d"]);
   await press("Channels");
   assert.equal(all("Channel").length, 0);
   await act(async () => back?.());
@@ -154,6 +157,12 @@ test("Home keeps the chat mounted across swipes, docking and work, with live sho
   await act(async () => useStatus.setState("missing"));
   await act(async () => button("Morty · Chief of Staff, primary bot").onPress());
   assert.deepEqual(actions.at(-1), { homeBot: "a" }, "an explicit tap on the next bot never redirects into the recovery list");
+  const places = () => all("Menu").find(menu => menu.title === "Botkins").actions.map((item: Props) => item.title);
+  assert.deepEqual(places(), ["Home", "Bots", "Channels"]);
+  await act(async () => useBotsHome.setState(true));
+  assert.deepEqual(places(), ["Bots", "Channels"], "no second way to open the same screen");
+  await act(async () => choose("Botkins", "Bots"));
+  assert.equal(actions.at(-1), "/face");
   await act(async () => useAllowed.setState(false));
   await act(async () => screen.root.update(show()));
   assert.ok(!button("Connected apps"));

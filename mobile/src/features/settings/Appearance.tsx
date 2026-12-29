@@ -322,7 +322,7 @@ const AGENT_MESSAGES: { value: Prefs["agentMessages"]; label: string }[] = [
 const HOME_SCREENS: { value: Prefs["homeScreen"]; label: string }[] = [
   { value: "primary", label: "Main chat" },
   { value: "faces", label: "Faces" },
-  { value: "bots", label: "Bots list" },
+  { value: "bots", label: "Bots" },
 ];
 
 /** A short chat at the chosen text size and agent message style. */

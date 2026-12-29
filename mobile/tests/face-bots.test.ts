@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { act, createElement as el, type ReactNode } from "react";
 import { EDIT_GROUPS, EDIT_TITLES } from "../src/features/bots/botSpace";
+import { create } from "zustand";
 import { can } from "../src/state/team";
 import { useApp } from "../src/state/store";
 import { rosterItems } from "../src/features/bots/roster";
@@ -32,10 +33,12 @@ function phone(params: Any = {}, { routes = ["bots"], kept, refuse }: { routes?:
   const api = new Proxy({}, { get: (_, name) => async (...args: any[]) => { called.push([String(name), ...args]); if (name === refuse) throw new Error("refused"); return true; } });
   const part = (key: string) => useApp((state) => (state.parts as Any)[key]);
   const base: Any = {
+    "@/ui/useShape": { useTablet: () => true }, "./PhoneBots": { PhoneBots: "PhoneBots" },
     "expo-router": { router: { push: go("push"), replace: go("replace"), dismissTo: go("dismissTo"), setParams: go("setParams"), back: () => go("back")("") }, useLocalSearchParams: () => params, useIsFocused: () => true, useNavigation: () => ({ getState: () => ({ routeNames: routes }) }) },
     "react-native": names({
       StyleSheet: { hairlineWidth: 1 }, Alert: { alert: (...args: any[]) => alerts.push(args) },
-      FlatList: ({ data, renderItem, keyExtractor, ListHeaderComponent, ListEmptyComponent }: Any) => el("List" as never, null, ListHeaderComponent, data.length ? data.map((item: any) => el("Item" as never, { key: keyExtractor(item) }, renderItem({ item }))) : ListEmptyComponent),
+      FlatList: ({ data, renderItem, keyExtractor, ListHeaderComponent, ListEmptyComponent, ListFooterComponent }: Any) =>
+        el("List" as never, null, ListHeaderComponent, data.length ? data.map((item: any, i: number) => el("Item" as never, { key: keyExtractor(item, i) }, renderItem({ item }))) : ListEmptyComponent, ListFooterComponent),
     }),
     "@react-native-menu/menu": names(), "lucide-react-native": names(),
     "@/state/hooks": {
@@ -52,7 +55,7 @@ function phone(params: Any = {}, { routes = ["bots"], kept, refuse }: { routes?:
       FaceViewport: ({ children }: Any) => children({ onScroll() {} }),
     }),
     "@/data/botLook": { lookOf: () => ({ head: "orbit", palette: "original" }), colorOf: () => "#888888" },
-    "@/features/face/FacePage": { FacePage: ({ title, actions, children }: Any) => el("Page" as never, { title }, actions, children) },
+    "@/features/face/FacePage": { FacePage: ({ title, actions, children, back, glassMenu }: Any) => el("Page" as never, { title, back, glassMenu }, actions, children) },
     "@/features/face/tokens": { useFaceType: () => ({ display: {} }), FACE_TOUCH: 44 }, "@/features/face/FaceHome": { openFace: (id: string) => opened.push("main " + id) },
     "@/features/chat/open": { openBotChat: (id: string) => opened.push("chat " + id), newBotChat() {} }, "@/features/chat/navigate": { openChat: (id: string) => opened.push("chat " + id) },
     "@/features/chat/unread": { isUnreadChat: () => false },
@@ -99,7 +102,43 @@ function phone(params: Any = {}, { routes = ["bots"], kept, refuse }: { routes?:
     "./projectAccess": { grantSummary: () => "" }, "./proactive": { peopleOf: () => ({}), proactiveStanding: () => "on", PROACTIVE_CAPABILITY: "proactive-v1" }, "./BotTools": { TOOL_POLICY_CAPABILITY: "tools" },
     "@/features/workflows/flowKit": { useFlows: () => part("flows") ?? [] },
   }).BotEdit;
-  return { went, opened, called, alerts, prefs: () => prefs, Bots: () => use("BotsPage").default, Bot: kit, Edit: edit, OldLink: () => use("OldLink").OldLink, Takeover: () => use("Takeover").default };
+  // Mount the compact list with the real disclosure logic, role checks and menu callbacks.
+  const compact = () => {
+    const useChatPrefs = create(() => ({ showRecentThreads: false }));
+    const usePrefs = create<Any>(() => ({ ...prefs, hiddenBotSections: [] }));
+    const shared = {
+      ...base,
+      "@/state/prefs": { usePrefs, setPrefs: usePrefs.setState, usePrefsReady: create(() => true) },
+      "@/ui": names({ ...base["@/ui"], space: { xl: 20 }, radius: {}, useOnShow: (shown: boolean) => shown, tint: () => "",
+        useShape: () => ({ viewport: { width: 393 }, left: 0, right: 0, margins: {} }) }),
+      "@/features/chat/unread": require("../src/features/chat/unread"),
+      "@/features/home/homeBot": require("../src/features/home/homeBot"),
+      "@/ui/useShape": { useTablet: () => false },
+    };
+    const home = (name: string, extra: Any = {}) => phoneModule("../src/features/home/" + name, { ...shared, ...extra });
+    const viewers = home("useWorkAccess");
+    const page = {
+      ...shared,
+      "@/features/home/useWorkAccess": viewers,
+      "./RosterFilter": use("RosterFilter", shared),
+      "./useHiddenSections": use("useHiddenSections", shared),
+      "./RosterHeading": use("RosterHeading", { ...shared, "./menus": use("menus") }),
+      "./menus": use("menus"),
+      "@/features/home/CreateMenu": home("CreateMenu", {
+        "./useWorkAccess": viewers, "@/features/chat/useTopicChannelAccess": phoneModule("../src/features/chat/useTopicChannelAccess", { ...shared, "./people": {} }),
+      }),
+      "@/features/home/RosterLayout": home("RosterLayout"),
+      "@/features/home/useSidebarBotActions": home("useSidebarBotActions", {
+        "@/features/bots/BotMenuActions": use("BotMenuActions", { "./menus": use("menus") }),
+      }),
+      "@/features/home/useSidebarSections": home("useSidebarSections", {
+        "@/features/channels/data": {}, "@/state/chatPrefs": { useChatPrefs }, "@/state/useAppActive": { useAppActive: (active: boolean) => active },
+      }),
+      "@/features/home/SidebarThread": home("SidebarThread", { "@/features/chat/threadMenu": { threadMenu: () => [] } }),
+    };
+    return { useChatPrefs, Bots: use("BotsPage", { ...page, "./PhoneBots": use("PhoneBots", page) }).default };
+  };
+  return { went, opened, called, alerts, compact, prefs: () => prefs, Bots: () => use("BotsPage").default, Bot: kit, Edit: edit, OldLink: () => use("OldLink").OldLink, Takeover: () => use("Takeover").default };
 }
 
 async function show(t: { after(run: () => unknown): void }, element: any) {
@@ -120,6 +159,175 @@ async function show(t: { after(run: () => unknown): void }, element: any) {
     texts: () => all("T").map((node) => [node.props.children].flat().filter((part) => typeof part === "string").join("")),
   };
 }
+
+test("phone Bots keeps previews visible and expands each bot’s recent threads from a separate count", async t => {
+  const now = Date.now();
+  const bots = [bot("1", { role: "Chief of Staff" }), bot("2"), bot("3", { pinned: true, role: "EA" }), bot("4", { hidden: true, pinned: true })];
+  const chats = [
+    { id: "planning", title: "Planning", botId: "1", time: now, last: { time: now, text: "Your week is ready." } },
+    { id: "old", title: "Over a month", botId: "1", time: now - 31 * 86_400_000 },
+    { id: "main", title: "Main", botId: "2", time: now, main: true, last: { time: now, text: "**Ready** for review." } },
+    { id: "channel", botId: "2", topicChannel: {}, time: now + 50, last: { time: now + 50, text: "Channel only" } },
+    ...Array.from({ length: 12 }, (_, i) => ({ id: "t" + i, botId: "2", title: "Draft " + i, time: now - 50 + i, last: { time: now - 50 + i, text: "Older" } })),
+  ];
+  sync({ bots, chats });
+  const app = phone();
+  const { useChatPrefs, Bots } = app.compact();
+  const page = await show(t, el(Bots));
+  const avatars = () => page.all("BotAvatar").map(node => [node.props.bot.id, node.props.size]);
+  const toggle = (showRecentThreads: boolean) => act(() => useChatPrefs.setState({ showRecentThreads }));
+  const preview = page.labels("Bot 2,")[0];
+  assert.match(preview, /Ready for review\., .+/);
+  assert.deepEqual(avatars(), [["1", 104], ["3", 104], ["2", 54]]);
+  assert.ok(page.texts().includes("Bot 1") && page.texts().includes("Bot 3"), "pins show the bots’ own names");
+  assert.ok(!page.texts().includes("Chief of Staff") && !page.texts().includes("EA"), "roles do not replace names");
+  assert.equal(page.all("Star").length, 0);
+  assert.match(page.labels("Bot 1 · Chief of Staff")[0], /Primary bot/);
+  assert.equal(page.all("Page")[0]!.props.back, false);
+  assert.ok(page.all("Page")[0]!.props.glassMenu);
+  assert.deepEqual(page.labels("Recent threads"), []);
+  await page.press("Bot 1 · Chief of Staff");
+  await page.press("Bot 2");
+  assert.deepEqual(app.opened, ["main 1", "main 2"]);
+  await toggle(true);
+  assert.equal(page.labels("Bot 2,")[0], preview);
+  const count = () => page.all("Tap").find(view => view.props.accessibilityLabel === "Recent threads for Bot 2")!.props;
+  assert.equal(count().accessibilityState.expanded, false);
+  assert.equal(count().accessibilityValue.text, "10 threads");
+  assert.equal(page.all("MessagesSquare").length, 2);
+  for (const button of page.all("Tap").filter(row => row.props.accessibilityLabel?.startsWith("Recent threads"))) {
+    assert.equal(button.findAll(node => typeof node.type === "string" && node.type.startsWith("Chevron")).length, 0);
+  }
+  await page.press("Recent threads for Bot 1");
+  assert.deepEqual(avatars(), [["1", 104], ["3", 104], ["1", 54], ["2", 54]], "an expanded pin has its own full bot row");
+  assert.match(page.labels("Bot 1,")[0], /Your week is ready\., .+/);
+  assert.equal(page.texts().filter(name => name === "Bot 1").length, 2, "pin and expanded row use the same name");
+  await page.press("Recent threads for Bot 2");
+  assert.equal(count().accessibilityState.expanded, true);
+  assert.equal(page.all("MessageCircle").length, 11);
+  assert.equal(page.labels("Bot 2,")[0], preview);
+  assert.deepEqual(app.opened, ["main 1", "main 2"]);
+  assert.deepEqual(page.labels("Draft "), Array.from({ length: 10 }, (_, i) => "Draft " + (11 - i)));
+  assert.deepEqual(page.labels("Over a month"), []);
+  assert.deepEqual(page.labels("Main"), []);
+  await page.press("Planning");
+  await page.press("Collapse threads for Bot 1");
+  assert.deepEqual(avatars(), [["1", 104], ["3", 104], ["2", 54]]);
+  assert.deepEqual(page.labels("Planning"), []);
+  await page.press("Draft 11");
+  assert.deepEqual(app.opened.slice(-2), ["chat planning", "chat t11"]);
+  await toggle(false);
+  assert.deepEqual(page.labels("Recent threads"), []);
+  assert.deepEqual(page.labels("Draft "), []);
+  assert.equal(page.labels("Bot 2,")[0], preview);
+  await page.press("Search bots");
+  const search = (text: string) => act(() => page.all("Field")[0]!.props.onChangeText(text));
+  await search("Bot 4");
+  assert.deepEqual(avatars(), []);
+  assert.equal(page.all("EmptyState")[0]?.props.title, "No bot matches");
+  await search("Chief");
+  assert.deepEqual(avatars(), [["1", 54]]);
+  await page.press("Close search");
+  assert.deepEqual(avatars(), [["1", 104], ["3", 104], ["2", 54]]);
+});
+
+test("three large pinned faces stay inside their slots on narrow phones and on a Duo", async t => {
+  sync({ bots: some(3).map(item => ({ ...item, pinned: true })) });
+  const app = phone();
+  const page = await show(t, el(app.compact().Bots));
+  const resize = (width: number) => act(() => page.all("View").find(view => view.props.onLayout)!.props.onLayout({ nativeEvent: { layout: { width } } }));
+  for (const width of [393 - 40, 320 - 40, 466 - 84 - 40, 669 - 84 - 40]) {
+    await resize(width);
+    const avatars = page.all("BotAvatar");
+    assert.equal(avatars.length, 3);
+    assert.ok(avatars.every(avatar => avatar.props.size > 76 && avatar.props.size * 3 <= width));
+    if (width >= 324) assert.ok(avatars.every(avatar => avatar.props.size === 104));
+  }
+});
+
+test("an entirely hidden phone roster still opens Hidden bots without showing a new-account message", async t => {
+  sync({ bots: [bot("1", { hidden: true })] });
+  const app = phone();
+  const page = await show(t, el(app.compact().Bots));
+  assert.deepEqual(page.labels("Hidden bots"), ["Hidden bots, 1"]);
+  assert.equal(page.all("EmptyState").length, 0);
+  await page.press("Hidden bots");
+  assert.equal(page.labels("Manage Bot 1").length, 1);
+});
+
+test("phone filters, folding and private section visibility keep pins and individually hidden bots separate", async t => {
+  const sections = [{ id: "a", name: "Sales" }, { id: "b", name: "Support" }];
+  const bots = [bot("1"), bot("2", { sectionId: "b" }), bot("3", { sectionId: "a", pinned: true }),
+    bot("4", { sectionId: "a" }), bot("5", { sectionId: "a", hidden: true }), bot("6")];
+  sync({ bots, sections });
+  const app = phone();
+  const page = await show(t, el(app.compact().Bots));
+  const ids = () => page.all("BotAvatar").map(node => node.props.bot.id);
+  const menu = (title = "Filter bots") => page.all("MenuView").find(node => node.props.title === title)!.props;
+  const choose = (event: string, title?: string) => act(() => { menu(title).onPressAction({ nativeEvent: { event } }); });
+  assert.deepEqual(ids(), ["1", "3", "4", "2", "6"]);
+  assert.deepEqual(menu("Sales").actions.map((item: Any) => item.id), ["hide", "rename", "up", "down", "delete"]);
+  await page.press("Sales");
+  assert.deepEqual(ids(), ["1", "3", "2", "6"]);
+  await page.press("Sales");
+  await choose("section:a");
+  assert.deepEqual(ids(), ["3", "4"]);
+  await choose("rest");
+  assert.deepEqual(ids(), ["1", "6"]);
+  await choose("pinned");
+  assert.deepEqual(ids(), ["1", "3"]);
+  await choose("hidden");
+  assert.deepEqual(ids(), ["5"]);
+  await page.press("Show Bot 5");
+  assert.deepEqual(app.called.pop(), ["setBotFlags", "5", { hidden: false }]);
+  await page.press("Clear filter");
+  await choose("hide", "Sales");
+  assert.deepEqual(ids(), ["1", "3", "2", "6"]);
+  assert.deepEqual(page.labels("Options for section Sales"), []);
+  assert.equal(menu().actions.find((a: Any) => a.id === "restore").subactions[0].title, "Show Sales");
+  await page.press("Search bots");
+  await act(() => page.all("Field")[0]!.props.onChangeText("Bot 4"));
+  assert.deepEqual(ids(), [], "search cannot expose a hidden section");
+  await choose("restore:a");
+  assert.deepEqual(ids(), ["1", "3", "4", "2", "6"]);
+  assert.deepEqual(app.called, [], "section visibility leaves bot flags and shared sections alone");
+  sync({ bots, sections }, { member: true });
+  assert.deepEqual(menu("Sales").actions.map((item: Any) => item.id), ["hide"]);
+  await choose("delete", "Sales");
+  assert.deepEqual(app.alerts, []);
+  await choose("hidden");
+  assert.deepEqual(page.labels("Show Bot 5"), ["Show Bot 5"], "members with personal ordering can restore their own hidden bots");
+  sync({ bots, sections }, { member: true, link: "offline" });
+  assert.deepEqual(page.labels("Show Bot 5"), [], "no restore mutation when offline");
+});
+
+test("phone Create menu follows permissions and Edit order returns to the roster", async t => {
+  const bots = [...some(3), bot("shy", { hidden: true })];
+  const meta = { serverId: "desk", name: "Studio", capabilities: [...CAPS, "topic-channel-v1"], you: { kind: "owner" } };
+  sync({ bots, meta });
+  const app = phone();
+  const page = await show(t, el(app.compact().Bots));
+  const menu = () => page.all("MenuView").find(node => node.props.title === "Create")?.props;
+  const choose = (event: string) => act(() => menu()!.onPressAction({ nativeEvent: { event } }));
+  assert.deepEqual(menu()!.actions.map((a: Any) => a.title), ["New bot", "New thread", "New channel"]);
+  for (const choice of ["bot", "thread", "channel"]) await choose(choice);
+  assert.deepEqual(app.went, [["push", "/bot/new"], ["push", "/chat/new"], ["push", "/topic-channel"]]);
+  await act(() => page.all("HoldMenu")[1]!.props.onPressAction({ nativeEvent: { event: "order" } }));
+  assert.ok(page.labels("Move ").length);
+  await page.press("Done");
+  await page.press("Hidden bots");
+  assert.equal(page.labels("Manage Bot shy").length, 1);
+  await page.press("Done");
+  assert.equal(page.labels("Manage Bot shy").length, 0);
+  sync({ bots });
+  assert.deepEqual(menu()!.actions.map((a: Any) => a.id), ["bot", "thread"]);
+  await choose("channel");
+  assert.equal(app.went.length, 3, "no channel creation without support");
+  sync({ bots }, { member: true });
+  assert.equal(menu(), undefined);
+  await page.press("Bot 2");
+  assert.deepEqual(app.went.at(-1), ["push", { pathname: "/bot/[id]", params: { id: "2" } }]);
+});
 
 test("0, 1, 6 and 30 bots: a first step for the owner, a plain word for a member, and every bot listed once", async (t) => {
   for (const count of [0, 1, 6, 30]) {

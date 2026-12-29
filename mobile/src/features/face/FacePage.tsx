@@ -15,6 +15,7 @@ export type FacePageProps = {
   title: string;
   /** The title is a name: it stays on one line and shrinks, where other titles wrap. */
   fitTitle?: boolean;
+  glassMenu?: boolean;
   /**
    * What the leading button does. Back by default: to the page before, or to Home when a link opened
    * the app here. A function replaces that (to leave a draft, say). `false` shows the menu instead,
@@ -30,7 +31,7 @@ export type FacePageProps = {
   children: ReactNode;
 };
 
-export function FacePage({ title, fitTitle, back = true, accent, actions, scroll = true, children }: FacePageProps) {
+export function FacePage({ title, fitTitle, glassMenu, back = true, accent, actions, scroll = true, children }: FacePageProps) {
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
@@ -46,8 +47,8 @@ export function FacePage({ title, fitTitle, back = true, accent, actions, scroll
   return (
     <View onAccessibilityEscape={escape} style={{ flex: 1, ...shape.margins, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
-      <FaceHeader title={title} fitTitle={fitTitle} accent={accent} actions={actions} top={insets.top} left={left} right={right} back={back}
-        leading={back === false ? <FaceMenuButton variant="soft" /> : undefined} />
+      <FaceHeader title={title || undefined} fitTitle={fitTitle} accent={accent} actions={actions} top={insets.top} left={left} right={right} back={back}
+        leading={back === false ? <FaceMenuButton variant={glassMenu ? "glass" : "soft"} /> : undefined} />
       {scroll ? (
         // What animates inside rests once it is scrolled away (faceMotion.tsx).
         <FaceViewport frame={scroller}>{(seen) => (

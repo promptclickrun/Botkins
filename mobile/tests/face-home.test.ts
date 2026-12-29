@@ -344,7 +344,7 @@ test("an older install can hydrate its saved Faces default without losing other 
   });
   await loadPrefs();
   const saved = usePrefs.getState();
-  assert.deepEqual([saved.homeScreen, saved.homeBot, saved.mode], ["primary", "saved", "dark"]);
+  assert.deepEqual([saved.homeScreen, saved.homeBot, saved.mode], ["bots", "saved", "dark"]);
 });
 
 test("a start screen saved before Face is ignored, and the person's own choices are kept", () => {
@@ -354,12 +354,50 @@ test("a start screen saved before Face is ignored, and the person's own choices 
     for (const old of ["mainChat", "bar", "barLayout", "startPromptSeen", "startBot"]) assert.ok(!(old in prefs), old);
     assert.equal(prefs.homeBot, "b");
     assert.equal(prefs.homePanels.length, 1);
-    assert.equal(prefs.homeScreen, "primary");
+    assert.equal(prefs.homeScreen, "bots");
   }
   assert.equal(readPrefs({ homeScreen: "bots" }).homeScreen, "bots");
-  assert.equal(readPrefs({ homeScreen: "carousel" }).homeScreen, "primary");
-  assert.equal(readPrefs({ homeScreen: "faces" }).homeScreen, "primary", "the old default was saved even without a choice");
+  assert.equal(readPrefs({ homeScreen: "carousel" }).homeScreen, "bots");
+  assert.equal(readPrefs({ homeScreen: "faces" }).homeScreen, "bots", "the old default was saved even without a choice");
   assert.equal(readPrefs({ homeScreen: "faces", homeScreenPicked: true }).homeScreen, "faces");
+});
+
+test("phones open Bots, tablets open Main and an explicit Home wins on either layout", () => {
+  for (const [OS, isPad, width, height, expected] of [
+    ["ios", false, 393, 852, "bots"], ["ios", false, 920, 669, "bots"],
+    ["ios", true, 540, 768, "primary"], ["android", false, 812, 375, "bots"], ["android", false, 1024, 768, "primary"],
+  ] as const) {
+    const { usePrefs, readPrefs } = phoneModule("../src/state/prefs", {
+      "@/state/keep": {}, "react-native": { Platform: { OS, isPad }, Dimensions: { get: () => ({ width, height }) } },
+    }, OS);
+    assert.equal(usePrefs.getState().homeScreen, expected, OS + " " + width);
+    for (const homeScreen of [undefined, "faces", "primary", "invalid"]) {
+      assert.equal(readPrefs({ homeScreen, homeScreenPicked: false }).homeScreen, expected);
+    }
+    for (const homeScreen of ["bots", "primary", "faces"]) {
+      assert.equal(readPrefs({ homeScreen, homeScreenPicked: true }).homeScreen, homeScreen);
+    }
+    assert.equal(readPrefs({ homeScreen: "bots" }).homeScreen, "bots", "keep the old list choice on a tablet");
+  }
+});
+
+test("a phone's automatic Home stays automatic across writes and an explicit Main survives a restart", async () => {
+  let saved = "";
+  const start = async (isPad: boolean) => {
+    const prefs = phoneModule("../src/state/prefs", {
+      "@/state/keep": { readKept: async () => saved, keep: async (_key: string, text: string) => { saved = text; } },
+      "react-native": { Platform: { OS: "ios", isPad }, Dimensions: { get: () => ({ width: 669, height: 920 }) } },
+    });
+    await prefs.loadPrefs();
+    return prefs;
+  };
+  const phone = await start(false);
+  phone.setPrefs({ mode: "dark" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await start(true)).usePrefs.getState().homeScreen, "primary");
+  phone.setPrefs({ homeScreen: "primary", homeScreenPicked: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await start(false)).usePrefs.getState().homeScreen, "primary");
 });
 
 test("the Face menu opens each of the five places, and leaves out the ones this person can't open", async (t) => {

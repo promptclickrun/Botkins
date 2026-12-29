@@ -19,7 +19,10 @@ export default function FaceScreen() {
   const { status } = usePrimary();
   const screen = usePrefs((prefs) => prefs.homeScreen);
   const { dark } = useTheme();
-  if (!homeBots(useBots(), access).length) return ready ? <Home /> : <FaceConnecting />;
+  const bots = useBots();
+  // The Bots list also offers read-only bots and the way to unhide the last hidden bot.
+  const available = screen === "bots" ? bots : homeBots(bots, access);
+  if (!available.length) return ready ? <Home /> : <FaceConnecting />;
   if (screen === "faces") return <><FaceHome /><HomeLink /></>;
   // If a known primary is offline or gone, the list offers the existing recovery flow.
   const list = screen === "bots" || status?.kind === "away" || status?.kind === "missing";

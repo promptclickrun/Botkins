@@ -12,6 +12,9 @@ const read = (file: string) => readFileSync(resolve(src, file), "utf8");
 test("the main screens show Menu however they were opened, and only they do", () => {
   const pages = ["features/bots/BotsPage.tsx", "features/channels/ChannelsPage.tsx", "features/workflows/Flows.tsx"];
   for (const file of pages) assert.match(read(file), /<FacePage title="(Bots|Channels|Flows)" back=\{false\}/, file);
+  const phone = "features/bots/PhoneBots.tsx";
+  assert.match(read(phone), /<FacePage title="" back=\{false\} glassMenu/);
+  pages.push(phone);
   for (const [file, title] of [["features/market/Market.tsx", "Marketplace"], ["features/wiki/Wiki.tsx", "Wiki"], ["features/settings/Settings.tsx", "Settings"]] as const) {
     assert.ok(read(file).includes(`<Page destination title="${title}" leading={<FaceMenuButton`) || read(file).includes(`<Page destination leading={<FaceMenuButton variant="soft" />} title="${title}"`), file);
     assert.equal(read(file).split(`title="${title}"`).length - 1, read(file).split("leading={<FaceMenuButton").length - 1, file + " in every state");

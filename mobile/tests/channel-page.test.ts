@@ -4,6 +4,7 @@ import { after, test } from "node:test";
 import { act, createElement as el, type ReactNode } from "react";
 import type { ReactTestInstance } from "react-test-renderer";
 import type { ChannelRepo as Repo } from "../../desktop/src/shared/channel";
+import { faceSlot } from "../src/features/channels/channelFaces";
 import { useApp } from "../src/state/store";
 import { mount, phoneModule } from "./render-phone";
 
@@ -17,8 +18,8 @@ const trip = { id: "trip", title: "Trip", botId: "patch", botIds: ["patch"], top
 const plain = { id: "chat", title: "Just a chat", botId: "mira", time: 20 };
 const repo: Repo = { repository: "acme/site", base: "main", state: "synced", syncedAt: 1, checkedAt: Date.now(), branches: [] };
 
-type Options = { member?: boolean; shared?: boolean; answers?: Record<string, (...args: unknown[]) => unknown> };
-function load({ member = false, shared = true, answers = {} }: Options = {}) {
+type Options = { member?: boolean; shared?: boolean; tablet?: boolean; width?: number; answers?: Record<string, (...args: unknown[]) => unknown> };
+function load({ member = false, shared = true, tablet = false, width = 393, answers = {} }: Options = {}) {
   const calls: unknown[][] = [];
   const went: unknown[] = [];
   const asked: string[] = [];
@@ -32,17 +33,19 @@ function load({ member = false, shared = true, answers = {} }: Options = {}) {
   const base: Record<string, unknown> = {
     "react-native": {
       View: "View", ScrollView: "ScrollView", Alert: { alert: (title: string, _: string, buttons: { onPress?: () => unknown }[]) => alerts.push({ title, run: buttons[1]?.onPress }) },
-      FlatList: ({ data, renderItem, ListEmptyComponent, ListFooterComponent }: { data: object[]; renderItem: (row: object) => ReactNode; ListEmptyComponent: ReactNode; ListFooterComponent: ReactNode }) =>
-        el("List", null, ...(data.length ? data.map((item) => renderItem({ item })) : [ListEmptyComponent]), ListFooterComponent),
+      FlatList: ({ data, renderItem, ListHeaderComponent, ListEmptyComponent, ListFooterComponent }: { data: object[]; renderItem: (row: object) => ReactNode; ListHeaderComponent: ReactNode; ListEmptyComponent: ReactNode; ListFooterComponent: ReactNode }) =>
+        el("List", null, ListHeaderComponent, ...(data.length ? data.map((item) => renderItem({ item })) : [ListEmptyComponent]), ListFooterComponent),
     },
     "lucide-react-native": icons,
     "expo-router": { router: { push: (to: unknown) => went.push(to), replace: (to: unknown) => went.push(to) }, useIsFocused: () => true, useNavigation: () => ({ isFocused: () => true }), useLocalSearchParams: () => ({}) },
     "@/ui": {
-      T: "T", Tap: "Tap", HoldMenu: "HoldMenu", Row: "Row", Group: "Group", Field: "Field", Button: "Button", IconButton: "IconButton", BotAvatar: "Avatar", Badge: "Badge", Markdown: "Markdown",
+      T: "T", Tap: "Tap", HoldMenu: "HoldMenu", Row: "Row", Group: "Group", Field: "Field", Button: "Button", IconButton: "IconButton", BotAvatar: "Avatar", Badge: "Badge", Dot: "Dot", Markdown: "Markdown",
       TwoUp: "TwoUp", EmptyState: "Empty", Loading: "Loading", Skeleton: "Skeleton", IconTile: "Tile", LinkBanner: "Banner",
       space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 24 }, radius: { lg: 20, pill: 999 }, useTheme: () => ({ colors: {} }),
-      useShape: () => ({ wide: false, left: 0, right: 0, viewport: { insets: { bottom: 0 } } }),
+      useShape: () => ({ wide: tablet, left: 0, right: 0, margins: {}, viewport: { width, insets: { bottom: 0 } } }),
     },
+    "@/ui/useShape": { useTablet: () => tablet },
+    "@/features/home/CreateMenu": { CreateMenu: "CreateMenu" },
     "@/ui/useDraftExit": { useDraftExit() {} },
     "@/state/link": { api, attempt: async (work: Promise<unknown>) => work.catch(() => undefined) },
     "@/state/hooks": {
@@ -65,7 +68,8 @@ function load({ member = false, shared = true, answers = {} }: Options = {}) {
   const data = phone("data"), bits = phone("bits");
   const goals = phone("ChannelGoals", { "./bits": bits }), repository = phone("ChannelRepo", { "./bits": bits });
   const page = phone("ChannelPage", { "./data": data, "./bits": bits, "./ChannelGoals": goals });
-  const list = phone("ChannelsPage", { "./data": data });
+  const roster = phoneModule("../src/features/home/RosterLayout", base);
+  const list = phone("ChannelsPage", { "./data": data, "@/features/home/RosterLayout": roster });
   useApp.setState({ synced: true, link: "online", unified: false, pairing: { serverId: "mac" }, parts: { bots, projects: [site], chats: [trip, plain], meta: { you: { kind: "owner" } } } } as never);
   return { calls, went, alerts, asked, ...goals, ...repository, ...page, ChannelsPage: list.default, ChannelRow: list.ChannelRow };
 }
@@ -91,11 +95,94 @@ test("the list has each project and topic channel once, latest first, and none o
   assert.deepEqual(s.went, [{ pathname: "/projects/[id]", params: { id: "site" } }, ["chat", "trip"]], "a channel without a conversation opens its page");
 });
 
+test("phone Channels keeps pins above the latest previews and searches across both groups", async t => {
+  const s = load();
+  const recent = { ...trip, last: { time: Date.now(), role: "assistant", text: "**Flights** booked.\nSee you soon." } };
+  const pin = { ...trip, id: "letters", title: "Letters", pinned: true, time: 1 };
+  useApp.setState({ parts: { ...useApp.getState().parts, chats: [recent, pin, plain] } } as never);
+  const { root } = await show(t, el(s.ChannelsPage));
+  const button = (label: string) => root.findByProps({ label });
+  const titles = () => root.findAllByType("Tap" as never).map(row => row.props.accessibilityLabel.split(",")[0]);
+  assert.ok(root.findByType("CreateMenu" as never));
+  assert.deepEqual(titles(), ["Letters", "Website", "Trip"]);
+  assert.deepEqual(root.findAllByType("Avatar" as never).map(node => [node.props.bot.id, node.props.size]),
+    [["patch", 104], ["mira", 37], ["patch", 37], ["patch", 54]]);
+  assert.match(words(root), /Flights booked\. See you soon\./);
+  assert.match(words(root), /Pricing page/);
+  await press(button("Search channels"));
+  const search = (value: string) => act(async () => root.findByType("Field" as never).props.onChangeText(value));
+  await search(" LeTTeR ");
+  assert.deepEqual(titles(), ["Letters"]);
+  assert.equal(root.findByType("Avatar" as never).props.size, 54, "a pinned match appears inline once");
+  await search("pricing");
+  assert.deepEqual(titles(), ["Website"]);
+  await search("not found");
+  assert.equal(root.findByType("Empty" as never).props.title, "No channels match");
+  await press(button("Close search"));
+  assert.deepEqual(titles(), ["Letters", "Website", "Trip"]);
+  await press(root.findAllByType("Tap" as never)[0]);
+  assert.deepEqual(s.went, [["chat", "letters"]]);
+});
+
+test("each channel stacks every visible agent once, with its lead at the front", async t => {
+  const s = load();
+  const ids = ["patch", "hidden", "mira", "removed", "patch", "nova"];
+  const team = [...bots, { id: "nova", name: "Nova" }, { id: "hidden", name: "Hidden", hidden: true }];
+  useApp.setState({ parts: { ...useApp.getState().parts, bots: team, projects: [{ ...site, channel: { botIds: ids } }],
+    chats: [{ ...trip, botIds: ids, pinned: true }] } } as never);
+  const { root } = await show(t, el(s.ChannelsPage));
+  const rows = root.findAllByType("Tap" as never);
+  const faces = rows.map(row => row.findAllByType("Avatar" as never));
+  assert.deepEqual(faces.map(stack => stack.map(face => face.props.bot.id)),
+    [["patch", "mira", "nova"], ["mira", "patch", "nova"]]);
+  for (const stack of faces) {
+    assert.ok(stack.every(face => face.props.still));
+    assert.deepEqual(stack.map(face => face.parent!.props.style.zIndex), [3, 2, 1]);
+  }
+});
+
+test("the whole avatar stack fits in the slot for a pin, a channel or a drawer row", () => {
+  for (const box of [30, 44, 54, 56, 84, 104]) {
+    for (let count = 2; count <= 32; count++) {
+      const positions = new Set<string>();
+      for (let i = 0; i < count; i++) {
+        const { start, top, size } = faceSlot(count, i, box);
+        assert.ok(start >= 0 && top >= 0 && start + size <= box && top + size <= box);
+        positions.add(start + "," + top);
+      }
+      assert.equal(positions.size, count);
+    }
+  }
+});
+
+test("three pins fit on a 320pt phone before layout and leave no empty state", async t => {
+  const s = load({ width: 320 });
+  const chats = ["one", "two", "three"].map(id => ({ ...trip, id, pinned: true }));
+  useApp.setState({ parts: { ...useApp.getState().parts, projects: [], chats } } as never);
+  const { root } = await show(t, el(s.ChannelsPage));
+  const pins = root.findAllByType("Tap" as never);
+  assert.equal(pins.length, 3);
+  assert.equal(pins.reduce((sum, pin) => sum + pin.props.style.width, 0), 320 - 2 * 20);
+  assert.deepEqual(root.findAllByType("Avatar" as never).map(node => node.props.size), [89, 89, 89]);
+  assert.equal(root.findAllByType("Empty" as never).length, 0);
+});
+
+test("tablets keep the existing channel list and dedicated create action", async t => {
+  const s = load({ tablet: true });
+  useApp.setState({ parts: { ...useApp.getState().parts, chats: [{ ...trip, pinned: true }] } } as never);
+  const { root } = await show(t, el(s.ChannelsPage));
+  assert.deepEqual(root.findAllByType("Avatar" as never).map(node => [node.props.bot.id, node.props.size]),
+    [["patch", 44], ["mira", 39], ["patch", 39]], "the pinned Trip channel comes before Website");
+  assert.equal(root.findAllByType("CreateMenu" as never).length, 0);
+  await press(root.findByProps({ label: "New channel" }));
+  assert.deepEqual(s.went, ["/topic-channel"]);
+});
+
 test("sidebar channel actions keep the drawer open for flags and use the linked chat for editing", async t => {
   const s = load();
   let closed = 0;
   const row = (canChat: boolean) => el(s.ChannelRow, {
-    id: "p-trip", title: "Trip", chat: { ...trip, projectId: "p-trip" }, closeSidebar: () => { closed++; },
+    id: "p-trip", title: "Trip", members: bots, chat: { ...trip, projectId: "p-trip" }, closeSidebar: () => { closed++; },
     canChat, canView: true, canEdit: canChat,
   });
   const { root, update } = await show(t, row(true));
@@ -149,11 +236,12 @@ test("a project's id and a topic channel's id each open the channel, in its Lead
 
 test("archived channels wait under the list, and open the same page", async (t) => {
   const s = load();
-  useApp.setState({ parts: { ...useApp.getState().parts, chats: [trip, { ...trip, id: "old", title: "Old plans", archived: true }] } } as never);
+  useApp.setState({ parts: { ...useApp.getState().parts, chats: [trip, { ...trip, id: "old", title: "Old plans", archived: true, botIds: ["patch", "mira", "removed", "patch"] }] } } as never);
   const { root } = await show(t, el(s.ChannelsPage));
   const row = (title: string) => root.findAllByType("Row" as never).find((node) => node.props.title === title);
   assert.equal(row("Old plans"), undefined);
   await press(row("Archived (1)")!);
+  assert.deepEqual(row("Old plans")!.props.leading.props.members.map((bot: { id: string }) => bot.id), ["patch", "mira"]);
   await press(row("Old plans")!);
   assert.deepEqual(s.went, [{ pathname: "/projects/[id]", params: { id: "old" } }]);
 });
