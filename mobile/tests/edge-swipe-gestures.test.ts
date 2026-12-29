@@ -612,6 +612,7 @@ for (const os of ["ios", "android"] as const) {
     const box = { ...rn.useWindowDimensions(), insets: { left: 0, right: 0, top: 48, bottom: 34 }, shape: { rail: null } };
     const useShape = () => ({ ...box.shape, ...box.insets, viewport: box });
     const bots = [{ id: "a", name: "Glory" }];
+    const access = () => ({ view: true, chat: true, createChat: true, viewChats: true });
     const history = { lastNav: snapshotFromRootState({ routes: [{ name: "face" }] }) };
     let choice = "faces";
     const native = {
@@ -619,7 +620,7 @@ for (const os of ["ios", "android"] as const) {
       "react-native-reanimated": { ...h.reanimated, Easing: { ...h.reanimated.Easing, bezier: () => (n: number) => n },
         useSharedValue: (value: number) => useState(() => ({ value }))[0] },
       "react-native-worklets": h.worklets, "lucide-react-native": { LayoutGrid: "Bots", SlidersHorizontal: "Settings", ChevronRight: "ChevronRight" },
-      "expo-router": { Stack: { Screen: "Screen" }, useIsFocused: () => true, usePathname: () => "/face",
+      "expo-router": { Stack: { Screen: "Screen" }, useIsFocused: () => true, usePathname: () => "/face", useLocalSearchParams: () => ({}),
         useFocusEffect() {}, useNavigation: () => ({ getState: () => ({ routeNames: ["face"] }) }) },
       "./haptics": { haptic: { select() {} } },
     };
@@ -639,7 +640,7 @@ for (const os of ["ios", "android"] as const) {
       "@/state/prefs": { usePrefs: (pick: (prefs: object) => unknown) => pick({ homeScreen: choice === "bots" ? "bots" : "faces", backdrop: "clean" }) },
       "@/state/hooks": { useBots: () => choice === "connecting" ? [] : bots, useReady: () => choice !== "connecting",
         useCan: () => true, useCanArrange: () => false, useMember: () => false, usePart: () => [], useChats: () => [] },
-      "@/features/home/useWorkAccess": { useWorkAccess: () => undefined, useWorkViewers: () => ({ botHosts: [] }) },
+      "@/features/home/useWorkAccess": { useWorkAccess: () => access, useWorkViewers: () => ({ botHosts: [] }) },
       "@/data/botLook": { lookOf: () => ({ head: "mallow", palette: "original" }), colorOf: () => "#888888" },
     };
     const menu = phoneModule("../src/features/face/FaceMenu", { ...common, "./navigation": {}, "./tokens": { useFaceType: () => ({}) },

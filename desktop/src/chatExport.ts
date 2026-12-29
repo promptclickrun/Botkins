@@ -2,7 +2,7 @@
 // chat header's. The computer that holds the chat lays the file out (desktop/link/chat-export.mjs),
 // and this computer saves it with the save dialog, so it works the same for another computer's chat.
 import type { Chat, ChatExportFormat, State } from "./types";
-import { teamCan } from "./teamAccess";
+import { rowViewer } from "./teamAccess";
 
 export const CHAT_EXPORT_FORMATS: { format: ChatExportFormat; label: string }[] = [
   { format: "md", label: "Markdown (.md)" },
@@ -12,9 +12,8 @@ export const CHAT_EXPORT_FORMATS: { format: ChatExportFormat; label: string }[] 
 
 /** Whether this chat can be exported here: the computer that holds it can lay one out, and the chat has messages. */
 export function canExportChat(state: State, chat: Chat): boolean {
-  const host = state.remote?.using;
-  if (host && !host.capabilities.includes("chat-export-v1")) return false;
-  if (!teamCan(state, "chats", "export")) return false;
+  const view = rowViewer(state, chat);
+  if (!view.supports("chat-export-v1") || !view.can("chats", "export")) return false;
   return !!(chat.count ?? chat.messages.length) && !chat.panelId;
 }
 

@@ -1,15 +1,21 @@
 // The same controls live beside a wide chat and in a dismissible drawer everywhere else.
-import { ChevronRight, Hash, LayoutGrid, ListFilter, PanelLeft, Plus, Search, SlidersHorizontal, Smartphone, Star, Store, Workflow, type LucideIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { ArrowUpDown, ChevronRight, Eye, EyeOff, Hash, Info, LayoutGrid, ListFilter, PanelLeft, Pencil, Pin, Plus, Search, SlidersHorizontal, Smartphone, Star, Store, Workflow, type LucideIcon } from "lucide-react";
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type Dispatch, type SetStateAction } from "react";
 import { BotAvatar } from "../Avatar";
 import { BrandIcon } from "../BrandIcon";
 import { PersonBadge } from "../PersonBadge";
 import { viewerBadge } from "../peopleView";
-import type { Bot, State } from "../types";
+import type { Bot, Chat, State } from "../types";
+import { isQuietRoutineChat, isUnreadChat } from "../unread";
+import { botMenuItems, rowMenuItems, useAsk, useBotPin, useMenu, type MenuItem, type PageActions } from "../Pages";
+import { rowViewer } from "../teamAccess";
+import { channelList, type ChannelView } from "../shared/channel";
+import { channelBots } from "./ChannelForm";
+import { SidebarHeading, SidebarRow } from "./SidebarRow";
 import { MOD } from "../places";
 import { hostPrimary, sidebarCanOpen } from "./home";
 import { FACE_MOTION } from "../shared/face";
-import { sidebarGroups, type BotFilter } from "../shared/botSidebar";
+import { sidebarGroups, recentBotThreads, nextThreadExpiry, sidebarChannels, type BotFilter } from "../shared/botSidebar";
 import { chatIdentity } from "../shared/chatIdentity";
 import "./sidebar.css";
 
@@ -18,10 +24,23 @@ const ICONS: Record<FacePlace, LucideIcon> = { Bots: LayoutGrid, Channels: Hash,
 const ORDER: FacePlace[] = ["Bots", "Channels", "Flows", "Marketplace", "Settings"];
 const filters: BotFilter[] = ["All bots", "Pinned", "Needs you"];
 
-export default function FaceMenu({ state, roster, selected, waiting, openBot, create, apps, inline, places, notes, search, home, pair, close, returnFocus }: {
+function ChatMarks({ chat }: { chat?: Chat }) {
+  return <>
+    {chat?.pinned && <Pin size={14} aria-label="Pinned" />}
+    {chat && isUnreadChat(chat) && <span className="bot-sidebar-unread" role="img" aria-label="New messages" />}
+  </>;
+}
+
+export default function FaceMenu({ state, roster, selected, actions, openChannel, channelForm, editOrder, folded, setFolded, waiting, openBot, create, apps, inline, places, notes, search, home, pair, close, returnFocus }: {
   state: State;
   roster: readonly Bot[];
-  selected?: string;
+  selected?: Chat;
+  actions: PageActions;
+  folded: ReadonlySet<string>;
+  setFolded: Dispatch<SetStateAction<ReadonlySet<string>>>;
+  editOrder: () => void;
+  openChannel: (id: string) => void;
+  channelForm: (channel?: ChannelView) => void;
   waiting: (id: string) => number;
   openBot: (bot: Bot) => void;
   create?: () => void;
@@ -44,7 +63,54 @@ export default function FaceMenu({ state, roster, selected, waiting, openBot, cr
   const first = hostPrimary(state);
   const available = useMemo(() => roster.filter(bot => sidebarCanOpen(state, bot)),
     [roster, state.remote, state.team, state.inboxMembers, state.chats]);
-  const groups = sidebarGroups(available, filter, waiting, first?.id ?? null);
+  const pin = useBotPin(state, roster);
+  const menu = useMenu();
+  const dialogs = useAsk();
+  const toggle = (key: string) => setFolded(before => {
+    const next = new Set(before);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
+  });
+  const all = filter === "All bots";
+  const showBots = all && !!places.Bots;
+  const showChannels = all && !!places.Channels;
+  const botsClosed = folded.has("Bots");
+  const channelsClosed = folded.has("Channels");
+  const needs = filter === "Needs you" ? waiting : undefined;
+  const groups = useMemo(() => {
+    const rows = sidebarGroups(available, filter, needs ?? (() => 0), first?.id ?? null);
+    // Keep management reachable when every other bot has been pinned or hidden.
+    if (showBots && !rows.some(group => group.name === "Bots")) rows.push({ name: "Bots", bots: [] });
+    return rows;
+  }, [available, filter, needs, first?.id, showBots]);
+  const listChannels = showChannels && !channelsClosed;
+  const needChats = listChannels || state.settings.showRecentThreads;
+  const chats = useMemo(() => {
+    if (!needChats) return [];
+    if (!state.remote?.unified) return rowViewer(state, {}).can("chats") ? state.chats : [];
+    const allowed = new Set(state.remote.unifiedHosts?.filter(host => rowViewer(state, { hostId: host.id }).can("chats")).map(host => host.id));
+    if (rowViewer(state, {}).can("chats")) allowed.add("local");
+    return state.chats.filter(chat => allowed.has(chat.hostId ?? "local"));
+  }, [needChats, state.chats, state.remote, state.team, state.inboxMembers]);
+  const channels = useMemo(() => {
+    if (!listChannels) return [];
+    const projects = state.projects?.filter(project => rowViewer(state, project).can("projects")) ?? [];
+    return sidebarChannels(channelList(projects, chats, state.bots), chats);
+  }, [listChannels, state.projects, chats, state.bots, state.remote, state.team, state.inboxMembers]);
+  const [revision, refresh] = useState(0);
+  const threads = useMemo(() => {
+    if (!state.settings.showRecentThreads) return;
+    const bots = groups.flatMap(group => group.name === "Bots" && botsClosed ? [] : group.bots);
+    return recentBotThreads(chats, bots, state.settings.showRoutineChats ? undefined : isQuietRoutineChat);
+  }, [state.settings.showRecentThreads, state.settings.showRoutineChats, chats, groups, botsClosed, revision]);
+  useEffect(() => {
+    if (!threads) return;
+    const delay = nextThreadExpiry(threads);
+    if (delay === undefined) return;
+    const timer = window.setTimeout(() => refresh(n => n + 1), delay);
+    return () => window.clearTimeout(timer);
+  }, [threads]);
   const host = state.remote?.unified && state.remote.settingsHost;
   const view = state.remote?.settingsView;
   const servers = !host || host === "local" ? state.mcpServers
@@ -73,6 +139,38 @@ export default function FaceMenu({ state, roster, selected, waiting, openBot, cr
     if (!inline) close();
     setChoosing(false);
     run();
+  };
+
+  const canOrder = available.length > 1 && available.some(bot => rowViewer(state, bot).arrange);
+  const order = () => leave(editOrder);
+  const botOptions = (bot: Bot) => botMenuItems(state, bot, {
+    ...actions,
+    botPage: id => leave(() => actions.botPage(id)),
+    newChatWith: id => leave(() => actions.newChatWith(id)),
+  }, dialogs.ask, pin, canOrder ? order : undefined);
+  const manageBots = (): MenuItem[] => {
+    const hidden = state.bots.filter(bot => bot.hidden && rowViewer(state, bot).arrange);
+    return [
+      ...(canOrder ? [{ label: "Edit order", icon: ArrowUpDown, run: order }] : []),
+      ...(hidden.length ? [{ label: "Hidden bots", icon: EyeOff, submenu: hidden.map(bot => ({
+        label: "Show " + chatIdentity(bot), icon: Eye,
+        run: () => void window.botkins.setBotFlags(bot.id, { hidden: false }).catch(actions.fail),
+      })) }] : []),
+      { label: "All bots", icon: LayoutGrid, run: () => leave(places.Bots!) },
+    ];
+  };
+
+  const channelOptions = (channel: ChannelView, chat?: Chat): MenuItem[] => {
+    const source = chat ?? state.projects?.find(project => project.id === channel.projectId);
+    const view = source && rowViewer(state, source);
+    const flags = chat && view?.online ? rowMenuItems(state, chat, actions, dialogs.ask) : [];
+    return [
+      ...flags.filter(item => item !== "separator" && ["Pin", "Unpin", "Mark as read", "Mark as unread"].includes(item.label)),
+      { label: "Channel details", icon: Info, run: () => leave(() => openChannel(channel.id)) },
+      ...(view?.online && view.owner && (chat?.topicChannel || view.supports("channel-work-v1"))
+        ? [{ label: "Edit channel", icon: Pencil, run: () => leave(() => channelForm(channel)) }] : []),
+      ...(!channel.projectId && chat?.topicChannel ? flags.filter(item => item !== "separator" && item.label === "Archive") : []),
+    ];
   };
 
   const key = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -114,22 +212,56 @@ export default function FaceMenu({ state, roster, selected, waiting, openBot, cr
         </div>}
         {groups.map(({ name, bots }) => (
           <section key={name}>
-            <h2>{name}</h2>
-            {bots.map(bot => {
+            {name === "Bots" ? <SidebarHeading name={name} collapsed={botsClosed} toggle={() => toggle(name)}
+              more={e => menu.show(e, name, manageBots())} /> : <h2>{name}</h2>}
+            {!(name === "Bots" && botsClosed) && bots.map(bot => {
               const primary = bot.id === first?.id;
               const label = chatIdentity(bot);
               const count = waiting(bot.id);
-              return <button key={bot.id} className="bot-sidebar-bot" type="button" aria-current={bot.id === selected ? "page" : undefined}
-                title={label} onClick={() => leave(() => openBot(bot))}>
-                <span className="bot-sidebar-face" aria-hidden="true"><BotAvatar bot={bot} size={34} />{primary && <Star size={14} fill="currentColor" />}</span>
-                <span className="bot-sidebar-label">{label}</span>
-                {primary && <span className="visually-hidden">Primary bot</span>}
-                {!!count && <small className="face-num" aria-label={count + " waiting"}>{count}</small>}
-              </button>;
+              const rows = threads?.get(bot.id);
+              const key = "bot:" + bot.id;
+              const collapsed = folded.has(key);
+              const active = selected?.botId === bot.id && !selected.topicChannel && !selected.projectChat
+                && (collapsed || !rows?.some(chat => chat.id === selected.id));
+              return <Fragment key={bot.id}>
+                <SidebarRow kind="bot" name={label} active={active} open={() => leave(() => openBot(bot))}
+                  more={e => menu.show(e, bot.name, botOptions(bot))}
+                  threads={rows && { collapsed, toggle: () => toggle(key) }}>
+                  <span className="bot-sidebar-face" aria-hidden="true"><BotAvatar bot={bot} size={32} />{primary && <Star size={14} fill="currentColor" />}</span>
+                  <span className="bot-sidebar-label">{bot.name}<span>{label.slice(bot.name.trim().length)}</span></span>
+                  {primary && <span className="visually-hidden">Primary bot</span>}
+                  {!!count && <small className="face-num" aria-label={count + " waiting"}>{count}</small>}
+                </SidebarRow>
+                {rows && !collapsed && <div role="group" aria-label={"Recent threads for " + bot.name} className="bot-sidebar-threads">
+                  {rows.map(chat => <SidebarRow kind="thread" key={chat.id} name={chat.title || "Thread"} active={selected?.id === chat.id}
+                    open={() => leave(() => actions.open(chat.id))}
+                    more={e => menu.show(e, chat.title || "Thread", rowMenuItems(state, chat, actions, dialogs.ask))}>
+                    <span className="bot-sidebar-label">{chat.title || "Thread"}</span>
+                    <ChatMarks chat={chat} />
+                  </SidebarRow>)}
+                </div>}
+              </Fragment>;
             })}
-            {!bots.length && <p role="status">{name === "Pinned" ? "No pinned bots" : "Nothing waiting"}</p>}
+            {!bots.length && name !== "Bots" && <p role="status">{name === "Pinned" ? "No pinned bots" : "Nothing waiting"}</p>}
           </section>
         ))}
+        {showChannels && <section>
+          <SidebarHeading name="Channels" collapsed={channelsClosed} toggle={() => toggle("Channels")}
+            more={e => menu.show(e, "Channels", [
+              { label: "All channels", icon: Hash, run: () => leave(places.Channels!) },
+              ...(channelBots(state).length ? [{ label: "New channel", icon: Plus, run: () => leave(() => channelForm()) }] : []),
+            ])} />
+          {channels.map(({ channel, chat }) => {
+            const page = () => leave(() => openChannel(channel.id));
+            return <SidebarRow kind="channel" key={channel.id} name={channel.title} active={!!chat && selected?.id === chat.id}
+              open={chat ? () => leave(() => actions.open(chat.id)) : page}
+              more={e => menu.show(e, channel.title, channelOptions(channel, chat))}>
+              <Hash size={21} aria-hidden="true" />
+              <span className="bot-sidebar-label">{channel.title}</span>
+              <ChatMarks chat={chat} />
+            </SidebarRow>;
+          })}
+        </section>}
         <nav aria-label="Places">
           {ORDER.filter(p => places[p]).map(place => {
             const Icon = ICONS[place];
@@ -155,10 +287,12 @@ export default function FaceMenu({ state, roster, selected, waiting, openBot, cr
       </footer>
     </div>
   );
-  return inline ? contents : (
-    <div className="face-menu-layer">
+  return <>
+    {inline ? contents : <div className="face-menu-layer">
       <div className="face-menu-scrim" onClick={dismiss} aria-hidden="true" />
       {contents}
-    </div>
-  );
+    </div>}
+    {menu.node}
+    {dialogs.node}
+  </>;
 }

@@ -124,6 +124,18 @@ test("Chat settings hide the bot label and can restore it with Undo", async t =>
   assert.equal(row().toggled, true);
 });
 
+test("Show recent threads starts off and can be undone on this phone", async t => {
+  const { screen, changes } = await chatSettings(t);
+  const row = () => screen.root.root.findByProps({ title: "Show recent threads" }).props;
+  assert.equal(row().toggled, false);
+  await act(async () => { row().onToggle(true); await settle(); });
+  assert.equal(row().toggled, true);
+  const change = changes.useChanges.getState().items[0];
+  assert.equal(change.title, "Show recent threads");
+  await act(async () => { changes.undoChange(change); await settle(); });
+  assert.equal(row().toggled, false);
+});
+
 test("Chat settings explain deferred reactions and undo the switch", async t => {
   const { screen, changes } = await chatSettings(t);
   const row = () => screen.root.root.findByProps({ title: "Real-time emoji reactions" }).props;

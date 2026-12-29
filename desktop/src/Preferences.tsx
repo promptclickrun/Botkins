@@ -855,6 +855,12 @@ export function ChatDisplaySettings({
         onChange={(showNameAndRole) => saveChatDisplay({ showNameAndRole })}
       />
       <SwitchRow
+        label="Show recent threads"
+        help="Show up to 10 threads from the last 30 days under each bot in the menu."
+        checked={windowState.settings.showRecentThreads === true}
+        onChange={(showRecentThreads) => saveChatDisplay({ showRecentThreads })}
+      />
+      <SwitchRow
         label="Updates"
         help="What a bot says while it works."
         checked={updatesOn}

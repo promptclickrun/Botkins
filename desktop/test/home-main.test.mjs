@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chatIdentity } from "../src/shared/chatIdentity.ts";
 import { sidebarGroups } from "../src/shared/botSidebar.ts";
+import { rowViewer } from "../src/teamAccess.ts";
 import { homeMain, primaryFirst, sidebarCanOpen } from "../src/face/home.ts";
 import { sectionFor, parentOf, searchPages, SECTION_TEXT } from "../src/settingsLayout.ts";
 import { appConnected } from "../src/marketLogic.ts";
@@ -75,9 +76,9 @@ test("a unified workspace respects each computer's member identity and permissio
 test("drawer puts the primary first, keeps selected groups distinct and filters by real requests", () => {
   const waiting = id => Number(id === third.id);
   const pinned = { name: "Pinned", bots: [first, second] };
-  assert.deepEqual(sidebarGroups(bots, "All bots", waiting), [pinned, { name: "Other bots", bots: [third] }]);
+  assert.deepEqual(sidebarGroups(bots, "All bots", waiting), [pinned, { name: "Bots", bots: [third] }]);
   assert.deepEqual(sidebarGroups(bots, "Pinned", waiting), [pinned]);
-  assert.deepEqual(sidebarGroups([third], "All bots", waiting, null), [{ name: "Other bots", bots: [third] }]);
+  assert.deepEqual(sidebarGroups([third], "All bots", waiting, null), [{ name: "Bots", bots: [third] }]);
   assert.deepEqual(sidebarGroups(bots, "Needs you", waiting), [{ name: "Needs you", bots: [third] }]);
 });
 test("Connect apps opens directly from Settings and counts only active usable connections", () => {
@@ -91,4 +92,25 @@ test("Connect apps opens directly from Settings and counts only active usable co
   assert.ok(!appConnected({ ...entry, accounts: [account] }));
   assert.ok(appConnected({ ...entry, accounts: [account, { ...account, mine: true }] }));
   assert.ok(!appConnected({ ...entry, accounts: [{ ...account, shared: true, enabled: false }] }));
+});
+
+
+test("only personal flags and order are available to view-only members, on their own computer", () => {
+  const studio = { id: "studio", member: true, state: "online", capabilities: ["team-people-v1"] };
+  const peer = { hostId: "studio" };
+  const account = { remote: { unified: true, unifiedHosts: [studio] } };
+  assert.equal(rowViewer(account, peer).arrange, false);
+  account.inboxMembers = { studio: { memberId: "me", perms: { agents: ["view"], chats: ["view"] } } };
+  const viewer = rowViewer(account, peer);
+  assert.equal(viewer.arrange, true);
+  assert.equal(viewer.can("agents", "manage"), false);
+  assert.equal(viewer.can("chats", "delete"), false);
+  assert.equal(rowViewer(account, { hostId: "local" }).owner, true);
+  studio.state = "offline";
+  assert.equal(rowViewer(account, peer).arrange, false);
+  studio.state = "online";
+  studio.capabilities = [];
+  assert.equal(rowViewer(account, peer).arrange, false);
+  studio.state = "revoked";
+  assert.equal(rowViewer(account, peer).can("chats"), false);
 });

@@ -1,14 +1,15 @@
 import { MenuView } from "@react-native-menu/menu";
 import { router } from "expo-router";
-import { Ellipsis, LayoutGrid, ListFilter, PanelLeft, Plus, Search, Star } from "lucide-react-native";
-import { useMemo, useState } from "react";
-import { SectionList, StyleSheet, View } from "react-native";
+import { ChevronDown, ChevronLeft, ChevronRight, Ellipsis, LayoutGrid, ListFilter, PanelLeft, Plus, Search, Star } from "lucide-react-native";
+import { type Dispatch, type SetStateAction, useState } from "react";
+import { I18nManager, SectionList, StyleSheet, View } from "react-native";
 import { openSearch } from "@/features/all/open";
 import { PersonBadge } from "@/features/chat/PersonBadge";
 import { useFacePlaces } from "@/features/face/FaceMenu";
 import { goFaceHome } from "@/features/face/navigation";
 import { FACE_TOUCH } from "@/features/face/tokens";
-import { useFaceAttention } from "@/features/face/useFaceAttention";
+import { ChannelRow } from "@/features/channels/ChannelsPage";
+import { useCanCreateTopicChannel, useTopicChannelAccess } from "@/features/chat/useTopicChannelAccess";
 import { BrandIcon } from "@/features/market/art";
 import { CATALOG_CAPABILITY } from "@/features/market/catalog";
 import { useProfilePerson } from "@/features/settings/useProfilePerson";
@@ -16,8 +17,10 @@ import type { Bot } from "@/link/types";
 import { useCan, useHostCapability, usePart } from "@/state/hooks";
 import { BotAvatar, Glass, IconButton, radius, space, T, Tap, tint, useTheme } from "@/ui";
 import { chatIdentity } from "../../../../desktop/src/shared/chatIdentity";
-import { countAttention } from "../../../../desktop/src/shared/faceAttention";
-import { type BotFilter, sidebarGroups } from "../../../../desktop/src/shared/botSidebar";
+import { SidebarThread } from "./SidebarThread";
+import { useSidebarBotActions } from "./useSidebarBotActions";
+import { type SidebarFolds, type SidebarItem, useSidebarSections } from "./useSidebarSections";
+import type { BotFilter } from "../../../../desktop/src/shared/botSidebar";
 import { useWorkViewers } from "./useWorkAccess";
 
 const FILTERS: BotFilter[] = ["All bots", "Pinned", "Needs you"];
@@ -55,25 +58,104 @@ type Props = {
   toggle: () => void;
   close: () => void;
   select: (id: string) => void;
+  folds: SidebarFolds;
+  setFolds: Dispatch<SetStateAction<SidebarFolds>>;
 };
 
-export function BotSidebarList({ bots, current, primary, landing, beside, pad, toggle, close, select }: Props) {
+function Chevron({ folded }: { folded: boolean }) {
+  const { colors } = useTheme();
+  const Icon = folded ? (I18nManager.isRTL ? ChevronLeft : ChevronRight) : ChevronDown;
+  return <Icon color={colors.muted} size={16} />;
+}
+
+export function BotSidebarList({ bots, current, primary, landing, beside, pad, toggle, close, select, folds, setFolds }: Props) {
   const { colors, dark } = useTheme();
   const [filter, setFilter] = useState<BotFilter>("All bots");
-  const { botHosts } = useWorkViewers();
+  const { botHosts, access } = useWorkViewers();
   const person = useProfilePerson("Settings");
   const places = useFacePlaces();
-  const { attentionFor } = useFaceAttention();
-  const sections = useMemo(() => {
-    // A personal order can cross computers. Keep the actual primary at the head of Pinned.
-    const first = bots.find(bot => bot.id === primary);
-    const roster = first && bots[0] !== first ? [first, ...bots.filter(bot => bot !== first)] : bots;
-    return sidebarGroups(roster, filter, id => {
-      const { decision, failure } = countAttention(attentionFor(id));
-      return decision + failure;
-    }).map(group => ({ title: group.name, data: group.bots }));
-  }, [bots, primary, filter, attentionFor]);
+  const channels = places.find(item => item.place === "Channels");
+  const sections = useSidebarSections(bots, primary, filter, folds, !!channels, access);
+  const botActions = useSidebarBotActions(bots, primary, close, access);
+  const topicAccess = useTopicChannelAccess();
+  const canCreateChannel = useCanCreateTopicChannel();
   const go = (run: () => void) => { close(); run(); };
+  const toggleThreads = (id: string) => setFolds(previous => {
+    const threads = new Set(previous.threads);
+    if (threads.has(id)) threads.delete(id);
+    else threads.add(id);
+    return { ...previous, threads };
+  });
+
+  const heading = (title: string) => {
+    const label = <T variant="subhead" color="muted" weight="500" accessibilityRole="header">{title}</T>;
+    if (title !== "Bots" && title !== "Channels")
+      return <View style={{ minHeight: 48, marginStart: space.sm, justifyContent: "center" }}>{label}</View>;
+    const key = title === "Bots" ? "bots" : "channels";
+    const folded = !!folds[key];
+    const menu = title === "Bots" ? botActions.menu : [
+      { id: "channels", title: "All channels", image: "number" },
+      ...(canCreateChannel ? [{ id: "new", title: "New channel", image: "plus" }] : []),
+    ];
+    return (
+      <View style={[line, { minHeight: 48, marginTop: space.sm }]}>
+        <Tap accessibilityLabel={title} accessibilityState={{ expanded: !folded }} hitSlop={0} feel="select"
+          onPress={() => setFolds(previous => ({ ...previous, [key]: !previous[key] }))}
+          style={[line, { flex: 1, minHeight: FACE_TOUCH, paddingStart: space.sm, gap: space.xs }]}>
+          {label}<Chevron folded={folded} />
+        </Tap>
+        {!!menu.length && <MenuView title={title} actions={menu} onPressAction={({ nativeEvent: { event } }) => {
+          if (title === "Bots") botActions.run(event);
+          else if (event === "channels" && channels) go(channels.open);
+          else if (event === "new" && canCreateChannel) go(() => router.push("/topic-channel"));
+        }}>
+          <View accessible accessibilityRole="button" accessibilityLabel={"Manage " + key} style={circle}>
+            <Ellipsis size={19} color={colors.muted} />
+          </View>
+        </MenuView>}
+      </View>
+    );
+  };
+  const row = ({ item }: { item: SidebarItem }) => {
+    if (item.kind === "thread")
+      return <SidebarThread chat={item.chat} viewer={access(item.chat.id)} close={close} first={item.first} last={item.last} />;
+    if (item.kind === "channel") {
+      const { channel, chat } = item;
+      const viewer = access(channel.id);
+      return <ChannelRow id={channel.id} title={channel.title} chat={chat} closeSidebar={close}
+        canView={!!viewer?.live && viewer.view} canChat={!!viewer?.live && viewer.chat} canEdit={topicAccess.canEdit(chat)} />;
+    }
+    const { bot, hasThreads } = item;
+    const active = bot.id === current;
+    const first = bot.id === primary;
+    const title = chatIdentity(bot);
+    const name = bot.name.trim();
+    const role = title.slice(name.length);
+    const folded = !!folds.threads?.has(bot.id);
+    return (
+      <View style={[line, { gap: 0, borderRadius: radius.lg, backgroundColor: active ? tint(colors.ink, dark ? 0.14 : 0.09) : "transparent" }]}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          {botActions.wrap(bot, (
+            <Tap accessibilityLabel={first ? `${title}, primary bot` : title} accessibilityState={{ selected: active }}
+              onPress={() => select(bot.id)} feel="select" hitSlop={0}
+              style={[line, { minHeight: 48, paddingVertical: space.sm, paddingStart: space.sm, paddingEnd: hasThreads ? 0 : space.sm, gap: space.md }]}>
+              <View>
+                <BotAvatar bot={bot} size={30} still />
+                {first && <Star size={14} color={colors.warning} fill={colors.warning} style={{ position: "absolute", end: -1, bottom: -1 }} />}
+              </View>
+              <T numberOfLines={1} style={{ flex: 1 }}>
+                {name}{!!role && <T variant="subhead" color={tint(colors.ink, 0.86)}>{role}</T>}
+              </T>
+            </Tap>
+          ))}
+        </View>
+        {hasThreads && <Tap accessibilityLabel={"Recent threads for " + bot.name} accessibilityState={{ expanded: !folded }}
+          onPress={() => toggleThreads(bot.id)} hitSlop={0} feel="select" style={circle}>
+          <Chevron folded={folded} />
+        </Tap>}
+      </View>
+    );
+  };
   const destinations = [
     ...(landing ? [] : [{ place: "Home", open: goFaceHome }]),
     ...places,
@@ -97,29 +179,13 @@ export function BotSidebarList({ bots, current, primary, landing, beside, pad, t
       </View>
       <SectionList
         sections={sections}
-        keyExtractor={item => item.id}
+        keyExtractor={item => item.key}
+        windowSize={5}
         extraData={current}
         stickySectionHeadersEnabled={false}
-        contentContainerStyle={{ paddingBottom: space.lg }}
-        renderSectionHeader={({ section }) =>
-          <T variant="subhead" color="muted" accessibilityRole="header" style={{ marginStart: space.sm, marginTop: space.xl, marginBottom: space.sm }}>{section.title}</T>}
-        renderItem={({ item }) => {
-          const active = item.id === current;
-          const first = item.id === primary;
-          const title = chatIdentity(item);
-          return (
-            <Tap accessibilityLabel={first ? `${title}, primary bot` : title} accessibilityState={{ selected: active }}
-              onPress={() => select(item.id)} feel="select" hitSlop={0}
-              style={[line, { minHeight: 48, paddingVertical: space.sm, paddingHorizontal: space.sm, gap: space.md,
-                borderRadius: radius.lg, backgroundColor: active ? tint(colors.ink, dark ? 0.14 : 0.09) : "transparent" }]}>
-              <View>
-                <BotAvatar bot={item} size={30} still />
-                {first && <Star size={14} color={colors.warning} fill={colors.warning} style={{ position: "absolute", end: -1, bottom: -1 }} />}
-              </View>
-              <T numberOfLines={1} style={{ flex: 1 }}>{title}</T>
-            </Tap>
-          );
-        }}
+        contentContainerStyle={{ paddingTop: space.xs, paddingBottom: space.lg }}
+        renderSectionHeader={({ section }) => heading(section.title)}
+        renderItem={row}
         ListFooterComponent={filter === "Needs you" && !sections[0]?.data.length
           ? <T color="muted" variant="callout" style={{ paddingHorizontal: space.sm }}>No bots need you right now.</T> : undefined}
       />

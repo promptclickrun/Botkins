@@ -1,5 +1,7 @@
 import type { Chat } from "./types";
-import { isUnread } from "../desktop/link/routine-chat.mjs";
+import { isUnread, isQuietRoutineChat } from "../desktop/link/routine-chat.mjs";
+
+export { isQuietRoutineChat };
 
 /** Whether a chat counts toward its bot's unread dot. */
 export function isUnreadChat(chat: Pick<Chat, "panelId" | "archived" | "unread" | "unreadFor" | "schedules">): boolean {

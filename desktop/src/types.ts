@@ -4607,6 +4607,8 @@ export type Preferences = {
   animateReplies?: boolean;
   /** Device-local main chat identity label. */
   showNameAndRole?: boolean;
+  /** List recent threads beneath their bot in this device's menu. */
+  showRecentThreads?: boolean;
   /** Settings › Chat › Work in chat (chatDisplay.ts): how live work appears. */
   work?: import("./shared/workStory").WorkInChat;
   /** Settings › Chat › Tool calls (chatDisplay.ts): show tool calls and code steps in the chat. */

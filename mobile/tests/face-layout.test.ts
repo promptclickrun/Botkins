@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { carry, chatPage, editingOnly, faceLayout, INSPECTOR, place, right, settle, tabletopTyping, worksBeside } from "../src/features/face/layout/geometry";
 import type { WindowBox } from "../src/ui/duoLayout";
+import { FACE_TARGET } from "../../desktop/src/shared/faceTokens";
 import { sidebarLayout } from "../src/features/home/sidebarLayout";
 import { type Insets, type NativeFoldState, type Rect, shapeOf } from "../src/ui/shape";
 
@@ -180,9 +181,26 @@ test("the bot drawer and dock respect every safe rail and fold in both reading d
   }
 });
 
+test("the pushed chat keeps its entire menu control and both margins inside the safe area", () => {
+  const screens = [
+    ...devices.map(device => windowOf(device)),
+    ...[320, 360, 375, 390, 393, 414, 430, 480].map(w => windowOf({ w, h: 852 })),
+    windowOf({ w: 466, h: 678, rail: "left" }),
+    windowOf({ w: 393, h: 852 }, { left: 12, right: 20 }),
+  ];
+  for (const box of screens) for (const rtl of [false, true]) for (const size of [FACE_TARGET.ios, FACE_TARGET.android]) {
+    const { panel, push } = sidebarLayout(box, rtl, false, size);
+    if (!push) continue;
+    const { usable } = faceLayout(box, undefined, rtl);
+    const available = rtl ? panel.x - usable.x : right(usable) - right(panel);
+    assert.equal(available, usable.width - push);
+    assert.ok(available >= size + 2 * 12 + 2, `${size}pt button has only ${available}pt on ${box.width}pt window`);
+  }
+});
+
 test("Home peeks on the cover, can dock upright and starts beside the chat on wide screens", () => {
   const cover = sidebarLayout(windowOf({ w: 466, h: 678, rail: "right" }));
-  assert.deepEqual([cover.dockable, cover.push], [false, 329]);
+  assert.deepEqual([cover.dockable, cover.push], [false, 312]);
   const portrait = sidebarLayout(windowOf({ w: 669, h: 951 }));
   assert.deepEqual([portrait.dockable, portrait.initial, portrait.width], [true, false, 288]);
   for (const box of [windowOf({ w: 951, h: 669, rail: "right" }), windowOf({ w: 1366, h: 1024 })]) {

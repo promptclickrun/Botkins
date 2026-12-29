@@ -30,6 +30,7 @@ test("a search opens the leaf, and clearing it restores the grouped home", () =>
   assert.deepEqual(home[0].rows.map(row => row.title), ["Your profile", "Usage", "Plans & limits"]);
   assert.deepEqual(home[1].rows.map(row => row.title), ["Notifications", "Appearance", "Chat", "Voice", "Haptics"]);
   assert.equal(first("Show name and role"), "/settings/chat");
+  assert.equal(first("recent threads"), "/settings/chat");
   assert.equal(first("vibration"), "/settings");
   assert.equal(first("Connect apps"), "/settings/connections", "older computers keep the Apps & skills hub");
   const current = { ...owner, capabilities: ["mcp-catalog-v1"] };

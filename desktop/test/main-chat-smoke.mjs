@@ -140,6 +140,85 @@ async function primaryLanding() {
   await page.close();
 }
 
+/** The same list in the split and the drawer. Editing uses the normal management page. */
+async function sidebar() {
+  const page = await openApp(false, true);
+  const menu = page.locator(".bot-sidebar");
+  const button = name => menu.getByRole("button", { name, exact: true });
+  const item = name => page.getByRole("menuitem", { name, exact: true });
+  const main = page.locator(".face-chat .messages");
+  const bots = menu.locator(".bot-sidebar-bot .bot-sidebar-label");
+  const threads = menu.locator(".bot-sidebar-thread .bot-sidebar-label");
+  const seed = () => page.evaluate(() => {
+    const { bots, chats } = window.fixture;
+    bots.push({ id: "three", name: "Sam", role: "Writer", hidden: true });
+    chats[0].time = Date.now();
+    chats.push(
+      { ...chats[0], id: "edit", title: "Review", botId: "two" },
+      { ...chats[0], id: "hidden", title: "Private", botId: "three" },
+      { ...chats[0], id: "topic", title: "Launch", botIds: ["one", "two"], members: {}, topicChannel: { purpose: "Plan" }, messages: [{ role: "assistant", text: "Ready to launch" }] },
+    );
+    window.botkins.setBotFlags = async (id, flags) => { Object.assign(bots.find(bot => bot.id === id), flags); window.publish(); };
+    window.botkins.setChatFlags = async (id, flags) => { Object.assign(chats.find(chat => chat.id === id), flags); window.publish(); };
+    window.publish();
+  });
+  await seed();
+  await expect(bots).toHaveText(["Scout · Planner", "Fern · Editor"]);
+  await expect(threads).toHaveCount(0);
+  await openPlace(page, "Settings");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("tab", { name: "Chat", exact: true }).click();
+  await settings.getByText("Show recent threads", { exact: true }).first().click();
+  await page.reload();
+  await page.locator(".face-chat[data-home]").waitFor();
+  await seed();
+  await expect(threads).toHaveText(["Other chat", "Review"]);
+  await expect(menu.locator("h2")).toHaveText(["Pinned", "Bots", "Channels"]);
+  await button("Collapse Bots").click();
+  await expect(threads).toHaveText(["Other chat"]);
+  await button("Expand Bots").click();
+  await button("Hide recent threads for Scout · Planner").click();
+  await expect(threads).toHaveText(["Review"]);
+  await button("Show recent threads for Scout · Planner").click();
+  await button("Other chat").click();
+  await expect(main).toContainText("Not Main");
+  await expect(button("Other chat")).toHaveAttribute("aria-current", "page");
+  await button("Other chat").click({ button: "right" });
+  await item("Archive").click();
+  await expect(threads).toHaveText(["Review"]);
+  await button("Collapse Channels").click();
+  await expect(button("Launch")).toHaveCount(0);
+  await button("Expand Channels").click();
+  await button("Launch").click();
+  await expect(main).toContainText("Ready to launch");
+  await button("Launch").click({ button: "right" });
+  await item("Pin").click();
+  await expect(menu.locator(".bot-sidebar-channel [aria-label=Pinned]")).toHaveCount(1);
+
+  await button("Collapse Bots").click();
+  await page.setViewportSize({ width: 760, height: 630 });
+  await page.locator(".chathead.face-head [aria-label=Menu]").click();
+  await expect(button("Expand Bots")).toBeVisible();
+  await button("Expand Bots").click();
+  const fern = menu.locator(".bot-sidebar-bot").filter({ hasText: "Fern" });
+  await fern.hover();
+  await page.mouse.down();
+  await item("Hide").waitFor();
+  await page.mouse.up();
+  await item("Hide").click();
+  await expect(fern).toHaveCount(0);
+  await expect(threads).toHaveCount(0);
+  await button("Manage bots").click();
+  await item("Hidden bots").click();
+  await item("Show Fern · Editor").click();
+  await expect(fern).toBeVisible();
+  await expect(threads).toHaveText(["Review"]);
+  await fern.click({ button: "right" });
+  await item("Edit order").click();
+  await expect(page.locator(".bots-list").getByRole("button", { name: "Show Sam" })).toBeVisible();
+  await page.close();
+}
+
 async function afterCommand() {
   const page = await openApp(false);
   await page.evaluate(() => {
@@ -431,6 +510,7 @@ async function defaultProject() {
 }
 
 try {
+  await sidebar();
   await primaryLanding();
   for (const source of ["selected", "unified", "feed"]) await recommendation(source);
   await afterCommand();

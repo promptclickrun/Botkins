@@ -22,6 +22,7 @@ import CommandPalette from "./CommandPalette";
 import BotsPage from "./face/BotsPage";
 import ChannelPage, { channelColors } from "./face/ChannelPage";
 import ChannelsPage from "./face/ChannelsPage";
+import { ChannelForm } from "./face/ChannelForm";
 import { findChannel, type ChannelView } from "./shared/channel";
 import PrimaryNotice from "./face/PrimaryNotice";
 import "./face/faceParts.css";
@@ -302,9 +303,12 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [marketHostKey]);
   // Face (src/face): the menu sheet and the profile sheet, each with what opened it for focus.
+  const [sidebarChannel, setSidebarChannel] = useState<{ session: string; channel?: ChannelView }>();
+  const [sidebarFolds, setSidebarFolds] = useState<ReadonlySet<string>>(() => new Set());
   const [faceMenu, setFaceMenu] = useState<{ trigger: HTMLElement | null } | null>(null);
   const [faceProfile, setFaceProfile] = useState<{ botId: string; from: "home" | "chat"; trigger: HTMLElement | null } | null>(null);
   const [faceReturn, setFaceReturn] = useState<{ botId: string; n: number }>();
+  const [editingOrder, setEditingOrder] = useState(false);
   const [openPage, setPage] = useState<Page>("Home");
   // The person may have the list of bots as Home (Settings › Appearance). It is then that one place, never a page over itself.
   const listHome = !!state?.bots.length && teamCan(state, "agents") && state.settings.appearance.homeScreen === "bots";
@@ -598,6 +602,11 @@ function App() {
   // supply it. Never navigate in the continuation: a notification or a click may have won.
   const missingMain = landing?.chatId === "" ? landing.botId : undefined;
   const selection = state && inboxSession(state);
+  useEffect(() => {
+    setSidebarChannel(undefined);
+    setSidebarFolds(new Set());
+    setEditingOrder(false);
+  }, [selection]);
   const [missingFailed, setMissingFailed] = useState("");
   useEffect(() => {
     setMissingFailed("");
@@ -667,8 +676,9 @@ function App() {
   useEffect(() => {
     void api.viewing(onScreen).catch(() => {});
   }, [onScreen]);
-  function nav(p: Page) {
+  function nav(p: Page, editOrder = false) {
     leave(() => {
+      setEditingOrder(editOrder);
       if (p !== "Tasks") setTaskTarget(t => t.create ? { n: 0 } : t);
       setPage(p === "Bots" && listHome ? "Home" : p);
       setChatId("");
@@ -1718,7 +1728,7 @@ function App() {
   /** The open place. A page whose layout fills the window takes `fill`. */
   const pageView = () => {
     if (deferredPage === "Bots" || (deferredPage === "Home" && listHome)) return (
-      <BotsPage state={state} actions={actions} entry={(b) => faceEntry(b, Date.now())} open={faceMain} manage={(b, trigger) => setFaceProfile({ botId: b.id, from: "home", trigger })}
+      <BotsPage state={state} actions={actions} editing={editingOrder} setEditing={setEditingOrder} entry={(b) => faceEntry(b, Date.now())} open={faceMain} manage={(b, trigger) => setFaceProfile({ botId: b.id, from: "home", trigger })}
         {...(deferredPage === "Home" && { home: true, focusBot: faceReturn?.botId, focusKey: faceReturn?.n })} />
     );
     if (deferredPage === "Home" && missingMain && missingFailed !== missingMain)
@@ -1797,7 +1807,8 @@ function App() {
     return <FacePage title="Tasks" wide><div className="face-parts"><TasksPage state={state} target={taskTarget} openChat={(id) => open(id)} fail={fail} /></div></FacePage>;
   };
   const menu = (splitMenu || faceMenu) && (
-    <FaceMenu
+    <FaceMenu key={selection} folded={sidebarFolds} setFolded={setSidebarFolds} actions={actions} editOrder={() => nav("Bots", true)} openChannel={openChannel}
+      channelForm={channel => setSidebarChannel({ session: inboxSession(state), channel })}
       places={{
         ...(canViewAgents && { Bots: () => (listHome ? faceGoHome() : goPlace("Bots")) }),
         ...(placeAllowed("Channels") && { Channels: () => goPlace("Channels") }),
@@ -1813,7 +1824,7 @@ function App() {
       inline={splitMenu}
       roster={roster}
       waiting={id => attention?.attentionFor(id).length ?? 0}
-      selected={deferredChat?.botId}
+      selected={deferredChat}
       openBot={faceMain}
       create={canCreateBot ? actions.addBot : undefined}
       apps={placeAllowed("Market") && teamCan(state, "mcp") ? () => settings("Connect apps") : undefined}
@@ -1902,6 +1913,8 @@ function App() {
       {!hostDown && canViewAgents && <PrimaryNotice key={primaryKey(state)} storageKey={primaryKey(state)} state={state} show={!deferredChat && !deferredProfileBot && (deferredPage === "Home" || deferredPage === "Bots")} fail={fail} />}
       {/* An open app is a modal dialog, so the menu it opens is drawn inside it. */}
       {faceMenu && createPortal(menu, faceMenu.trigger?.closest("dialog[open]") ?? document.body)}
+      {sidebarChannel && sidebarChannel.session === selection && <ChannelForm state={state} channel={sidebarChannel.channel}
+        active={deferredChat?.botId} close={() => setSidebarChannel(undefined)} created={id => openNew(id, "Channels")} />}
       {faceProfile && (() => {
         const b = state.bots.find((x) => x.id === faceProfile.botId);
         if (!b) return null;

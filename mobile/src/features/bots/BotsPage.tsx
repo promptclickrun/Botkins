@@ -2,9 +2,9 @@
 // opens a bot's Main chat, as on Home; Manage opens its space; a hold opens its menu. The order only
 // changes under Edit order, so a scroll or a tap can never move a bot. Faces are still, as in every list.
 import { MenuView } from "@react-native-menu/menu";
-import { router, useNavigation } from "expo-router";
+import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Ellipsis, Eye, EyeOff, Pin, PinOff, Plus, SlidersHorizontal } from "lucide-react-native";
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, StyleSheet, View } from "react-native";
 import { colorOf, lookOf } from "@/data/botLook";
 import { openBotChat } from "@/features/chat/open";
@@ -17,7 +17,7 @@ import { canUseChat } from "@/features/home/homeBot";
 import { useHeldOrder } from "@/features/home/useHeldOrder";
 import { useWorkAccess, useWorkViewers } from "@/features/home/useWorkAccess";
 import type { Bot, Section } from "@/link/types";
-import { useBotActivity, useBots, useCan, useCanArrange, useChats, useMember, usePart } from "@/state/hooks";
+import { useBotActivity, useBots, useCan, useChats, useMember, usePart } from "@/state/hooks";
 import { api, attempt, wake } from "@/state/link";
 import { useApp } from "@/state/store";
 import { BotAvatar, Button, EmptyState, Field, IconButton, LinkBanner, Loading, space, T, Tap, useTextPrompt, useTheme } from "@/ui";
@@ -39,14 +39,28 @@ export default function BotsPage() {
   const access = useWorkAccess();
   const { botHosts } = useWorkViewers();
   const canCreate = botHosts.length > 0;
-  const canArrange = useCanArrange();
-  const member = useMember();
+  const canArrange = all.some(bot => {
+    const viewer = access(bot.id);
+    return viewer?.live && viewer.arrangeBots;
+  });
   const sections = usePart("sections");
   const chats = useChats();
   const { shown, carry } = useHeldOrder(all);
   const [query, setQuery] = useState("");
-  const [asked, setEditing] = useState(false);
-  const [showHidden, setShowHidden] = useState(false);
+  const { botMenu } = useLocalSearchParams<{ botMenu?: string }>();
+  const [asked, setEditing] = useState(botMenu === "order");
+  const [showHidden, setShowHidden] = useState(botMenu === "hidden");
+  const list = useRef<FlatList<RosterItem>>(null);
+  const scrollToHidden = useRef(botMenu === "hidden");
+  // Bots can already be mounted as Home. Consume a shortcut once, including on repeated visits.
+  useEffect(() => {
+    if (botMenu !== "order" && botMenu !== "hidden") return;
+    setQuery("");
+    setEditing(botMenu === "order");
+    setShowHidden(botMenu === "hidden");
+    scrollToHidden.current = botMenu === "hidden";
+    router.setParams({ botMenu: undefined });
+  }, [botMenu]);
   const editing = asked && canArrange;
 
   const visible = useMemo(() => visibleRoster(shown, access), [shown, access]);
@@ -89,11 +103,14 @@ export default function BotsPage() {
     const { bot } = item;
     const last = talk.get(bot.id);
     // Moving within a search or among hidden bots would have no place to show.
-    const moves = editing && !searching && !bot.hidden;
+    const viewer = access(bot.id);
+    const editable = !!viewer?.live && viewer.arrangeBots;
+    const moves = editing && editable && !searching && !bot.hidden;
+    const first = all.find(one => one.hostId === bot.hostId)?.id === bot.id;
     return (
-      <BotLine bot={bot} last={last} editing={editing} acts={acts}
+      <BotLine bot={bot} last={last} editing={editing} editable={editable} acts={acts}
         up={moves && !!stepRoster(shown, visible, groups, bot, -1)} down={moves && !!stepRoster(shown, visible, groups, bot, 1)}
-        keepShown={bot.id === primaryId && !member} marked={!named && groups.length > 1 && bot.id === primaryId} profile={profile} />
+        keepShown={first && viewer?.personId === "owner"} marked={!named && groups.length > 1 && bot.id === primaryId} profile={profile} />
     );
   };
   const insets = useFaceInsets();
@@ -102,7 +119,12 @@ export default function BotsPage() {
       {canArrange && all.length > 1 && <Button title={editing ? "Done" : "Edit order"} variant="ghost" size="sm" style={{ minHeight: 44 }} onPress={() => { setEditing(!editing); setQuery(""); }} />}
       {canCreate && <IconButton icon={Plus} label="Create a bot" variant="soft" size={48} onPress={() => router.push("/bot/new")} />}
     </>}>
-      <FlatList data={items} keyExtractor={keyOf} renderItem={renderItem} extraData={[editing, talk]} style={{ flex: 1 }}
+      <FlatList ref={list} data={items} keyExtractor={keyOf} renderItem={renderItem} extraData={[editing, talk]} style={{ flex: 1 }}
+        onContentSizeChange={() => {
+          if (!scrollToHidden.current || !showHidden || !hidden.length) return;
+          list.current?.scrollToEnd({ animated: false });
+          scrollToHidden.current = false;
+        }}
         initialNumToRender={12} windowSize={7} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
         contentInsetAdjustmentBehavior="never" automaticallyAdjustKeyboardInsets showsVerticalScrollIndicator={false}
         contentContainerStyle={{ ...insets, paddingTop: space.sm }}
@@ -197,8 +219,8 @@ function HiddenRow({ count, open, toggle }: { count: number; open: boolean; togg
 type Acts = { open: (bot: Bot) => void; step: (bot: Bot, by: -1 | 1) => void; pin: (bot: Bot) => void };
 
 /** One bot. Its activity hook keeps a working bot's line current without drawing the others again. */
-const BotLine = memo(function BotLine({ bot, last, editing, up, down, keepShown, marked, profile, acts }: {
-  bot: Bot; last?: number; editing: boolean; up: boolean; down: boolean;
+const BotLine = memo(function BotLine({ bot, last, editing, editable, up, down, keepShown, marked, profile, acts }: {
+  bot: Bot; last?: number; editing: boolean; editable: boolean; up: boolean; down: boolean;
   /** The owner's primary bot, which the computer refuses to hide. */
   keepShown: boolean;
   /** Said in its line when no heading says it. */
@@ -234,12 +256,12 @@ const BotLine = memo(function BotLine({ bot, last, editing, up, down, keepShown,
     return (
       <View style={divider}>
         <View style={shape}>{body}</View>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", paddingLeft: AVATAR, paddingBottom: space.sm }}>
+        {editable && <View style={{ flexDirection: "row", flexWrap: "wrap", paddingLeft: AVATAR, paddingBottom: space.sm }}>
           <IconButton icon={ArrowUp} size={48} label={"Move " + bot.name + " up"} disabled={!up} onPress={() => acts.step(bot, -1)} />
           <IconButton icon={ArrowDown} size={48} label={"Move " + bot.name + " down"} disabled={!down} onPress={() => acts.step(bot, 1)} />
           <IconButton icon={bot.pinned ? PinOff : Pin} size={48} label={(bot.pinned ? "Unpin " : "Pin ") + bot.name} onPress={() => acts.pin(bot)} />
           <IconButton icon={bot.hidden ? Eye : EyeOff} size={48} label={(bot.hidden ? "Show " : "Hide ") + bot.name} disabled={keepShown && !bot.hidden} onPress={() => toggleHidden(bot)} />
-        </View>
+        </View>}
       </View>
     );
   return (

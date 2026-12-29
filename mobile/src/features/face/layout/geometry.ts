@@ -127,9 +127,9 @@ export function chatPage({ width, height }: { width: number; height: number }, {
  * The menu drawer: at the edge where reading starts, on one page of a folded screen, and never over the
  * rail. Its color reaches the edge of the window, and `pad` keeps its rows in the safe area.
  */
-export function drawerPlace(box: WindowBox, { fold, chat, usable }: FaceLayout, rtl = false) {
+export function drawerPlace(box: WindowBox, { fold, chat, usable }: FaceLayout, rtl = false, minReveal = 0) {
   const page = fold ? chat : usable;
-  const width = Math.min(380, Math.round(page.width * 0.86));
+  const width = Math.min(380, Math.round(page.width * 0.86), Math.max(0, page.width - minReveal));
   const edge = rtl ? box.width - right(page) : page.x;
   const bleeds = box.shape.rail !== (rtl ? "right" : "left") && edge === (rtl ? box.width - right(usable) : usable.x);
   const start = bleeds ? edge : 0;

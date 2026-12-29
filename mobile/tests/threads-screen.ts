@@ -295,7 +295,7 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     "./threadBoard": threadBoardMod,
     "./workers": { ThreadWorkers: "ThreadWorkers" },
   });
-  const boardMod = phoneModule("../src/features/chat/ChatBoard", {
+  const boardImports = {
     "@legendapp/list/reanimated": list.module,
     "expo-router": { useScrollToTop: () => {} },
     "lucide-react-native": iconProxy,
@@ -319,6 +319,10 @@ export function threadsScreen({ chats, bots = [{ id: "b1", name: "Glory", role: 
     "./threadItems": threadItemsMod,
     "./ThreadRows": rowsMod,
     "./titleActions": { regenerateTitle: () => {}, regenerateTitleAction: { id: "regen", title: "Regenerate title" } },
+  };
+  const boardMod = phoneModule("../src/features/chat/ChatBoard", {
+    ...boardImports,
+    "./threadMenu": phoneModule("../src/features/chat/threadMenu", boardImports),
   });
   // As the real hook does, the same two functions on every render.
   const messagePins = { forChat: (chat: ChatSummary) => chat.messagePins, setPin: async () => {} };
