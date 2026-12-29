@@ -8,11 +8,11 @@ import { FlatList, View } from "react-native";
 import { openChat } from "@/features/chat/navigate";
 import { plainPreview } from "@/features/chat/preview";
 import { readToggleForChat } from "@/features/chat/readSwipe";
-import { useCanCreateTopicChannel, useTopicChannelAccess } from "@/features/chat/useTopicChannelAccess";
+import { useTopicChannelAccess } from "@/features/chat/useTopicChannelAccess";
 import { FACE_FONT } from "@/features/face/FaceMenu";
 import { FacePage } from "@/features/face/FacePage";
 import { FACE_TOUCH, useFaceRoles } from "@/features/face/tokens";
-import { CreateMenu } from "@/features/home/CreateMenu";
+import { useCreateMenu } from "@/features/home/CreateMenu";
 import { ROW_AVATAR, RosterLine, RosterPin, RosterPins, pinSize, rosterTime } from "@/features/home/RosterLayout";
 import type { Bot, ChatSummary } from "@/link/types";
 import { useBots, useCan, useChats, useReady } from "@/state/hooks";
@@ -132,7 +132,8 @@ export default function ChannelsPage() {
   const chats = useChats();
   const bots = useBots();
   const ready = useReady();
-  const canCreate = useCanCreateTopicChannel();
+  const creation = useCreateMenu();
+  const canCreate = creation?.canCreateChannel;
   const canView = useCan("agents", "view");
   const canChat = useCan("agents", "chat");
   const access = useTopicChannelAccess();
@@ -167,12 +168,16 @@ export default function ChannelsPage() {
     return first < 0 ? { pins: rows, list: [] } : { pins: rows.slice(0, first), list: rows.slice(first) };
   }, [phone, rows, needle]);
   const row = useCallback(({ item }: { item: RowProps }) => <View style={{ flex: 1 / columns, minWidth: 0 }}><ChannelRow {...item} /></View>, [columns]);
+  const search = {
+    key: "search", label: searchOpen ? "Close search" : "Search channels", symbol: searchOpen ? "xmark" : "magnifyingglass",
+    run: () => setQuery(searchOpen ? null : ""),
+  };
   return (
     <FacePage title="Channels" back={false} scroll={false} fitTitle={phone} glassMenu={phone}
+      toolbar={phone ? [...(creation ? [creation.action] : []), search] : undefined}
       actions={<>
-        {phone && <IconButton icon={searchOpen ? X : Search} label={searchOpen ? "Close search" : "Search channels"}
-          variant="glass" size={FACE_TOUCH} onPress={() => setQuery(searchOpen ? null : "")} />}
-        {phone ? <CreateMenu /> : canCreate && <IconButton icon={Plus} label="New channel" variant="primary" size={48} onPress={create} />}
+        {phone && <IconButton icon={searchOpen ? X : Search} label={search.label} variant="glass" size={FACE_TOUCH} onPress={search.run} />}
+        {phone ? creation?.button : canCreate && <IconButton icon={Plus} label="New channel" variant="primary" size={48} onPress={create} />}
       </>}>
       {searchOpen && <Field autoFocus value={query} onChangeText={setQuery} placeholder="Search channels" autoCapitalize="none"
         autoCorrect={false} returnKeyType="search" clearButtonMode="while-editing"

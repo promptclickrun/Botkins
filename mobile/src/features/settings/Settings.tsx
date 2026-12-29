@@ -99,7 +99,7 @@ function useFleetSummary() {
 export default function Settings() {
   const access = useSettingsAccess();
   const shape = useShape();
-  const [closeInRail, setCloseInRail] = useState(false);
+  const [toolbarInRail, setToolbarInRail] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [query, setQuery] = useState("");
   const searching = !!query.trim();
@@ -129,13 +129,17 @@ export default function Settings() {
     const first = found[0]?.rows[0];
     if (searching && first && first.key !== "haptics") router.push(hrefOf(first));
   };
+  const search = {
+    key: "search", label: showSearch ? "Close search" : "Search settings", symbol: showSearch ? "xmark.circle" : "magnifyingglass",
+    run: () => { setQuery(""); setShowSearch(!showSearch); },
+  };
+  const close = { key: "close", label: "Close settings", symbol: "xmark", run: leaveFacePage };
   return (
-    <Page destination title="Settings" leading={<FaceMenuButton variant="glass" close={{ label: "Close settings", run: leaveFacePage, onPlaced: setCloseInRail }} />} keyboard viewKey={query}
-      contentStyle={{ maxWidth: MEASURE + shape.left + shape.right, alignSelf: "center", width: "100%" }}
-      actions={<>
-        <IconButton icon={showSearch ? SearchX : Search} size={48} variant="glass" label={showSearch ? "Close search" : "Search settings"}
-          onPress={() => { setQuery(""); setShowSearch(!showSearch); }} />
-        {!closeInRail && <IconButton icon={X} size={48} variant="glass" label="Close settings" onPress={leaveFacePage} />}
+    <Page destination title="Settings" leading={<FaceMenuButton variant="glass" toolbar={[close, search]} onToolbarPlaced={setToolbarInRail} />}
+      keyboard viewKey={query} contentStyle={{ maxWidth: MEASURE + shape.left + shape.right, alignSelf: "center", width: "100%" }}
+      actions={!toolbarInRail && <>
+        <IconButton icon={showSearch ? SearchX : Search} size={48} variant="glass" label={search.label} onPress={search.run} />
+        <IconButton icon={X} size={48} variant="glass" label={close.label} onPress={close.run} />
       </>}
       pinned={showSearch && <LiquidSearchField autoFocus value={query} onChangeText={setQuery} placeholder="Search settings" onSubmit={submit}
         style={{ maxWidth: MEASURE - 2 * space.xl, alignSelf: "center", width: "100%" }} />}>

@@ -8,6 +8,7 @@ import { create } from "zustand";
 import { can } from "../src/state/team";
 import { useApp } from "../src/state/store";
 import { rosterItems } from "../src/features/bots/roster";
+import { faceButtons, pickFaceAction } from "../src/features/face/faceBar";
 import { homeBots } from "../src/features/home/homeBot";
 import { mount, phoneModule } from "./render-phone";
 
@@ -55,7 +56,7 @@ function phone(params: Any = {}, { routes = ["bots"], kept, refuse }: { routes?:
       FaceViewport: ({ children }: Any) => children({ onScroll() {} }),
     }),
     "@/data/botLook": { lookOf: () => ({ head: "orbit", palette: "original" }), colorOf: () => "#888888" },
-    "@/features/face/FacePage": { FacePage: ({ title, actions, children, back, glassMenu }: Any) => el("Page" as never, { title, back, glassMenu }, actions, children) },
+    "@/features/face/FacePage": { FacePage: ({ title, actions, children, back, glassMenu, toolbar }: Any) => el("Page" as never, { title, back, glassMenu, toolbar }, actions, children) },
     "@/features/face/tokens": { useFaceType: () => ({ display: {} }), FACE_TOUCH: 44 }, "@/features/face/FaceHome": { openFace: (id: string) => opened.push("main " + id) },
     "@/features/chat/open": { openBotChat: (id: string) => opened.push("chat " + id), newBotChat() {} }, "@/features/chat/navigate": { openChat: (id: string) => opened.push("chat " + id) },
     "@/features/chat/unread": { isUnreadChat: () => false },
@@ -299,6 +300,39 @@ test("phone filters, folding and private section visibility keep pins and indivi
   assert.deepEqual(page.labels("Show Bot 5"), ["Show Bot 5"], "members with personal ordering can restore their own hidden bots");
   sync({ bots, sections }, { member: true, link: "offline" });
   assert.deepEqual(page.labels("Show Bot 5"), [], "no restore mutation when offline");
+});
+
+test("the Duo controls run the same phone actions and follow permission changes", async t => {
+  const bots = [bot("1"), bot("2", { sectionId: "work:a" }), bot("3", { hidden: true })];
+  const sections = [{ id: "work:a", name: "Sales" }];
+  sync({ bots, sections });
+  const app = phone();
+  const page = await show(t, el(app.compact().Bots));
+  const toolbar = () => page.all("Page")[0]!.props.toolbar;
+  const buttons = () => faceButtons(toolbar());
+  const pick = (key: string) => act(() => pickFaceAction(toolbar(), key));
+  assert.deepEqual(buttons().map(item => item.key), ["create", "search", "filter"]);
+  await pick("create:thread");
+  await pick("create:channel");
+  assert.deepEqual(app.went, [["push", "/chat/new"]], "unsupported choices do nothing");
+  await pick("search");
+  assert.equal(page.all("Field").length, 1);
+  assert.equal(buttons().find(item => item.key === "search")?.symbol, "xmark");
+  const choices = JSON.parse(buttons().find(item => item.key === "filter")!.menu!);
+  const sales = choices.find((item: Any) => item.id === "filter:sections").subactions[0];
+  assert.equal(sales.id, "filter:section:work:a");
+  await pick(sales.id);
+  assert.equal(page.all("Field").length, 0);
+  assert.deepEqual(page.all("BotAvatar").map(item => item.props.bot.id), ["2"]);
+  await pick("filter:hidden");
+  assert.deepEqual(page.labels("Show Bot 3"), ["Show Bot 3"]);
+  await pick("filter:order");
+  assert.deepEqual(buttons().map(item => item.key), ["done"]);
+  await pick("done");
+  sync({ bots, sections }, { member: true });
+  assert.deepEqual(buttons().map(item => item.key), ["search", "filter"]);
+  await pick("create:thread");
+  assert.equal(app.went.length, 1, "a delayed Create event cannot bypass a role change");
 });
 
 test("phone Create menu follows permissions and Edit order returns to the roster", async t => {

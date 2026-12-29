@@ -10,7 +10,7 @@ import { canUseChat } from "./homeBot";
 import { useWorkViewers } from "./useWorkAccess";
 
 /** The same native menu on Bots and Channels. Each sheet picks its own eligible computer. */
-export function CreateMenu() {
+export function useCreateMenu() {
   const { colors } = useTheme();
   const { botHosts, access } = useWorkViewers();
   const thread = useBots().some(bot => {
@@ -24,18 +24,21 @@ export function CreateMenu() {
     ...(channel ? [{ id: "channel", title: "New channel", image: "number" }] : []),
   ];
   if (!actions.length) return null;
-  return (
-    <MenuView title="Create" actions={actions} onPressAction={({ nativeEvent: { event } }) => {
-      if (!actions.some(action => action.id === event)) return;
-      if (event === "bot") router.push("/bot/new");
-      if (event === "thread") router.push("/chat/new");
-      if (event === "channel") router.push("/topic-channel");
-    }}>
-      <View accessible accessibilityRole="button" accessibilityLabel="Create">
+  const run = (event: string) => {
+    if (!actions.some(action => action.id === event)) return;
+    if (event === "bot") router.push("/bot/new");
+    if (event === "thread") router.push("/chat/new");
+    if (event === "channel") router.push("/topic-channel");
+  };
+  const action = { key: "create", label: "Create", symbol: "plus", menu: actions, run };
+  const button = (
+    <MenuView title={action.label} actions={actions} onPressAction={({ nativeEvent }) => run(nativeEvent.event)}>
+      <View accessible accessibilityRole="button" accessibilityLabel={action.label}>
         <Glass interactive style={{ width: FACE_TOUCH, height: FACE_TOUCH, borderRadius: radius.pill, overflow: "hidden", alignItems: "center", justifyContent: "center" }}>
           <Plus size={23} color={colors.ink} />
         </Glass>
       </View>
     </MenuView>
   );
+  return { action, button, canCreateChannel: channel };
 }

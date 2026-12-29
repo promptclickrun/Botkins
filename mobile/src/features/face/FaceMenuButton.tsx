@@ -4,20 +4,23 @@
 // brings the menu in too.
 import { useIsFocused } from "expo-router";
 import { Menu } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { type ReactNode, useLayoutEffect, useState } from "react";
 import { chatButtons } from "@/features/chat/duoActions";
-import { DuoBar } from "@/features/chat/DuoWork";
+import { DuoBar, hasDuoMenus } from "@/features/chat/DuoWork";
 import { IconButton, useEdgePaneRegistration, useShape } from "@/ui";
 import { workSlots } from "@/ui/duoLayout";
 import { Pull, railButton, useEdgeDrag, usePullOpen } from "@/ui/PullPanel";
+import { type FaceAction, faceButtons, pickFaceAction } from "./faceBar";
 import { menuPanel, useMenuTravel } from "./FaceMenu";
 
-export function FaceMenuButton({ size = 48, variant, color, onMenu, close }: {
+export function FaceMenuButton({ size = 48, variant, color, onMenu, toolbar, header, onToolbarPlaced }: {
+  toolbar?: readonly FaceAction[];
+  header?: (leading: ReactNode, moved: boolean) => ReactNode;
   size?: number;
   variant?: "soft" | "glass";
   color?: string;
-  /** A dismissible page can share Menu's rail. Its own Close stays in the header until UIKit is ready. */
-  close?: { label: string; run: () => void; onPlaced: (placed: boolean) => void };
+  /** For screens whose Page owns the header separately from the leading button. */
+  onToolbarPlaced?: (placed: boolean) => void;
   /** Told when the menu opens and closes, for a screen whose look depends on it. */
   onMenu?: (open: boolean) => void;
 }) {
@@ -27,25 +30,34 @@ export function FaceMenuButton({ size = 48, variant, color, onMenu, close }: {
   const [ready, setReady] = useState(false);
   // The bar is the focused screen's alone, as a chat's buttons are.
   const focused = useIsFocused();
-  const onPlaced = close?.onPlaced;
-  const withClose = !!close && slots > 1;
-  useEffect(() => { onPlaced?.(withClose && focused && ready); }, [onPlaced, withClose, focused, ready]);
   const openPanel = usePullOpen();
   const panel = () => menuPanel(onMenu);
   const drag = useEdgeDrag(panel, useMenuTravel());
   // EdgeSwipeHost listens on the first page only: over Home, the same swipe is Back.
   useEdgePaneRegistration({ active: focused, leading: drag && { label: "Menu", drag, open: () => { drag.begin(); drag.end(true); } } });
+  // UIKit can move unpinned items into More on a short bar. Leave room for
+  // that button and the pinned Menu. Older bridges can still host Menu alone.
+  const commands = focused && slots > 1 && toolbar && (hasDuoMenus || !toolbar.some(item => item.menu))
+    ? toolbar : [];
+  const placed = rail && focused && ready;
+  const moved = placed && commands.length > 0;
+  useLayoutEffect(() => { onToolbarPlaced?.(moved); }, [onToolbarPlaced, moved]);
+  const button = !placed && (
+    <Pull panel={panel}>
+      {(press) => <IconButton icon={Menu} label="Menu" size={size} variant={variant} color={color} onPress={press} />}
+    </Pull>
+  );
   return (
     <>
-      {!(rail && ready) && (
-        <Pull panel={panel}>
-          {(press) => <IconButton icon={Menu} label="Menu" size={size} variant={variant} color={color} onPress={press} />}
-        </Pull>
-      )}
-      {/* The system's bar takes taps only: the menu grows from the button's place there. */}
-      {rail && focused && <DuoBar
-        actions={withClose ? [{ key: "close", label: close.label, symbol: "xmark", value: "" }, ...chatButtons({})] : chatButtons({})}
-        pick={key => key === "close" ? close?.run() : openPanel?.(panel(), railButton(shape, 0))}
+      {header ? header(button, moved) : button}
+      {/* Keep the native anchor mounted even if the entire top row moves. */}
+      {rail && focused && <DuoBar<string>
+        actions={[...faceButtons(commands), ...chatButtons({})]}
+        pick={key => {
+          if (!placed) return;
+          if (key === "menu") openPanel?.(panel(), railButton(shape, 0));
+          else pickFaceAction(commands, key);
+        }}
         onReady={setReady} />}
     </>
   );

@@ -654,10 +654,10 @@ for (const os of ["ios", "android"] as const) {
     }, os);
     const phoneBots = phoneModule("../src/features/bots/PhoneBots", {
       ...common, "@/features/face/FacePage": page, "@/features/face/tokens": { FACE_TOUCH: 44 },
-      "@/features/home/CreateMenu": { CreateMenu: "Create" }, "@/features/home/RosterLayout": { RosterPins: "Pins" },
+      "@/features/home/CreateMenu": { useCreateMenu: () => null }, "@/features/home/RosterLayout": { RosterPins: "Pins" },
       "@/features/home/SidebarThread": {}, "@/features/home/useSidebarSections": { useRecentBotThreads: () => undefined },
       "@/features/home/useSidebarBotActions": { useSidebarBotActions: () => ({}) },
-      "./RosterFilter": { RosterFilter: "Filter" }, "./RosterHeading": {}, "./menus": {},
+      "./RosterFilter": { useRosterFilter: () => ({ action: { key: "filter" }, button: null }) }, "./RosterHeading": {}, "./menus": {},
       "./useHiddenSections": { useHiddenSections: () => ({ hidden: new Set() }) },
       "./primary": { usePrimary: () => ({}) }, "./FaceScroll": { useFaceInsets: () => ({}) },
     }, os);

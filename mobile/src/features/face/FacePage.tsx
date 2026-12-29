@@ -6,6 +6,7 @@ import { View, type ViewInstance } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { usePrefs } from "@/state/prefs";
 import { BackdropLayer, FaceHeader, FaceViewport, LinkBanner, space, triggerAccessibilityEscape, useShape, useTheme } from "@/ui";
+import type { FaceAction } from "./faceBar";
 import { FaceMenuButton } from "./FaceMenuButton";
 import { goFaceHome } from "./navigation";
 
@@ -26,12 +27,14 @@ export type FacePageProps = {
   accent?: string;
   /** Buttons at the end of the title row, 44 points or more each. */
   actions?: ReactNode;
+  /** The same actions, supplied together to the focused screen's single native control bar. */
+  toolbar?: readonly FaceAction[];
   /** `false` for a page with a list of its own: `children` then fill the room under the title. */
   scroll?: boolean;
   children: ReactNode;
 };
 
-export function FacePage({ title, fitTitle, glassMenu, back = true, accent, actions, scroll = true, children }: FacePageProps) {
+export function FacePage({ title, fitTitle, glassMenu, back = true, accent, actions, toolbar, scroll = true, children }: FacePageProps) {
   const { colors } = useTheme();
   const backdrop = usePrefs((prefs) => prefs.backdrop);
   const hasBackdrop = backdrop !== "clean";
@@ -44,11 +47,16 @@ export function FacePage({ title, fitTitle, glassMenu, back = true, accent, acti
   };
   const left = space.xl + shape.left;
   const right = space.xl + shape.right;
+  const header = (leading?: ReactNode, moved = false) => moved && !title
+    ? <View style={{ height: insets.top }} />
+    : <FaceHeader title={title || undefined} fitTitle={fitTitle} accent={accent} actions={moved ? undefined : actions}
+        top={insets.top} left={left} right={right} back={back} leading={leading} />;
   return (
     <View onAccessibilityEscape={escape} style={{ flex: 1, ...shape.margins, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
-      <FaceHeader title={title || undefined} fitTitle={fitTitle} accent={accent} actions={actions} top={insets.top} left={left} right={right} back={back}
-        leading={back === false ? <FaceMenuButton variant={glassMenu ? "glass" : "soft"} /> : undefined} />
+      {back === false
+        ? <FaceMenuButton variant={glassMenu ? "glass" : "soft"} toolbar={toolbar} header={header} />
+        : header()}
       {scroll ? (
         // What animates inside rests once it is scrolled away (faceMotion.tsx).
         <FaceViewport frame={scroller}>{(seen) => (

@@ -81,20 +81,27 @@ test("Menu is in the header, or in the Touch Bar once the system has put it ther
   await act(async () => screen.root.update(el(FaceMenuButton)));
   assert.equal(header().length, 1);
 
-  // Settings shares this rail. Its Close action only leaves the page after the system accepts it.
+  // Settings shares the bar. Its actions stay on the page until the system accepts them.
   let placed = false;
-  const close = { label: "Close settings", onPlaced: (on: boolean) => { placed = on; }, run: () => opened.push("closed") };
-  await act(async () => screen.root.update(el(FaceMenuButton, { close })));
+  const settings = {
+    toolbar: [
+      { key: "close", label: "Close settings", symbol: "xmark", run: () => opened.push("closed") },
+      { key: "search", label: "Search settings", symbol: "magnifyingglass", run: () => opened.push("search") },
+    ],
+    onToolbarPlaced: (on: boolean) => { placed = on; },
+  };
+  await act(async () => screen.root.update(el(FaceMenuButton, settings)));
   assert.equal(placed, false);
   shape = { hasWorkRail: true, viewport: { height: 678 } };
-  await act(async () => screen.root.update(el(FaceMenuButton, { close })));
-  assert.deepEqual(bar().actions.map((item: { key: string }) => item.key), ["close", "menu"]);
+  await act(async () => screen.root.update(el(FaceMenuButton, settings)));
+  assert.deepEqual(bar().actions.map((item: { key: string }) => item.key), ["close", "search", "menu"]);
   await act(async () => bar().onReady(false));
   assert.equal(placed, false);
   await act(async () => bar().onReady(true));
   assert.equal(placed, true);
+  await act(async () => bar().pick("search"));
   await act(async () => bar().pick("close"));
-  assert.deepEqual(opened.splice(0), ["closed"]);
+  assert.deepEqual(opened.splice(0), ["search", "closed"]);
   await act(async () => bar().onReady(false));
   assert.equal(placed, false);
 });

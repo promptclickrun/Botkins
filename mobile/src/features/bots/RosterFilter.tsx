@@ -18,7 +18,7 @@ type Props = {
 };
 
 /** Keep selection and restore separate. Filtering should never change visibility. */
-export function RosterFilter({ active, title, choose, sections, hidden, restore, editOrder }: Props) {
+export function useRosterFilter({ active, title, choose, sections, hidden, restore, editOrder }: Props) {
   const { colors } = useTheme();
   const options = new Map<string, () => void>();
   const option = (id: RosterChoice, label: string): MenuAction => {
@@ -44,8 +44,10 @@ export function RosterFilter({ active, title, choose, sections, hidden, restore,
     options.set("order", editOrder);
     actions.push({ id: "order", title: "Edit order", image: "arrow.up.arrow.down" });
   }
-  return (
-    <MenuView title="Filter bots" actions={actions} onPressAction={({ nativeEvent }) => options.get(nativeEvent.event)?.()}>
+  const run = (event: string) => options.get(event)?.();
+  const action = { key: "filter", label: "Filter bots", symbol: "line.3.horizontal.decrease", active: active !== "all", menu: actions, run };
+  const button = (
+    <MenuView title={action.label} actions={actions} onPressAction={({ nativeEvent }) => run(nativeEvent.event)}>
       <View accessible accessibilityRole="button" accessibilityLabel={"Filter bots, " + title}>
         <Glass interactive style={{ width: FACE_TOUCH, height: FACE_TOUCH, borderRadius: radius.pill, overflow: "hidden",
           alignItems: "center", justifyContent: "center" }}>
@@ -54,4 +56,5 @@ export function RosterFilter({ active, title, choose, sections, hidden, restore,
       </View>
     </MenuView>
   );
+  return { action, button };
 }

@@ -45,7 +45,7 @@ function load({ member = false, shared = true, tablet = false, width = 393, answ
       useShape: () => ({ wide: tablet, left: 0, right: 0, margins: {}, viewport: { width, insets: { bottom: 0 } } }),
     },
     "@/ui/useShape": { useTablet: () => tablet },
-    "@/features/home/CreateMenu": { CreateMenu: "CreateMenu" },
+    "@/features/home/CreateMenu": { useCreateMenu: () => ({ canCreateChannel: true, action: { key: "create" }, button: el("CreateMenu") }) },
     "@/ui/useDraftExit": { useDraftExit() {} },
     "@/state/link": { api, attempt: async (work: Promise<unknown>) => work.catch(() => undefined) },
     "@/state/hooks": {
@@ -58,7 +58,7 @@ function load({ member = false, shared = true, tablet = false, width = 393, answ
     "@/features/chat/navigate": { openChat: (id: string) => went.push(["chat", id]) },
     "@/features/chat/useTopicChannelAccess": { useCanCreateTopicChannel: () => true, useTopicChannelAccess: () => ({ canEdit: (chat: unknown) => !!chat && !member }) },
     "@/features/face/FaceMenu": { FACE_FONT: "Gabarito" },
-    "@/features/face/FacePage": { FacePage: ({ title, accent, actions, children }: Record<string, ReactNode>) => el("Page", { title, accent } as never, actions, children) },
+    "@/features/face/FacePage": { FacePage: ({ title, accent, actions, children, toolbar }: Record<string, ReactNode>) => el("Page", { title, accent, toolbar } as never, actions, children) },
     "@/features/face/guests/GuestInvite": { GuestInvite: pass("GuestInvite"), useChannelGuests: (id: string) => { asked.push(id); return [{ id: "g", name: "Sam", access: "write" }]; } },
     "@/features/face/tokens": { FACE_TOUCH: 48, useFaceRoles: () => ({}) },
     "@/features/work/TeamWork": { Checklist: pass("Checklist"), SharedTasks: pass("SharedTasks") },
@@ -167,6 +167,17 @@ test("three pins fit on a 320pt phone before layout and leave no empty state", a
   assert.equal(root.findAllByType("Empty" as never).length, 0);
 });
 
+test("Channels offers Create and a working Search toggle for the Duo bar", async t => {
+  const { root } = await show(t, el(load().ChannelsPage));
+  const toolbar = () => root.findByType("Page" as never).props.toolbar;
+  assert.deepEqual(toolbar().map((item: { key: string }) => item.key), ["create", "search"]);
+  await act(() => toolbar()[1].run());
+  assert.equal(toolbar()[1].label, "Close search");
+  assert.equal(root.findAllByType("Field" as never).length, 1);
+  await act(() => toolbar()[1].run());
+  assert.equal(root.findAllByType("Field" as never).length, 0);
+});
+
 test("tablets keep the existing channel list and dedicated create action", async t => {
   const s = load({ tablet: true });
   useApp.setState({ parts: { ...useApp.getState().parts, chats: [{ ...trip, pinned: true }] } } as never);
@@ -174,6 +185,7 @@ test("tablets keep the existing channel list and dedicated create action", async
   assert.deepEqual(root.findAllByType("Avatar" as never).map(node => [node.props.bot.id, node.props.size]),
     [["patch", 44], ["mira", 39], ["patch", 39]], "the pinned Trip channel comes before Website");
   assert.equal(root.findAllByType("CreateMenu" as never).length, 0);
+  assert.equal(root.findByType("Page" as never).props.toolbar, undefined);
   await press(root.findByProps({ label: "New channel" }));
   assert.deepEqual(s.went, ["/topic-channel"]);
 });

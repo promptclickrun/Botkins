@@ -18,6 +18,8 @@ const Anchor = Fold?.hasWorkBar?.() ? requireNativeView<ViewProps & {
 }>("BotkinsFold") : null;
 /** This phone and build have the system's bar to put buttons in. */
 export const hasDuoBar = !!Anchor;
+// Older builds can show single actions, but a menu button would have no choices.
+export const hasDuoMenus = hasDuoBar && !!Fold?.hasWorkMenus?.();
 
 /** Swipes open work; only an explicit button press toggles it closed. */
 export function useWorkPicker({ focused, pane, agents, selected, close, select }: {

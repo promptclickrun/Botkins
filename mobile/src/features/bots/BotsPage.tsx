@@ -126,12 +126,15 @@ export default function BotsPage() {
       empty={<Nobody canCreate={canCreate} searching={false} clear={() => {}} />} notice={<PrimaryNotice />}
       hidden={hidden.length ? <HiddenRow count={hidden.length} open={false} toggle={reveal} /> : undefined} />;
   }
+  const done = () => { setEditing(false); setShowHidden(false); setQuery(""); };
   return (
-    <FacePage title="Bots" back={false} scroll={false} actions={<>
-      {phone ? <Button title="Done" variant="ghost" size="sm" style={{ minHeight: 44 }} onPress={() => { setEditing(false); setShowHidden(false); setQuery(""); }} />
-        : canArrange && all.length > 1 && <Button title={editing ? "Done" : "Edit order"} variant="ghost" size="sm" style={{ minHeight: 44 }} onPress={() => { setEditing(!editing); setQuery(""); }} />}
-      {!phone && canCreate && <IconButton icon={Plus} label="Create a bot" variant="soft" size={48} onPress={() => router.push("/bot/new")} />}
-    </>}>
+    <FacePage title="Bots" back={false} scroll={false}
+      toolbar={phone ? [{ key: "done", label: "Done", symbol: "checkmark", run: done }] : undefined}
+      actions={<>
+        {phone ? <Button title="Done" variant="ghost" size="sm" style={{ minHeight: 44 }} onPress={done} />
+          : canArrange && all.length > 1 && <Button title={editing ? "Done" : "Edit order"} variant="ghost" size="sm" style={{ minHeight: 44 }} onPress={() => { setEditing(!editing); setQuery(""); }} />}
+        {!phone && canCreate && <IconButton icon={Plus} label="Create a bot" variant="soft" size={48} onPress={() => router.push("/bot/new")} />}
+      </>}>
       <FlatList ref={list} data={items} keyExtractor={keyOf} renderItem={renderItem} extraData={[editing, talk]} style={{ flex: 1 }}
         onContentSizeChange={() => {
           if (!scrollToHidden.current || !showHidden || !hidden.length) return;

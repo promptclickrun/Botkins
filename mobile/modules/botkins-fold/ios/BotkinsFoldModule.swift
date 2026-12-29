@@ -23,6 +23,8 @@ public final class BotkinsFoldModule: Module {
       if #available(iOS 27.1, *) { return Self.folds }
       return false
     }
+    // Protocol support only. hasWorkBar still decides whether this device can host items.
+    Function("hasWorkMenus") { () -> Bool in true }
     View(ChatWorkAnchor.self) {
       Events("onWorkPress", "onWorkReady")
       Prop("items") { (view: ChatWorkAnchor, items: [[String: String]]) in

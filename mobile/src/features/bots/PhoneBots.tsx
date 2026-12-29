@@ -8,7 +8,7 @@ import { isChatsPageChat } from "@/features/chat/unread";
 import { FacePage } from "@/features/face/FacePage";
 import { FACE_TOUCH } from "@/features/face/tokens";
 import type { AccessFor } from "@/features/home/briefActivity";
-import { CreateMenu } from "@/features/home/CreateMenu";
+import { useCreateMenu } from "@/features/home/CreateMenu";
 import { ROW_AVATAR, RosterLine, RosterPin, RosterPins, RosterThread, pinSize, rosterTime } from "@/features/home/RosterLayout";
 import { SidebarThread } from "@/features/home/SidebarThread";
 import { useSidebarBotActions } from "@/features/home/useSidebarBotActions";
@@ -19,7 +19,7 @@ import { BotAvatar, EmptyState, Field, IconButton, LinkBanner, space, T, Tap, us
 import { chatIdentity } from "../../../../desktop/src/shared/chatIdentity";
 import { toggleHidden } from "./menus";
 import { phoneRoster } from "./phoneRoster";
-import { RosterFilter, type RosterChoice } from "./RosterFilter";
+import { useRosterFilter, type RosterChoice } from "./RosterFilter";
 import { RosterHeading } from "./RosterHeading";
 import { useHiddenSections } from "./useHiddenSections";
 import { useFaceInsets } from "./FaceScroll";
@@ -193,14 +193,22 @@ export function PhoneBots({ bots, hiddenBots, sections = NO_SECTIONS, chats, acc
       </View>
     );
   };
+  const creation = useCreateMenu();
+  const filter = useRosterFilter({
+    active, title, choose, sections, hidden: visibility.hidden, restore: toggleSection,
+    editOrder: menu?.some(action => action.id === "order") ? editOrder : undefined,
+  });
+  const search = {
+    key: "search", label: query === null ? "Search bots" : "Close search", symbol: query === null ? "magnifyingglass" : "xmark",
+    run: () => setQuery(query === null ? "" : null),
+  };
   return (
     <FacePage title="" back={false} glassMenu scroll={false}
+      toolbar={[...(creation ? [creation.action] : []), search, filter.action]}
       actions={<>
-        <IconButton icon={query === null ? Search : X} variant="glass" size={FACE_TOUCH} label={query === null ? "Search bots" : "Close search"}
-          onPress={() => setQuery(query === null ? "" : null)} />
-        <RosterFilter active={active} title={title} choose={choose} sections={sections} hidden={visibility.hidden}
-          restore={toggleSection} editOrder={menu?.some(action => action.id === "order") ? editOrder : undefined} />
-        <CreateMenu />
+        <IconButton icon={query === null ? Search : X} variant="glass" size={FACE_TOUCH} label={search.label} onPress={search.run} />
+        {filter.button}
+        {creation?.button}
       </>}>
       {active !== "all" && <View style={{ ...insets, paddingBottom: 0, flexDirection: "row", alignItems: "center" }}>
         <T variant="headline" accessibilityRole="header" numberOfLines={1} style={{ flex: 1 }}>{title}</T>

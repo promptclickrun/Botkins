@@ -30,7 +30,7 @@ function load({ perms, params = {}, member, chats: own = chats }: { perms?: Perm
     "@/data/botLook": { lookOf: () => ({ head: "mallow", palette: "original" }), colorOf: () => "#ff8800" },
     "@/features/chat/navigate": { openChat: (id: string) => routes.push("chat " + id) },
     "@/features/face/tokens": { FACE_TOUCH: 44, useFaceType: () => ({ title: { at: () => ({}) }, label: {} }) },
-    "@/features/face/FacePage": { leaveFacePage: () => routes.push("back"), FacePage: ({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) => el("Page", { title }, actions, children) },
+    "@/features/face/FacePage": { leaveFacePage: () => routes.push("back"), FacePage: ({ title, actions, children, toolbar }: { title: string; actions?: ReactNode; children: ReactNode; toolbar?: unknown }) => el("Page", { title, toolbar }, actions, children) },
   };
   const flowKit = phoneModule("../src/features/workflows/flowKit", common);
   const AskBot = phoneModule("../src/features/workflows/AskBot", { ...common, "./flowKit": flowKit });
@@ -62,12 +62,15 @@ test("one list holds both engines, with no tabs, and a switch pauses the flow's 
 });
 
 test("a link with a bot opens the list on that bot's flows", async (t) => {
-  const { FlowsPage } = load({ params: { bot: "b" } });
+  const { FlowsPage, routes } = load({ params: { bot: "b" } });
   const screen = await mount(el(FlowsPage));
   t.after(screen.unmount);
   const rows = labels(screen.root.root).filter((l) => l.includes(". "));
   assert.equal(rows.length, 1);
   assert.match(rows[0]!, /^Handoff\./);
+  const [create] = screen.root.root.findByType("Page" as never).props.toolbar;
+  create.run();
+  assert.deepEqual(routes, [{ pathname: "/routine/[id]", params: { id: "new", botId: "b" } }]);
 });
 
 test("a role with only one of the two sees only those, and can't switch what it can't manage", async (t) => {
@@ -79,6 +82,7 @@ test("a role with only one of the two sees only those, and can't switch what it 
     assert.ok(rows.length && rows.every((l) => scope === "routines" ? !l.startsWith("Handoff") : l.startsWith(name)));
     assert.equal(screen.root.root.findAllByType("Switch" as never).length, 0);
     assert.ok(!labels(screen.root.root).includes("New flow"));
+    assert.equal(screen.root.root.findByType("Page" as never).props.toolbar, undefined);
   }
 });
 
