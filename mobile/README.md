@@ -86,6 +86,8 @@ The demo computer opens no outside connection by itself, with one exception: whe
 
 ### Shipping
 
+[Signed phone updates](ota/README.md) covers the optional iOS and Android update server, build settings and rollback procedure. Ordinary builds leave remote updates off.
+
 Set `TEAM_ID`, `ASC_KEY_ID`, and `ASC_ISSUER_ID` in your shell. Set `BOTKINS_BUILD` to the next build number. Install the Apple Distribution certificate and the provisioning profiles listed in `scripts/ExportOptions.plist`. Enable the existing App Group `group.app.botkins.mobile` on both `app.botkins.mobile.watchkitapp` and `app.botkins.mobile.watchkitapp.widgets`. Regenerate the Watch app profile and create the “Botkins Watch Widgets App Store” profile for its WidgetKit extension. After `npx expo prebuild --platform ios`, verify that BotkinsWatch embeds BotkinsWatchWidgets.appex. Run `sh scripts/testflight.sh` to build the app and upload it to TestFlight. The script includes the Live Activity images and selects the production push service.
 
 - **The relay:** `cd relay && npm test && npm run deploy` (Cloudflare, through Wrangler). It serves `https://relay.botkins.app`. Notifications also need the Worker's Apple push key and ids, set once as Worker secrets (`relay/README.md`, "Push notifications").

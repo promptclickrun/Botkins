@@ -1,0 +1,152 @@
+name: Signed phone updates
+run-name: Phone OTA ${{ inputs.operation }} ${{ inputs.platform }} ${{ inputs.channel }} ${{ inputs.percent }}% · ${{ inputs.target }}
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Publish a new beta, promote its exact content, expand a rollout, or roll back
+        type: choice
+        options: [publish, promote, expand, rollback]
+        required: true
+      platform:
+        type: choice
+        options: [ios, android]
+        required: true
+      channel:
+        type: choice
+        options: [beta, production]
+        required: true
+      fingerprint:
+        description: Approved native fingerprint (64 lowercase hex characters)
+        required: true
+      head:
+        description: Active digest from /state, or empty only for the first beta
+        required: true
+      target:
+        description: For promotion use the beta ID, expansion the live ID, rollback an earlier ID or embedded
+        required: false
+      percent:
+        description: Whole percent (1-100). Use 100 for beta and rollback.
+        type: number
+        required: true
+        default: 100
+      reviewed:
+        description: I reviewed the change, native compatibility, rollback safety and store policies
+        required: true
+        default: false
+        type: boolean
+
+# The entire static asset directory belongs to a deployment, across both platforms.
+concurrency:
+  group: botkins-updates-production
+  cancel-in-progress: false
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: mobile
+env:
+  OP: ${{ inputs.operation }}
+  PLATFORM: ${{ inputs.platform }}
+  CHANNEL: ${{ inputs.channel }}
+  TARGET: ${{ inputs.target }}
+  PERCENT: ${{ inputs.percent }}
+  FINGERPRINT: ${{ inputs.fingerprint }}
+  OTA_HEAD: ${{ inputs.head }}
+  EXPO_NO_TELEMETRY: '1'
+  WRANGLER_SEND_METRICS: 'false'
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main' && inputs.reviewed && vars.OTA_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, package-manager-cache: false }
+      - run: node --test ota/*.test.mjs
+      - if: inputs.operation == 'publish'
+        env:
+          BOTKINS_CARPLAY: ${{ vars.BOTKINS_CARPLAY }}
+        run: |
+          npm ci
+          npm run typecheck
+          BOTKINS_CARPLAY= node --import tsx --test --test-concurrency=2 "tests/*.test.ts"
+          npx --no-install expo export --platform "$PLATFORM" --output-dir dist
+      - run: node ota/cli.mjs prepare
+        env:
+          BOTKINS_CARPLAY: ${{ vars.BOTKINS_CARPLAY }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned
+          path: mobile/ota/generated/stage
+          if-no-files-found: error
+          retention-days: 2
+
+  sign:
+    needs: prepare
+    environment: phone-ota-sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 24, package-manager-cache: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: unsigned, path: mobile/ota/generated/stage }
+      # Node built-ins only. No npm, third-party code, downloaded scripts or Cloudflare credentials.
+      - run: node ota/cli.mjs sign
+        env:
+          OTA_PRIVATE_KEY: ${{ secrets.OTA_PRIVATE_KEY }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed
+          path: |
+            mobile/ota/generated/plan.json
+            mobile/ota/generated/public
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    needs: sign
+    environment: phone-ota-deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 24, package-manager-cache: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: signed, path: mobile/ota/generated }
+      - run: node ota/wrangler.mjs
+        env:
+          OTA_ACCOUNT_ID: ${{ vars.OTA_ACCOUNT_ID }}
+          OTA_RELEASES_ID: ${{ vars.OTA_RELEASES_ID }}
+          OTA_PREVIEW_ID: ${{ vars.OTA_PREVIEW_ID }}
+      - run: |
+          npm ci --prefix relay --ignore-scripts
+          node ota/cli.mjs verify
+          relay/node_modules/.bin/wrangler deploy --config ota/generated/wrangler.json --dry-run
+      - run: relay/node_modules/.bin/wrangler deploy --config ota/generated/wrangler.json
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.OTA_WORKER_TOKEN }}
+
+  activate:
+    needs: deploy
+    environment: phone-ota-activate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 24, package-manager-cache: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with: { name: signed, path: mobile/ota/generated }
+      - run: node ota/cli.mjs activate
+        env:
+          OTA_ACTIVATE_TOKEN: ${{ secrets.OTA_ACTIVATE_TOKEN }}

@@ -1,0 +1,76 @@
+# Signed phone updates
+
+Use this for small fixes to existing JavaScript and bundled resources on iOS and Android. Builds without `BOTKINS_OTA_CHANNEL` keep remote updates off. Existing installs need a compatible store build to participate. Desktop updates, the relay, Watch apps and extensions ship separately.
+
+## Decide whether to ship a new binary
+
+- Use the stores for native code or dependencies, permissions, entitlements, SDK changes, app configuration, signing changes and new capabilities. Keep downloaded fixes compatible with older paired computers, the embedded app and its data. An irreversible migration prevents a safe rollback.
+- Review [Apple 2.5.2](https://developer.apple.com/app-store/review/guidelines/#software-requirements) before each release. Downloaded code must not introduce or change features or functionality. [Google Play's device and network abuse rules](https://support.google.com/googleplay/android-developer/answer/16559646) restrict app self-updates and downloaded executable code. Interpreted code must still comply with all policies. Never deliver native executables here. Use store review whenever the scope or the applicable runtime exception is uncertain.
+- `native.mjs` combines Expo's platform fingerprint with the lockfile, config, plugins, local modules, app resources, iOS targets and the pinned certificate. It ignores generated projects and normalizes build numbers, team and channel. The lockfile check is deliberately conservative. A mismatch stops publishing, even if a dependency change looks harmless. Investigate differences across machines before rebuilding. Never copy an old hash over a new one.
+
+## Prepare once
+
+Run commands from `mobile/` on Node 24. Keep the workflow disabled until all gates are in place.
+
+1. Assign a signing custodian and a recovery owner. On a trusted offline machine, create a dedicated self-signed RSA certificate for Expo code signing (at least 2048 bits, digital signature and code signing usages). Follow the [Expo signing guide](https://docs.expo.dev/eas-update/code-signing/). Store the private PEM in the organization's restricted vault, keep an encrypted recovery copy and test recovery. Review its public fingerprint independently. Commit **only the public certificate** as `ota/certificate.crt`. Never use a test identity, store signing key or relay secret. Plan a new binary and a reviewed history migration before the certificate expires or changes.
+2. Protect main and the workflow, signing scripts and baseline files with code review. In GitHub Settings → Environments create the three environments below. Limit each to protected main, require independent reviewers, and prevent self-review and bypass. Keep secrets environment-specific. If these controls are unavailable leave the workflow off.
+3. In Cloudflare use the existing `botkins-updates` Worker, `updates.botkins.app` and its `OTA_RELEASES` binding. Set three variables in `phone-ota-deploy` and in the local bootstrap environment. Use the existing account ID for `OTA_ACCOUNT_ID`, the `botkins-ota-releases` namespace ID for `OTA_RELEASES_ID` and the `botkins-ota-preview` ID for `OTA_PREVIEW_ID`. [The config generator](wrangler.mjs) checks all three against a pinned digest. Keep preview URLs off. Keep the domain attached in the dashboard. Wrangler uses the existing pinned installation under `relay/` with the **OTA config**.
+4. Check any existing CI token's scope before reuse. Otherwise use the Worker's external CI/CD account API token option. Limit it to [Editor on this single Worker](https://developers.cloudflare.com/workers/authorization/workers/). No account-wide Workers role, DNS, zone route edits, direct KV API or R2 access is needed. Keep API tokens out of builds and local project files.
+
+| Protected GitHub environment | Secret | Value and purpose |
+| --- | --- | --- |
+| `phone-ota-sign` | `OTA_PRIVATE_KEY` | Dedicated PEM from the custodian. The signing step uses only Node built-ins and verifies its own signatures. |
+| `phone-ota-deploy` | `OTA_WORKER_TOKEN` | Scoped deploy token. Passed only to Wrangler. |
+| `phone-ota-activate` | `OTA_ACTIVATE_TOKEN` | Independent random bearer value with at least 32 bytes of entropy. Set the same value as a **production Worker secret** in Cloudflare. Keep it out of previews. |
+
+Only the public key is packaged in the Worker. A deployer controls the server and its bindings, so review Worker changes as privileged code. The native signature check remains essential even with approval gates. Never put secret values in issue text, command arguments, artifacts, logs or chat.
+
+### Empty server
+
+Only with explicit deployment approval, from a clean reviewed checkout, verify both namespaces are empty and the domain still serves the placeholder. Prepare the first deployment locally.
+
+```sh
+npm ci --prefix relay --ignore-scripts
+node ota/cli.mjs bootstrap --empty-local-directory
+node ota/wrangler.mjs
+relay/node_modules/.bin/wrangler deploy --config ota/generated/wrangler.json --dry-run
+```
+
+Inspect the bindings, empty history and pinned key. For the approved initial deployment only, supply the scoped token via a secure environment and run the last command without `--dry-run`. Confirm [state](https://updates.botkins.app/state) has null active and deployed values, and `/history.json` contains an empty array. Never bootstrap over an existing release. No KV seed is needed. Preview KV stays separate and the preview handler refuses production channels and activation.
+
+### Native builds
+
+1. Run `npm ci`. Set the same `BOTKINS_CARPLAY` build flag on the native builder and in GitHub repository variables. Use a clean native project. Set `BOTKINS_OTA_CHANNEL=beta` or `production` explicitly on the existing release scripts. **The TestFlight script uploads.** For local verification without uploading, run the following for one platform at a time in a clean scratch checkout with the usual release environment.
+
+   ```sh
+   platform=ios  # or android
+   export BOTKINS_OTA_CHANNEL=beta
+   BOTKINS_OTA_RUNTIME="$(node ota/native.mjs "$platform")" || exit 1
+   export BOTKINS_OTA_RUNTIME
+   npx --no-install expo prebuild --no-install --platform "$platform"
+   ```
+
+2. Verify the built Expo.plist or Android manifest and resources contain the correct platform, channel, runtime, public certificate, signature metadata and URL. Test a release build on each platform. A beta binary stays on beta. Submit the production-channel binary to the stores, even when it passes through internal testing first.
+3. For a validated binary, review and copy its generated `.expo/<platform>-<channel>.json` into `ota/baselines/<platform>-<channel>-<fingerprint>.json` in a separate PR. Record the exact build and source revision with the review. The beta and production baselines for a platform must match on native inputs. A missing baseline blocks the operation. Only after approval set the repository variable `OTA_ENABLED` to `true`.
+
+## Release and recovery
+
+Open **Actions → Signed phone updates → Run workflow** on main. Review the source revision and rollback plan. Choose one platform, its approved fingerprint and the current active digest from `/state`. Use `empty` only for the first ever beta. Both platforms and all runtimes share one history. Wait for active and deployed to agree before the next operation.
+
+| Operation | Channel | Target | Percent |
+| --- | --- | --- | --- |
+| publish | beta | Leave blank. A fresh export must match the native baseline. | 100 |
+| promote | production | Current compatible beta update UUID from the signing log. Reuses its exact content. | Start small, e.g. 5 |
+| expand | production | Current production UUID. The update and cohorts keep their identity. | Increase up to 100 |
+| rollback | affected channel | Earlier UUID on that same runtime and channel, or `embedded` | 100 |
+
+- Review the unsigned content digest, then approve signing. Review the new record digest, update ID and job inputs before approving deployment. The workflow retrieves the previous signed history and checks every asset before adding new content. Deployment stages a complete snapshot and keeps serving the prior selection. Review the staged digest before approving activation. The last job re-downloads and verifies the signed history and all assets, then requests activation of that exact revision. KV propagation is eventually consistent.
+- Keep an independent archive of the signed snapshot and approved head after each release. Do not prune old assets while clients can reference them. [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/) has a 25 MiB per-file limit and a 100,000-file limit on Paid. The packager stops at these limits. Monitor Workers CPU, requests, KV usage and Actions minutes and storage. Asset requests go directly to static hosting. The service needs no EAS Update subscription or R2 bucket.
+- On failure before activation, inspect `/state`. A staged successor can be verified and activated by rerunning the failed activation job for the same reviewed run. To discard an unactivated deployment, restore the last verified complete snapshot under deployment approval. If metadata is missing, investigate and restore from the trusted archive. Never guess the head or repoint KV to an older release.
+- For an active bad update, run **rollback**. Expo selects newer updates by time. A previous version is reissued with a new UUID and later timestamp, retaining its asset hashes. The embedded choice sends a signed `rollBackToEmbedded` directive with a fresh commit time. Check compatibility of stored data first. Setting `OTA_ENABLED=false` stops future workflow runs and does not recall installed code.
+
+## Verification
+
+Run `node --import tsx --test tests/ota.test.ts` for the configuration and [Expo Updates v1](https://docs.expo.dev/technical-specs/expo-updates-1/) tests. The Worker accepts the signed SDK 58 request format, checks the active edition and serves only an exact runtime match. A stable hash of the runtime and installation UUID selects the rollout group. Other installations keep the control release or receive no update. The Worker stores no installation IDs.
+
+Before production, test a fresh release build offline, then start online, let a signed beta download, quit and reopen. Check **Settings → About** for the channel, update ID and runtime suffix. Verify the cached version offline, an interrupted download, a corrupt asset and a mismatched runtime. Exercise both rollback paths, then test another newer update. Use isolated data and a disposable test identity for fault injection. The native SDK checks once on launch with zero network wait, keeps an embedded bundle and applies downloaded updates on a later launch. There is no polling or forced restart.

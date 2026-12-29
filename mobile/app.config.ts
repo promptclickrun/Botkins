@@ -3,7 +3,28 @@ import { version } from "./package.json";
 
 const remindersPermission = "Let Botkins find and manage reminders for the bots you allow in Device access. You confirm each deletion on this iPhone.";
 
+// Only the release scripts opt in. An ordinary build has no remote update endpoint.
+const channel = process.env.BOTKINS_OTA_CHANNEL;
+const runtime = process.env.BOTKINS_OTA_RUNTIME;
+if (channel && (!["beta", "production"].includes(channel) ||
+    !runtime || !new RegExp(`^botkins-(ios|android)-${channel}-[a-f0-9]{64}$`).test(runtime))) {
+  throw new Error("Generate the signed update runtime with ota/native.mjs before prebuild.");
+}
+
 const config: ExpoConfig = {
+  ...(channel ? {
+    runtimeVersion: runtime,
+    updates: {
+      enabled: true,
+      url: "https://updates.botkins.app/manifest",
+      requestHeaders: { "expo-channel-name": channel },
+      checkAutomatically: "ON_LOAD",
+      fallbackToCacheTimeout: 0,
+      useEmbeddedUpdate: true,
+      codeSigningCertificate: "./ota/certificate.crt",
+      codeSigningMetadata: { keyid: "main", alg: "rsa-v1_5-sha256" },
+    },
+  } : { updates: { enabled: false } }),
   name: "Botkins",
   slug: "botkins",
   version,
