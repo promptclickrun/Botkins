@@ -1,6 +1,21 @@
 import ExpoModulesCore
 import UIKit
 
+// The bar's props remain string dictionaries. Only a menu button carries JSON.
+private struct WorkMenuAction: Decodable {
+  struct Attributes: Decodable {
+    let disabled: Bool?
+    let destructive: Bool?
+    let hidden: Bool?
+  }
+  let id: String?
+  let title: String
+  let image: String?
+  let state: String?
+  let attributes: Attributes?
+  let subactions: [WorkMenuAction]?
+}
+
 // Attach to the navigation item containing this chat, never the key window. UIKit places these
 // items between status and tabs, honours the bar edge, and handles additional system overflow.
 final class ChatWorkAnchor: ExpoView {
@@ -117,7 +132,10 @@ final class ChatWorkAnchor: ExpoView {
     if !nav.isNavigationBarHidden, installed.count == items.count,
        shown(target.navigationItem).count == installed.count,
        zip(shown(target.navigationItem), installed).allSatisfy({ $0 === $1 }),
-       zip(rendered, items).allSatisfy({ $0["key"] == $1["key"] && $0["label"] == $1["label"] && $0["symbol"] == $1["symbol"] && $0["pinned"] == $1["pinned"] }) {
+       zip(rendered, items).allSatisfy({
+         $0["key"] == $1["key"] && $0["label"] == $1["label"] && $0["symbol"] == $1["symbol"]
+           && $0["pinned"] == $1["pinned"] && $0["menu"] == $1["menu"]
+       }) {
       UIView.performWithoutAnimation {
         for (index, item) in installed.enumerated() {
           let info = items[index]
@@ -136,11 +154,29 @@ final class ChatWorkAnchor: ExpoView {
     var pinned = [UIBarButtonItem]()
     for (index, info) in items.enumerated() {
       guard let key = info["key"], let title = info["label"] else { continue }
-      let handler = UIAction(title: title, image: icon(for: info)) { [weak self] _ in
-        guard let self, self.ready, self.window != nil, self.items.contains(where: { $0["key"] == key }) else { return }
-        self.onWorkPress(["key": key])
+      let item: UIBarButtonItem
+      if let source = info["menu"] {
+        // With no primary action, UIKit opens the menu on a tap, including in overflow.
+        item = UIBarButtonItem(title: title, image: icon(for: info), primaryAction: nil, menu: nil)
+        let menu = workMenu(source) { [weak self, weak item] id in
+          // UIKit may still be dismissing an older menu after a navigation or permission change.
+          guard let self, let item, self.ready, self.window != nil, let owner = self.owner,
+                self.navigation?.topViewController === owner,
+                self.shown(owner.navigationItem).contains(where: { $0 === item }),
+                self.items.contains(where: { $0["key"] == key && $0["menu"] == source }) else { return }
+          self.onWorkPress(["key": id])
+        }
+        // A broken payload must leave the page controls available, never fire a parent key.
+        guard let menu else { detach(); return }
+        item.menu = menu
+      } else {
+        let handler = UIAction(title: title, image: icon(for: info)) { [weak self] _ in
+          guard let self, self.ready, self.window != nil,
+                self.items.contains(where: { $0["key"] == key && $0["menu"] == nil }) else { return }
+          self.onWorkPress(["key": key])
+        }
+        item = UIBarButtonItem(primaryAction: handler)
       }
-      let item = UIBarButtonItem(primaryAction: handler)
       item.axisBehavior = .verticalPreferred
       item.accessibilityLabel = title
       item.accessibilityHint = info["hint"]
@@ -170,6 +206,31 @@ final class ChatWorkAnchor: ExpoView {
     target.navigationItem.pinnedTrailingGroup = pinned.isEmpty ? priorPinned : UIBarButtonItemGroup(barButtonItems: pinned, representativeItem: nil)
     nav.setNavigationBarHidden(false, animated: false)
     report(!buttons.isEmpty && !nav.isNavigationBarHidden)
+  }
+
+  private func workMenu(_ source: String, pick: @escaping (String) -> Void) -> UIMenu? {
+    guard let actions = try? JSONDecoder().decode([WorkMenuAction].self, from: Data(source.utf8)) else { return nil }
+    func element(_ action: WorkMenuAction) -> UIMenuElement? {
+      guard !action.title.isEmpty, action.attributes?.hidden != true else { return nil }
+      let image = action.image.flatMap { UIImage(systemName: $0) }
+      let destructive = action.attributes?.destructive == true
+      let disabled = action.attributes?.disabled == true
+      if let subactions = action.subactions, !disabled {
+        let children = subactions.compactMap(element)
+        guard !children.isEmpty else { return nil }
+        return UIMenu(title: action.title, image: image, options: destructive ? .destructive : [], children: children)
+      }
+      var attributes: UIMenuElement.Attributes = []
+      if destructive { attributes.insert(.destructive) }
+      if disabled { attributes.insert(.disabled) }
+      let id = action.id ?? ""
+      guard disabled || !id.isEmpty else { return nil }
+      return UIAction(title: action.title, image: image, attributes: attributes, state: action.state == "on" ? .on : .off) { _ in
+        if !disabled { pick(id) }
+      }
+    }
+    let children = actions.compactMap(element)
+    return children.isEmpty ? nil : UIMenu(children: children)
   }
 
   private func icon(for info: [String: String]) -> UIImage? {

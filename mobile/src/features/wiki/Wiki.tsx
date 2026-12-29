@@ -9,6 +9,7 @@ import type { WikiTree } from "@/link/types";
 import { useBots } from "@/state/hooks";
 import { api, attempt, startBotThread } from "@/state/link";
 import { showToast } from "@/state/store";
+import type { FaceAction } from "@/features/face/faceBar";
 import { FaceMenuButton } from "@/features/face/FaceMenuButton";
 import { Button, EmptyState, Group, HoldMenu, IconButton, IconTile, Label, Loading, Page, PlainRows, radius, Row, space, T, Tap, type TextPromptOptions, useTextPrompt, useTheme } from "@/ui";
 import { loadTree, useWikiTree } from "./data";
@@ -23,17 +24,34 @@ export default function Wiki() {
   const searching = query.trim().length > 0;
   const member = useMember();
   const canRead = useCan("wiki", "view");
+  const [toolbarInRail, setToolbarInRail] = useState(false);
+  const prompt = useTextPrompt();
   if (!canRead) return <Page destination leading={<FaceMenuButton variant="soft" />} title="Wiki"><EmptyState title="The wiki isn't shared with your role" /></Page>;
 
-  const actions = member ? undefined : (
+  const list = !member && tree ? sections(tree) : [];
+  const add: FaceAction = {
+    key: "add", label: "New page", symbol: "plus",
+    menu: list.length ? [...list.map((folder) => ({ id: "in:" + folder, title: folderName(folder) })), { id: "section", title: "New section…", image: "folder.badge.plus" }] : undefined,
+    run: (id) => {
+      if (!list.length) newPageIn("");
+      else if (id === "section") prompt.ask({ title: "New section", confirm: "Add", onSubmit: (name) => void attempt(api.createWikiFolder({ parent: "", name }), "Section added") });
+      else if (id.startsWith("in:") && list.includes(id.slice(3))) newPageIn(id.slice(3));
+    },
+  };
+  const toolbar = member ? [] : [add];
+  const canExport = !member && !!tree && hasPages(tree);
+  const share = () => exportWiki();
+  if (canExport) toolbar.unshift({ key: "export", label: "Export", symbol: "square.and.arrow.up", run: share });
+  const actions = member || toolbarInRail ? undefined : (
     <View style={{ flexDirection: "row", alignItems: "center" }}>
-      {!!tree && hasPages(tree) && <IconButton icon={Share} label="Export" size={44} onPress={() => exportWiki()} />}
-      <AddMenu tree={tree} />
+      {canExport && <IconButton icon={Share} label="Export" size={44} onPress={share} />}
+      <AddMenu action={add} />
     </View>
   );
   return (
-    <Page destination leading={<FaceMenuButton variant="soft" />} title="Wiki" actions={actions} viewKey={query}
+    <Page destination title="Wiki" leading={<FaceMenuButton variant="soft" toolbar={toolbar} onToolbarPlaced={setToolbarInRail} />} actions={actions} viewKey={query}
       pinned={tree && (hasPages(tree) || searching) && <SearchField value={query} onChange={setQuery} />} onRefresh={searching ? undefined : refresh} refreshing={refreshing}>
+      {!member && prompt.node}
       <PlainRows.Provider value>
       {searching ? <Results query={query.trim()} /> : !tree ? <Loading /> : member ? <Group>{tree.pages.map((page) => <Row key={page.path} title={page.title} subtitle={page.path} chevron onPress={() => openPage(page.path)} />)}</Group> : <Tree tree={tree} />}
       </PlainRows.Provider>
@@ -41,37 +59,21 @@ export default function Wiki() {
   );
 }
 
-function AddMenu({ tree }: { tree?: WikiTree }) {
+function AddMenu({ action }: { action: FaceAction }) {
   const { colors } = useTheme();
-  const prompt = useTextPrompt();
-  const list = tree ? sections(tree) : [];
   const button = (
-    <View accessible accessibilityRole="button" accessibilityLabel="New page" style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
+    <View accessible accessibilityRole="button" accessibilityLabel={action.label} style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}>
       <Plus size={24} color={colors.ink} strokeWidth={2.2} />
     </View>
   );
-  if (!list.length)
-    return (
-      <Tap onPress={() => newPageIn("")} feel="select" sink={0.9} accessibilityLabel="New page">
-        {button}
-      </Tap>
-    );
-  const newSection = () => prompt.ask({ title: "New section", confirm: "Add", onSubmit: (name) => void attempt(api.createWikiFolder({ parent: "", name }), "Section added") });
-  return (
-    <>
-      <MenuView
-        title="New page in"
-        actions={[...list.map((folder) => ({ id: "in:" + folder, title: folderName(folder) })), { id: "section", title: "New section…", image: "folder.badge.plus" }]}
-        onPressAction={({ nativeEvent }) => {
-          const id = nativeEvent.event;
-          if (id === "section") newSection();
-          else if (id.startsWith("in:")) newPageIn(id.slice(3));
-        }}
-      >
-        {button}
-      </MenuView>
-      {prompt.node}
-    </>
+  return action.menu ? (
+    <MenuView title="New page in" actions={action.menu} onPressAction={({ nativeEvent }) => action.run(nativeEvent.event)}>
+      {button}
+    </MenuView>
+  ) : (
+    <Tap onPress={() => action.run(action.key)} feel="select" sink={0.9} accessibilityLabel={action.label}>
+      {button}
+    </Tap>
   );
 }
 

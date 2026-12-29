@@ -89,7 +89,7 @@ export default function Chat() {
         <Label>What shows</Label>
         <Group>
           <Row title="Show name and role" subtitle="With the bot’s avatar in the chat header" toggled={prefs.showNameAndRole} onToggle={(showNameAndRole) => setChatPrefs({ showNameAndRole })} />
-          <Row title="Show recent threads" subtitle="Show up to 10 threads from the last 30 days under each bot in the menu." subtitleLines={0}
+          <Row title="Show recent threads" subtitle="Expand recent threads on Bots and in the chat menu. Each bot shows up to 10 from the last 30 days." subtitleLines={0}
             toggled={prefs.showRecentThreads} onToggle={(showRecentThreads) => setChatPrefs({ showRecentThreads })} />
           <Row title="Updates" subtitle="What a bot says while it works" toggled={prefs.updates} onToggle={(updates) => setChatPrefs({ updates })} />
           <Row title="Thinking" toggled={prefs.showThinking} onToggle={(showThinking) => setChatPrefs({ showThinking })} />

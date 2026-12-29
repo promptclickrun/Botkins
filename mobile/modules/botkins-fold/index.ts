@@ -27,6 +27,7 @@ export type NativeFold = {
 
 type Native = {
   hasWorkBar?(): boolean;
+  hasWorkMenus?(): boolean;
   available(): boolean;
   state(): Promise<NativeFold>;
   addListener(name: "changed", listener: (state: NativeFold) => void): EventSubscription;

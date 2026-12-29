@@ -243,7 +243,8 @@ A product decision made after the specification: on a Mac or Windows PC, the per
 
 ### Home
 
-- Home opens the current primary bot's Main chat by default. Honor a chosen Faces or Bots list in Settings → Appearance. A link or notification still opens its own destination. When the primary is unavailable, preserve the existing recovery and setup paths.
+- Phone Home opens Bots by default. Tablets and desktop open the primary bot’s Main chat by default. Respect the Home screen chosen in Settings → Appearance. A link or notification still opens its own destination. When the primary is unavailable, preserve the existing recovery and setup paths.
+- On phones, show large pinned avatars across the top. Put the primary first and leave the avatar free of rank badges. Use the bot’s name on both the pin and its expanded row. Show the remaining visible bots in the person’s order, each with an avatar, name, preview and activity time. When recent threads are enabled, tap the count to expand them beneath the bot. Keep previews visible in either state. Channels follows the same layout and stacks every visible agent’s avatar.
 - In Main, keep the bot list beside the conversation when there is room. On smaller screens let the person pull it in from the leading edge. Keep the selected chat, scroll position and draft when the window changes size. A fold or work panel takes precedence over an open list.
 
 #### Faces

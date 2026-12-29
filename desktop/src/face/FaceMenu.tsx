@@ -1,5 +1,5 @@
 // The same controls live beside a wide chat and in a dismissible drawer everywhere else.
-import { ArrowUpDown, ChevronRight, Eye, EyeOff, Hash, Info, LayoutGrid, ListFilter, PanelLeft, Pencil, Pin, Plus, Search, SlidersHorizontal, Smartphone, Star, Store, Workflow, type LucideIcon } from "lucide-react";
+import { ArrowUpDown, ChevronRight, Eye, EyeOff, Hash, Info, LayoutGrid, ListFilter, PanelLeft, Pencil, Pin, Plus, Search, SlidersHorizontal, Smartphone, Store, Workflow, type LucideIcon } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type Dispatch, type SetStateAction } from "react";
 import { BotAvatar } from "../Avatar";
 import { BrandIcon } from "../BrandIcon";
@@ -227,7 +227,7 @@ export default function FaceMenu({ state, roster, selected, actions, openChannel
                 <SidebarRow kind="bot" name={label} active={active} open={() => leave(() => openBot(bot))}
                   more={e => menu.show(e, bot.name, botOptions(bot))}
                   threads={rows && { collapsed, toggle: () => toggle(key) }}>
-                  <span className="bot-sidebar-face" aria-hidden="true"><BotAvatar bot={bot} size={32} />{primary && <Star size={14} fill="currentColor" />}</span>
+                  <span className="bot-sidebar-face" aria-hidden="true"><BotAvatar bot={bot} size={32} /></span>
                   <span className="bot-sidebar-label">{bot.name}<span>{label.slice(bot.name.trim().length)}</span></span>
                   {primary && <span className="visually-hidden">Primary bot</span>}
                   {!!count && <small className="face-num" aria-label={count + " waiting"}>{count}</small>}

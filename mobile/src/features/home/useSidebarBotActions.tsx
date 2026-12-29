@@ -11,7 +11,7 @@ import type { TapProps } from "@/ui/Tap";
 import type { AccessFor } from "./briefActivity";
 
 /** Keep the drawer and the docked list on the same editor as the Bots page. */
-export function useSidebarBotActions(bots: readonly Bot[], primary: string | undefined, close: () => void, access: AccessFor) {
+export function useSidebarBotActions(bots: readonly Bot[], primary: string | undefined, close: () => void, access: AccessFor, editOrder?: () => void) {
   const all = useBots();
   const sections = usePart("sections");
   const chats = useChats();
@@ -46,10 +46,10 @@ export function useSidebarBotActions(bots: readonly Bot[], primary: string | und
     const own = byHost.get(bot.hostId) ?? [];
     return (
       <BotMenuActions bot={bot} bots={own} primary={bot.id === primary} viewer={access(bot.id)} sections={sections}
-        hasUnread={unread.has(bot.id)} close={close} editOrder={canEdit ? () => run("order") : undefined}>
+        hasUnread={unread.has(bot.id)} close={close} editOrder={canEdit ? editOrder ?? (() => run("order")) : undefined}>
         {props => cloneElement(row, props)}
       </BotMenuActions>
     );
   };
-  return { menu, run, wrap };
+  return { menu, run, wrap, unread, listHome };
 }

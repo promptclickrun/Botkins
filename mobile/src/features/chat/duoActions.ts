@@ -15,6 +15,8 @@ export type BarButton<K extends string = WorkKey | ChatKey> = {
   /** The image takes the bar's ink, as a symbol does. */
   template?: "yes";
   hint?: string;
+  /** Encoded native menu choices. The anchor reports the chosen leaf's key. */
+  menu?: string;
 };
 
 export const callLabel = (active: boolean) => (active ? "End voice call" : "Start voice call");

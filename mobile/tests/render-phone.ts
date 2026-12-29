@@ -77,6 +77,7 @@ export function phoneModule(path: string, imports: Record<string, unknown>, plat
   mod.filename = file;
   mod.require = (name) => {
     if (Object.hasOwn(imports, name)) return imports[name];
+    if (name === "./tabletAtStart") return phoneModule("../src/state/tabletAtStart", { "react-native": imports["react-native"] ?? {} }, platform);
     // The way Home is the real one, on the test's own router.
     if (name === "@/features/face/navigation") return phoneModule("../src/features/face/navigation", { "expo-router": imports["expo-router"] ?? { router: {} }, "./FaceFlight": { flyHome: (go: () => void) => go() } }, platform);
     return SHARED[name]?.(imports) ?? fromFile(name);

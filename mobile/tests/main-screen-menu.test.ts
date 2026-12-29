@@ -12,6 +12,9 @@ const read = (file: string) => readFileSync(resolve(src, file), "utf8");
 test("the main screens show Menu however they were opened, and only they do", () => {
   const pages = ["features/bots/BotsPage.tsx", "features/channels/ChannelsPage.tsx", "features/workflows/Flows.tsx"];
   for (const file of pages) assert.match(read(file), /<FacePage title="(Bots|Channels|Flows)" back=\{false\}/, file);
+  const phone = "features/bots/PhoneBots.tsx";
+  assert.match(read(phone), /<FacePage title="" back=\{false\} glassMenu/);
+  pages.push(phone);
   for (const [file, title] of [["features/market/Market.tsx", "Marketplace"], ["features/wiki/Wiki.tsx", "Wiki"], ["features/settings/Settings.tsx", "Settings"]] as const) {
     assert.ok(read(file).includes(`<Page destination title="${title}" leading={<FaceMenuButton`) || read(file).includes(`<Page destination leading={<FaceMenuButton variant="soft" />} title="${title}"`), file);
     assert.equal(read(file).split(`title="${title}"`).length - 1, read(file).split("leading={<FaceMenuButton").length - 1, file + " in every state");
@@ -78,20 +81,27 @@ test("Menu is in the header, or in the Touch Bar once the system has put it ther
   await act(async () => screen.root.update(el(FaceMenuButton)));
   assert.equal(header().length, 1);
 
-  // Settings shares this rail. Its Close action only leaves the page after the system accepts it.
+  // Settings shares the bar. Its actions stay on the page until the system accepts them.
   let placed = false;
-  const close = { label: "Close settings", onPlaced: (on: boolean) => { placed = on; }, run: () => opened.push("closed") };
-  await act(async () => screen.root.update(el(FaceMenuButton, { close })));
+  const settings = {
+    toolbar: [
+      { key: "close", label: "Close settings", symbol: "xmark", run: () => opened.push("closed") },
+      { key: "search", label: "Search settings", symbol: "magnifyingglass", run: () => opened.push("search") },
+    ],
+    onToolbarPlaced: (on: boolean) => { placed = on; },
+  };
+  await act(async () => screen.root.update(el(FaceMenuButton, settings)));
   assert.equal(placed, false);
   shape = { hasWorkRail: true, viewport: { height: 678 } };
-  await act(async () => screen.root.update(el(FaceMenuButton, { close })));
-  assert.deepEqual(bar().actions.map((item: { key: string }) => item.key), ["close", "menu"]);
+  await act(async () => screen.root.update(el(FaceMenuButton, settings)));
+  assert.deepEqual(bar().actions.map((item: { key: string }) => item.key), ["close", "search", "menu"]);
   await act(async () => bar().onReady(false));
   assert.equal(placed, false);
   await act(async () => bar().onReady(true));
   assert.equal(placed, true);
+  await act(async () => bar().pick("search"));
   await act(async () => bar().pick("close"));
-  assert.deepEqual(opened.splice(0), ["closed"]);
+  assert.deepEqual(opened.splice(0), ["search", "closed"]);
   await act(async () => bar().onReady(false));
   assert.equal(placed, false);
 });

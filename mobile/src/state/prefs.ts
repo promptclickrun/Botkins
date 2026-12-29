@@ -1,6 +1,7 @@
 // Choices that belong to this phone, not to the computer: how the app looks and feels.
 import { keep, readKept } from "@/state/keep";
 import { preferenceWrites } from "./preferenceWrites";
+import { tabletAtStart } from "./tabletAtStart";
 import { create } from "zustand";
 import { type BackdropId, DEFAULT_BACKDROP, isBackdrop } from "@/ui/backdrops";
 import { type ThinkingStyle, thinkingStyleOf } from "../features/models/thinkingScene";
@@ -56,6 +57,8 @@ export type Prefs = {
   homeBot: string | null;
   /** Display order for each person and computer, or their unified view. */
   carouselOrders: Record<string, string[]>;
+  /** Section fingerprints for each computer and person on this phone. Independent of bots' own Hide flags. */
+  hiddenBotSections: string[];
   /** The order of the old Inbox's bots. Nothing reads it; it is kept because every save writes these choices whole. */
   inboxOrders: Record<string, string[]>;
   /** Local, viewer-scoped event fingerprints. Clearing an update never changes its source. */
@@ -96,7 +99,7 @@ export type Prefs = {
   primaries?: Record<string, KeptPrimary>;
 };
 export type PanelPin = { spaceId: string; panelId: string };
-const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "bands", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, homeScreen: "primary", avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, toldNotices: [], homeBot: null, carouselOrders: {}, inboxOrders: {}, inboxCleared: [], openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, watchPrimary: {}, carListens: true };
+const defaults: Prefs = { mode: "system", lightTheme: DEFAULT_THEME, darkTheme: DEFAULT_THEME, themePicked: false, backdrop: DEFAULT_BACKDROP, thinkingStyle: "bands", textSize: TEXT_SIZE_DEFAULT, textSizePicked: false, font: DEFAULT_FONT, fontPicked: false, controlSize: "regular", haptics: true, homeScreen: tabletAtStart ? "primary" : "bots", homeScreenPicked: false, avatarAnimations: DEFAULT_AVATAR_ANIMATIONS, todayOpen: true, toldNotices: [], homeBot: null, carouselOrders: {}, hiddenBotSections: [], inboxOrders: {}, inboxCleared: [], openSpaces: [], homePanels: [], computerOrder: [], primaryHost: null, chatChipOrder: [], taskFilters: [], taskSwimlanes: "none", unifiedHosts: false, excludedUnifiedHosts: [], settingsHost: null, agentMessages: "canvas", agentBubbleColor: "theme", threadsMenuMode: "auto-close", threadsMenuWidth: null, watchPrimary: {}, carListens: true };
 
 export const usePrefs = create<Prefs>(() => defaults);
 export const usePrefsReady = create<boolean>(() => false);
@@ -125,6 +128,10 @@ function fingerprints(value: unknown) {
 export function readPrefs(saved: Record<string, unknown>): Prefs {
   const dismissed = saved.inboxDismissed as Partial<NonNullable<Prefs["inboxDismissed"]>> | undefined;
   const mode = saved.mode ?? saved.appearance;
+  // Older builds stored Faces and later Main chat for everyone. Bots before
+  // the choice marker was introduced could only have been a deliberate pick.
+  const home = saved.homeScreen === "bots" && saved.homeScreenPicked !== false ? "bots"
+    : saved.homeScreenPicked === true && (saved.homeScreen === "primary" || saved.homeScreen === "faces") ? saved.homeScreen : undefined;
   // A saved size counts when the person picked it. Before that was recorded, the old default (16)
   // was saved for everyone, so only another size shows a choice was made.
   const savedSize = typeof saved.textSize === "number" && Number.isFinite(saved.textSize) ? Math.max(13, Math.min(20, Math.round(saved.textSize))) : null;
@@ -150,13 +157,13 @@ export function readPrefs(saved: Record<string, unknown>): Prefs {
     fontPicked: saved.fontPicked === true || (saved.fontPicked !== false && FONT_IDS.includes(saved.font as FontId) && saved.font !== OLD_DEFAULT_FONT),
     controlSize: CONTROL_SIZES.includes(saved.controlSize as Prefs["controlSize"]) ? (saved.controlSize as Prefs["controlSize"]) : defaults.controlSize,
     haptics: typeof saved.haptics === "boolean" ? saved.haptics : defaults.haptics,
-    // Older builds wrote "faces" for everybody. Keep the non-default list and explicit choices.
-    homeScreen: saved.homeScreen === "bots" ? "bots" : saved.homeScreenPicked === true && saved.homeScreen === "faces" ? "faces" : defaults.homeScreen,
-    homeScreenPicked: saved.homeScreenPicked === true,
+    homeScreen: home ?? defaults.homeScreen,
+    homeScreenPicked: home !== undefined,
     avatarAnimations: readAvatarAnimations(saved.avatarAnimations),
     todayOpen: typeof saved.todayOpen === "boolean" ? saved.todayOpen : defaults.todayOpen,
     toldNotices: Array.isArray(saved.toldNotices) ? saved.toldNotices.filter((key): key is string => typeof key === "string" && key.length <= 700).slice(-400) : defaults.toldNotices,
     carouselOrders: botOrders(saved.carouselOrders),
+    hiddenBotSections: fingerprints(saved.hiddenBotSections),
     inboxOrders: botOrders(saved.inboxOrders),
     inboxCleared: fingerprints(saved.inboxCleared),
     inboxDismissed: dismissed?.day === new Date().setHours(0, 0, 0, 0) && Array.isArray(dismissed.refs)
@@ -197,6 +204,9 @@ export async function loadPrefs() {
     const saved = await readKept(KEY);
     if (saved) {
       const kept = JSON.parse(saved) as Record<string, unknown>;
+      // A previous version could re-save a legacy Bots pick with a false marker.
+      // This version omits automatic Home values on disk.
+      if (kept.homeScreen === "bots" && kept.homeScreenPicked === false) kept.homeScreenPicked = true;
       const read = readPrefs(kept);
       others = Object.fromEntries(Object.entries(kept).filter(([key]) => !(key in read)));
       writes.hydrate(read);
@@ -215,7 +225,10 @@ export function onPrefsPatch(listener: PrefsPatchListener) {
     patchListeners.delete(listener);
   };
 }
-const writes = preferenceWrites(usePrefs, value => keep(KEY, JSON.stringify({ ...others, ...value })), (patch, before) => {
+// Don't turn a layout default into a saved choice when an unrelated setting changes.
+const writes = preferenceWrites(usePrefs, value => keep(KEY, JSON.stringify({
+  ...others, ...value, homeScreen: value.homeScreenPicked ? value.homeScreen : undefined,
+})), (patch, before) => {
   for (const listener of patchListeners) listener(patch, before);
 });
 export const setPrefs: typeof writes.write = writes.write;

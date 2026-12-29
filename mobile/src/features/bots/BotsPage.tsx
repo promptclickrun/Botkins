@@ -23,6 +23,8 @@ import { useApp } from "@/state/store";
 import { BotAvatar, Button, EmptyState, Field, IconButton, LinkBanner, Loading, space, T, Tap, useTextPrompt, useTheme } from "@/ui";
 import { type FaceActivity, faceColors } from "../../../../desktop/src/shared/face";
 import { attentionStatus } from "../../../../desktop/src/shared/faceAttention";
+import { useTablet } from "@/ui/useShape";
+import { PhoneBots } from "./PhoneBots";
 import { useFaceInsets } from "./FaceScroll";
 import { botHref, manageHref } from "./links";
 import { runSectionAction, sectionActions, toggleHidden } from "./menus";
@@ -35,6 +37,7 @@ const SEARCH_FROM = 6;
 const keyOf = (item: RosterItem) => item.key;
 
 export default function BotsPage() {
+  const phone = !useTablet();
   const all = useBots();
   const access = useWorkAccess();
   const { botHosts } = useWorkViewers();
@@ -62,6 +65,7 @@ export default function BotsPage() {
     router.setParams({ botMenu: undefined });
   }, [botMenu]);
   const editing = asked && canArrange;
+  const compact = phone && !editing && !showHidden;
 
   const visible = useMemo(() => visibleRoster(shown, access), [shown, access]);
   const hidden = useMemo(() => shown.filter((bot) => bot.hidden), [shown]);
@@ -69,11 +73,12 @@ export default function BotsPage() {
   // Read once for the list: thirty rows must not each go through every chat.
   const talk = useMemo(() => {
     const map = new Map<string, number>();
+    if (compact) return map;
     for (const chat of chats) {
       map.set(chat.botId, Math.max(map.get(chat.botId) ?? 0, chat.time));
     }
     return map;
-  }, [chats]);
+  }, [chats, compact]);
 
   // Rows keep one set of callbacks, which read the list as it is when they are pressed.
   const now = useRef({ shown, visible, groups, carry, access });
@@ -114,11 +119,22 @@ export default function BotsPage() {
     );
   };
   const insets = useFaceInsets();
+  // Keep the full editor (sections, moving and restoring bots) separate from the phone list.
+  if (compact) {
+    const reveal = () => { scrollToHidden.current = true; setShowHidden(true); };
+    return <PhoneBots bots={visible} hiddenBots={hidden} sections={sections} chats={chats} access={access} open={acts.open} editOrder={() => setEditing(true)}
+      empty={<Nobody canCreate={canCreate} searching={false} clear={() => {}} />} notice={<PrimaryNotice />}
+      hidden={hidden.length ? <HiddenRow count={hidden.length} open={false} toggle={reveal} /> : undefined} />;
+  }
+  const done = () => { setEditing(false); setShowHidden(false); setQuery(""); };
   return (
-    <FacePage title="Bots" back={false} scroll={false} actions={<>
-      {canArrange && all.length > 1 && <Button title={editing ? "Done" : "Edit order"} variant="ghost" size="sm" style={{ minHeight: 44 }} onPress={() => { setEditing(!editing); setQuery(""); }} />}
-      {canCreate && <IconButton icon={Plus} label="Create a bot" variant="soft" size={48} onPress={() => router.push("/bot/new")} />}
-    </>}>
+    <FacePage title="Bots" back={false} scroll={false}
+      toolbar={phone ? [{ key: "done", label: "Done", symbol: "checkmark", run: done }] : undefined}
+      actions={<>
+        {phone ? <Button title="Done" variant="ghost" size="sm" style={{ minHeight: 44 }} onPress={done} />
+          : canArrange && all.length > 1 && <Button title={editing ? "Done" : "Edit order"} variant="ghost" size="sm" style={{ minHeight: 44 }} onPress={() => { setEditing(!editing); setQuery(""); }} />}
+        {!phone && canCreate && <IconButton icon={Plus} label="Create a bot" variant="soft" size={48} onPress={() => router.push("/bot/new")} />}
+      </>}>
       <FlatList ref={list} data={items} keyExtractor={keyOf} renderItem={renderItem} extraData={[editing, talk]} style={{ flex: 1 }}
         onContentSizeChange={() => {
           if (!scrollToHidden.current || !showHidden || !hidden.length) return;
