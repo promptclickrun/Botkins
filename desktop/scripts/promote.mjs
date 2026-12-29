@@ -60,6 +60,13 @@ export const REQUIRED_CHECKS = [
 ];
 /** The other jobs. They tell what is wrong, and hold no promotion. */
 export const OTHER_CHECKS = [
+  // Phone OTA is separately gated. Host promotion must never publish, sign, or activate a phone update.
+  ["mobile-ota-fingerprint.yml", "native"],
+  ["mobile-ota-fingerprint.yml", "publisher"],
+  ["mobile-ota.yml", "prepare"],
+  ["mobile-ota.yml", "sign"],
+  ["mobile-ota.yml", "deploy"],
+  ["mobile-ota.yml", "activate"],
   ["rust.yml", "The Rust host beside the JavaScript host"],
   ["terminal-macos.yml", "Build the release for macOS"],
   ["terminal-macos.yml", "Install, use, restart and uninstall"],
