@@ -58,9 +58,8 @@ try {
   for (let n = 1; n <= tries; n++) {
     // Each on a start of its own: a workspace that dies again and again is started later each time.
     if (n > 1) page = await launch();
-    await page.getByRole("button", { name: /^Ada, Helper, / }).click({ timeout: 60000 });
-    const box = page.getByLabel("Message", { exact: true });
-    await box.waitFor();
+    const box = page.locator(".face-chat[data-home]").getByLabel("Message", { exact: true });
+    await box.waitFor({ timeout: 60000 });
     const text = `Try number ${n}.`;
     const before = processes().workspace;
     // Every other one dies just after the message was sent, with the answer still to come.
