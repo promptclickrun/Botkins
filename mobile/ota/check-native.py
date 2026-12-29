@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import plistlib
 import ssl
+import subprocess
 import sys
 from xml.etree import ElementTree
 
@@ -20,6 +21,7 @@ baseline = json.loads(Path(f".expo/{platform}-{channel}.json").read_text())
 require(baseline["platform"] == platform and baseline["channel"] == channel, "baseline")
 expected = f"botkins-{platform}-{channel}-{baseline['fingerprint']}"
 if platform == "ios":
+    subprocess.run(["node", "ota/native.mjs", "ios", "--verify"], check=True)
     config = plistlib.loads(Path("ios/Botkins/Supporting/Expo.plist").read_bytes())
     require(config["EXUpdatesEnabled"] is True and config.get("EXUpdatesHasEmbeddedUpdate", True) is True, "fallback")
     require(config["EXUpdatesCheckOnLaunch"] == "ALWAYS" and config["EXUpdatesLaunchWaitMs"] == 0, "launch policy")

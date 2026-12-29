@@ -10,7 +10,7 @@ Use this for small fixes to existing JavaScript and bundled resources on iOS and
 
 ## Prepare once
 
-Run commands from `mobile/` with Node 24 and Python 3. Keep the workflow disabled until all gates are in place.
+Run commands from `mobile/` with Node 24 and Python 3. Rendering the Apple widgets also requires macOS, Xcode, Pillow and NumPy. Keep the workflow disabled until all gates are in place.
 
 1. Assign a signing custodian and a recovery owner. On a trusted offline machine, create a dedicated self-signed RSA certificate for Expo code signing (at least 2048 bits, digital signature and code signing usages). Follow the [Expo signing guide](https://docs.expo.dev/eas-update/code-signing/). Store the private PEM in the organization's restricted vault, keep an encrypted recovery copy and test recovery. Review its public fingerprint independently. Commit **only the public certificate** as `ota/certificate.crt`. Never use a test identity, store signing key or relay secret. Choose an expiry covering the supported lifetime of these builds, for example five years. Record the expiry and owners in the vault. Set reminders 12, 6 and 3 months ahead. Begin rotation at the first reminder. A replacement trust root requires new binaries, new fingerprints and a reviewed history migration. Preserve the old signed history and assets throughout the transition. Do not overwrite the certificate in place and expect installed phones to trust it. On suspected compromise, freeze publishing and activation immediately, revoke access and expedite store builds with a new trust root.
 2. Protect main and the workflow, signing scripts and baseline files with code review. In GitHub Settings → Environments create the three environments below. Limit each to protected main, require independent reviewers, and prevent self-review and bypass. Keep secrets environment-specific. If these controls are unavailable leave the workflow off.
@@ -45,6 +45,7 @@ Inspect the bindings, empty history and pinned key. For the approved initial dep
    ```sh
    platform=ios  # or android
    export BOTKINS_OTA_CHANNEL=beta
+   if [ "$platform" = ios ]; then node scripts/build-widget-assets.mjs || exit 1; fi
    BOTKINS_OTA_RUNTIME="$(node ota/native.mjs "$platform")" || exit 1
    export BOTKINS_OTA_RUNTIME
    npx --no-install expo prebuild --no-install --platform "$platform"
@@ -53,6 +54,12 @@ Inspect the bindings, empty history and pinned key. For the approved initial dep
 
 2. Repeat for both channels. The release scripts check the generated project before archiving. Verify the built Expo.plist or Android manifest and resources contain the correct platform, channel, runtime, public certificate, signature metadata and URL. Test a release build on each platform. A beta binary stays on beta. Submit the production-channel binary to the stores, even when it passes through internal testing first.
 3. For a validated binary, review and copy its generated `.expo/<platform>-<channel>.json` into `ota/baselines/<platform>-<channel>-<fingerprint>.json` in a separate PR. Record the exact build and source revision with the review. The beta and production baselines for a platform must match on native inputs. A missing baseline blocks the operation. Only after approval set the repository variable `OTA_ENABLED` to `true`.
+
+### How the Apple fingerprint stays reproducible
+
+TestFlight exports the channel before running the widget generator. The Mac and the Linux publisher both fingerprint the Apple source files, including the generator, its Swift and Python helpers, the palette renderer, avatar SVGs, WebP layers, provider artwork, head mappings, Watch links and hand-written native targets. Only the generated widget PNGs, symbol SVGs and two generated Swift tables vary independently of this hash. Expo prebuild creates the Apple asset catalogs separately.
+
+The generator also records the local source and output digests in `.expo/ota-widgets.json`. After prebuild, `check-native.py ios` recalculates the runtime and verifies those exact local bytes before Xcode archives the app. A missing or stale record means the build must repeat the generation and prebuild steps. Keep the local record out of approved baselines. The phone compatibility CI check compares the Linux publisher with macOS after real widget rendering.
 
 ## Release and recovery
 

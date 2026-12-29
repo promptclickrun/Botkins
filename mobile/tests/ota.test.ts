@@ -1,5 +1,6 @@
 // Run the Worker and publisher tests in the usual phone CI shards as well as in release CI.
 import "../ota/ota.test.mjs";
+import "../ota/apple.test.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";

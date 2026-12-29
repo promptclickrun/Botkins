@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { appleDigests, verifyWidgetBuild } from './apple.mjs';
 import { verifier } from './releases.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -25,15 +26,15 @@ export async function fingerprint(platform) {
       hash.update(JSON.stringify([path, bytes.length])).update(bytes);
     }
     for (const path of ['app.config.ts', 'package-lock.json', 'ota/certificate.crt']) include(path);
-    for (const dir of ['modules', 'plugins', 'assets/fonts', 'assets/images', ...(platform === 'ios' ? ['targets'] : [])]) {
+    for (const dir of ['modules', 'plugins', 'assets/fonts', 'assets/images']) {
       for (const entry of readdirSync(resolve(root, dir), { recursive: true, withFileTypes: true })
         .filter(x => x.isFile()).map(x => resolve(x.parentPath, x.name).slice(root.length)).sort()) {
         if (/\/(build|\.gradle|\.cxx|Pods|node_modules)\/|\.DS_Store$/.test(entry)) continue;
         if (dir === 'modules' && entry.includes(platform === 'ios' ? '/android/' : '/ios/')) continue;
-        if (/^targets\/(watch|widgets|watch-widgets)\/Assets\.xcassets\//.test(entry)) continue;
         include(entry);
       }
     }
+    if (platform === 'ios') hash.update(appleDigests(root).sources);
     return hash.digest('hex');
   } finally {
     process.env = saved;
@@ -46,6 +47,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!['beta', 'production'].includes(channel)) throw Error('Choose beta or production.');
   const id = await fingerprint(platform);
   const runtime = `botkins-${platform}-${channel}-${id}`;
+  if (process.argv[3] === '--verify') {
+    if (runtime !== process.env.BOTKINS_OTA_RUNTIME) throw Error('Native inputs changed after fingerprinting.');
+    if (platform === 'ios') verifyWidgetBuild(root);
+    process.exit(0);
+  }
   mkdirSync('.expo', { recursive: true });
   writeFileSync(`.expo/${platform}-${channel}.json`, JSON.stringify({ platform, channel, fingerprint: id }, null, 2) + '\n');
   console.log(runtime);
