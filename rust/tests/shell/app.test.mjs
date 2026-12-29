@@ -76,6 +76,8 @@ test("the app on the Rust host, from the first message to the end", { timeout: 4
   await picture(page, "start");
   await say(page, "Good morning");
   await replies(page, "You said: Good morning");
+  assert.ok(model.asked.some(({ last, body }) => last.includes("Good morning") && body.model === MODEL && body.tools?.some((tool) => tool.function.name === "shell")), "the selected model received the native chat tools");
+  assert.deepEqual(readdirSync(root, { recursive: true }).filter((file) => /(^|[\\/])opencode(\.exe)?$/i.test(file)), [], "the first chat needed no OpenCode download");
   assert.equal(await page.locator("article.assistant strong").last().textContent(), "your garden", "the reply is drawn as Markdown");
   await picture(page, "reply");
 

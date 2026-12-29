@@ -167,12 +167,11 @@ jobs:
           npm run build
           node scripts/package-linux.mjs --only ${{ matrix.arch }} --unsigned
           ls -la release/*/linux
-      - name: Bring what the app needs of a desktop, and the engine that the harness is pinned to
+      - name: Bring what the app needs of a desktop
         if: ${{ !cancelled() }}
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends xvfb xauth dbus-x11 libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libxtst6 libnotify4 libsecret-1-0 libxkbcommon0 xdg-utils
-          echo "BOTKINS_TEST_ENGINE=$(node rust/tests/engine.mjs "$RUNNER_TEMP/engine")" >> "$GITHUB_ENV"
       # Chromium's sandbox stays on. Its helper is root's, as the README asks for where user namespaces are closed.
       - name: The desktop app from its tar.gz
         if: ${{ !cancelled() }}
