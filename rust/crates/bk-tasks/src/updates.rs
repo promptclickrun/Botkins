@@ -379,6 +379,11 @@ impl Tasks {
         let Some(ws) = self.ws() else { return };
         let ready = self.with(&ws, |cx| {
             let task = cx.find(task_id)?;
+            // A blocked stage can be made working synchronously by send.
+            // Its launcher commits and flushes the cursor after send returns.
+            if cx.owns(&task) && cx.me.is_starting(task_id) {
+                return None;
+            }
             let current = cx.active_task_chat(&task);
             if cx.closing() || !current.is_some_and(|(_, held)| Arc::ptr_eq(&held, turn)) || !can_steer(turn) {
                 return None;

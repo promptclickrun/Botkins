@@ -4,6 +4,24 @@ Every bot runs on the **Botkins harness**, on the Next engine. Since 0.18.3 the
 host is written in Rust (`rust/crates/bk-next`, see the [host guide](../../rust/README.md)), and there
 is no other harness or engine to choose.
 
+## How the current host finishes a turn
+
+A correction changes which work the native engine can start. It checks again when the
+person answers an approval and before it starts a pending call. A call already in flight
+can still finish. If a write might have succeeded, check the result before trying again.
+
+A wait can separate an answer from a later note. When work finishes, the host keeps
+the parts in order. It leaves progress in the work view. The chat can show live text
+while the host works out which parts belong to the answer. The terminal command,
+task handoff and pipeline stage can then use the complete reply. See
+[the Link contract](../../mobile/docs/link-contract.md#answer-parts).
+
+The [task outcome tests](../../rust/tests/task-outcomes/README.md) check delivery, access,
+tool results and effect counts on disposable workspaces. The optional experiments run
+only in the selected host process. They add no provider or mode to the app.
+
+## Historical reference
+
 The rest of this page describes the harnesses of the JavaScript host, which is frozen and is in no
 package after 0.18.2. It stays as the reference that the Rust host is compared with. **Botkins
 legacy** and **Pi** below are part of that host only.

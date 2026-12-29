@@ -359,7 +359,9 @@ fn full_disk_access() -> bool {
 }
 
 /// iMessage and Mail on this computer.
+#[derive(Clone)]
 pub struct MacTools {
+    change: Option<Arc<crate::mac_tools::Change>>,
     pub(crate) platform: String,
     launcher: Arc<dyn Launcher>,
     find_imsg: Arc<dyn Fn() -> Option<String> + Send + Sync>,
@@ -379,6 +381,7 @@ impl MacTools {
             })
         });
         Arc::new(Self {
+            change: None,
             platform: options.platform,
             launcher: options.launcher,
             find_imsg: options.find_imsg,
@@ -386,6 +389,19 @@ impl MacTools {
             imsg_status,
             now: options.now,
         })
+    }
+
+    pub(crate) fn with_change(&self, change: Arc<crate::mac_tools::Change>) -> Self {
+        Self { change: Some(change), ..self.clone() }
+    }
+
+    /// All mutating commands come here *after* any asynchronous preflight.
+    /// The command futures start their program before their first suspension.
+    async fn change<T>(&self, command: &Value, work: impl Future<Output = Result<T>>) -> Result<T> {
+        match &self.change {
+            Some(change) => change.launch(command, work).await,
+            None => work.await,
+        }
     }
 
     /// Both tools work only in Botkins on a Mac.
@@ -647,7 +663,7 @@ impl MacTools {
         command.extend(target.clone());
         command.extend(option("--text", text));
         command.push("--json".into());
-        let said = self.imsg(&command, Duration::from_secs(60)).await?;
+        let said = self.change(&json!(command), self.imsg(&command, Duration::from_secs(60))).await?;
         // The message is out by now, so an answer that can't be read is still a send.
         let result = one_result(&said);
         let mut out = Map::new();
@@ -701,7 +717,7 @@ impl MacTools {
         self.require_bridge(command).await?;
         let mut args = args;
         args.push("--json".into());
-        let said = self.imsg(&args, Duration::from_secs(60)).await?;
+        let said = self.change(&json!(args), self.imsg(&args, Duration::from_secs(60))).await?;
         Ok(one_result(&said))
     }
 
@@ -964,7 +980,8 @@ impl MacTools {
         if js::len(body) > MAIL_BODY_SEND_MAX {
             return fail(format!("A message may be up to {MAIL_BODY_SEND_MAX} characters."));
         }
-        self.mail(scripts::MAIL_SEND, &json!({"to": recipients, "cc": copied, "subject": subject, "body": body}), Duration::from_secs(60)).await?;
+        let input = json!({"to": recipients, "cc": copied, "subject": subject, "body": body});
+        self.change(&input, self.mail(scripts::MAIL_SEND, &input, Duration::from_secs(60))).await?;
         let mut out = Map::new();
         out.put("sent", true);
         out.put("to", recipients);
@@ -983,7 +1000,7 @@ impl MacTools {
         }
         let mut input = mail_target(args)?;
         input.put("read", if read.is_null() { Value::Bool(true) } else { read.clone() });
-        let answer = self.mail(scripts::MAIL_MARK, &input, Duration::from_secs(60)).await?;
+        let answer = self.change(&input, self.mail(scripts::MAIL_MARK, &input, Duration::from_secs(60))).await?;
         let mut out = Map::new();
         for key in ["id", "read"] {
             if answer.has(key) {

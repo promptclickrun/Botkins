@@ -134,6 +134,11 @@ jobs:
       - name: Install the phone app's packages
         working-directory: mobile
         run: npm ci --ignore-scripts
+      - name: Check complete answers, task evidence and effect counts
+        run: |
+          (cd desktop && node --test test/chat-timeline.test.mjs test/completion-position.test.mjs test/answer-timing.test.mjs test/window-push.test.mjs)
+          (cd mobile && node --import tsx --test tests/turn.test.ts tests/completion.test.ts tests/answer-timing.test.ts)
+          (cd rust && node --test tests/task-outcomes/*.test.mjs && node tests/task-outcomes/check-host.mjs)
       - name: Bring the engine that the harness is pinned to
         working-directory: rust
         run: echo "BOTKINS_TEST_ENGINE=$(node tests/engine.mjs "$RUNNER_TEMP/engine")" >> "$GITHUB_ENV"

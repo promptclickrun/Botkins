@@ -424,6 +424,11 @@ export type ChatExportOptions = { format?: ChatExportFormat; fork?: string; incl
 /** The agent a person picked for one message in a project chat, and the model for it ("project-chat-v1"). */
 export type MessageAgent = { botId: string; model?: ModelChoice };
 export type Message = TaskMessageFields & {
+  /** Host-assigned identity for multipart replies. Older hosts omit these. */
+  answerId?: string;
+  segmentId?: string;
+  /** Total visible segments, carried on the terminal part of a saved answer. */
+  answerPartCount?: number;
   /** In a project chat: a result card about a thread or a task of the project ("project-coordinator-v1"). */
   projectCard?: ProjectCard;
   /** In a project chat: the agent (and model) the person handed this message to. */
@@ -446,6 +451,8 @@ export type Message = TaskMessageFields & {
   /** Validated IANA time zone of the client device when the owner sent this message ("timezones-v1"). */
   tz?: string;
   interim?: boolean;
+  /** Adjacent parts of one reply from the same bot in the same run. */
+  answerGroup?: string;
   steeredRunId?: string;
   receipt?: boolean;
   answer?: { runId: string; requestId: string; kind: string; title: string; grouped?: true };

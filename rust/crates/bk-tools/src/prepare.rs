@@ -51,6 +51,33 @@ const ON_DEMAND_DEFAULTS: &[&str] = &[
     "wiki_search",
 ];
 
+/// A separate project-only experiment. The bridge advertises all four
+/// names and still supplies the complete definitions. Keep asking the
+/// person, showing a plan and reading memory on the direct path.
+const PROJECT_DEFAULTS: &[&str] = &["emote", "memory_save", "react", "subagent_run"];
+
+fn project_defaults(turn: &Turn, state: &State, task: &Task) -> bool {
+    if !bk_base::experiments::enabled("project-tools")
+        || state.settings().yes("codeMode")
+        || task.child_id.is_some()
+        || task.subagent
+        || task.recovering
+        || task.read_only_worker
+        || task.unattended
+        || turn.own_run.is_some()
+    {
+        return false;
+    }
+    let Some(run) = state.run(&turn.run_id) else { return false };
+    let held = turn.state();
+    let route = held.more.at("route");
+    route.yes("hosted")
+        && route.yes("coding")
+        && run.task_id.is_none()
+        && run.panel_id.is_none()
+        && !["scheduleId", "planTurn", "goalRevision", "proactive", "upkeep", "reaction", "inbox", "agent", "childOf"].iter().any(|key| run.extra.truthy(key))
+}
+
 fn compact_defaults(turn: &Turn, state: &State, task: &Task) -> bool {
     if task.plugin_tools.is_some() || tool_loading_for(state.settings(), HARNESS) != "deferred" {
         return false;
@@ -103,7 +130,7 @@ fn recent_candidates(state: &State, chat: &str, current: &Value) -> Vec<Value> {
 }
 
 /// Runs `with` over the turn's chat and run as a decision sees them.
-pub fn with_scene<T>(ws: &Arc<Workspace>, state: &State, turn: &Arc<Turn>, task: &Task, with: impl FnOnce(&Scene) -> T) -> T {
+pub fn with_scene<T>(ws: &Workspace, state: &State, turn: &Arc<Turn>, task: &Task, with: impl FnOnce(&Scene) -> T) -> T {
     let own = turn.own_run.as_ref().map(|run| run.lock().clone());
     let run = state.run(&turn.run_id).or(own.as_ref());
     turn.see(state, |chat| with(&Scene::new(ws, state, chat, run, task)))
@@ -137,49 +164,56 @@ fn guarded(tools: &Arc<Tools>, bot: &str, tool: Tool, shown: Value) -> Tool {
     let computer = tool.family == Some("computerUse") || name == "node_computer_task";
     let (counting, checking) = (tools.clone(), tools.clone());
     let bot = bot.to_owned();
-    tool.wrap({
-        let (name, bot) = (name.clone(), bot.clone());
-        move |used: Use, inner| {
-            let (tools, name, shown, bot) = (checking.clone(), name.clone(), shown.clone(), bot.clone());
-            Box::pin(async move {
-                let ws = used.ws.clone();
-                let blocked = {
-                    let state = ws.read();
-                    if state.run(&used.turn.run_id).is_some_and(|run| run.extra.truthy("inbox")) {
-                        ws.inbox().validate(&state, &used.turn)?;
+    let metadata = bk_base::experiments::enabled("operations").then(|| shown.clone());
+    let guarded = tool
+        .wrap({
+            let (name, bot) = (name.clone(), bot.clone());
+            move |used: Use, inner| {
+                let (tools, name, shown, bot) = (checking.clone(), name.clone(), shown.clone(), bot.clone());
+                Box::pin(async move {
+                    let ws = used.ws.clone();
+                    let blocked = {
+                        let state = ws.read();
+                        if state.run(&used.turn.run_id).is_some_and(|run| run.extra.truthy("inbox")) {
+                            ws.inbox().validate(&state, &used.turn)?;
+                        }
+                        let task = Task::of(&used.turn);
+                        let decision = with_scene(&ws, &state, &used.turn, &task, |scene| {
+                            evaluate(
+                                scene,
+                                &Reads { data: tools.data(), state: &state },
+                                &Ask { bot: &bot, tool_name: &name, tool: Some(&shown), catalog: None, allow_multi_execute_outer: true, listing: None },
+                            )
+                        });
+                        (!decision.allowed).then(|| {
+                            decision.reason.filter(|reason| !reason.is_empty()).unwrap_or_else(|| format!("Tool \"{name}\" is not allowed in this turn."))
+                        })
+                    };
+                    if let Some(reason) = blocked {
+                        return Err(Error::coded("DENIED", reason));
                     }
-                    let task = Task::of(&used.turn);
-                    let decision = with_scene(&ws, &state, &used.turn, &task, |scene| {
-                        evaluate(
-                            scene,
-                            &Reads { data: tools.data(), state: &state },
-                            &Ask { bot: &bot, tool_name: &name, tool: Some(&shown), catalog: None, allow_multi_execute_outer: true, listing: None },
-                        )
-                    });
-                    (!decision.allowed)
-                        .then(|| decision.reason.filter(|reason| !reason.is_empty()).unwrap_or_else(|| format!("Tool \"{name}\" is not allowed in this turn.")))
-                };
-                if let Some(reason) = blocked {
-                    return Err(Error::new(reason));
-                }
-                match ws.services.get::<dyn Automation>().filter(|_| computer) {
-                    Some(counted) => {
-                        let (args, who) = (used.args.clone(), json!({"botId": used.turn.speaking(), "chatId": used.turn.chat_id}));
-                        count_computer(&*counted, &name, &args, &who, inner(used)).await
+                    match ws.services.get::<dyn Automation>().filter(|_| computer) {
+                        Some(counted) => {
+                            let (args, who) = (used.args.clone(), json!({"botId": used.turn.speaking(), "chatId": used.turn.chat_id}));
+                            count_computer(&*counted, &name, &args, &who, inner(used)).await
+                        }
+                        None => inner(used).await,
                     }
-                    None => inner(used).await,
-                }
-            })
-        }
-    })
-    .wrap({
-        let (name, bot) = (name, bot);
-        move |used: Use, inner| {
-            // Usage accounting must never fail a tool call.
-            counting.record_tool_usage(&bot, &name, now_ms());
-            inner(used)
-        }
-    })
+                })
+            }
+        })
+        .wrap({
+            let (name, bot) = (name, bot);
+            move |used: Use, inner| {
+                // Usage accounting must never fail a tool call.
+                counting.record_tool_usage(&bot, &name, now_ms());
+                inner(used)
+            }
+        });
+    match metadata {
+        Some(shown) => crate::operations::observe(guarded, &shown),
+        None => guarded,
+    }
 }
 
 /// Runs a computer driver's tool and counts what came of it. The driver answers with JSON as text: the outcome is read
@@ -243,6 +277,22 @@ impl ToolPolicy {
 }
 
 impl Policy for ToolPolicy {
+    fn independent_read(&self, tool: &Tool) -> bool {
+        // A hint from an external tool, without a trusted effect
+        // declaration, is insufficient. Modal and staged calls stay ordered.
+        tool.read_only == Some(true) && crate::bridge::independent_read(tool)
+    }
+
+    fn authority_for(&self, ws: &Workspace, state: &State, turn: &Arc<Turn>) -> Value {
+        let task = Task::of(turn);
+        let listing =
+            with_scene(ws, state, turn, &task, |scene| crate::decide::listing_policies(scene, &Reads { data: self.tools.data(), state }, &turn.bot_id));
+        let scopes = listing.scopes.into_iter().map(|s| (s.source, s.scope_id, s.map)).collect::<Vec<_>>();
+        let mut value = json!([listing.bot, listing.host, scopes, task.plugin_tools, task.read_only_worker, task.unattended, state.settings().at("macTools")]);
+        value.sort_all_objects();
+        value
+    }
+
     fn prepare(
         &self,
         ws: &Arc<Workspace>,
@@ -257,6 +307,8 @@ impl Policy for ToolPolicy {
         let state = ws.snapshot();
         let task = Task::of(turn);
         let compact = compact_defaults(turn, &state, &task);
+        let project = if compact && project_defaults(turn, &state, &task) { PROJECT_DEFAULTS } else { &[] };
+        let on_demand = |name: &str| ON_DEMAND_DEFAULTS.contains(&name) || project.contains(&name);
         let direct: HashSet<&str> = servers.tools.iter().map(|tool| tool.name.as_str()).collect();
         let mut all = Vec::new();
         let (mut always, mut deferred) = (Vec::new(), Vec::new());
@@ -287,7 +339,7 @@ impl Policy for ToolPolicy {
                     Some("deferred") => false,
                     _ if pinned.contains(name) => true,
                     _ if decision == "deferred" => false,
-                    _ if compact && !server && ON_DEMAND_DEFAULTS.contains(&name.as_str()) => {
+                    _ if compact && !server && on_demand(name) => {
                         let family = family_for_tool(Some(name), Some(&shown), None);
                         resolve_bot_tool_setting(&listing.bot, name, &family, Some(&listing.host)).source != "default"
                     }
@@ -352,11 +404,23 @@ impl Policy for ToolPolicy {
         let items: Vec<Value> = families.into_iter().map(Value::String).collect();
         let exposed = direct_all(&always).into_iter().chain(bridge).collect();
         let named = if compact {
-            ON_DEMAND_DEFAULTS.iter().copied().filter(|name| deferred.iter().any(|tool| tool.name == *name)).collect::<Vec<_>>()
+            ON_DEMAND_DEFAULTS.iter().chain(project).copied().filter(|name| deferred.iter().any(|tool| tool.name == *name)).collect::<Vec<_>>()
         } else {
             Vec::new()
         };
         PreparedTools { mode: "bridge", always, deferred, exposed, deferred_line: deferred_prompt_line(&items, &unique, &named) }
+    }
+
+    fn suggest(&self, ws: &Arc<Workspace>, turn: &Arc<Turn>, candidates: &[Tool], prompt: &str) -> Option<Value> {
+        let name = crate::guidance::suggest(prompt, candidates.iter().map(|tool| tool.name.as_str()))?;
+        let tool = view(candidates.iter().find(|tool| tool.name == name)?);
+        // The preparation snapshot is a ceiling. Refresh permissions at
+        // dispatch as well as here, just before describing the match.
+        let decision = decide(&self.tools, ws, &ws.read(), turn, &turn.bot_id, name, Some(&tool), tool.text("family"), None);
+        if !matches!(decision, "always" | "deferred") {
+            return None;
+        }
+        crate::guidance::hint(&tool)
     }
 
     fn of(&self, ws: &Arc<Workspace>, state: &State, turn: &Arc<Turn>, bot: &str, tool: &str, family: Option<&str>) -> &'static str {

@@ -137,6 +137,7 @@ pub struct State {
     pub mcp_secrets: Vec<String>,
     pub unavailable: Vec<String>,
     pub mcp_resolved: Map<String, Value>,
+    pub(crate) native_catalog: native::Catalog,
     pub plan: Value,
     pub plan_set: bool,
     /// How many permission and question cards are open.
@@ -207,6 +208,7 @@ impl Session {
                 mcp_secrets: Vec::new(),
                 unavailable: Vec::new(),
                 mcp_resolved: Map::new(),
+                native_catalog: Default::default(),
                 plan: json!({"rows": [], "dependencies": []}),
                 plan_set: false,
                 open_cards: 0,
@@ -1259,6 +1261,7 @@ impl Session {
                 return Err(Failure::new("This conversation is already working."));
             }
         }
+        let queued_at = (params.message.get("measureOutcomes") == Some(&Value::Bool(true))).then(Instant::now);
         let _work = self.work.lock().await;
         let _busy = host.busy();
         let (sender, done) = oneshot::channel();
@@ -1278,7 +1281,13 @@ impl Session {
             state.live.last_turn.clone_from(&params.turn);
             state.used = Instant::now();
             state.parked = None;
-            let turn = Turn::new(&params.turn, stop.clone(), bk_base::now_ms().max(0) as u64, sender);
+            let mut turn = Turn::new(&params.turn, stop.clone(), bk_base::now_ms().max(0) as u64, sender);
+            turn.steers.revision = params.message.get("instructionRevision").and_then(Value::as_u64).unwrap_or_default();
+            if let Some(start) = queued_at {
+                turn.measure_from = Some(start);
+                let setup = bk_proto::outcome::Setup { queue_us: start.elapsed().as_micros() as u64, ..Default::default() };
+                turn.measurements = Some(Box::new(bk_proto::outcome::Measurements { setup: Some(setup), ..Default::default() }));
+            }
             state.live.turn = Some(turn);
         }
         let timer = params.timeout_ms.filter(|ms| *ms > 0).map(|ms| {
@@ -1325,6 +1334,7 @@ impl Session {
                 quiet.stop();
             }
             state.live.emit_usage(&ctx);
+            state.live.emit_measurements(&ctx);
             stopped |= state.stop_requested || stop.is_cancelled();
             let turn = state.live.turn.take();
             state.helper_routes.clear();
@@ -2605,7 +2615,7 @@ impl Session {
             .collect();
         let running = self.lock().engine.is_some();
         if list_tools && !wanted.is_empty() && self.host()?.rust_loop.is_some() {
-            let found = self.native_servers(&spec, &CancellationToken::new()).await;
+            let found = self.native_servers(&spec, None, &CancellationToken::new()).await;
             for view in &mut servers {
                 if let Some(server) = found.iter().find(|s| s.name == view.name) {
                     view.status = "connected".into();

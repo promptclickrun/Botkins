@@ -443,8 +443,18 @@ impl Asks {
                 }
             }
         };
+        // A permission for an obsolete action must never migrate to the new
+        // instruction. A genuine question is still useful after an addition.
+        let instruction = crate::Instruction::active().filter(|_| view.text("kind") != Some("question"));
+        let amended = async {
+            match &instruction {
+                Some(instruction) => instruction.withdrawn().await,
+                None => std::future::pending().await,
+            }
+        };
         let (answered, withdrawn) = tokio::select! {
             biased;
+            ()=amended=>(cancelled(),true),
             answered = &mut answer => (answered.unwrap_or_else(|_| cancelled()), false),
             () = cancel.cancelled() => (cancelled(), true),
             () = stopped.cancelled() => (cancelled(), true),
@@ -505,6 +515,7 @@ impl Asks {
         if !turn.is_live() || ws.is_closing() {
             return Ok(json!({"allow": false}));
         }
+        crate::Instruction::check_active().await?;
         if let Some(decided) = decide_send(ws, turn, &request) {
             return decided.await;
         }
@@ -513,6 +524,7 @@ impl Asks {
             Planned::Ask { view, then } => {
                 let call = request.text("toolCallId").map(str::to_owned);
                 let answer = self.always_ask(ws, Asking { call, ..asking(turn, view, cancel) }, "the tool's own rules have decided that it asks").await;
+                crate::Instruction::check_active().await?;
                 conclude(ws, turn, then, &answer, cancel)
             }
         }

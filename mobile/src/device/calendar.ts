@@ -1,13 +1,14 @@
 // Calendar tools, through expo-calendar's object API (SDK 58).
 import { type Access, accessOf, requireAccess } from "./access";
-import { type Args, checkArgs, DeviceError, isoLocal, limitOf, optBool, optNumber, optString, optWhen, reqString, reqWhen, spanOf } from "./args";
+import { type Args, checkArgs, DeviceError, optBool, optNumber, optString, optWhen, reqString, reqWhen, spanOf } from "./args";
 import { calendarModule, need } from "./native";
 import { argsOf } from "./tools";
-import { clip, compact, fit, fold } from "./shape";
+import { compact, fold } from "./shape";
+import { agenda, clearAgendas } from "./agenda";
+import type { RunContext } from "./run";
 
 type CalendarModule = NonNullable<ReturnType<typeof calendarModule>>;
 type Calendar = Awaited<ReturnType<CalendarModule["getCalendars"]>>[number];
-type CalendarEvent = Awaited<ReturnType<CalendarModule["listEvents"]>>[number];
 
 /** Reading needs full access; so does changing an event, which is found by reading. */
 export async function calendarAccess(): Promise<Access> {
@@ -23,7 +24,9 @@ export async function askCalendar(): Promise<Access> {
 
 async function ready() {
   const Calendar = need(calendarModule);
-  requireAccess("calendar", accessOf(await Calendar.getCalendarPermissions(false)));
+  const access = accessOf(await Calendar.getCalendarPermissions(false));
+  if (access.state !== "granted") clearAgendas();
+  requireAccess("calendar", access);
   return Calendar;
 }
 
@@ -33,32 +36,14 @@ async function eventCalendars(Calendar: CalendarModule) {
 
 /** A calendar by id, or by name (any case). */
 function findCalendar(calendars: Calendar[], wanted: string): Calendar | undefined {
-  return calendars.find((calendar) => calendar.id === wanted) ?? calendars.find((calendar) => fold(calendar.title) === fold(wanted));
+  const exact = calendars.find(calendar => calendar.id === wanted);
+  if (exact) return exact;
+  const named = calendars.filter(calendar => fold(calendar.title) === fold(wanted));
+  if (named.length > 1) throw new DeviceError("More than one calendar has that name. Check the account and choose a calendar by ID.");
+  return named[0];
 }
 
 const toDate = (value: string | Date | undefined | null) => (value ? new Date(value) : undefined);
-
-async function eventOf(event: CalendarEvent, calendars: Map<string, string>) {
-  let attendees: { name?: string; email?: string; status?: string }[] = [];
-  try {
-    attendees = (await event.getAttendees()).slice(0, 30).map((attendee) => compact({ name: clip(attendee.name, 120), email: clip(attendee.email, 200), status: attendee.status && attendee.status !== "unknown" ? String(attendee.status) : undefined }));
-  } catch {
-    // An event without attendees, or one the phone won't list them for.
-  }
-  return compact({
-    id: event.id,
-    title: clip(event.title, 300) ?? "(no title)",
-    start: isoLocal(toDate(event.startDate) ?? new Date(NaN)),
-    end: isoLocal(toDate(event.endDate) ?? new Date(NaN)),
-    allDay: event.allDay,
-    location: clip(event.location, 300),
-    notes: clip(event.notes, 1000),
-    url: clip(event.url, 500),
-    calendar: calendars.get(event.calendarId),
-    recurring: event.recurrenceRule ? true : undefined,
-    attendees,
-  });
-}
 
 async function list(raw: unknown) {
   checkArgs(raw, argsOf("phone_calendar_list"));
@@ -69,30 +54,14 @@ async function list(raw: unknown) {
   };
 }
 
-async function events(raw: unknown) {
+async function events(raw: unknown, context: RunContext = {}) {
   const args = checkArgs(raw, argsOf("phone_calendar_events"));
-  const { start, end } = spanOf(reqWhen(args, "from"), reqWhen(args, "to"), 400);
-  const query = optString(args, "query", 200)?.trim();
   const only = optString(args, "calendar", 200)?.trim();
-  const limit = limitOf(args, 50, 200);
   const Calendar = await ready();
   const all = await eventCalendars(Calendar);
-  let chosen = all;
-  if (only) {
-    const calendar = findCalendar(all, only);
-    if (!calendar) throw new DeviceError("No calendar named " + JSON.stringify(only.slice(0, 80)) + ".");
-    chosen = [calendar];
-  }
-  if (!chosen.length) return { events: [] };
-  let found = await Calendar.listEvents(chosen.map((calendar) => calendar.id), start, end);
-  if (query) {
-    const words = fold(query);
-    found = found.filter((event) => [event.title, event.location, event.notes].some((text) => text && fold(text).includes(words)));
-  }
-  found.sort((a, b) => (toDate(a.startDate)?.getTime() ?? 0) - (toDate(b.startDate)?.getTime() ?? 0));
-  const names = new Map(all.map((calendar) => [calendar.id, calendar.title]));
-  const shown = await Promise.all(found.slice(0, limit).map((event) => eventOf(event, names)));
-  return fit({ events: shown, ...(found.length > limit && { more: found.length - limit }) }, "events");
+  const selected = only ? findCalendar(all, only) : undefined;
+  if (only && !selected) throw new DeviceError("No calendar named " + JSON.stringify(only.slice(0, 80)) + ".");
+  return agenda(Calendar, selected ? [selected] : all, args, context);
 }
 
 /** The fields an event takes, from a tool's arguments. */
@@ -135,6 +104,7 @@ async function create(raw: unknown) {
     }
   }
   if (!calendar.allowsModifications) throw new DeviceError("Events can't be added to " + JSON.stringify(calendar.title) + ".");
+  clearAgendas();
   const event = await calendar.createEvent({ ...fields, ...(alert !== undefined && { alarms: [{ relativeOffset: -Math.round(alert) }] }) });
   return { id: event.id, calendar: calendar.title };
 }
@@ -157,6 +127,7 @@ async function update(raw: unknown) {
   const start = fields.startDate ?? toDate(event.startDate);
   const end = fields.endDate ?? toDate(event.endDate);
   if (start && end && end.getTime() < start.getTime()) throw new DeviceError("The event would end before it starts.");
+  clearAgendas();
   await event.update(fields);
   return { id: event.id, updated: true };
 }
@@ -166,6 +137,7 @@ async function remove(raw: unknown) {
   const id = reqString(args, "id", 500);
   const Calendar = await ready();
   const event = await getEvent(Calendar, id);
+  clearAgendas();
   await event.delete();
   return { id, deleted: true };
 }

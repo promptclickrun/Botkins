@@ -366,10 +366,10 @@ impl ChannelManager {
         if run.extra.at("channelNotifications").is_array() {
             return None;
         }
-        let reply = (0..chat.messages.len())
-            .rev()
-            .filter_map(|at| chat.messages.get(at))
-            .find(|message| message.run_id.as_deref() == Some(run_id) && message.role != "user" && message.interim != Some(true));
+        let at = chat
+            .messages
+            .rposition_filed(run_id, |message| message.run_id.as_deref() == Some(run_id) && message.role != "user" && message.interim != Some(true));
+        let reply = at.and_then(|index| chat.messages.get(index));
         let bot = reply.and_then(|message| message.bot_id.clone()).unwrap_or_else(|| chat.bot_id.clone());
         if !self.notify_allowed(state, &bot) {
             return Some(RoutineNotice { marker: targets.iter().map(|target| skipped(target, "quiet")).collect(), send: None });
@@ -390,7 +390,8 @@ impl ChannelManager {
                 if detail.is_empty() { "Open Botkins for details.".to_owned() } else { detail }
             )
         } else {
-            let said = js::trim(reply.and_then(|message| message.text.as_deref()).unwrap_or_default()).to_owned();
+            let text = at.and_then(|index| bk_core::rules::answer_at(chat, index)).map(|answer| answer.text).unwrap_or_default();
+            let said = js::trim(&text).to_owned();
             if said.is_empty() { "Finished.".to_owned() } else { said }
         };
         Some(RoutineNotice { marker: Vec::new(), send: Some((title, body, targets.clone())) })

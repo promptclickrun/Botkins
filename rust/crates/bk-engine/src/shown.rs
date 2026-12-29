@@ -195,6 +195,9 @@ impl TurnEngine {
     /// theirs.
     pub fn run_shown(&self, ws: &Workspace, run: &Run) -> Value {
         let mut shown = bk_talk::activity::visible_activity(run);
+        for name in crate::PRIVATE_RUN_FIELDS {
+            shown.drop_field(name);
+        }
         shown.drop_field("recovery");
         shown.drop_field(crate::cut_off::OPEN_CALLS);
         shown.drop_field(bk_core::BACKGROUND_JOBS);

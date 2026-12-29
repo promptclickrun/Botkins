@@ -19,6 +19,10 @@ use std::{path::Path, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 fn open(root: &Path) -> anyhow::Result<(Arc<Workspace>, Installed)> {
+    with_projects(root, Default::default())
+}
+
+fn with_projects(root: &Path, others: bk_projects::others::Others) -> anyhow::Result<(Arc<Workspace>, Installed)> {
     let ws = Workspace::open(Opening {
         dir: root.join("data"),
         version: "test".into(),
@@ -31,7 +35,7 @@ fn open(root: &Path) -> anyhow::Result<(Arc<Workspace>, Installed)> {
         &ws,
         &mut registry,
         Bindings {
-            others: Default::default(),
+            others,
             links: Default::default(),
             ports: Default::default(),
             folders: Folders::new(root.to_owned(), "linux", Some(Vec::new())),
@@ -126,5 +130,107 @@ async fn a_workflow_move_that_a_gate_refuses_is_refused() -> anyhow::Result<()> 
     let refused = board.move_to(&ws, &id, "done", "", &Value::Null).await.expect_err("a gate only its own people decide");
     assert_eq!(refused.message(), "Only the owner or someone this gate waits on can decide it.");
     assert_eq!(ws.read().docs(Docs::Tasks)[0]["status"], "review");
+    Ok(())
+}
+
+/// Cross the real board, project coordinator, worktree and launch boundaries.
+/// Only the slow setup command and inference are replaced.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stage_uses_the_latest_instructions_after_approved_worktree_setup() -> anyhow::Result<()> {
+    use bk_core::{BoxFuture, Engine, Sent};
+    use bk_projects::others::{Others, SetupRan, Supervisor};
+    use std::{process::Command, sync::Mutex, time::Duration};
+    use tokio::sync::Notify;
+
+    #[derive(Default)]
+    struct Controlled {
+        entered: Notify,
+        release: Arc<Notify>,
+        commands: Mutex<Vec<String>>,
+        prompts: Mutex<Vec<String>>,
+    }
+
+    impl Supervisor for Controlled {
+        fn run(&self, command: &str, _: &Path, _: &[(String, String)], _: &bk_base::Map) -> Option<BoxFuture<bk_base::Result<SetupRan>>> {
+            self.commands.lock().unwrap().push(command.to_owned());
+            let hold = command == "first";
+            if hold {
+                self.entered.notify_one()
+            }
+            let release = self.release.clone();
+            Some(Box::pin(async move {
+                if hold {
+                    release.notified().await
+                }
+                Ok(SetupRan::default())
+            }))
+        }
+    }
+
+    impl Engine for Controlled {
+        fn send(&self, ws: &Arc<Workspace>, chat: &str, text: &str, options: bk_base::Map) -> bk_base::Result<Sent> {
+            assert_eq!(options.text("pipelineStageId"), Some("build"));
+            let state = ws.read();
+            let task = state.doc(Docs::Tasks, options.text("taskId").unwrap()).unwrap();
+            assert_eq!(task.text("threadChatId"), Some(chat));
+            assert_eq!(task.text("status"), Some("working"));
+            self.prompts.lock().unwrap().push(text.to_owned());
+            Ok(Sent::default())
+        }
+    }
+
+    for stop in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let checkout = dir.path().join("project");
+        std::fs::create_dir_all(checkout.join(".botkins"))?;
+        std::fs::write(checkout.join(".botkins/worktrees.json"), r#"{"setup":["first","second"]}"#)?;
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["add", "-A"],
+            &["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "test"],
+        ] {
+            assert!(Command::new("git").current_dir(&checkout).args(args).status()?.success())
+        }
+        let controlled = Arc::new(Controlled::default());
+        let (ws, installed) = with_projects(dir.path(), Others { supervisor: controlled.clone(), ..Default::default() })?;
+        ws.put_engine(controlled.clone());
+        ws.write().bots_mut().push(Bot { id: "pip".into(), name: "Pip".into(), ..Default::default() });
+        let project = call(&ws, "createProject", vec![json!({"name":"Demo","folder":checkout.to_string_lossy()})]).await?;
+        let setup = call(&ws, "projectJobSetup", vec![project.clone()]).await?;
+        call(&ws, "approveJobSetup", vec![project.clone(), Value::Null, setup["hash"].clone()]).await?;
+        call(&ws, "saveTask", vec![json!({"title":"Draft a release","botId":"pip","pipelineId":bk_tasks::pipeline_rules::SOFTWARE_PIPELINE_ID})]).await?;
+        let id = {
+            let mut state = ws.write();
+            let task = &mut state.docs_mut(Docs::Tasks)[0];
+            task["stageId"] = "build".into();
+            task["status"] = "ready".into();
+            task["projectId"] = project;
+            task["id"].as_str().unwrap().to_owned()
+        };
+        call(&ws, "startTask", vec![id.clone().into()]).await?;
+        tokio::time::timeout(Duration::from_secs(5), controlled.entered.notified()).await?;
+        for _ in 0..3 {
+            installed.tasks.tick();
+        }
+        assert!(controlled.prompts.lock().unwrap().is_empty());
+        if stop {
+            ws.write().docs_mut(Docs::Tasks)[0]["stoppedAt"] = bk_base::now_ms().into();
+        } else {
+            installed.tasks.interject(&id, &"Draft only, please".into(), &"person".into(), &"correction".into()).await?;
+        }
+        controlled.release.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while installed.tasks.is_starting(&id) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await?;
+        assert_eq!(controlled.commands.lock().unwrap().len(), if stop { 1 } else { 2 });
+        let prompts = controlled.prompts.lock().unwrap();
+        assert_eq!(prompts.len(), usize::from(!stop));
+        if !stop {
+            assert_eq!(prompts[0].matches("Draft only, please").count(), 1);
+        }
+    }
     Ok(())
 }

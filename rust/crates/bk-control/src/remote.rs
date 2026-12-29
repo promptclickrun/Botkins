@@ -874,6 +874,9 @@ impl Reading<'_, '_> {
         public.insert("hostName".into(), entry.host.at("name").clone());
         public.insert("working".into(), json!(working));
         public.insert("stream".into(), json!(stream));
+        if !stream.is_empty() {
+            public.insert("provisional".into(), json!(true));
+        }
         if let Some(intent) = intent {
             public.insert("intent".into(), intent);
         }

@@ -190,7 +190,7 @@ fn words(message: &mut Value) -> Option<&mut Value> {
 pub(super) struct Decoder {
     sse: Sse,
     model: Option<String>,
-    usage: Value,
+    pub(super) usage: Value,
     active: Option<Value>,
     arguments: String,
     items: Vec<Value>,

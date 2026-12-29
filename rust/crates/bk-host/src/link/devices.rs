@@ -326,6 +326,7 @@ impl bk_mac::device::DeviceLink for OnPhones {
     fn call(&self, name: &str, args: Value, options: bk_mac::device::CallOptions) -> BoxFuture<Result<Value>> {
         let (tools, name) = (self.0.clone(), name.to_owned());
         let options = bk_linkextras::DeviceCall {
+            agenda: options.agenda,
             bot_id: options.bot_id,
             chat_id: options.chat_id,
             cancel: options.cancel,

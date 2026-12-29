@@ -137,10 +137,11 @@ pub(super) fn execute(request: Request, path: &Path, stop: &CancellationToken) -
     }
     let root = Dir::open_ambient_dir(path, cap_std::ambient_authority()).map_err(failure)?;
     match request {
+        Request::Ranges(path, requested) => ranges::project(&path, &read(&root, &path, FILE_BYTES)?, &requested, stop),
         Request::Read(path, offset, limit) => numbered(&read(&root, &path, FILE_BYTES)?, offset, limit, stop),
         Request::Write(path, content) => save(&root, &path, None, &content, stop),
         Request::Edit(path, old, new) => save(&root, &path, Some(&old), &new, stop),
-        Request::List(ref path) | Request::Grep(ref path, _) | Request::Glob(ref path, _) => {
+        Request::List(ref path) | Request::Grep(ref path, _, _) | Request::Glob(ref path, _) => {
             walk(path, &request, stop, |path| directory(&root, path)?.entries().map_err(failure), |path, limit| read(&root, path, limit))
         }
     }
@@ -150,6 +151,15 @@ pub(super) fn execute(request: Request, path: &Path, stop: &CancellationToken) -
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn plain_search_uses_remaining_bytes_for_a_larger_capability_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("large"), "more data\n".repeat(32_768) + "end\n").unwrap();
+        let search = Request::parse("grep", &json!({"pattern":"^end$"})).unwrap();
+        let shown = execute(search, dir.path(), &CancellationToken::new()).unwrap();
+        assert_eq!(shown.contains("large:32769:end"), bk_base::experiments::enabled("large-search"));
+    }
+
     #[test]
     fn capability_tools_share_validation_and_stay_confined() {
         let dir = tempfile::tempdir().unwrap();

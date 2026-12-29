@@ -53,6 +53,15 @@ public final class BotkinsHomeModule: Module {
       }
     }.runOnQueue(.main)
 
+    AsyncFunction("setVerified") { (fields: [String: Any], promise: Promise) in
+      MainActor.assumeIsolated {
+        guard let input = HomeSetInput(fields) else { return promise.resolve(false) }
+        self.localController().setValue(input) { ok in
+          if ok { promise.resolve(input.acknowledgment) } else { promise.resolve(false) }
+        }
+      }
+    }.runOnQueue(.main)
+
     Function("cancel") { (id: String) in
       self.gate.cancel(id, now: ProcessInfo.processInfo.systemUptime)
       DispatchQueue.main.async { [weak self] in self?.controller?.cancel(id) }
@@ -166,7 +175,14 @@ public final class BotkinsHomeModule: Module {
           DispatchQueue.main.async {
             guard let controller, controller.command?.ticket == ticket else { return }
             guard error == nil, controller.usable, controller.inventory.ready else { return controller.finish(ticket, false) }
-            HomeCatalog.verify([write]) { [weak controller] ok in controller?.finish(ticket, ok) }
+            HomeCatalog.verify([write]) { [weak controller] ok in
+              guard let controller, controller.command?.ticket == ticket else { return }
+              // Accessory replacement or an inventory reload during the read
+              // must not attach an old reading to a new target.
+              let current = HomeCatalog.target(controller.inventory.homes, input)
+              controller.finish(ticket, ok && current?.accessory === write.accessory &&
+                                current?.characteristic === write.characteristic && write.accessory.isReachable)
+            }
           }
         }
       }

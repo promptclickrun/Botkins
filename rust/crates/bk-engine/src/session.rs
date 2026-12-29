@@ -61,6 +61,8 @@ pub(crate) struct Session {
     pub key: String,
     engine: Arc<TurnEngine>,
     tells: Option<Tells>,
+    /// Only retained for the first message of the opt-in guidance trial.
+    deferred: Vec<Tool>,
     /// The empty folder of a session that is apart, which goes with it.
     _folder: Option<Scratch>,
 }
@@ -183,6 +185,7 @@ fn card(tool: &Tool) -> Value {
 pub(crate) fn spec_tool(tool: &Tool) -> ToolCard {
     ToolCard {
         name: tool.name.clone(),
+        output_schema: tool.about.get("outputSchema").filter(|v| v.is_object() && bk_base::experiments::enabled("rich-search")).cloned(),
         description: tool.description.clone(),
         parameters: tool.parameters.clone(),
         defer: Some(if tool.defer == bk_core::Defer::Auto { "auto" } else { "never" }.into()),
@@ -369,6 +372,7 @@ impl TurnEngine {
         let plugins = if may(access.plugins) { ws.plugins().session(ws, turn, bot_id, true).await? } else { PluginSession::default() };
         let routes =
             self.records().get(&format!("{HARNESS}:{session_id}")).map(|record| record.object("routes").cloned().unwrap_or_default()).unwrap_or_default();
+        let epoch = (may(access.mcp) && bk_base::experiments::enabled("capabilities")).then(|| ws.servers().catalog_generation());
         let servers = if may(access.mcp) { ws.servers().for_turn(ws, turn, bot_id, &routes, &plugins).await? } else { ServersReady::default() };
         self.mark_time(turn, "mcp");
 
@@ -450,6 +454,30 @@ impl TurnEngine {
                 spec.plugin_hooks = Vec::new();
             }
         }
+        if let Some(epoch) = epoch
+            && !spec.mcp_servers.is_empty()
+            && !spec.temporary
+            && !spec.sources_only
+        {
+            // Stable for metadata across matching turns. Live authority still
+            // includes the run ID and is rechecked before any use.
+            let grants = crate::harness::CatalogScope::new(ws, &ws.snapshot(), turn, epoch);
+            spec.more.put("catalogScope", grants.0.clone());
+            turn.parts.put(Arc::new(grants));
+        }
+        if bk_base::experiments::enabled("parallel-reads") && spec.plugin_hooks.is_empty() && !planning && !widget {
+            // This private list never enters provider schemas. Resolve the
+            // turn's actual tool definitions, including deferred names.
+            let mut reads = std::collections::BTreeMap::new();
+            for tool in prepared.always.iter().chain(&prepared.deferred) {
+                let safe = ws.policy().independent_read(tool);
+                reads.entry(&tool.name).and_modify(|known: &mut bool| *known = false).or_insert(safe);
+            }
+            let names = reads.into_iter().filter_map(|(name, safe)| safe.then_some(name)).collect::<Vec<_>>();
+            if !names.is_empty() {
+                spec.more.put("parallelReads", json!(names));
+            }
+        }
         self.mark_time(turn, "specReady");
         turn.state().more.put("needs", needs.clone());
         if let Some(estimate) = bk_talk::tool_schema_size::spec_context_breakdown(&spec_for_estimate(&spec)) {
@@ -513,7 +541,22 @@ impl TurnEngine {
             let said = |key: &str| kept.text(key).unwrap_or_default().to_owned();
             (if temporary { String::new() } else { said("routerCatchUp") }, if temporary { bookkeeping.earlier.clone() } else { said("forkContext") })
         };
+        let deferred = if bk_base::experiments::enabled("tool-hint")
+            && opened.native_history
+            && opening.speaks
+            && !planning
+            && !temporary
+            && !helper
+            && !widget
+            && prepared.mode == "bridge"
+            && open.tools.read().contains_key("tool_call")
+        {
+            prepared.deferred
+        } else {
+            Vec::new()
+        };
         Ok(Session {
+            deferred,
             open,
             harness: if opened.harness.is_empty() { HARNESS.into() } else { opened.harness },
             resumed: opened.resumed,
@@ -1227,6 +1270,20 @@ impl Session {
     /// tells the session what it hasn't heard. That counts as told when the message was answered.
     pub(crate) async fn send(&mut self, ws: &Arc<Workspace>, mut message: Map) -> std::result::Result<Sent, Failure> {
         let tells = self.tells.take();
+        message.shift_remove("retryShortLimit");
+        message.shift_remove("measureOutcomes");
+        message.shift_remove("toolHint");
+        if tells.is_none() {
+            message.shift_remove("checkCompletion");
+        }
+        if tells.is_some()
+            && !self.deferred.is_empty()
+            && self.open.turn.instructions().revision() == 0
+            && let Some(hint) = ws.policy().suggest(ws, &self.open.turn, &self.deferred, message.text("prompt").unwrap_or_default())
+        {
+            crate::outcomes::hinted(&self.open.turn, &hint);
+            message.put("toolHint", hint);
+        }
         if let Some(tells) = &tells {
             let prompt = tells.prompt(message.text("prompt").unwrap_or_default());
             message.put("prompt", prompt);
@@ -1239,6 +1296,30 @@ impl Session {
         } else {
             &turn.run_id
         };
+        if self.open.begun.native.get().is_some() {
+            let revision = turn.instructions().revision();
+            if bk_base::experiments::enabled("short-limit")
+                && revision == 0
+                && tells.is_some()
+                && self.open.holder.is_chat()
+                && matches!(self.open.hears, Hears::Turn)
+                && !turn.recovering
+            {
+                let state = ws.read();
+                let has_backup = state.bot(&self.open.bot).is_none_or(|bot| bot.extra.at("backupModel").filled("model").is_some())
+                    || state.settings().at("backupModel").filled("model").is_some();
+                if !has_backup && state.run(&turn.run_id).is_some_and(|run| !run.extra.at("router").is_object() && run.task_id.is_none()) {
+                    message.put("retryShortLimit", true);
+                }
+            }
+            if revision > 0 {
+                message.put("instructionRevision", revision);
+            }
+            if crate::outcomes::allowed(ws) {
+                crate::outcomes::attach_helper(ws, &turn);
+                message.put("measureOutcomes", true);
+            }
+        }
         let params = json!({"sessionId": self.id(), "turn": wire_turn, "message": message});
         let answer = self.engine.harness.call(call::SEND, params, turn.cancel.clone()).await.map_err(Failure::from);
         let sent: Sent = match answer {
@@ -1254,6 +1335,7 @@ impl Session {
             return Ok(sent);
         }
         if let Some(tells) = tells {
+            self.deferred.clear();
             self.told(ws, &tells);
         }
         Ok(sent)

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "pool": "development-reference",
+  "purpose": "Sensitivity to the amount of context, not a provider usage record, a bill, or a quality judgement",
+  "probes": ["rivals", "portable", "repository", "agenda", "home", "discovery"],
+  "tokenizer": "js-tiktoken@1.0.21",
+  "encoding": "o200k_base",
+  "ranksSHA256": "d2a4d9f263b2de045dcd98f347c50e38d71104141948918b6c30a92fb2411f42",
+  "serialization": "Encode compact JSON [instructions or empty string, top-level tools or empty array, input or messages] on each request. Output is compact JSON [function name, arguments] or the literal reply. Do not count framing, hidden reasoning or omitted service instructions.",
+  "pricingSHA256": "ac19649340ad1aeee4e9430c9905533d504841f43c98154fde81281993367772",
+  "model": "gpt-6.2-astra",
+  "tier": "standard",
+  "pricesPerMillion": {"fresh": 8, "cached": 0.4, "output": 40},
+  "maxInput": 272000,
+  "cacheMinimum": 1024,
+  "cacheIncrement": 128,
+  "scenarios": ["full fresh input", "longest exact prefix of a prior accepted input of the same type within this objective, rounded down to whole cache increments. No write fee."],
+  "attempts": "Include all accepted generations, failed tasks and helper work. A synthetic gateway rejection before generation has a recorded offered input and no model charge. Include all blocker costs in the all-attempt numerator. Never count a truthful blocker or the discovery probe as a verified task.",
+  "primary": "Modeled standard-rate cost of all attempts per verified outcome. Also report cost per eligible success excluding separate blocker workloads, successes per million counted tokens and successes per modeled dollar. No unit cost with no verified success.",
+  "timing": "Run independently of the performance experiments. No timing reports from these probes."
+}

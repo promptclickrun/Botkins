@@ -182,7 +182,7 @@ pub(super) struct Decoder {
     reasoning: String,
     reasoning_field: Option<&'static str>,
     calls: BTreeMap<u64, Call>,
-    response: Value,
+    pub(super) response: Value,
     finished: bool,
     done: bool,
     failed: bool,

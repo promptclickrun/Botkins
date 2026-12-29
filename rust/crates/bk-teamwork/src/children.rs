@@ -39,6 +39,7 @@ struct Waits(Mutex<Option<CancellationToken>>);
 pub struct Parent {
     /// The turn that started the child, when there still is one.
     pub turn: Option<Arc<Turn>>,
+    pub instruction: Option<bk_core::Instruction>,
     pub sender: Sender,
     /// A person wrote to the worker after it had answered.
     pub follow_up: bool,
@@ -48,7 +49,13 @@ pub struct Parent {
 
 impl Parent {
     pub fn of(turn: &Arc<Turn>) -> Self {
-        Self { turn: Some(turn.clone()), sender: turn.sender.clone(), follow_up: false, earlier: None }
+        Self {
+            instruction: Some(bk_core::Instruction::active().unwrap_or_else(|| turn.instructions().snapshot())),
+            turn: Some(turn.clone()),
+            sender: turn.sender.clone(),
+            follow_up: false,
+            earlier: None,
+        }
     }
 }
 
@@ -251,6 +258,9 @@ impl Hub {
             ws,
             Begin { chat_id: chat_id.into(), run_id: run_id.into(), bot_id: bot.into(), sender, child_id: Some(id.into()), view, ..Begin::default() },
         );
+        if let Some(stamp) = &parent.instruction {
+            turn.parts.put(Arc::new(stamp.child()));
+        }
         let (closing, closed) = if hosted {
             let (sender, receiver) = watch::channel(false);
             (Some(sender), Some(receiver))

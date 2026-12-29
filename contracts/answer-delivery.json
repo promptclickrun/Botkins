@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "request": "Write the proposal and include the cost.",
+  "question": "Which option?",
+  "clarification": "The second one.",
+  "progress": "I’ll check the two options.",
+  "proposal": "Use the second option. Review https://github.com/example/demo/pull/42 for details. ",
+  "proposalLength": 8022,
+  "note": "The estimate includes the setup fee. ",
+  "noteLength": 347,
+  "cases": [
+    { "name": "proposal and note", "parts": ["proposal", "note"], "visible": ["proposal", "note"] },
+    { "name": "note and proposal", "parts": ["note", "proposal"], "visible": ["note", "proposal"] },
+    { "name": "explicit progress", "parts": ["proposal", "Yes"], "phase": "commentary", "visible": ["Yes"] },
+    { "name": "wait for a named next step", "parts": ["proposal", "Yes"], "progressOnly": true, "visible": ["Yes"] },
+    { "name": "intervening work", "parts": ["proposal", "note"], "work": true, "visible": ["note"] },
+    { "name": "explicit final", "parts": ["proposal", "note"], "phase": "final_answer", "visible": ["proposal", "note"] },
+    { "name": "silent resume", "parts": ["proposal", "[SILENT]"], "visible": ["proposal"] },
+    { "name": "silent after commentary", "parts": ["proposal", "[SILENT]"], "phase": "commentary", "visible": [] }
+  ],
+  "run": {
+    "id": "r1",
+    "chatId": "c1",
+    "title": "Review the plan.",
+    "time": 1000,
+    "status": "Completed",
+    "finished": 8000,
+    "steps": [
+      { "id": "read-plan", "name": "read", "label": "Read the plan", "status": "Done", "started": 4000, "finished": 5000 }
+    ]
+  },
+  "messages": [
+    { "role": "user", "text": "Review the plan.", "runId": "r1", "time": 1000 },
+    { "role": "assistant", "text": "Checking the plan.", "runId": "r1", "time": 2000, "interim": true },
+    { "role": "user", "text": "Include cost.", "time": 3000, "answer": { "runId": "r1", "requestId": "q1", "kind": "question", "title": "What else?" } },
+    { "role": "assistant", "text": "Proposal", "runId": "r1", "time": 6000, "answerGroup": "answer-1" },
+    { "role": "assistant", "text": "One concrete number", "runId": "r1", "time": 7000, "answerGroup": "answer-1" }
+  ],
+  "replyLengths": [8022, 347]
+}

@@ -600,9 +600,14 @@ function patchedChatPage(held: ChatDetail, patch: ChatPagePatch): ChatDetail | n
 }
 
 type PreviewSource = { run: string; botId?: string };
-type HeldText = { id: string; stream: string; thinking: string; preview?: PreviewSource };
+type AnswerPart = { answerId?: string; segmentId?: string };
+function answerPart(part?: AnswerPart) {
+  if (typeof part?.answerId !== "string" || typeof part.segmentId !== "string" || !part.answerId || !part.segmentId) return;
+  return { answerId: part.answerId, segmentId: part.segmentId };
+}
+type HeldText = AnswerPart & { id: string; stream: string; thinking: string; preview?: PreviewSource };
 type Append = { from: number; add: string };
-type TextDelta = { id: string; stream: Append; thinking: Append; preview?: PreviewSource };
+type TextDelta = AnswerPart & { id: string; stream: Append; thinking: Append; preview?: PreviewSource };
 
 /** Whole-part names safe to acknowledge from a persisted cold-resume checkpoint. */
 const RESUMABLE_PARTS = new Set([
@@ -1933,8 +1938,10 @@ export class LinkClient {
       };
       const stream = expand("stream");
       const thinking = expand("thinking");
-      this.texts.set(chat, { id: delta.id, stream, thinking, preview: delta.preview });
-      parts[name] = { stream, thinking };
+      // The opaque part survives only a valid suffix of this same cursor.
+      const body = { stream, thinking, ...answerPart(delta.stream.from ? prev : delta) };
+      this.texts.set(chat, { id: delta.id, ...body, preview: delta.preview });
+      parts[name] = body;
     }
   }
 
@@ -1945,7 +1952,7 @@ export class LinkClient {
       const held = this.texts.get(chat);
       const reasoning = this.reasonings.get(chat);
       if (held?.preview) {
-        parts[key] = { stream: held.stream, thinking: reasoning?.run === held.preview.run ? reasoningPreview(reasoning.items, held.preview.botId) : "" };
+        parts[key] = { ...answerPart(held), stream: held.stream, thinking: reasoning?.run === held.preview.run ? reasoningPreview(reasoning.items, held.preview.botId) : "" };
       }
     }
   }

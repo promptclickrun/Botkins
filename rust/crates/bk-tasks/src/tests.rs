@@ -55,6 +55,10 @@ struct World {
 
 impl World {
     fn new(bots: &[&str], stop_idle_ms: i64) -> Self {
+        Self::using(bots, stop_idle_ms, Links::default())
+    }
+
+    fn using(bots: &[&str], stop_idle_ms: i64, links: Links) -> Self {
         let dir = tempfile::tempdir().expect("a temporary folder");
         let ws = Workspace::open(Opening {
             dir: dir.path().join("data"),
@@ -73,7 +77,7 @@ impl World {
             }
         }
         let mut registry = Registry::default();
-        let tasks = install_with(&ws, &mut registry, Links::default(), stop_idle_ms);
+        let tasks = install_with(&ws, &mut registry, links, stop_idle_ms);
         Self { ws, registry, tasks, engine, _dir: dir }
     }
 
@@ -390,6 +394,62 @@ async fn a_completed_turn_goes_to_done_on_auto_review() {
     world.ends(&auto, "Completed", None);
     assert_eq!(world.status(&auto), "done");
     assert_eq!(world.task(&auto).list("history").last().and_then(|h| h.text("note")), Some("Auto-accepted."));
+}
+
+#[tokio::test]
+async fn a_ship_gate_finds_the_pull_request_in_the_full_answer_before_clipping_the_preview() {
+    let world = World::new(&["pip"], 1000);
+    let id = world.save(json!({"title": "Release", "botId": "pip", "status": "ready", "pipelineId": crate::pipeline_rules::SOFTWARE_PIPELINE_ID}));
+    world.tasks.tick();
+    until("the task starts", || world.status(&id) == "working").await;
+    let mut task = world.task(&id);
+    task.put("stageId", "ship");
+    let chat_id = task.text("chatId").expect("the task's chat").to_owned();
+    let mut run = Run { id: "release".into(), chat_id, status: "Completed".into(), task_id: Some(id), ..Run::default() };
+    run.extra.put("pipelineStageId", "ship");
+    let url = "https://github.com/example/project/pull/42";
+    let first = format!("Release details {}\n{url}", ".".repeat(crate::pipelines::RESULT_KEPT));
+    let note = "One concrete number.";
+    {
+        let mut state = world.ws.write();
+        let chat = state.chat_mut(&run.chat_id).expect("the task's chat");
+        for text in [first.as_str(), note] {
+            let mut part = Message::new("assistant", text, now_ms());
+            part.run_id = Some(run.id.clone());
+            part.extra.put("answerGroup", "release-answer");
+            chat.messages.push(part);
+        }
+        let answer = bk_core::rules::run_answer(chat, &run.id).expect("the complete answer");
+        assert_eq!(answer.text, format!("{first}\n\n{note}"));
+    }
+    world.tasks.with(&world.ws, |cx| cx.run_finished(&mut task, &run));
+    assert_eq!(task.text("prUrl"), Some(url));
+    let preview = task.text("result").expect("a preview");
+    assert!(preview.starts_with("Release details") && !preview.contains(url));
+    assert_eq!(preview.chars().count(), crate::pipelines::RESULT_KEPT);
+    assert_eq!(task.at("stageResults").text("ship"), Some(preview));
+}
+
+#[tokio::test]
+async fn auto_review_keeps_the_whole_group_but_only_the_last_reply_on_older_turns() {
+    let world = World::new(&["pip"], 1000);
+    for grouped in [true, false] {
+        let id = world.save(json!({"title": "Report", "botId": "pip", "status": "ready", "review": "auto"}));
+        world.tasks.tick();
+        until("the task starts", || world.status(&id) == "working").await;
+        let task = world.task(&id);
+        let chat = task.text("chatId").expect("the task's chat");
+        for text in ["The report.", "Cost note."] {
+            let mut part = Message::new("assistant", text, now_ms());
+            part.run_id = Some(format!("run-{id}"));
+            if grouped {
+                part.extra.put("answerGroup", "report-answer");
+            }
+            world.ws.write().chat_mut(chat).expect("its chat").messages.push(part);
+        }
+        world.ends(&id, "Completed", None);
+        assert_eq!(world.task(&id).text("result"), Some(if grouped { "The report.\n\nCost note." } else { "Cost note." }));
+    }
 }
 
 #[tokio::test]
@@ -819,5 +879,296 @@ async fn a_turn_that_ends_on_a_large_board_writes_only_its_own_task() {
     {
         let written = world.ws.store().document_texts() - before;
         assert!(written <= 2, "{written} documents of ten thousand were turned into text with the state held");
+    }
+}
+
+mod releases {
+    use super::*;
+    use crate::release::{Build, Step};
+
+    fn setup() -> (World, String, Build) {
+        let world = World::new(&["pip"], 5);
+        let id = world.save(json!({"title":"Publish build 18","botId":"pip","status":"ready","pipelineId":crate::pipeline_rules::SOFTWARE_PIPELINE_ID}));
+        world.tasks.tweak(&world.ws, &id, |_, task| {
+            task.put("stageId", "ship");
+            task.put("status", "working");
+            task.drop_field("gate");
+        });
+        let build = Build { number: "18".into(), target: "Example/App-beta".into(), revision: "a".repeat(40), digest: "b".repeat(64) };
+        (world, id, build)
+    }
+    fn pass(world: &World, id: &str) {
+        world.tasks.tweak(&world.ws, id, |cx, task| cx.pass(task, &"system".into(), "Shipped."));
+    }
+    #[tokio::test]
+    async fn a_release_needs_distinct_source_evidence_even_when_the_model_reports_success() {
+        let (world, id, build) = setup();
+        let host = &world.tasks;
+        host.bind_release(&id, &build).unwrap();
+        let other = Build { number: "19".into(), ..build.clone() };
+        assert!(host.observe_release(&id, &other, Step::Build, "other", true).is_err());
+        host.observe_release(&id, &build, Step::Build, "builder-12", true).unwrap();
+        assert!(host.observe_release(&id, &build, Step::Test, "builder-12", true).is_err());
+        host.observe_release(&id, &build, Step::Test, "suite-3", false).unwrap();
+        assert!(host.claim_publication(&id, &build).await.is_err());
+        pass(&world, &id);
+        assert_eq!(world.status(&id), "blocked");
+        assert!(world.task(&id).to_string().contains("tests"));
+        assert_ne!(world.task(&id).text("result"), Some("Shipped."));
+    }
+
+    #[tokio::test]
+    async fn changed_test_or_a_correction_reopens_signing_and_prevents_dispatch() {
+        let (world, id, build) = setup();
+        let host = &world.tasks;
+        host.bind_release(&id, &build).unwrap();
+        for (step, source) in [(Step::Build, "build2"), (Step::Test, "test2"), (Step::Sign, "sign2"), (Step::Upload, "upload2")] {
+            host.observe_release(&id, &build, step, source, true).unwrap();
+        }
+        host.observe_release(&id, &build, Step::Test, "test3", false).unwrap();
+        host.observe_release(&id, &build, Step::Test, "test4", true).unwrap();
+        assert!(host.claim_publication(&id, &build).await.is_err());
+        assert!(host.observe_release(&id, &build, Step::Upload, "upload2", true).is_err());
+        host.observe_release(&id, &build, Step::Sign, "sign4", true).unwrap();
+        host.observe_release(&id, &build, Step::Upload, "upload4", true).unwrap();
+        host.tweak(&world.ws, &id, |_, t| {
+            t.put("updates", json!([{"seq":1}]));
+            t.put("resultRef", json!({"runId":"stale"}));
+        });
+        assert!(host.claim_publication(&id, &build).await.is_err());
+        pass(&world, &id);
+        assert_eq!(world.status(&id), "blocked");
+        assert!(!world.task(&id).has("resultRef"));
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_publication_is_read_back_once_and_never_dispatched_again() {
+        let (world, id, build) = setup();
+        let host = &world.tasks;
+        host.bind_release(&id, &build).unwrap();
+        for (step, source) in [(Step::Build, "builder-1"), (Step::Test, "suite-2"), (Step::Sign, "signed-3"), (Step::Upload, "uploaded-4")] {
+            host.observe_release(&id, &build, step, source, true).unwrap();
+        }
+        let (a, b) = tokio::join!(host.claim_publication(&id, &build), host.claim_publication(&id, &build));
+        assert_ne!(a.is_ok(), b.is_ok());
+        // Re-open the persisted workspace, with no pending in-memory requests.
+        let dir = world.ws.dir().to_owned();
+        world.ws.store().stop().await.unwrap();
+        let ws = Workspace::open(Opening { dir, version: "test".into(), host: Arc::new(Headless::default()), scrub: None, closing: CancellationToken::new() })
+            .unwrap();
+        let restarted = Tasks::new(&ws, Links::default(), 5);
+        assert!(restarted.claim_publication(&id, &build).await.is_err());
+        restarted.tweak(&ws, &id, |cx, task| cx.pass(task, &"system".into(), "Shipped."));
+        assert_eq!(restarted.task(&ws.read(), &id).unwrap().text("status"), Some("blocked"));
+        // Only a verified read from the destination can clear uncertainty.
+        let wrong = Build { target: "Example/App-public".into(), ..build.clone() };
+        assert!(restarted.observe_release(&id, &wrong, Step::Publish, "live-5", true).is_err());
+        restarted.observe_release(&id, &build, Step::Publish, "live-5", true).unwrap();
+        restarted.tweak(&ws, &id, |cx, task| cx.pass(task, &"system".into(), "Shipped."));
+        let saved = restarted.task(&ws.read(), &id).unwrap();
+        assert_eq!(saved.text("status"), Some("done"));
+        assert!(saved.to_string().contains("Published build 18 to Example/App-beta"));
+        assert!(restarted.claim_publication(&id, &build).await.is_err());
+    }
+}
+
+// A single-thread runtime ensures that neither spawned future gets polled
+// until all board looks have happened. This was intermittent on a busy host.
+#[tokio::test]
+async fn a_queued_pipeline_turn_is_reserved_before_the_next_board_look() {
+    let world = World::new(&["pip"], 10);
+    let id = world.save(json!({"title":"Write a test","botId":"pip","status":"ready","pipelineId":crate::pipeline_rules::SOFTWARE_PIPELINE_ID}));
+    for _ in 0..8 {
+        world.tasks.tick();
+    }
+    let reserved = world.tasks.is_starting(&id);
+    let again = world.tasks.start(&id).unwrap();
+    until("the single stage starts", || world.status(&id) == "working").await;
+    tokio::task::yield_now().await;
+    assert_eq!(world.sent().len(), 1);
+    assert!(reserved);
+    assert_eq!(again, crate::dispatch::Started::Already);
+    assert!(!world.tasks.is_starting(&id));
+}
+
+#[tokio::test]
+async fn a_queued_pipeline_turn_cannot_reopen_a_gate_or_start_a_replaced_stage() {
+    for field in ["status", "stageId", "gate", "pipelineId"] {
+        let world = World::new(&["pip"], 10);
+        let id = world.save(json!({"title":"Prepare release","botId":"pip","status":"ready","pipelineId":crate::pipeline_rules::SOFTWARE_PIPELINE_ID}));
+        world.tasks.tick();
+        world.tasks.tweak(&world.ws, &id, |_, task| match field {
+            "status" => task.put(field, "blocked"),
+            "stageId" => task.put(field, "build"),
+            "pipelineId" => task.put(field, crate::pipeline_rules::SOFTWARE_AUTONOMOUS_PIPELINE_ID),
+            "gate" => task.put("gate", json!({"kind":"review"})),
+            _ => unreachable!(),
+        });
+        tokio::task::yield_now().await;
+        until("the superseded launch is forgotten", || !world.tasks.is_starting(&id)).await;
+        assert_eq!(world.sent().len(), 0, "{field}");
+    }
+}
+
+#[derive(Default)]
+struct SlowProject {
+    opened: tokio::sync::Notify,
+    ready: Arc<tokio::sync::Notify>,
+}
+impl crate::links::Jobs for SlowProject {
+    fn setup_of(&self, project: &str) -> BoxFuture<Result<Value>> {
+        assert_eq!(project, "project");
+        self.opened.notify_one();
+        let ready = self.ready.clone();
+        Box::pin(async move {
+            ready.notified().await;
+            // A project without a repo should continue in a normal chat
+            // only while the original stage is still admitted.
+            Ok(json!({"repo":false}))
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_worktree_probe_cannot_resume_a_changed_request_and_cancel_releases_the_stage() {
+    for change in ["gate", "task", "project", "cancel", "unchanged", "usage", "assignee", "correction"] {
+        let jobs = Arc::new(SlowProject::default());
+        let world = World::using(&["pip", "sally"], 10, Links { jobs: jobs.clone(), ..Default::default() });
+        world.ws.write().docs_mut(Docs::Projects).push(json!({"id":"project","name":"Project","folder":"/fixture"}));
+        let id = world.save(json!({"title":"Run checks","botId":"pip","status":"ready","pipelineId":crate::pipeline_rules::SOFTWARE_PIPELINE_ID}));
+        world.tasks.tweak(&world.ws, &id, |_, task| {
+            task.put("projectId", "project");
+            task.put("stageId", "build");
+            task.put("updates", json!([{"id":"comment","seq":1,"text":"Draft only"}]));
+        });
+        let (tasks, launch) = (world.tasks.clone(), id.clone());
+        let join = tokio::spawn(async move { tasks.start_now(&launch).await });
+        tokio::time::timeout(Duration::from_secs(2), jobs.opened.notified()).await.expect("setup");
+        assert!(world.tasks.is_starting(&id));
+        assert_eq!(world.tasks.start(&id).unwrap(), crate::dispatch::Started::Already);
+        match change {
+            "cancel" => join.abort(),
+            "project" => world.ws.write().docs_mut(Docs::Projects)[0]["folder"] = "/changed".into(),
+            "usage" => world.ws.write().docs_mut(Docs::Projects)[0]["lastUsed"] = 123.into(),
+            "unchanged" => {}
+            field => {
+                world.tasks.tweak(&world.ws, &id, |_, task| {
+                    match field {
+                        "correction" => task.list_mut("updates").push(json!({"id":"fix","seq":2,"kind":"correction","text":"Use red instead"})),
+                        "task" => task.put("status", "blocked"),
+                        "gate" => task.put("gate", json!({"kind":"setup"})),
+                        "assignee" => {
+                            task.put("botId", "sally");
+                            task.put("assignee", json!({"kind":"bot","id":"sally"}));
+                        }
+                        _ => unreachable!(),
+                    };
+                });
+            }
+        }
+        jobs.ready.notify_one();
+        if change == "cancel" {
+            assert!(join.await.unwrap_err().is_cancelled());
+        } else {
+            join.await.unwrap().unwrap();
+        }
+        assert!(!world.tasks.is_starting(&id), "{change}");
+        let admitted = matches!(change, "unchanged" | "usage" | "correction");
+        if change == "correction" {
+            let prompt = &world.sent()[0].text;
+            assert_eq!(prompt.matches("Use red instead").count(), 1);
+            assert_eq!(prompt.matches("Draft only").count(), 1);
+        }
+        assert_eq!(world.sent().len(), usize::from(admitted), "{change}");
+        let pending = world.tasks.with(&world.ws, |cx| cx.unseen_updates(&cx.find(&id).unwrap()));
+        assert_eq!(pending.len(), usize::from(!admitted), "lost or repeated instructions after {change}");
+    }
+}
+
+#[derive(Default)]
+struct ApprovedProject {
+    opened: Arc<tokio::sync::Notify>,
+    ready: Arc<tokio::sync::Notify>,
+    failed: bool,
+}
+impl crate::links::Jobs for ApprovedProject {
+    fn setup_of(&self, _: &str) -> BoxFuture<Result<Value>> {
+        Box::pin(async { Ok(json!({"repo":true,"sha":"working","approved":true})) })
+    }
+    fn start_thread(&self, _: &str, _: &str, _: &str, _: &str, _: bk_base::Map) -> BoxFuture<Result<Value>> {
+        Box::pin(async { Ok(json!({"chatId":"thread","prepared":true})) })
+    }
+    fn prepare_prompt(&self, thread: &str, current: Arc<dyn Fn() -> bool + Send + Sync>) -> BoxFuture<bool> {
+        assert_eq!(thread, "thread");
+        let (opened, ready, fail) = (self.opened.clone(), self.ready.clone(), self.failed);
+        Box::pin(async move {
+            assert!(current());
+            opened.notify_one();
+            ready.notified().await;
+            current() && !fail
+        })
+    }
+}
+
+#[tokio::test]
+async fn an_approved_setup_rechecks_the_board_before_the_first_prompt() {
+    for change in ["unchanged", "stopped", "reassigned", "gate", "revoked", "changed", "correction", "unavailable", "refused", "removed"] {
+        let jobs = Arc::new(ApprovedProject { failed: change == "unavailable", ..Default::default() });
+        let world = World::using(&["pip", "sally"], 10, Links { jobs: jobs.clone(), ..Default::default() });
+        world.ws.write().docs_mut(Docs::Projects).push(json!({"id":"project","name":"Project","folder":"/fixture"}));
+        world.ws.write().add_chat(bk_state::Chat {
+            id: "thread".into(),
+            project_id: Some("project".into()),
+            bot_id: "pip".into(),
+            extra: [("job".to_owned(), json!({"where":"worktree","state":"open"}))].into_iter().collect(),
+            ..Default::default()
+        });
+        let id = world.save(json!({"title":"Check release","botId":"pip","status":"ready","pipelineId":crate::pipeline_rules::SOFTWARE_PIPELINE_ID}));
+        world.tasks.tweak(&world.ws, &id, |_, task| {
+            task.put("projectId", "project");
+            task.put("stageId", "build");
+            task.put("updates", json!([{"id":"initial","seq":1,"text":"Draft only"}]));
+        });
+        world.tasks.start_now(&id).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), jobs.opened.notified()).await.expect("setup");
+        assert_eq!(world.status(&id), "working");
+        assert!(world.task(&id).at("seenUpdateId").is_null());
+        assert!(world.sent().is_empty());
+        match change {
+            "revoked" => world.limits(json!({"access":{"allBots":false}})),
+            "refused" => *world.engine.refuse.lock() = Some("Could not start".into()),
+            "removed" => {
+                world.ws.write().chat_mut("thread").unwrap().extra.object_mut("job").put("state", "removed");
+            }
+            "unchanged" | "unavailable" => {}
+            field => {
+                world.tasks.tweak(&world.ws, &id, |_, task| match field {
+                    "stopped" => task.put("stoppedAt", now_ms()),
+                    "changed" => task.put("stageId", "review"),
+                    "reassigned" => {
+                        task.put("botId", "sally");
+                        task.put("assignee", json!({"kind":"bot","id":"sally"}));
+                    }
+                    "correction" => task.list_mut("updates").push(json!({"id":"revised","seq":2,"kind":"correction","text":"Try the new revision"})),
+                    "gate" => task.put("gate", json!({"kind":"review"})),
+                    _ => unreachable!(),
+                });
+            }
+        }
+        jobs.ready.notify_one();
+        until("the worktree handoff completes", || !world.tasks.is_starting(&id)).await;
+        let admitted = matches!(change, "unchanged" | "correction");
+        assert_eq!(world.sent().len(), usize::from(admitted), "{change}");
+        if admitted {
+            let prompt = &world.sent()[0].text;
+            assert_eq!(prompt.matches("Try the new revision").count(), usize::from(change == "correction"));
+            assert_eq!(prompt.matches("Draft only").count(), 1);
+            assert_eq!(world.task(&id).text("seenUpdateId"), Some(if change == "correction" { "revised" } else { "initial" }));
+        } else {
+            assert!(world.task(&id).at("seenUpdateId").is_null(), "{change}");
+        }
+        if matches!(change, "refused" | "unavailable" | "revoked" | "removed") {
+            assert_eq!(world.status(&id), "blocked");
+        }
     }
 }

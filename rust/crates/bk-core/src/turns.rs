@@ -229,9 +229,14 @@ impl Turn {
 
     /// The same as a part of a change. Gives what to tell when the state is free again.
     pub fn commit_interim_in(&self, state: &mut State) -> Option<crate::Event> {
+        self.cut_in(state, bk_talk::transcript::Boundary::Interruption)
+    }
+
+    /// Records the cut and its cause atomically with the chat change.
+    pub fn cut_in(&self, state: &mut State, boundary: bk_talk::transcript::Boundary) -> Option<crate::Event> {
         let (chat, run) = state.chat_and_run_mut(&self.chat_id, &self.run_id)?;
         let before = chat.messages.len();
-        bk_talk::transcript::commit_interim(chat, run, &mut self.state().live);
+        bk_talk::transcript::cut(chat, run, &mut self.state().live, boundary);
         (chat.messages.len() > before).then(|| crate::Event::Said { chat: self.chat_id.clone() })
     }
 

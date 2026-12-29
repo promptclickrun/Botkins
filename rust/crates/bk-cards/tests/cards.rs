@@ -227,3 +227,40 @@ fn artifacts_list_what_a_bot_wrote_in_its_folder() {
     let missing = call(&setup, "artifacts.read", vec![json!("no-such-artifact")], Caller::local());
     assert!(missing.is_err(), "{missing:?}");
 }
+
+#[test]
+fn a_local_display_can_fill_an_omitted_catalog_before_any_side_effect() {
+    let setup = setup();
+    let turn = turn(&setup);
+    assert!(setup.ws.active.begin(&mut setup.ws.write(), &turn));
+    let tools = tools_of(&setup, &turn);
+    let render = tools.iter().find(|tool| tool.name == "render_ui").unwrap();
+    let request = |args: Value| use_tool(&setup, &turn, render, args);
+    let mut frame = render_card("weather");
+    frame["createSurface"].as_object_mut().unwrap().remove("sendDataModel");
+    frame["createSurface"]["components"] = json!([
+        {"id":"root","component":"Column","children":["toggle"]},
+        {"id":"toggle","component":"Collapsible","label":"Show low","child":"item"},
+        {"id":"item","component":"Text","text":"Low 2°C"}
+    ]);
+    let mut explicit = frame.clone();
+    explicit["createSurface"]["catalogId"] = bk_a2ui::consts::A2UI_BASIC_CATALOG_ID.into();
+    assert!(request(json!({"messages":[explicit]})).is_err());
+    let mut invalid = frame.clone();
+    invalid["createSurface"]["components"][1]["variant"] = "unsupported".into();
+    assert!(request(json!({"messages":[invalid]})).is_err());
+    let mut remote = frame.clone();
+    remote["createSurface"]["components"][2] = json!({"id":"item","component":"Button","labelTemplate":"Save","action":{"event":{"name":"save"}}});
+    assert!(request(json!({"messages":[remote]})).is_err());
+    let attempt = request(json!({"messages":[frame]}));
+    if !bk_base::experiments::enabled("card-catalog") {
+        assert!(attempt.is_err());
+        return;
+    }
+    attempt.expect("an explicit local expansion can be rendered");
+    let state = setup.ws.read();
+    let shown = &state.run("run-1").unwrap().extra["a2uiSurfaces"];
+    assert_eq!(shown.as_array().map(Vec::len), Some(1));
+    assert_eq!(shown[0]["surfaceId"], "weather");
+    assert_eq!(shown[0]["catalogId"], bk_a2ui::consts::A2UI_BOTKINS_CATALOG_ID);
+}

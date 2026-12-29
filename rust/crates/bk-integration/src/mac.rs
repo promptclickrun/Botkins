@@ -113,8 +113,8 @@ impl Around for MacPolicy {
     }
 
     /// Takes it whether or not the turn can still use it, so it is never given twice.
-    fn take_send_decision(&self, turn: &Arc<Turn>, tool: &str, args: &Value) -> Option<Value> {
-        let decision = turn.parts.get::<Approved>()?.take(tool, args).filter(|decision| decision.yes("allow"))?;
+    fn take_send_decision(&self, turn: &Arc<Turn>, tool: &str, args: &Value) -> Option<bk_core::SendConsent> {
+        let decision = turn.parts.get::<Approved>()?.take_consent(tool, args).filter(|saved| saved.decision.yes("allow"))?;
         // The person may have answered after the turn was over, or after another took the chat.
         let ws = turn.workspace()?;
         can_act(&ws, turn).then_some(decision)
@@ -374,8 +374,60 @@ mod tests {
         assert!(world.policy.take_send_decision(&turn, "mail_send", &other).is_none(), "other arguments");
         assert!(world.policy.take_send_decision(&turn, "imessage_send", &args).is_none(), "another tool");
         let reordered = json!({"body": "Hello", "subject": "Hi", "to": "a@example.com"});
-        assert_eq!(world.policy.take_send_decision(&turn, "mail_send", &reordered), Some(decision), "the same send");
+        assert_eq!(world.policy.take_send_decision(&turn, "mail_send", &reordered).map(|saved| saved.decision), Some(decision), "the same send");
         assert!(world.policy.take_send_decision(&turn, "mail_send", &args).is_none(), "a replay");
+    }
+
+    #[tokio::test]
+    async fn a_decision_cannot_cross_a_correction_even_if_the_turn_and_arguments_are_unchanged() {
+        let world = world(vec![approving()], vec![run_of(json!({"id":"r2","chatId":"c2"}))]);
+        let turn = active_turn(&world, "c2", "r2");
+        let args = json!({"to":["a@example.com"],"subject":"Hi","body":"Hello"});
+        let mut hub = Hub::new(Arc::new(SecureInputs::new()));
+        hub.seams.scope = Some(world.policy.clone());
+        let gate = Gate { hub: Arc::new(hub), grants: Arc::new(Mutex::new(RecipientGrants::new(None, None, None))) };
+        let request = json!({"toolName":"mail_send","toolArgs":args});
+        let delayed = gate.decide(&world.ws, &turn, &request).unwrap();
+        assert_eq!(decided(&world, &turn, "mail_send", args.clone()).await.at("allow"), true);
+        let rules = turn.instructions();
+        {
+            let _order = rules.order.lock().await;
+            rules.advance();
+        }
+        assert!(world.policy.take_send_decision(&turn, "mail_send", &args).is_none());
+        assert_eq!(delayed.await.unwrap().at("allow"), false);
+        assert!(world.policy.take_send_decision(&turn, "mail_send", &args).is_none());
+        assert_eq!(decided(&world, &turn, "mail_send", args.clone()).await.at("allow"), true);
+        let fresh = world.policy.take_send_decision(&turn, "mail_send", &args).unwrap();
+        assert!((fresh.current)());
+        let _order = rules.order.lock().await;
+        rules.advance();
+        assert!(!(fresh.current)(), "already consumed consent also expires");
+    }
+
+    #[tokio::test]
+    async fn a_revoked_recipient_grant_expires_before_dispatch_even_after_it_was_taken() {
+        for (tool, channel, connector, args) in [
+            ("mail_send", "email", "mac_mail", json!({"to":["a@example.com"],"subject":"Hi","body":"Hello"})),
+            ("imessage_send", "imessage", "mac_imessage", json!({"to":"a@example.com","text":"Hi"})),
+        ] {
+            let world = world(vec![chat(json!({"approval":"ask"}))], vec![run_of(json!({}))]);
+            let turn = active_turn(&world, "c1", "r1");
+            let mut hub = Hub::new(Arc::new(SecureInputs::new()));
+            hub.seams.scope = Some(world.policy.clone());
+            let gate = Gate { hub: Arc::new(hub), grants: Arc::new(Mutex::new(RecipientGrants::new(None, None, None))) };
+            let grant = gate.grants.lock().unwrap().set(&json!({"botId":"pip","channel":channel,"connector":connector,"recipient":"a@example.com"})).unwrap();
+            let request = json!({"toolName":tool,"toolArgs":args});
+            let approved = tokio::time::timeout(std::time::Duration::from_secs(5), gate.decide(&world.ws, &turn, &request).unwrap())
+                .await
+                .expect("standing grant")
+                .unwrap();
+            assert!(approved.yes("standing") && approved.yes("allow"), "{tool}: {approved}");
+            let saved = world.policy.take_send_decision(&turn, tool, &args).expect("decision");
+            assert!((saved.current)());
+            assert!(gate.grants.lock().unwrap().revoke(&Value::from(grant.id)).unwrap());
+            assert!(!(saved.current)(), "{tool} retained a revoked grant");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

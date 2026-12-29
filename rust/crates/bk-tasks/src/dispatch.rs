@@ -9,7 +9,7 @@ use std::{
 };
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, now_ms, uuid};
-use bk_core::{Event, QUEUES, Workspace, queued, rules::answer_of_run};
+use bk_core::{Event, QUEUES, Workspace, queued, rules::complete_answer};
 use bk_state::{Message, Run, State};
 use bk_team::task_roles::task_assignee;
 
@@ -37,7 +37,7 @@ pub enum Started {
 /// What the first part of a start decided.
 pub(crate) enum Plan {
     Already,
-    Stage,
+    Stage(crate::ships::StageStart),
     Working,
     Send(Box<Prepared>),
 }
@@ -432,12 +432,12 @@ impl Cx<'_> {
             task.drop_field("stoppedAt");
             task.drop_field("reviewDecisions");
             // The board holds the state: only the answer is read, not the chat's history.
-            let reply: Option<String> = self.st.chat(&run.chat_id).and_then(|chat| {
-                let answer = chat.messages.get(answer_of_run(chat, &run.id)?)?;
-                Some(answer.text.clone().unwrap_or_default())
-            });
+            let reply = self.st.chat(&run.chat_id).and_then(|chat| complete_answer(chat, &run.id)).map(|answer| answer.text());
             let result_text = match &reply {
-                Some(reply) => js::head(reply, 4000).to_owned(),
+                Some(reply) => {
+                    remember_answer(&mut task, run, reply, None);
+                    js::head(reply, crate::pipelines::RESULT_KEPT).to_owned()
+                }
                 None if chat_task => task.text("result").unwrap_or_default().to_owned(),
                 None => String::new(),
             };
@@ -532,7 +532,7 @@ impl Cx<'_> {
                 let stage = self.stage_of_task(&task).and_then(|s| s.text("name").map(str::to_owned)).unwrap_or_else(|| "stage".into());
                 return Err(Error::new(format!("This task waits at its {stage} gate.")));
             }
-            return Ok(Plan::Stage);
+            return Ok(crate::ships::StageStart::reserve(self.me, &task).map_or(Plan::Already, Plan::Stage));
         }
         let assignee = task_assignee(Some(&task));
         if assignee.as_ref().is_some_and(|a| a.kind == "external") {
@@ -714,11 +714,10 @@ impl Tasks {
         match self.with(&ws, |cx| cx.plan_start(id))? {
             Plan::Already => Ok(Started::Already),
             Plan::Working => Ok(Started::Working),
-            Plan::Stage => {
+            Plan::Stage(launch) => {
                 let me = self.clone();
-                let id = id.to_owned();
                 tokio::spawn(async move {
-                    if let Err(error) = me.run_stage(&id).await {
+                    if let Err(error) = me.run_reserved(launch).await {
                         tracing::error!("Task: {error}");
                     }
                 });
@@ -737,7 +736,7 @@ impl Tasks {
         let _files = self.ready_files(&ws, id);
         match self.with(&ws, |cx| cx.plan_start(id))? {
             Plan::Already | Plan::Working => Ok(()),
-            Plan::Stage => self.run_stage(id).await,
+            Plan::Stage(launch) => self.run_reserved(launch).await,
             Plan::Send(prepared) => {
                 let sent = ws.engine().send(&ws, &prepared.chat, &prepared.text, prepared.options.clone());
                 self.with(&ws, |cx| cx.start_sent(&prepared, sent)).map(|_| ())
@@ -898,4 +897,79 @@ pub(crate) fn runner_in(st: &State, me: &Tasks, task: &Value) -> Option<String> 
         return Some(external_by_ref(&external.id));
     }
     task.filled("botId").map(str::to_owned)
+}
+
+/// Keep a cheap route back to a multipart or clipped result in its authorized
+/// chat. Never duplicate a file path, card payload or the entire history on a task.
+pub(crate) fn remember_answer(task: &mut Value, run: &Run, text: &str, stage: Option<&str>) {
+    let reference = (js::len(text) > crate::pipelines::RESULT_KEPT).then(|| json!({"chatId":run.chat_id,"runId":run.id}));
+    task.set("resultRef", reference.clone());
+    if let Some(id) = stage
+        && (reference.is_some() || task.has("stageResultRefs"))
+    {
+        task.object_mut("stageResultRefs").set(id, reference);
+    }
+}
+
+#[cfg(test)]
+mod delivery {
+    use super::*;
+    use bk_core::{Headless, Opening};
+    use bk_state::Chat;
+
+    #[tokio::test]
+    async fn the_board_keeps_the_full_answer_address_and_finds_a_pr_before_clipping() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = Workspace::open(Opening {
+            dir: dir.path().into(),
+            version: "test".into(),
+            host: Arc::new(Headless::default()),
+            scrub: None,
+            closing: Default::default(),
+        })
+        .unwrap();
+        let board = Tasks::new(&ws, Default::default(), 0);
+        let url = "https://github.com/example/plan/pull/678";
+        for (i, lead) in ["Plan".to_owned(), "x".repeat(4100)].into_iter().enumerate() {
+            let mut run =
+                Run { id: format!("run-{i}"), chat_id: format!("chat-{i}"), status: "Completed".into(), task_id: Some("task".into()), ..Default::default() };
+            let mut chat = Chat { id: run.chat_id.clone(), ..Default::default() };
+            let first = format!("{lead} {url}");
+            for (n, text) in ["progress", &first, "Cost note"].into_iter().enumerate() {
+                let mut msg = Message {
+                    role: "assistant".into(),
+                    text: Some(text.into()),
+                    run_id: Some(run.id.clone()),
+                    interim: (n == 0).then_some(true),
+                    ..Default::default()
+                };
+                msg.extra.put("answerId", "a");
+                if n == 1 {
+                    msg.extra.put("a2uiSurfaces", json!([{"surfaceId":"first"}]));
+                    msg.attachments = Some(vec![json!({"name":"report.pdf"})]);
+                }
+                chat.messages.push(msg);
+            }
+            let answer = complete_answer(&chat, &run.id).unwrap();
+            assert_eq!(answer.text(), format!("{first}\n\nCost note"));
+            assert!(answer.has_card());
+            assert_eq!(answer.parts[0].attachments.as_ref().unwrap().len(), 1);
+            board.with(&ws, |cx| {
+                cx.st.add_chat(chat);
+                cx.st.add_doc_front(bk_state::Docs::Tasks, json!({"id":"task","status":"working","reviewers":[]}));
+                cx.finished(&run);
+                let task = cx.find("task").unwrap();
+                assert_eq!(task["result"], js::head(&format!("{first}\n\nCost note"), 4000));
+                let mut stage = json!({"id":"task","status":"working","pipelineId":"builtin:software","stageId":"ship"});
+                run.extra.put("pipelineStageId", "ship");
+                cx.run_finished(&mut stage, &run);
+                assert_eq!(stage["prUrl"], url);
+                assert_eq!(stage["stageResults"]["ship"], stage["result"]);
+                if i == 1 {
+                    assert_eq!(task["resultRef"]["runId"], run.id);
+                    assert_eq!(stage["stageResultRefs"]["ship"], task["resultRef"]);
+                }
+            });
+        }
+    }
 }

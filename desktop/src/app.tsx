@@ -1,3 +1,5 @@
+import { startAnswerTiming } from "./answerTiming";
+import { replyForCopy } from "./windowHistory";
 import { createPortal } from "react-dom";
 import { OpenWorkerChat, showsWorkers } from "./ChildWork";
 import { WorkerChat } from "./WorkerChat";
@@ -1140,7 +1142,7 @@ function App() {
       if (command === "copy") {
         // Another computer's chat: the reply is the one this window shows, copied to this computer's clipboard.
         const here = state?.chats.find((c) => c.id === id);
-        const shown = state?.remote?.using || (here?.hostId ?? "local") !== "local" ? [...(here?.messages ?? [])].reverse().find((m) => m.role === "assistant" && !m.interim && m.text)?.text : undefined;
+        const shown = here && (state?.remote?.using || (here.hostId ?? "local") !== "local") ? await replyForCopy(here) : undefined;
         if (shown) await api.copyText(shown);
         else await api.copyReply(id);
         clear();
@@ -1160,6 +1162,7 @@ function App() {
         return;
       }
       const clientMessageId = crypto.randomUUID();
+      if (import.meta.env?.VITE_BOTKINS_TIMING === "1") startAnswerTiming(clientMessageId);
       const message = { role: "user" as const, clientMessageId, text: prompt, time: Date.now(),
         quote: options?.quote, attachments: options?.attachments, mentions: draftMentions[key], promptTags: options?.promptTags,
         ...(chat?.projectChat && { agent: messageAgent(chat) }) };

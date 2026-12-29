@@ -706,14 +706,7 @@ fn routines(api: &mut Api) {
             .filter(|run| run.chat_id == found.id())
             .take(most)
             .map(|run| {
-                let reply = chat.and_then(|chat| {
-                    // The last reply of the run, looked for from the end and not before the run began.
-                    chat.messages
-                        .since(bk_core::rules::place_since(chat, run.time))
-                        .rev()
-                        .find(|message| message.run_id.as_deref() == Some(run.id.as_str()) && message.role == "assistant" && message.interim != Some(true))
-                        .and_then(|message| message.text.clone())
-                });
+                let reply = chat.and_then(|chat| bk_core::rules::complete_answer(chat, &run.id).map(|answer| answer.text()));
                 let mut out = Map::new();
                 out.insert("id".into(), json!(run.id));
                 out.insert("status".into(), json!(run.status));

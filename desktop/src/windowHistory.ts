@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { answerStart, answerUpdate, earlierAnswer, latestReply, sameAnswer } from "./shared/answerParts.ts";
 import type { Chat, Message, Run } from "./types";
 
 export type HistoryPage = { from: number; total?: number; messages: Message[] };
@@ -52,6 +53,36 @@ export async function pageBefore(chat: Chat, before: number, projection?: "rail"
     throw new Error("The chat changed. Open it again to read earlier messages.");
   }
   return { from: page.from, messages: page.messages.slice(0, before - page.from) };
+}
+
+/** Loading a prefix is safe only as long as it ends in this answer. */
+async function previousPart(chat: Chat, from: number, last: Message) {
+  const page = await pageBefore(chat, from);
+  const older = page.messages.at(-1);
+  if (!older?.segmentId || !(sameAnswer(older, last) || answerUpdate(older, last))) {
+    throw new Error("The reply changed. Open the chat again to see the whole reply.");
+  }
+  return page;
+}
+
+/** /copy on a paired computer reads the tail outside the mounted chat.
+ * Load just the missing prefix and never put an incomplete note on the clipboard. */
+export async function replyForCopy(chat: Chat): Promise<string | undefined> {
+  let from = chat.loaded?.from ?? 0;
+  let last = chat.messages.length - 1;
+  while (last >= 0 && (chat.messages[last].role !== "assistant" || chat.messages[last].interim)) last--;
+  const answer = chat.messages[last];
+  if (!answer?.answerId || !answer.answerPartCount || answer.answerPartCount < 2) return latestReply(chat.messages);
+  let messages = chat.messages.slice(0, last + 1);
+  while (earlierAnswer(messages, from)) {
+    const page = await previousPart(chat, from, answer);
+    messages = page.messages.concat(messages);
+    from = page.from;
+  }
+  const group = messages.slice(answerStart(messages, messages.length - 1));
+  const ids = new Set(group.filter(m => !m.interim && m.segmentId).map(m => m.segmentId));
+  if (ids.size !== answer.answerPartCount) throw new Error("I couldn't load the whole reply to copy it.");
+  return latestReply(group);
 }
 
 /** Explicit copy/export only. Never return a partial transcript as a successful export. */
@@ -152,12 +183,30 @@ export function useHistory(preview: Chat, workspace: string, onScreen: boolean) 
       setPrefix({ ...prefix, messages: chat.messages, overlap: tail.messages });
     }
   }, [prefix, valid, tail.messages, chat.messages]);
-  const earlier = onScreen && tail.loaded?.local && tail.loaded.open && (chat.loaded?.from ?? 0) > 0;
-  return { chat, earlier, prepend(page: HistoryPage) {
+  function prepend(page: HistoryPage) {
     // Keep the overlap: if an append shifted the live tail while the request was in flight,
     // the rows displaced from it are still here.
     setPrefix({ key, from: page.from, messages: page.messages.concat(chat.messages), overlap: tail.messages });
-  } };
+  }
+
+  // Opening a clipped preview is handled above. For a complete live page
+  // starting halfway through an answer, fetch only its missing prefix.
+  // A repeated snapshot must not reissue the same read after a failure.
+  const from = chat.loaded?.from ?? 0;
+  const answer = onScreen && from > (chat.canvasClear?.before ?? 0) && (!chat.loaded?.local || chat.loaded.open) ? earlierAnswer(chat.messages, from) : undefined;
+  const request = answer && JSON.stringify([key, from, answer]);
+  const [failed, setFailed] = useState<string>();
+  useEffect(() => {
+    if (!request) return;
+    let current = true;
+    const missing = () => { if (current) setFailed(request); };
+    void previousPart(chat, from, chat.messages.at(-1)!).then(page => {
+      if (current) prepend(page);
+    }).catch(missing);
+    return () => { current = false; };
+  }, [request]);
+  const earlier = onScreen && tail.loaded?.local && tail.loaded.open && from > 0 && (!request || failed === request);
+  return { chat, earlier, prepend };
 }
 
 /** An old message on the rail needs its label, not every card and attachment.

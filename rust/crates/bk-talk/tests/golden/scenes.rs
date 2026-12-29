@@ -248,6 +248,19 @@ fn play(scene: &Value) -> Value {
     }
     if chat_json.is_object() {
         chat_json.drop_field("context");
+        // The frozen JS scenes predate the Link group-size field and only
+        // finish single-part replies. Verify the additive field explicitly
+        // before comparing every legacy field, including interim flags.
+        if let Some(messages) = chat_json.get_mut("messages").and_then(Value::as_array_mut) {
+            for row in messages {
+                if row.has("answerPartCount") {
+                    assert_eq!(row.text("role"), Some("assistant"));
+                    assert!(!row.truthy("interim"));
+                    assert_eq!(row.at("answerPartCount"), 1);
+                    row.drop_field("answerPartCount");
+                }
+            }
+        }
     }
     json!({
         "state": { "rets": rets, "notifies": notifies, "run": whole, "chat": chat_json, "task": if has_task { task_json(&live) } else { Value::Null }, "raw": raw },

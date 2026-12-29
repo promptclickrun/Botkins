@@ -256,9 +256,12 @@ impl Hub {
             {
                 // If delivery is uncertain or the scope changed after
                 // admission, prevent this child from consuming the steer.
+                let instructions = live.turn.instructions();
+                let _updating = instructions.order.lock().await;
                 let interrupted = live.turn.cancel.clone().drop_guard();
                 let prompt = direct_prompt(text);
                 if steer(json!({"prompt":prompt,"attachments":[]})).await? {
+                    instructions.advance();
                     let safe = (self.ports.scrub)(text);
                     let mut state = ws.write();
                     if !self.delegation_authorized(ws, &state, state.run(&owner.run_id).ok_or_else(unavailable)?, &owner.sender, &previous) {

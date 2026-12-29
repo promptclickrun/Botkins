@@ -152,6 +152,8 @@ fn chat_view(req: &Req, id: &str, after: &Value) -> Result<Value> {
         ("chatId", Some(json!(chat_id))),
         ("working", Some(json!(task.is_some() || compacting))),
         ("stream", Some(json!(stream))),
+        // A live view can replace a draft. A terminal pipe cannot retract it once written.
+        ("provisional", (!stream.is_empty()).then(|| json!(true))),
         ("intent", Some(intent).filter(|intent| !intent.is_empty()).map(|intent| json!(intent))),
         ("compaction", compaction),
         ("messages", Some(Value::Array(messages))),

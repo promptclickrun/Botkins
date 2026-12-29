@@ -87,6 +87,7 @@ pub(crate) fn takes_words(turn: &Turn) -> bool {
 pub(crate) fn can_steer(state: &State, turn: &Turn, item: &Value) -> bool {
     let open = (turn.state().steer.is_some() && !has_other_model(turn)) || corrects_display(turn, item);
     open && turn.is_live()
+        && !item.truthy("retryOf")
         && !item.truthy("recipeEvent")
         && !item.truthy("steerFailed")
         && !item.text("text").unwrap_or_default().starts_with('/')
@@ -119,7 +120,7 @@ impl TurnEngine {
         let Some(turn) = ws.active.get(id) else { return };
         // One at a time, behind any update that is being added.
         let order = turn.parts.get_or_put(Steering::default);
-        let _first = order.0.lock().await;
+        let _first = order.order.lock().await;
         loop {
             let next = {
                 let state = ws.read();
@@ -245,6 +246,7 @@ impl TurnEngine {
             if !ws.active.is(turn) || !queued(&state, id).iter().any(|held| held.at("id") == item.at("id")) {
                 return Ok(false);
             }
+            revised(turn, &mut state);
             let said = if display { turn.commit_interim_in(&mut state) } else { settle_live(&mut state, turn) };
             let owners = state.chat(id).is_some_and(|chat| ws.people(&state).is_owner_only(chat));
             if let (Some(zone), true) = (zone, owners)
@@ -282,7 +284,7 @@ impl TurnEngine {
         turn.state().steer = None;
         let order = turn.parts.get_or_put(Steering::default);
         tokio::select! {
-            _ = order.0.lock() => {}
+            _ = order.order.lock() => {}
             () = turn.cancel.cancelled() => {}
         }
     }
@@ -344,7 +346,7 @@ impl TurnEngine {
         }
         let order = turn.parts.get_or_put(Steering::default);
         let result = {
-            let _first = order.0.lock().await;
+            let _first = order.order.lock().await;
             // The turn, or the right to speak in it, may have ended while it waited.
             if allowed() { self.steer_text(ws, id, &turn, text, options).await } else { Ok(Some("ended")) }
         };
@@ -386,6 +388,7 @@ impl TurnEngine {
         if !ws.active.is(turn) {
             return Ok(Some("ended"));
         }
+        revised(turn, &mut state);
         let said = settle_live(&mut state, turn);
         if let Some(board) = board {
             ws.tasks().live_updated(&mut state, board, text, from);
@@ -484,9 +487,14 @@ impl TurnEngine {
     }
 }
 
+fn revised(turn: &Turn, state: &mut State) {
+    let revision = turn.instructions().advance();
+    turn.change_run(state, |run| run.extra.put("instructionRevision", revision));
+    crate::outcomes::revised(turn, revision);
+}
+
 /// Messages and updates are added to a turn one after another.
-#[derive(Default)]
-struct Steering(tokio::sync::Mutex<()>);
+use bk_core::Instructions as Steering;
 
 /// The harness can receive a steer before the workspace stores its user row
 /// and removes it from the queue. Wait for that single transaction before
@@ -498,7 +506,7 @@ pub(crate) async fn confirm_steer(ws: &Workspace, turn: &Turn) -> bool {
     let Some(order) = turn.parts.get::<Steering>() else { return false };
     tokio::select! {
         () = turn.cancel.cancelled() => return false,
-        guard = order.0.lock() => drop(guard),
+        guard = order.order.lock() => drop(guard),
     }
     ws.store().settled().await
 }

@@ -230,6 +230,8 @@ To send one message from a script, use `-m`:
 botkins chat Nova -m "Summarize the notes in the wiki." --json
 ```
 
+The command prints the complete reply once. If the bot gives an answer and adds a note, both appear in order, separated by a blank line. With `--json`, the same text is in `reply`. The chat view can show work in progress while the command waits for the finished answer.
+
 When an agent outside Botkins runs that command for you, set an identity on its host first, so the bot and the chat know it was the agent and not you: see "Write as an agent, not as you" below.
 
 Other commands for bots:

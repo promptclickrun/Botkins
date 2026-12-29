@@ -1,3 +1,5 @@
+import { earlierAnswer } from "../../../../desktop/src/shared/answerParts";
+import { answerClock } from "./answerTiming";
 import { useChangeCounts } from "./useChangeCounts";
 import { AgentPage, WorkerLedger, useChatWorkers } from "./workers";
 import { chatRequests, foregroundRequests, requestThread, requestWorker, workersOf } from "./childWork";
@@ -681,6 +683,19 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, r
   const onShow = useOnShow();
   const turnLive = streaming || !!underWay(runPart);
   const inFront = useWatchedReasoning(chatId, onShow && turnLive && liveThinking);
+  // A reconnect can put the first part of the last reply on an earlier
+  // page. Use the usual cache, fork and layout checks, once per cursor.
+  const requestedPage = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!onShow || !inFront) { requestedPage.current = undefined; return; }
+    if (loadingEarlier || turnLive || target !== undefined || (clear && from <= clear.before)) return;
+    const answer = earlierAnswer(view.messages, from);
+    if (!answer) return;
+    const request = JSON.stringify([chatId, view.activeFork, view.layout, from, answer]);
+    if (requestedPage.current === request) return;
+    requestedPage.current = request;
+    void loadEarlier(chatId);
+  }, [chatId, view.messages, view.activeFork, view.layout, from, loadingEarlier, turnLive, target, clear?.before, onShow, inFront]);
   useLayoutEffect(() => {
     if (turnLive && position === "completion") followLatest();
   }, [turnLive, position, followLatest]);
@@ -786,6 +801,7 @@ function ChatTimelineList({ chatId, view, pending, runPart, streaming, ripple, r
           key={chatId}
           ref={feed}
           rows={rowsOf.rows}
+          measureDelivery={!!answerClock && live}
           ripple={ripple}
           work={work}
           renderRow={renderRow}
@@ -1260,6 +1276,7 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     followLatest();
     const clientMessageId = randomUUID();
     const withIds = sendCaps?.includes("client-message-id-v1");
+    if (withIds && fromComposer) answerClock?.start(clientMessageId);
     const before = { length: view?.total ?? chat?.count ?? 0, waiting: waitingCopies(message, queued), clientMessageId: withIds ? clientMessageId : undefined };
     const agent = projectChat ? messageAgent(agentBot?.id, agentPick) : undefined;
     const bubble = { role: "user" as const, text: message, clientMessageId, time: Date.now(), attachments: sent?.attachments, quote: quoted, ...(agent && { agent }),

@@ -360,6 +360,29 @@ test("a page that changed while kept sends the new messages on return", async (t
   assert.equal(useApp.getState().chats[mine.id]?.messages.at(-1)?.text, "Finished while hidden");
 });
 
+test("a slow build coalesces incoming reply updates and catches up without another token", async t => {
+  const { backend, mine, client, start, advance, link } = await setup(t, false, {}, { buildMs: 100 });
+  const id = mine.id;
+  backend.state.streams[id] = "First";
+  backend.changed();
+  client.watch([id]);
+  await start();
+  await advance(20);
+  const reply = () => useApp.getState().texts[id]?.stream;
+  assert.equal(reply(), "First");
+  assert.equal(link.rebuildDue - Date.now(), 380);
+  for (let i = 1; i <= 3; i++) {
+    backend.state.streams[id] += " " + i;
+    backend.changed();
+    await advance(100);
+    assert.equal(reply(), "First", "the phone holds the last complete snapshot while the host is paced");
+  }
+  await advance(80);
+  await advance(1);
+  await advance(20);
+  assert.equal(reply(), "First 1 2 3");
+});
+
 for (const [route, relay, stream] of [["direct follow", false, true], ["direct poll", false, false], ["relay", true, true]] as const) {
   test(`${route}: Activity coalesces growth of one thought without holding a request or its final text`, async t => {
     const { backend, runs, client, start, advance } = await setup(t, relay, { textStreaming: () => "whole" }, { stream });

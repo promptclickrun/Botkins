@@ -12,7 +12,7 @@ use std::{
 
 use async_trait::async_trait;
 use bk_ipc::Peer;
-use bk_proto::session::{Told, ToolAnswer, ask, tell};
+use bk_proto::session::{CompletionCheck, Told, ToolAnswer, ask, tell};
 use serde_json::{Value, json};
 use tokio::sync::{Notify, oneshot};
 use tokio_util::sync::CancellationToken;
@@ -71,7 +71,17 @@ impl NativeHistory {
 #[async_trait]
 pub trait Workspace: Send + Sync + 'static {
     /// The engine called a Botkins tool (`tool.call`).
-    async fn tool(&self, session: &str, turn: Option<&str>, call_id: &str, name: &str, args: &Value, cancel: &CancellationToken) -> Outcome<ToolAnswer>;
+    #[allow(clippy::too_many_arguments)]
+    async fn tool(
+        &self,
+        session: &str,
+        turn: Option<&str>,
+        call_id: &str,
+        name: &str,
+        args: &Value,
+        cancel: &CancellationToken,
+        revision: Option<u64>,
+    ) -> Outcome<ToolAnswer>;
     /// A call whose start was told is about to act (`call.started`). It fails when nobody is there who would know of it.
     async fn started(&self, _session: &str, _turn: &str, _call_id: &str, _name: &str, _cancel: &CancellationToken) -> Outcome<()> {
         Ok(())
@@ -107,6 +117,11 @@ pub trait Workspace: Send + Sync + 'static {
             return Err(Failure::new("The workspace cannot verify access to this conversation."));
         }
         Ok(())
+    }
+    /// Legacy workspaces never approve a deterministic answer.
+    async fn check_completion(&self, session: &str, access: &str, _check: &CompletionCheck, cancel: &CancellationToken) -> Outcome<Option<String>> {
+        self.validate_native(session, Some(access), cancel).await?;
+        Ok(None)
     }
     /// A delivered steer and its queue removal must survive a crash before the next generation.
     async fn confirm_native_steer(&self, session: &str, access: &str, cancel: &CancellationToken) -> Outcome<()> {
@@ -401,10 +416,23 @@ impl PeerWorkspace {
 
 #[async_trait]
 impl Workspace for PeerWorkspace {
-    async fn tool(&self, session: &str, turn: Option<&str>, call_id: &str, name: &str, args: &Value, cancel: &CancellationToken) -> Outcome<ToolAnswer> {
+    #[allow(clippy::too_many_arguments)]
+    async fn tool(
+        &self,
+        session: &str,
+        turn: Option<&str>,
+        call_id: &str,
+        name: &str,
+        args: &Value,
+        cancel: &CancellationToken,
+        revision: Option<u64>,
+    ) -> Outcome<ToolAnswer> {
         let mut params = json!({ "sessionId": session, "callId": call_id, "name": name, "args": args });
         if let Some(turn) = turn {
             params["turn"] = turn.into();
+        }
+        if let Some(revision) = revision {
+            params["instructionRevision"] = revision.into();
         }
         let answer = self.ask(ask::TOOL, params, cancel).await?;
         serde_json::from_value(answer).map_err(|error| Failure::new(format!("The workspace answered a tool call with something unreadable: {error}")))
@@ -464,6 +492,18 @@ impl Workspace for PeerWorkspace {
             return Err(Failure::new("Access to this conversation changed. Please try again."));
         }
         Ok(())
+    }
+
+    async fn check_completion(&self, session: &str, access: &str, check: &CompletionCheck, cancel: &CancellationToken) -> Outcome<Option<String>> {
+        self.fence().await;
+        let reply = self.ask(ask::NATIVE_ACCESS, json!({"sessionId":session,"access":access,"completion":check}), cancel).await?;
+        if reply == true {
+            return Ok(None);
+        }
+        if reply["allowed"] != true {
+            return Err(Failure::new("Access to this conversation changed. Please try again."));
+        }
+        Ok(reply["answer"].as_str().filter(|text| !text.is_empty() && text.len() <= 256).map(str::to_owned))
     }
 
     async fn confirm_native_steer(&self, session: &str, access: &str, cancel: &CancellationToken) -> Outcome<()> {
@@ -602,11 +642,15 @@ pub mod testing {
     pub struct Scripted {
         pub seen: Mutex<Vec<Seen>>,
         pub on_tool: Mutex<Option<Answer<ToolAnswer>>>,
+        pub delay_tool: Mutex<Option<Answer<std::time::Duration>>>,
+        pub on_completion: Mutex<Option<Answer<Option<String>>>>,
         pub on_permission: Mutex<Option<Answer<Value>>>,
         pub on_question: Mutex<Option<Answer<Value>>>,
         pub on_hook: Mutex<Option<Answer<Value>>>,
         pub on_mcp_auth: Mutex<Option<Answer<Value>>>,
         pub history: Mutex<Vec<Value>>,
+        /// Candidate historical tool pairs. The production turn still checks each receipt.
+        pub native_steps: Mutex<serde_json::Map<String, Value>>,
         /// A scripted authorization stamp. Changing it withdraws a prior snapshot.
         pub native_access: Mutex<Option<String>>,
         /// Questions and permissions wait for this when it is set, so a test can steer or stop first.
@@ -626,11 +670,14 @@ pub mod testing {
             Self {
                 seen: Mutex::default(),
                 on_tool: Mutex::default(),
+                delay_tool: Mutex::default(),
+                on_completion: Mutex::default(),
                 on_permission: Mutex::default(),
                 on_question: Mutex::default(),
                 on_hook: Mutex::default(),
                 on_mcp_auth: Mutex::default(),
                 history: Mutex::default(),
+                native_steps: Mutex::default(),
                 native_access: Mutex::default(),
                 hold: Mutex::default(),
                 hold_started: Mutex::default(),
@@ -684,9 +731,26 @@ pub mod testing {
 
     #[async_trait]
     impl Workspace for Scripted {
-        async fn tool(&self, _session: &str, _turn: Option<&str>, _call_id: &str, name: &str, args: &Value, cancel: &CancellationToken) -> Outcome<ToolAnswer> {
+        #[allow(clippy::too_many_arguments)]
+        async fn tool(
+            &self,
+            _session: &str,
+            _turn: Option<&str>,
+            _call_id: &str,
+            name: &str,
+            args: &Value,
+            cancel: &CancellationToken,
+            _revision: Option<u64>,
+        ) -> Outcome<ToolAnswer> {
             self.note(Seen::Tool { name: name.to_owned(), args: args.clone() });
             self.waiting(cancel).await?;
+            let delay = lock(&self.delay_tool).as_ref().map(|delay| delay(args));
+            if let Some(duration) = delay {
+                tokio::select! {
+                    ()=tokio::time::sleep(duration)=>{},
+                    ()=cancel.cancelled()=>return Err(Failure::coded("CANCELLED","cancelled")),
+                }
+            }
             let answer = lock(&self.on_tool).as_ref().map(|answer| answer(args));
             Ok(answer.unwrap_or_else(|| ToolAnswer { content: vec![json!({ "type": "text", "text": "ok" })], is_error: false }))
         }
@@ -738,7 +802,7 @@ pub mod testing {
         async fn native_history(&self, session: &str, _resumed: bool, _cancel: &CancellationToken) -> Outcome<NativeHistory> {
             let messages = self.history(session).await?;
             let access = lock(&self.native_access).clone();
-            Ok(NativeHistory { messages, audience: access.clone(), access, ..NativeHistory::default() })
+            Ok(NativeHistory { messages, steps: lock(&self.native_steps).clone(), audience: access.clone(), access, ..NativeHistory::default() })
         }
 
         async fn validate_native(&self, _session: &str, access: Option<&str>, _cancel: &CancellationToken) -> Outcome<()> {
@@ -746,6 +810,11 @@ pub mod testing {
                 return Err(Failure::new("Access to this conversation changed."));
             }
             Ok(())
+        }
+
+        async fn check_completion(&self, session: &str, access: &str, check: &CompletionCheck, cancel: &CancellationToken) -> Outcome<Option<String>> {
+            self.validate_native(session, Some(access), cancel).await?;
+            Ok(lock(&self.on_completion).as_ref().and_then(|answer| answer(&json!(check))))
         }
 
         async fn history(&self, _session: &str) -> Outcome<Vec<Value>> {

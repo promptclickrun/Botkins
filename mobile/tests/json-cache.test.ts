@@ -236,8 +236,15 @@ test("a quiet phone's view is not made again for a reply growing, and a phone se
   }
   client.stop();
   const [session] = [...link.sessions.values()];
-  link.dirty = true;
-  link.refresh([id]);
+  // Keep the same cache assertions under a slow or busy CI worker. Each
+  // refresh must actually rebuild the shared state, past its pacing cap.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const refresh = () => {
+    t.mock.timers.tick(1001);
+    link.dirty = true;
+    link.refresh([id]);
+  };
+  refresh();
   link.viewParts(session, [id], true);
   const parse = JSON.parse;
   let parsed = 0;
@@ -248,18 +255,18 @@ test("a quiet phone's view is not made again for a reply growing, and a phone se
   try {
     for (let i = 0; i < 10; i++) {
       backend.state.streams[id] += "more words. ";
-      link.dirty = true;
-      link.refresh([id]);
+      const previous = link.liveRev;
+      refresh();
+      assert.ok(link.liveRev > previous, "the new stream reached the shared view");
       link.viewParts(session, [id], true);
     }
     assert.equal(parsed, 0, "a quiet phone's view was made again: parsed " + parsed + " characters");
     const view = link.viewParts(session, [id], false);
     assert.ok(parsed > 0, "a phone sent the full text was not given a new view");
-    assert.ok(parse(view.get("live").json).streams[id].endsWith("more words. "));
+    assert.equal(parse(view.get("live").json).streams[id], backend.state.streams[id]);
     // A change that is not text (a step) makes the quiet view again, with the step in it.
     backend.state.runs[0].steps.push({ id: "fresh", name: "bash", label: "new", status: "Running", started: 3 });
-    link.dirty = true;
-    link.refresh([id]);
+    refresh();
     parsed = 0;
     const next = link.viewParts(session, [id], true);
     assert.ok(parse(next.get("run:" + id).json).steps.some((step: any) => step.id === "fresh"));

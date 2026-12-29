@@ -23,6 +23,7 @@ bk-trust = { path = "../bk-trust" }
 bytes.workspace = true
 futures-util = { version = "0.3.31", default-features = false, features = ["std"] }
 indexmap = "2"
+jiff = "0.2"
 parking_lot = "0.12"
 regex = "1"
 reqwest = { version = "0.12.28", default-features = false, features = ["rustls-tls", "stream"] }

@@ -20,6 +20,8 @@
 //! The state is never held while git runs: a job is read as a copy, and each change to it is its
 //! own short write.
 
+mod checked;
+
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -666,7 +668,9 @@ impl Jobs {
     /// Holds a job busy, so no turn starts and no other job action runs until the hold is dropped.
     fn hold(&self, chat: &str) -> Result<Hold> {
         self.idle(chat)?;
-        self.busy.lock().insert(chat.to_owned());
+        if !self.busy.lock().insert(chat.to_owned()) {
+            return Err(Error::new("This job is already changing its worktree."));
+        }
         Ok(Hold { jobs: self.me()?, chat: chat.to_owned() })
     }
 
@@ -752,6 +756,12 @@ impl Jobs {
     /// "checkout"), the setup, then the prompt. Gives the chats' ids. `options`:
     /// `{ botIds, prompt, where?, folder?, mode?, carry?, topic?, handoffFrom?, turn? }`.
     pub async fn start(&self, project_id: &str, options: &Value, author: Option<&Value>) -> Result<Vec<String>> {
+        self.start_jobs(project_id, options, author, false).await
+    }
+
+    /// A pipeline must commit its stage on the board before work can
+    /// begin. This is host policy and is never taken from job options.
+    pub(crate) async fn start_jobs(&self, project_id: &str, options: &Value, author: Option<&Value>, prepared: bool) -> Result<Vec<String>> {
         let ws = self.ws()?;
         let prompt = rules::text_field(options.at("prompt"), 32_000, "prompt")?;
         let identity = project_prompt_identity(options, &ws.read())?;
@@ -884,7 +894,7 @@ impl Jobs {
             }
             ids.push(chat_id.clone());
             let failed = self.job(&chat_id).ok().is_some_and(|job| job.text("setup") == Some("failed"));
-            if !failed {
+            if !failed && !prepared {
                 let jobs = self.me()?;
                 let (author, turn) = (author.cloned(), Some(options.at("turn")).filter(|turn| !turn.is_null()).cloned());
                 tokio::spawn(async move { jobs.begin(&chat_id, author.as_ref(), turn.as_ref()).await });
@@ -937,36 +947,48 @@ impl Jobs {
     /// Runs the setup in the job's worktree, then sends its prompt. A setup that fails stops there:
     /// the page offers "Start anyway".
     pub async fn begin(&self, chat_id: &str, author: Option<&Value>, turn: Option<&Value>) {
-        let Ok(job) = self.job(chat_id) else { return };
+        if self.prepare_prompt(chat_id, || true).await {
+            self.send(chat_id, author, turn);
+        }
+    }
+
+    /// Wait for approved setup without starting a model or holding the
+    /// workspace lock. A task can be stopped between any two commands.
+    pub async fn prepare_prompt(&self, chat_id: &str, current: impl Fn() -> bool + Send + Sync) -> bool {
+        let Ok(job) = self.job(chat_id) else { return false };
+        if job.text("state") != Some("open") || !current() {
+            return false;
+        }
         if job.text("where") == Some("worktree") && job.text("setup") == Some("waiting") {
             self.edit(chat_id, |job| job.put("setup", "running"));
             let ran = {
                 self.busy.lock().insert(chat_id.to_owned());
                 let _hold = self.me().ok().map(|jobs| Hold { jobs, chat: chat_id.to_owned() });
-                self.run_setup(chat_id).await
+                self.run_setup(chat_id, &current).await
             };
             if !ran {
-                return;
+                return false;
             }
         }
         // The job may have been removed, or its chat deleted, while the setup ran: then nothing is
         // sent, and never into the person's checkout, which is where a job without its worktree would work.
-        let Ok(job) = self.job(chat_id) else { return };
-        if job.text("state") != Some("open") {
-            return;
-        }
-        if job.text("where") == Some("worktree") && !exists(job.text("path")) {
-            return;
-        }
-        self.send(chat_id, author, turn);
+        let Ok(job) = self.job(chat_id) else { return false };
+        job.text("state") == Some("open") && (job.text("where") != Some("worktree") || exists(job.text("path"))) && current()
     }
 
     /// Runs a job's setup commands in its worktree. False when one failed (the page offers "Start anyway").
-    async fn run_setup(&self, chat_id: &str) -> bool {
+    async fn run_setup(&self, chat_id: &str, current: &(impl Fn() -> bool + Sync)) -> bool {
         let Ok(job) = self.job(chat_id) else { return false };
         let (path, root) = (PathBuf::from(job.text("path").unwrap_or_default()), job.text("root").unwrap_or_default().to_owned());
         let commands: Vec<String> = job.list("commands").iter().filter_map(Value::as_str).map(str::to_owned).collect();
         for command in commands {
+            if !current() {
+                self.edit(chat_id, |job| {
+                    job.put("setup", "failed");
+                    job.put("setupError", "The task changed during setup.");
+                });
+                return false;
+            }
             if let Some(said) = self.run_command(&job, chat_id, &command, &path, &root).await {
                 let said = js::trim(&said).split('\n').rev().take(3).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
                 let line = format!("“{command}” failed{}", if said.is_empty() { ".".to_owned() } else { format!(": {said}") });
@@ -1199,6 +1221,9 @@ impl Jobs {
         let _hold = self.hold(chat_id)?;
         let ws = self.ws()?;
         let job = self.job(chat_id)?;
+        if job.truthy("mergeAttempt") && job.text("state") == Some("open") {
+            return Err(Error::new(checked::UNCONFIRMED));
+        }
         if job.text("where") != Some("worktree") {
             return Err(Error::new("This job worked in your checkout: its changes are there already."));
         }
@@ -1349,6 +1374,9 @@ impl Jobs {
     /// `target`: `None` looks the repository up; `Some(None)` says there is none.
     pub async fn branch_merged(&self, chat_id: &str, target: Option<Option<String>>, pr_url: Option<&str>) -> Value {
         let Some(job) = self.job(chat_id).ok().filter(|job| job.text("where") == Some("worktree")) else { return json!({ "merged": false }) };
+        if job.truthy("mergeAttempt") && job.text("state") != Some("brought-in") {
+            return self.reconcile(&job, target.as_ref().and_then(|s| s.as_deref()), pr_url).await;
+        }
         if job.text("state") == Some("brought-in") {
             let mut out = Map::new();
             out.insert("merged".into(), true.into());
@@ -1553,6 +1581,9 @@ impl Jobs {
         let _hold = self.hold(chat_id)?;
         let ws = self.ws()?;
         let job = self.job(chat_id)?;
+        if job.truthy("mergeAttempt") {
+            return Err(Error::new(checked::UNCONFIRMED));
+        }
         if job.text("where") != Some("worktree") || job.text("state") != Some("open") {
             return Err(Error::new("Only an open job in its own worktree can open a pull request."));
         }
@@ -1682,6 +1713,9 @@ impl Jobs {
         self.job(chat_id)?;
         let _hold = self.hold(chat_id)?;
         let job = self.job(chat_id)?;
+        if job.truthy("mergeAttempt") {
+            return Err(Error::new(checked::UNCONFIRMED));
+        }
         let cwd = PathBuf::from(if exists(job.text("path")) { job.text("path") } else { job.text("root") }.unwrap_or_default());
         let repo = match repo.filter(|repo| !repo.is_empty()) {
             Some(repo) => Some(repo.to_owned()),

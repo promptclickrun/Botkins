@@ -475,6 +475,9 @@ impl TurnEngine {
                 return;
             }
             let blocked = cut || waits || !ws.asks.of_turn(turn).is_empty();
+            if !blocked && turn.parts.get::<bk_core::objective::Objective>().is_some_and(|task| task.delivered(turn.instructions().revision(), &text)) {
+                return;
+            }
             let Move::Continue { reason, open, input, signature, .. } = next_move(&text, &todos, &chain, blocked) else { return };
             chain.count += 1;
             match signature {
@@ -554,19 +557,33 @@ impl TurnEngine {
             let speaker = turn.state().live.speaker.clone().unwrap_or_else(|| bot.to_owned());
             let Some((chat, run)) = state.chat_and_run_mut(&turn.chat_id, &turn.run_id) else { return Ok(()) };
             let before = (chat.messages.len(), chat.messages.last().is_some_and(|message| message.interim == Some(true)));
-            bk_talk::transcript::finish_reply(chat, run, &mut turn.state().live, Some(&text));
-            ws.surfaces().attach(&mut state, &turn.chat_id, &turn.run_id, Some(&speaker), from);
-            if channel
-                && let Some(message) = state.chat_mut(&turn.chat_id).and_then(|chat| chat.messages.last_mut()).filter(|message| message.role == "assistant")
             {
-                message.text = message.text.as_deref().map(|text| ws.channels().scrub(text));
+                let mut held = turn.state();
+                if held.live.ends_with_commentary() {
+                    bk_talk::transcript::cut(chat, run, &mut held.live, bk_talk::transcript::Boundary::Progress);
+                }
+                bk_talk::transcript::finish_reply(chat, run, &mut held.live, Some(&text));
+            }
+            ws.surfaces().attach(&mut state, &turn.chat_id, &turn.run_id, Some(&speaker), from);
+            if channel && let Some(chat) = state.chat_mut(&turn.chat_id) {
+                for index in from..chat.messages.len() {
+                    if let Some(message) =
+                        chat.messages.get_mut(index).filter(|m| m.role == "assistant" && m.run_id.as_deref() == Some(&turn.run_id) && m.interim != Some(true))
+                    {
+                        message.text = message.text.as_deref().map(|text| ws.channels().scrub(text));
+                    }
+                }
             }
             let quiet = state.run(&turn.run_id).is_none_or(|run| run.extra.truthy("noOutput") || run.extra.truthy("proactive"));
             let Some(chat) = state.chat(&turn.chat_id).filter(|chat| !quiet && !chat.extra.truthy("temporary") && !chat.extra.truthy("helper")) else {
                 return Ok(());
             };
-            let last = chat.messages.last().filter(|message| message.role == "assistant" && message.interim != Some(true));
-            let committed = last.filter(|_| chat.messages.len() > before.0 || before.1).map(|message| message.words().to_owned());
+            let committed = bk_core::rules::complete_answer(chat, &turn.run_id)
+                .filter(|answer| answer.first >= from && (chat.messages.len() > before.0 || before.1))
+                .map(|answer| answer.text());
+            if committed.is_some() {
+                crate::outcomes::commit(turn, chat);
+            }
             match committed.filter(|text| !text.is_empty()) {
                 Some(text) => {
                     let name = state.bot(bot).map_or("Botkins", |bot| bot.name.as_str()).to_owned();

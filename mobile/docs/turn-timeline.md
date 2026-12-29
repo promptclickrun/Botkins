@@ -46,15 +46,17 @@ message of the run, and `live.streams[chatId]` starts again at `""`:
 
 - `text` is trimmed and never empty. `time` is when its first words arrived (not when it ended).
 - A helper's text never becomes an interim message.
-- The reply (the run's one non-interim assistant message) holds only what came after the last
-  interim message. Copilot's final text is that already. For a provider that joins every message of
-  the turn, the computer uses what streamed since the last interim message when that is not empty,
-  and the provider's text otherwise. If nothing came after the last interim message, that message
-  becomes the reply (its `interim` is removed), so a finished turn always ends with one reply.
-- Code that looks for "the reply" must skip interim messages. In this checkout that was
-  `runPart` in `link-host/parts.mjs` and `onFinish` in `link-host/push.mjs` (both changed, section
-  6). In the desktop app, check at least the group chat's catch-up (`groups.mjs`), `chatSummary.last`
-  and the unread mark. Message indexes (Fork from here) count interim messages like any other.
+- A finished answer can contain several ordinary assistant messages. For example, a proposal
+  and its cost note can arrive on opposite sides of a background wait. Put each final message
+  in the conversation in order, with its own cards and attachments. Keep genuine progress in the work view.
+  Older hosts may mark adjacent parts of a reply with the same optional `answerGroup` within one run and speaker.
+- With “Go to its start”, land on the first part of that reply, even if a short note comes
+  last. A person reading earlier messages keeps their place. “Stay at the end” still follows
+  the last message. If a fresh page starts halfway through the latest answer, read its missing
+  beginning using the existing chat history cursor. No new turn, alert or tool call is involved.
+- Skip interim messages when collecting an answer, copying the latest reply or choosing a
+  notification preview. Message indexes (Fork from here) count interim messages like any other.
+  See [Answer parts](link-contract.md#answer-parts) for grouping, stream cursors and reconnects.
 
 ## 2. Answers to requests (new)
 
@@ -156,8 +158,13 @@ An older phone ignores every one of these fields; a phone that finds none of the
 **The reply and repeats (section 1).**
 - Repeats are removed by the provider's message identity and segment boundaries, also when recovery
   replays a turn. A cumulative final text with an empty tail is never appended whole.
-- The last interim message is promoted in place only for a turn that succeeded and wrote visible
-  text, for each responding bot in a group chat.
+- On successful completion the host can promote several answer segments in place, separately
+  for each speaker. An unmarked wait at the end of work can preserve text on both sides. A
+  correction, a new action or a stop invalidates an unfinished draft. Explicit commentary and
+  updates triggered only by the progress rule stay in work.
+- Match a repeated segment by its identity in the same chat, run and speaker. Two segments may
+  have identical words. Keep both. On an older host, respect the recorded message order and
+  flags. A client never reclassifies the saved history.
 - No reply is made up for a turn that only used tools, or for a no-output turn. **So a finished turn
   can have no reply**: the phone shows its work line and nothing after it.
 

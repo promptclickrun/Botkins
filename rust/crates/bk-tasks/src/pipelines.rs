@@ -3,7 +3,7 @@
 //! Follows desktop/desktop/pipelines.mjs (the parts that do not wait for jobs; those are in `ships.rs`).
 
 use bk_base::{Error, Json, JsonMut, Map, Result, Value, js, json, now_ms};
-use bk_core::rules::answer_of_run;
+use bk_core::rules::complete_answer;
 use bk_state::{Docs, Run, State};
 use bk_team::task_roles::{Actor, TaskContext, default_person_id, evaluate_review_state, normalize_actor, same_actor, task_assignee, task_orchestrator};
 
@@ -375,27 +375,28 @@ impl Cx<'_> {
             return;
         }
         // Found by the run, as for any task's turn (`finished`).
-        let at = self.st.chat(&run.chat_id).and_then(|chat| answer_of_run(chat, &run.id));
-        let answer: Option<(String, bool)> = at.and_then(|at| {
-            let message = self.st.chat(&run.chat_id)?.messages.get(at)?;
-            Some((message.text.clone().unwrap_or_default(), message.extra.truthy("actionCard") || !message.extra.list("a2uiSurfaces").is_empty()))
-        });
-        let reply = answer.as_ref().map(|(text, _)| text.clone()).unwrap_or_default();
+        let answer = self.st.chat(&run.chat_id).and_then(|chat| complete_answer(chat, &run.id));
+        let at = answer.as_ref().map(|answer| answer.first);
+        let reply = answer.as_ref().map(|answer| answer.text()).unwrap_or_default();
         if stage.text("id") == Some("spec")
             && run.extra.text("pipelineStageId") == Some("spec")
             && !js::trim(&reply).is_empty()
-            && answer.as_ref().is_some_and(|(_, has_card)| !has_card)
+            && answer.is_some_and(|answer| !answer.has_card())
         {
             let sender = run.bot_id.as_deref().and_then(|id| self.bot_name(id));
             if let Some(message) = at.and_then(|at| self.st.chat_mut(&run.chat_id)?.messages.get_mut(at)) {
                 message.extra.insert("taskSpec".into(), json!({"title": task.at("title").clone(), "sender": sender}));
             }
         }
+        crate::dispatch::remember_answer(task, run, &reply, stage.text("id"));
         let kept = clip(&reply, RESULT_KEPT);
         task.put("result", kept.clone());
         task.object_mut("stageResults").insert(id_or(&stage), kept.clone().into());
+        if self.release_result(task, &system()).is_err() {
+            return;
+        }
         if stage.at("entryAction").text("kind") == Some("ship") {
-            if let Some(said) = pull_request_url_of(&kept)
+            if let Some(said) = pull_request_url_of(&reply)
                 && !task.truthy("prUrl")
             {
                 task.put("prUrl", said);
@@ -422,7 +423,7 @@ impl Cx<'_> {
             self.open_gate(task, &stage, approvers, "merged");
             return;
         }
-        self.gate_after(task, &stage, &kept, &system());
+        self.gate_after(task, &stage, &reply, &system());
     }
 
     /// Settles a pipeline stage that ran on an external agent via its durable Inbox.
@@ -441,13 +442,20 @@ impl Cx<'_> {
             self.block(task, problem, &by);
             return;
         }
+        task.drop_field("resultRef");
+        if task.has("stageResultRefs") {
+            task.object_mut("stageResultRefs").shift_remove(&id_or(&stage));
+        }
         let kept = clip(reply, RESULT_KEPT);
         task.put("result", kept.clone());
         task.object_mut("stageResults").insert(id_or(&stage), kept.clone().into());
         if let Some(attribution) = attribution {
             task.put("externalAttribution", attribution.clone());
         }
-        self.gate_after(task, &stage, &kept, &by);
+        if self.release_result(task, &by).is_err() {
+            return;
+        }
+        self.gate_after(task, &stage, reply, &by);
     }
 
     /// After a stage's work: the exit gate.
@@ -619,10 +627,29 @@ impl Cx<'_> {
 
     // ── Gate decisions ──────────────────────────────────────────────────────────────────────────
 
+    /// A release stage has its own authoritative result. Keep any generated
+    /// report in chat history, without resolving a resultRef back to its claim.
+    fn release_result(&mut self, task: &mut Value, by: &Value) -> std::result::Result<Option<String>, ()> {
+        let Some(result) = crate::release::conclusion(task) else { return Ok(None) };
+        let stage = task.text("stageId").unwrap_or_default().to_owned();
+        task.drop_field("resultRef");
+        if task.has("stageResultRefs") {
+            task.object_mut("stageResultRefs").remove(&stage);
+        }
+        let summary = match &result {
+            Ok(text) | Err(text) => text,
+        };
+        task.put("result", summary.clone());
+        task.object_mut("stageResults").insert(stage, summary.clone().into());
+        result.map(Some).map_err(|problem| self.block(task, &problem, by))
+    }
+
     /// Moves a task past its stage: into the next one, or Done after the last.
     pub fn pass(&mut self, task: &mut Value, by: &Value, note: &str) {
         let (Some(p), Some(stage)) = (self.pipeline_of(task), self.stage_of_task(task)) else { return };
         let stage_id = stage.text("id").unwrap_or_default().to_owned();
+        let Ok(verified) = self.release_result(task, by) else { return };
+        let note = verified.as_deref().unwrap_or(note);
         self.close_stage(task, "passed", by, note);
         for key in ["gate", "reviewDecisions", "reviewerBotId", "shipChecksStartedAt", "shipApprovedBy"] {
             task.drop_field(key);

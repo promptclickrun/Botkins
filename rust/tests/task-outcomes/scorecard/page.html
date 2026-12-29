@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'sha256-{{hash}}'; font-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Task outcomes · Botkins</title>
+    <style>
+      @font-face{font-family:Gabarito;src:url(data:font/woff2;base64,{{font}}) format('woff2');font-weight:400 900;font-display:swap}
+      {{style}}
+    </style>
+  </head>
+  <body>
+    <header>
+      <div><b>Botkins</b><span>Engineering</span></div>
+      <button type="button" id="export" title="Download all columns of the current table">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15m-7-7 7 7 7-7" /></svg>
+        Export CSV
+      </button>
+    </header>
+    <main>
+      <h1>Task outcomes</h1>
+      <p class="subtitle">Development replay with a scripted provider. No live model or billing data.</p>
+      <nav aria-label="Report sections"></nav>
+      <div class="intro">
+        <h2 aria-live="polite"></h2>
+        <p id="context"></p>
+        <div class="controls">
+          <div hidden>
+            <select id="section" aria-label="Workload"></select
+            ><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
+          </div>
+          <div hidden>
+            <select id="view" aria-label="Measure or comparison"></select
+            ><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
+          </div>
+          <div class="small" hidden>
+            <select id="column" aria-label="Visible column"></select
+            ><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></svg>
+          </div>
+        </div>
+      </div>
+      <noscript>Open the JSON or Markdown report to read the results without JavaScript.</noscript>
+      <table aria-describedby="context"></table>
+      <div id="legend" hidden>
+        <span><i class="yes"></i><span id="key"></span></span>
+        <span><i class="no"></i>Missed</span>
+        <span>One square per input</span>
+      </div>
+      <div id="details"></div>
+    </main>
+    <template id="right"
+      ><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m8 5 7 7-7 7" /></svg
+    ></template>
+    <script type="application/json" id="study">
+      {{json}}
+    </script>
+    <!-- prettier-ignore -->
+    <script>{{code}}</script>
+    <template id="font-license">{{license}}</template>
+  </body>
+</html>

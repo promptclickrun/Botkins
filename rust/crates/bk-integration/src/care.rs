@@ -152,6 +152,11 @@ pub fn install(ws: &Arc<Workspace>, registry: &mut Registry, trial: bool, hub: A
         os_release: os_release.unwrap_or_else(kernel_release),
         arch: arch().to_owned(),
     });
+    if bk_base::experiments::enabled("trace") {
+        let consent = Arc::downgrade(&telemetry);
+        ws.services
+            .put(Arc::new(bk_core::OutcomeDiagnostics(Box::new(move || consent.upgrade().is_some_and(|telemetry| telemetry.status()["enabled"] == true)))));
+    }
     let feedback = Arc::new(Feedback::new(relay, web, Arc::new(LinkClips), &telemetry, host, env));
     // A trial run looks for no update, however the program around it is set up.
     let updates = updater.filter(|updater| !trial || updater.in_trial()).map(|updater| {

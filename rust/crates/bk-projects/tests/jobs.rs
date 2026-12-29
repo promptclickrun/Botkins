@@ -276,3 +276,160 @@ async fn a_repositorys_own_merge_program_never_runs() {
     let _ = world.call("bringInJob", vec![id.as_str().into()]).await;
     assert!(!mark.exists(), "the merge driver ran");
 }
+
+mod checked_merge {
+    use super::*;
+    use bk_core::BoxFuture;
+    use bk_projects::others::{Gh, GhRan, Others};
+    use std::{
+        path::PathBuf,
+        sync::{Arc, Mutex},
+    };
+    const REPO: &str = "owner/test";
+    const PR: &str = "https://github.com/owner/test/pull/4";
+    #[derive(Default)]
+    struct Remote {
+        head: String,
+        branch: String,
+        checks: Value,
+        state: String,
+        commit: String,
+        writes: Vec<Vec<String>>,
+        lose_receipt: bool,
+    }
+    #[derive(Default)]
+    struct Fake(Mutex<Remote>);
+    impl Gh for Fake {
+        fn run(&self, args: Vec<String>, _: Option<PathBuf>) -> BoxFuture<GhRan> {
+            let mut r = self.0.lock().unwrap();
+            let answer = match (args[0].as_str(), args[1].as_str()) {
+                ("pr", "view") => {
+                    json!({"state":r.state,"url":PR, "headRefName":r.branch,"headRefOid":r.head, "baseRefName":"main","baseRefOid":"b".repeat(40),
+                    "isCrossRepository":false, "mergeCommit":{"oid":r.commit}})
+                }
+                ("repo", "view") => json!({"mergeCommitAllowed":true,"defaultBranchRef":{"name":"main"}}),
+                ("pr", "checks") => r.checks.clone(),
+                ("pr", "merge") => {
+                    assert!(args.windows(2).any(|pair| pair[0] == "--match-head-commit" && pair[1] == r.head));
+                    r.writes.push(args);
+                    if !r.lose_receipt {
+                        r.state = "MERGED".into();
+                        r.commit = "f".repeat(40);
+                    }
+                    json!(null)
+                }
+                _ => panic!("Unexpected command {args:?}"),
+            };
+            Box::pin(async move { GhRan { stdout: answer.to_string(), ..Default::default() } })
+        }
+    }
+    async fn setup() -> (tempfile::TempDir, World, Arc<Fake>, String, PathBuf) {
+        let root = repo(&[("README.md", "start\n")]);
+        let remote = Arc::new(Fake::default());
+        let world = World::with(&[("b1", "Nova")], Others { gh: Some(remote.clone()), ..Default::default() });
+        let project = world.project(root.path()).await;
+        let id = start(&world, &project, json!({"botIds":["b1"],"prompt":"Write notes"})).await.remove(0);
+        world.sent(1).await;
+        let made = job(&world, &id);
+        let path = PathBuf::from(path_of(&made));
+        fs::write(path.join("README.md"), "edited\n").unwrap();
+        git(&path, &["commit", "-qam", "edited"]);
+        *remote.0.lock().unwrap() = Remote {
+            head: git(&path, &["rev-parse", "HEAD"]),
+            branch: made.text("branch").unwrap().into(),
+            state: "OPEN".into(),
+            checks: json!([{"name":"tests","bucket":"pass","state":"SUCCESS"}]),
+            ..Default::default()
+        };
+        (root, world, remote, id, path)
+    }
+    #[tokio::test]
+    async fn green_build_does_not_mask_failed_tests_or_an_unknown_check() {
+        let (_root, world, remote, id, _path) = setup().await;
+        let jobs = &world.feature.jobs;
+        for (checks, state) in [
+            (json!([{"name":"build","bucket":"pass"},{"name":"tests","bucket":"fail"}]), "failed"),
+            (json!([{"name":"tests","bucket":"unknown"}]), "error"),
+            (json!({"garbled":true}), "error"),
+        ] {
+            remote.0.lock().unwrap().checks = checks;
+            let result = jobs.bound_checks(&id, PR, REPO).await;
+            assert_eq!(result.text("state"), Some(state), "{result}");
+            assert_ne!(jobs.merge_checked(&id, PR, REPO, &result, || true).await.unwrap().at("ok"), &json!(true));
+        }
+        assert!(remote.0.lock().unwrap().writes.is_empty());
+    }
+    #[tokio::test]
+    async fn changed_worktree_or_remote_head_reopens_verification() {
+        let (_root, world, remote, id, path) = setup().await;
+        let jobs = &world.feature.jobs;
+        let checks = jobs.bound_checks(&id, PR, REPO).await;
+        assert_eq!(checks.text("state"), Some("passed"), "{checks}");
+        assert!(!jobs.merge_checked(&id, PR, REPO, &checks, || false).await.unwrap().truthy("ok"));
+        assert!(!job(&world, &id).truthy("mergeAttempt"));
+        fs::write(path.join("README.md"), "changed\n").unwrap();
+        assert!(!jobs.merge_checked(&id, PR, REPO, &checks, || true).await.unwrap().truthy("ok"));
+        git(&path, &["commit", "-qam", "changed"]);
+        remote.0.lock().unwrap().head = git(&path, &["rev-parse", "HEAD"]);
+        assert!(!jobs.merge_checked(&id, PR, REPO, &checks, || true).await.unwrap().truthy("ok"));
+        assert!(remote.0.lock().unwrap().writes.is_empty());
+        let again = jobs.bound_checks(&id, PR, REPO).await;
+        let receipt = jobs.merge_checked(&id, PR, REPO, &again, || true).await.unwrap();
+        assert_eq!(receipt.at("mergeCommit"), &json!("f".repeat(40)), "{receipt}");
+        assert_eq!(remote.0.lock().unwrap().writes.len(), 1);
+    }
+    #[tokio::test]
+    async fn missing_merge_receipt_cannot_drop_a_worktree_or_issue_a_second_merge() {
+        let (_root, world, remote, id, path) = setup().await;
+        remote.0.lock().unwrap().lose_receipt = true;
+        let jobs = &world.feature.jobs;
+        let checks = jobs.bound_checks(&id, PR, REPO).await;
+        for _ in 0..2 {
+            let result = jobs.merge_checked(&id, PR, REPO, &checks, || true).await.unwrap();
+            assert!(!result.truthy("ok"), "{result}");
+            assert!(path.exists());
+        }
+        assert_eq!(remote.0.lock().unwrap().writes.len(), 1);
+        assert!(job(&world, &id).truthy("mergeAttempt"));
+        assert!(!jobs.branch_merged(&id, Some(Some(REPO.into())), Some(PR)).await.truthy("merged"));
+        {
+            let mut r = remote.0.lock().unwrap();
+            r.state = "MERGED".into();
+            r.commit = "f".repeat(40);
+        }
+        let receipt = jobs.branch_merged(&id, Some(Some(REPO.into())), Some(PR)).await;
+        assert!(receipt.truthy("merged"), "{receipt}");
+        assert_eq!(remote.0.lock().unwrap().writes.len(), 1);
+        assert!(jobs.merge_pull_request(&id, Some(PR), Some(REPO), true).await.is_err());
+    }
+}
+
+#[tokio::test]
+async fn pipeline_setup_waits_for_board_admission_and_rechecks_between_commands() {
+    use bk_projects::lead::{Started, Thread};
+    let root = repo(&[(".botkins/worktrees.json", r#"{"setup":["echo one > first.txt","echo two > second.txt"]}"#)]);
+    let world = World::new(&[("b1", "Nova")]);
+    let project = world.project(root.path()).await;
+    let setup = world.call("projectJobSetup", vec![project.as_str().into()]).await.unwrap();
+    world.call("approveJobSetup", vec![project.as_str().into(), Value::Null, setup.at("hash").clone()]).await.unwrap();
+    let turn = json!({"taskId":"t","pipelineStageId":"build"});
+    let context = Started { by: "pipeline".into(), turn: Some(turn), ..Default::default() };
+    let Thread::Started(card) = world.feature.coordinator.start_thread(&project, "b1", &"Build".into(), Some("worktree"), None, &context, None).await.unwrap()
+    else {
+        panic!("not started")
+    };
+    let id = card.text("chatId").unwrap();
+    assert_eq!(card.at("prepared"), &json!(true));
+    assert_eq!(job(&world, id).text("setup"), Some("waiting"));
+    assert!(world.engine.sent.lock().is_empty());
+    let tree = std::path::PathBuf::from(path_of(&job(&world, id)));
+    let first = tree.join("first.txt");
+    assert!(!first.exists());
+    // The first admitted command changes the predicate immediately.
+    let result = world.feature.jobs.prepare_prompt(id, || !first.exists()).await;
+    assert!(!result);
+    assert!(first.exists());
+    assert!(!tree.join("second.txt").exists());
+    assert_ne!(job(&world, id).text("setup"), Some("running"));
+    assert!(world.engine.sent.lock().is_empty());
+}

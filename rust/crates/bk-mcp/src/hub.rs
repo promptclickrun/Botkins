@@ -228,6 +228,7 @@ pub struct Hub {
     pub(crate) tasks: OnceLock<Weak<crate::tasks::McpTasks>>,
     stopped: tokio_util::sync::CancellationToken,
     next_slot: AtomicU64,
+    pub(crate) catalog_generation: AtomicU64,
     core: Mutex<Core>,
     file: std::path::PathBuf,
 }
@@ -293,6 +294,7 @@ impl Hub {
             tasks: OnceLock::new(),
             stopped: tokio_util::sync::CancellationToken::new(),
             next_slot: AtomicU64::new(1),
+            catalog_generation: AtomicU64::new(1),
             core: Mutex::new(Core { known, ..Core::default() }),
             file: dir.join("mcp-apps.json"),
         });
@@ -760,6 +762,7 @@ impl Hub {
     /// Settings added or edited a server: its list starts now, in the background. A remote server only: a program on
     /// this computer starts only when it is tested or used.
     pub fn refresh(&self, server: &Server) {
+        self.catalog_generation.fetch_add(1, Ordering::AcqRel);
         if self.is_closing() || !server.row.yes("enabled") || server.is_stdio() {
             return;
         }
@@ -894,7 +897,7 @@ impl Hub {
                     let again = sent == 0
                         && match drop {
                             Some(crate::client::Drop::Unsent) => true,
-                            Some(crate::client::Drop::Uncertain) => safe_to_repeat(tool),
+                            Some(crate::client::Drop::Uncertain) => safe_to_repeat(tool) && !crate::dispatch::changing(),
                             _ => false,
                         };
                     if again {
@@ -960,7 +963,7 @@ impl Hub {
             None => "mcp_protocol",
         };
         // A call that timed out may have run: only one that is safe to repeat may simply be tried again.
-        let unsafe_call = !safe_to_repeat(tool);
+        let unsafe_call = !safe_to_repeat(tool) || crate::dispatch::changing();
         let name = js::string(tool.at("name"));
         let message = call_error_message(
             code,
@@ -1086,6 +1089,7 @@ impl Hub {
 
     /// A server was removed from the list: its rows and state go.
     pub fn forget(&self, server: &Server) {
+        self.catalog_generation.fetch_add(1, Ordering::AcqRel);
         let ident = self.identity(server);
         let ids: Vec<String> = if ident.id == server.id { vec![ident.id.clone()] } else { vec![ident.id.clone(), server.id.clone()] };
         let held = {
@@ -1111,6 +1115,7 @@ impl Hub {
 
     /// A plugin's servers: their guards fail, their lists in flight go, their connections close.
     pub fn drop_plugin(&self, plugin: &str) {
+        self.catalog_generation.fetch_add(1, Ordering::AcqRel);
         let prefix = format!("plugin-mcp:{plugin}:");
         let gone: Vec<Arc<Upstream>> = {
             let mut core = self.core.lock();
@@ -1136,6 +1141,7 @@ impl Hub {
     /// A sign-in changed: every connection and every list in flight was made with the old one, so they go, and calls
     /// that started before it stop (commit guards compare this generation). The catalog's rows stay visible.
     pub fn auth_changed(&self, plugin: Option<&str>) {
+        self.catalog_generation.fetch_add(1, Ordering::AcqRel);
         if let Some(plugin) = plugin {
             return self.drop_plugin(plugin);
         }
@@ -1277,6 +1283,7 @@ impl Hub {
 
     /// Closes every connection, as the idle sweep would; the catalog and later calls are untouched.
     pub fn disconnect(&self) {
+        self.catalog_generation.fetch_add(1, Ordering::AcqRel);
         let gone: Vec<Arc<Upstream>> = self.core.lock().upstreams.drain().map(|(_, up)| up).collect();
         for up in &gone {
             self.retire(up);

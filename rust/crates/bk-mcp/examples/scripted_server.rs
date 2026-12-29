@@ -1,5 +1,5 @@
 //! The scripted MCP server of the tests, as a program: lines of JSON on its input, answers on its output.
-//! `scripted_server <legacy|modern> [tools]`.
+//! `scripted_server <legacy|modern|calendar|tasks> [tools]`.
 
 #[path = "../tests/support/scripted.rs"]
 mod scripted;
@@ -11,7 +11,12 @@ use serde_json::{Value, json};
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let mode = if args.next().as_deref() == Some("modern") { Mode::Modern } else { Mode::Legacy };
+    let mode = match args.next().as_deref() {
+        Some("calendar") => Mode::Calendar,
+        Some("tasks") => Mode::TaskCapable,
+        Some("modern") => Mode::Modern,
+        _ => Mode::Legacy,
+    };
     let many = args.next().and_then(|count| count.parse().ok()).unwrap_or(0);
     let script = Script { mode, many };
     let stdout = std::io::stdout();

@@ -428,6 +428,14 @@ pub trait Payments: Send + Sync {
     fn disconnect_acp(&self, _host: &str) {}
 }
 
+/// A one-use decision for a native send. Only the decision is serializable.
+/// The check stays local to the approving turn and runs again at dispatch.
+#[derive(Clone)]
+pub struct SendConsent {
+    pub decision: Value,
+    pub current: Arc<dyn Fn() -> bool + Send + Sync>,
+}
+
 /// Standing permission to write to somebody.
 pub trait Recipients: Send + Sync {
     /// Decides a request to send a mail or a message, when it is one: `{ allow, ... }`.
@@ -749,6 +757,11 @@ pub struct ServersReady {
 }
 
 pub trait Servers: Send + Sync {
+    /// Changes when a connection, installation or account must be forgotten.
+    fn catalog_generation(&self) -> u64 {
+        0
+    }
+
     /// Gets a turn's servers ready. `routes` names the servers the session began with as Botkins'
     /// own ("botkins"): they stay so. `extra` are the plugins' servers.
     fn for_turn(&self, _ws: &Arc<Workspace>, _turn: &Arc<Turn>, _bot: &str, _routes: &Map, _extra: &PluginSession) -> BoxFuture<Result<ServersReady>> {
@@ -825,6 +838,21 @@ pub trait Policy: Send + Sync {
         _loading: Option<&Loading>,
     ) -> PreparedTools {
         PreparedTools { mode: "all", exposed: candidates.clone(), always: candidates, ..PreparedTools::default() }
+    }
+    /// Eligibility for scheduling only. Every actual call still needs its
+    /// own live admission. An unknown tool runs alone.
+    fn independent_read(&self, _tool: &Tool) -> bool {
+        false
+    }
+
+    /// Live policy material for the *private* turn access key. Never expose it
+    /// in a message or use it as a substitute for a dispatch-time grant check.
+    fn authority_for(&self, _ws: &Workspace, _state: &State, _turn: &Arc<Turn>) -> Value {
+        Value::Null
+    }
+    /// Optional guidance for a read already available under this turn's policy.
+    fn suggest(&self, _ws: &Arc<Workspace>, _turn: &Arc<Turn>, _candidates: &[Tool], _prompt: &str) -> Option<Value> {
+        None
     }
     /// "always", "deferred", "off" or "denied" for one tool in a turn.
     fn of(&self, _ws: &Arc<Workspace>, _state: &State, _turn: &Arc<Turn>, _bot: &str, _tool: &str, _family: Option<&str>) -> &'static str {

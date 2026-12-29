@@ -4,6 +4,8 @@
 //! its open session: what happens comes as events, in order, and a tool call or a question comes as
 //! a request that waits for its answer. The words of both are in `bk_proto::session`.
 
+pub(crate) mod completion;
+
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, OnceLock, Weak},
@@ -472,8 +474,31 @@ fn native_access(ws: &Workspace, state: &State, chat: &Chat, open: &Open) -> Opt
         digest.update(b"\0teammate\0");
         digest.update(id.as_bytes());
     }
+    if let Some(grants) = turn.parts.get::<CatalogScope>() {
+        let current = CatalogScope::new(ws, state, turn, ws.servers().catalog_generation());
+        if current.0 != grants.0 {
+            return None;
+        }
+        digest.update(current.0.as_bytes());
+    } else if state.settings().yes("codeMode")
+        || bk_base::experiments::enabled("projection")
+        || bk_base::experiments::enabled("operations")
+        || turn.parts.get::<bk_core::objective::Objective>().is_some()
+    {
+        // Bind retained operations to live grants even without a catalog.
+        digest.update(b"\0turn-policy\0");
+        digest.update(ws.policy().authority_for(ws, state, turn).to_string().as_bytes());
+    }
     let access = format!("{:x}", digest.finalize());
     Some((access, audience))
+}
+
+pub(crate) struct CatalogScope(pub String);
+impl CatalogScope {
+    pub fn new(ws: &Workspace, state: &State, turn: &Arc<Turn>, generation: u64) -> Self {
+        let scope = ws.policy().authority_for(ws, state, turn);
+        Self(format!("{:x}", Sha256::new().chain_update(b"catalog-v1").chain_update(generation.to_be_bytes()).chain_update(scope.to_string()).finalize()))
+    }
 }
 
 fn still_allowed(ws: &Workspace, open: &Open, expected: &str) -> bool {
@@ -849,6 +874,12 @@ impl TurnEngine {
             return Err(RpcError::coded("ACCESS_CHANGED", "Access to this conversation changed."));
         }
         let turn = open.turn.clone();
+        if turn.child_id.is_some() && matches!(method, ask::PERMISSION | ask::STARTED | ask::FORM | ask::QUESTION | ask::MCP_AUTH) {
+            let stamp = turn.instructions().snapshot();
+            if stamp.changed() {
+                return Err(RpcError::coded("ACCESS_CHANGED", "The request changed."));
+            }
+        }
         let request = params.at("request").clone();
         let answered: Result<Value> = match method {
             ask::TOOL => {
@@ -860,7 +891,17 @@ impl TurnEngine {
                     Some(tool) => {
                         let call_id = params.text("callId").unwrap_or_default().to_owned();
                         let args = if params.at("args").is_null() { json!({}) } else { params.at("args").clone() };
-                        tool.run(Use { ws: ws.clone(), turn, call_id, args, cancel }).await
+                        let native = open.begun.native.get().is_some();
+                        let instruction = native.then(|| turn.instructions().snapshot());
+                        let expected = params.at("instructionRevision").as_u64().unwrap_or_default();
+                        let used = Use { ws: ws.clone(), turn, call_id, args, cancel };
+                        match instruction {
+                            Some(stamp) => match stamp.admit(expected).await {
+                                Ok(()) if may_request(ws, &open) && !used.cancel.is_cancelled() => stamp.scope(async move { tool.run(used).await }).await,
+                                _ => Err(Error::new("Skipped because the request or access changed.")),
+                            },
+                            None => tool.run(used).await,
+                        }
                     }
                 };
                 serde_json::to_value(tool_answer(answer)).map_err(Error::from)
@@ -904,7 +945,13 @@ impl TurnEngine {
                 if params.yes("steered") && !crate::steer::confirm_steer(ws, &open.turn).await {
                     return Ok(json!(false));
                 }
-                Ok(json!(still_allowed(ws, &open, scope)))
+                if !still_allowed(ws, &open, scope) {
+                    Ok(json!(false))
+                } else if let Some(check) = params.get("completion") {
+                    Ok(completion::check(ws, &open, check))
+                } else {
+                    Ok(json!(true))
+                }
             }
             ask::PLUGINS_ALLOWED => Ok(ws.plugins().allowed(&turn).into()),
             _ => Err(Error::new(format!("Unknown method: {method}"))),
@@ -1004,6 +1051,9 @@ impl TurnEngine {
                             }
                         }
                         Hears::Told(tell) => {
+                            if open.begun.native.get().is_some() && told.agent_id.is_none() {
+                                crate::outcomes::observe(&open.turn, &told.kind, &told.data);
+                            }
                             let mut event = json!({"type": told.kind, "data": told.data});
                             event.set("id", told.id);
                             event.set("agentId", told.agent_id);

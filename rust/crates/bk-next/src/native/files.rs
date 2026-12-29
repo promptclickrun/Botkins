@@ -1,6 +1,12 @@
 //! Native coding tools. The caller admits each call before dispatch. Only a relative path
 //! under the session's workspace is valid, including for every step of a recursive search.
 
+mod outline;
+mod ranges;
+mod revision;
+mod runs;
+mod search;
+
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::{fs::File, sync::Arc};
@@ -27,7 +33,7 @@ pub(super) fn schemas() -> Vec<Value> {
     let text = json!({"type":"string"});
     // The descriptions also form the prompt's inventory. Keep path conventions
     // there so a second description on every path property isn't needed.
-    vec![
+    let mut schemas = vec![
         tool(
             "read",
             "Read numbered UTF-8 lines from a workspace-relative file. Offset defaults to 1.",
@@ -56,7 +62,17 @@ pub(super) fn schemas() -> Vec<Value> {
             json!({"filePath":text,"content":text}),
             &["filePath", "content"],
         ),
-    ]
+    ];
+    if bk_base::experiments::enabled("ranges") {
+        schemas[0]["parameters"]["properties"]["ranges"] = ranges::schema();
+    }
+    if bk_base::experiments::enabled("grep-context") {
+        let fields = &mut schemas[3]["parameters"]["properties"];
+        fields["context"] =
+            json!({"type":"integer","minimum":0,"maximum":10,"description":"Lines before and after each hit. Include a match count and revision."});
+        fields["matchOffset"] = json!({"type":"integer","minimum":0,"description":"Skip this many matching lines from the previous scan."});
+    }
+    schemas
 }
 
 fn check(stop: &CancellationToken) -> Outcome<()> {
@@ -97,9 +113,29 @@ impl Workspace {
         let request = confined::Request::parse(name, args)?;
         check(stop)?;
         let stop = stop.clone();
+        let inspected = match &request {
+            confined::Request::Ranges(path, _) => Some(Some(path.clone())),
+            confined::Request::Grep(_, _, Some(_)) => Some(None),
+            _ => None,
+        };
+        let revision = if let Some(operand) = &inspected {
+            #[cfg(target_os = "linux")]
+            confined::verify(&self.pinned, &self.path)?;
+            #[cfg(not(target_os = "linux"))]
+            confined::validate_root(&self.path)?;
+            let before = revision::capture(&self.path, operand.as_deref(), &stop).await?;
+            Some((before, self.path.clone(), stop.clone()))
+        } else {
+            None
+        };
         // Always join the worker. A cancellation racing a committed rename must not
         // turn a successful change into a failure or lose its completion receipt.
-        tokio::task::spawn_blocking(move || request.execute(&self, &stop)).await.map_err(|_| Failure::new("File worker stopped."))?
+        let text = tokio::task::spawn_blocking(move || request.execute(&self, &stop)).await.map_err(|_| Failure::new("File worker stopped."))??;
+        if let Some((before, root, stop)) = revision {
+            let after = revision::capture(&root, inspected.as_ref().and_then(|path| path.as_deref()), &stop).await?;
+            return before.annotate(after, text);
+        }
+        Ok(text)
     }
 }
 mod confined {
@@ -127,7 +163,7 @@ mod confined {
     use tempfile::NamedTempFile;
     use tokio_util::sync::CancellationToken;
 
-    use super::{Workspace, check};
+    use super::{Workspace, check, ranges, search};
     use crate::{
         caps::{READ_DEFAULT_MAX_BYTES, READ_DEFAULT_MAX_LINES, READ_HARD_MAX_BYTES, READ_HARD_MAX_LINES},
         failure::{Failure, Outcome},
@@ -166,7 +202,7 @@ mod confined {
         Ok(unsafe { File::from_raw_fd(fd as i32) })
     }
 
-    fn validate_root(path: &Path) -> Outcome<()> {
+    pub(super) fn validate_root(path: &Path) -> Outcome<()> {
         if !path.is_absolute() || path.parent().is_none() || path.components().any(|part| part == Component::ParentDir) {
             return Err(Failure::new("A workspace directory is required."));
         }
@@ -327,10 +363,11 @@ mod confined {
     }
 
     pub(super) enum Request {
-        Read(String, usize, Option<usize>),
+        Read(String, Option<usize>, Option<usize>),
+        Ranges(String, ranges::Selection),
         List(String),
         Glob(String, Regex),
-        Grep(String, Regex),
+        Grep(String, Regex, Option<search::Window>),
         Edit(String, String, String),
         Write(String, String),
     }
@@ -339,7 +376,9 @@ mod confined {
         pub(super) fn parse(name: &str, args: &Value) -> Outcome<Self> {
             let fields = args.as_object().ok_or_else(|| Failure::new("Expected an argument object."))?;
             let valid: &[&str] = match name {
+                "read" if bk_base::experiments::enabled("ranges") => &["filePath", "offset", "limit", "ranges"],
                 "read" => &["filePath", "offset", "limit"],
+                "grep" if bk_base::experiments::enabled("grep-context") => &["path", "pattern", "context", "matchOffset"],
                 "list" => &["path"],
                 "glob" | "grep" => &["path", "pattern"],
                 "edit" => &["filePath", "oldString", "newString"],
@@ -363,10 +402,15 @@ mod confined {
             let file = || relative(string("filePath")?, false);
             let folder = || relative(if fields.contains_key("path") { string("path")? } else { "." }, true);
             match name {
-                "read" => Ok(Self::Read(file()?, number("offset", FILE_BYTES + 1)?.unwrap_or(1), number("limit", READ_HARD_MAX_LINES)?)),
+                "read" if fields.contains_key("ranges") => Ok(Self::Ranges(file()?, ranges::parse(args, FILE_BYTES + 1)?)),
+                "read" => Ok(Self::Read(file()?, number("offset", FILE_BYTES + 1)?, number("limit", READ_HARD_MAX_LINES)?)),
                 "list" => Ok(Self::List(folder()?)),
                 "glob" => Ok(Self::Glob(folder()?, compile(string("pattern")?, true)?)),
-                "grep" => Ok(Self::Grep(folder()?, compile(string("pattern")?, false)?)),
+                "grep" => Ok(Self::Grep(
+                    folder()?,
+                    compile(string("pattern")?, false)?,
+                    (fields.contains_key("context") || fields.contains_key("matchOffset")).then(|| search::Window::parse(args)).transpose()?,
+                )),
                 "edit" => {
                     let (old, new) = (string("oldString")?, string("newString")?);
                     if old.is_empty() || old == new {
@@ -393,6 +437,10 @@ mod confined {
                 let root = workspace.pinned.as_ref();
                 verify(root, &workspace.path)?;
                 match self {
+                    Self::Ranges(path, requested) => {
+                        let (_, content) = text(&lookup(root, &path)?, FILE_BYTES, false)?;
+                        ranges::project(&path, &content, &requested, stop)
+                    }
                     Self::Read(path, offset, limit) => {
                         let (_, content) = text(&lookup(root, &path)?, FILE_BYTES, false)?;
                         numbered(&content, offset, limit, stop)
@@ -413,7 +461,7 @@ mod confined {
                         Ok(format!("Created {path} ({} bytes).", content.len()))
                     }
                     Self::Edit(path, old, new) => edit(root, &path, &old, &new, stop),
-                    Self::List(ref path) | Self::Grep(ref path, _) | Self::Glob(ref path, _) => walk(
+                    Self::List(ref path) | Self::Grep(ref path, _, _) | Self::Glob(ref path, _) => walk(
                         path,
                         &self,
                         stop,
@@ -469,8 +517,10 @@ mod confined {
         Ok(format!("Updated {path} ({size} bytes)."))
     }
 
-    fn numbered(content: &str, offset: usize, limit: Option<usize>, stop: &CancellationToken) -> Outcome<String> {
+    fn numbered(content: &str, offset: Option<usize>, limit: Option<usize>, stop: &CancellationToken) -> Outcome<String> {
         check(stop)?;
+        let implicit = offset.is_none() && limit.is_none();
+        let offset = offset.unwrap_or(1);
         let max = if limit.is_some() { READ_HARD_MAX_BYTES } else { READ_DEFAULT_MAX_BYTES };
         let mut out = String::new();
         for (at, line) in content.lines().enumerate().skip(offset - 1) {
@@ -478,6 +528,18 @@ mod confined {
             if at + 1 - offset >= limit.unwrap_or(READ_DEFAULT_MAX_LINES) || out.len() + numbered.len() + 80 > max {
                 if out.is_empty() {
                     return Err(Failure::new("Line exceeds the read limit."));
+                }
+                if implicit
+                    && bk_base::experiments::enabled("read-runs")
+                    && let Some(shown) = super::runs::preview(content, at + 1, stop)?
+                {
+                    return Ok(shown);
+                }
+                if implicit
+                    && bk_base::experiments::enabled("log-outline")
+                    && let Some(shown) = super::outline::preview(content, at + 1, stop)?
+                {
+                    return Ok(shown);
                 }
                 out.push_str(&format!("[Output truncated. Continue reading with offset {}.]", at + 1));
                 break;
@@ -491,13 +553,17 @@ mod confined {
     mod portable;
 
     trait Entry {
-        fn details(self) -> io::Result<Option<(String, bool)>>;
+        fn details(&self) -> io::Result<Option<(String, bool)>>;
+        fn size(&self) -> io::Result<u64>;
     }
 
     macro_rules! directory_entry {
         ($entry:ty) => {
             impl Entry for $entry {
-                fn details(self) -> io::Result<Option<(String, bool)>> {
+                fn size(&self) -> io::Result<u64> {
+                    Ok(self.metadata()?.len())
+                }
+                fn details(&self) -> io::Result<Option<(String, bool)>> {
                     let kind = self.file_type()?;
                     Ok(self.file_name().into_string().ok().filter(|_| kind.is_dir() || kind.is_file()).map(|name| (name, kind.is_dir())))
                 }
@@ -509,6 +575,18 @@ mod confined {
     #[cfg(any(test, not(target_os = "linux")))]
     directory_entry!(cap_std::fs::DirEntry);
 
+    fn matching_lines(pattern: &Regex, path: &str, text: &str, stop: &CancellationToken, emit: &mut impl FnMut(&str) -> bool) -> Outcome<bool> {
+        for (idx, line) in text.lines().enumerate() {
+            if idx.is_multiple_of(256) {
+                check(stop)?;
+            }
+            if pattern.is_match(line) && !emit(&format!("{path}:{}:{line}", idx + 1)) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     fn walk<E: Entry, I: Iterator<Item = io::Result<E>>>(
         base: &str,
         request: &Request,
@@ -518,11 +596,20 @@ mod confined {
     ) -> Outcome<String> {
         let mut todo = vec![(base.to_owned(), 0)];
         let mut remaining = SEARCH_BYTES;
+        let mut context = match request {
+            Request::Grep(_, _, Some(window)) => Some(search::Context::new(*window)),
+            _ => None,
+        };
         let mut seen: usize = 0;
         let mut count = 0;
         let mut out = String::new();
         let mut partial = false;
         let list = matches!(request, Request::List(_));
+        // Use only unused space from a plain search. An earlier large log
+        // cannot displace a smaller match from a later file or directory.
+        let extend = matches!(request, Request::Grep(_, _, None)) && bk_base::experiments::enabled("large-search");
+        let mut later = Vec::new();
+        let mut full = false;
         let mut emit = |line: &str| {
             if count >= RESULTS || out.len() + line.len() + 64 > READ_DEFAULT_MAX_BYTES {
                 return false;
@@ -557,13 +644,18 @@ mod confined {
                     continue;
                 };
                 match entry.details() {
-                    Ok(Some((name, dir))) if allowed(&name) => entries.push((name, dir)),
+                    Ok(Some((name, dir))) if allowed(&name) => {
+                        // This hint only changes scheduling. The normal bounded
+                        // reader reopens the path and checks all metadata again.
+                        let larger = if extend && !dir { entry.size().ok().filter(|n| *n > INPUT_BYTES as u64) } else { None };
+                        entries.push((name, dir, larger));
+                    }
                     Err(_) => partial = true,
                     _ => {}
                 }
             }
             entries.sort_unstable();
-            for (name, is_dir) in entries {
+            for (name, is_dir, larger) in entries {
                 let child = if path == "." { name.clone() } else { format!("{path}/{name}") };
                 if child.len() > PATH_BYTES {
                     partial = true;
@@ -594,20 +686,29 @@ mod confined {
                         partial = true;
                         break 'walk;
                     }
-                } else if let Request::Grep(_, pattern) = request {
+                } else if let Request::Grep(_, pattern, _) = request {
                     check(stop)?;
-                    let limit = remaining.min(INPUT_BYTES);
+                    if let Some(size) = larger {
+                        if size <= FILE_BYTES as u64 {
+                            later.push((child, size as usize));
+                        } else {
+                            partial = true;
+                        }
+                        continue;
+                    }
+                    let limit = remaining.min(if context.is_some() { FILE_BYTES } else { INPUT_BYTES });
                     let Ok(content) = read(&child, limit) else {
                         remaining = remaining.saturating_sub(limit);
                         partial = true;
                         continue;
                     };
                     remaining -= content.len();
-                    for (idx, line) in content.lines().enumerate() {
-                        if pattern.is_match(line) && !emit(&format!("{child}:{}:{line}", idx + 1)) {
-                            partial = true;
-                            break 'walk;
-                        }
+                    if let Some(collector) = context.as_mut() {
+                        collector.visit(&child, pattern, &content, stop)?;
+                    } else if !matching_lines(pattern, &child, &content, stop, &mut emit)? {
+                        partial = true;
+                        full = true;
+                        break 'walk;
                     }
                     if remaining == 0 {
                         partial = true;
@@ -620,6 +721,27 @@ mod confined {
                 break;
             }
         }
+        if let Some(collector) = context {
+            return Ok(collector.finish(partial));
+        }
+        if !full && let Request::Grep(_, pattern, None) = request {
+            for (path, size) in later {
+                check(stop)?;
+                if size > remaining {
+                    partial = true;
+                    continue;
+                }
+                remaining -= size;
+                let Ok(content) = read(&path, size) else {
+                    partial = true;
+                    continue;
+                };
+                if !matching_lines(pattern, &path, &content, stop, &mut emit)? {
+                    partial = true;
+                    break;
+                }
+            }
+        }
         if partial {
             out.push_str("[Partial results. Narrow the search.]");
         }
@@ -629,6 +751,22 @@ mod confined {
     #[cfg(all(test, target_os = "linux"))]
     mod tests {
         use super::*;
+
+        #[test]
+        fn an_explicit_window_always_expands_a_log_outline() {
+            let stop = CancellationToken::new();
+            let mut lines = (0..1300).map(|i| format!("Job fafafafa{i:016x} finished at step 1")).collect::<Vec<_>>();
+            lines[1128] = "connection refused".into();
+            let log = lines.join("\r\n");
+            for (offset, limit) in [(Some(1), None), (None, Some(2)), (Some(1128), Some(2))] {
+                let direct = numbered(&log, offset, limit, &stop).unwrap();
+                let index = offset.unwrap_or(1);
+                assert!(direct.starts_with(&format!("{index}: {}\n", lines[index - 1])));
+                assert!(!direct.contains("{id}"));
+            }
+            let implicit = numbered(&log, None, None, &stop).unwrap();
+            assert_eq!(implicit.contains("1129: connection refused\n"), bk_base::experiments::enabled("log-outline"));
+        }
 
         #[test]
         fn cancellation_after_staging_leaves_no_partial_file() {
@@ -669,6 +807,199 @@ mod tests {
 
     async fn run(root: &Path, name: &str, args: &Value) -> Outcome<String> {
         workspace(root)?.run(name, args, &CancellationToken::new()).await
+    }
+
+    #[tokio::test]
+    async fn a_repeated_log_keeps_each_distinct_line_and_expands_with_ordinary_offsets() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let lines: Vec<_> = (1..=7200)
+            .map(|at| match at {
+                17 | 1308 | 3337 | 7130 => format!("⚠ check {at}"),
+                400..=4100 => format!("phase 01 | req {at:05} done"),
+                _ => "still waiting for results".to_owned(),
+            })
+            .collect();
+        fs::write(root.join("build.log"), lines.join("\r\n")).unwrap();
+        let read = run(root, "read", &json!({"filePath":"build.log"})).await.unwrap();
+        let raw = run(root, "read", &json!({"filePath":"build.log","offset":1})).await.unwrap();
+        assert!(raw.contains("Output truncated") && !raw.contains("⚠ check 7130"));
+        if !bk_base::experiments::enabled("read-runs") {
+            assert_eq!(read, raw);
+            return;
+        }
+        for at in [17, 1308, 3337, 7130] {
+            assert!(read.contains(&format!("{at}: ⚠ check {at}\n")), "line {at}");
+        }
+        assert!(read.contains("7200: still waiting") && read.contains("offset") && read.contains("counter"));
+        assert!(!read.contains("Output truncated") && read.len() < raw.len() / 2);
+        let detail = run(root, "read", &json!({"filePath":"build.log","offset":730,"limit":2})).await.unwrap();
+        assert!(detail.starts_with("730: phase 01 | req 00730 done\n731: phase 01 | req 00731 done\n"));
+        let short = run(root, "read", &json!({"filePath":"build.log","limit":18})).await.unwrap();
+        assert!(short.contains("12: still waiting") && !short.contains("counter"));
+        fs::write(root.join("build.log"), lines[..75].join("\n")).unwrap();
+        assert_eq!(
+            run(root, "read", &json!({"filePath":"build.log"})).await.unwrap(),
+            run(root, "read", &json!({"filePath":"build.log","offset":1})).await.unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn one_read_of_three_regions_has_exact_lines_revision_and_change_evidence() {
+        if !bk_base::experiments::enabled("ranges") {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let git = |args: &[&str]| {
+            let answer = std::process::Command::new("git")
+                .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false"])
+                .args(args)
+                .current_dir(root)
+                .output()
+                .unwrap();
+            assert!(answer.status.success(), "{args:?}");
+            String::from_utf8(answer.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "-q"]);
+        let data = (1..=12000).map(|n| format!("Record {n}\r\n")).collect::<String>();
+        let path = "book log";
+        fs::write(root.join(path), &data).unwrap();
+        git(&["add", "--", path]);
+        git(&["commit", "-qm", "First version"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        let args = json!({"filePath":path,"ranges":[{"start":11999,"end":12000},{"start":1,"end":2},{"start":2,"end":3},{"start":6000,"end":6000}]});
+        let answer = run(root, "read", &args).await.unwrap();
+        let (info, text) = answer.split_once('\n').unwrap();
+        let info: Value = serde_json::from_str(info).unwrap();
+        assert_eq!(info["revision"], head);
+        assert_eq!(info["workspace"], "matches HEAD");
+        assert_eq!(info["path"], path);
+        assert_eq!(info["shown"], json!([[1, 3], [6000, 6000], [11999, 12000]]));
+        assert_eq!(info["omitted"], json!([[4, 5999], [6001, 11998]]));
+        assert_eq!(text, "1: Record 1\n2: Record 2\n3: Record 3\n6000: Record 6000\n11999: Record 11999\n12000: Record 12000\n");
+        fs::write(root.join(path), data.replace("Record 6000", "Changed")).unwrap();
+        let another = run(root, "read", &args).await.unwrap();
+        let changed: Value = serde_json::from_str(another.lines().next().unwrap()).unwrap();
+        assert_eq!(changed["revision"], head);
+        assert_ne!(changed["sourceVersion"], info["sourceVersion"]);
+        assert_eq!(changed["workspace"], "differs from HEAD");
+        git(&["commit", "-qam", "Second version"]);
+        assert!(!run(root, "read", &args).await.unwrap().contains(&head));
+        let linked = tempfile::tempdir().unwrap();
+        git(&["worktree", "add", "--detach", "-q", linked.path().to_str().unwrap(), &head]);
+        let other = run(linked.path(), "read", &args).await.unwrap();
+        assert!(other.contains(&head) && !other.contains("Changed"));
+    }
+
+    #[tokio::test]
+    async fn ranges_are_bounded_and_confined_even_with_invalid_or_overlapping_inputs() {
+        if !bk_base::experiments::enabled("ranges") {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("log"), format!("{}\nsecond\nlast", "界".repeat(30_000))).unwrap();
+        symlink("log", dir.path().join("alias")).unwrap();
+        let args = json!({"filePath":"log","ranges":[{"start":1,"end":1},{"start":3,"end":3}]});
+        let answer = run(dir.path(), "read", &args).await.unwrap();
+        assert!(answer.len() <= crate::caps::READ_HARD_MAX_BYTES && answer.contains("3: last") && answer.contains("\"truncated\":true"));
+        for bad in [
+            json!([]),
+            json!([{"start":2,"end":1}]),
+            json!([{"start":0,"end":2}]),
+            json!([{"start":1,"end":2001}]),
+            json!([{"start":1.5,"end":3}]),
+            json!([{"start":1,"end":3,"filePath":".env"}]),
+            json!(vec![json!({"start":1,"end":1}); 13]),
+        ] {
+            assert!(run(dir.path(), "read", &json!({"filePath":"log","ranges":bad})).await.is_err(), "{bad}");
+        }
+        for key in ["offset", "limit"] {
+            let mut bad = args.clone();
+            bad[key] = json!(1);
+            assert!(run(dir.path(), "read", &bad).await.is_err());
+        }
+        for name in ["alias", ".git/HEAD", "../outside"] {
+            let mut bad = args.clone();
+            bad["filePath"] = json!(name);
+            assert!(run(dir.path(), "read", &bad).await.is_err());
+        }
+    }
+    #[tokio::test]
+    async fn plain_search_keeps_small_hits_first_then_uses_space_left_for_large_files() {
+        let trial = bk_base::experiments::enabled("large-search");
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("nested")).unwrap();
+        fs::write(root.join("a.log"), format!("{}match late\n", "data goes here\n".repeat(30_000))).unwrap();
+        fs::write(root.join("nested/z.txt"), "match small\n").unwrap();
+        fs::write(root.join(".env"), "match private\n").unwrap();
+        let args = json!({"pattern":"^match"});
+        let answer = run(root, "grep", &args).await.unwrap();
+        assert!(answer.starts_with("nested/z.txt:1:match small\n"));
+        assert!(!answer.contains("private"));
+        assert_eq!(answer.contains("a.log:30001:match late"), trial);
+        assert_eq!(answer.contains("Partial results"), !trial);
+        // Only one of these two larger files can fit alongside the first
+        // two. Both can be read separately. The response must report the gap.
+        for name in ["b.log", "c.log"] {
+            fs::write(root.join(name), format!("{}match {name}\n", "line\n".repeat(410_000))).unwrap();
+        }
+        let answer = run(root, "grep", &args).await.unwrap();
+        assert!(answer.starts_with("nested/z.txt:1:match small\n"));
+        assert_eq!(answer.contains("b.log:410001:match b.log"), trial);
+        assert!(!answer.contains("match c.log"));
+        assert!(answer.contains("Partial results"));
+        // Explicit limits and links stay protected during the second pass.
+        let outside = tempfile::tempdir().unwrap();
+        let source = outside.path().join("private");
+        fs::write(&source, format!("{}match secret\n", "long\n".repeat(70_000))).unwrap();
+        fs::hard_link(&source, root.join("0.link")).unwrap();
+        fs::write(root.join("1.big"), format!("{}match oversized\n", "huge\n".repeat(500_000))).unwrap();
+        let answer = run(root, "grep", &args).await.unwrap();
+        assert!(!answer.contains("secret") && !answer.contains("oversized"));
+        assert!(answer.contains("Partial results") && answer.contains("match small"));
+    }
+
+    #[tokio::test]
+    async fn plain_search_reserves_its_entire_result_budget_for_small_files_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("a.log"), "match huge\n".repeat(40_000)).unwrap();
+        fs::write(root.join("z.txt"), "match tiny\n".repeat(200)).unwrap();
+        let answer = run(root, "grep", &json!({"pattern":"match"})).await.unwrap();
+        assert_eq!(answer.matches("match tiny").count(), 200);
+        assert!(!answer.contains("huge"));
+        assert!(answer.contains("Partial results"));
+        assert!(answer.len() <= crate::caps::READ_DEFAULT_MAX_BYTES);
+    }
+
+    #[tokio::test]
+    async fn late_search_matches_include_context_counts_and_a_limited_expansion() {
+        if !bk_base::experiments::enabled("grep-context") {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let input = format!("{}before\nneedle one\nneedle two\nafter\n", "padding padding\n".repeat(20000));
+        fs::write(dir.path().join("source"), input).unwrap();
+        fs::write(dir.path().join(".env"), "needle secret").unwrap();
+        let args = json!({"pattern":"needle","context":1});
+        let result = run(dir.path(), "grep", &args).await.unwrap();
+        assert!(!result.contains("secret"));
+        assert_eq!(result.matches("source:20002:needle one").count(), 1);
+        assert!(result.contains("source:20001:before") && result.contains("source:20004:after"));
+        let meta: Value = serde_json::from_str(result.lines().next().unwrap()).unwrap();
+        assert_eq!(meta["matches"], 2);
+        assert_eq!(meta["complete"], true);
+        fs::write(dir.path().join("source"), "needle\n".repeat(255)).unwrap();
+        let answer = run(dir.path(), "grep", &args).await.unwrap();
+        let meta: Value = serde_json::from_str(answer.lines().next().unwrap()).unwrap();
+        assert_eq!(meta["matches"], 255);
+        assert_eq!(meta["complete"], false);
+        let offset = meta["nextMatchOffset"].as_u64().unwrap();
+        let again = run(dir.path(), "grep", &json!({"pattern":"needle","context":1,"matchOffset":offset})).await.unwrap();
+        assert!(again.contains("source:255:needle"));
+        assert!(answer.len() <= crate::caps::READ_DEFAULT_MAX_BYTES && again.len() <= crate::caps::READ_DEFAULT_MAX_BYTES);
     }
 
     #[tokio::test]
@@ -817,6 +1148,13 @@ mod tests {
         let grep = run(root, "grep", &json!({"pattern":"hello"})).await.unwrap();
         assert!(grep.contains("Partial results") && grep.len() <= crate::caps::READ_DEFAULT_MAX_BYTES);
         let read = run(root, "read", &json!({"filePath":"f"})).await.unwrap();
-        assert!(read.contains("offset 501") && read.len() <= crate::caps::READ_DEFAULT_MAX_BYTES);
+        if bk_base::experiments::enabled("read-runs") {
+            assert!(read.contains("5000: hello") && read.contains("identical"));
+        } else {
+            assert!(read.contains("offset 501"));
+        }
+        assert!(read.len() <= crate::caps::READ_DEFAULT_MAX_BYTES);
+        let explicit = run(root, "read", &json!({"filePath":"f","offset":1})).await.unwrap();
+        assert!(explicit.contains("offset 501"));
     }
 }

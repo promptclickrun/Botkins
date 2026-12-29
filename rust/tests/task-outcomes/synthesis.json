@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "pool": "development",
+  "purpose": "synthesis from identical decisions and each harness's unmodified tool text",
+  "model": "qwen3-0.6b-Q4_K_M",
+  "sha256": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
+  "llama": "b13799-4855beff5",
+  "primary": "exact three-line answer with all three records observed by the solver and the operation budget respected",
+  "maxContext": 8192,
+  "maxOutput": 96,
+  "seed": 107,
+  "temperature": 0,
+  "cachePrompt": false,
+  "reasoning": false,
+  "system": "Use the tool results to answer the user. If a requested record is unavailable, say which one is missing.",
+  "literal": "When the user asks for records or lines, copy each requested line exactly, preserving punctuation and spacing. Omit line numbers, Markdown and commentary unless requested.",
+  "seeds": { "brief": 101, "recovery": 201, "references": 301, "search": 401, "repeated": 501 },
+  "repeats": 6,
+  "harnesses": ["control", "botkins", "trial", "oppi", "pi", "hermes", "codex", "openclaw"],
+  "probe": ["botkins", "trial"],
+  "exclude": "No personalized instructions, other tools or credentials. Only the fixed requests, supported read actions and returned text enter this stress test. A context overflow fails the objective."
+}

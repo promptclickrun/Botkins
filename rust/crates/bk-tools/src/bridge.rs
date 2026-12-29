@@ -50,6 +50,25 @@ pub fn parallel_read_tool(tool: &Value) -> bool {
         && raw_mcp_operation_name(Some(name), Some(tool)).to_uppercase() != "COMPOSIO_MULTI_EXECUTE_TOOL"
 }
 
+/// Keep the built-in read registry for existing deferred batches. A
+/// contradictory declaration, a proxy or an approval takes precedence.
+pub(crate) fn independent_read(tool: &Tool) -> bool {
+    let local = |family: &str| !matches!(family, "mcp" | "composio") && !crate::families::is_mcp_server_family(family);
+    tool.read_only != Some(false)
+        && tool.skip_permission
+        && !tool.staged()
+        && !tool.about.has("mcpServer")
+        && !tool.about.has(INTERACTION_SCOPE)
+        && !tool.name.contains("__")
+        && tool.family.is_none_or(local)
+        && tool.about.text("family").is_none_or(local)
+        && tool.about.at("sourceMeta").at("readOnly") != false
+        && tool.about.at("annotations").at("readOnlyHint") != false
+        && !BRIDGE_TOOL_NAMES.contains(&tool.name.as_str())
+        && !matches!(tool.name.as_str(), "execute" | "ask_person" | "ask_teammate" | "subagent_run" | "update_plan")
+        && parallel_read_tool(&view(tool))
+}
+
 struct Bridge {
     ws: Arc<Workspace>,
     tools: Arc<Tools>,
@@ -140,6 +159,7 @@ impl Bridge {
 
     async fn invoke_one(self: &Arc<Self>, name: &str, args: &Value, cancel: &CancellationToken, prepared: Option<Prepared>) -> Result<Answer> {
         self.check_active(cancel)?;
+        bk_core::Instruction::check_active().await?;
         if !is_plain_object(args) {
             return Err(Error::new(format!("Arguments for \"{name}\" must be a JSON object.")));
         }
@@ -150,11 +170,16 @@ impl Bridge {
             "type": "tool.execution_start",
             "data": {"toolCallId": call_id, "toolName": auth.name, "arguments": inner_args, "via": "tool_call"},
         }));
-        let done = match prepared {
-            Some(prepared) => (prepared.finish)(prepared.decision).await,
-            None => {
-                auth.tool.run(Use { ws: self.ws.clone(), turn: self.turn.clone(), call_id: call_id.clone(), args: inner_args, cancel: cancel.clone() }).await
-            }
+        let done = match bk_core::Instruction::check_active().await {
+            Err(error) => Err(error),
+            Ok(()) => match prepared {
+                Some(prepared) => (prepared.finish)(prepared.decision).await,
+                None => {
+                    auth.tool
+                        .run(Use { ws: self.ws.clone(), turn: self.turn.clone(), call_id: call_id.clone(), args: inner_args, cancel: cancel.clone() })
+                        .await
+                }
+            },
         };
         match done {
             Ok(answer) => {
@@ -285,7 +310,13 @@ impl Bridge {
             let start = next;
             let stage_id =
                 restoring.as_ref().and_then(|saved| saved.text("stageId").map(str::to_owned)).or_else(|| tool_call_id.map(|id| format!("{id}:{start}")));
-            let prepared = self.prepare_stage(&calls[start..], cancel, stage_id, restoring.as_ref()).await?;
+            let instruction = bk_core::Instruction::active();
+            let parent = crate::operations::parent();
+            let prepared = if instruction.as_ref().is_some_and(bk_core::Instruction::changed) {
+                Vec::new()
+            } else {
+                self.prepare_stage(&calls[start..], cancel, stage_id, restoring.as_ref()).await?
+            };
             if restoring.is_some() && prepared.len() != calls.len() {
                 return Err(Error::new("Cannot safely restore this stage."));
             }
@@ -307,26 +338,29 @@ impl Bridge {
             for _ in 0..workers {
                 let (me, calls, results, cursor, prepared, cancel) =
                     (self.clone(), calls.clone(), results.clone(), cursor.clone(), prepared.clone(), cancel.clone());
-                running.spawn(async move {
-                    loop {
-                        let at = cursor.fetch_add(1, Ordering::SeqCst);
-                        if at >= end {
-                            break;
-                        }
-                        let entry = &calls[at];
-                        let name = entry.text("name").map(js::trim).unwrap_or_default().to_owned();
-                        let staged = prepared.lock().get_mut(at - start).and_then(Option::take);
-                        let outcome = match me.invoke_one(&name, entry.at("args"), &cancel, staged).await {
-                            Ok(result) => json!({"name": name, "ok": true, "result": answer_value(result)}),
-                            Err(error) => {
-                                me.check_active(&cancel)?;
-                                json!({"name": name, "ok": false, "error": error.message()})
+                running.spawn(bk_core::Instruction::run(
+                    instruction.clone(),
+                    crate::operations::within(parent, async move {
+                        loop {
+                            let at = cursor.fetch_add(1, Ordering::SeqCst);
+                            if at >= end {
+                                break;
                             }
-                        };
-                        results.lock()[at] = outcome;
-                    }
-                    Ok::<(), Error>(())
-                });
+                            let entry = &calls[at];
+                            let name = entry.text("name").map(js::trim).unwrap_or_default().to_owned();
+                            let staged = prepared.lock().get_mut(at - start).and_then(Option::take);
+                            let outcome = match me.invoke_one(&name, entry.at("args"), &cancel, staged).await {
+                                Ok(result) => json!({"name": name, "ok": true, "result": answer_value(result)}),
+                                Err(error) => {
+                                    me.check_active(&cancel)?;
+                                    json!({"name": name, "ok": false, "error": error.message()})
+                                }
+                            };
+                            results.lock()[at] = outcome;
+                        }
+                        Ok::<(), Error>(())
+                    }),
+                ));
             }
             while let Some(worker) = running.join_next().await {
                 worker.map_err(|_| Error::system("a tool call ended without an answer"))??;
@@ -338,7 +372,9 @@ impl Bridge {
     }
 
     fn parallel_read(&self, entry: &Value) -> bool {
-        self.turn_map.get(&self.offered_name(entry.text("name").unwrap_or_default())).is_some_and(|tool| parallel_read_tool(&view(tool)))
+        self.turn_map
+            .get(&self.offered_name(entry.text("name").unwrap_or_default()))
+            .is_some_and(|tool| if bk_base::experiments::enabled("parallel-reads") { independent_read(tool) } else { parallel_read_tool(&view(tool)) })
     }
 
     // A host or bot setting may have changed since this turn was opened.
@@ -427,7 +463,10 @@ pub fn bridge_tools(ws: &Arc<Workspace>, tools: &Arc<Tools>, turn: &Arc<Turn>, b
                     let index: &dyn crate::search::CatalogIndex = bridge.tools.data();
                     bridge.check_active(&used.cancel)?;
                     let visible = bridge.searchable();
-                    let results = search_deferred_tools(Some(index), &visible, &usage, &query, family, Some(MAX_SEARCH_RESULTS as f64));
+                    let mut results = search_deferred_tools(Some(index), &visible, &usage, &query, family, Some(MAX_SEARCH_RESULTS as f64));
+                    if bk_base::experiments::enabled("rich-search") {
+                        crate::guidance::enrich(&mut results, &visible);
+                    }
                     Ok(Answer::Json(bridge.search_counts(results, family, &visible)))
                 }
             },
@@ -436,6 +475,18 @@ pub fn bridge_tools(ws: &Arc<Workspace>, tools: &Arc<Tools>, turn: &Arc<Turn>, b
         .about("shortDescription", "Search deferred tools available in this turn by keyword or family.")
     };
 
+    let search = if bk_base::experiments::enabled("rich-search") {
+        search.about(
+            "outputSchema",
+            json!({"type":"object","required":["results"],"properties":{
+                "results":{"type":"array","items":{"type":"object","required":["name","description"],"properties":{
+                    "name":{"type":"string"},"description":{"type":"string"},"family":{"type":"string"},"definition":{"type":"object"}
+                }}}
+            }}),
+        )
+    } else {
+        search
+    };
     let get = {
         let bridge = bridge.clone();
         Tool::new(
@@ -515,5 +566,11 @@ pub fn bridge_tools(ws: &Arc<Workspace>, tools: &Arc<Tools>, turn: &Arc<Turn>, b
             })
         }));
     }
+    let call = if bk_base::experiments::enabled("operations") {
+        let shown = view(&call);
+        crate::operations::observe(call, &shown)
+    } else {
+        call
+    };
     vec![search, get, call]
 }

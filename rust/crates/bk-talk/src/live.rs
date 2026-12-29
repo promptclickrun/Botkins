@@ -62,6 +62,8 @@ pub struct Live {
     pub cache_state: Option<Value>,
     /// The raw text of a message that was cut from the stream, by the message's place in the chat.
     pub(crate) raw_text: HashMap<usize, String>,
+    /// Cuts of this reply only. Never reconstruct purpose from old chat history.
+    pub(crate) delivery: crate::transcript::Delivery,
     /// What the activity record keeps about this turn's run.
     pub track: Track,
 }
