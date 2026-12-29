@@ -27,6 +27,7 @@ fi
 npx tsc --noEmit
 npm test
 npx expo prebuild -p android --clean --no-install
+if [ -n "${BOTKINS_OTA_CHANNEL:-}" ]; then python3 ota/check-native.py android; fi
 (cd android && ./gradlew :app:bundleRelease --console=plain)
 
 AAB=android/app/build/outputs/bundle/release/app-release.aab

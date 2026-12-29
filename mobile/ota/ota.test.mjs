@@ -177,14 +177,26 @@ test('rollback republishes old bytes with a later commit or a signed embedded di
   const x = example(t);
   const first = x.add(promote(x.add(publish, 'one')));
   const second = x.add(promote(x.add(publish, 'two')));
+  x.live();
+  // The client has already launched the newer payload. An older pointer alone
+  // cannot pass Expo's timestamp selection.
+  const launched = await part(await x.get(prod, { 'expo-current-update-id': first }));
+  assert.equal(launched.id, second);
   const restored = x.add(rollback(first));
+  x.live();
+  const recovery = await part(await x.get(prod, { 'expo-current-update-id': launched.id }));
+  assert.equal(recovery.id, restored);
+  assert.ok(recovery.createdAt > launched.createdAt);
+  assert.deepEqual(recovery.launchAsset, x.history.ids.get(first).body.launchAsset);
   const a = x.history.ids.get(first), b = x.history.ids.get(second), c = x.history.ids.get(restored);
   assert.notEqual(restored, first);
   assert.ok(c.date > b.date);
   assert.equal(c.metadata.release, a.metadata.release);
   x.add(rollback('embedded'));
   x.live();
-  const directive = await part(await x.get(prod), 'directive');
+  const directive = await part(await x.get(prod, {
+    'expo-current-update-id': recovery.id, 'expo-embedded-update-id': current,
+  }), 'directive');
   assert.equal(directive.type, 'rollBackToEmbedded');
   assert.ok(directive.parameters.commitTime > c.date);
   assert.equal((await x.get(prod, { accept: 'application/json' })).status, 406);
@@ -246,4 +258,23 @@ test('Android XML resources and Expo DOM assets preserve their Metro keys and fi
   assert.equal(xml.assets[0].fileExtension, '.xml');
   assert.throws(() => x.payload('entry', { assets: [{ path: 'www.bundle/' + 'd'.repeat(32) + '.html', ext: 'js' }] }),
     /Invalid Metro path/);
+});
+
+test('production requires the pinned signer and its own runtime even for the same beta bytes', async t => {
+  const x = example(t);
+  const betaId = x.add(publish, 'copy correction');
+  const productionId = x.add(promote(betaId));
+  x.live();
+  const manifest = await part(await x.get(prod));
+  assert.equal(manifest.id, productionId);
+  assert.equal(manifest.runtimeVersion, runtimeOf(prod));
+  assert.deepEqual(manifest.launchAsset, x.history.ids.get(betaId).body.launchAsset);
+  const plan = x.history.plan();
+  const request = () => service(plan).fetch(new Request(origin + '/manifest', { headers: headers(prod) }), x.env);
+  plan.current.routes[runtimeOf(prod)].primary = x.history.ids.get(betaId).hash;
+  assert.equal((await request()).status, 503);
+  plan.current.routes[runtimeOf(prod)].primary = x.history.head;
+  const other = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  plan.spki = other.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  assert.equal((await request()).status, 503);
 });

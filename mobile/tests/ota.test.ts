@@ -20,7 +20,7 @@ test("ordinary builds have no OTA server, and incomplete or mixed opt-ins fail",
 });
 
 test("offline launch uses Expo's built-in or cached bundle without waiting for a network check", () => {
-  for (const [platform, channel] of [["ios", "beta"], ["android", "production"]]) {
+  for (const [platform, channel] of [["ios", "beta"], ["ios", "production"], ["android", "beta"], ["android", "production"]]) {
     const runtime = `botkins-${platform}-${channel}-${"a".repeat(64)}`;
     const app = config(channel, runtime);
     assert.equal(app.runtimeVersion, runtime);

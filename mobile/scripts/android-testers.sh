@@ -26,6 +26,7 @@ fi
 npx tsc --noEmit
 node --import tsx --test --test-concurrency=2 "tests/*.test.ts"
 npx expo prebuild -p android --clean --no-install
+if [ -n "${BOTKINS_OTA_CHANNEL:-}" ]; then python3 ota/check-native.py android; fi
 (cd android && ./gradlew :app:assembleRelease --console=plain)
 
 APK=android/app/build/outputs/apk/release/app-release.apk

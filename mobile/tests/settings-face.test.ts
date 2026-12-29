@@ -75,7 +75,8 @@ const RENAMED_CONTROLS: Record<string, string> = {
 /** Rows that are not a setting, by page. Every other row has to be found by search. */
 const NOT_SETTINGS: Record<string, string[]> = {
   // What a page says when there is nothing to list, or when something has to happen first. Channels' is what has happened.
-  "About.tsx": ["No recent commands."],
+  // Update readings appear only in opted-in builds and have no user controls.
+  "About.tsx": ["No recent commands.", "Phone updates", "Running", "Runtime"],
   "Channels.tsx": ["Activity"],
   "General.tsx": ["Couldn't load models"],
   "Github.tsx": ["No repositories yet"],

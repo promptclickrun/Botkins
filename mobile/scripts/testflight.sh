@@ -38,6 +38,7 @@ fi
 # The native project follows app.config.ts (fonts, permissions, the build number, and Apple's
 # production notification service, which a TestFlight build must use).
 BOTKINS_BUILD="$BOTKINS_BUILD" npx expo prebuild --platform ios
+if [ -n "${BOTKINS_OTA_CHANNEL:-}" ]; then python3 ota/check-native.py ios; fi
 
 xcodebuild -workspace ios/Botkins.xcworkspace -scheme Botkins -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$OUT/Botkins.xcarchive" -derivedDataPath ios/build-release \
