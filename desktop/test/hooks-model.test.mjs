@@ -106,7 +106,7 @@ test("Open in Hooks hands the installed hook to the page once", () => {
 });
 
 test("Hooks sits beside Skills under Apps & skills and answers to its words", () => {
-  assert.deepEqual(CHILDREN.tools, ["channels", "github", "mcp", "skills", "hooks", "marketplace"]);
+  assert.deepEqual(CHILDREN.tools, ["apps", "channels", "github", "mcp", "skills", "hooks", "marketplace"]);
   assert.equal(parentOf("hooks"), "tools");
   assert.equal(SECTION_TEXT.hooks.label, "Hooks");
   assert.equal(sectionFor("Hooks"), "hooks");
