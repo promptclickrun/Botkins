@@ -11,7 +11,6 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { withEngine } from "../parity/lib.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktop = resolve(here, "../../../desktop");
@@ -59,7 +58,6 @@ export const folder = (name) => realpathSync(mkdtempSync(join(tmpdir(), name)));
 
 /** The app on the folder `root`, which goes with everything in it at `end`. */
 export function appOn(root) {
-  withEngine(root);
   mkdirSync(join(root, "home"));
   const env = {
     ...process.env,

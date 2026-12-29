@@ -1,6 +1,6 @@
 # The packaged Windows app, proven on a Windows machine: built the way the release builds it, unsigned, then
 # unpacked, started and driven from outside as a person meets it (rust/tests/windows/app.test.mjs): a chat
-# with the engine the host downloads, a command, Stop, Quit, a killed host, and the update from the last
+# through the native Rust harness, a command, Stop, Quit, a killed host, and the update from the last
 # JavaScript version and back. Screenshots and logs are kept, also when a step fails.
 name: Windows app
 

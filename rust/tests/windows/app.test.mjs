@@ -1,6 +1,6 @@
 // The packaged Windows app on a real Windows machine, as a person meets it: the zip unpacked into a folder
-// with a space and a non-ASCII letter in its path, a profile of its own, the engine the host downloads
-// itself, a stand-in model on 127.0.0.1, and the update from the last JavaScript version and back.
+// with a space and a non-ASCII letter in its path, a profile of its own, the native Rust harness,
+// a stand-in model on 127.0.0.1, and the update from the last JavaScript version and back.
 //
 //   BOTKINS_ZIP=<Botkins-<version>-win.zip>  the package to prove
 //   BOTKINS_PROOF_DIR=<folder>                where it is unpacked and runs (default: in the temporary folder)
@@ -52,13 +52,17 @@ const STARTED = /-n 61[12] 127\.0\.0\.1|spawner\.cjs/;
 /** Everything a person says here. */
 const PHRASES = ["Good morning", "Run the hostname command", "Start the helper programs", "Are you there after the stop", "Before the crash", "Tell me a long story", "After the crash", "Hello from the old app", "Hello from the new app", "Back on the old app"];
 const commands = { "Run the hostname command": "hostname", "Start the helper programs": SPAWN };
-const says = (text, body) => {
+let greeting;
+const says = (text, body, asked) => {
   const done = resultOf(body);
   if (done !== null) return "It answered: " + done.trim().slice(0, 800);
   if (/Reply with the title/.test(text)) return "A greeting";
   // The host adds lines of its own to a turn, such as which tools are new, so the person's words are looked for.
   const typed = PHRASES.filter((phrase) => text.includes(phrase)).sort((a, b) => text.lastIndexOf(a) - text.lastIndexOf(b)).at(-1);
   const said = typed ?? text.split("\n").filter((line) => line.trim() && !line.startsWith("[")).at(-1) ?? "";
+  // Observe the app while it is waiting for the actual chat response. A title request
+  // can arrive later with the same key, and a child process can exit with the turn.
+  if (said === "Good morning") greeting = { request: asked.at(-1), during: related(running) };
   const command = commands[said.trim()];
   const shell = body.tools?.find((tool) => /(shell|bash)$/.test(tool.function.name))?.function.name;
   if (command && shell) return { text: "Let me look.", tools: [{ name: shell, arguments: { command, description: "Do what was asked" } }] };
@@ -270,18 +274,26 @@ step("a", "it installs from the zip and starts, the window draws, and the host's
   keep("a", data);
 });
 
-step("b", "a chat gets a reply from the stand-in model through the OpenCode engine that the host downloaded", 18, async () => {
+step("b", "a fresh chat uses the packaged Rust harness and the saved model without OpenCode", 18, async () => {
   const { page, data } = running ?? (await start(installNew, newUser));
   await newBot(page, ADA);
+  const { harness, harnessEngine } = await settings(page);
+  assert.deepEqual([harness, harnessEngine], ["botkins", "botkins"], "the fresh profile uses the native defaults");
   await say(page, "Good morning");
   await replies(page, "You said: Good morning", 12 * 60_000);
   await picture(page, "b-reply");
-  assert.equal(askedWith(), "Bearer " + KEY, "the model was asked with the key that was saved");
-  const engines = findFiles(data, "opencode.exe");
-  assert.ok(engines.length, "the engine was downloaded into the data folder " + data);
-  console.log("engine:", engines.join(", "));
-  const engine = processes().filter((p) => p.name?.toLowerCase() === "opencode.exe");
-  assert.ok(engine.some((p) => p.path?.toLowerCase().startsWith(data.toLowerCase())), "the engine that runs is the downloaded one: " + describe(engine));
+  assert.ok(greeting, "the stand-in received the greeting");
+  const { request, during } = greeting;
+  assert.equal(request.body.model, MODEL, "the chat used the selected model");
+  assert.ok(request.headers.authorization === "Bearer " + KEY, "the chat used the saved key");
+  // The native router offers its own shell. OpenCode offers bash instead.
+  assert.ok(request.body.tools?.some((tool) => tool.function.name === "shell"), "the chat received the native shell tool");
+  const pid = hostRoles(during, data).harness;
+  const program = during.find((p) => p.pid === pid)?.path;
+  assert.equal(program?.toLowerCase(), join(installNew, "resources", "host", "botkins-host.exe").toLowerCase(), "the packaged harness served the turn");
+  assert.deepEqual(findFiles(data, "opencode.exe"), [], "the fresh profile downloaded no OpenCode engine");
+  const engines = [...during, ...related(running)].filter((p) => p.name?.toLowerCase() === "opencode.exe");
+  assert.equal(describe(engines), "", "OpenCode ran during the chat or remained after it");
 });
 
 step("c", "a bot runs a real shell command and its output comes back", 8, async () => {
