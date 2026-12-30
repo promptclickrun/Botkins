@@ -17,6 +17,11 @@ on:
       - ".github/workflows/rust.yml"
       - ".github/scripts/rust-coverage*"
       - ".github/scripts/rust-ci-shards*"
+      - ".github/scripts/rust-impact*"
+      - ".cargo/**"
+  schedule:
+    # Full native matrix on main, also the only writer of the debug dependency cache.
+    - cron: "37 8 * * 0"
   push:
     # A branch "rust-ci-…" is tested beside a run of rust-ci, which a push to rust-ci would end.
     branches: [rust-ci, "rust-ci-*"]
@@ -60,7 +65,7 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: .
         run: |
-          node --test .github/scripts/rust-coverage.test.mjs
+          node --test .github/scripts/rust-coverage.test.mjs .github/scripts/rust-impact.test.mjs
           node .github/scripts/rust-coverage.mjs
 
   rust:
@@ -93,6 +98,8 @@ jobs:
         working-directory: .
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -102,6 +109,15 @@ jobs:
             mobile/package-lock.json
       - name: Install the Rust toolchain
         run: rustup toolchain install && rustc --version
+      - name: Restore debug dependencies
+        if: github.event_name == 'schedule' || github.event_name == 'pull_request'
+        id: deps
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            rust/target/debug/build
+          key: rust-debug-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CARGO_INCREMENTAL }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.RUSTFLAGS }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/Cargo.lock', 'rust/**/Cargo.toml', '.cargo/**', 'rust/.cargo/**', '.github/workflows/rust.yml') }}
       - name: Select this test shard
         env:
           SHARD: ${{ matrix.shard }}
@@ -124,6 +140,8 @@ jobs:
         run: |
           # Only generate platform-specific fixtures for crates in this shard.
           for crate in $RUST_TEST_CRATES; do
+            # Always replay committed text and device authorization vectors in normal checks.
+            if [[ "$crate" == bk-base || "$crate" == bk-methods ]]; then continue; fi
             if [ "$RUNNER_OS" = Windows ] && ! [[ " $ASKED " == *" $crate "* ]]; then continue; fi
             for file in crates/"$crate"/tests/generate*.mjs; do
               if [ -f "$file" ]; then printf '%s\0' "$file"; fi
@@ -137,11 +155,38 @@ jobs:
           if [ "$RUNNER_OS" != Windows ]; then packages+=(-p bk-cli); fi
           cargo build --locked "${packages[@]}" --bins
       - name: Tests
+        id: tests
         run: |
+          set -o pipefail
           packages=()
           for crate in $RUST_TEST_CRATES; do packages+=(-p "$crate"); done
           test "${#packages[@]}" -gt 0
-          cargo test --locked --no-fail-fast "${packages[@]}"
+          cargo test --locked --no-fail-fast "${packages[@]}" 2>&1 | tee "$RUNNER_TEMP/rust-tests.log"
+      - name: Compare the proposed selection with the full shard
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        env:
+          SHARD: ${{ matrix.shard }}
+          OUTCOME: ${{ steps.tests.outcome }}
+        run: |
+          echo "Debug dependency cache hit: ${{ steps.deps.outputs.cache-hit == 'true' }}" >> "$GITHUB_STEP_SUMMARY"
+          node ../.github/scripts/rust-impact.mjs
+      # The pinned Cargo stores each package under build/<name>. Exclude all
+      # workspace outputs. Never save host binaries, test results or release profiles.
+      - name: Separate workspace crates from third-party dependencies
+        id: separate
+        if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.deps.outputs.cache-hit != 'true'
+        run: |
+          test -d target/debug/build/bk-host
+          mkdir "$RUNNER_TEMP/workspace-crates"
+          mv target/debug/build/bk-* "$RUNNER_TEMP/workspace-crates/"
+      - name: Save debug dependencies from the successful main shard
+        if: steps.separate.outcome == 'success'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            rust/target/debug/build
+          key: ${{ steps.deps.outputs.cache-primary-key }}
 
   # Native host acceptance: real shell, phone, relay, recovery and session outcomes.
   # A scripted model on the runner says what the bots say.
@@ -161,6 +206,14 @@ jobs:
       - name: Install the Rust toolchain
         working-directory: rust
         run: rustup toolchain install && rustc --version
+      - name: Restore debug dependencies
+        if: github.event_name == 'schedule' || github.event_name == 'pull_request'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            rust/target/debug/build
+          key: rust-debug-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CARGO_INCREMENTAL }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.RUSTFLAGS }}-${{ hashFiles('rust/rust-toolchain.toml', 'rust/Cargo.lock', 'rust/**/Cargo.toml', '.cargo/**', 'rust/.cargo/**', '.github/workflows/rust.yml') }}
       - name: Build
         working-directory: rust
         run: cargo build --locked -p bk-host -p bk-compute -p bk-cli --bins
@@ -227,6 +280,12 @@ jobs:
         run: |
           (cd desktop && npm ci --ignore-scripts --no-audit --no-fund && node scripts/build-widget-icons.mjs)
           (cd mobile && npm ci --ignore-scripts --no-audit --no-fund)
+      - name: Audit the frozen text and device vectors separately
+        working-directory: rust
+        run: |
+          (cd crates/bk-base && node tests/generate.mjs > "$RUNNER_TEMP/js.json" && diff tests/golden/js.json "$RUNNER_TEMP/js.json")
+          (cd crates/bk-methods && node tests/generate.mjs)
+          git diff --exit-code -- crates/bk-methods/tests/golden
       - name: Bring the engine the historical harness uses
         working-directory: rust
         run: echo "BOTKINS_TEST_ENGINE=$(node tests/engine.mjs "$RUNNER_TEMP/engine")" >> "$GITHUB_ENV"
