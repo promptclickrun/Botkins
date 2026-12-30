@@ -1,0 +1,82 @@
+name: Bootstrap empty phone OTA service
+on:
+  workflow_dispatch:
+    inputs:
+      empty_namespaces_verified:
+        description: I verified both dedicated KV namespaces are empty and the domain still serves the placeholder
+        type: boolean
+        required: true
+        default: false
+
+# Share the release lock so this can never race a signed update.
+concurrency:
+  group: botkins-updates-production
+  cancel-in-progress: false
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: mobile
+env:
+  WRANGLER_SEND_METRICS: 'false'
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && inputs.empty_namespaces_verified
+    environment: phone-ota-deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 24, package-manager-cache: false }
+      - run: |
+          node --test ota/*.test.mjs
+          npm ci --prefix relay --ignore-scripts
+          node ota/cli.mjs bootstrap --empty-local-directory
+          node ota/wrangler.mjs
+          relay/node_modules/.bin/wrangler deploy --config ota/generated/wrangler.json --dry-run
+        env:
+          OTA_ACCOUNT_ID: ${{ vars.OTA_ACCOUNT_ID }}
+          OTA_RELEASES_ID: ${{ vars.OTA_RELEASES_ID }}
+          OTA_PREVIEW_ID: ${{ vars.OTA_PREVIEW_ID }}
+      - name: Refuse to overwrite any initialized service
+        run: |
+          set -eu
+          for path in state history.json; do
+            test "$(curl -fsS --max-time 20 "https://updates.botkins.app/$path")" = 'Hello World!'
+          done
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          const plan = JSON.parse(readFileSync('ota/generated/plan.json', 'utf8'));
+          assert.equal(plan.previous, null);
+          assert.deepEqual(plan.current, { head: null, routes: {} });
+          assert.deepEqual(JSON.parse(readFileSync('ota/generated/public/history.json', 'utf8')), []);
+          JS
+      - name: Deploy empty history only
+        run: relay/node_modules/.bin/wrangler deploy --config ota/generated/wrangler.json
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.OTA_WORKER_TOKEN }}
+      - name: Verify empty service and no production or beta update
+        run: |
+          set -eu
+          # Allow bounded edge propagation; fail closed if the service has a head.
+          for attempt in 1 2 3 4 5 6; do
+            if curl -fsS --max-time 15 https://updates.botkins.app/state | jq -e '. == {active:null,deployed:null}' >/dev/null &&
+               curl -fsS --max-time 15 https://updates.botkins.app/history.json | jq -e '. == []' >/dev/null; then
+              break
+            fi
+            test "$attempt" != 6
+            sleep 10
+          done
+          fingerprint="$(printf '%064d' 0)"
+          for channel in beta production; do
+            status="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' https://updates.botkins.app/manifest \
+              -H 'expo-protocol-version: 1' -H 'expo-platform: ios' \
+              -H "expo-channel-name: $channel" -H "expo-runtime-version: botkins-ios-$channel-$fingerprint" \
+              -H 'expo-expect-signature: sig, keyid="main", alg="rsa-v1_5-sha256"' \
+              -H 'accept: multipart/mixed,application/expo+json,application/json')"
+            test "$status" = 204
+          done
