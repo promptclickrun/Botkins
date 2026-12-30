@@ -42,7 +42,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - run: node --test .github/scripts/ci-plan.test.mjs
+      - run: node --test .github/scripts/ci-plan.test.mjs .github/scripts/ci-workflow-contract.test.mjs .github/scripts/rust-ci-shards.test.mjs .github/scripts/rust-coverage.test.mjs
       - id: plan
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}

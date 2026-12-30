@@ -28,6 +28,7 @@ fn node() -> Option<PathBuf> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "historical comparison with the frozen JavaScript host; run the opt-in legacy reference audit"]
 async fn the_command_line_gets_the_same_answers_from_both_hosts() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let Some(node) = node() else {

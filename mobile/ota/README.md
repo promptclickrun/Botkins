@@ -91,3 +91,5 @@ Keep a release build of each channel on each platform. Test the actual productio
 4. From a confirmed downloaded update, repeat with the signed embedded rollback. After propagation, download and relaunch, verify the original wording and built-in status, then verify a newer signed update can still install. Check that pairing and stored data survive both paths.
 
 The native SDK checks on launch with zero network wait, keeps an embedded bundle and applies downloaded updates on a later launch. There is no polling or forced restart.
+
+The signed publisher prepares the immutable candidate and runs three parallel mobile test shards against the same workflow commit. Signing requires the prepared artifact and every shard to succeed for a new publish. Operations that reuse already signed content (promote, expand, rollback) do not run a redundant JS test suite; the existing history, native compatibility, signing, deployment and activation gates still apply.

@@ -41,9 +41,8 @@ import { missingSystems, readImage, REGISTRY } from "./image-registry.mjs";
  */
 export const REQUIRED_CHECKS = [
   ["rust.yml", "Formatting and lints"],
-  ["rust.yml", "Rust (ubuntu-latest)"],
-  ["rust.yml", "Rust (macos-latest)"],
-  ["rust.yml", "Rust (windows-latest)"],
+  ...["ubuntu-latest", "macos-latest", "windows-latest"].flatMap(os =>
+    [1, 2].map(shard => ["rust.yml", `Rust (${os}, ${shard}/2)`])),
   ["rust-packages.yml", "Linux packages (x64)"],
   ["rust-packages.yml", "Linux packages (arm64)"],
   ["rust-packages.yml", "Linux update and desktop app (x64)"],
@@ -65,10 +64,12 @@ export const OTHER_CHECKS = [
   ["mobile-ota-fingerprint.yml", "publisher"],
   ["mobile-ota-bootstrap.yml", "deploy"],
   ["mobile-ota.yml", "prepare"],
+  ...[1, 2, 3].map(shard => ["mobile-ota.yml", `Phone OTA tests (${shard}/3)`]),
   ["mobile-ota.yml", "sign"],
   ["mobile-ota.yml", "deploy"],
   ["mobile-ota.yml", "activate"],
-  ["rust.yml", "The Rust host beside the JavaScript host"],
+  ["rust.yml", "Native Rust host integration"],
+  ["rust.yml", "Legacy JavaScript comparison (manual)"],
   ["terminal-macos.yml", "Build the release for macOS"],
   ["terminal-macos.yml", "Install, use, restart and uninstall"],
   ["terminal-macos.yml", "Update from one Rust version to the next"],

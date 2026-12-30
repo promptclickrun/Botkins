@@ -65,15 +65,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 24, package-manager-cache: false }
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
       - run: node --test ota/*.test.mjs
       - if: inputs.operation == 'publish'
         env:
           BOTKINS_CARPLAY: ${{ vars.BOTKINS_CARPLAY }}
         run: |
-          npm ci
+          npm ci --no-audit --no-fund
           npm run typecheck
-          BOTKINS_CARPLAY= node --import tsx --test --test-concurrency=2 "tests/*.test.ts"
           npx --no-install expo export --platform "$PLATFORM" --output-dir dist
       - run: node ota/cli.mjs prepare
         env:
@@ -85,8 +87,34 @@ jobs:
           if-no-files-found: error
           retention-days: 2
 
+  # Preparing the export and testing the exact same checked-out commit in three
+  # isolated shards can run together. Every shard must pass before the signing key
+  # is released; rollback/promote/expand do not compile a new JS bundle.
+  mobile-tests:
+    name: Phone OTA tests (${{ matrix.shard }}/3)
+    if: github.ref == 'refs/heads/main' && inputs.reviewed && vars.OTA_ENABLED == 'true' && inputs.operation == 'publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: BOTKINS_CARPLAY= node --import tsx --test --test-concurrency=2 --test-shard=${{ matrix.shard }}/3 "tests/*.test.ts"
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
+
   sign:
-    needs: prepare
+    needs: [prepare, mobile-tests]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && ((inputs.operation == 'publish' && needs.mobile-tests.result == 'success') || (inputs.operation != 'publish' && needs.mobile-tests.result == 'skipped')) }}
     environment: phone-ota-sign
     runs-on: ubuntu-latest
     timeout-minutes: 10

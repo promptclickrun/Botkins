@@ -118,6 +118,7 @@ fn node() -> Option<String> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "historical comparison with the frozen JavaScript host; run the opt-in legacy reference audit"]
 async fn the_rust_engine_answers_what_the_javascript_engine_answers() {
     let dir = tempfile::tempdir().expect("a folder");
     let engine = NativeBrowserEngine::new(EngineOptions {
