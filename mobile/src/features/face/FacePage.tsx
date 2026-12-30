@@ -55,7 +55,7 @@ export function FacePage({ title, fitTitle, glassMenu, back = true, accent, acti
     <View onAccessibilityEscape={escape} style={{ flex: 1, ...shape.margins, backgroundColor: hasBackdrop ? "transparent" : colors.canvas }}>
       {hasBackdrop && <BackdropLayer backdrop={backdrop} />}
       {back === false
-        ? <FaceMenuButton variant={glassMenu ? "glass" : "soft"} toolbar={toolbar} header={header} />
+        ? <FaceMenuButton variant={glassMenu ? "glass" : "soft"} toolbar={toolbar} preferRail={!title} header={header} />
         : header()}
       {scroll ? (
         // What animates inside rests once it is scrolled away (faceMotion.tsx).
