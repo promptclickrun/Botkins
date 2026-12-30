@@ -116,7 +116,7 @@ test("blur and unfolding retire the previous anchor and require fresh readiness 
   const stale = page.anchor();
   await page.update({ focused: false });
   assert.equal(page.all("Anchor").length, 0);
-  assert.deepEqual(page.header(), [1, 1, 1]);
+  assert.deepEqual(page.header(), [0, 0, 0], "interactive Back can reveal the still-unfocused roster");
   await page.update({ focused: true });
   await act(async () => {
     stale.onWorkReady({ nativeEvent: { ready: true } });
@@ -159,6 +159,23 @@ test("a capable untitled roster waits through a late fold sample, then mounts th
   assert.deepEqual(page.header(), [1, 1, 1], "explicit native failure restores all header actions");
 });
 
+test("a roster exposed under an interactive Back gesture keeps its final layout before focus changes", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const page = await show(t);
+  await page.ready(true);
+  await page.update({ focused: false });
+  assert.equal(page.all("Anchor").length, 0, "the chat alone owns the bar while the roster is unfocused");
+  assert.deepEqual(page.header(), [0, 0, 0], "no inline menu in the revealed background page");
+  await act(async () => t.mock.timers.tick(2000));
+  assert.deepEqual(page.header(), [0, 0, 0], "the placement timer must not run behind the chat");
+  // A cancelled swipe keeps the same unfocused page; a completed swipe grants focus.
+  await page.update({ focused: true });
+  assert.deepEqual(page.header(), [0, 0, 0]);
+  await page.ready(true);
+  assert.deepEqual(page.header(), [0, 0, 0]);
+  assert.equal(page.all("Anchor").length, 1);
+});
+
 test("a silent native anchor falls back instead of hiding controls indefinitely", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const page = await show(t);
@@ -172,6 +189,8 @@ test("a silent native anchor falls back instead of hiding controls indefinitely"
 test("known no-rail, one-slot and named screens retain immediate header controls", async t => {
   const noRail = await show(t, "", "menus", shape(951, null));
   assert.deepEqual(noRail.header(), [1, 1, 1]);
+  await noRail.update({ focused: false });
+  assert.deepEqual(noRail.header(), [1, 1, 1], "ordinary phone layout is stable during Back too");
   const unresolved = await show(t, "", "menus", { ...shape(951, null), awaitingWorkRail: true });
   assert.deepEqual(unresolved.header(), [0, 0, 0]);
   await unresolved.update({ shape: shape(951, null) });

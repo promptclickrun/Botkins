@@ -47,6 +47,10 @@ export function FaceMenuButton({ size = 48, variant, color, onMenu, toolbar, hea
     setAttempt(previous => previous.active ? { ...previous, ready, fallback: !ready } : previous);
   }, []);
   const waiting = focused && expectsToolbar && !placement.ready && !placement.fallback;
+  // During an interactive Back gesture UIKit reveals the underlying roster before
+  // React Navigation grants it focus. Keep its final layout, but do not own the bar
+  // or start the readiness timer until the transition actually completes.
+  const reserved = !focused && expectsToolbar;
   useLayoutEffect(() => {
     if (!waiting) return;
     const timer = setTimeout(() => setAttempt(previous =>
@@ -65,14 +69,14 @@ export function FaceMenuButton({ size = 48, variant, color, onMenu, toolbar, hea
   const placed = rail && focused && placement.ready;
   const moved = placed && commands.length > 0;
   useLayoutEffect(() => { onToolbarPlaced?.(moved); }, [onToolbarPlaced, moved]);
-  const button = !placed && !waiting && (
+  const button = !placed && !waiting && !reserved && (
     <Pull panel={panel}>
       {(press) => <IconButton icon={Menu} label="Menu" size={size} variant={variant} color={color} onPress={press} />}
     </Pull>
   );
   return (
     <>
-      {header ? header(button, moved || !!waiting) : button}
+      {header ? header(button, moved || !!waiting || !!reserved) : button}
       {/* Keep the native anchor mounted even if the entire top row moves. */}
       {rail && focused && <DuoBar<string>
         actions={[...faceButtons(commands), ...chatButtons({})]}
