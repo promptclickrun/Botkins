@@ -23,6 +23,7 @@ const all = ["bk-a", "bk-a-more", "bk-b", "bk-c"];
 
 test("the crates of the Tests step count, and no other step's", () => {
   assert.deepEqual(tested(workflow("cargo test --workspace --locked"), all), all);
+  assert.deepEqual(tested(workflow("node ../.github/scripts/rust-tests.mjs -- --workspace --locked"), all), all);
   assert.deepEqual(tested(workflow("cargo test --workspace --exclude bk-a"), all), ["bk-a-more", "bk-b", "bk-c"]);
   assert.deepEqual(tested(workflow("cargo test $CRATES", "        env:\n          CRATES: >-\n            -p bk-a -p bk-b\n"), all), ["bk-a", "bk-b"]);
   assert.deepEqual(tested(workflow("echo nothing"), all), []);

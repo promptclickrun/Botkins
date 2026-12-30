@@ -235,8 +235,10 @@ async fn a_canceled_download_keeps_what_it_fetched_and_the_next_install_resumes_
     assert_eq!(fixture.store.cancel("test-model").await.unwrap(), json!({"canceled": true}));
     assert!(fixture.store.list()[0].get("job").is_none());
     assert!(!fixture.store.is_installed("test-model"));
-    let kept = std::fs::metadata(fixture.tmp.path().join(".partial/test-model/a.bin")).unwrap().len();
-    assert!(kept > 0 && kept < fixture.a.len() as u64, "part of the file is kept: {kept}");
+    // The last of the five pieces that came may still be on its way to the disk.
+    let kept = 5 * CHUNK as u64;
+    until(|| std::fs::metadata(fixture.tmp.path().join(".partial/test-model/a.bin")).is_ok_and(|file| file.len() == kept)).await;
+    assert!(kept < fixture.a.len() as u64, "only part of the file is kept");
     fixture.store.install("test-model").unwrap();
     until(|| fixture.store.is_installed("test-model")).await;
     let asked = fixture.serves.asked.lock().clone();
