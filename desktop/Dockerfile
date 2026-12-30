@@ -31,6 +31,11 @@ COPY --from=botkins-rust Cargo.toml Cargo.lock ./rust/
 COPY --from=botkins-rust crates ./rust/crates
 COPY package.json ./desktop/
 COPY desktop ./desktop/desktop
+# How much the compiler optimizes is what rust/Cargo.toml says, unless these are given. The check of a pull request does
+# (.github/workflows/tests.yml): it asks whether the image builds and serves, and not how fast it is.
+ARG CARGO_PROFILE_RELEASE_OPT_LEVEL
+ARG CARGO_PROFILE_RELEASE_LTO
+ARG CARGO_PROFILE_RELEASE_CODEGEN_UNITS
 RUN --mount=type=cache,id=botkins-cargo,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=botkins-target-${TARGETARCH},target=/build/rust/target,sharing=locked \
     cd rust \

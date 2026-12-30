@@ -253,6 +253,12 @@ jobs:
           target: terminal
           load: true
           tags: botkins:check
+          # A pull request's programs are compiled without optimizing them, which took most of the time. The nightly run
+          # and rust-packages.yml, which a release has to pass, build them as a release does.
+          build-args: |
+            ${{ github.event_name == 'pull_request' && 'CARGO_PROFILE_RELEASE_OPT_LEVEL=0' || '' }}
+            ${{ github.event_name == 'pull_request' && 'CARGO_PROFILE_RELEASE_LTO=off' || '' }}
+            ${{ github.event_name == 'pull_request' && 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256' || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max,ignore-error=true
       - name: The image serves, and reports this version
