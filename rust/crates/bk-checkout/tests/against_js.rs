@@ -120,6 +120,7 @@ fn node() -> Option<String> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "historical comparison with the frozen JavaScript host; run the opt-in legacy reference audit"]
 async fn the_rust_checkout_answers_what_the_javascript_checkout_answers() {
     let Some(node) = node() else { return eprintln!("skipped: no Node on this computer") };
     let Some(fx) = Bare::new(|path| page(path.split('?').next().unwrap_or("/")), None).await else { return };

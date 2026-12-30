@@ -23,8 +23,9 @@ export function plan(files, { full = false, manual = false, nightly = false, tit
 
   const mac = workflow || touches(/^desktop\/(cli\/commands\/(install|service)|install\/|scripts\/package|test\/(mac|terminal-|startup|updates))/) ||
     touches(/^desktop\/desktop\/(mactools|terminal\/|service|startup|headless|mac-update|updates)/);
-  // The published image holds the Rust host and what scripts/package-terminal.mjs puts beside it.
-  const image = touches(/^(rust\/|desktop\/(Dockerfile|docker-compose\.yml|\.dockerignore|docker\/|scripts\/(package-terminal|build-host|stage-app|ptts|sherpa)\.mjs)|\.github\/scripts\/check-image\.sh$)/);
+  // Code-only Rust PRs already run native builds/tests. Docker assembly is checked when its inputs or
+  // dependency/build configuration change, on the nightly run, and before a release.
+  const image = touches(/^(rust\/(?:Cargo\.(?:toml|lock)$|rust-toolchain\.toml$|\.cargo\/|crates\/[^/]+\/(?:Cargo\.toml|build\.rs)$)|desktop\/(Dockerfile|docker-compose\.yml|\.dockerignore|docker\/|scripts\/(package-terminal|build-host|stage-app|ptts|sherpa)\.mjs)|\.github\/scripts\/check-image\.sh$)/);
   // The dock is a window over other apps: what a system does with it can only be seen on that system.
   const dock = touches(/^desktop\/(desktop\/(dock|voice-page|preload|app-window|shell\/(main|windows|own-calls|routes))|src\/dock\/|test\/dock-)|^contracts\/dock-|^rust\/crates\/bk-prefs\/src\/dock\.rs$/);
   return { packages, desktop, relay, mac, image, dock, full };

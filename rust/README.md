@@ -95,6 +95,10 @@ outcome fixtures and scoring rules. [Task outcomes](tests/task-outcomes/README.m
 describes the paired host, phone, CLI and other harness replays, what each measures
 and which release checks still require a device, a live model or independent review.
 
+GitHub CI runs native workspace tests in two crate-balanced shards on each supported OS. Every crate belongs to exactly one shard (except `bk-cli` on Windows, which has no terminal host), and the release gate requires all six results. The planner uses measured per-crate time from a full CI run; new crates are automatically included. Native integration, recovery, real phone/desktop Link tests and reviewed compatibility fixtures remain in the normal run. Docker assembly runs for packaging/dependency changes, nightly, and as a release check, rather than building another host for every Rust source change.
+
+The live comparison against the frozen JavaScript host is a historical diagnostic, not the production oracle. Run the Rust host workflow manually with `legacy_reference: true` for its comparison scenarios and the old browser, checkout and control comparisons; or run those three integration targets with `-- --ignored`. Native tests against reviewed recorded fixtures and cross-version migration/rollback tests remain enabled.
+
 The following parity checks also exercise the legacy JavaScript host, which needs its engine fixture.
 
 ```sh

@@ -27,7 +27,7 @@ test("only affected packages run, including shared source and cross-package move
     ["desktop/src/dock/Droplet.tsx", ["desktop", "dock"]],
     ["desktop/src/DockSettings.tsx", ["desktop"]],
     ["contracts/dock-v1.json", ["dock"]],
-    ["rust/crates/bk-prefs/src/dock.rs", ["image", "dock"]],
+    ["rust/crates/bk-prefs/src/dock.rs", ["dock"]],
     ["desktop/Dockerfile", ["desktop", "image"]],
     [".github/scripts/ci-plan.mjs", ["desktop", "mobile", "relay", "mac"]],
     [".github/workflows/tests.yml", ["desktop", "mobile", "relay", "mac"]],
@@ -44,7 +44,11 @@ test("the Mac's tests run for what a service, an install or an update is made of
 
 test("what the published image is made of checks the image", () => {
   for (const [path, jobs] of [
-    ["rust/crates/bk-host/src/main.rs", ["image"]],
+    ["rust/crates/bk-host/src/main.rs", []],
+    ["rust/crates/bk-host/Cargo.toml", ["image"]],
+    ["rust/crates/bk-host/build.rs", ["image"]],
+    ["rust/rust-toolchain.toml", ["image"]],
+    ["rust/.cargo/config.toml", ["image"]],
     ["rust/Cargo.lock", ["image"]],
     ["desktop/docker/desktop/botkins-desktop", ["desktop", "image"]],
     ["desktop/scripts/stage-app.mjs", ["desktop", "image"]],

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { listCrates } from "./rust-ci-shards.mjs";
 import { compared, gaps, tested } from "./rust-coverage.mjs";
 
 const workflow = (run, env = "") => `jobs:
@@ -38,4 +40,13 @@ test("a crate that is missing needs a reason, and a reason needs a crate that is
   assert.match(gaps("crate", all, all, { "bk-b": "It needs a screen." }).join(), /bk-b runs/);
   assert.match(gaps("crate", all, all, { "bk-gone": "It is slow." }).join(), /no such crate/);
   assert.match(gaps("area", ["base"], ["base", "gone"], {}).join(), /gone, which doesn't exist/);
+});
+
+// Catch a change that accidentally removes one CI shard or replaces the planner with a partial list.
+test("the actual shard matrix and planner must cover the entire workspace", () => {
+  const actual = readFileSync(new URL("../workflows/rust.yml", import.meta.url), "utf8");
+  const names = listCrates();
+  assert.deepEqual(tested(actual, names).sort(), names);
+  assert.deepEqual(tested(actual.replace("shard: [1, 2]", "shard: [1]"), names), []);
+  assert.deepEqual(tested(actual.replace("rust-ci-shards.mjs", "other.mjs"), names), []);
 });
