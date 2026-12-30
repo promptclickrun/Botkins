@@ -36,7 +36,7 @@ node ota/wrangler.mjs
 relay/node_modules/.bin/wrangler deploy --config ota/generated/wrangler.json --dry-run
 ```
 
-Inspect the bindings, empty history and pinned key. For the approved initial deployment only, supply the scoped token via a secure environment and run the last command without `--dry-run`. Confirm [state](https://updates.botkins.app/state) has null active and deployed values, and `/history.json` contains an empty array. Never bootstrap over an existing release. No KV seed is needed. Preview KV stays separate and the preview handler refuses production channels and activation.
+Inspect the bindings, empty history and pinned key. For the approved initial deployment only, supply the scoped token via a secure environment and run the last command without `--dry-run`. Confirm [state](https://updates.botkins.app/state) has null active and deployed values, and `/history.json` contains an empty array. Never bootstrap over an existing release. No KV seed is needed. The **Bootstrap empty phone OTA service** workflow is the alternative when the scoped token is stored only in GitHub: confirm the empty namespaces and placeholder, dispatch on main, then independently approve the phone-ota-deploy environment. It refuses an initialized service, deploys only the empty history, and verifies that both channels receive no update. It never needs signing or activation secrets. Preview KV stays separate and the preview handler refuses production channels and activation.
 
 ### Native builds
 

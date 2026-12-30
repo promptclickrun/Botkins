@@ -63,6 +63,7 @@ export const OTHER_CHECKS = [
   // Phone OTA is separately gated. Host promotion must never publish, sign, or activate a phone update.
   ["mobile-ota-fingerprint.yml", "native"],
   ["mobile-ota-fingerprint.yml", "publisher"],
+  ["mobile-ota-bootstrap.yml", "deploy"],
   ["mobile-ota.yml", "prepare"],
   ["mobile-ota.yml", "sign"],
   ["mobile-ota.yml", "deploy"],
