@@ -58,12 +58,17 @@ export function useShape() {
       const r = safeRect({ width, height, insets: corners, shape: base });
       insets = { left: r.x, right: Math.max(0, width - r.x - r.width), top: r.y, bottom: Math.max(0, height - r.y - r.height) };
     }
+    const hasWorkRail = workRailReady(base.rail, regular, width, height, native);
+    // A native fold sample and its matching safe area can arrive in separate frames.
+    // Let a rail-owned roster wait briefly for the actual window rather than guessing a posture.
+    const awaitingWorkRail = foldingPhone && !hasWorkRail &&
+      (!native || !!base.stale || (!!native.edge && !!base.rail));
     const viewport = { width, height, insets };
     const box = { ...viewport, shape: base };
     const shape = { ...base, ...(foldPages(box) ? {} : { pose: "flat" as const, fold: null }),
       left: insets.left, right: insets.right, top: insets.top, viewport,
       wide: hasWideRoom(width - insets.left - insets.right, height),
-      hasWorkRail: workRailReady(base.rail, regular, width, height, native), duo, margins: pageMargins(box) };
+      hasWorkRail, awaitingWorkRail, duo, margins: pageMargins(box) };
     const region = duo ? { ...shape.margins, viewport } : shape.margins;
     return { ...shape, region };
   }, [width, height, regular, corners, native, tablet]);

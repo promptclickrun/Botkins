@@ -9,11 +9,11 @@ import { mount, phoneModule } from "./render-phone";
 
 const shape = (height: number, rail: "left" | "right" | null = "right") => ({
   left: rail === "left" ? 84 : 0, right: rail === "right" ? 84 : 0, margins: {}, rail, hasWorkRail: !!rail,
-  viewport: { height, insets: { top: 22, bottom: 21 } },
+  viewport: { height, insets: { top: 22, bottom: 21 } }, awaitingWorkRail: false,
 });
 
-async function show(t: TestContext, title = "", bridge: "menus" | "buttons" | "absent" = "menus") {
-  const useFrame = create(() => ({ focused: true, shape: shape(678) }));
+async function show(t: TestContext, title = "", bridge: "menus" | "buttons" | "absent" = "menus", initial = shape(678)) {
+  const useFrame = create(() => ({ focused: true, shape: initial }));
   const hits: string[] = [];
   const commands: FaceAction[] = [
     { key: "search", label: "Search", symbol: "magnifyingglass", run: key => hits.push(key) },
@@ -66,9 +66,9 @@ async function show(t: TestContext, title = "", bridge: "menus" | "buttons" | "a
     removeCreate: () => act(async () => screen.root.update(build(commands.slice(0, 2)))) };
 }
 
-test("the untitled roster gives up its row only after UIKit accepts one bar, with Menu pinned last", async t => {
+test("the untitled roster starts without a duplicate header while the capable vertical bar mounts", async t => {
   const page = await show(t);
-  assert.deepEqual(page.header(), [1, 1, 1]);
+  assert.deepEqual(page.header(), [0, 0, 0], "no flash before UIKit confirms");
   assert.deepEqual(page.keys(), ["search", "filter", "create", "menu"]);
   const items = page.anchor().items;
   assert.deepEqual(items.map((item: { pinned?: string }) => item.pinned), [undefined, undefined, undefined, "yes"]);
@@ -123,14 +123,14 @@ test("blur and unfolding retire the previous anchor and require fresh readiness 
     stale.onWorkPress({ nativeEvent: { key: "search" } });
   });
   assert.deepEqual(page.hits, []);
-  assert.deepEqual(page.header(), [1, 1, 1]);
+  assert.deepEqual(page.header(), [0, 0, 0], "returning does not flash the header");
   await page.ready(true);
   assert.deepEqual(page.header(), [0, 0, 0]);
   await page.update({ shape: shape(951, null) });
   assert.equal(page.all("Anchor").length, 0);
   assert.deepEqual(page.header(), [1, 1, 1]);
   await page.update({ shape: shape(669) });
-  assert.deepEqual(page.header(), [1, 1, 1]);
+  assert.deepEqual(page.header(), [0, 0, 0], "fresh rail mount does not flash the header");
 });
 
 test("a button-only build moves Menu alone and a missing native view leaves everything usable", async t => {
@@ -145,4 +145,39 @@ test("a button-only build moves Menu alone and a missing native view leaves ever
   assert.deepEqual(missing.header(), [1, 1, 1]);
   await act(async () => missing.all("IconButton")[0]!.props.onPress());
   assert.deepEqual(missing.hits, ["header"]);
+});
+
+test("a capable untitled roster waits through a late fold sample, then mounts the rail without flashing", async t => {
+  const page = await show(t, "", "menus", { ...shape(678, null), awaitingWorkRail: true });
+  assert.deepEqual(page.header(), [0, 0, 0]);
+  assert.equal(page.all("Anchor").length, 0);
+  await page.update({ shape: shape(678) });
+  assert.deepEqual(page.header(), [0, 0, 0]);
+  await page.ready(true);
+  assert.deepEqual(page.header(), [0, 0, 0]);
+  await page.ready(false);
+  assert.deepEqual(page.header(), [1, 1, 1], "explicit native failure restores all header actions");
+});
+
+test("a silent native anchor falls back instead of hiding controls indefinitely", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const page = await show(t);
+  assert.deepEqual(page.header(), [0, 0, 0]);
+  await act(async () => t.mock.timers.tick(1000));
+  assert.deepEqual(page.header(), [1, 1, 1]);
+  await page.ready(true);
+  assert.deepEqual(page.header(), [0, 0, 0], "a later ready event still moves the row");
+});
+
+test("known no-rail, one-slot and named screens retain immediate header controls", async t => {
+  const noRail = await show(t, "", "menus", shape(951, null));
+  assert.deepEqual(noRail.header(), [1, 1, 1]);
+  const unresolved = await show(t, "", "menus", { ...shape(951, null), awaitingWorkRail: true });
+  assert.deepEqual(unresolved.header(), [0, 0, 0]);
+  await unresolved.update({ shape: shape(951, null) });
+  assert.deepEqual(unresolved.header(), [1, 1, 1], "the no-rail sample restores the header without waiting for the timer");
+  const slim = await show(t, "", "menus", shape(324));
+  assert.deepEqual(slim.header(), [1, 1, 1]);
+  const named = await show(t, "Channels");
+  assert.deepEqual(named.header(), [1, 1, 1]);
 });
