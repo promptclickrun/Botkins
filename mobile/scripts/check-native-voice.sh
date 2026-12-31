@@ -29,7 +29,7 @@ if [[ "$platform" == ios ]]; then
   (cd ios && pod install)
   out=${VOICE_DERIVED_DATA:-$(mktemp -d)}
   xcodebuild -workspace ios/Botkins.xcworkspace -scheme Botkins -configuration Release \
-    -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$out" \
+    -destination 'generic/platform=iOS Simulator' -derivedDataPath "$out" \
     -jobs 2 ONLY_ACTIVE_ARCH=YES ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
   app="$out/Build/Products/Release-iphonesimulator/Botkins.app"
   test -f "$app/NeuPresets/voices.json"
