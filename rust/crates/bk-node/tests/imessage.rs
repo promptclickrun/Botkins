@@ -40,7 +40,13 @@ case "$1" in
     seen=$(($(wc -l < "$dir/feed")))
     echo $$ >> "$dir/watches"
     exec tail -n +$((seen + 1)) -f "$dir/feed" ;;
-  send) echo "$*" >> "$dir/sent" ;;
+  send)
+    echo "$*" >> "$dir/sent"
+    if test -f "$dir/denied"; then echo "Not authorized to send Apple events (-1743)" >&2; exit 1; fi
+    echo '{"status":"sent","guid":"FAKE"}' ;;
+  rpc)
+    read -r request
+    echo '{"jsonrpc":"2.0","id":1,"result":{"ok":true,"guid":"FAKE","send_state":"sent"}}' ;;
   *) echo '{}' ;;
 esac
 "#;
@@ -264,4 +270,24 @@ async fn a_watch_the_mac_refuses_is_not_asked_for_again() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(mac.asked.lock().len(), 1);
     assert!(mac.watches().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn denied_node_send_is_never_recorded_as_a_reply() {
+    let mac = Mac::new();
+    std::fs::write(mac.dir.path().join("denied"), "").unwrap();
+    let (world, _, _) = channels(&mac).await;
+    let id = add(&world).await.at("id").clone();
+    until("watch", || mac.watches() == [true]).await;
+    mac.receives("G1", "iMessage", "question");
+    until("turn", || !texts(&world).is_empty()).await;
+    replies(&world, &world.ws, "Synthetic answer");
+    let logs = || world.manager.logs(&world.ws, &id, &Value::Null).unwrap();
+    until("outcome", || logs().as_array().unwrap().iter().any(|r| matches!(r.text("decision"), Some("error" | "reply_sent")))).await;
+    let audit = logs();
+    eprintln!("node denial: {}", audit[0]);
+    assert_eq!(audit[0].text("decision"), Some("error"));
+    assert!(audit[0].text("reason").unwrap().contains("permission"));
+    assert_eq!(mac.read("sent").lines().count(), 1);
+    world.manager.stop_all(&world.ws).await;
 }

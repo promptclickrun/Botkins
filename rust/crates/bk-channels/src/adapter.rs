@@ -134,9 +134,24 @@ pub struct Place {
 #[derive(Clone, Debug, Default)]
 pub struct Delivery {
     pub id: String,
-    /// iMessage: macOS asks for permission first.
-    pub waiting_for_permission: bool,
-    pub detail: String,
+    /// True only with a delivery receipt for every part. A successful send alone is not delivery.
+    pub delivered: bool,
+}
+
+/// Stop at the first unconfirmed part. Only report delivery if every part has a receipt.
+pub(crate) async fn send_parts(adapter: &dyn Adapter, conversation: &str, thread: Option<&str>, chunks: &[String]) -> Result<&'static str> {
+    let mut delivered = !chunks.is_empty();
+    for (index, chunk) in chunks.iter().enumerate() {
+        let to = Outgoing { conversation_id: conversation.into(), thread_id: thread.map(str::to_owned), text: chunk.clone() };
+        match adapter.send(&to).await {
+            Ok(sent) => delivered &= sent.delivered,
+            Err(error) if index > 0 && adapter.imsg_status().is_some() => {
+                return Err(Error::new(format!("{index} of {} parts sent. {}", chunks.len(), error.message())));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(if delivered { "delivered" } else { "" })
 }
 
 /// What a test of a connection found.

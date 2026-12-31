@@ -157,8 +157,7 @@ fn permission_blocks_are_told_apart_as_the_javascript_tells_them() {
     assert!(all.len() > 10);
     for case in &all {
         let text = case.text("text").filter(|text| *text != "undefined").unwrap_or_default();
-        same_ok(case.at("automation"), Value::Bool(is_automation_permission_block(text, false)));
-        same_ok(case.at("automationTimed"), Value::Bool(is_automation_permission_block(text, true)));
+        same_ok(case.at("automation"), Value::Bool(is_automation_permission_block(text)));
         same_ok(case.at("disk"), Value::Bool(is_full_disk_permission_block(text)));
     }
 }

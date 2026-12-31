@@ -1,7 +1,7 @@
 //! iMessage through the `imsg` program, on this Mac or on one of the owner's other Macs.
 //!
 //! Follows desktop/desktop/channels/adapters/imessage.mjs. Only on macOS: `imsg` reads
-//! `~/Library/Messages/chat.db` and sends through AppleScript, so it needs Full Disk Access (to read)
+//! `~/Library/Messages/chat.db` and sends through IMCore or AppleScript, so it needs Full Disk Access (to read)
 //! and Automation of Messages (to send); when macOS asks, the connection says
 //! "waiting for macOS permission". Nothing runs through a shell: the program gets an argument list.
 //!
@@ -52,9 +52,9 @@ static FULL_DISK_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
 });
 static NODE_REFUSED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)denied|not granted|revoked|exec policy|not supported").expect("a fixed pattern"));
 
-/// Whether an imsg error or timeout says macOS Automation is blocking the control of Messages.
-pub fn is_automation_permission_block(text: &str, timed_out: bool) -> bool {
-    timed_out || AUTOMATION_BLOCK.is_match(text)
+/// Whether an imsg error says macOS Automation is blocking the control of Messages.
+pub fn is_automation_permission_block(text: &str) -> bool {
+    AUTOMATION_BLOCK.is_match(text)
 }
 
 /// Whether an imsg error says macOS Full Disk Access is missing.
@@ -107,14 +107,8 @@ fn presence_command(action: &str) -> &'static str {
     }
 }
 
-/// How a send ended, when it didn't fail.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SendResult {
-    pub skipped: bool,
-    /// "automation" or "full_disk" when macOS is waiting for permission.
-    pub permission_kind: Option<&'static str>,
-    pub detail: String,
-}
+mod send;
+pub use send::{AUTOMATION, FULL_DISK, run_imsg_send};
 
 /// The code an error carries when imsg isn't installed.
 pub const MISSING_CODE: &str = "IMSG_MISSING";
@@ -132,38 +126,6 @@ pub async fn run_imsg_presence(action: &str, chat_id: &str, status: &Value, imsg
     let Ok(args) = presence_args(action, chat_id) else { return false };
     let run = imsg.launch(&program, args, Duration::from_secs(10)).await;
     run.code == 0 && !run.timed_out
-}
-
-/// Sends one iMessage text with `imsg send --chat-id <id> --text <text>`. Detects macOS permission blocks and timeouts.
-pub async fn run_imsg_send(chat_id: &str, text: &str, imsg: &dyn Imsg, timeout: Duration, node_label: &str) -> Result<SendResult> {
-    let chat = js::trim(chat_id);
-    if chat.is_empty() {
-        return Err(Error::new("iMessage send requires a chatId."));
-    }
-    if js::trim(text).is_empty() {
-        return Ok(SendResult { skipped: true, ..SendResult::default() });
-    }
-    let program = imsg.find().ok_or_else(missing)?;
-    let mut args = vec!["send".to_owned()];
-    args.extend(option("--chat-id", chat));
-    args.extend(option("--text", text));
-    let run = imsg.launch(&program, args, timeout).await;
-    if run.missing {
-        return Err(missing());
-    }
-    let combined = format!("{}\n{}", run.stderr, run.stdout);
-    if run.timed_out || (run.code != 0 && is_automation_permission_block(&combined, run.timed_out)) {
-        return Ok(SendResult { skipped: false, permission_kind: Some("automation"), detail: permission_waiting_detail(node_label) });
-    }
-    if run.code != 0 && is_full_disk_permission_block(&combined) {
-        return Ok(SendResult { skipped: false, permission_kind: Some("full_disk"), detail: permission_waiting_detail(node_label) });
-    }
-    if run.code != 0 {
-        let line =
-            combined.split('\n').map(js::trim).find(|line| !line.is_empty()).map_or_else(|| format!("imsg send exited with code {}", run.code), str::to_owned);
-        return Err(Error::new(line));
-    }
-    Ok(SendResult::default())
 }
 
 /// The first of these fields that is there (not null), as JavaScript's `a ?? b ?? c`.
@@ -441,7 +403,7 @@ impl Shared {
                         if js::len(&kept) > 4096 {
                             kept = js::tail(&kept, 4096).to_owned();
                         }
-                        if is_full_disk_permission_block(&text) || is_automation_permission_block(&text, false) {
+                        if is_full_disk_permission_block(&text) || is_automation_permission_block(&text) {
                             (ctx.on_status)(Status::new("waiting_permission", permission_waiting_detail("")));
                         }
                     }
@@ -481,7 +443,7 @@ impl Shared {
             }
             let combined = format!("{}\n{}", end.error, end.stderr);
             let delay = self.next_delay(&mut attempt);
-            if is_full_disk_permission_block(&combined) || is_automation_permission_block(&combined, false) {
+            if is_full_disk_permission_block(&combined) || is_automation_permission_block(&combined) {
                 (ctx.on_status)(Status::new("waiting_permission", permission_waiting_detail("")));
             } else {
                 (ctx.on_status)(Status::new(
@@ -557,7 +519,7 @@ impl Shared {
                     (ctx.on_status)(Status::new("auth_error", said));
                     return None;
                 }
-                if is_automation_permission_block(said, false) || is_full_disk_permission_block(said) {
+                if is_automation_permission_block(said) || is_full_disk_permission_block(said) {
                     (ctx.on_status)(Status::new("waiting_permission", permission_waiting_detail(&label)));
                     return Some(Next { wait_ms: self.next_delay(attempt), restart: false });
                 }
@@ -706,41 +668,67 @@ impl Adapter for IMessage {
         let conn = &ctx.connection;
         let node_mode = is_node_mode(conn);
         let mut label = label;
+        if !running || chunks.is_empty() {
+            return Err(Error::new("iMessage needs a running connection and a nonempty reply."));
+        }
+        let mut receipt = Delivery { delivered: true, ..Delivery::default() };
         for chunk in &chunks {
-            if node_mode {
-                let bridge = self.0.bridge(&ctx).ok_or_else(|| Error::new("Node host transport is not configured for iMessage send."))?;
-                let node = text_of(conn.at("nodeHostId"));
-                let res = bridge.send(&node, &text_of(conn.at("id")), &text_of(conn.at("botId")), &to.conversation_id, chunk).await?;
-                if json::truthy(res.at("nodeName")) {
-                    label = js::string(res.at("nodeName"));
-                    self.0.state.lock().node_label.clone_from(&label);
+            let dispatch = async {
+                if node_mode {
+                    let bridge = self.0.bridge(&ctx).ok_or_else(|| Error::new("Node host transport is not configured for iMessage send."))?;
+                    let node = text_of(conn.at("nodeHostId"));
+                    let res = tokio::time::timeout(
+                        Duration::from_secs(35),
+                        bridge.send(&node, &text_of(conn.at("id")), &text_of(conn.at("botId")), &to.conversation_id, chunk),
+                    )
+                    .await
+                    .map_err(|_| Error::new(send::UNKNOWN))??;
+                    if json::truthy(res.at("nodeName")) {
+                        label = js::string(res.at("nodeName"));
+                        self.0.state.lock().node_label.clone_from(&label);
+                    }
+                    let effective = if label.is_empty() { node } else { label.clone() };
+                    if json::truthy(res.at("waitingForPermission")) {
+                        let kind = if res.text("permissionKind") == Some(FULL_DISK) { FULL_DISK } else { AUTOMATION };
+                        return Err(Error::coded(kind, permission_waiting_detail(&effective)));
+                    }
+                    if !res.yes("ok") || res.yes("skipped") || !matches!(res.text("sendState"), Some("sent" | "delivered")) {
+                        return Err(Error::new(send::UNKNOWN));
+                    }
+                    let id = res.text("guid").filter(|g| !g.is_empty()).ok_or_else(|| Error::new(send::UNKNOWN))?;
+                    Ok(Delivery { id: id.into(), delivered: res.text("sendState") == Some("delivered") })
+                } else {
+                    run_imsg_send(
+                        &to.conversation_id,
+                        chunk,
+                        &*self.0.options.imsg,
+                        &self.0.local_status.current().await,
+                        Duration::from_millis(self.0.options.send_timeout_ms),
+                        "",
+                    )
+                    .await
                 }
-                let effective = if label.is_empty() { node } else { label.clone() };
-                if json::truthy(res.at("waitingForPermission")) {
-                    let detail = if json::truthy(res.at("detail")) { js::string(res.at("detail")) } else { permission_waiting_detail(&effective) };
-                    (ctx.on_status)(Status::new("waiting_permission", detail.clone()));
-                    return Ok(Delivery { waiting_for_permission: true, detail, ..Delivery::default() });
-                }
-                if res.at("ok") == &Value::Bool(false) {
-                    return Err(Error::new(if json::truthy(res.at("error")) { js::string(res.at("error")) } else { "Node iMessage send failed.".to_owned() }));
-                }
-            } else {
-                let sent = run_imsg_send(&to.conversation_id, chunk, &*self.0.options.imsg, Duration::from_millis(self.0.options.send_timeout_ms), "").await?;
-                if sent.permission_kind.is_some() {
-                    (ctx.on_status)(Status::new("waiting_permission", sent.detail.clone()));
-                    return Ok(Delivery { waiting_for_permission: true, detail: sent.detail, ..Delivery::default() });
-                }
-            }
-        }
-        if running {
-            let detail = if node_mode {
-                format!("Connected via node {}.", if label.is_empty() { text_of(conn.at("nodeHostId")) } else { label })
-            } else {
-                "Watching local iMessage via imsg.".to_owned()
             };
-            (ctx.on_status)(Status::new("connected", detail));
+            let result = tokio::select! {
+                biased;
+                () = ctx.cancel.cancelled() => return Err(Error::new(send::UNKNOWN)),
+                outcome = dispatch => outcome,
+            };
+            let sent = result.inspect_err(|error| {
+                if matches!(error.code(), Some(AUTOMATION | FULL_DISK)) {
+                    (ctx.on_status)(Status::new("waiting_permission", error.message()));
+                }
+            })?;
+            receipt.delivered &= sent.delivered;
+            receipt.id = sent.id;
         }
-        Ok(Delivery::default())
+        let detail = if node_mode {
+            format!("Connected via node {}.", if label.is_empty() { text_of(conn.at("nodeHostId")) } else { label })
+        } else {
+            "Watching local iMessage via imsg.".to_owned()
+        };
+        (ctx.on_status)(Status::new("connected", detail));
+        Ok(receipt)
     }
 
     async fn test(&self, connection: &Value, _secrets: &Secrets, node: Option<&Arc<dyn NodeBridge>>) -> Result<Tested> {
@@ -767,7 +755,10 @@ impl Adapter for IMessage {
             return refused("disconnected", IMSG_MISSING.clone());
         }
         let combined = format!("{}\n{}", run.stderr, run.stdout);
-        if run.timed_out || (run.code != 0 && is_automation_permission_block(&combined, run.timed_out)) {
+        if run.timed_out {
+            return refused("disconnected", "iMessage check timed out.".into());
+        }
+        if run.code != 0 && is_automation_permission_block(&combined) {
             return refused("waiting_permission", permission_waiting_detail(""));
         }
         if run.code != 0 && is_full_disk_permission_block(&combined) {
