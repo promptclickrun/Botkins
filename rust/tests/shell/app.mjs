@@ -45,13 +45,21 @@ function packaged(bundle, folder) {
 }
 
 /** The processes of the host on this folder: `{ workspace: 123, … }`, and `run` for the one that holds them. */
-export const processes = (root) =>
-  Object.fromEntries(
-    spawnSync("/bin/ps", ["-axo", "pid=,command="], { encoding: "utf8" }).stdout.split("\n").flatMap((line) => {
-      const [, pid, does] = /^\s*(\d+) \S*botkins-host --root (?:.*?) (role \S+|run)/.exec(line.includes(root) ? line : "") ?? [];
-      return pid ? [[does.replace("role ", ""), Number(pid)]] : [];
-    }),
-  );
+export function processes(root, listing = spawnSync("/bin/ps", ["-axo", "pid=,command="], { encoding: "utf8" }).stdout) {
+  const marker = " --root " + root + " ";
+  return Object.fromEntries(listing.split("\n").flatMap(line => {
+    const [, pid, command] = /^\s*(\d+)\s+(.+)$/.exec(line) ?? [];
+    if (!command) return [];
+    const split = command.indexOf(marker);
+    if (split < 0) return [];
+    // A packaged executable can be inside a folder with spaces. Match the exact
+    // data root and role before treating a PID as part of this test.
+    const program = command.slice(0, split);
+    if (!/^(?:\/.*\/)?botkins-host$/.test(program) || /\s-/.test(program)) return [];
+    const [, role] = /^(run|role \S+)(?: |$)/.exec(command.slice(split + marker.length)) ?? [];
+    return role ? [[role.replace("role ", ""), Number(pid)]] : [];
+  }));
+}
 
 /** A folder for one app's data. */
 export const folder = (name) => realpathSync(mkdtempSync(join(tmpdir(), name)));
