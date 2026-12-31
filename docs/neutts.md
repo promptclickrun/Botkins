@@ -17,9 +17,25 @@ The library is shared across bots on the device. Rename or delete via **My voice
 
 Use a clean checkout of [neuphonic/neutts at dfd1c3c](https://github.com/neuphonic/neutts/tree/dfd1c3c88297c190f69ca6b7f7b3431373a211fa). The optional scripts build public native code and stage its public presets and license notices locally. They require no model access. No executable updates or model weights are included in this PR.
 
-- Linux desktop or macOS with CMake and C++20: run `desktop/native/neutts/build.sh /absolute/path/to/neutts`. The Electron main window looks for this developer build. Production packaging and Windows build automation are not enabled.
+- Linux desktop or macOS with CMake and C++20: run `desktop/native/neutts/build.sh /absolute/path/to/neutts`. The Electron main window looks for this developer build. Set BOTKINS_NEUTTS_DARWIN_ARM64 on Mac or BOTKINS_NEUTTS_LINUX_X64 on native x64 Linux to the absolute build directory for a matching package. Windows NeuTTS builds and cross-packaging are unsupported.
 - iOS with Xcode: run `mobile/modules/botkins-audio/build-neu.sh /absolute/path/to/neutts ios` before installing pods. The Apple framework supports arm64 device and simulator. Android requires the SDK and NDK r28+, JDK and upstream build tools. Use the same command with `android` for arm64-v8a and x86_64. Build TinyASR separately. Rebuild the native application. OTA cannot install these modules.
 - CPU inference only. Build with NEUTTS_TELEMETRY_DEFAULT=-1 and an empty NEUTTS_TELEMETRY_URL. Desktop, Android and iOS refuse to open a model when the runtime reports telemetry enabled or advertises a reporting destination, including a stock wheel with an unused URL. Speech is played incrementally from 24 kHz callbacks via Web Audio, AVAudioPlayerNode or AudioTrack. Model opening per chunk can add latency. No CoreML, Watch, CarPlay, quick-window or web-only support is claimed.
+
+## Release handoff
+
+After tests and review, merge the ASR branch first and retarget the voice branch to main, resolving any divergence before merging. Use the repository's release version and tag procedure. A clean, tagged release checkout on the arm64 Mac must build the local helper before packaging. Preserve the exact upstream revision, licenses, attribution and notices. No model files belong in a build directory. The distribution still needs each user's licensed model folder. No commercial hosting or gate acceptance is performed.
+
+```sh
+# From the release checkout with NEUTTS_SRC pointing at pinned dfd1c3c.
+desktop/native/neutts/build.sh "$NEUTTS_SRC"
+export BOTKINS_NEUTTS_DARWIN_ARM64="$PWD/desktop/native/neutts/build"
+# First test a local unsigned Mac package with its own resources.
+(cd desktop && npm ci && node test/neu-package.mjs && npm run build && BOTKINS_SIGN=off node scripts/package-mac.mjs --dir --out "$(mktemp -d)")
+```
+
+Check the package on an isolated account and repeat the licensed offline tests with NEUTTS_BIN set to the app's Contents/Resources/neutts directory. On the approved release host, from desktop, `npm run release -- --notes "$NOTES"` prepares the tagged draft, then check the signed Mac zip and host release assets before publishing the preview. Use the normal release workflow and `npm run promote -- "$VERSION"` only after its checks. Cross-packaged Linux and Windows apps do not include the Mac library. TinyASR is in the Rust host on these platforms.
+
+For iOS use a clean checkout with the required Rust targets and Node packages. Run the isolated Release simulator check below and exercise the native app before upload. On the release checkout run `mobile/modules/botkins-audio/build-asr.sh ios` then `mobile/modules/botkins-audio/build-neu.sh "$NEUTTS_SRC" ios` **before** Expo prebuild and pod installation. Confirm the frameworks, ASRNotices and NeuPresets exist. With the existing approved profiles, capabilities and release environment from mobile/README.md and a new BOTKINS_BUILD, the coordinator can use `cd mobile && sh scripts/testflight.sh`. Verify the processed build in TestFlight on device, then select that exact build for review in App Store Connect. Keep unrelated pending submissions intact. This is a new native release. Do not publish a JS-only update.
 
 ## Verification
 
@@ -44,7 +60,7 @@ These timings predate the reporting URL check. That wheel advertises a reporting
 
 ### Isolated native check
 
-Use a fresh checkout on an arm64 Mac with the repo's Xcode, simulator runtimes, CocoaPods, CMake, Rustup, Node 24, Python with Pillow and numpy, and ffmpeg with Flite. The script lists simulators and builds only. Run sequentially after any other simulator session. Use a separate test simulator with a synthetic input device and demo chat only. Do not grant the app access to a personal microphone or pair a real account.
+Use a fresh checkout on an arm64 Mac with the repo's Xcode, simulator runtimes, CocoaPods, CMake, Rustup, Node 24, Python with Pillow and numpy, and ffmpeg with Flite. The script builds a Release simulator app. On GitHub Actions only, it also installs and launches it on a disposable iPhone simulator. Run sequentially after any other simulator session. Use a separate test simulator with a synthetic input device and demo chat only. Do not grant the app access to a personal microphone or pair a real account.
 
 ```sh
 work=$(mktemp -d)
@@ -56,8 +72,10 @@ ffmpeg -f lavfi -i "flite=text='the quick brown fox jumps over the lazy dog':voi
 cd mobile
 node --import tsx --test --test-concurrency=2 tests/voice-mid-turn.test.ts tests/voice-scoped-host.test.ts tests/chat-call.test.ts tests/duo-layout.test.ts tests/duo-chat-continuity.test.ts
 # Set DUO_UDID to the isolated, booted iPhone Duo shown by simctl.
-xcrun simctl install "$DUO_UDID" "$VOICE_DERIVED_DATA/Build/Products/Debug-iphonesimulator/Botkins.app"
-node_modules/.bin/expo start --offline --port 8081
+xcrun simctl install "$DUO_UDID" "$VOICE_DERIVED_DATA/Build/Products/Release-iphonesimulator/Botkins.app"
+# Only in this disposable checkout, if Expo's dev log box cannot find NativeEventEmitter:
+# npm install --no-save --ignore-scripts --legacy-peer-deps react-native-web@0.21.4
+# The Release simulator app includes its own JavaScript and needs no Metro server.
 ```
 
 In another shell, launch with `xcrun simctl launch "$DUO_UDID" app.botkins.mobile`. With only that simulator selected, use `agent-device fold closed`, `agent-device fold half-open` and `agent-device fold open` in both orientations. Check that Dictation retains its preview across folds, Done inserts once, Cancel leaves the draft untouched, and navigating away or backgrounding ends capture. With Live off, use the chat call button. Verify one user turn after silence and no feedback while the reply plays. Interrupt and repeat with Read interim messages aloud off and on. Verify the bot picker and language menu fit the cover. Only with lawfully available model files, test a stock voice before adding the encoder and then import the synthetic WAV. Keep every test on the demo account.

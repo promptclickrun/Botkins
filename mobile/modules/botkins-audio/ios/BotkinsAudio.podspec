@@ -20,7 +20,7 @@ Pod::Spec.new do |s|
   tiny = File.directory?(File.join(__dir__, "TinyAsr.xcframework"))
   neu = File.directory?(File.join(__dir__, "NeuTTS.xcframework"))
   s.vendored_frameworks = [("TinyAsr.xcframework" if tiny), ("NeuTTS.xcframework" if neu)].compact if tiny || neu
-  s.resources = "NeuPresets" if neu
+  s.resources = [("ASRNotices" if tiny), ("NeuPresets" if neu)].compact if tiny || neu
   s.source_files = "*.{h,m,swift}"
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',

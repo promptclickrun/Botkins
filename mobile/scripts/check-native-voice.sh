@@ -28,19 +28,38 @@ if [[ "$platform" == ios ]]; then
   node_modules/.bin/expo prebuild --platform ios --no-install
   (cd ios && pod install)
   out=${VOICE_DERIVED_DATA:-$(mktemp -d)}
-  xcodebuild -workspace ios/Botkins.xcworkspace -scheme Botkins -configuration Debug \
+  xcodebuild -workspace ios/Botkins.xcworkspace -scheme Botkins -configuration Release \
     -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$out" \
     -jobs 2 ONLY_ACTIVE_ARCH=YES ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
-  app="$out/Build/Products/Debug-iphonesimulator/Botkins.app"
+  app="$out/Build/Products/Release-iphonesimulator/Botkins.app"
   test -f "$app/NeuPresets/voices.json"
   test -d "$app/Frameworks/NeuTTS.framework"
+  test -f "$app/ASRNotices/LICENSE-TinyASR"
+  test -f "$app/NeuPresets/VOICES.md"
+  test -f "$app/main.jsbundle"
   echo "Simulator build: $app"
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    # Only the disposable CI Mac. Prefer a foldable runtime when installed.
+    device=$(xcrun simctl list devices available -j | python3 -c '
+import json,sys
+phones=[d for k,devices in json.load(sys.stdin)["devices"].items() if ".iOS-" in k for d in devices if "iPhone" in d["name"]]
+phone=max(phones,key=lambda d: ("Duo" in d["name"],d["name"]))
+print(phone["name"],file=sys.stderr)
+print(phone["udid"])')
+    trap 'xcrun simctl shutdown "$device" || true' EXIT
+    xcrun simctl bootstatus "$device" -b
+    xcrun simctl install "$device" "$app"
+    launch=$(xcrun simctl launch "$device" app.botkins.mobile)
+    echo "$launch"
+    sleep 15
+    ps -p "${launch##* }" -o comm= | grep Botkins
+  fi
 else
   node_modules/.bin/expo prebuild --platform android --no-install
   cd android
   ./gradlew :app:assembleDebug --no-daemon --max-workers=2 -PreactNativeArchitectures=x86_64
   archive=app/build/outputs/apk/debug/app-debug.apk
-  for resource in lib/x86_64/libbk_tinyasr.so lib/x86_64/libbotkins_neu.so lib/x86_64/libneutts.so assets/neu/voices/voices.json; do
+  for resource in lib/x86_64/libbk_tinyasr.so lib/x86_64/libbotkins_neu.so lib/x86_64/libneutts.so assets/neu/voices/voices.json assets/neu/voices/VOICES.md assets/ASRNotices/LICENSE-TinyASR; do
     unzip -Z1 "$archive" "$resource"
   done
 fi
