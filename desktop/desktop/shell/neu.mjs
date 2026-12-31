@@ -37,10 +37,13 @@ export async function importModel(source, root, digest, pins = baseHashes) {
   }
   check(base.every((file, i) => sums.get(file) === pins[i]));
   const names = [...base];
+  for (const file of ["LICENSE", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES"]) {
+    if (sums.has(file) && existsSync(join(source, file))) names.push(file);
+  }
   if (existsSync(join(source, encoder))) names.push(encoder);
   if (existsSync(join(source, "japanese"))) {
     check(sums.has("japanese/sys.dic"));
-    for (const name of sums.keys()) if (/^japanese\/[\w-]+\.(?:dic|bin|def|csv|txt)$/.test(name)) names.push(name);
+    for (const name of sums.keys()) if (/^japanese\/(?:COPY|COPYING|LICENSE|[\w-]+\.(?:dic|bin|def|csv|txt|md|ini|rc))$/.test(name)) names.push(name);
   }
   check(names.length < 64);
   const staging = await mkdtemp(join(root, "import-"));

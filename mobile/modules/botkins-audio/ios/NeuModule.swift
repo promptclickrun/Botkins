@@ -133,8 +133,8 @@ private final class NeuWorker {
       let fields = line.split(whereSeparator: { $0.isWhitespace })
       guard fields.count == 2 else { continue }
       let name = String(fields[1].drop(while: { $0 == "*" }))
-      guard [backbone, decoder, encoder].contains(name) ||
-              name.range(of: #"^japanese/[\w-]+\.(dic|bin|def|csv|txt)$"#, options: .regularExpression) != nil else { continue }
+      guard [backbone, decoder, encoder, "LICENSE", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES"].contains(name) ||
+              name.range(of: #"^japanese/(COPY|COPYING|LICENSE|[\w-]+\.(dic|bin|def|csv|txt|md|ini|rc))$"#, options: .regularExpression) != nil else { continue }
       let file = source.appendingPathComponent(name)
       if !fm.fileExists(atPath: file.path) { continue }
       guard valid(), seen.insert(name).inserted, seen.count < 64 else { throw Failure.invalid }

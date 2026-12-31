@@ -18,16 +18,31 @@ const asr = localAsr(hostBinary(), process.env.ASR_PACK_DIR || temp);
 import { neuService } from "../desktop/shell/neu.mjs";
 import { mkdirSync, writeFileSync, cpSync } from "node:fs";
 const src = process.env.NEUTTS_SRC;
-const neu = neuService({ bin: temp, root: temp, safeStorage: {
+const model = process.env.NEUTTS_MODEL;
+const bin = process.env.NEUTTS_BIN;
+const digest = process.env.NEUTTS_DIGEST;
+const base = join(temp, "base");
+if (model || bin || digest) assert.ok(model && bin && digest, "Set all three licensed-model test variables");
+let selected = base;
+const neu = neuService({ bin: bin || temp, root: temp,
+  dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: [selected] }) },
+  safeStorage: {
   isEncryptionAvailable: () => true, encryptString: text => Buffer.from(text), decryptString: bytes => bytes.toString(),
 } });
 let browser;
 try {
-  execFileSync("c++", ["-std=c++20", "-I" + join(src, "runtime/include"), "native/neutts/voice.cpp", "native/neutts/fixture.cpp", "-o", join(temp, "botkins-neutts")]);
-  mkdirSync(join(temp, "model"));
-  mkdirSync(join(temp, "voices"));
-  writeFileSync(join(temp, "model/verified.json"), "");
-  cpSync(join(src, "neutts/voices/voices.json"), join(temp, "voices/voices.json"));
+  if (model) {
+    mkdirSync(base);
+    for (const file of ["neutts-backbone-q8_0.gguf", "neutts-decoder-q8_0.gguf", "SHA256SUMS", "japanese"]) {
+      cpSync(join(model, file), join(base, file), { recursive: true });
+    }
+  } else {
+    execFileSync("c++", ["-std=c++20", "-I" + join(src, "runtime/include"), "native/neutts/voice.cpp", "native/neutts/fixture.cpp", "-o", join(temp, "botkins-neutts")]);
+    mkdirSync(join(temp, "model"));
+    mkdirSync(join(temp, "voices"));
+    writeFileSync(join(temp, "model/verified.json"), "");
+    cpSync(join(src, "neutts/voices/voices.json"), join(temp, "voices/voices.json"));
+  }
   execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "flite=text='the quick brown fox jumps over the lazy dog':voice=slt", "-af", "adelay=700:all=1,apad=pad_dur=1", "-ar", "48000", wav]);
   const { outputFiles } = await build({
     stdin: { resolveDir: process.cwd(), loader: "tsx", contents: `
@@ -68,21 +83,32 @@ try {
     await page.locator("summary").click();
   }
   await mount();
-  page.setDefaultTimeout(12000);
+  page.setDefaultTimeout(model ? 95000 : 12000);
   const click = name => page.getByRole("button", { name, exact: true }).click();
+  async function install(folder) {
+    selected = folder;
+    await page.getByLabel(/Trusted SHA-256/).fill(digest);
+    await click("Import model");
+    await page.getByLabel("Language").waitFor();
+  }
+  if (model) await install(base);
   assert.equal(await page.getByRole("checkbox").count(), 0);
   await page.getByLabel("Language").selectOption("ja");
   await page.getByLabel("Built-in voices").selectOption("preset:haruka");
   await click("Preview synthetic voice");
   await page.getByLabel("Language").selectOption("en");
   assert.equal(await page.getByRole("status").textContent(), "");
-  writeFileSync(join(temp, "model/neutts-voice-encoder-q8_0.gguf"), "");
+  if (model) {
+    await install(model);
+    await page.getByRole("checkbox").waitFor();
+  } else writeFileSync(join(temp, "model/neutts-voice-encoder-q8_0.gguf"), "");
   await page.reload();
   await mount();
   assert.equal(await page.locator("input[type=file]").count(), 0);
   await page.getByRole("checkbox").check();
   await page.getByLabel("Import voice recording").setInputFiles(wav);
   await page.waitForFunction(() => /quick brown fox/i.test(document.querySelector("textarea")?.value));
+  await page.locator("textarea").fill("The quick brown fox jumps over the lazy dog.");
   await page.getByLabel("Voice name").fill("Synthetic");
   assert.equal(await page.getByText("Save and select").isDisabled(), true);
   await click("Preview new synthetic voice");

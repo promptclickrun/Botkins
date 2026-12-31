@@ -127,7 +127,8 @@ class NeuModule : Module() {
       File(stage, "SHA256SUMS").forEachLine { line ->
         val fields = line.split(Regex("\\s+"), limit = 2)
         val name = fields.last().removePrefix("*")
-        if (name in files && (name in listOf(backbone, decoder, encoder) || name.matches(Regex("japanese/[a-zA-Z0-9_-]+[.](dic|bin|def|csv|txt)")))) {
+        if (name in files && (name in listOf(backbone, decoder, encoder, "LICENSE", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES") ||
+            name.matches(Regex("japanese/(COPY|COPYING|LICENSE|[a-zA-Z0-9_-]+[.](dic|bin|def|csv|txt|md|ini|rc))")))) {
           check(seen.add(name) && seen.size <= 64)
           val hash = copy(name, 128L shl 20)
           check(hash == fields.first() && hash == (pins.remove(name) ?: hash))

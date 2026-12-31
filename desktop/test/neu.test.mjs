@@ -19,13 +19,16 @@ async function directory(t) {
 test("import pins the manifest and each artifact and ignores extra files", async t => {
   const src = await directory(t), dest = await directory(t);
   const names = ["neutts-backbone-q8_0.gguf", "neutts-decoder-q8_0.gguf"];
-  const manifest = names.map(name => hash(name) + "  " + name).join("\n");
+  await mkdir(join(src, "japanese"));
+  const data = [...names, "LICENSE", "THIRD_PARTY_NOTICES.md", "japanese/sys.dic", "japanese/COPY"];
+  const manifest = data.map(name => hash(name) + "  " + name).join("\n");
   await writeFile(join(src, "SHA256SUMS"), manifest);
-  for (const name of [...names, "extra.so"]) await writeFile(join(src, name), name);
+  for (const name of [...data, "extra.so"]) await writeFile(join(src, name), name);
   await assert.rejects(importModel(src, dest, "bad"));
   await assert.rejects(importModel(src, dest, hash(manifest)));
   await importModel(src, dest, hash(manifest), names.map(hash));
   assert.equal((await readdir(join(dest, "model"))).includes("extra.so"), false);
+  for (const file of data) assert.equal(await readFile(join(dest, "model", file), "utf8"), file);
   await writeFile(join(src, names[0]), "corrupt");
   await assert.rejects(importModel(src, dest, hash(manifest), names.map(hash)));
   assert.equal(await readFile(join(dest, "model", names[0]), "utf8"), names[0]);

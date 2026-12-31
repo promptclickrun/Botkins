@@ -59,6 +59,9 @@ export const REQUIRED_CHECKS = [
 ];
 /** The other jobs. They tell what is wrong, and hold no promotion. */
 export const OTHER_CHECKS = [
+  // PR-only unsigned native voice builds do not run on release tags.
+  ["native-voice.yml", "Voice build (ios)"],
+  ["native-voice.yml", "Voice build (android)"],
   // Phone OTA is separately gated. Host promotion must never publish, sign, or activate a phone update.
   ["mobile-ota-fingerprint.yml", "native"],
   ["mobile-ota-fingerprint.yml", "publisher"],
