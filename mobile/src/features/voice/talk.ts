@@ -1,3 +1,7 @@
+import { AppState } from "react-native";
+import { usePhoneVoice } from "./prefs";
+import { useChatPrefs } from "@/state/chatPrefs";
+import { TurnSpeech, prose } from "../../../../desktop/src/shared/turnSpeech";
 // Talking with a bot by turns, on the one voice button: the phone listens, what was said is sent to
 // the chat as a normal message, the bot's reply is read aloud, and the phone listens again. It uses
 // the dictation and the reading aloud chosen in Settings › Voice. Live voice, when it is on, takes
@@ -70,6 +74,8 @@ type Update = { text: string; wanted(): boolean; said(done: boolean): void };
 
 export class Talk {
   private over = false;
+  private interrupt?: () => void;
+  private readonly spoken = new Map<string, TurnSpeech>();
   private phase: TalkPhase = "off";
   private problem = "";
   private muted = false;
@@ -85,6 +91,12 @@ export class Talk {
   constructor(private readonly options: TalkOptions) {}
 
   start() {
+    if (!this.options.drives) {
+      const sub = AppState.addEventListener("change", state => {
+        if (state === "background" && usePhoneVoice.getState().tiny) this.finish();
+      });
+      this.offs.push(() => sub.remove());
+    }
     this.offs.push(
       holdBackgroundLink("voice"),
       useApp.subscribe(() => {
@@ -102,6 +114,7 @@ export class Talk {
     for (const off of this.offs.splice(0)) off();
     this.session?.cancel();
     this.session = null;
+    this.interrupt?.();
     this.work?.end();
     this.work = null;
     for (const update of this.updates.splice(0)) update.said(false);
@@ -112,7 +125,10 @@ export class Talk {
 
   /** While the reply is read: stop reading and listen again. */
   skip() {
-    if (this.phase === "speaking") this.options.sound.hush();
+    if (this.phase === "speaking") {
+      this.interrupt?.();
+      this.options.sound.hush();
+    }
   }
 
   /** Shuts the microphone, also in the middle of a sentence. The bot's work and its replies go on. */
@@ -154,8 +170,15 @@ export class Talk {
       aloud: true,
       drives: this.options.drives,
       waitMs: REPLY_MS,
-      tell: (text, { wanted }) =>
+      tell: (text, { wanted, runId }) =>
         new Promise((said) => {
+          if (usePhoneVoice.getState().speakUpdates) {
+            if (!runId) return said(false);
+            const ledger = this.spoken.get(runId) ?? new TurnSpeech();
+            const lines = chat.read()?.messages.filter(m => m.runId === runId && !m.interim && prose(m)) ?? [];
+            text = lines.flatMap(m => ledger.take(m.text, true)).join(" ");
+            if (!text) return said(true);
+          }
           this.updates.push({ text, wanted, said });
           this.updateCame?.();
         }),
@@ -198,16 +221,60 @@ export class Talk {
       // The bot works: a chime, then a quiet tick, unless the reply comes within the grace window.
       sound.working.start(phoneWorkingLevel(botId, undefined, undefined, hostId));
       let reply: string;
+      const key = chat.tag();
+      const stream = usePhoneVoice.getState().speakUpdates === true && !this.options.drives;
+      let interrupted = false;
+      let chain = Promise.resolve();
+      let run: string | undefined;
+      const ledger = new TurnSpeech();
+      const check = () => {
+        if (interrupted || !alive() || !key.clientMessageId) return;
+        const view = chat.read();
+        if (!view) return;
+        const own = view.messages.find(m => m.role === "user" && m.clientMessageId === key.clientMessageId);
+        if (!own?.runId || run && run !== own.runId) return;
+        run = own.runId;
+        this.spoken.set(run, ledger);
+        if (this.spoken.size > 12) this.spoken.delete(this.spoken.keys().next().value!);
+        const prefs = useChatPrefs.getState();
+        if (!prefs.updates || prefs.work === "off" || view.run?.id !== run || view.asks.length) return;
+        const state = useApp.getState();
+        const raw = state.texts[chatId]?.stream ?? "";
+        for (const chunk of ledger.updates(view.messages, run, raw, botId)) {
+          chain = chain.then(async () => {
+            await sound.working.stop();
+            if (!alive() || interrupted || !usePhoneVoice.getState().speakUpdates) return;
+            this.tell({ phase: "speaking" });
+            await sound.say(words(chunk), alive, hostId, botId);
+            if (!interrupted) this.tell({ phase: "thinking" });
+          });
+        }
+      };
+      let resume!: () => void;
+      const skipped = new Promise<string>(resolve => { resume = () => resolve(""); });
+      this.interrupt = () => { interrupted = true; resume(); };
+      const off = stream ? chat.follow(check) : undefined;
       try {
-        reply = await call.ask(said, chat.tag);
+        reply = await Promise.race([call.ask(said, key), skipped]);
+        if (stream) check();
       } finally {
+        off?.();
+        await chain;
+        this.interrupt = undefined;
         // The reply waits for the fade, so the two never overlap.
         await sound.working.stop();
       }
       if (!alive()) return;
       if (reply.startsWith("The message didn't reach the bot")) return this.finish(NOT_SENT);
-      this.tell({ phase: "speaking" });
-      await sound.say(words(reply), alive, hostId, botId);
+      if (stream && key.clientMessageId) {
+        const final = chat.read()?.messages.filter(m => run && m.runId === run && !m.interim && prose(m)) ?? [];
+        reply = final.flatMap(m => ledger.take(m.text, true)).join(" ");
+      }
+      if (reply && !interrupted) {
+        this.tell({ phase: "speaking" });
+        await sound.say(words(reply), alive, hostId, botId);
+      }
+      if (usePhoneVoice.getState().tiny) await new Promise(resolve => setTimeout(resolve, 300));
       quietSince = Date.now();
     }
     if (alive()) this.finish();
@@ -216,7 +283,8 @@ export class Talk {
   /** Listens for one turn of speech. Resolves with what was said, or "" when nothing was. */
   private hearOnce(hostId: string, botId?: string): Promise<string> {
     return new Promise((resolve) => {
-      const onPhone = sttProviderFor({ hostId }) === "device";
+      const tiny = !!usePhoneVoice.getState().tiny;
+      const onPhone = !tiny && sttProviderFor({ hostId }) === "device";
       const finals: string[] = [];
       let partial = "";
       let spoke = false;
@@ -232,9 +300,10 @@ export class Talk {
         clearTimeout(nothing);
         clearTimeout(longest);
         this.session = null;
-        resolve(text());
+        resolve(tiny ? finals.join(" ").trim() : text());
       };
       const handlers: Handlers = {
+        endpoint: () => this.session?.stop(),
         cancelled: () => done || !this.alive() || this.dropped,
         onText: (heard, final) => {
           if (final) {
@@ -254,7 +323,7 @@ export class Talk {
           if (done) return;
           this.tell({ level });
           // A recording has no words yet: its loudness says when the person spoke and when they stopped.
-          if (onPhone) return;
+          if (onPhone || tiny) return;
           const now = Date.now();
           if (level >= LOUD) {
             spoke = true;

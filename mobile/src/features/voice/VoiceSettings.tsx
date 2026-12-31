@@ -255,6 +255,7 @@ export default function VoiceSettings() {
               if (voice) save({ tts: { auto: on } });
             }}
           />
+          <Row title="Read interim messages aloud" subtitle="Include visible updates during Talk and automatic reading. Your voice provider may charge for more text." toggled={phone.speakUpdates === true} onToggle={on => setPhoneVoice({ speakUpdates: on })} />
           {workingSound && voice && <WorkingChoice voice={voice} />}
         </Group>
       </View>

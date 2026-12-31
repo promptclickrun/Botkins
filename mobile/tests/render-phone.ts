@@ -77,6 +77,12 @@ export function phoneModule(path: string, imports: Record<string, unknown>, plat
   mod.filename = file;
   mod.require = (name) => {
     if (Object.hasOwn(imports, name)) return imports[name];
+    if (path.includes("/features/voice/")) {
+      if (name === "./prefs") return { usePhoneVoice: Object.assign((read: (state: object) => unknown) => read({}), { getState: () => ({}) }) };
+      if (name === "./tinyAsr") return { tinyListen: () => { throw new Error("Unexpected local capture"); } };
+      if (name === "@/state/chatPrefs") return { useChatPrefs: { getState: () => ({}) } };
+      if (name === "react-native" && path.endsWith("/talk")) return { AppState: { addEventListener: () => ({ remove() {} }) } };
+    }
     if (name === "./tabletAtStart") return phoneModule("../src/state/tabletAtStart", { "react-native": imports["react-native"] ?? {} }, platform);
     // The way Home is the real one, on the test's own router.
     if (name === "@/features/face/navigation") return phoneModule("../src/features/face/navigation", { "expo-router": imports["expo-router"] ?? { router: {} }, "./FaceFlight": { flyHome: (go: () => void) => go() } }, platform);

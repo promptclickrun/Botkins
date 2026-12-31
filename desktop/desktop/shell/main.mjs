@@ -1,3 +1,4 @@
+import { localAsr } from "./tiny-asr.mjs";
 // The desktop app as a shell around the Botkins host (rust/crates/bk-proto/src/shell.rs).
 //
 // This is what desktop/desktop/main.mjs is when the workspace lives in another program: windows,
@@ -481,6 +482,11 @@ else {
     session.defaultSession.setPermissionCheckHandler(permissions.check);
 
     // ── the calls of the pages ────────────────────────────────────────────────────────────────
+    const asr = localAsr(hostBinary(), join(app.getPath("userData"), "TinyASR"));
+    ipcMain.handle("tiny-asr", (event, request) => {
+      if (senderOf(event, windows.windows(), windows.urls) !== "main") throw new Error("Only available in the main window.");
+      return asr(event.sender, request);
+    });
     for (const name of callNamesOf(readFileSync(here("preload.cjs"), "utf8"))) {
       ipcMain.handle(name, async (event, ...args) => {
         const from = senderOf(event, windows.windows(), windows.urls);

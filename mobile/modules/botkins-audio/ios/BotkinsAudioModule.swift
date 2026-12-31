@@ -28,6 +28,7 @@ struct DuplexOptions: Record {
   @Field var outputRate: Double = 24000
   @Field var speaker: Bool = false
   @Field var turns: Bool = false
+  @Field var foregroundOnly: Bool = false
 }
 
 struct HearOptions: Record {
@@ -180,6 +181,10 @@ public final class BotkinsAudioModule: Module {
         self.end()
         promise.resolve(nil)
       }
+    }
+
+    OnAppEntersBackground {
+      self.queue.async { if self.options.foregroundOnly { self.end() } }
     }
 
     OnDestroy {

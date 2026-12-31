@@ -1,3 +1,6 @@
+import { usePhoneVoice } from "../voice/prefs";
+import { tinyRecording } from "../voice/tinyAsr";
+import { ChatSpeech, prose } from "../../../../desktop/src/shared/turnSpeech";
 import { earlierAnswer } from "../../../../desktop/src/shared/answerParts";
 import { answerClock } from "./answerTiming";
 import { useChangeCounts } from "./useChangeCounts";
@@ -1504,6 +1507,22 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
 
   // With "Read replies aloud" on, each reply that arrives while the chat is open is read, in order.
   const readAloud = useChatPrefs((prefs) => prefs.readAloud) && canVoice;
+  const visibleUpdates = useChatPrefs(p => p.updates && p.work !== "off");
+  const interim = usePhoneVoice(p => p.speakUpdates === true) && visibleUpdates && !group && readAloud;
+  const stream = useApp(s => interim && focused ? s.texts[chatId]?.stream ?? "" : "");
+  const auto = useRef(new ChatSpeech());
+  useEffect(() => { if (interim && !foreground && !useTalk.getState().chatId) stopSpeech(); }, [interim, foreground]);
+  useEffect(() => {
+    auto.current = new ChatSpeech();
+    return () => { if (interim) stopSpeech(); };
+  }, [chatId, interim, focused]);
+  useEffect(() => {
+    if (!interim || !view) return;
+    const enabled = foreground && !useTalk.getState().chatId && !useLiveCall.getState().call && !tinyRecording();
+    for (const line of auto.current.advance(view.messages, view.from, turnRun?.id, stream, chat?.botId, enabled)) {
+      speakText(chatId + ":auto:" + line.id, line.text, { queue: true, quiet: true, botId: line.bot });
+    }
+  }, [interim, chatId, view, foreground, turnRun?.id, stream, chat?.botId]);
   const heard = useRef<string | null>(null);
   const lastMessage = view?.messages[view.messages.length - 1];
   const lastKey = view && lastMessage ? "m" + (view.from + view.messages.length - 1) : "";
@@ -1515,8 +1534,8 @@ function ChatScreenScreen({ pane: paneId, panePin, onLeave: leavePane, onList, b
     if (before === null || before === lastKey) return;
     // A talk by turns reads its replies itself (voice/talk.ts), so they aren't read twice.
     if (useTalk.getState().chatId === chatId) return;
-    if (readAloud && lastMessage?.role === "assistant" && lastMessage.text) speakText(chatId + ":" + lastKey, readAloudText(lastMessage), { queue: true, quiet: true, botId: lastMessage.botId ?? chat?.botId });
-  }, [view, lastKey, lastMessage, readAloud, chatId, chat?.botId]);
+    if (!interim && focused && readAloud && lastMessage && !lastMessage.interim && prose(lastMessage) && !tinyRecording() && !useLiveCall.getState().call) speakText(chatId + ":" + lastKey, readAloudText(lastMessage), { queue: true, quiet: true, botId: lastMessage.botId ?? chat?.botId });
+  }, [view, lastKey, lastMessage, readAloud, chatId, chat?.botId, interim, focused]);
   // Leaving the chat ends what is being read, and a talk in this chat.
   useEffect(
     () => () => {

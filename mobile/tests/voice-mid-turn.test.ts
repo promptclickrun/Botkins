@@ -175,7 +175,8 @@ test("OpenAI and Azure, by socket, WebRTC and Watch: the update goes in, and is 
 // ---- Talk by turns
 
 /** Talk with a microphone and a reading voice the test plays: `say(text)` is one turn of the person's speech. */
-function talkRoom() {
+function talkRoom(speakUpdates = false, tiny?: typeof import("../src/features/voice/tinyAsr").tinyListen) {
+  const live = { streams: { c: "" } };
   const chat = { runs: [] as CallRun[], messages: [] as CallMessage[], asks: [] as { id: string; kind: string; title: string }[], queued: [] as { id: string; text: string }[] };
   const listeners = new Set<() => void>();
   const spoken: string[] = [];
@@ -191,16 +192,19 @@ function talkRoom() {
     send: async (text: string) => (sent.push(text), onSend(text), { delivery: "steer" }),
     stop: async () => {},
     mine: () => true,
-    tag: () => ({}),
+    tag: () => ({ clientMessageId: "mine" }),
     follow: (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn)),
   };
   const talk = phoneModule("../src/features/voice/talk", {
+    "react-native": { AppState: { addEventListener: () => ({ remove() {} }) } },
+    "./prefs": { usePhoneVoice: { getState: () => ({ speakUpdates, tiny: tiny ? "en" : "" }) } },
+    "@/state/chatPrefs": { useChatPrefs: { getState: () => ({ updates: true, work: "lines" }) } },
     "@/state/link": { holdBackgroundLink: () => () => {} },
-    "@/state/store": { showToast() {}, useApp: create(() => ({ parts: { chats: [{ id: "c", botId: "pip" }] } })) },
+    "@/state/store": { showToast() {}, useApp: create(() => ({ texts: { c: { get stream() { return live.streams.c; } } }, parts: { live, chats: [{ id: "c", botId: "pip" }] } })) },
     "./chatAccess": { chatAccess: () => access },
     "./dictation": {
       canListen: () => true,
-      listen: async (given: NonNullable<typeof handlers>) => {
+      listen: tiny ? (given: Parameters<typeof tiny>[1]) => tiny("en", given) : async (given: NonNullable<typeof handlers>) => {
         handlers = given;
         order.push("listen");
         const end = () => {
@@ -225,7 +229,7 @@ function talkRoom() {
     "./workingSound": { talkWorkingSound: { start() {}, stop: async () => {} }, phoneWorkingLevel: () => "off" },
   });
   return {
-    chat, spoken, order, sent, talk, listeners,
+    chat, spoken, order, sent, talk, listeners, live,
     listening: () => !!handlers,
     set: (change: () => void) => (change(), listeners.forEach((fn) => fn())),
     onSend: (fn: (text: string) => void) => (onSend = fn),
@@ -328,4 +332,87 @@ test("the link gives the new tools only to a client that asks, tells every voice
   assert.deepEqual(snapshotOfState(state, { id: "c" }).asks.map((ask) => ask.title), ["Pay 12 dollars", "Which day?"]);
   assert.deepEqual(snapshotOfState(state, { id: "c" }, { member: true }).asks, [{ id: "a", kind: "permission", owner: true }, { id: "q", kind: "question", title: "Which day?" }]);
   assert.equal(VOICE_CALL, "voice-call-v1");
+});
+
+for (const enabled of [false, true]) test("Talk speaks visible interim updates only when enabled: " + enabled, async () => {
+  const room = talkRoom(enabled);
+  room.talk.startTalk("c", "pip");
+  try {
+    room.onSend(text => room.set(() => {
+      room.chat.messages.push({ role: "user", text, runId: "new", clientMessageId: "mine" });
+      room.chat.runs.push({ id: "new", status: "Working" });
+      room.live.streams.c = "Checking. An unfinished";
+    }));
+    await room.say("Check this");
+    await until("one submission", () => room.sent.length === 1);
+    if (enabled) await until("first sentence", () => room.spoken.length === 1);
+    room.set(() => {
+      room.live.streams.c = "";
+      room.chat.messages.push({ role: "assistant", text: "Checking.", runId: "new", interim: true });
+    });
+    room.set(() => {
+      room.chat.messages.push({ role: "assistant", text: "Finished.", runId: "new" });
+      room.chat.runs[0]!.status = "Completed";
+    });
+    await until("final answer", room.listening);
+    assert.deepEqual(room.spoken, enabled ? ["Checking.", "Finished."] : ["Finished."]);
+    assert.deepEqual(room.sent, ["Check this"]);
+  } finally { room.talk.endTalk(); }
+});
+
+for (const platform of ["ios", "android"] as const) test("TinyASR " + platform + " endpoint submits once, after the mic closes, then listens again", async () => {
+  const listeners = new Map<string, (event: unknown) => void>();
+  let starts = 0, stops = 0, finals = 0;
+  const state = { currentState: "active", addEventListener: (name: string, listener: (event: unknown) => void) => {
+    listeners.set(name, listener);
+    return { remove: () => listeners.delete(name) };
+  } };
+  const device = {
+    available: true, start: async () => { starts++; }, stop: async () => { stops++; },
+    addListener: state.addEventListener,
+    async request(payload: string) {
+      const { op, pcm } = JSON.parse(payload);
+      if (op === "push") return JSON.stringify({ text: "A changing guess", endpoint: pcm === "end" });
+      if (op === "finish") {
+        assert.equal(stops, 1);
+        finals++;
+        return JSON.stringify({ text: "Final words." });
+      }
+      return "{}";
+    },
+  };
+  const tiny = phoneModule("../src/features/voice/tinyAsr", {
+    "react-native": { AppState: state, Platform: { OS: platform } },
+    "expo-modules-core": { requireOptionalNativeModule: () => device },
+    "./native": { audioModule: () => ({ requestRecordingPermissionsAsync: async () => ({ granted: true }) }), duplexAudio: () => device },
+    "@/state/store": { showToast: assert.fail },
+  }, platform);
+  const room = talkRoom(false, tiny.tinyListen);
+  room.onSend(text => room.set(() => {
+    room.chat.messages.push({ role: "user", text, runId: "new", clientMessageId: "mine" });
+    room.chat.runs.push({ id: "new", status: "Working" });
+  }));
+  room.talk.startTalk("c", "pip");
+  try {
+    await until("microphone", () => starts === 1);
+    const emit = (data: string) => listeners.get("frame")?.({ data, level: 0.7 });
+    emit("speech");
+    await until("preview", () => room.talk.useTalk.getState().heard === "A changing guess");
+    assert.deepEqual(room.sent, []);
+    emit("end"); emit("end");
+    await until("one send", () => room.sent.length);
+    assert.equal(stops, 1);
+    assert.equal(finals, 1);
+    assert.deepEqual(room.sent, ["Final words."]);
+    room.set(() => {
+      room.chat.messages.push({ role: "assistant", text: "Received.", runId: "new" });
+      room.chat.runs[0]!.status = "Completed";
+    });
+    await until("listening after playback", () => starts === 2);
+    assert.deepEqual(room.spoken, ["Received."]);
+    listeners.get("change")?.("background");
+    await until("background stop", () => stops === 2);
+    assert.equal(finals, 1);
+    assert.deepEqual(room.sent, ["Final words."]);
+  } finally { room.talk.endTalk(); }
 });

@@ -1,3 +1,5 @@
+import { localChoice } from "./tinyAsr";
+import { asrId, checked, languageName, languages } from "./shared/tinyAsr";
 import { useEffect, useState } from "react";
 import { ArrowLeft, Check, ChevronDown, ChevronRight, Cpu, ExternalLink, Play, RefreshCw, ShieldAlert, Square } from "lucide-react";
 import { Slider } from "glisse";
@@ -672,7 +674,9 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
           </button>
         )}
       </Group>
+      <TinySettings />
       <Group title="In chat">
+        <LocalSwitch name="updates" label="Read interim messages aloud" help="Include visible updates when reading replies. Your voice provider may charge for more text." />
         <ReadAloudRow
           settings={{ ...state.settings, ...preferences, readAloud: preferences?.readAloud ?? state.settings.readAloud }}
           change={changePreferences ?? ((patch) => api.setPreferences(patch).then(() => {}))}
@@ -1048,4 +1052,53 @@ export default function VoiceSettings({ state, preferences, changePreferences }:
       </p>
     </div>
   );
+}
+
+function LocalSwitch({ name, label, help }: { name: string; label: string; help: string }) {
+  const [on, set] = useState(() => localChoice(name) === "yes");
+  return <SwitchRow label={label} help={help} checked={on} onChange={value => {
+    localStorage.setItem("botkins.voice." + name, value ? "yes" : "");
+    window.dispatchEvent(new Event("voice-preference"));
+    set(value);
+  }} />;
+}
+
+function TinySettings() {
+  const [selected, select] = useState(() => localChoice("tiny"));
+  const [lang, language] = useState(selected === "zh" ? "zh-Hans" : selected || "en");
+  const [job, setJob] = useState(0);
+  const [note, show] = useState("");
+  useEffect(() => () => { if (job) void window.tinyAsr?.({ op: "abort", id: job }); }, [job]);
+  if (!window.tinyAsr) return null;
+  const choose = (value: string) => {
+    localStorage.setItem("botkins.voice.tiny", value);
+    select(value);
+    window.dispatchEvent(new Event("voice-preference"));
+  };
+  async function run(op: "install" | "remove") {
+    if (op === "remove" && !window.confirm("Remove the TinyASR pack from this computer?")) return;
+    const id = asrId();
+    setJob(id);
+    show("");
+    try {
+      await checked(window.tinyAsr!, { op, lang, id });
+      choose(op === "install" ? lang : "");
+      show(op === "install" ? "Ready for offline dictation." : "Pack removed.");
+    } catch { show("Couldn’t finish. To switch packs, remove the previous one first."); }
+    finally { setJob(0); }
+  }
+  return <Group title="TinyASR" footer="Overrides composer dictation on this computer only. Audio stays here. One pack at a time, up to 42 MB.">
+    <Pick label="Language" value={lang} empty={null} options={languages.map(id => ({ id, name: languageName(id) }))} change={language} />
+    <div className="set-row">
+      <div className="set-label">{selected ? "Using TinyASR (" + selected + ")" : "Using the usual provider"}<small role="status">{note}</small></div>
+      <div className="set-control">{job ?
+        <button className="set-button" onClick={() => void window.tinyAsr!({ op: "abort", id: job })}>Cancel</button> :
+        <>
+          {selected && <button className="set-button" onClick={() => choose("")}>Turn off</button>}
+          <button className="set-button" onClick={() => void run("install")}>Download or use</button>
+          <button className="set-button" onClick={() => void run("remove")}>Remove</button>
+        </>}
+      </div>
+    </div>
+  </Group>;
 }

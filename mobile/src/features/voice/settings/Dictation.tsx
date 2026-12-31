@@ -1,3 +1,4 @@
+import TinySettings from "./TinySettings";
 // Settings › Voice › Dictation: who turns speech into text, with which model and language.
 // The choices are the computer's, shared by every phone. Without voice-v1 it is always this phone.
 import { View } from "react-native";
@@ -19,6 +20,7 @@ export default function Dictation() {
   const lack = voice ? missing("stt", provider, voice) : null;
   return (
     <Page title="Dictation">
+      <TinySettings />
       <View>
         <Group>
           <Choice

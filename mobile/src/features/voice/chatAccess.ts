@@ -69,6 +69,7 @@ export function chatAccess(chatId: string, hostId?: string | null): ChatAccess {
       const off = useApp.subscribe((state, before) => {
         if (
           state.parts.live !== before.parts.live ||
+          state.texts?.[chatId]?.stream !== before.texts?.[chatId]?.stream ||
           state.parts.runs !== before.parts.runs ||
           state.parts.chats !== before.parts.chats ||
           state.running !== before.running ||

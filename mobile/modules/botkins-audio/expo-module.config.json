@@ -1,5 +1,5 @@
 {
   "platforms": ["apple", "android"],
-  "apple": { "modules": ["BotkinsAudioModule", "BotkinsCallRoutesModule", "BotkinsVoicePiPModule"] },
-  "android": { "modules": ["app.botkins.audio.BotkinsCallRoutesModule", "app.botkins.audio.BotkinsVoicePiPModule"] }
+  "apple": { "modules": ["TinyAsrModule", "BotkinsAudioModule", "BotkinsCallRoutesModule", "BotkinsVoicePiPModule"] },
+  "android": { "modules": ["app.botkins.audio.TinyAsrModule", "app.botkins.audio.BotkinsCallRoutesModule", "app.botkins.audio.BotkinsVoicePiPModule"] }
 }

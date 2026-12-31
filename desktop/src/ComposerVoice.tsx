@@ -1,3 +1,5 @@
+import { TinyMic, localChoice } from "./tinyAsr";
+import { packError } from "./shared/tinyAsr";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { MessageInput } from "./MarkdownField";
 import { Info, Mic, Phone, PhoneOff, Square } from "lucide-react";
@@ -74,7 +76,7 @@ export function useComposerVoice({
   /** The bot asks the person something in this chat: line 2 says so. */
   asking?: boolean;
 }) {
-  const [recorder, setRecorder] = useState<Recorder | null>(null);
+  const [recorder, setRecorder] = useState<Recorder | TinyMic | null>(null);
   const [writing, setWriting] = useState(false);
   const [level, setLevel] = useState(0);
   const [note, setNote] = useState<Note | null>(null);
@@ -103,7 +105,22 @@ export function useComposerVoice({
     return () => clearInterval(timer);
   }, [recorder]);
   // A recording that is left behind (another chat opened) is dropped, never sent anywhere.
-  const recording = useRef<Recorder | null>(null);
+  const [partial, setPartial] = useState("");
+  const tiny = useRef<TinyMic | null>(null);
+  useEffect(() => {
+    function leave() {
+      if (!tiny.current) return;
+      tiny.current.cancel();
+      tiny.current = null;
+      setRecorder(null);
+      setPartial("");
+      setWriting(false);
+    }
+    const hide = () => { if (document.hidden) leave(); };
+    document.addEventListener("visibilitychange", hide);
+    return () => { document.removeEventListener("visibilitychange", hide); leave(); };
+  }, [chatId, hostId, shownSelection, calling]);
+  const recording = useRef<Recorder | TinyMic | null>(null);
   recording.current = recorder;
   useEffect(() => () => recording.current?.cancel(), []);
   // A short note goes away by itself.
@@ -134,6 +151,27 @@ export function useComposerVoice({
 
   async function dictate() {
     if (recorder) return finish();
+    const lang = localChoice("tiny");
+    if (lang) {
+      if (tiny.current || calling) return;
+      setNote(null);
+      setWriting(true);
+      const fail = () => {
+        if (tiny.current !== mic) return;
+        mic.cancel();
+        tiny.current = null;
+        setWriting(false);
+        setRecorder(null);
+        setPartial("");
+        setNote({ text: packError, error: true, settings: true });
+      };
+      const mic = tiny.current = new TinyMic(lang, setPartial, fail);
+      try {
+        await mic.start();
+        if (tiny.current === mic) { setRecorder(mic); setWriting(false); }
+      } catch { fail(); }
+      return;
+    }
     setNote(null);
     // The view this click was made in, taken before anything is awaited: the recording is bound to it, or to nothing.
     const selection = shownSelection;
@@ -177,6 +215,15 @@ export function useComposerVoice({
     setRecorder(null);
     setWriting(true);
     try {
+      if (current instanceof TinyMic) {
+        const text = await current.finish();
+        if (tiny.current !== current) return;
+        tiny.current = null;
+        setPartial("");
+        if (text) insert(text);
+        else setNote({ text: "Nothing was heard. Try again, closer to the mic." });
+        return;
+      }
       const recorded = await current.stop();
       // A model on this computer reads WAV only: the WebM recording is converted here first.
       const local = provider.current === "local";
@@ -185,6 +232,12 @@ export function useComposerVoice({
       if (text) insert(text);
       else setNote({ text: "Nothing was heard. Try again, closer to the mic." });
     } catch (e) {
+      if (current instanceof TinyMic) {
+        if (tiny.current !== current) return;
+        current.cancel();
+        tiny.current = null;
+        setPartial("");
+      }
       setNote({ text: voiceError(e, "transcribe-failed"), error: true });
     } finally {
       setWriting(false);
@@ -193,6 +246,8 @@ export function useComposerVoice({
   function cancel() {
     if (dictation.current) void api.endDictation(dictation.current).catch(() => {});
     dictation.current = null;
+    tiny.current = null;
+    setPartial("");
     recorder?.cancel();
     setRecorder(null);
   }
@@ -248,7 +303,7 @@ export function useComposerVoice({
         <span className="voice-dot" aria-hidden="true" />
         <span className="voice-lines">
           <strong>{phaseLine(phase, name)}</strong>
-          <small>{secondLine({ phase, bot: name, asking }) || "Press Done when finished."}</small>
+          <small>{partial || secondLine({ phase, bot: name, asking }) || "Press Done when finished."}</small>
         </span>
         <Meter level={level} who="you" />
         <span className="voice-actions">
