@@ -129,15 +129,19 @@ private final class NeuWorker {
     var pins = [backbone: "03385d49ed39ff33cb560cb996b4d687c2bd504d9f9cc4bc1e829ee6deb7c119",
                 decoder: "3d08dd4dc9ba827b15aa14dc6e3f84bf5fee78d72f4e70ceb204090025bdc72d"]
     var seen = Set<String>()
-    for line in String(decoding: sums, as: UTF8.self).split(separator: "\n") {
+    var copied = 0
+    for line in String(decoding: sums, as: UTF8.self).split(whereSeparator: { $0.isNewline }) {
       let fields = line.split(whereSeparator: { $0.isWhitespace })
       guard fields.count == 2 else { continue }
-      let name = String(fields[1].drop(while: { $0 == "*" }))
+      let path = fields[1].hasPrefix("*") ? fields[1].dropFirst() : fields[1]
+      let name = String(path.hasPrefix("./") ? path.dropFirst(2) : path)
+      guard valid(), seen.insert(name).inserted else { throw Failure.invalid }
       guard [backbone, decoder, encoder, "LICENSE", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES"].contains(name) ||
               name.range(of: #"^japanese/(COPY|COPYING|LICENSE|[\w-]+\.(dic|bin|def|csv|txt|md|ini|rc))$"#, options: .regularExpression) != nil else { continue }
       let file = source.appendingPathComponent(name)
       if !fm.fileExists(atPath: file.path) { continue }
-      guard valid(), seen.insert(name).inserted, seen.count < 64 else { throw Failure.invalid }
+      copied += 1
+      guard copied < 64 else { throw Failure.invalid }
       let bytes = try read(file, min(left, 128 << 20))
       let actual = hash(bytes)
       guard actual == fields[0], (pins.removeValue(forKey: name) ?? actual) == actual else { throw Failure.invalid }

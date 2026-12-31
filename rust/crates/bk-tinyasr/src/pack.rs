@@ -108,7 +108,10 @@ pub fn fetch(url: &str) -> Result<ureq::http::Response<ureq::Body>> {
             config.tls_config(TlsConfig::builder().root_certs(RootCerts::from(certs)).build())
         }
     };
-    let response = config.https_only(true).timeout_global(Some(Duration::from_secs(150))).timeout_recv_body(Some(Duration::from_secs(15))).build().call()?;
+    // ureq's body timeout is cumulative, even while bytes are arriving. Bound
+    // the wait for headers separately and keep one deadline through redirects and EOF.
+    let response =
+        config.https_only(true).timeout_global(Some(Duration::from_secs(150))).timeout_recv_response(Some(Duration::from_secs(30))).build().call()?;
     Ok(response)
 }
 
@@ -141,6 +144,20 @@ mod tests {
                 assert!(tinyasr::Session::new(&models, lang, Default::default()).is_ok(), "{name}: {lang} {:?}", models.langs());
             }
         }
+    }
+
+    #[test]
+    #[ignore = "Downloads the pinned public English pack and deliberately takes over 15 seconds"]
+    fn slow_public_body() -> Result<()> {
+        let name = model("en")?;
+        let url = format!("https://raw.githubusercontent.com/dkaraush/tinyasr/{VERSION}/models/{name}");
+        let mut body = fetch(&url)?.into_body().into_reader().take(FILES[name].0 + 1);
+        let mut bytes = vec![0];
+        body.read_exact(&mut bytes)?;
+        // Force network reads after the previous cumulative body timeout.
+        std::thread::sleep(Duration::from_secs(16));
+        body.read_to_end(&mut bytes)?;
+        verify(&bytes, name)
     }
 
     #[test]

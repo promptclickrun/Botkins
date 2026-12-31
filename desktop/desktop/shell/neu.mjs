@@ -33,7 +33,10 @@ export async function importModel(source, root, digest, pins = baseHashes) {
   const sums = new Map();
   for (const line of manifest.toString().split(/\r?\n/)) {
     const hit = /^([a-f0-9]{64})\s+\*?([\w.\/-]+)$/.exec(line);
-    if (hit) sums.set(hit[2], hit[1]);
+    if (!hit) continue;
+    const name = hit[2].replace(/^\.\//, "");
+    check(!sums.has(name));
+    sums.set(name, hit[1]);
   }
   check(base.every((file, i) => sums.get(file) === pins[i]));
   const names = [...base];

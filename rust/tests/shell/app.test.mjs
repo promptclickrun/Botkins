@@ -8,8 +8,23 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { DOCK_PLATFORMS } from "../../../desktop/desktop/dock.mjs";
 import { MODEL, resultOf, startModel } from "../parity/model.mjs";
 import { appOn, expect, folder, processes } from "./app.mjs";
+
+test("packaged shell paths may contain spaces and only the exact test root matches", () => {
+  const root = "/tmp/Voice trial";
+  const host = "/tmp/Voice trial/Botkins.app/Contents/Resources/host/botkins-host";
+  assert.deepEqual(processes(root, [
+    "  100 " + host + " --root " + root + " run --shell --trial",
+    "  101 " + host + " --root " + root + " role workspace --key-source file",
+    "  102 " + host + " --root " + root + "2 role workspace",
+    "  103 " + host + " --root /other run --shell " + root,
+    "  104 /bin/sh -c " + host + " --root " + root + " run",
+    "  105 /tmp/fake-botkins-host --root " + root + " run",
+    "  106 /tmp/botkins-host --root " + root + " role computer",
+  ].join("\n")), { run: 100, workspace: 101, computer: 106 });
+});
 
 const says = (text, body) => {
   const done = resultOf(body);
@@ -100,7 +115,9 @@ test("the app on the Rust host, from the first message to the end", { timeout: 4
   assert.equal(await native("native.dialogs.at(-1).title"), "Attach files");
 
   // ── the menu bar, and a notification for a reply that nobody sees ───────────────────────────
-  assert.deepEqual(await native("native.tray.items.map((item) => item.label || item.type)"), ["Open Botkins", "Quick Chat", "separator", "Quit Botkins"]);
+  assert.deepEqual(await native("native.tray.items.map((item) => item.label || item.type)"), [
+    "Open Botkins", "Quick Chat", ...(DOCK_PLATFORMS.includes(process.platform) ? ["Show dock"] : []), "separator", "Quit Botkins",
+  ]);
   const chat = await page.evaluate(async () => (await window.botkins.snapshot()).chats[0].id);
   const completed = (title) => expect.poll(() => page.evaluate(async ([id, title]) => {
     const { runs } = await window.botkins.snapshot();

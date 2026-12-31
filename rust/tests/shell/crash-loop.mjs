@@ -3,7 +3,7 @@
 //
 //   node crash-loop.mjs [tries]
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { processes } from "./app.mjs";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -20,11 +20,6 @@ const { _electron } = createRequire(join(desktop, "package.json"))("@playwright/
 const host = process.env.BOTKINS_HOST_BIN || join(process.env.CARGO_TARGET_DIR || resolve(here, "../../target"), "debug/botkins-host");
 const tries = Number(process.argv[2] ?? 40);
 const root = realpathSync(mkdtempSync(join(tmpdir(), "bk-loop-")));
-const processes = () => Object.fromEntries(spawnSync("/bin/ps", ["-axo", "pid=,command="], { encoding: "utf8" }).stdout.split("\n").flatMap((line) => {
-  const [, pid, does] = /^\s*(\d+) \S*botkins-host --root (?:.*?) (role \S+|run)/.exec(line.includes(root) ? line : "") ?? [];
-  return pid ? [[does.replace("role ", ""), Number(pid)]] : [];
-}));
-
 const model = await startModel((text) => (/Reply with the title/.test(text) ? "A title" : { text: "Yes.", pace: 5 }));
 withEngine(root);
 mkdirSync(join(root, "home"));
@@ -61,7 +56,7 @@ try {
     const box = page.locator(".face-chat[data-home]").getByLabel("Message", { exact: true });
     await box.waitFor({ timeout: 60000 });
     const text = `Try number ${n}.`;
-    const before = processes().workspace;
+    const before = processes(root).workspace;
     // Every other one dies just after the message was sent, with the answer still to come.
     const wait = n % 2 ? Math.round(Math.random() * 1500) : -Math.round(Math.random() * 60);
     if (wait >= 0) {
@@ -115,7 +110,7 @@ try {
 } finally {
   await app?.close().catch(() => {});
   await model.close();
-  for (const pid of Object.values(processes())) process.kill(pid, "SIGKILL");
+  for (const pid of Object.values(processes(root))) process.kill(pid, "SIGKILL");
   if (!process.env.KEEP) rmSync(root, { recursive: true, force: true });
 }
 process.exit(failed ? 1 : 0);
