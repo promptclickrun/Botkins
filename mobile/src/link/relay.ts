@@ -108,7 +108,7 @@ export function transferChunkBounds(
 ): TransferChunkBounds {
   if (route === "relay") {
     return direction === "upload"
-      ? { min: 64 * 1024, initial: 192 * 1024, max: 384 * 1024 }
+      ? { min: 64 * 1024, initial: 192 * 1024, max: 768 * 1024 }
       : { min: 64 * 1024, initial: 128 * 1024, max: 256 * 1024 };
   }
   return direction === "upload"

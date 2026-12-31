@@ -34,7 +34,7 @@ test("Cancel stops a paused Share Sheet handoff before clearing the staged file 
     "@/features/home/homeBot": { homeBots: () => bots, homeChat: () => ({ id: "chat" }) },
     "@/state/hooks": { useBots: () => bots, useChats: () => [], useCan: () => true, useCapability: () => true, useOnline: () => true },
     "@/state/aiChoice": { aiAllowed: () => true, useAIChoice: (pick: (s: object) => unknown) => pick({ status: "allow" }) }, "@/features/consent/AIOffLine": { AIOffLine: () => null },
-    "@/state/link": { api: { send: () => order.push("send") }, attempt: value => value },
+    "@/state/link": { attachmentLink: () => state, api: { send: () => order.push("send") }, attempt: value => value },
     "@/state/store": { useApp: Object.assign(read => read(state), { getState: () => state }), showToast: () => order.push("error") },
     "@/state/unified": {}, "./opening": { whenSynced: async () => true, showStart: () => order.push("dismiss") },
     "@/ui": { useTheme: () => ({ colors: {}, type: {} }), radius: {}, space: {}, Loading: "Loading", Page: "Page", Label: "Label", Group: "Group", Row: "Row", BotAvatar: "BotAvatar", Button: "Button", T: "T" },

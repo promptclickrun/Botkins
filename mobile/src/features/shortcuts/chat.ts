@@ -1,5 +1,6 @@
 // A shortcut owns its link for the duration of the call. It never changes the chat or computer
 // on screen. The same code runs against the demo computer in tests/shortcuts.test.ts.
+import { uploadBatch } from "@/features/chat/uploadQueue";
 import type { LinkClient } from "@/link/client";
 import type { Bot, ChatDetail, Live, Meta, ModelInfo, Preferences, ProviderStatus } from "@/link/types";
 import { chooseModel, effectiveModel, findModel, modelKey, providerName } from "@/state/models";
@@ -80,7 +81,7 @@ export async function sendShortcut(link: Link, input: ShortcutSend, signal: Abor
     if (input.effort && !model.efforts.includes(input.effort)) throw new Error("Choose a thinking level this model supports.");
     choice = chooseModel(model, input.effort);
   }
-  const uploaded: ShortcutUploadedAttachment[] = [];
+  let uploaded: ShortcutUploadedAttachment[] = [];
   if (attachments.length) {
     const uploader: ShortcutUploader =
       input.upload ??
@@ -89,11 +90,10 @@ export async function sendShortcut(link: Link, input: ShortcutSend, signal: Abor
         const file = await uploadWithLink(uploadLink, item.uri, item.name, uploadSignal);
         return { name: file.name, path: file.path };
       });
-    for (const item of attachments) {
-      signal.throwIfAborted();
-      const file = await uploader(link, item, signal);
-      uploaded.push({ name: file.name || item.name, path: file.path });
-    }
+    uploaded = await uploadBatch(attachments, signal, async (item, batchSignal) => {
+      const file = await uploader(link, item, batchSignal);
+      return { name: file.name || item.name, path: file.path };
+    });
   }
   signal.throwIfAborted();
   const chat = await link.call<string>("createChat", bot.id);

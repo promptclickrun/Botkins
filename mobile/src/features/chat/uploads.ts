@@ -5,6 +5,7 @@ import { File, FileMode } from "expo-file-system";
 import type { LinkClient } from "@/link/client";
 import type { UploadedFile } from "@/link/types";
 import { attachmentLink, holdBackgroundLink } from "@/state/link";
+import { withUploadSlot } from "./uploadQueue";
 
 export const MAX_FILES = 10;
 
@@ -48,6 +49,8 @@ export function toBase64(bytes: Uint8Array): string {
     out[o++] = left === 2 ? CODES[(n >> 6) & 63] : PAD;
     out[o++] = PAD;
   }
+  // ASCII is valid UTF-8. Avoid constructing hundreds of argument lists and intermediate strings.
+  if (typeof TextDecoder !== "undefined") return new TextDecoder().decode(out);
   let text = "";
   for (let start = 0; start < out.length; start += 8192) text += String.fromCharCode.apply(null, out.subarray(start, start + 8192) as unknown as number[]);
   return text;
@@ -84,9 +87,6 @@ export async function uploadWithLink(
   }
 }
 
-// A paused computer must not hold up attachments to another computer in Unified.
-const queues = new WeakMap<LinkClient, Promise<unknown>>();
-
 export async function upload(uri: string, name: string, options: {
   target?: string;
   signal?: AbortSignal;
@@ -94,8 +94,7 @@ export async function upload(uri: string, name: string, options: {
   onPaused?: (paused: boolean) => void;
 } = {}): Promise<UploadedFile> {
   const link = attachmentLink(options.target);
-  const run = async () => {
-    options.signal?.throwIfAborted();
+  return withUploadSlot(link, options.signal, async () => {
     if (link !== attachmentLink(options.target)) throw new Error("The computer changed. Attach the file again.");
     let release: (() => void) | undefined = holdBackgroundLink("upload");
     try {
@@ -109,12 +108,5 @@ export async function upload(uri: string, name: string, options: {
     } finally {
       release?.();
     }
-  };
-  const next = (queues.get(link) ?? Promise.resolve()).then(run, run);
-  queues.set(link, next);
-  try {
-    return await next;
-  } finally {
-    if (queues.get(link) === next) queues.delete(link);
-  }
+  });
 }
