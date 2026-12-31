@@ -94,8 +94,9 @@ pub(crate) struct Reply {
 pub(crate) struct Typing {
     pub task: JoinHandle<()>,
     pub connection_id: String,
-    pub conversation_id: String,
-    pub thread_id: Option<String>,
+    pub cancel: CancellationToken,
+    pub owner: Option<String>,
+    pub generation: u64,
 }
 
 /// An incoming remote channel turn, kept for the peer that asks after it.
@@ -1059,9 +1060,6 @@ impl ChannelManager {
         if let Some(listening) = self.listening.lock().take() {
             ws.events.off(listening);
         }
-        for (_, typing) in self.typing.lock().drain() {
-            typing.task.abort();
-        }
         // What this computer asked others for is not cancelled: they go on, and hand the replies over when it is back.
         self.remote.lock().outbound.clear();
         let stop: Vec<String> = {
@@ -1122,6 +1120,11 @@ impl ChannelManager {
             cancel: cancel.clone(),
             on_status: Arc::new(move |status: Status| {
                 if let Some(manager) = on_status.upgrade().filter(|manager| manager.is_current(&status_id, generation)) {
+                    if matches!(status.state.as_str(), "reconnecting" | "disconnected" | "auth_error" | "waiting_permission") {
+                        for typing in manager.typing.lock().values().filter(|typing| typing.connection_id == status_id) {
+                            typing.cancel.cancel();
+                        }
+                    }
                     manager.set_status(&status_id, Some(&status.state), Some(&status.detail), None);
                 }
             }),
@@ -1186,6 +1189,11 @@ impl ChannelManager {
         }
         let Some(live) = self.running.lock().remove(id) else { return };
         live.cancel.cancel();
+        let stops: Vec<_> =
+            self.typing.lock().extract_if(|_, typing| typing.connection_id == id && typing.cancel.is_cancelled()).map(|(_, typing)| typing.task).collect();
+        for stop in stops {
+            let _ = stop.await;
+        }
         live.adapter.stop().await;
     }
 
@@ -1346,9 +1354,7 @@ impl Feature for ChannelManager {
     fn chats_go(&self, _ws: &Arc<Workspace>, state: &mut State, chats: &[String]) {
         self.forget_late_replies(state, chats);
         for chat in chats {
-            if let Some(typing) = self.typing.lock().remove(chat) {
-                typing.task.abort();
-            }
+            self.stop_typing(chat, None);
             self.pending.lock().remove(chat);
             self.remote.lock().queue.remove(chat);
             self.chains.lock().remove(chat);

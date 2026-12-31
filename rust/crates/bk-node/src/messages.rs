@@ -3,10 +3,10 @@
 
 use std::{sync::Arc, time::Duration};
 
-use bk_base::{Json as _, Result, Value, json};
+use bk_base::{Result, Value, json};
 use bk_channels::{
     adapter::{Adapter as _, Event, StartContext, Status},
-    adapters::imessage::{IMessage, Options, run_imsg_presence, run_imsg_send},
+    adapters::imessage::{AUTOMATION, FULL_DISK, IMessage, Options, run_imsg_presence, run_imsg_send},
     imsg::ImsgStatusCache,
 };
 use bk_core::BoxFuture;
@@ -48,7 +48,7 @@ impl Messages for ImsgMessages {
 
     fn ensure_status(&self) -> BoxFuture<Value> {
         let status = self.status.clone();
-        Box::pin(async move { if status.get().text("reason") == Some("not_checked") { status.refresh().await } else { status.peek() } })
+        Box::pin(async move { status.current().await })
     }
 
     fn start_watch(&self, connection: &str, _node_name: &str, sink: Arc<dyn WatchSink>) -> BoxFuture<Result<Arc<dyn Watching>>> {
@@ -82,13 +82,16 @@ impl Messages for ImsgMessages {
     fn send(&self, chat_id: &str, text: &str, node_name: &str) -> BoxFuture<Result<Value>> {
         let (imsg, timeout) = (self.options.imsg.clone(), Duration::from_millis(self.options.send_timeout_ms));
         let (chat, text, node) = (chat_id.to_owned(), text.to_owned(), node_name.to_owned());
+        let status = self.status.clone();
         Box::pin(async move {
-            let sent = run_imsg_send(&chat, &text, &*imsg, timeout, &node).await?;
-            Ok(match sent.permission_kind {
-                Some(kind) => json!({"ok": false, "waitingForPermission": true, "permissionKind": kind, "detail": sent.detail}),
-                None if sent.skipped => json!({"ok": true, "skipped": true}),
-                None => json!({"ok": true}),
-            })
+            let current = status.current().await;
+            match run_imsg_send(&chat, &text, &*imsg, &current, timeout, &node).await {
+                Ok(sent) => Ok(json!({"ok":true, "guid":sent.id, "sendState":if sent.delivered { "delivered" } else { "sent" }})),
+                Err(error) if matches!(error.code(), Some(AUTOMATION | FULL_DISK)) => {
+                    Ok(json!({"ok":false,"waitingForPermission":true,"permissionKind":error.code(),"detail":error.message()}))
+                }
+                Err(error) => Err(error),
+            }
         })
     }
 

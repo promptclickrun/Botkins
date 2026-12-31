@@ -19,7 +19,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    adapter::{Event, Outgoing, Place},
+    adapter::{Event, Outgoing, Place, send_parts},
     audit::Record,
     later,
     manager::{ChannelManager, Remote, Reply, Typing, today_key},
@@ -313,38 +313,57 @@ impl ChannelManager {
 
     // ── typing and read receipts ────────────────────────────────────────────────────────────────
 
-    /// Shows that the bot is working: a typing signal now and every few seconds until `stop_typing`.
-    pub(crate) fn start_typing(&self, key: &str, connection: &str, conversation: &str, thread: Option<&str>) {
-        self.stop_typing(key);
-        let Some(adapter) = self.live(connection).filter(|adapter| adapter.can_type()) else { return };
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+    /// The task owns the original adapter and takes its bubble down even when the
+    /// connection has already been removed. It must never resume on a replacement.
+    fn start_typing(&self, key: &str, connection: &str, conversation: &str, thread: Option<&str>) -> CancellationToken {
+        let Some(live) = self.running.lock().get(connection).filter(|live| live.adapter.can_type()).cloned() else { return CancellationToken::new() };
+        let cancel = live.cancel.child_token();
+        let mut active = self.typing.lock();
+        let previous = active.remove(key);
+        if let Some(previous) = &previous {
+            previous.cancel.cancel();
+        }
+        let (me, name, generation) = (self.me.clone(), key.to_owned(), self.next_number());
         let place = Place { conversation_id: conversation.to_owned(), thread_id: thread.map(str::to_owned) };
-        let (me, id) = (self.me.clone(), connection.to_owned());
-        let task = runtime.spawn(async move {
-            let mut adapter = adapter;
-            loop {
-                let _ = adapter.typing(&place).await;
-                tokio::time::sleep(TYPING_INTERVAL).await;
-                // A connection that was stopped or restarted has another adapter, or none.
-                match me.upgrade().and_then(|manager| manager.live(&id)) {
-                    Some(current) => adapter = current,
-                    None => return,
+        let stop = cancel.clone();
+        let adapter = live.adapter;
+        let closing = self.ws.upgrade().map(|ws| ws.closing().clone()).unwrap_or_default();
+        let task = tokio::spawn(async move {
+            if let Some(previous) = previous {
+                let _ = previous.task.await;
+            }
+            let ping = async {
+                loop {
+                    let _ = adapter.typing(&place).await;
+                    tokio::time::sleep(TYPING_INTERVAL).await;
+                }
+            };
+            tokio::select! {
+                biased;
+                () = stop.cancelled() => {},
+                () = closing.cancelled() => {},
+                // Limit an orphaned indicator only. A quiet turn may continue indefinitely.
+                () = tokio::time::sleep(Duration::from_secs(120)), if adapter.imsg_status().is_some() => {},
+                () = ping => {},
+            }
+            let _ = tokio::time::timeout(Duration::from_secs(3), adapter.stop_typing(&place)).await;
+            if let Some(manager) = me.upgrade() {
+                let mut active = manager.typing.lock();
+                if active.get(&name).is_some_and(|entry| entry.generation == generation) {
+                    active.remove(&name);
                 }
             }
         });
-        self.typing.lock().insert(
-            key.to_owned(),
-            Typing { task, connection_id: connection.to_owned(), conversation_id: conversation.to_owned(), thread_id: thread.map(str::to_owned) },
-        );
+        active.insert(key.into(), Typing { generation, task, cancel: cancel.clone(), connection_id: connection.into(), owner: None });
+        cancel
     }
 
-    pub(crate) fn stop_typing(&self, key: &str) {
-        let Some(typing) = self.typing.lock().remove(key) else { return };
-        typing.task.abort();
-        // An adapter whose bubble outlives a ping (iMessage) takes it down at once.
-        if let (Some(adapter), Ok(runtime)) = (self.live(&typing.connection_id), tokio::runtime::Handle::try_current()) {
-            let place = Place { conversation_id: typing.conversation_id, thread_id: typing.thread_id };
-            runtime.spawn(async move { adapter.stop_typing(&place).await });
+    pub(crate) fn stop_typing(&self, key: &str, owner: Option<&str>) {
+        let active = self.typing.lock();
+        if let Some(typing) = active.get(key)
+            && (owner.is_none() || typing.owner.is_none() || typing.owner.as_deref() == owner)
+        {
+            typing.cancel.cancel();
         }
     }
 
@@ -523,7 +542,7 @@ impl ChannelManager {
             Reply { conversation_id: event.conversation_id.clone(), thread_id: event.thread_id.clone(), sender_id: event.sender.id.clone() },
         );
         self.mark_read(connection_id, &event);
-        self.start_typing(&chat_id, connection_id, &event.conversation_id, event.thread_id.as_deref());
+        let typing = self.start_typing(&chat_id, connection_id, &event.conversation_id, event.thread_id.as_deref());
 
         let mut options = Map::new();
         options.put("attachments", Value::Array(saved));
@@ -532,22 +551,32 @@ impl ChannelManager {
         let sent = if owner { engine.submit_from_owner(&ws, &chat_id, &framed, options) } else { engine.submit(&ws, &chat_id, &framed, options) };
         match sent {
             Ok(sent) => {
+                if let Some(active) = self.typing.lock().get_mut(&chat_id).filter(|_| !typing.is_cancelled()) {
+                    active.owner.clone_from(&sent.run);
+                }
                 if let Some(manager) = self.me() {
-                    let (conn, event, chat) = (conn.clone(), event.clone(), chat_id.clone());
+                    let (conn, event) = (conn.clone(), event.clone());
                     tokio::spawn(async move {
-                        if let Err(error) = sent.finished().await {
-                            manager.turn_failed(&conn, &event, &chat, error.message());
+                        let observes_end = sent.over.is_some() || (!sent.queued && sent.run.is_none());
+                        let result = sent.finished().await;
+                        if observes_end || result.is_err() {
+                            typing.cancel();
+                        }
+                        if let Err(error) = result {
+                            manager.turn_failed(&conn, &event, error.message());
                         }
                     });
                 }
             }
-            Err(error) => self.turn_failed(&conn, &event, &chat_id, error.message()),
+            Err(error) => {
+                typing.cancel();
+                self.turn_failed(&conn, &event, error.message());
+            }
         }
         Ok(Outcome { decision: "allowed".into(), chat_id: Some(chat_id), ..Outcome::default() })
     }
 
-    fn turn_failed(&self, conn: &Value, event: &crate::types::Inbound, chat: &str, message: &str) {
-        self.stop_typing(chat);
+    fn turn_failed(&self, conn: &Value, event: &crate::types::Inbound, message: &str) {
         self.record(conn, event, "error", &self.scrub_text(if message.is_empty() { "turn_failed" } else { message }));
     }
 
@@ -603,7 +632,7 @@ impl ChannelManager {
         self.record(conn, event, "allowed", "");
         let key = format!("remote:{id}:{}:{}", event.conversation_id, event.thread_id.as_deref().unwrap_or_default());
         self.mark_read(&id, event);
-        self.start_typing(&key, &id, &event.conversation_id, event.thread_id.as_deref());
+        let typing = self.start_typing(&key, &id, &event.conversation_id, event.thread_id.as_deref()).drop_guard();
 
         let cancel = CancellationToken::new();
         let number = self.next_number();
@@ -664,6 +693,7 @@ impl ChannelManager {
             // A computer that stops asks no more and cancels nothing: the other one goes on and hands the reply over.
             let closing = ws.closing().clone();
             let asking = async {
+                let _typing = typing;
                 tokio::select! {
                     biased;
                     () = closing.cancelled() => None,
@@ -692,7 +722,6 @@ impl ChannelManager {
                     }
                 }
             }
-            manager.stop_typing(&key);
             {
                 let mut remote = manager.remote.lock();
                 remote.sending.remove(&turn);
@@ -720,13 +749,8 @@ impl ChannelManager {
         if chunks.is_empty() {
             return;
         }
-        let sent = async {
-            for chunk in &chunks {
-                adapter.send(&Outgoing { conversation_id: to.conversation_id.clone(), thread_id: to.thread_id.clone(), text: chunk.clone() }).await?;
-            }
-            Ok::<(), Error>(())
-        };
-        let failed = sent.await.err().map(|error| self.scrub_text(if error.message().is_empty() { "remote_turn_failed" } else { error.message() }));
+        let sent = send_parts(&*adapter, &to.conversation_id, to.thread_id.as_deref(), &chunks).await;
+        let failed = sent.as_ref().err().map(|error| self.scrub_text(if error.message().is_empty() { "remote_turn_failed" } else { error.message() }));
         self.audit.record(Record {
             connection_id: conn.text("id").unwrap_or_default(),
             kind: conn.text("kind").unwrap_or_default(),
@@ -734,7 +758,7 @@ impl ChannelManager {
             conversation_id: &to.conversation_id,
             thread_id: to.thread_id.as_deref().unwrap_or_default(),
             decision: if failed.is_some() { "error" } else { decision },
-            reason: failed.as_deref().unwrap_or_default(),
+            reason: failed.as_deref().unwrap_or_else(|| sent.unwrap_or_default()),
             turn_id: if failed.is_some() { "" } else { turn_id },
             reply_parts: failed.is_none().then_some(chunks.len() as f64),
         });
@@ -877,16 +901,8 @@ impl ChannelManager {
                         reply_parts: parts,
                     });
                 };
-                let sent = async {
-                    for chunk in &chunks {
-                        adapter
-                            .send(&Outgoing { conversation_id: meta.conversation_id.clone(), thread_id: meta.thread_id.clone(), text: chunk.clone() })
-                            .await?;
-                    }
-                    Ok::<(), Error>(())
-                };
-                match sent.await {
-                    Ok(()) => record("interim_sent", "", Some(chunks.len() as f64)),
+                match send_parts(&*adapter, &meta.conversation_id, meta.thread_id.as_deref(), &chunks).await {
+                    Ok(reason) => record("interim_sent", reason, Some(chunks.len() as f64)),
                     Err(error) => record("error", &manager.scrub_text(if error.message().is_empty() { "interim_send_failed" } else { error.message() }), None),
                 }
             };
@@ -901,7 +917,7 @@ impl ChannelManager {
         if !finished.run_known {
             return;
         }
-        self.stop_typing(chat_id);
+        self.stop_typing(chat_id, Some(run_id));
         if json::truthy(finished.channel.at("remoteHostId")) {
             let waited = self.answer_waiting(&mut ws.write(), chat_id, run_id, &finished);
             if waited {
@@ -949,14 +965,24 @@ impl ChannelManager {
                     reply_parts: parts,
                 });
             };
-            let sent = async {
-                for chunk in &chunks {
-                    adapter.send(&Outgoing { conversation_id: meta.conversation_id.clone(), thread_id: meta.thread_id.clone(), text: chunk.clone() }).await?;
+            // A duplicate Turn event, even after restart, is not permission to resend a
+            // possibly successful iMessage. Claim the run before the first side effect.
+            if conn.text("kind") == Some("imessage") {
+                {
+                    let mut state = ws.write();
+                    let Some(run) = state.run_mut(run_id) else { return };
+                    if run.extra.truthy("imessageAttempted") {
+                        return;
+                    }
+                    run.extra.put("imessageAttempted", true);
                 }
-                Ok::<(), Error>(())
-            };
-            match sent.await {
-                Ok(()) => record("reply_sent", "", Some(chunks.len() as f64)),
+                if ws.store().flush().await.is_err() {
+                    record("error", "Could not save the iMessage attempt.", None);
+                    return;
+                }
+            }
+            match send_parts(&*adapter, &meta.conversation_id, meta.thread_id.as_deref(), &chunks).await {
+                Ok(reason) => record("reply_sent", reason, Some(chunks.len() as f64)),
                 Err(error) => record("error", &self.scrub_text(if error.message().is_empty() { "reply_send_failed" } else { error.message() }), None),
             }
         };

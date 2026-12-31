@@ -21,7 +21,7 @@ use bk_core::BoxFuture;
 use futures_util::FutureExt as _;
 use parking_lot::Mutex;
 use regex::Regex;
-use tokio::io::AsyncReadExt as _;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 /// How to install imsg, in the words of the sentence below.
 pub const IMSG_INSTALL_COMMAND: &str = "brew install steipete/tap/imsg";
@@ -129,7 +129,7 @@ fn from_json(raw: &Value) -> Value {
     let selectors =
         raw.object("selectors").map(|map| map.iter().filter(|(_, value)| value.is_boolean()).map(|(key, value)| (key.clone(), value.clone())).collect::<Map>());
     let version = js::to_number(raw.at("bridge_version"));
-    Parts {
+    let mut status = Parts {
         version: raw.text("version").unwrap_or_default().to_owned(),
         sip,
         basic: raw.flag("basic_features").unwrap_or(true),
@@ -139,7 +139,11 @@ fn from_json(raw: &Value) -> Value {
         selectors,
         message: raw.text("message").unwrap_or_default().to_owned(),
     }
-    .finish()
+    .finish();
+    if raw.list("rpc_methods").iter().any(|method| method == "send.tracked") && status.at("selectors").yes("clientMessageGuidReservation") {
+        status["trackedSend"] = json!(true);
+    }
+    status
 }
 
 struct Parts {
@@ -336,6 +340,12 @@ pub trait Imsg: Send + Sync {
     fn find(&self) -> Option<String>;
     /// Runs it with an argument list (no shell) and never waits on its input.
     fn launch(&self, file: &str, args: Vec<String>, timeout: Duration) -> BoxFuture<Run>;
+
+    /// A disposable RPC child. Only this request owns its stdin, stdout and request ID.
+    fn rpc(&self, file: &str, request: Value, timeout: Duration) -> BoxFuture<Run> {
+        let file = file.to_owned();
+        Box::pin(async move { launch_with_input(&file, &["rpc".into()], Some(format!("{request}\n")), timeout).await })
+    }
 }
 
 const MAX_OUTPUT: u64 = 8 * 1024 * 1024;
@@ -382,7 +392,12 @@ impl Imsg for System {
 
 /// Runs a program with an argument array, no shell, and never waits on its input.
 pub async fn launch_program(file: &str, args: &[String], timeout: Duration) -> Run {
-    let spawned = tokio::process::Command::new(file).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).spawn();
+    launch_with_input(file, args, None, timeout).await
+}
+
+async fn launch_with_input(file: &str, args: &[String], input: Option<String>, timeout: Duration) -> Run {
+    let stdin = if input.is_some() { Stdio::piped() } else { Stdio::null() };
+    let spawned = tokio::process::Command::new(file).args(args).stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).spawn();
     let mut child = match spawned {
         Ok(child) => child,
         Err(error) => return Run { code: 1, missing: error.kind() == std::io::ErrorKind::NotFound, ..Run::default() },
@@ -394,20 +409,26 @@ pub async fn launch_program(file: &str, args: &[String], timeout: Duration) -> R
         }
         bytes
     }
-    let (out, err) = (tokio::spawn(drain(child.stdout.take())), tokio::spawn(drain(child.stderr.take())));
-    let waited = tokio::time::timeout(timeout, child.wait()).await;
-    let (stdout, stderr) = (out.await.unwrap_or_default(), err.await.unwrap_or_default());
-    let too_big = stdout.len() as u64 > MAX_OUTPUT || stderr.len() as u64 > MAX_OUTPUT;
-    let (code, timed_out) = match waited {
-        Ok(Ok(status)) => (status.code().unwrap_or(1), false),
-        Ok(Err(_)) => (1, false),
-        Err(_) => {
-            let _ = child.kill().await;
-            (1, true)
-        }
+    // Bound the pipes as well as wait(). A stalled child (or its descendant) can keep
+    // them open forever. Dropping this future also drops the pipes and kills the child.
+    let stdin = child.stdin.take();
+    let (out, err) = (child.stdout.take(), child.stderr.take());
+    let run = async {
+        let write = async move {
+            if let (Some(mut pipe), Some(input)) = (stdin, input) {
+                let _ = pipe.write_all(input.as_bytes()).await;
+            }
+        };
+        tokio::join!(write, drain(out), drain(err), child.wait())
     };
+    let Ok(((), stdout, stderr, status)) = tokio::time::timeout(timeout, run).await else {
+        let _ = child.start_kill();
+        return Run { code: 1, timed_out: true, ..Run::default() };
+    };
+    let too_big = stdout.len() as u64 > MAX_OUTPUT || stderr.len() as u64 > MAX_OUTPUT;
+    let code = status.ok().and_then(|status| status.code()).unwrap_or(1);
     let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_OUTPUT as usize)]).into_owned();
-    Run { code: if too_big { 1 } else { code }, stdout: text(stdout), stderr: text(stderr), missing: false, timed_out, too_big }
+    Run { code: if too_big { 1 } else { code }, stdout: text(stdout), stderr: text(stderr), missing: false, timed_out: false, too_big }
 }
 
 /// Runs `imsg status --json` and reads it. Never fails: a Mac that can't be asked is Basic.
@@ -498,6 +519,12 @@ impl ImsgStatusCache {
             }
         };
         pending.await
+    }
+
+    /// A send can wait for an expired probe. Choosing AppleScript from a stale snapshot
+    /// would miss a newly available bridge for this message.
+    pub async fn current(self: &Arc<Self>) -> Value {
+        if self.stale(&self.inner.lock()) { self.refresh().await } else { self.get() }
     }
 
     /// The last status; starts a refresh when it is old.

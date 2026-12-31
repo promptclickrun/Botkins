@@ -1181,3 +1181,90 @@ fn a_closed_card_ends_the_flow_that_waits_for_it() {
         });
     });
 }
+
+/// Exercise the assembled host's owner call, turn event, actual imsg subprocess protocol and
+/// audit. The executable is pinned to this test's empty home, even on Macs with imsg installed.
+#[cfg(unix)]
+#[test]
+fn imessage_reconciles_a_lost_bridge_ack_without_resending() {
+    use bk_channels::{
+        adapter::Adapter,
+        adapters::imessage::{IMessage, Options as MessageOptions},
+        imsg::{Imsg, Run as Exit, System},
+    };
+    use std::os::unix::fs::PermissionsExt as _;
+
+    struct Fixture(String);
+    impl Imsg for Fixture {
+        fn find(&self) -> Option<String> {
+            Some(self.0.clone())
+        }
+        fn launch(&self, file: &str, args: Vec<String>, timeout: Duration) -> BoxFuture<Exit> {
+            System.launch(file, args, timeout)
+        }
+    }
+
+    alone("imessage_reconciles_a_lost_bridge_ack_without_resending", |dir| {
+        runtime().block_on(async {
+            let file = dir.join("fixture");
+            std::fs::write(&file, r#"#!/bin/sh
+dir=${0%/*}
+case "$1" in
+  status) echo '{"sip":"disabled","advanced_features":true,"selectors":{"sendMessage":true,"clientMessageGuidReservation":true},"rpc_methods":["send.tracked","message.send_status"]}' ;;
+  watch) exec /bin/sleep 60 ;;
+  rpc)
+    IFS= read -r line
+    case "$line" in
+      *'"method":"send.tracked"'*'"chat_id":42'*'"transport":"bridge"'*)
+        attempt=${line#*\"attempt_id\":\"}
+        echo "${attempt%%\"*}" >> "$dir/attempts"
+        # The helper accepted the message. Its reply never arrives, and both pipes stay open.
+        exec /bin/sleep 60 ;;
+      *'"method":"message.send_status"'*)
+        IFS= read -r guid < "$dir/attempts"
+        case "$line" in *"\"guid\":\"$guid\""*) ;; *) exit 1 ;; esac
+        if test -f "$dir/pending"; then state=delivered; else state=pending; echo pending > "$dir/pending"; fi
+        echo "$state" >> "$dir/checks"
+        for frame in 1 2; do
+          printf '{"jsonrpc":"2.0","id":1,"result":{"ok":true,"guid":"%s","send_state":"%s"}}\n' "$guid" "$state"
+        done ;;
+      *) exit 1 ;;
+    esac ;;
+  *) echo unexpected >> "$dir/attempts"; exit 1 ;;
+esac
+"#).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let host = host(dir);
+            add_bot(&host.ws, "pip");
+            let fake = Arc::new(Fixture(file.to_string_lossy().into_owned()));
+            host.channels.register_adapter("imessage", Arc::new(move |_, node| {
+                let options = MessageOptions { send_timeout_ms: 500, ..MessageOptions::with(fake.clone()) };
+                Arc::new(IMessage::new(options, node)) as Arc<dyn Adapter>
+            }));
+            host.start().await;
+            let channel = call(&host.ws, "channelAdd", vec![json!({"kind":"imessage","botId":"pip"})]).await;
+            let id = channel.at("id").clone();
+            let mut chat = Chat { id: "scratch".into(), bot_id: "pip".into(), ..Chat::default() };
+            chat.extra.insert("channel".into(), json!({"connectionId":id, "conversationId":"42"}));
+            chat.messages.push(Message { role:"assistant".into(), text: Some("synthetic".into()), run_id: Some("reply".into()), ..Message::default() });
+            {
+                let mut state = host.ws.write();
+                state.add_chat(chat);
+                state.add_run(Run { id: "reply".into(), chat_id:"scratch".into(), status:"Completed".into(), ..Run::default() });
+            }
+            for _ in 0..2 {
+                host.ws.tell(Event::Turn { chat:"scratch".into(), run:"reply".into() });
+            }
+            assert!(soon(|| host.channels.logs(&host.ws, &id, &Value::Null).unwrap()[0].text("decision").is_some()).await);
+            let audit = call(&host.ws, "channelLogs", vec![id.clone()]).await;
+            let checks = std::fs::read_to_string(dir.join("checks")).unwrap_or_default();
+            eprintln!("synthetic host: duplicate Turn, missing ack, status reads {checks:?}, audit {audit}");
+            assert_eq!(audit[0].text("decision"), Some("reply_sent"));
+            assert_eq!(audit[0].text("reason"), Some("delivered"));
+            assert_eq!(checks, "pending\ndelivered\n");
+            assert!(bk_base::is_uuid(std::fs::read_to_string(dir.join("attempts")).unwrap().trim()));
+            call(&host.ws, "channelRemove", vec![id]).await;
+            host.stop().await.unwrap();
+        });
+    });
+}

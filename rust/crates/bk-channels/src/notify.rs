@@ -13,7 +13,7 @@ use bk_core::Workspace;
 use bk_state::State;
 
 use crate::{
-    adapter::Outgoing,
+    adapter::send_parts,
     audit::Record,
     manager::ChannelManager,
     security::scrub_secrets,
@@ -274,17 +274,9 @@ impl ChannelManager {
             record("notify_skipped", "empty", None);
             return outcome(&clean, false, Some("empty"));
         }
-        let sent = async {
-            for chunk in &chunks {
-                adapter
-                    .send(&Outgoing { conversation_id: conversation.clone(), thread_id: clean.text("threadId").map(str::to_owned), text: chunk.clone() })
-                    .await?;
-            }
-            Ok::<(), Error>(())
-        };
-        match sent.await {
-            Ok(()) => {
-                record("notify_sent", "", Some(chunks.len() as f64));
+        match send_parts(&*adapter, &conversation, clean.text("threadId"), &chunks).await {
+            Ok(reason) => {
+                record("notify_sent", reason, Some(chunks.len() as f64));
                 outcome(&clean, true, None)
             }
             Err(error) => {
