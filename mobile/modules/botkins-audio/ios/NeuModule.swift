@@ -220,6 +220,8 @@ private final class NeuWorker {
     }
     guard op == "speak" || op == "preview" else { throw Failure.invalid }
     let data = try requireValue(Bundle(identifier: "com.neuphonic.NeuTTS")?.path(forResource: "neutts-data", ofType: nil))
+    guard let endpoint = neutts_telemetry_url(), endpoint.pointee == 0,
+          neutts_telemetry_enabled() == 0 else { throw Failure.invalid }
     var options = neutts_options_default()
     options.telemetry = 0
     options.n_threads = 2

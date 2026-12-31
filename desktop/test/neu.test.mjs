@@ -78,3 +78,11 @@ test("native pipe streams before EOF, gates saving and removes previews", { skip
   assert.deepEqual((await run("status")).voices, []);
   assert.deepEqual(await readdir(root), ["model", "voices"]);
 });
+
+test("refuse a reporting URL even with runtime telemetry disabled", { skip: !process.env.NEUTTS_SRC }, async t => {
+  const exe = join(await directory(t), "reporting");
+  execFileSync("c++", ["-std=c++20", "-DTEST_REPORTING_ENDPOINT", "-I" + join(process.env.NEUTTS_SRC, "runtime/include"),
+    "native/neutts/voice.cpp", "native/neutts/fixture.cpp", "-o", exe]);
+  assert.throws(() => execFileSync(exe, ["voice.mtv", "."], { input: "speak\nen\nReference.\nTest.\n" }),
+    error => error.status === 4 && error.stdout.length === 0);
+});

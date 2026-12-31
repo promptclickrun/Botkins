@@ -4,6 +4,14 @@
 #include <chrono>
 #include <fstream>
 #include <thread>
+int neutts_telemetry_enabled() { return 0; }
+const char* neutts_telemetry_url() {
+#ifdef TEST_REPORTING_ENDPOINT
+    return "https://example.invalid";
+#else
+    return "";
+#endif
+}
 neutts_options neutts_options_default() { return {}; }
 neutts_status neutts_model_open(const char*, const char*, const neutts_options* opt, neutts_model**) {
     return opt->telemetry || !opt->data_dir ? NEUTTS_ERR_INVALID_ARG : NEUTTS_OK;

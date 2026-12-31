@@ -41,6 +41,8 @@ Java_app_botkins_audio_NeuModule_synthesize(JNIEnv *env, jobject self, jobjectAr
         if (values[i].empty() || values[i].find('\0') != std::string::npos) return false;
     }
     auto &[dir, data, path, lang, words, text] = values;
+    const char *endpoint = neutts_telemetry_url();
+    if (!endpoint || *endpoint || neutts_telemetry_enabled()) return false;
     auto opts = neutts_options_default();
     opts.data_dir = data.c_str();
     opts.n_threads = 2;

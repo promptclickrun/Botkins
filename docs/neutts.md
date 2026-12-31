@@ -19,7 +19,7 @@ Use a clean checkout of [neuphonic/neutts at dfd1c3c](https://github.com/neuphon
 
 - Linux desktop or macOS with CMake and C++20: run `desktop/native/neutts/build.sh /absolute/path/to/neutts`. The Electron main window looks for this developer build. Production packaging and Windows build automation are not enabled.
 - iOS with Xcode: run `mobile/modules/botkins-audio/build-neu.sh /absolute/path/to/neutts ios` before installing pods. The Apple framework supports arm64 device and simulator. Android requires the SDK and NDK r28+, JDK and upstream build tools. Use the same command with `android` for arm64-v8a and x86_64. Build TinyASR separately. Rebuild the native application. OTA cannot install these modules.
-- CPU inference only. Runtime telemetry is disabled. Speech is played incrementally from 24 kHz callbacks via Web Audio, AVAudioPlayerNode or AudioTrack. Model opening per chunk can add latency. No CoreML, Watch, CarPlay, quick-window or web-only support is claimed.
+- CPU inference only. Build with NEUTTS_TELEMETRY_DEFAULT=-1 and an empty NEUTTS_TELEMETRY_URL. Desktop, Android and iOS refuse to open a model when the runtime reports telemetry enabled or advertises a reporting destination, including a stock wheel with an unused URL. Speech is played incrementally from 24 kHz callbacks via Web Audio, AVAudioPlayerNode or AudioTrack. Model opening per chunk can add latency. No CoreML, Watch, CarPlay, quick-window or web-only support is claimed.
 
 ## Verification
 
@@ -35,6 +35,12 @@ node test/neu-picker.mjs
 The first checks the production pipe, cancellation, all 32 presets, first buffer and completion timings, and repeated use. On Linux run it under `strace -f -e trace=network` to inspect for network attempts. The second uses the same environment as the fixture picker plus the three variables above. It imports a copy without the encoder for Japanese preview, then adds the encoder, transcribes synthetic Flite speech locally and tests save, playback and deletion. File dialogs and OS key storage are simulated in these tests. No private audio is required. Nonzero output alone cannot establish speech quality.
 
 Before release, verify the licensed model revision and original publisher terms, build with Xcode and Gradle, exercise folder access and cancellation, test local playback, Talk echo and interruption, Android audio focus, cold startup, offline restart, deletion and folded Duo layout. Measure real first audio, quality, resource use and battery on devices. No model inference or device performance is implied by fixture output.
+
+### Preliminary adapter measurements
+
+An isolated arm64 Mac run at ccff3f91 used the pinned C header, a hash-verified upstream 2.1.0 wheel library, authorized CPU weights and network access denied. One official preset in each of nine languages produced nonzero 24 kHz mono PCM16. First PCM took 134–257 ms and total synthesis took 207–351 ms. Cancellation took 2 ms after the first 480 samples. A synthetic 5.39 s macOS Samantha reference produced a 135,668-byte representation in 1,513 ms. A new process reopened it and generated 39,840 samples with first PCM at 184 ms.
+
+These timings predate the reporting URL check. That wheel advertises a reporting URL and now fails closed. The run did not test actual playback, the picker, all 32 presets, a packaged build or the new no-reporting runtime. Repeat against the source build before relying on the measurements.
 
 ### Isolated native check
 

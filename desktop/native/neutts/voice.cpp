@@ -35,6 +35,8 @@ int main(int argc, char** argv) {
     std::string op, lang, transcript, text;
     if (!std::getline(std::cin, op) || !std::getline(std::cin, lang) || !std::getline(std::cin, transcript)
         || lang.size() != 2 || transcript.empty() || transcript.size() > 4096) return 2;
+    const char *endpoint = neutts_telemetry_url();
+    if (!endpoint || *endpoint || neutts_telemetry_enabled()) return 4;
     auto options = neutts_options_default();
     options.telemetry = 0;
     options.data_dir = argv[2];
