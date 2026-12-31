@@ -2,6 +2,7 @@
 // that isn't what Settings › Voice says. A choice left on "Same as Settings" follows Settings. The
 // computer keeps the choices with the bot; keys stay shared. When the bot reads with "This phone"
 // its system voice is kept on this phone, because a system voice isn't portable.
+import { NeuPicker } from "@/features/voice/settings/NeuPicker";
 import { router, useLocalSearchParams } from "expo-router";
 import { Play, RotateCw, Square } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -58,6 +59,7 @@ export default function BotVoice() {
   return (
     <Sheet title="Voice">
       <Reading bot={bot} voice={voice} />
+      <NeuPicker key={bot.id} bot={bot.id} />
       <PhoneRun bot={bot} voice={voice} />
       <Live key={bot.id} bot={bot} voice={voice} />
       <Working bot={bot} voice={voice} />

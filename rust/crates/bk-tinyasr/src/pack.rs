@@ -54,9 +54,6 @@ pub fn remove(root: &Path) -> Result<()> {
 
 // One recognition pack plus shared VAD. Never evict an existing language silently.
 pub fn install(root: &Path, model: &str, id: u64) -> Result<()> {
-    // Use the workspace's rustls provider, including on Android and iOS.
-    #[allow(deprecated)] // Same ring backend as the host. Do not enable two rustls providers.
-    let _ = rustls::crypto::ring::default_provider().install_default();
     fs::create_dir_all(root)?;
     ensure!(!FILES.keys().any(|key| key != model && key != VAD && root.join(key).exists()), "Remove the previous pack first");
     let tmp = root.join("pending");
@@ -71,19 +68,7 @@ pub fn install(root: &Path, model: &str, id: u64) -> Result<()> {
             let active = || ensure_active(id);
             active()?;
             let url = format!("https://raw.githubusercontent.com/dkaraush/tinyasr/{VERSION}/models/{name}");
-            let config = ureq::get(&url).config();
-            #[cfg(target_os = "linux")]
-            let config = {
-                use ureq::tls::{Certificate, RootCerts, TlsConfig};
-                let roots = rustls_native_certs::load_native_certs();
-                if roots.certs.is_empty() {
-                    config
-                } else {
-                    let certs = roots.certs.iter().map(|v| Certificate::from_der(v).to_owned());
-                    config.tls_config(TlsConfig::builder().root_certs(RootCerts::from(certs)).build())
-                }
-            };
-            let mut response = config.timeout_global(Some(Duration::from_secs(150))).timeout_recv_body(Some(Duration::from_secs(15))).build().call()?;
+            let mut response = fetch(&url)?;
             let mut source = response.body_mut().as_reader().take(FILES[name].0 + 1);
             let mut bytes = Vec::new();
             let mut buf = [0; 32768];
@@ -108,7 +93,26 @@ pub fn install(root: &Path, model: &str, id: u64) -> Result<()> {
     let _ = fs::remove_file(tmp);
     outcome
 }
-fn ensure_active(id: u64) -> Result<()> {
+pub fn fetch(url: &str) -> Result<ureq::http::Response<ureq::Body>> {
+    #[allow(deprecated)] // The host uses ring on all platforms.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let config = ureq::get(url).config();
+    #[cfg(target_os = "linux")]
+    let config = {
+        use ureq::tls::{Certificate, RootCerts, TlsConfig};
+        let roots = rustls_native_certs::load_native_certs();
+        if roots.certs.is_empty() {
+            config
+        } else {
+            let certs = roots.certs.iter().map(|v| Certificate::from_der(v).to_owned());
+            config.tls_config(TlsConfig::builder().root_certs(RootCerts::from(certs)).build())
+        }
+    };
+    let response = config.https_only(true).timeout_global(Some(Duration::from_secs(150))).timeout_recv_body(Some(Duration::from_secs(15))).build().call()?;
+    Ok(response)
+}
+
+pub fn ensure_active(id: u64) -> Result<()> {
     ensure!(CANCEL.load(Ordering::Relaxed) != id, "Cancelled");
     Ok(())
 }

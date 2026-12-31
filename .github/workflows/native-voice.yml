@@ -1,0 +1,52 @@
+# Only native voice changes need the optional libraries. No signing or gated assets.
+name: Native voice
+on:
+  pull_request:
+    paths:
+      - "mobile/modules/botkins-audio/**"
+      - "mobile/scripts/check-native-voice.sh"
+      - "rust/crates/bk-tinyasr/**"
+      - ".github/workflows/native-voice.yml"
+permissions:
+  contents: read
+concurrency:
+  group: native-voice-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  voice:
+    name: Voice build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ios
+            os: xcode-27
+          - platform: android
+            os: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Check out the public native runtime
+        run: |
+          git clone --no-checkout https://github.com/neuphonic/neutts.git "$RUNNER_TEMP/neutts"
+          git -C "$RUNNER_TEMP/neutts" checkout --detach dfd1c3c88297c190f69ca6b7f7b3431373a211fa
+          (cd rust && rustup toolchain install && rustc --version)
+      - name: Prepare widget drawing tools
+        if: matrix.platform == 'ios'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/widgets"
+          "$RUNNER_TEMP/widgets/bin/python" -m pip install Pillow numpy
+          echo "$RUNNER_TEMP/widgets/bin" >> "$GITHUB_PATH"
+      - name: Use the runner's Android toolchain
+        if: matrix.platform == 'android'
+        run: |
+          echo "ANDROID_NDK=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)" >> "$GITHUB_ENV"
+          cargo install --locked cargo-ndk --version 4.1.2
+      - name: Build the app for the simulator or emulator
+        run: mobile/scripts/check-native-voice.sh "${{ matrix.platform }}" "$RUNNER_TEMP/neutts"

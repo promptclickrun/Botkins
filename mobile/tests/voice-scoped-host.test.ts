@@ -1371,3 +1371,42 @@ test("cancelling a draft during audio conversion removes the clip without reques
   assert.equal(release.mock.callCount(), 1);
   assert.equal(ended.mock.callCount(), 1);
 });
+
+test("synthetic voice is scoped to the bot, stops on interruption and never falls back to the host", async () => {
+  const env = createVoiceEnv();
+  const state = phoneModule("../src/features/voice/state", {
+    "@/state/link": env.linkStub, "@/state/store": env.storeStub,
+  });
+  const calls: string[] = [];
+  let stop = 0;
+  let fail = false;
+  let release: () => void = () => {};
+  const tts = phoneModule("../src/features/voice/tts", {
+    "@/state/link": env.linkStub, "@/state/store": env.storeStub,
+    "./native": { ...env.nativeStub, audioModule: () => ({ setAudioModeAsync: async () => {} }) },
+    "./prefs": { usePhoneVoice: create(() => ({ synthetic: { [BOT_B]: "preset:arthur" } })) },
+    "./state": state,
+    "./phone/engine": {},
+    "./neu": {
+      neuModule: () => ({ stop: () => { stop++; release(); } }),
+      neuRequest: async ({ id, text }: { id: string; text: string }) => {
+        calls.push(id + "/" + text);
+        if (fail) throw new Error("missing model");
+        await new Promise<void>(resolve => { release = resolve; });
+      },
+    },
+  });
+  tts.speakText("one", "An update.", { botId: BOT_B });
+  await tick();
+  tts.speakText("two", "Final.", { botId: BOT_B, queue: true });
+  tts.stopSpeech();
+  await tick();
+  assert.equal(stop, 1);
+  assert.deepEqual(calls, ["preset:arthur/An update."]);
+  fail = true;
+  tts.speakText("three", "Retry.", { botId: BOT_B, quiet: true });
+  await tick();
+  assert.equal(calls.length, 2);
+  assert.equal(tts.useSpeakingNow.getState().id, null);
+  assert.equal(env.rpcCalls.length, 0);
+});

@@ -1,2 +1,7 @@
 /ios/TinyAsr.xcframework/
 /android/src/main/jniLibs/
+/ios/NeuTTS.xcframework/
+/ios/NeuPresets/
+/android/src/main/assets/neu/
+/ios/ASRNotices/
+/android/src/main/assets/ASRNotices/

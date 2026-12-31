@@ -900,6 +900,7 @@ api.setPanelOpen = (frameIds) =>
 // Only the window's own page gets it. This script runs in the frames of custom views too (see the
 // top of this file), and a page a bot wrote must never hold the app's bridge.
 if (process.isMainFrame === true) {
+  contextBridge.exposeInMainWorld("neu", (request) => ipcRenderer.invoke("local-neu", request));
   contextBridge.exposeInMainWorld("tinyAsr", (request) => ipcRenderer.invoke("tiny-asr", request));
   contextBridge.exposeInMainWorld("botkins", api);
 }

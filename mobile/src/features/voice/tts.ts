@@ -4,6 +4,7 @@
 // If the computer fails part-way, the phone's own voice reads the rest. A local model set to run on
 // "This phone" for the bot (phone/runLocation.ts) reads here with Phonon, part by part, and the
 // computer reads what it can't, saying so; a cloud provider is never used in its place.
+import { neuModule, neuRequest } from "./neu";
 import { create } from "zustand";
 import type { Calls, LiveProvider, TtsProvider } from "@/link/types";
 import { callHost } from "@/state/link";
@@ -31,7 +32,7 @@ export function canPreviewLiveProvider(provider: LiveProvider | null | undefined
 export const useSpeakingNow = create<{ id: string | null }>(() => ({ id: null }));
 
 /** `bot` is the bot reading, for where its local model runs; `botId` is the raw id sent to `hostId` only when it keeps a bot's own voice. */
-type Job = { id: string; text: string; provider?: TtsProvider; voice?: string; speed?: number; quiet?: boolean; botId?: string; bot?: string; hostId?: string; through?: CallPlayer };
+type Job = { synthetic?: string; id: string; text: string; provider?: TtsProvider; voice?: string; speed?: number; quiet?: boolean; botId?: string; bot?: string; hostId?: string; through?: CallPlayer };
 type Clip = { uri: string; remove(): void };
 
 /** The sound of a talk that stays open the whole time (callSound.ts). A reply plays in it, so nothing here may change the audio session. */
@@ -328,6 +329,22 @@ async function run(job: Job) {
     const words = speakable(job.text);
     if (words) {
       if (!job.through) await playbackSession();
+      if (reading.stopped) return;
+      if (job.synthetic) {
+        const local = neuModule();
+        const off = job.through?.onTaken(() => reading.stop());
+        reading.playing(() => local?.stop());
+        try {
+          for (const text of splitForSpeech(words)) {
+            if (job.through && !(await job.through.back())) break;
+            if (reading.stopped) break;
+            await neuRequest({ op: "speak", id: job.synthetic, text });
+          }
+        } catch {
+          if (!reading.stopped && !job.quiet) showToast("Local voice unavailable. Check this bot’s voice settings.", "error");
+        } finally { off?.(); }
+        return;
+      }
       const provider = job.provider ?? ttsProvider(voiceSettings(job.hostId ? { hostId: job.hostId } : undefined));
       if (provider === "device" || !audioModule() || !fileSystemModule()) await speakOnPhone(reading, words);
       else if (provider === "local") await speakLocal(reading, splitForSpeech(words));
@@ -378,6 +395,7 @@ export function speakText(id: string, text: string, options: SpeakOptions = {}) 
   const job: Job = {
     id,
     text,
+    synthetic: !options.provider && options.botId ? usePhoneVoice.getState().synthetic?.[options.botId] : undefined,
     provider: options.provider ?? (own?.provider ? mine?.provider : settings?.provider),
     // A system voice and speed are this phone's own (above), never the computer's.
     voice: options.voice ?? (options.provider || own?.provider === "device" ? undefined : (mine ?? settings)?.voice),

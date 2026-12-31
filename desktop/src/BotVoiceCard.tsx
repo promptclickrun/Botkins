@@ -1,3 +1,4 @@
+import { NeuVoice } from "./NeuVoice";
 // A bot's own voice ("bot-voice-v1"): who reads its replies and who talks in live voice with it, when
 // that isn't what Settings › Voice says. A choice left on "Same as Settings" follows Settings. The
 // choices are saved with the bot; keys stay shared. When the bot reads with "This computer" its
@@ -367,6 +368,7 @@ export default function BotVoiceCard({ bot, showVoiceContext = false }: { bot: B
         <small className="muted">Plays in voice mode while it works on a reply.</small>
       </fieldset>
       {error && <p className="field-error" role="alert">{error}</p>}
+      <NeuVoice key={bot.id} botId={bot.id} />
       {showVoiceContext && <VoiceDigestSection botId={bot.id} name={bot.name} />}
     </section>
   );

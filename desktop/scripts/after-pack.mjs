@@ -1,3 +1,4 @@
+import { stageVoice } from "./stage-voice.mjs";
 // electron-builder afterPack hook: copies the stage's own resources (scripts/stage-app.mjs), and
 // stages the checksum-verified pinned MIT cua-driver binary into the packaged app's
 // resources/cua-driver folder, the pinned Phonon runtime (ptts) into resources/ptts, the pinned
@@ -42,6 +43,7 @@ export default async function afterPack(context, { sign } = {}) {
   const targetArch = platform === "darwin" && arch === "universal" ? "arm64" : arch;
   const staged = context.packager?.projectDir && join(context.packager.projectDir, "resources");
   if (staged && existsSync(staged)) cpSync(staged, resourcesDirFor(context), { recursive: true });
+  stageVoice(resourcesDirFor(context), platform, targetArch);
   // The licenses of what the package carries, GitHub's Copilot runtime among them.
   copyFileSync(new URL("../desktop/THIRD-PARTY-NOTICES.txt", import.meta.url), join(resourcesDirFor(context), "THIRD-PARTY-NOTICES.txt"));
   // The host program is what the app starts (desktop/shell/host-process.mjs). A Mac signs it with the app.

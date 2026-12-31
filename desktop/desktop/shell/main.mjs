@@ -1,3 +1,4 @@
+import { neuService } from "./neu.mjs";
 import { localAsr } from "./tiny-asr.mjs";
 // The desktop app as a shell around the Botkins host (rust/crates/bk-proto/src/shell.rs).
 //
@@ -482,6 +483,14 @@ else {
     session.defaultSession.setPermissionCheckHandler(permissions.check);
 
     // ── the calls of the pages ────────────────────────────────────────────────────────────────
+    const neu = neuService({
+      bin: app.isPackaged ? join(process.resourcesPath, "neutts") : here("../native/neutts/build"),
+      root: join(app.getPath("userData"), "NeuTTS"), dialog, safeStorage,
+    });
+    ipcMain.handle("local-neu", (event, request) => {
+      if (senderOf(event, windows.windows(), windows.urls) !== "main") throw new Error("Only available in the main window.");
+      return neu(event.sender, request);
+    });
     const asr = localAsr(hostBinary(), join(app.getPath("userData"), "TinyASR"));
     ipcMain.handle("tiny-asr", (event, request) => {
       if (senderOf(event, windows.windows(), windows.urls) !== "main") throw new Error("Only available in the main window.");
