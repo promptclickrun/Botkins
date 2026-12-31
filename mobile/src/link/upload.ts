@@ -54,7 +54,7 @@ export async function streamUpload(
     const delay = transferYieldMs({ route, rttMs, pressure });
     if (delay > 0) await pauseTransfer(delay, signal);
     signal?.throwIfAborted();
-    current = nextTransferChunkBytes({ current, route, direction: "upload", rttMs, pressure });
+    current = nextTransferChunkBytes({ current, route, direction: "upload", attachment: true, rttMs, pressure });
     const count = Math.min(current, size - offset);
     const bytes = await source.read(offset, count);
     signal?.throwIfAborted();

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { uploadBatch, withUploadSlot } from "../src/features/chat/uploadQueue";
+import { nextTransferChunkBytes } from "../src/link/relay";
 import { streamUpload } from "../src/link/upload";
 import { phoneModule } from "./render-phone";
 
@@ -64,6 +65,14 @@ test("cancelling a paused upload releases its hold once, and queued work never f
   resume.resolve();
   await active;
   assert.deepEqual([handles, holds], [0, 0]);
+});
+
+test("larger healthy chunks are specific to attachments and still respect pressure and caps", () => {
+  const options = { current: 768 * 1024, route: "relay", direction: "upload", rttMs: 100 } as const;
+  assert.equal(nextTransferChunkBytes(options), 384 * 1024);
+  assert.equal(nextTransferChunkBytes({ ...options, attachment: true }), 768 * 1024);
+  assert.equal(nextTransferChunkBytes({ ...options, attachment: true, pressure: 1 }), 384 * 1024);
+  assert.equal(nextTransferChunkBytes({ ...options, attachment: true, cap: 128 * 1024 }), 128 * 1024);
 });
 
 test("a healthy relay ramps up within the cap and a wrong acknowledgement never advances progress", async () => {
