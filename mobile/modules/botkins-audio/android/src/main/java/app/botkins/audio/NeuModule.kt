@@ -122,7 +122,7 @@ class NeuModule : Module() {
     try {
       check(copy("SHA256SUMS", 128000) == r.getString("digest").lowercase())
       val pins = mutableMapOf(backbone to "03385d49ed39ff33cb560cb996b4d687c2bd504d9f9cc4bc1e829ee6deb7c119",
-        decoder to "d31af4866135af2c3c27a1b40d9ab3f3d0168d39d6fbe5984c50e94244e2586a")
+        decoder to "3d08dd4dc9ba827b15aa14dc6e3f84bf5fee78d72f4e70ceb204090025bdc72d")
       val seen = mutableSetOf<String>()
       File(stage, "SHA256SUMS").forEachLine { line ->
         val fields = line.split(Regex("\\s+"), limit = 2)

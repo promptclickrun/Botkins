@@ -86,3 +86,13 @@ test("refuse a reporting URL even with runtime telemetry disabled", { skip: !pro
   assert.throws(() => execFileSync(exe, ["voice.mtv", "."], { input: "speak\nen\nReference.\nTest.\n" }),
     error => error.status === 4 && error.stdout.length === 0);
 });
+
+test("all native importers pin both files in the shared CPU release", async () => {
+  const manifest = JSON.parse(await readFile(new URL("../../rust/crates/bk-tinyasr/src/neu-assets.json", import.meta.url)));
+  const keys = ["neutts-backbone-q8_0.gguf", "neutts-decoder-q8_0.gguf"];
+  for (const file of ["desktop/desktop/shell/neu.mjs", "mobile/modules/botkins-audio/ios/NeuModule.swift",
+    "mobile/modules/botkins-audio/android/src/main/java/app/botkins/audio/NeuModule.kt"]) {
+    const text = await readFile(new URL("../../" + file, import.meta.url), "utf8");
+    for (const key of keys) assert.ok(text.includes(manifest[key][1]), file + " " + key);
+  }
+});

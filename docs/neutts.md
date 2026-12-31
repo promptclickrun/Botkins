@@ -4,10 +4,12 @@ Open a bot's **Voice → NeuTTS Mini 1** in a native developer build. Existing p
 
 ## Model access
 
-Review the [publisher's model card and individual terms](https://huggingface.co/neuphonic/neutts-mini-1) and [runtime license](../desktop/native/neutts/LICENSE-NeuTTS) first. NeuTTS Open License 1.1 has redistribution conditions and a USD 1 million annual revenue threshold for commercial uses, including the legal entity group. Confirm eligibility and the model's exact terms before distribution. No terms are accepted for you. Botkins does not obtain a token, host the model, or download the weights.
+Review the [publisher's model card and individual terms](https://huggingface.co/neuphonic/neutts-mini-1) and [runtime license](../desktop/native/neutts/LICENSE-NeuTTS) first. NeuTTS Open License 1.1 has redistribution conditions and a USD 1 million annual revenue threshold for commercial uses, including the legal entity group. Confirm eligibility and the model's exact terms before distribution. No terms are accepted for you. Choose **Download options** and tap **Download** to install the CPU files over HTTPS from the [shared release](https://github.com/promptclickrun/bighelp/releases/tag/neutts-mini-1-63e0677-v1). Add Japanese or the voice encoder only if needed. The selection replaces the previous components after verification. The [compiled manifest](../rust/crates/bk-tinyasr/src/neu-assets.json) pins exact sizes and SHA-256 for all 12 data files and seven notices, including the model license, source voice credits, third-party attribution and the combined terms. The published pack.json is never trusted at runtime. No account token, personal recording or telemetry is sent. Cancel stops the transfer. Retry with Download. After installation no network is needed for local inference.
+
+For manual import:
 
 1. If authorized, obtain the original CPU files from the publisher under your own account. Keep the official SHA256SUMS manifest and independently verify its SHA-256 with the publisher's copy for that revision. Do not trust an unverified digest included with a third-party folder.
-2. Use a folder containing SHA256SUMS, neutts-backbone-q8_0.gguf and neutts-decoder-q8_0.gguf. Keep LICENSE and THIRD_PARTY_NOTICES with the files. Include the complete japanese/ directory with its COPY notice for Japanese and neutts-voice-encoder-q8_0.gguf only to create voices. Paste the digest and choose **Import model**. Botkins verifies the manifest, checks the base weights against the [upstream benchmark pins](https://github.com/neuphonic/neutts/blob/dfd1c3c88297c190f69ca6b7f7b3431373a211fa/runtime/bench/device/inputs.sha256) and checks selected data files against the manifest. A newer release with different base hashes requires review and a code change.
+2. Use a folder containing SHA256SUMS, neutts-backbone-q8_0.gguf and neutts-decoder-q8_0.gguf. Keep LICENSE and THIRD_PARTY_NOTICES with the files. Include the complete japanese/ directory with its COPY notice for Japanese and neutts-voice-encoder-q8_0.gguf only to create voices. Paste the digest and choose **Import model**. Botkins verifies the manifest, checks the base weights against the [approved model pins](../rust/crates/bk-tinyasr/src/neu-assets.json) and checks selected data files against the manifest. A newer release with different base hashes requires review and a code change.
 3. Choose a language and preset. All 20 current and 12 legacy entries in the pinned publisher catalog are exposed. [Source and attribution](../desktop/native/neutts/VOICES.md) cover FLEURS, FLoRes, VCTK and Common Voice. Preview with the short synthetic sample. The encoder is unnecessary for presets.
 4. For a custom voice confirm ownership or explicit consent. Import or record 5–8 seconds of clear speech. Android file import currently requires uncompressed 16 kHz mono PCM16 WAV. Android recording also requires the TinyASR module. Install the corresponding TinyASR pack for local transcription or enter the words manually. Correct every word before previewing. **Save and select** stores the representation, exact words, language and name locally under a new ID. Cancel discards the draft. Never impersonate someone or use this feature for deceptive communication.
 
@@ -23,7 +25,7 @@ Use a clean checkout of [neuphonic/neutts at dfd1c3c](https://github.com/neuphon
 
 ## Release handoff
 
-After tests and review, merge the ASR branch first and retarget the voice branch to main, resolving any divergence before merging. Use the repository's release version and tag procedure. A clean, tagged release checkout on the arm64 Mac must build the local helper before packaging. Preserve the exact upstream revision, licenses, attribution and notices. No model files belong in a build directory. The distribution still needs each user's licensed model folder. No commercial hosting or gate acceptance is performed.
+After tests and review, merge the ASR branch first and retarget the voice branch to main, resolving any divergence before merging. Use the repository's release version and tag procedure. A clean, tagged release checkout on the arm64 Mac must build the local helper before packaging. Preserve the exact upstream revision, licenses, attribution and notices. No model files belong in a build directory. Keep model files outside the application and use the opt-in download or licensed manual import. No commercial hosting or gate acceptance is performed.
 
 ```sh
 # From the release checkout with NEUTTS_SRC pointing at pinned dfd1c3c.
@@ -39,6 +41,8 @@ For iOS use a clean checkout with the required Rust targets and Node packages. R
 
 ## Verification
 
+To test the real public download, use an empty scratch directory. From rust/ run `BOTKINS_VOICE_TEST_DIR=$(mktemp -d) cargo test --locked -p bk-tinyasr release_download -- --ignored`. This explicitly downloads about 235 MB and leaves the verified pack under the test directory. Other Rust tests cover damaged, truncated, oversized and interrupted data without network access.
+
 From desktop set NEUTTS_SRC to the upstream checkout and run `node --test test/neu.test.mjs`. For the picker run `node test/neu-picker.mjs` with CHROMIUM, ASR_PACK_DIR and BOTKINS_HOST_BIN as for the TinyASR composer test. These use synthetic input and a silent C API fixture. The Java fixture under mobile/modules/botkins-audio/test exercises the actual JNI bridge linked against the same double. The phone test in voice-scoped-host.test.ts covers cancellation, clearing queued speech and missing models with no host fallback.
 
 For an authorized offline CPU test use revision `63e0677cc343cc022d7ed74c61530c768868de39` in a private directory outside the checkout, with all three GGUF files, Japanese dictionary and publisher notices. Independently verify SHA256SUMS and each artifact first. Set NEUTTS_MODEL to that absolute directory, NEUTTS_DIGEST to the trusted SHA-256 of SHA256SUMS, and NEUTTS_BIN to the absolute desktop/native/neutts/build directory. Disconnect networking after dependencies and the English TinyASR pack are installed. From desktop run:
@@ -52,6 +56,10 @@ The first checks the production pipe, cancellation, all 32 presets, first buffer
 
 Before release, verify the licensed model revision and original publisher terms, build with Xcode and Gradle, exercise folder access and cancellation, test local playback, Talk echo and interruption, Android audio focus, cold startup, offline restart, deletion and folded Duo layout. Measure real first audio, quality, resource use and battery on devices. No model inference or device performance is implied by fixture output.
 
+### Linux source build
+
+Using the published 235,134,578-byte CPU pack with dfd1c3c built with reporting disabled, the production desktop adapter streamed all 32 presets in nine languages. With network socket creation blocked, time to first buffer ranged from 289 to 1,130 ms (median 452 ms), total time from 539 to 1,939 ms. Each run delivered 6 to 12 nonempty PCM buffers. Stop after the first buffer and repeat playback passed. A synthetic 5.405 s Flite sample created a voice in 3,027 ms. Preview and a new service reopening the saved representation both produced 66,720 samples. An additional Chromium picker test exercised the real Release download, Japanese preview without the encoder, local transcript, consent, save, playback and deletion. Set NEUTTS_SHARED_TEST=1 on the real picker test to enable the network download. The tests used disposable storage and synthetic input, without a physical speaker, microphone, personal recordings or a paid provider.
+
 ### Preliminary adapter measurements
 
 An isolated arm64 Mac run at ccff3f91 used the pinned C header, a hash-verified upstream 2.1.0 wheel library, authorized CPU weights and network access denied. One official preset in each of nine languages produced nonzero 24 kHz mono PCM16. First PCM took 134–257 ms and total synthesis took 207–351 ms. Cancellation took 2 ms after the first 480 samples. A synthetic 5.39 s macOS Samantha reference produced a 135,668-byte representation in 1,513 ms. A new process reopened it and generated 39,840 samples with first PCM at 184 ms.
@@ -60,7 +68,7 @@ These timings predate the reporting URL check. That wheel advertises a reporting
 
 ### Isolated native check
 
-Use a fresh checkout on an arm64 Mac with the repo's Xcode, simulator runtimes, CocoaPods, CMake, Rustup, Node 24, Python with Pillow and numpy, and ffmpeg with Flite. The script builds a Release simulator app. On GitHub Actions only, it also installs and launches it on a disposable iPhone simulator. Run sequentially after any other simulator session. Use a separate test simulator with a synthetic input device and demo chat only. Do not grant the app access to a personal microphone or pair a real account.
+Use a fresh checkout on an arm64 Mac with Xcode 27 or newer (required for the existing folding phone UI), simulator runtimes, CocoaPods, CMake, Rustup, Node 24, Python with Pillow and numpy, and ffmpeg with Flite. The script builds a Release simulator app. On GitHub Actions only, it also installs and launches it on a disposable iPhone simulator. Run sequentially after any other simulator session. Use a separate test simulator with a synthetic input device and demo chat only. Do not grant the app access to a personal microphone or pair a real account.
 
 ```sh
 work=$(mktemp -d)

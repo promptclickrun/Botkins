@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 
@@ -8,11 +10,15 @@ export function localAsr(binary, directory) {
     const { op, id } = request;
     const line = JSON.stringify(request);
     if (!Number.isSafeInteger(id) || line.length >= 50000) throw new Error("Invalid request");
+    if (op === "neuProgress") {
+      if (active?.id !== id || active.sender !== sender) return {};
+      return { received: Number(await readFile(join(directory, "voice-progress"), "utf8").catch(() => "0")) };
+    }
     if (op === "cancel" || op === "abort") {
       if (active?.id === id && active.sender === sender) active.close();
       return {};
     }
-    if (!active && ["install", "check", "remove", "open"].includes(op)) {
+    if (!active && ["neuInfo", "neuDownload", "install", "check", "remove", "open"].includes(op)) {
       const child = spawn(binary, ["tiny-asr", directory], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
       const reader = createInterface({ input: child.stdout });
       const close = () => {
@@ -39,7 +45,7 @@ export function localAsr(binary, directory) {
     const session = active;
     if (!session || session.id !== id || session.sender !== sender || session.reply) return { error: true };
     clearTimeout(session.timer);
-    session.timer = setTimeout(session.close, op === "install" ? 310000 : 30000);
+    session.timer = setTimeout(session.close, op === "neuDownload" ? 900000 : op === "install" ? 310000 : 30000);
     const result = await new Promise(resolve => {
       session.reply = resolve;
       session.child.stdin.write(line + "\n");

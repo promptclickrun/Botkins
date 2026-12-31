@@ -2,7 +2,7 @@ import { Alert, AppState, Platform } from "react-native";
 import { useEffect, useRef, useState } from "react";
 import { Field, Group, More, Row } from "@/ui";
 import { neuLanguages, presets, sample } from "../../../../../desktop/src/shared/neuVoices";
-import { Capture } from "../../../../../desktop/src/shared/tinyAsr";
+import { Capture, neuBytes, neuPacks, downloadNeu } from "../../../../../desktop/src/shared/tinyAsr";
 import { Choice } from "./shared";
 import { setPhoneVoice, usePhoneVoice } from "../prefs";
 import { audioModule, duplexAudio, fileSystemModule } from "../native";
@@ -13,6 +13,8 @@ import { stopSpeech } from "../tts";
 export function NeuPicker({ bot }: { bot: string }) {
   const selected = usePhoneVoice(s => s.synthetic?.[bot] ?? "");
   const [lang, language] = useState("en");
+  const [pack, selectPack] = useState("base");
+  const [size, setSize] = useState(0);
   const [status, update] = useState<Status>();
   const [message, note] = useState("");
   const [digest, hash] = useState("");
@@ -33,7 +35,7 @@ export function NeuPicker({ bot }: { bot: string }) {
     stop.current?.();
     stop.current = undefined;
     audio.current = [];
-    working(false); mic(false); edit(""); rename(""); review(false); attest(false);
+    note(""); working(false); mic(false); edit(""); rename(""); review(false); attest(false);
   }
   useEffect(() => {
     if (!native) return;
@@ -41,6 +43,26 @@ export function NeuPicker({ bot }: { bot: string }) {
     const sub = AppState.addEventListener("change", state => { if (state === "background") cancel(); });
     return () => { sub.remove(); cancel(); };
   }, [!!native]);
+  const transfer = tinyModule() ? bridge : undefined;
+  useEffect(() => {
+    let live = true;
+    setSize(0);
+    if (transfer && status) void neuBytes(transfer, pack).then(bytes => { if (live) setSize(bytes); }).catch(() => {});
+    return () => { live = false; };
+  }, [transfer, pack, !!status]);
+  async function download(valid: () => boolean) {
+    if (!transfer || !size) return;
+    const job = downloadNeu(transfer, pack, size, note);
+    stop.current = job.cancel;
+    try {
+      await job.done;
+      if (valid()) await refresh();
+    } catch {
+      if (valid()) note("Download failed. Check your connection and storage, then retry.");
+    }
+  }
+  const label = "Download " + Math.ceil(size / 1000000) + " MB";
+  const terms = "From Bighelp on GitHub under the NeuTTS Open License 1.1. Review the commercial limits. Replaces the installed pack with the selected components.";
   function choose(id: string) {
     stopSpeech();
     setPhoneVoice({ synthetic: { ...usePhoneVoice.getState().synthetic, [bot]: id } });
@@ -106,7 +128,11 @@ export function NeuPicker({ bot }: { bot: string }) {
     <Group>
       <Row title={selected ? own?.name ?? stock?.id ?? "Voice unavailable" : "Off"} subtitle={message || "Only on this phone. Overrides reading for this bot. Never impersonate anyone or mislead listeners."} />
       {!!selected && <Row title="Use configured provider" disabled={busy} onPress={() => choose("")} />}
-      <Row title="Licensed model folder" subtitle="Review Open License 1.1 and its commercial limits. Get your own neuphonic/neutts-mini-1 files on Hugging Face. Include SHA256SUMS, both base files, the dictionary for Japanese and the encoder only for creating voices." />
+      {size > 0 && <>
+        <Choice title="Download options" subtitle={terms} value={pack} disabled={busy} options={neuPacks} onChange={selectPack} />
+        <Row title={label} disabled={busy} onPress={() => run(download)} />
+      </>}
+      <Row title="Manual import" subtitle="Review Open License 1.1 and its commercial limits. Get your own neuphonic/neutts-mini-1 files on Hugging Face. Include SHA256SUMS, both base files, the dictionary for Japanese and the encoder only for creating voices." />
       <Field label="Trusted SHA-256 of SHA256SUMS" value={digest} onChangeText={hash} autoCapitalize="none" autoCorrect={false} />
       <Row title="Import model" disabled={busy || !/^[a-f0-9]{64}$/i.test(digest)} onPress={() => run(async valid => {
         const folder = await fileSystemModule()!.Directory.pickDirectoryAsync();

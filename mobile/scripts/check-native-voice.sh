@@ -28,7 +28,7 @@ if [[ "$platform" == ios ]]; then
   node_modules/.bin/expo prebuild --platform ios --no-install
   (cd ios && pod install)
   out=${VOICE_DERIVED_DATA:-$(mktemp -d)}
-  xcodebuild -workspace ios/Botkins.xcworkspace -scheme Botkins -configuration Release \
+  xcodebuild -quiet -workspace ios/Botkins.xcworkspace -scheme Botkins -configuration Release \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath "$out" \
     -jobs 2 ONLY_ACTIVE_ARCH=YES ARCHS=arm64 CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
   app="$out/Build/Products/Release-iphonesimulator/Botkins.app"

@@ -1,4 +1,5 @@
 //! One recognizer per capturing device. No Link methods and no network in the audio path.
+mod neu;
 mod pack;
 use anyhow::{Result, ensure};
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -85,12 +86,22 @@ fn request(root: &Path, msg: Value) -> Result<Value> {
     let op = msg["op"].as_str().unwrap_or_default();
     let lang = msg["lang"].as_str().unwrap_or("en");
     let id = msg["id"].as_u64().unwrap_or_default();
+    if op == "neuInfo" {
+        return Ok(neu::info(&msg));
+    }
+    if op == "neuProgress" {
+        return Ok(json!({"received":neu::RECEIVED.load(Ordering::Relaxed)}));
+    }
     if op == "abort" {
         pack::CANCEL.store(id, Ordering::Relaxed);
         return Ok(json!({}));
     }
     let mut slot = ACTIVE.lock().map_err(|_| anyhow::anyhow!("Recognizer stopped"))?;
     match op {
+        "neuDownload" => {
+            ensure!(slot.is_none() && root.file_name().is_some_and(|n| n == "TinyASR"));
+            neu::download(root, &msg, id)?;
+        }
         "install" | "remove" | "open" | "check" => {
             ensure!(slot.is_none(), "In use");
             match op {

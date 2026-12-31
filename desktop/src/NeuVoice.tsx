@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { neuLanguages, presets, sample } from "./shared/neuVoices";
-import { Capture } from "./shared/tinyAsr";
+import { Capture, neuBytes, neuPacks, downloadNeu } from "./shared/tinyAsr";
 import { neuKey, previewNeu, stopReading, type NeuStatus } from "./voice";
 import { More } from "./SettingsRows";
 
@@ -16,6 +16,8 @@ async function mono(file: Blob) {
 }
 
 export function NeuVoice({ botId }: { botId: string }) {
+  const [pack, selectPack] = useState("base");
+  const [size, setSize] = useState(0);
   const [status, update] = useState<NeuStatus>();
   const [selected, setSelected] = useState(() => localStorage.getItem(neuKey(botId)) || "");
   const [lang, setLang] = useState("en");
@@ -51,6 +53,26 @@ export function NeuVoice({ botId }: { botId: string }) {
     document.addEventListener("visibilitychange", hide);
     return () => { document.removeEventListener("visibilitychange", hide); reset(); };
   }, [botId]);
+  const transfer = window.tinyAsr;
+  useEffect(() => {
+    let live = true;
+    setSize(0);
+    if (transfer && status) void neuBytes(transfer, pack).then(bytes => { if (live) setSize(bytes); }).catch(() => {});
+    return () => { live = false; };
+  }, [transfer, pack, !!status]);
+  async function download(valid: () => boolean) {
+    if (!transfer || !size) return;
+    const job = downloadNeu(transfer, pack, size, note);
+    stop.current = job.cancel;
+    try {
+      await job.done;
+      if (valid()) await refresh();
+    } catch {
+      if (valid()) note("Download failed. Check your connection and storage, then retry.");
+    }
+  }
+  const label = "Download " + Math.ceil(size / 1000000) + " MB";
+  const terms = "From Bighelp on GitHub under the NeuTTS Open License 1.1. Review the commercial limits. Replaces the installed pack with the selected components.";
   function choose(id: string) {
     stopReading();
     if (id) localStorage.setItem(neuKey(botId), id);
@@ -114,7 +136,14 @@ export function NeuVoice({ botId }: { botId: string }) {
   const current = voice?.name ?? (selected && !selected.startsWith("preset:") ? "Voice unavailable" : selected.replace("preset:", ""));
   return <More label="NeuTTS Mini 1 · synthetic voice" value={current || "Off"}>
     <small>Only on this computer. Overrides reading for this bot. Never use synthetic voices to impersonate someone or mislead others.</small>
-    <p>Obtain your own licensed files from neuphonic/neutts-mini-1 on Hugging Face. Review Open License 1.1 and its commercial limits. Choose the folder with SHA256SUMS and the GGUF files. Include the encoder only to create voices and the dictionary for Japanese.</p>
+    {size > 0 && <>
+      <small>{terms}</small>
+      <label>Download options<select value={pack} disabled={busy} onChange={event => selectPack(event.target.value)}>
+        {neuPacks.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+      </select></label>
+      <button type="button" disabled={busy} onClick={() => run(download)}>{label}</button>
+    </>}
+    <p>For manual import, obtain your own licensed files from neuphonic/neutts-mini-1 on Hugging Face. Review Open License 1.1 and its commercial limits. Choose the folder with SHA256SUMS and the GGUF files. Include the encoder only to create voices and the dictionary for Japanese.</p>
     <label>Trusted SHA-256 of the official SHA256SUMS file
       <input value={digest} onChange={e => setDigest(e.target.value.trim())} />
     </label>

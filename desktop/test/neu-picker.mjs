@@ -19,12 +19,17 @@ import { neuService } from "../desktop/shell/neu.mjs";
 import { mkdirSync, writeFileSync, cpSync } from "node:fs";
 const src = process.env.NEUTTS_SRC;
 const model = process.env.NEUTTS_MODEL;
+// Opt-in network integration only. The public release is fetched by the native
+// adapter into disposable app data. Keep synthetic ASR input on a separate pipe.
+const fromRelease = process.env.NEUTTS_SHARED_TEST === "1";
+const packs = fromRelease && localAsr(hostBinary(), join(temp, "TinyASR"));
 const bin = process.env.NEUTTS_BIN;
 const digest = process.env.NEUTTS_DIGEST;
 const base = join(temp, "base");
 if (model || bin || digest) assert.ok(model && bin && digest, "Set all three licensed-model test variables");
+if (fromRelease) assert.ok(model, "Set the real runtime and model variables first");
 let selected = base;
-const neu = neuService({ bin: bin || temp, root: temp,
+const neu = neuService({ bin: bin || temp, root: fromRelease ? join(temp, "NeuTTS") : temp,
   dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: [selected] }) },
   safeStorage: {
   isEncryptionAvailable: () => true, encryptString: text => Buffer.from(text), decryptString: bytes => bytes.toString(),
@@ -64,7 +69,22 @@ try {
   page.on("pageerror", error => console.error(error.message));
   await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: "<body></body>" }));
   await page.goto("https://composer.test");
-  await page.exposeFunction("tinyAsr", request => asr(sender, request));
+  let cancelled, attempts = 0;
+  await page.exposeFunction("tinyAsr", request => {
+    if (packs && (request.op.startsWith("neu") || request.op === "abort")) return packs(sender, request);
+    if (!model) {
+      if (request.op === "neuInfo") return { bytes: request.japanese ? 4000000 : 2000000 };
+      if (request.op === "neuDownload") {
+        assert.equal(request.japanese, true);
+        assert.equal(request.encoder, false);
+        if (++attempts === 1) return new Promise(resolve => { cancelled = () => resolve({ error: true }); });
+        return { error: true };
+      }
+      if (request.op === "neuProgress") return { received: 2000000 };
+      if (request.op === "abort" && cancelled) { cancelled(); cancelled = null; return {}; }
+    }
+    return asr(sender, request);
+  });
   await page.exposeFunction("requestNeu", async request => {
     if (request.pcm) request.pcm = Uint8Array.from(request.pcm);
     const result = await neu(sender, request);
@@ -89,16 +109,30 @@ try {
     selected = folder;
     await page.getByLabel(/Trusted SHA-256/).fill(digest);
     await click("Import model");
-    await page.getByLabel("Language").waitFor();
+    await page.getByRole("combobox", { name: "Language", exact: true }).waitFor();
   }
   if (model) await install(base);
+  else {
+    await page.getByLabel("Download options").selectOption("base-ja");
+    await click("Download 4 MB");
+    await page.getByText("Downloading 50%").waitFor();
+    await click("Cancel and start over");
+    await click("Download 4 MB");
+    await page.getByText(/Download failed/).waitFor();
+    assert.equal(attempts, 2);
+  }
   assert.equal(await page.getByRole("checkbox").count(), 0);
-  await page.getByLabel("Language").selectOption("ja");
+  await page.getByRole("combobox", { name: "Language", exact: true }).selectOption("ja");
   await page.getByLabel("Built-in voices").selectOption("preset:haruka");
   await click("Preview synthetic voice");
-  await page.getByLabel("Language").selectOption("en");
+  await page.getByRole("combobox", { name: "Language", exact: true }).selectOption("en");
   assert.equal(await page.getByRole("status").textContent(), "");
-  if (model) {
+  if (fromRelease) {
+    await page.getByLabel("Download options").selectOption("base-ja-encoder");
+    await click("Download 236 MB");
+    await page.getByText("Model verified and installed.").waitFor({ timeout: 650000 });
+    await page.getByRole("checkbox").waitFor();
+  } else if (model) {
     await install(model);
     await page.getByRole("checkbox").waitFor();
   } else writeFileSync(join(temp, "model/neutts-voice-encoder-q8_0.gguf"), "");

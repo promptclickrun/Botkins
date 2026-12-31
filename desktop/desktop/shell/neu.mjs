@@ -6,11 +6,11 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 
 const base = ["neutts-backbone-q8_0.gguf", "neutts-decoder-q8_0.gguf"];
-// Public runtime/bench/device/inputs.sha256 at dfd1c3c. Optional data
+// Approved CPU release 63e0677, mirrored in bk-tinyasr/src/neu-assets.json. Optional data
 // (encoder and dictionary) needs the independently trusted manifest.
 const baseHashes = [
   "03385d49ed39ff33cb560cb996b4d687c2bd504d9f9cc4bc1e829ee6deb7c119",
-  "d31af4866135af2c3c27a1b40d9ab3f3d0168d39d6fbe5984c50e94244e2586a",
+  "3d08dd4dc9ba827b15aa14dc6e3f84bf5fee78d72f4e70ceb204090025bdc72d",
 ];
 const encoder = "neutts-voice-encoder-q8_0.gguf";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");

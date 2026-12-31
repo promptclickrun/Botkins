@@ -6,8 +6,8 @@ export function languageName(tag: string) {
   try { name = new Intl.DisplayNames(["en"], { type: "language" }).of(base) || name; } catch { /* older Hermes */ }
   return qualifier.length ? name + " (" + qualifier.join("-") + ")" : name;
 }
-export type AsrRequest = { op: "open" | "push" | "finish" | "cancel" | "check" | "install" | "remove" | "abort"; id: number; lang?: string; pcm?: string };
-export type AsrResponse = { text?: string; error?: boolean; installed?: boolean; endpoint?: boolean };
+export type AsrRequest = { op: "open" | "push" | "finish" | "cancel" | "check" | "install" | "remove" | "abort" | "neuInfo" | "neuDownload" | "neuProgress"; encoder?: boolean; japanese?: boolean; id: number; lang?: string; pcm?: string };
+export type AsrResponse = { bytes?: number; received?: number; text?: string; error?: boolean; installed?: boolean; endpoint?: boolean };
 export type Bridge = (request: AsrRequest) => Promise<AsrResponse>;
 let sequence = Date.now();
 export const asrId = () => ++sequence;
@@ -67,4 +67,35 @@ export class Capture {
     this.closed = this.cancelled = true;
     await this.bridge({ op: "cancel", id: this.id }).catch(() => {});
   }
+}
+
+// Native code owns all download URLs, paths and hashes. Only these subsets
+// are selectable. No remote manifest or inference token is needed.
+export const neuPacks = [
+  { value: "base", label: "Presets" },
+  { value: "base-ja", label: "Presets and Japanese" },
+  { value: "base-encoder", label: "Presets and voice creation" },
+  { value: "base-ja-encoder", label: "All languages and voice creation" },
+];
+const components = (value: string) => ({ encoder: value.includes("-encoder"), japanese: value.includes("-ja") });
+export async function neuBytes(bridge: Bridge, value: string) {
+  const result = await bridge({ op: "neuInfo", id: asrId(), ...components(value) });
+  return result.bytes ?? 0;
+}
+export function downloadNeu(bridge: Bridge, value: string, size: number, note: (text: string) => void) {
+  const id = asrId();
+  let closed = false;
+  const progress = () => void bridge({ op: "neuProgress", id }).then(({ received }) => {
+    if (!closed && received != null) note("Downloading " + Math.min(100, Math.floor(100 * received / size)) + "%");
+  }).catch(() => {});
+  note("Downloading…");
+  const timer = setInterval(progress, 350);
+  const done = checked(bridge, { op: "neuDownload", id, ...components(value) }).then(() => {
+    if (!closed) note("Model verified and installed.");
+  }).finally(() => { closed = true; clearInterval(timer); });
+  return { done, cancel() {
+    if (!closed) void bridge({ op: "abort", id }).catch(() => {});
+    closed = true;
+    clearInterval(timer);
+  } };
 }

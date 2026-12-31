@@ -127,7 +127,7 @@ private final class NeuWorker {
     try fm.createDirectory(at: stage.appendingPathComponent("japanese"), withIntermediateDirectories: true)
     var left = 260 << 20
     var pins = [backbone: "03385d49ed39ff33cb560cb996b4d687c2bd504d9f9cc4bc1e829ee6deb7c119",
-                decoder: "d31af4866135af2c3c27a1b40d9ab3f3d0168d39d6fbe5984c50e94244e2586a"]
+                decoder: "3d08dd4dc9ba827b15aa14dc6e3f84bf5fee78d72f4e70ceb204090025bdc72d"]
     var seen = Set<String>()
     for line in String(decoding: sums, as: UTF8.self).split(separator: "\n") {
       let fields = line.split(whereSeparator: { $0.isWhitespace })
