@@ -18,13 +18,12 @@ pub const VAD: &str = "silero_vad.onnx.gz";
 pub static CANCEL: AtomicU64 = AtomicU64::new(0);
 static FILES: LazyLock<BTreeMap<String, (u64, String)>> = LazyLock::new(|| serde_json::from_str(include_str!("packs.json")).unwrap());
 
+static LANGUAGES: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| serde_json::from_str(include_str!("languages.json")).unwrap());
+
 pub fn model(lang: &str) -> Result<&'static str> {
-    ensure!(!lang.is_empty());
-    FILES
-        .keys()
-        .find(|name| name.strip_suffix(".tzf.gz").is_some_and(|stem| stem.split('-').any(|v| v == lang)))
-        .map(String::as_str)
-        .ok_or_else(|| anyhow::anyhow!("Unsupported language"))
+    // Keep the short Chinese code used by existing preferences and voice imports.
+    let key = if lang == "zh" { "zh-Hans" } else { lang };
+    LANGUAGES.get(key).map(String::as_str).ok_or_else(|| anyhow::anyhow!("Unsupported language"))
 }
 
 fn verify(bytes: &[u8], name: &str) -> Result<()> {
@@ -117,6 +116,29 @@ fn ensure_active(id: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn catalog() {
+        assert_eq!(LANGUAGES.len(), 94);
+        assert!(LANGUAGES.values().all(|file| FILES.contains_key(file)));
+        assert_eq!(model("zh").unwrap(), model("zh-Hant").unwrap());
+        assert_eq!(model("ar-Levantine").unwrap(), "ar.tzf.gz");
+        assert_eq!(model("fa").unwrap(), "fa.tzf.gz");
+    }
+
+    #[test]
+    #[ignore = "Requires an existing upstream model checkout. Never downloads."]
+    fn cached_languages() {
+        let dir = std::path::PathBuf::from(std::env::var_os("TINYASR_MODELS").unwrap());
+        let vad = load(&dir, VAD).unwrap();
+        for name in FILES.keys().filter(|name| name.ends_with(".tzf.gz")) {
+            let asr = load(&dir, name).unwrap();
+            let models = tinyasr::Models::load(tinyasr::Files { asr: &asr, vad: &vad }).unwrap();
+            for (lang, _) in LANGUAGES.iter().filter(|(_, pack)| *pack == name) {
+                assert!(tinyasr::Session::new(&models, lang, Default::default()).is_ok(), "{name}: {lang} {:?}", models.langs());
+            }
+        }
+    }
+
     #[test]
     fn paths_and_digests() {
         assert!(model("../en").is_err());

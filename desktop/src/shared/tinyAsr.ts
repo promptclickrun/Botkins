@@ -1,4 +1,11 @@
-export const languages = ["en", "es", "it", "pt", "fr", "de", "ru", "uk", "ar", "ja", "ko", "zh", "hi", "tr", "nl", "pl", "sv", "vi", "th", "he", "fi", "id"];
+// TinyASR c2e03f2, web/index.html. The native manifest test checks this list.
+export const languages = ["en", "ru", "uk", "es", "it", "pt", "uz-Latn", "uz-Latin-Russian", "uz-Cyrl", "fa", "km", "ar", "ar-EG", "ar-Levantine", "ar-Gulf", "ar-IQ", "ar-MA", "ar-DZ", "ar-TN", "ar-LY", "ar-SD", "ar-YE", "ar-MR", "id", "ms", "fr", "de", "zh-Hans", "zh-Hant", "tr", "az", "hi", "hi-Deva", "mr", "mr-Deva", "ur", "pl", "cs", "sk", "bg", "sr", "sr_latn", "hr", "bs", "sl", "mk", "ko", "vi", "nl", "sv", "no-Bokmål", "no-Nynorsk", "da", "is", "af", "ja", "ja-Hira", "ja-Kana", "he", "kk", "ky", "th", "lo", "my", "gu", "bn", "pa", "si", "or", "as", "ta", "te", "kn", "ml", "hu", "fi", "et", "ro", "sq", "el", "ka", "hy", "yue", "lt", "lv", "ku-Kurmanji", "ku-Sorani", "tt", "ba", "mn", "tg", "tk", "am", "be"];
+export function languageName(tag: string) {
+  const [base, ...qualifier] = tag.split(/[-_]/);
+  let name = base.toUpperCase();
+  try { name = new Intl.DisplayNames(["en"], { type: "language" }).of(base) || name; } catch { /* older Hermes */ }
+  return qualifier.length ? name + " (" + qualifier.join("-") + ")" : name;
+}
 export type AsrRequest = { op: "open" | "push" | "finish" | "cancel" | "check" | "install" | "remove" | "abort"; id: number; lang?: string; pcm?: string };
 export type AsrResponse = { text?: string; error?: boolean; installed?: boolean; endpoint?: boolean };
 export type Bridge = (request: AsrRequest) => Promise<AsrResponse>;

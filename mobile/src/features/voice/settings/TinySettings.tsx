@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert } from "react-native";
 import { Group, Row } from "@/ui";
-import { asrId, checked, languages } from "../../../../../desktop/src/shared/tinyAsr";
+import { asrId, checked, languageName, languages } from "../../../../../desktop/src/shared/tinyAsr";
 import { setPhoneVoice, usePhoneVoice } from "../prefs";
 import { bridge, tinyModule } from "../tinyAsr";
 import { Choice } from "./shared";
 
 export default function TinySettings() {
   const selected = usePhoneVoice(p => p.tiny);
-  const [lang, change] = useState(selected || "en");
+  const [lang, change] = useState(selected === "zh" ? "zh-Hans" : selected || "en");
   const [note, show] = useState("");
   const [busy, setBusy] = useState(false);
   const job = useRef(0);
@@ -34,7 +34,7 @@ export default function TinySettings() {
   if (!tinyModule()) return selected ? <Group><Row title="Turn off TinyASR" subtitle="Unavailable in this build" onPress={() => setPhoneVoice({ tiny: "" })} /></Group> : null;
   return <Group>
     <Choice title="TinyASR" subtitle="Overrides dictation and Talk on this phone. Audio stays here. One pack at a time, up to 42 MB."
-      disabled={busy} value={lang} options={languages.map(value => ({ value, label: value.toUpperCase() }))} onChange={change} />
+      disabled={busy} value={lang} options={languages.map(value => ({ value, label: languageName(value) }))} onChange={change} />
     <Row title={busy ? "Cancel" : "Download or use"} subtitle={note || (selected ? "Using TinyASR (" + selected + ")" : "Using the usual provider")}
       onPress={busy ? cancel : () => void run("install")} />
     {!busy && !!selected && <Row title="Turn off TinyASR" onPress={() => setPhoneVoice({ tiny: "" })} />}

@@ -21,7 +21,7 @@ export class TinyMic {
   private capture: Capture;
   private closed = false;
 
-  constructor(private lang: string, preview: (text: string) => void, private failed: () => void) {
+  constructor(private lang: string, preview: (text: string, endpoint: boolean) => void, private failed: () => void) {
     this.capture = new Capture(window.tinyAsr!, preview, failed);
   }
 
@@ -36,20 +36,21 @@ export class TinyMic {
     this.stream = stream;
     stream.getTracks().forEach(track => track.onended = this.failed);
     const ctx = this.ctx = new AudioContext({ sampleRate: 16000 });
-    const node = ctx.createScriptProcessor(2048, 1, 1);
-    node.onaudioprocess = event => {
-      const samples = event.inputBuffer.getChannelData(0);
-      const bytes = new DataView(new ArrayBuffer(samples.length * 2));
+    await ctx.audioWorklet.addModule(new URL("./pcm-capture.js", document.baseURI).href);
+    if (this.closed) return;
+    const node = new AudioWorkletNode(ctx, "botkins-pcm-capture", { processorOptions: { rate: 16000 } });
+    node.onprocessorerror = this.failed;
+    node.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
+      if (this.closed) return;
       let peak = 0;
-      samples.forEach((sample, i) => {
-        peak = Math.max(peak, Math.abs(sample));
-        bytes.setInt16(i * 2, Math.max(-32768, Math.min(32767, sample * 32768)), true);
-      });
-      this.volume = peak;
-      this.capture.push(btoa(String.fromCharCode(...new Uint8Array(bytes.buffer))));
+      for (const sample of new Int16Array(event.data)) peak = Math.max(peak, Math.abs(sample));
+      this.volume = peak / 32768;
+      this.capture.push(btoa(String.fromCharCode(...new Uint8Array(event.data))));
     };
     ctx.createMediaStreamSource(stream).connect(node);
-    node.connect(ctx.destination);
+    const quiet = ctx.createGain();
+    quiet.gain.value = 0;
+    node.connect(quiet).connect(ctx.destination);
     this.timer = setTimeout(this.failed, 100000);
     await ctx.resume();
   }
