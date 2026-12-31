@@ -26,3 +26,25 @@ Use a clean checkout of [neuphonic/neutts at dfd1c3c](https://github.com/neuphon
 From desktop set NEUTTS_SRC to the upstream checkout and run `node --test test/neu.test.mjs`. For the picker run `node test/neu-picker.mjs` with CHROMIUM, ASR_PACK_DIR and BOTKINS_HOST_BIN as for the TinyASR composer test. These use synthetic input and a silent C API fixture. The Java fixture under mobile/modules/botkins-audio/test exercises the actual JNI bridge linked against the same double. The phone test in voice-scoped-host.test.ts covers cancellation, clearing queued speech and missing models with no host fallback.
 
 Before release, verify the licensed model revision and original publisher terms, build with Xcode and Gradle, exercise folder access and cancellation, test local playback, Talk echo and interruption, Android audio focus, cold startup, offline restart, deletion and folded Duo layout. Measure real first audio, quality, resource use and battery on devices. No model inference or device performance is implied by fixture output.
+
+### Isolated native check
+
+Use a fresh checkout on an arm64 Mac with the repo's Xcode, simulator runtimes, CocoaPods, CMake, Rustup, Node 24, Python with Pillow and numpy, and ffmpeg with Flite. The script lists simulators and builds only. Run sequentially after any other simulator session. Use a separate test simulator with a synthetic input device and demo chat only. Do not grant the app access to a personal microphone or pair a real account.
+
+```sh
+work=$(mktemp -d)
+git clone --no-checkout https://github.com/neuphonic/neutts.git "$work/neutts"
+git -C "$work/neutts" checkout --detach dfd1c3c88297c190f69ca6b7f7b3431373a211fa
+export VOICE_DERIVED_DATA="$work/build"
+mobile/scripts/check-native-voice.sh ios "$work/neutts"
+ffmpeg -f lavfi -i "flite=text='the quick brown fox jumps over the lazy dog':voice=slt" -af 'adelay=700:all=1,apad=pad_dur=5' -ar 16000 -ac 1 -c:a pcm_s16le "$work/reference.wav"
+cd mobile
+node --import tsx --test --test-concurrency=2 tests/voice-mid-turn.test.ts tests/voice-scoped-host.test.ts tests/chat-call.test.ts tests/duo-layout.test.ts tests/duo-chat-continuity.test.ts
+# Set DUO_UDID to the isolated, booted iPhone Duo shown by simctl.
+xcrun simctl install "$DUO_UDID" "$VOICE_DERIVED_DATA/Build/Products/Debug-iphonesimulator/Botkins.app"
+node_modules/.bin/expo start --offline --port 8081
+```
+
+In another shell, launch with `xcrun simctl launch "$DUO_UDID" app.botkins.mobile`. With only that simulator selected, use `agent-device fold closed`, `agent-device fold half-open` and `agent-device fold open` in both orientations. Check that Dictation retains its preview across folds, Done inserts once, Cancel leaves the draft untouched, and navigating away or backgrounding ends capture. With Live off, use the chat call button. Verify one user turn after silence and no feedback while the reply plays. Interrupt and repeat with Read interim messages aloud off and on. Verify the bot picker and language menu fit the cover. Only with lawfully available model files, test a stock voice before adding the encoder and then import the synthetic WAV. Keep every test on the demo account.
+
+For Android with the SDK, NDK r28+, JDK and cargo-ndk, use `mobile/scripts/check-native-voice.sh android "$work/neutts"` from the repository root in another disposable checkout. The debug build targets x86_64. No production release command is required.

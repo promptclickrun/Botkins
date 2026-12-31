@@ -175,7 +175,7 @@ export function neuService({ bin, root, dialog, safeStorage }) {
       let voice;
       if (op === "create") {
         draft = undefined;
-        check(protectedStorage() && data.consent === true && data.pcm instanceof Uint8Array && data.pcm.length >= 64000 && data.pcm.length <= 384000);
+        check(existsSync(join(model, encoder)) && protectedStorage() && data.consent === true && data.pcm instanceof Uint8Array && data.pcm.length >= 64000 && data.pcm.length <= 384000);
         check(/^[a-z]{2}$/.test(data.language));
         voice = { transcript: clean(data.transcript, 800), language: data.language };
       } else if (data.voice.startsWith("preset:")) {

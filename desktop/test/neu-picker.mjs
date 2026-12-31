@@ -26,7 +26,7 @@ try {
   execFileSync("c++", ["-std=c++20", "-I" + join(src, "runtime/include"), "native/neutts/voice.cpp", "native/neutts/fixture.cpp", "-o", join(temp, "botkins-neutts")]);
   mkdirSync(join(temp, "model"));
   mkdirSync(join(temp, "voices"));
-  for (const key of ["verified.json", "neutts-voice-encoder-q8_0.gguf"]) writeFileSync(join(temp, "model", key), "");
+  writeFileSync(join(temp, "model/verified.json"), "");
   cpSync(join(src, "neutts/voices/voices.json"), join(temp, "voices/voices.json"));
   execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "flite=text='the quick brown fox jumps over the lazy dog':voice=slt", "-af", "adelay=700:all=1,apad=pad_dur=1", "-ar", "48000", wav]);
   const { outputFiles } = await build({
@@ -55,22 +55,30 @@ try {
     const result = await neu(sender, request);
     return result instanceof Uint8Array ? Array.from(result) : result;
   });
-  await page.evaluate(() => {
-    window.botkins = {};
-    window.neu = async request => {
-      if (request.pcm) request.pcm = Array.from(request.pcm);
-      const result = await window.requestNeu(request);
-      return Array.isArray(result) ? Uint8Array.from(result) : result;
-    };
-  });
-  await page.addScriptTag({ content: outputFiles[0].text });
+  async function mount() {
+    await page.evaluate(() => {
+      window.botkins = {};
+      window.neu = async request => {
+        if (request.pcm) request.pcm = Array.from(request.pcm);
+        const result = await window.requestNeu(request);
+        return Array.isArray(result) ? Uint8Array.from(result) : result;
+      };
+    });
+    await page.addScriptTag({ content: outputFiles[0].text });
+    await page.locator("summary").click();
+  }
+  await mount();
   page.setDefaultTimeout(12000);
   const click = name => page.getByRole("button", { name, exact: true }).click();
-  await page.locator("summary").click();
+  assert.equal(await page.getByRole("checkbox").count(), 0);
   await page.getByLabel("Language").selectOption("ja");
   await page.getByLabel("Built-in voices").selectOption("preset:haruka");
   await click("Preview synthetic voice");
   await page.getByLabel("Language").selectOption("en");
+  assert.equal(await page.getByRole("status").textContent(), "");
+  writeFileSync(join(temp, "model/neutts-voice-encoder-q8_0.gguf"), "");
+  await page.reload();
+  await mount();
   assert.equal(await page.locator("input[type=file]").count(), 0);
   await page.getByRole("checkbox").check();
   await page.getByLabel("Import voice recording").setInputFiles(wav);
@@ -84,7 +92,7 @@ try {
   await click("Delete");
   await page.getByText("Delete", { exact: true }).waitFor({ state: "detached" });
   await click("Use configured provider");
-  console.log("Preset, consent, synthetic WAV import, local ASR, preview, save, playback and deletion passed");
+  console.log("Preset without encoder, consent, synthetic WAV import, local ASR, preview, save, playback and deletion passed");
 } finally {
   sender.emit("destroyed");
   await browser?.close();

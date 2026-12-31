@@ -52,12 +52,14 @@ test("native pipe streams before EOF, gates saving and removes previews", { skip
     isEncryptionAvailable: () => true, encryptString: value => Buffer.from(value), decryptString: bytes => bytes.toString(),
   } });
   const run = (op, data = {}) => request(sender, { op, id: "test", ...data });
-  await run("status");
+  assert.equal((await run("status")).clone, false);
   await run("speak", { voice: "preset:arthur", text: "Example." });
   assert.equal((await run("next")).length, 2400);
   await run("stop");
   const input = { language: "en", transcript: "Test.", pcm: new Uint8Array(96000) };
   await assert.rejects(run("create", input));
+  await assert.rejects(run("create", { ...input, consent: true }));
+  await writeFile(join(root, "model/neutts-voice-encoder-q8_0.gguf"), "fixture");
   await run("create", { ...input, consent: true });
   const save = () => run("save", { name: "Example", consent: true });
   await assert.rejects(save());
