@@ -225,7 +225,7 @@ private final class NeuWorker {
     var options = neutts_options_default()
     options.telemetry = 0
     options.n_threads = 2
-    options.neural_engine = NEUTTS_NEURAL_ENGINE_OFF
+    options.neural_engine = Int32(NEUTTS_NEURAL_ENGINE_OFF.rawValue)
     var model: OpaquePointer?
     let result = data.withCString { dir in
       options.data_dir = dir
