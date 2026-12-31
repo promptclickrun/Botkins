@@ -18,11 +18,13 @@ Pod::Spec.new do |s|
   s.dependency 'ExpoModulesCore'
 
   tiny = File.directory?(File.join(__dir__, "TinyAsr.xcframework"))
-  s.vendored_frameworks = "TinyAsr.xcframework" if tiny
-  s.source_files = "**/*.{h,m,swift}"
+  neu = File.directory?(File.join(__dir__, "NeuTTS.xcframework"))
+  s.vendored_frameworks = [("TinyAsr.xcframework" if tiny), ("NeuTTS.xcframework" if neu)].compact if tiny || neu
+  s.resources = "NeuPresets" if neu
+  s.source_files = "*.{h,m,swift}"
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
-    'SWIFT_ACTIVE_COMPILATION_CONDITIONS' => tiny ? "BOTKINS_TINY_ASR" : "",
+    'SWIFT_ACTIVE_COMPILATION_CONDITIONS' => [("BOTKINS_TINY_ASR" if tiny), ("BOTKINS_NEU" if neu)].compact.join(" "),
     'SWIFT_COMPILATION_MODE' => 'wholemodule'
   }
 end

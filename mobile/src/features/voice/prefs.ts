@@ -7,6 +7,7 @@ const KEY = "botkins.voicePrefs.v1";
 
 export type PhoneVoicePrefs = {
   tiny?: string;
+  synthetic?: Record<string, string>;
   speakUpdates?: boolean;
   /** An `identifier` from expo-speech's voices, or undefined for the phone's default. */
   voice?: string;

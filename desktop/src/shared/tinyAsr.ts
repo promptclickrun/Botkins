@@ -48,6 +48,7 @@ export class Capture {
     void this.cancel();
     this.failed();
   }
+  async drain() { await this.tail; }
   async finish() {
     this.closed = true;
     await this.tail;

@@ -180,6 +180,12 @@ export async function readAloud(key: string, text: string, target?: string | { h
   };
   try {
     const botId = typeof target === "string" ? target : undefined;
+    const local = botId && localStorage.getItem(neuKey(botId));
+    if (local) {
+      await streamNeu(words, local, mine);
+      finish();
+      return;
+    }
     const settings = typeof target === "object" ? target.settings : await api.voiceSettings();
     if (mine !== generation) return;
     const system = systemVoiceFor(botId, settings.tts);
@@ -1479,4 +1485,65 @@ class LiveCall {
 export function liveReady(settings: DeskVoiceSettings | null) {
   const provider = settings?.live.provider ?? null;
   return { provider, ok: !!settings?.ready && !!provider };
+}
+
+export const neuKey = (botId: string) => "botkins.device.neutts.v1." + botId;
+export type NeuStatus = { available: boolean; ready?: boolean; clone?: boolean; voices?: { id: string; name: string; language: string }[] };
+declare global {
+  interface Window {
+    neu?: {
+      (request: { op: "status" }): Promise<NeuStatus>;
+      (request: { op: "next"; id: string }): Promise<Uint8Array | null>;
+      (request: { op: "save"; consent: boolean; name: string }): Promise<string>;
+      (request: { op: string; [key: string]: unknown }): Promise<void>;
+    };
+  }
+}
+
+export async function previewNeu(text: string, voice: string) {
+  stopReading();
+  return streamNeu(text, voice, generation);
+}
+
+// Pull only while the output queue has room. The native callback writes PCM
+// directly to the pipe. Closing it cancels inference, including queued chunks.
+async function streamNeu(words: string, voice: string, mine: number) {
+  const neu = window.neu;
+  if (!neu) throw new Error("Local synthetic voice unavailable.");
+  const ctx = new AudioContext();
+  const player = new PcmPlayer(ctx);
+  const id = crypto.randomUUID();
+  const active = () => mine === generation;
+  const wait = () => new Promise(resolve => setTimeout(resolve, 40));
+  const stop = () => {
+    player.flush();
+    void neu({ op: "stop", id }).catch(() => {});
+    void ctx.close().catch(() => {});
+  };
+  stopCurrent = stop;
+  try {
+    await ctx.resume();
+    for (const text of sentences(words, 160)) {
+      if (!active()) return;
+      await neu({ op: "speak", id, voice, text });
+      if (!active()) { await neu({ op: "stop", id }); return; }
+      let carry: number | undefined;
+      while (active()) {
+        while (active() && player.next > ctx.currentTime + 1) await wait();
+        if (!active()) return;
+        const pcm = await neu({ op: "next", id });
+        if (!pcm || !active()) break;
+        const bytes = new Uint8Array(pcm.length + Number(carry != null));
+        if (carry != null) bytes[0] = carry;
+        bytes.set(pcm, Number(carry != null));
+        carry = bytes.length % 2 ? bytes.at(-1) : undefined;
+        player.play(bytes, 24000);
+      }
+    }
+    while (active() && player.playing) await wait();
+    return active();
+  } finally {
+    if (stopCurrent === stop) stopCurrent = null;
+    stop();
+  }
 }

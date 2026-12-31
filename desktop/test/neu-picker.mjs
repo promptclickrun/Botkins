@@ -1,0 +1,92 @@
+// Run from desktop with a local Rust host, ffmpeg with flite and Chromium.
+// Uses the real voice picker and shell pipe. No Link, login, chat send or provider.
+import { chromium } from "playwright";
+import { build } from "esbuild";
+import { execFileSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import assert from "node:assert/strict";
+import { localAsr } from "../desktop/shell/tiny-asr.mjs";
+import { hostBinary } from "../desktop/shell/host-process.mjs";
+
+const temp = mkdtempSync(join(tmpdir(), "neu-picker-"));
+const wav = join(temp, "mic.wav");
+const sender = new EventEmitter();
+const asr = localAsr(hostBinary(), process.env.ASR_PACK_DIR || temp);
+import { neuService } from "../desktop/shell/neu.mjs";
+import { mkdirSync, writeFileSync, cpSync } from "node:fs";
+const src = process.env.NEUTTS_SRC;
+const neu = neuService({ bin: temp, root: temp, safeStorage: {
+  isEncryptionAvailable: () => true, encryptString: text => Buffer.from(text), decryptString: bytes => bytes.toString(),
+} });
+let browser;
+try {
+  execFileSync("c++", ["-std=c++20", "-I" + join(src, "runtime/include"), "native/neutts/voice.cpp", "native/neutts/fixture.cpp", "-o", join(temp, "botkins-neutts")]);
+  mkdirSync(join(temp, "model"));
+  mkdirSync(join(temp, "voices"));
+  for (const key of ["verified.json", "neutts-voice-encoder-q8_0.gguf"]) writeFileSync(join(temp, "model", key), "");
+  cpSync(join(src, "neutts/voices/voices.json"), join(temp, "voices/voices.json"));
+  execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "flite=text='the quick brown fox jumps over the lazy dog':voice=slt", "-af", "adelay=700:all=1,apad=pad_dur=1", "-ar", "48000", wav]);
+  const { outputFiles } = await build({
+    stdin: { resolveDir: process.cwd(), loader: "tsx", contents: `
+      import { NeuVoice } from "./src/NeuVoice";
+      import { createRoot } from "react-dom/client";
+      createRoot(document.body).render(<NeuVoice botId="test" />);
+    ` },
+    define: { "import.meta.env.DEV": "false" },
+    plugins: [{ name: "no-avatar", setup(api) {
+      api.onResolve({ filter: /\/Avatar$/ }, () => ({ path: "avatar", namespace: "fixture" }));
+      api.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({ contents: "export function BotAvatar(){return null}" }));
+    } }],
+    jsx: "automatic", bundle: true, write: false, outdir: temp, loader: { ".wav": "empty", ".css": "empty" },
+  });
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: [
+    "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--use-file-for-fake-audio-capture=" + wav,
+  ] });
+  const page = await browser.newPage();
+  page.on("pageerror", error => console.error(error.message));
+  await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: "<body></body>" }));
+  await page.goto("https://composer.test");
+  await page.exposeFunction("tinyAsr", request => asr(sender, request));
+  await page.exposeFunction("requestNeu", async request => {
+    if (request.pcm) request.pcm = Uint8Array.from(request.pcm);
+    const result = await neu(sender, request);
+    return result instanceof Uint8Array ? Array.from(result) : result;
+  });
+  await page.evaluate(() => {
+    window.botkins = {};
+    window.neu = async request => {
+      if (request.pcm) request.pcm = Array.from(request.pcm);
+      const result = await window.requestNeu(request);
+      return Array.isArray(result) ? Uint8Array.from(result) : result;
+    };
+  });
+  await page.addScriptTag({ content: outputFiles[0].text });
+  page.setDefaultTimeout(12000);
+  const click = name => page.getByRole("button", { name, exact: true }).click();
+  await page.locator("summary").click();
+  await page.getByLabel("Language").selectOption("ja");
+  await page.getByLabel("Built-in voices").selectOption("preset:haruka");
+  await click("Preview synthetic voice");
+  await page.getByLabel("Language").selectOption("en");
+  assert.equal(await page.locator("input[type=file]").count(), 0);
+  await page.getByRole("checkbox").check();
+  await page.getByLabel("Import voice recording").setInputFiles(wav);
+  await page.waitForFunction(() => /quick brown fox/i.test(document.querySelector("textarea")?.value));
+  await page.getByLabel("Voice name").fill("Synthetic");
+  assert.equal(await page.getByText("Save and select").isDisabled(), true);
+  await click("Preview new synthetic voice");
+  await click("Save and select");
+  await click("Preview synthetic voice");
+  page.on("dialog", dialog => dialog.accept());
+  await click("Delete");
+  await page.getByText("Delete", { exact: true }).waitFor({ state: "detached" });
+  await click("Use configured provider");
+  console.log("Preset, consent, synthetic WAV import, local ASR, preview, save, playback and deletion passed");
+} finally {
+  sender.emit("destroyed");
+  await browser?.close();
+  rmSync(temp, { recursive: true, force: true });
+}

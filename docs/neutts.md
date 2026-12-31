@@ -1,0 +1,28 @@
+# Optional local synthetic voices
+
+Open a bot's **Voice → NeuTTS Mini 1** in a native developer build. Existing providers and final-only behavior remain the defaults. Selecting a preset or saved voice overrides reading for this bot on this device, including [spoken updates](tinyasr.md) when enabled. A missing voice or runtime stops that path. **Use configured provider** deliberately restores the previous route, which may incur charges. Realtime calls and external messaging do not use this library.
+
+## Model access
+
+Review the [publisher's model card and individual terms](https://huggingface.co/neuphonic/neutts-mini-1) and [runtime license](../desktop/native/neutts/LICENSE-NeuTTS) first. NeuTTS Open License 1.1 has redistribution conditions and a USD 1 million annual revenue threshold for commercial uses, including the legal entity group. Confirm eligibility and the model's exact terms before distribution. No terms are accepted for you. Botkins does not obtain a token, host the model, or download the weights.
+
+1. If authorized, obtain the original CPU files from the publisher under your own account. Keep the official SHA256SUMS manifest and independently verify its SHA-256 with the publisher's copy for that revision. Do not trust an unverified digest included with a third-party folder.
+2. Use a folder containing SHA256SUMS, neutts-backbone-q8_0.gguf and neutts-decoder-q8_0.gguf. Include japanese/ for Japanese and neutts-voice-encoder-q8_0.gguf only to create voices. Paste the digest and choose **Import model**. Botkins verifies the manifest, checks the base weights against the [upstream benchmark pins](https://github.com/neuphonic/neutts/blob/dfd1c3c88297c190f69ca6b7f7b3431373a211fa/runtime/bench/device/inputs.sha256) and checks selected data files against the manifest. A newer release with different base hashes requires review and a code change.
+3. Choose a language and preset. All 20 current and 12 legacy entries in the pinned publisher catalog are exposed. [Source and attribution](../desktop/native/neutts/VOICES.md) cover FLEURS, FLoRes, VCTK and Common Voice. Preview with the short synthetic sample. The encoder is unnecessary for presets.
+4. For a custom voice confirm ownership or explicit consent. Import or record 5–8 seconds of clear speech. Android file import currently requires uncompressed 16 kHz mono PCM16 WAV. Android recording also requires the TinyASR module. Install the corresponding TinyASR pack for local transcription or enter the words manually. Correct every word before previewing. **Save and select** stores the representation, exact words, language and name locally under a new ID. Cancel discards the draft. Never impersonate someone or use this feature for deceptive communication.
+
+The library is shared across bots on the device. Rename or delete via **My voices**. Deletion leaves a stale selection unavailable until replaced or explicitly disabled. Removing the model leaves saved voices in place. The desktop vault requires Electron protected storage, excluding Linux basic_text. Mobile uses iOS complete file protection and backup exclusion or Android app-private noBackupFilesDir. Temporary copies and previews are cleaned on normal exit. An abrupt process kill can leave a temporary file until cleanup. Treat voice representations as sensitive. There is no voice upload, sync or remote inference route.
+
+## Developer build
+
+Use a clean checkout of [neuphonic/neutts at dfd1c3c](https://github.com/neuphonic/neutts/tree/dfd1c3c88297c190f69ca6b7f7b3431373a211fa). The optional scripts build public native code and stage its public presets and license notices locally. They require no model access. No executable updates or model weights are included in this PR.
+
+- Linux desktop or macOS with CMake and C++20: run `desktop/native/neutts/build.sh /absolute/path/to/neutts`. The Electron main window looks for this developer build. Production packaging and Windows build automation are not enabled.
+- iOS with Xcode: run `mobile/modules/botkins-audio/build-neu.sh /absolute/path/to/neutts ios` before installing pods. The Apple framework supports arm64 device and simulator. Android requires the SDK and NDK r28+, JDK and upstream build tools. Use the same command with `android` for arm64-v8a and x86_64. Build TinyASR separately. Rebuild the native application. OTA cannot install these modules.
+- CPU inference only. Runtime telemetry is disabled. Speech is played incrementally from 24 kHz callbacks via Web Audio, AVAudioPlayerNode or AudioTrack. Model opening per chunk can add latency. No CoreML, Watch, CarPlay, quick-window or web-only support is claimed.
+
+## Verification
+
+From desktop set NEUTTS_SRC to the upstream checkout and run `node --test test/neu.test.mjs`. For the picker run `node test/neu-picker.mjs` with CHROMIUM, ASR_PACK_DIR and BOTKINS_HOST_BIN as for the TinyASR composer test. These use synthetic input and a silent C API fixture. The Java fixture under mobile/modules/botkins-audio/test exercises the actual JNI bridge linked against the same double. The phone test in voice-scoped-host.test.ts covers cancellation, clearing queued speech and missing models with no host fallback.
+
+Before release, verify the licensed model revision and original publisher terms, build with Xcode and Gradle, exercise folder access and cancellation, test local playback, Talk echo and interruption, Android audio focus, cold startup, offline restart, deletion and folded Duo layout. Measure real first audio, quality, resource use and battery on devices. No model inference or device performance is implied by fixture output.
