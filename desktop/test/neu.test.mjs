@@ -34,6 +34,29 @@ test("import pins the manifest and each artifact and ignores extra files", async
   assert.equal(await readFile(join(dest, "model", names[0]), "utf8"), names[0]);
 });
 
+test("official relative paths import once, without resolving other path spellings", async t => {
+  const src = await directory(t), dest = await directory(t);
+  const names = ["neutts-backbone-q8_0.gguf", "neutts-decoder-q8_0.gguf"];
+  await mkdir(join(src, "japanese"));
+  const files = [...names, "japanese/sys.dic", "japanese/COPYING"];
+  for (const file of files) await writeFile(join(src, file), file);
+  const install = async lines => {
+    const manifest = lines.join("\r\n");
+    await writeFile(join(src, "SHA256SUMS"), manifest);
+    await importModel(src, dest, hash(manifest), names.map(hash));
+  };
+  const lines = files.map((name, i) => hash(name) + (i % 2 ? " *./" : "  ./") + name);
+  await install(lines);
+  for (const name of files) {
+    await assert.rejects(install([...lines, hash(name) + "  " + name]));
+    await assert.rejects(install([hash("wrong") + "  " + name, ...lines]));
+  }
+  for (const prefix of ["././", "../", "/", "folder/../", "**./"]) {
+    await assert.rejects(install([hash(names[0]) + "  " + prefix + names[0], ...lines.slice(1)]));
+  }
+  for (const file of files) assert.equal(await readFile(join(dest, "model", file), "utf8"), file);
+});
+
 test("preset catalog covers all current and legacy IDs", () => {
   assert.equal(neuLanguages.length, 9);
   assert.equal(presets.length, 32);

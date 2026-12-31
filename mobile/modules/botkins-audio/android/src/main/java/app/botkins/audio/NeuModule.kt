@@ -124,12 +124,15 @@ class NeuModule : Module() {
       val pins = mutableMapOf(backbone to "03385d49ed39ff33cb560cb996b4d687c2bd504d9f9cc4bc1e829ee6deb7c119",
         decoder to "3d08dd4dc9ba827b15aa14dc6e3f84bf5fee78d72f4e70ceb204090025bdc72d")
       val seen = mutableSetOf<String>()
+      var copied = 0
       File(stage, "SHA256SUMS").forEachLine { line ->
         val fields = line.split(Regex("\\s+"), limit = 2)
-        val name = fields.last().removePrefix("*")
+        if (fields.size != 2) return@forEachLine
+        val name = fields.last().removePrefix("*").removePrefix("./")
+        check(seen.add(name))
         if (name in files && (name in listOf(backbone, decoder, encoder, "LICENSE", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES") ||
             name.matches(Regex("japanese/(COPY|COPYING|LICENSE|[a-zA-Z0-9_-]+[.](dic|bin|def|csv|txt|md|ini|rc))")))) {
-          check(seen.add(name) && seen.size <= 64)
+          check(++copied <= 64)
           val hash = copy(name, 128L shl 20)
           check(hash == fields.first() && hash == (pins.remove(name) ?: hash))
         }
