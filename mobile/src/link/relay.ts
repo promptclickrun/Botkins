@@ -127,6 +127,7 @@ export function nextTransferChunkBytes({
   direction,
   rttMs,
   pressure = 0,
+  attachment = false,
   cap,
 }: {
   current?: number;
@@ -134,10 +135,14 @@ export function nextTransferChunkBytes({
   direction: TransferDirection;
   rttMs?: number;
   pressure?: number;
+  attachment?: boolean;
   cap?: number;
 }): number {
   const bounds = transferChunkBounds(route, direction);
-  const max = cap !== undefined ? Math.max(bounds.min, Math.min(bounds.max, cap)) : bounds.max;
+  // Only chat attachments opt into larger healthy relay frames. Keep the shared defaults
+  // used by imports and the Rust Link client, and always honor a smaller caller cap.
+  const ceiling = attachment && route === "relay" && direction === "upload" ? 768 * 1024 : bounds.max;
+  const max = cap !== undefined ? Math.max(bounds.min, Math.min(ceiling, cap)) : ceiling;
   const clampedPressure = Number.isFinite(pressure) ? Math.max(0, Math.min(1, pressure)) : 0;
   let size = current !== undefined && Number.isFinite(current) ? current : Math.min(bounds.initial, max);
   if (clampedPressure >= 0.65 || (typeof rttMs === "number" && rttMs >= 900)) {

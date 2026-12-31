@@ -8,13 +8,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MessageEditor } from "@/features/chat/MessageEditor";
 import { View } from "react-native";
 import { Activities } from "../../../modules/botkins-activity";
+import { uploadBatch } from "@/features/chat/uploadQueue";
 import { upload } from "@/features/chat/uploads";
 import { homeBots, homeChat } from "@/features/home/homeBot";
-import type { UploadedFile } from "@/link/types";
 import { aiAllowed, useAIChoice } from "@/state/aiChoice";
 import { AIOffLine } from "@/features/consent/AIOffLine";
 import { useBots, useCan, useCapability, useChats, useOnline } from "@/state/hooks";
-import { api, attempt, startBotThread } from "@/state/link";
+import { api, attachmentLink, attempt, startBotThread } from "@/state/link";
 import { showToast, useApp } from "@/state/store";
 import { idForHost } from "@/state/unified";
 import { BotAvatar, Button, EmptyState, Group, Label, Loading, Page, radius, Row, space, T, useTheme } from "@/ui";
@@ -146,18 +146,36 @@ export default function OpenShare() {
       if (!chatId || controller.signal.aborted) return;
 
       // 2. Upload any shared files/photos/videos to the computer.
-      const uploaded: UploadedFile[] = [];
-      for (let i = 0; i < payload.attachments.length; i++) {
-        const file = payload.attachments[i]!;
-        const label = `Uploading ${i + 1} of ${payload.attachments.length} (${file.name})…`;
-        setProgress(label);
-        const res = await upload(file.uri, file.name, {
-          target: chatId, signal: controller.signal,
-          onPaused: paused => setProgress(paused ? "Waiting for a direct connection…" : label),
+      const target = chatId;
+      const link = payload.attachments.length ? attachmentLink(target) : null;
+      const checkComputer = () => {
+        if (link && attachmentLink(target) !== link) throw new Error("The computer changed. Attach the files again.");
+      };
+      let completed = 0;
+      const paused = new Set<number>();
+      const report = () => setProgress(paused.size
+        ? "Waiting for a direct connection…"
+        : `Uploaded ${completed} of ${payload.attachments.length}…`);
+      if (link) report();
+      const uploaded = await uploadBatch(payload.attachments, controller.signal, async (file, signal, index) => {
+        checkComputer();
+        const result = await upload(file.uri, file.name, {
+          target, signal,
+          onPaused: waiting => {
+            if (signal.aborted) return;
+            if (waiting) paused.add(index);
+            else paused.delete(index);
+            report();
+          },
         });
-        if (controller.signal.aborted) return;
-        uploaded.push(res);
-      }
+        signal.throwIfAborted();
+        completed++;
+        paused.delete(index);
+        report();
+        return result;
+      });
+      if (controller.signal.aborted) return;
+      checkComputer();
 
       // 3. Compose and send the message.
       const message = formatSharedMessage({ ...payload, note }, uploaded.length);

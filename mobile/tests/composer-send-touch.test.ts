@@ -5,6 +5,13 @@
 //    Glass background + ancestor hitSlop for off-center edge taps.
 // 3. Has no model control of its own: the chat's header has it.
 import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { appendFileSync, closeSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { LinkClient } from "../src/link/client";
+import { b64u, newKeyPair } from "../src/link/crypto";
 import { test, type TestContext } from "node:test";
 import { act, createContext, createElement as el, createRef, Profiler, useState, useSyncExternalStore } from "react";
 import { PendingSends } from "../link-host/pending-sends";
@@ -61,6 +68,7 @@ function loadComposer(overrides: {
   kept?: Record<string, unknown>;
   suggestions?: Record<string, unknown>;
   picker?: object;
+  uploads?: object;
   upload?: (uri: string, name: string) => Promise<{ path: string }>;
 } = {}) {
   const hapticCalls = { tap: 0, select: 0 };
@@ -191,7 +199,7 @@ function loadComposer(overrides: {
       usePullRequests: () => ({ pulls: [], loading: false }),
       ...overrides.suggestions,
     },
-    "./uploads": { MAX_BYTES: 1024, MAX_FILES: 4, sizeOf: () => 100, upload: overrides.upload ?? (async (_: string, name: string) => ({ path: `/uploads/${name}` })) },
+    "./uploads": overrides.uploads ?? { MAX_BYTES: 1024, MAX_FILES: 4, sizeOf: () => 100, upload: overrides.upload ?? (async (_: string, name: string) => ({ path: `/uploads/${name}` })) },
   };
   const editor = phoneModule("../src/features/chat/MessageEditor", {
     ...imports, expo: { requireOptionalNativeModule: () => true, requireNativeView: () => "MarkdownSurface" },
@@ -1485,4 +1493,105 @@ test("a draft keeps Send during a talk, and Stop stops the reply only", async (t
   assert.deepEqual(stops, ["stop"]);
   await act(async () => screen.root.update(build("hold on")));
   assert.equal(button().props.accessibilityLabel, "Steer reply");
+});
+
+test("Photos through the disk reader and Link: two at once, lost part reply, ordered single send", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "composer-upload-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const assets = Array.from({ length: 10 }, (_, i) => {
+    const name = i + ".png";
+    const path = join(dir, name);
+    const data = randomBytes(i === 0 ? 20 * 1024 ** 2 + 1 : i + 1);
+    writeFileSync(path, data);
+    return { fileName: name, mimeType: "image/png", uri: pathToFileURL(path).href, type: "image", fileSize: data.length };
+  });
+  const first = Promise.withResolvers<void>();
+  const rest = Promise.withResolvers<void>();
+  const done = Promise.withResolvers<void>();
+  const closed: string[] = [];
+  let holds = 0, peak = 0, duplicates = 0;
+  const progress: number[] = [];
+  const link = new LinkClient({ name: "test", hosts: [], serverId: "test", deviceId: "test",
+    secretKey: b64u(newKeyPair().secretKey), serverKey: b64u(newKeyPair().publicKey) },
+    { fetch: () => assert.fail("no network"), onState() {}, onParts() {} });
+  // Substitute the wire boundary. Exercise the real Link retry policy, file reader,
+  // adaptive chunks, base64 encoder, queue and mounted composer.
+  const received = new Map<string, number>();
+  Object.assign(link, {
+    transport: "direct",
+    openSession: async () => ({ uploadOffsets: true, directUploads: true }),
+    request: async (method: string, [part]) => {
+      assert.equal(method, "link.upload");
+      const { name, data, last, offset = 0 } = part;
+      if (name === "0.png" && !offset) await first.promise;
+      const bytes = Buffer.from(data, "base64");
+      const dest = join(dir, "got-" + name);
+      const prior = received.get(name) ?? 0;
+      if (prior === offset) {
+        appendFileSync(dest, bytes);
+        received.set(name, prior + bytes.length);
+        if (offset && !last && !duplicates) throw Error("lost numbered reply");
+      } else {
+        assert.equal(prior, offset + bytes.length);
+        assert.deepEqual(readFileSync(dest).subarray(offset), bytes);
+        duplicates++;
+      }
+      return { name, id: name, size: received.get(name), acceptsOffset: true, ...(last && { path: dest }) };
+    },
+  });
+  const real = phoneModule("../src/features/chat/uploads", {
+    "expo-crypto": { randomUUID }, "expo-file-system": { FileMode: {}, File: class {
+      constructor(readonly uri: string) {}
+      open() {
+        const url = new URL(this.uri);
+        const fd = openSync(url, "r");
+        return { size: statSync(url).size, async readBytes(n: number) {
+          const bytes = new Uint8Array(n);
+          return bytes.subarray(0, readSync(fd, bytes));
+        }, close() {
+          closeSync(fd);
+          closed.push(url.href);
+          if (closed.length === 9) rest.resolve();
+          if (closed.length === 10) done.resolve();
+        } };
+      }
+    } },
+    "@/state/link": { attachmentLink: () => link, holdBackgroundLink: () => {
+      peak = Math.max(peak, ++holds);
+      return () => holds--;
+    } },
+  });
+  const picker = { UIImagePickerPreferredAssetRepresentationMode: {}, VideoExportPreset: {},
+    launchImageLibraryAsync: async () => ({ canceled: false, assets }) };
+  const { ComposerMod } = loadComposer({ picker, uploads: { ...real, upload: (uri, name, options) =>
+    real.upload(uri, name, { ...options, onProgress: fraction => {
+      if (uri === assets[0].uri) progress.push(fraction);
+      options.onProgress(fraction);
+    } }) } });
+  const sends = [];
+  const screen = await mount(el(ComposerMod.Composer, { chatId: "ten", bots: new Map(), model: { name: "Model" },
+    value: "draft", onChange() {}, inputRef: createRef(), keyboardProgress: { value: 0 },
+    onSend: async options => { sends.push(options); return true; } }));
+  t.after(screen.unmount);
+  const send = () => screen.root.root.find(n => typeof n.type === "string" && n.props.testID === "composer-send").props;
+  await act(async () => {
+    screen.root.root.findByType("MenuView" as never).props.onPressAction({ nativeEvent: { event: "library" } });
+    await rest.promise;
+  });
+  assert.equal(peak, 2);
+  assert.equal(holds, 1);
+  assert.equal(send().disabled, true);
+  await act(async () => send().onPress());
+  assert.equal(sends.length, 0);
+  await act(async () => { first.resolve(); await done.promise; });
+  assert.equal(duplicates, 1);
+  assert.equal(holds, 0);
+  assert.ok(progress.length > 2 && progress.every((p, i) => p > (progress[i - 1] ?? 0)));
+  assert.equal(progress.at(-1), 1);
+  assert.equal(send().disabled, false);
+  await act(async () => { const press = send().onPress; await Promise.all([press(), press()]); });
+  assert.deepEqual(sends, [{ attachments: assets.map(({ fileName: name }) => ({ name, path: join(dir, "got-" + name) })) }]);
+  for (const { fileName: name } of assets) {
+    assert.deepEqual(readFileSync(join(dir, "got-" + name)), readFileSync(join(dir, name)));
+  }
 });
