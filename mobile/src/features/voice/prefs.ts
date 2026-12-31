@@ -6,6 +6,8 @@ import { create } from "zustand";
 const KEY = "botkins.voicePrefs.v1";
 
 export type PhoneVoicePrefs = {
+  tiny?: string;
+  speakUpdates?: boolean;
   /** An `identifier` from expo-speech's voices, or undefined for the phone's default. */
   voice?: string;
   /** 0.5 to 2. */

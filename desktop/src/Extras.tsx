@@ -1,3 +1,7 @@
+import { ChatSpeech } from "./shared/turnSpeech";
+import { capturing, localChoice } from "./tinyAsr";
+import { queueReading } from "./voice";
+import type { Message } from "./types";
 import { useEffect, useRef, useState } from "react";
 import type { LinkPreview, WorkingLevel } from "./types";
 import { liveOn, readAloud, stopReading } from "./voice";
@@ -85,7 +89,29 @@ export function toggleSpeech(text: string) {
  * Meanwhile the working sound fills the wait (src/shared/workingSound.ts), and the reply starts only
  * after it has faded. `working` is the bot's own level, if it set one.
  */
-export function useReadAloud(enabled: boolean, chatId: string, latest?: { key: string; text: string; index?: number; botId?: string }, finished = true, working?: WorkingLevel) {
+export function useReadAloud(enabled: boolean, chatId: string, latest?: { key: string; text: string; index?: number; botId?: string }, finished = true, working?: WorkingLevel, feed?: {
+  lines: Message[]; from: number; run?: string; stream: string; bot?: string; updates: boolean
+}) {
+  const auto = useRef(new ChatSpeech());
+  const [optedIn, setOptedIn] = useState(() => localChoice("updates") === "yes");
+  useEffect(() => {
+    const refresh = () => setOptedIn(localChoice("updates") === "yes");
+    window.addEventListener("voice-preference", refresh);
+    window.addEventListener("storage", refresh);
+    return () => { window.removeEventListener("voice-preference", refresh); window.removeEventListener("storage", refresh); };
+  }, []);
+  const interim = enabled && !!feed?.updates && optedIn;
+  useEffect(() => {
+    auto.current = new ChatSpeech();
+    return () => { if (interim) stopReading(); };
+  }, [chatId, interim]);
+  useEffect(() => {
+    if (!interim || !feed) return;
+    const lines = auto.current.advance(feed.lines, feed.from, feed.run, feed.stream, feed.bot, !liveOn() && !capturing() && !document.hidden);
+    if (!lines.length) return;
+    void workingSound.stop();
+    for (const line of lines) queueReading(chatId + ":auto:" + line.id, line.text, line.bot);
+  }, [chatId, interim, feed?.lines, feed?.from, feed?.run, feed?.stream, feed?.bot]);
   const last = useRef<string | undefined>(undefined);
   useEffect(() => {
     last.current = latest?.key;
@@ -102,7 +128,7 @@ export function useReadAloud(enabled: boolean, chatId: string, latest?: { key: s
   useEffect(() => {
     if (!latest || latest.key === last.current || !finished) return;
     last.current = latest.key;
-    if (enabled && latest.text && !liveOn()) {
+    if (enabled && !interim && latest.text && !liveOn() && !capturing()) {
       const key = latest.index != null ? chatId + ":" + latest.index : latest.key;
       void workingSound.stop().then(() => readAloud(key, latest.text, latest.botId));
     }

@@ -175,7 +175,8 @@ test("OpenAI and Azure, by socket, WebRTC and Watch: the update goes in, and is 
 // ---- Talk by turns
 
 /** Talk with a microphone and a reading voice the test plays: `say(text)` is one turn of the person's speech. */
-function talkRoom() {
+function talkRoom(speakUpdates = false) {
+  const live = { streams: { c: "" } };
   const chat = { runs: [] as CallRun[], messages: [] as CallMessage[], asks: [] as { id: string; kind: string; title: string }[], queued: [] as { id: string; text: string }[] };
   const listeners = new Set<() => void>();
   const spoken: string[] = [];
@@ -191,12 +192,15 @@ function talkRoom() {
     send: async (text: string) => (sent.push(text), onSend(text), { delivery: "steer" }),
     stop: async () => {},
     mine: () => true,
-    tag: () => ({}),
+    tag: () => ({ clientMessageId: "mine" }),
     follow: (fn: () => void) => (listeners.add(fn), () => void listeners.delete(fn)),
   };
   const talk = phoneModule("../src/features/voice/talk", {
+    "react-native": { AppState: { addEventListener: () => ({ remove() {} }) } },
+    "./prefs": { usePhoneVoice: { getState: () => ({ speakUpdates }) } },
+    "@/state/chatPrefs": { useChatPrefs: { getState: () => ({ updates: true, work: "lines" }) } },
     "@/state/link": { holdBackgroundLink: () => () => {} },
-    "@/state/store": { showToast() {}, useApp: create(() => ({ parts: { chats: [{ id: "c", botId: "pip" }] } })) },
+    "@/state/store": { showToast() {}, useApp: create(() => ({ texts: { c: { get stream() { return live.streams.c; } } }, parts: { live, chats: [{ id: "c", botId: "pip" }] } })) },
     "./chatAccess": { chatAccess: () => access },
     "./dictation": {
       canListen: () => true,
@@ -225,7 +229,7 @@ function talkRoom() {
     "./workingSound": { talkWorkingSound: { start() {}, stop: async () => {} }, phoneWorkingLevel: () => "off" },
   });
   return {
-    chat, spoken, order, sent, talk, listeners,
+    chat, spoken, order, sent, talk, listeners, live,
     listening: () => !!handlers,
     set: (change: () => void) => (change(), listeners.forEach((fn) => fn())),
     onSend: (fn: (text: string) => void) => (onSend = fn),
@@ -328,4 +332,30 @@ test("the link gives the new tools only to a client that asks, tells every voice
   assert.deepEqual(snapshotOfState(state, { id: "c" }).asks.map((ask) => ask.title), ["Pay 12 dollars", "Which day?"]);
   assert.deepEqual(snapshotOfState(state, { id: "c" }, { member: true }).asks, [{ id: "a", kind: "permission", owner: true }, { id: "q", kind: "question", title: "Which day?" }]);
   assert.equal(VOICE_CALL, "voice-call-v1");
+});
+
+for (const enabled of [false, true]) test("Talk speaks visible interim updates only when enabled: " + enabled, async () => {
+  const room = talkRoom(enabled);
+  room.talk.startTalk("c", "pip");
+  try {
+    room.onSend(text => room.set(() => {
+      room.chat.messages.push({ role: "user", text, runId: "new", clientMessageId: "mine" });
+      room.chat.runs.push({ id: "new", status: "Working" });
+      room.live.streams.c = "Checking. An unfinished";
+    }));
+    await room.say("Check this");
+    await until("one submission", () => room.sent.length === 1);
+    if (enabled) await until("first sentence", () => room.spoken.length === 1);
+    room.set(() => {
+      room.live.streams.c = "";
+      room.chat.messages.push({ role: "assistant", text: "Checking.", runId: "new", interim: true });
+    });
+    room.set(() => {
+      room.chat.messages.push({ role: "assistant", text: "Finished.", runId: "new" });
+      room.chat.runs[0]!.status = "Completed";
+    });
+    await until("final answer", room.listening);
+    assert.deepEqual(room.spoken, enabled ? ["Checking.", "Finished."] : ["Finished."]);
+    assert.deepEqual(room.sent, ["Check this"]);
+  } finally { room.talk.endTalk(); }
 });

@@ -37,6 +37,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Internal, local-only PCM pipe owned by this window.
+    #[command(hide = true)]
+    TinyAsr { directory: PathBuf },
     /// Runs the host until you stop it.
     Run(Run),
     /// Runs the host without a window, with its config file, its log and the `botkins` command.
@@ -140,6 +143,18 @@ fn main() -> Result<()> {
     bk_base::os::more_files();
     bk_base::os::node_environment();
     let cli = Cli::parse();
+    if let Command::TinyAsr { directory } = &cli.command {
+        use std::io::{BufRead, Read};
+        let mut input = std::io::stdin().lock();
+        loop {
+            let mut line = String::new();
+            if input.by_ref().take(50000).read_line(&mut line)? == 0 || !line.ends_with('\n') {
+                break;
+            }
+            println!("{}", bk_tinyasr::call(directory, &line));
+        }
+        return Ok(());
+    }
     if let Command::PluginMcp { spec } = &cli.command {
         return pass_on_to_a_tool(spec.as_deref());
     }
@@ -166,7 +181,7 @@ fn main() -> Result<()> {
                 show(&ask(&paths, CALL, json!({"method": method, "args": args})).await?)
             }
             Command::Stop => ask(&paths, bk_proto::ctl::SHUTDOWN, json!({})).await.map(drop),
-            Command::PluginMcp { .. } | Command::Serve(_) => unreachable!("answered above"),
+            Command::TinyAsr { .. } | Command::PluginMcp { .. } | Command::Serve(_) => unreachable!("answered above"),
         }
     });
     // Everything is saved. What still runs, or never lets go of its thread, doesn't keep the program.

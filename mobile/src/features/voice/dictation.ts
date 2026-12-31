@@ -1,3 +1,5 @@
+import { tinyListen } from "./tinyAsr";
+import { usePhoneVoice } from "./prefs";
 // Dictation into a text field. "This phone" uses the phone's own recognizer (on-device when it can),
 // with words as they come. Any other provider records a 16 kHz mono WAV, sends it to the computer
 // (`link.voice.transcribe`) when the person stops or after 100 seconds, and delivers the text once.
@@ -21,6 +23,7 @@ export const MAX_RECORDING = 100;
 
 export type Session = { stop(): void; cancel(): void };
 export type Handlers = {
+  endpoint?(): void;
   /** The user may leave the thread while a native permission prompt is open. */
   cancelled?(): boolean;
   onText(text: string, final: boolean): void;
@@ -445,6 +448,7 @@ async function startRecording(handlers: Handlers, botId?: string, hostId?: strin
 
 /** Whether this build can listen with the chosen provider (the phone's recognizer, or a recording for the computer). */
 export function canListen(botId?: string, hostId?: string | null): boolean {
+  if (usePhoneVoice.getState().tiny) return true;
   if (botId !== undefined || hostId !== undefined) {
     const targetHost = resolveVoiceHost({ ...(hostId !== undefined && { hostId }), ...(botId && { botId }) });
     if (!targetHost || !isVoiceHostActive(targetHost)) return false;
@@ -462,6 +466,8 @@ export function listen(handlers: Handlers, botId?: string, hostId?: string | nul
     sayFailed(handlers, "That computer is not connected.");
     return Promise.resolve(null);
   }
+  const tiny = usePhoneVoice.getState().tiny;
+  if (tiny) return tinyListen(tiny, handlers);
   const provider = voiceSettings(targetHost ? { hostId: targetHost } : undefined)?.stt.provider ?? "device";
   return provider === "device" ? startOnPhone(handlers, targetHost) : startRecording(handlers, botId, targetHost);
 }

@@ -4,6 +4,7 @@ import { router } from "expo-router";
 import { Keyboard } from "react-native";
 import { useCan } from "@/state/hooks";
 import { showToast } from "@/state/store";
+import { usePhoneVoice } from "./prefs";
 import { canRecognize, canRecord } from "./native";
 import { isVoiceHostActive, liveProviderFor, resolveVoiceHost, useBotVoice, useBotVoiceSupported, useSttProvider, useVoiceSettings, useVoiceSupported, voiceSupported } from "./state";
 import { speakText, stopSpeech, useSpeakingNow } from "./tts";
@@ -30,6 +31,8 @@ export { TalkBar } from "./TalkBar";
 /** This build can listen with the chosen dictation, so the voice button can talk by turns. */
 export function useTalkReady(botId?: string): boolean {
   const provider = useSttProvider(botId ? { botId } : undefined);
+  const tiny = usePhoneVoice(p => p.tiny);
+  if (tiny) return true;
   return provider === "device" ? canRecognize() : canRecord();
 }
 

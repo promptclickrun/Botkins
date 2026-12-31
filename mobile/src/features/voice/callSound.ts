@@ -1,3 +1,4 @@
+import { usePhoneVoice } from "./prefs";
 // The sound of a talk by turns that goes on without the phone's screen (CarPlay): the microphone and
 // the reply share one engine (modules/botkins-audio, `turns`) from the first word to the last.
 //
@@ -129,6 +130,7 @@ export class CallSound implements TalkSound, CallPlayer {
   // ---- The person
 
   async listen(handlers: Handlers, botId?: string, hostId?: string): Promise<Session | null> {
+    if (usePhoneVoice.getState().tiny) { handlers.failed?.("TinyASR is unavailable in CarPlay."); return null; }
     const tail = this.spokeAt + TAIL_MS - Date.now();
     if (tail > 0) await wait(tail);
     if (!this.open || handlers.cancelled?.()) return null;

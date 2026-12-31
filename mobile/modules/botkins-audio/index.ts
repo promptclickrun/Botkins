@@ -19,6 +19,7 @@ export type DuplexOptions = {
   speaker?: boolean;
   /** Talking by turns: one side has the sound at a time, so there is no echo cancelling. */
   turns?: boolean;
+  foregroundOnly?: boolean;
 };
 
 /** What the phone understood in one turn of speech. `final`: this phrase won't change any more. */

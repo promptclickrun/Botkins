@@ -114,7 +114,21 @@ export function useReading() {
   return useSyncExternalStore(reading.subscribe, reading.get);
 }
 /** Stops what is being read, if anything. */
-export function stopReading() {
+let autoGeneration = 0;
+let autoTail = Promise.resolve();
+export function queueReading(key: string, text: string, bot?: string) {
+  const token = autoGeneration;
+  autoTail = autoTail.then(async () => {
+    if (token !== autoGeneration || liveOn()) return;
+    await readAloud(key, text, bot, true);
+  }).catch(() => {});
+}
+
+export function stopReading(queued = false) {
+  if (!queued) {
+    autoGeneration++;
+    autoTail = Promise.resolve();
+  }
   generation++;
   const stop = stopCurrent;
   stopCurrent = null;
@@ -151,9 +165,9 @@ function systemVoiceFor(botId: string | undefined, tts: DeskVoiceSettings["tts"]
  * being read. Only one thing is read at a time: starting one stops the other. A bot id selects
  * its voice override. A Settings sample keeps the displayed voice and computer across chunks.
  */
-export async function readAloud(key: string, text: string, target?: string | { hostId: string; settings: DeskVoiceSettings }) {
+export async function readAloud(key: string, text: string, target?: string | { hostId: string; settings: DeskVoiceSettings }, queued = false) {
   const same = reading.get().key === key;
-  stopReading();
+  stopReading(queued);
   if (same) return;
   const words = speakable(text);
   if (!words) return;

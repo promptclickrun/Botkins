@@ -12,6 +12,7 @@ name = "botkins-host"
 path = "src/main.rs"
 
 [dependencies]
+bk-tinyasr = { path = "../bk-tinyasr" }
 anyhow.workspace = true
 async-trait = "0.1"
 bk-a2ui = { path = "../bk-a2ui" }
