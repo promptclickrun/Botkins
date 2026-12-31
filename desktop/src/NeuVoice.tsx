@@ -214,8 +214,8 @@ export function NeuVoice({ botId }: { botId: string }) {
           </>}
         </>}
       </> : <small>Creating a voice requires the encoder and protected device storage. Presets need neither.</small>}
-      {(busy || consent) && <button type="button" onClick={() => { reset(); agree(false); }}>Cancel and start over</button>}
     </>}
+    {(busy || consent) && <button type="button" onClick={() => { reset(); agree(false); }}>Cancel and start over</button>}
     <small role="status">{message}</small>
   </More>;
 }

@@ -56,6 +56,24 @@ The first checks the production pipe, cancellation, all 32 presets, first buffer
 
 Before release, verify the licensed model revision and original publisher terms, build with Xcode and Gradle, exercise folder access and cancellation, test local playback, Talk echo and interruption, Android audio focus, cold startup, offline restart, deletion and folded Duo layout. Measure real first audio, quality, resource use and battery on devices. No model inference or device performance is implied by fixture output.
 
+### Clean-install release gate
+
+In a disposable profile with no personal account, use the exact Release candidate on each target. Record the build ID, architecture and OS. Keep the shared release URL and notices intact. Do not copy files into the app or prefill caches. Use two demo bots and only synthetic audio. If an isolated demo is unavailable, leave that check open.
+
+1. Confirm neither pack is installed. Install English TinyASR in Voice settings. Open the first bot’s NeuTTS settings, choose Presets, start the download, cancel, and retry. Confirm no encoder or Japanese dictionary was needed.
+2. Disconnect networking. Dictate the synthetic phrase below. Check visible partials, exactly one final insertion and cancellation without submission. Stream an English preset, stop it while speaking, play again, and check no microphone feedback. Only use a local fixture for agent replies.
+3. Reconnect to install Presets and Japanese, disconnect, then preview Haruka. Voice creation should still be unavailable. Add All languages and voice creation online, then go offline again.
+4. Import the synthetic WAV after consent, verify and correct the local transcript, preview, cancel and confirm nothing was saved. Repeat through Save and select. Quit and reopen offline. Select the same saved voice on the second bot, preview, rename and delete. Confirm the first bot never falls back to paid speech.
+5. Repeat on the signed device before release. Verify system dialogs, audio route changes, interruptions and storage protection in addition to the folded layout checks below. Record failures separately from build or launch success.
+
+For a partial desktop rehearsal, from desktop with Chromium, ffmpeg with Flite and the native release binaries built, run:
+
+```sh
+NEUTTS_SHARED_TEST=1 NEUTTS_BIN="$PWD/native/neutts/build" BOTKINS_HOST_BIN="$PWD/../rust/target/release/botkins-host" node test/neu-picker.mjs
+```
+
+This downloads around 535 MB across separate component selections and English ASR. It uses a fresh directory and never requires an account. The browser goes offline for enrollment and reuse. To verify native network isolation independently, block socket access for the speech helper and recognition sessions after acquisition. The harness uses the real picker and shell handlers with simulated protected storage. It does not replace the packaged app or signed device checks.
+
 ### Linux source build
 
 Using the published 235,134,578-byte CPU pack with dfd1c3c built with reporting disabled, the production desktop adapter streamed all 32 presets in nine languages. With network socket creation blocked, time to first buffer ranged from 289 to 1,130 ms (median 452 ms), total time from 539 to 1,939 ms. Each run delivered 6 to 12 nonempty PCM buffers. Stop after the first buffer and repeat playback passed. A synthetic 5.405 s Flite sample created a voice in 3,027 ms. Preview and a new service reopening the saved representation both produced 66,720 samples. An additional Chromium picker test exercised the real Release download, Japanese preview without the encoder, local transcript, consent, save, playback and deletion. Set NEUTTS_SHARED_TEST=1 on the real picker test to enable the network download. The tests used disposable storage and synthetic input, without a physical speaker, microphone, personal recordings or a paid provider.

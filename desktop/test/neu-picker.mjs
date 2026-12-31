@@ -4,7 +4,7 @@ import { chromium } from "playwright";
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -20,14 +20,15 @@ import { mkdirSync, writeFileSync, cpSync } from "node:fs";
 const src = process.env.NEUTTS_SRC;
 const model = process.env.NEUTTS_MODEL;
 // Opt-in network integration only. The public release is fetched by the native
-// adapter into disposable app data. Keep synthetic ASR input on a separate pipe.
+// adapter into disposable app data. Start without either pack or a personal account.
 const fromRelease = process.env.NEUTTS_SHARED_TEST === "1";
 const packs = fromRelease && localAsr(hostBinary(), join(temp, "TinyASR"));
 const bin = process.env.NEUTTS_BIN;
+const real = model || fromRelease;
 const digest = process.env.NEUTTS_DIGEST;
 const base = join(temp, "base");
-if (model || bin || digest) assert.ok(model && bin && digest, "Set all three licensed-model test variables");
-if (fromRelease) assert.ok(model, "Set the real runtime and model variables first");
+if (!fromRelease && (model || bin || digest)) assert.ok(model && bin && digest, "Set all three licensed-model test variables");
+if (fromRelease) assert.ok(bin, "Set NEUTTS_BIN to the production helper directory");
 let selected = base;
 const neu = neuService({ bin: bin || temp, root: fromRelease ? join(temp, "NeuTTS") : temp,
   dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: [selected] }) },
@@ -36,7 +37,12 @@ const neu = neuService({ bin: bin || temp, root: fromRelease ? join(temp, "NeuTT
 } });
 let browser;
 try {
-  if (model) {
+  if (fromRelease) {
+    assert.equal((await neu(sender, { op: "status" })).ready, false);
+    assert.equal((await packs(sender, { op: "check", lang: "en", id: 1 })).installed, false);
+    assert.ok(!(await packs(sender, { op: "install", lang: "en", id: 2 })).error, "TinyASR install failed");
+    console.log("Installed TinyASR from an empty profile");
+  } else if (model) {
     mkdirSync(base);
     for (const file of ["neutts-backbone-q8_0.gguf", "neutts-decoder-q8_0.gguf", "SHA256SUMS", "japanese"]) {
       cpSync(join(model, file), join(base, file), { recursive: true });
@@ -53,7 +59,7 @@ try {
     stdin: { resolveDir: process.cwd(), loader: "tsx", contents: `
       import { NeuVoice } from "./src/NeuVoice";
       import { createRoot } from "react-dom/client";
-      createRoot(document.body).render(<NeuVoice botId="test" />);
+      createRoot(document.body).render(<NeuVoice botId={location.hash.slice(1) || "test"} />);
     ` },
     define: { "import.meta.env.DEV": "false" },
     plugins: [{ name: "no-avatar", setup(api) {
@@ -71,7 +77,7 @@ try {
   await page.goto("https://composer.test");
   let cancelled, attempts = 0;
   await page.exposeFunction("tinyAsr", request => {
-    if (packs && (request.op.startsWith("neu") || request.op === "abort")) return packs(sender, request);
+    if (packs) return packs(sender, request);
     if (!model) {
       if (request.op === "neuInfo") return { bytes: request.japanese ? 4000000 : 2000000 };
       if (request.op === "neuDownload") {
@@ -85,9 +91,11 @@ try {
     }
     return asr(sender, request);
   });
+  let chunks = 0;
   await page.exposeFunction("requestNeu", async request => {
     if (request.pcm) request.pcm = Uint8Array.from(request.pcm);
     const result = await neu(sender, request);
+    if (request.op === "next" && result?.length) chunks++;
     return result instanceof Uint8Array ? Array.from(result) : result;
   });
   async function mount() {
@@ -103,7 +111,7 @@ try {
     await page.locator("summary").click();
   }
   await mount();
-  page.setDefaultTimeout(model ? 95000 : 12000);
+  page.setDefaultTimeout(real ? 95000 : 12000);
   const click = name => page.getByRole("button", { name, exact: true }).click();
   async function install(folder) {
     selected = folder;
@@ -111,7 +119,34 @@ try {
     await click("Import model");
     await page.getByRole("combobox", { name: "Language", exact: true }).waitFor();
   }
-  if (model) await install(base);
+  async function download(option) {
+    await page.getByLabel("Download options").selectOption(option);
+    await page.getByRole("button", { name: /^Download [0-9]+ MB$/ }).click();
+    await page.getByText(/Model verified and installed|Download failed/).waitFor({ timeout: 650000 });
+    assert.equal(await page.getByRole("status").textContent(), "Model verified and installed.");
+    console.log("Installed", option);
+  }
+  async function preview() {
+    chunks = 0;
+    await click("Preview synthetic voice");
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll("button")].some(b => b.textContent === "Preview synthetic voice" && !b.disabled));
+    assert.equal(await page.getByRole("status").textContent(), "");
+    if (fromRelease) assert.ok(chunks > 1, "Expected streaming PCM");
+  }
+  if (fromRelease) {
+    await page.getByRole("button", { name: /^Download [0-9]+ MB$/ }).click();
+    await page.getByText(/^Downloading/).waitFor();
+    await click("Cancel and start over");
+    assert.equal((await neu(sender, { op: "status" })).ready, false);
+    await download("base");
+    assert.equal(existsSync(join(temp, "NeuTTS/model/japanese/sys.dic")), false);
+    assert.equal(await page.getByRole("checkbox").count(), 0);
+    await page.getByLabel("Built-in voices").selectOption("preset:arthur");
+    await preview();
+    await download("base-ja");
+    assert.equal(existsSync(join(temp, "NeuTTS/model/neutts-voice-encoder-q8_0.gguf")), false);
+  } else if (model) await install(base);
   else {
     await page.getByLabel("Download options").selectOption("base-ja");
     await click("Download 4 MB");
@@ -124,19 +159,18 @@ try {
   assert.equal(await page.getByRole("checkbox").count(), 0);
   await page.getByRole("combobox", { name: "Language", exact: true }).selectOption("ja");
   await page.getByLabel("Built-in voices").selectOption("preset:haruka");
-  await click("Preview synthetic voice");
+  await preview();
   await page.getByRole("combobox", { name: "Language", exact: true }).selectOption("en");
   assert.equal(await page.getByRole("status").textContent(), "");
   if (fromRelease) {
-    await page.getByLabel("Download options").selectOption("base-ja-encoder");
-    await click("Download 236 MB");
-    await page.getByText("Model verified and installed.").waitFor({ timeout: 650000 });
+    await download("base-ja-encoder");
     await page.getByRole("checkbox").waitFor();
   } else if (model) {
     await install(model);
     await page.getByRole("checkbox").waitFor();
   } else writeFileSync(join(temp, "model/neutts-voice-encoder-q8_0.gguf"), "");
   await page.reload();
+  if (fromRelease) await page.context().setOffline(true);
   await mount();
   assert.equal(await page.locator("input[type=file]").count(), 0);
   await page.getByRole("checkbox").check();
@@ -147,7 +181,19 @@ try {
   assert.equal(await page.getByText("Save and select").isDisabled(), true);
   await click("Preview new synthetic voice");
   await click("Save and select");
-  await click("Preview synthetic voice");
+  await preview();
+  if (fromRelease) {
+    const id = await page.getByLabel("My voices").inputValue();
+    assert.match(id, /^[a-f0-9-]{36}$/);
+    await page.context().setOffline(false);
+    await page.goto("https://composer.test/second#other");
+    await page.context().setOffline(true);
+    await mount();
+    assert.equal(await page.getByLabel("My voices").inputValue(), "");
+    await page.getByLabel("My voices").selectOption(id);
+    await preview();
+    console.log("Reopened saved voice and streamed it on a second bot");
+  }
   page.on("dialog", dialog => dialog.accept());
   await click("Delete");
   await page.getByText("Delete", { exact: true }).waitFor({ state: "detached" });
