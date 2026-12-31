@@ -124,6 +124,7 @@ import { StopExternalTask } from "./StopExternalTask";
 import { useReadAloud } from "./Extras";
 import { liveTurnDisplay, updateInChat } from "./liveDisplay";
 import { type IslandUpdate } from "./island";
+import { useTinyTalk } from "./TinyTalk";
 import { clearReadingError, readAloud, useReading } from "./voice";
 import MessageDrawer from "./MessageDrawer";
 import type { MessageMenuTarget } from "./messageMenu";
@@ -1895,8 +1896,16 @@ function ChatViewBody({
   let latestIndex = chat.messages.length - 1;
   while (latestIndex >= 0 && !(chat.messages[latestIndex].role === "assistant" && !chat.messages[latestIndex].interim && chat.messages[latestIndex].text && !isSilentMessage(chat.messages[latestIndex]))) latestIndex--;
   const latestReply = chat.messages[latestIndex];
+  const talk = useTinyTalk({
+    target, chat: chat.id, bot: bot.id, lines: chat.messages, busy, run: latest?.id, status: latest?.ending ?? latest?.status,
+    updates: showUpdates && work !== "off", stream: liveStream ?? "",
+    waiting: !!(pending.length || queued.length || requests.some(r => !r.detached)),
+    allowed: !!composer && onScreen && !paneCovers && canVoice && canSend && !group && !blocked.length &&
+      !chat.hostDispatch && state.settings.aiSharing === "allow" &&
+      (!remoteChat || !!(responseHost?.state === "online" && responseHost.capabilities?.includes("client-message-id-v1"))),
+  });
   useReadAloud(
-    canVoice && !!state.settings.readAloud,
+    canVoice && !talk.active && !!state.settings.readAloud,
     chat.id,
     latestReply && { key: (loadedFrom + latestIndex) + ":" + latestReply.text.length, text: latestReply.text, index: latestIndex, botId: latestReply.botId ?? bot.id },
     !busy,
@@ -3174,6 +3183,7 @@ function ChatViewBody({
         )}
         {/* The rail over the message box: always there, and it draws nothing while no segment shows
             (a side pane can be attached to a chat that has no agents). */}
+        {talk.strip}
         <ComposerDockContext.Provider value={(
           <ContextRail key={chat.id + ":" + (chat.activeFork ?? "")} chatId={chat.id} own={teammate ? [{ ...teammate.words, onPress: () => openWorker(teammate.id ?? AGENTS_LIST) }] : []} />
         )}>

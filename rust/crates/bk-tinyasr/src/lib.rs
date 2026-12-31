@@ -112,7 +112,7 @@ fn request(root: &Path, msg: Value) -> Result<Value> {
             ensure!(raw.len() <= 48000);
             let data = BASE64_STANDARD.decode(raw)?;
             ensure!(data.len() % 2 == 0);
-            let pcm = data.chunks_exact(2).map(|p| i16::from_le_bytes([p[0], p[1]]) as f32 / 32768.).collect();
+            let pcm = data.as_chunks::<2>().0.iter().map(|&p| i16::from_le_bytes(p) as f32 / 32768.).collect();
             let (reply, rx) = sync_channel(1);
             let done = op == "finish";
             let sent = tx.send((pcm, done, reply)).is_ok();

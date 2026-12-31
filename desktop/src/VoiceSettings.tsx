@@ -1,5 +1,5 @@
 import { localChoice } from "./tinyAsr";
-import { asrId, checked, languages } from "./shared/tinyAsr";
+import { asrId, checked, languageName, languages } from "./shared/tinyAsr";
 import { useEffect, useState } from "react";
 import { ArrowLeft, Check, ChevronDown, ChevronRight, Cpu, ExternalLink, Play, RefreshCw, ShieldAlert, Square } from "lucide-react";
 import { Slider } from "glisse";
@@ -1065,7 +1065,7 @@ function LocalSwitch({ name, label, help }: { name: string; label: string; help:
 
 function TinySettings() {
   const [selected, select] = useState(() => localChoice("tiny"));
-  const [lang, language] = useState(selected || "en");
+  const [lang, language] = useState(selected === "zh" ? "zh-Hans" : selected || "en");
   const [job, setJob] = useState(0);
   const [note, show] = useState("");
   useEffect(() => () => { if (job) void window.tinyAsr?.({ op: "abort", id: job }); }, [job]);
@@ -1073,6 +1073,7 @@ function TinySettings() {
   const choose = (value: string) => {
     localStorage.setItem("botkins.voice.tiny", value);
     select(value);
+    window.dispatchEvent(new Event("voice-preference"));
   };
   async function run(op: "install" | "remove") {
     if (op === "remove" && !window.confirm("Remove the TinyASR pack from this computer?")) return;
@@ -1087,7 +1088,7 @@ function TinySettings() {
     finally { setJob(0); }
   }
   return <Group title="TinyASR" footer="Overrides composer dictation on this computer only. Audio stays here. One pack at a time, up to 42 MB.">
-    <Pick label="Language" value={lang} empty={null} options={languages.map(id => ({ id, name: new Intl.DisplayNames(["en"], { type: "language" }).of(id) ?? id }))} change={language} />
+    <Pick label="Language" value={lang} empty={null} options={languages.map(id => ({ id, name: languageName(id) }))} change={language} />
     <div className="set-row">
       <div className="set-label">{selected ? "Using TinyASR (" + selected + ")" : "Using the usual provider"}<small role="status">{note}</small></div>
       <div className="set-control">{job ?

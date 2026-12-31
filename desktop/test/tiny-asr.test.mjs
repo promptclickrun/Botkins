@@ -55,3 +55,16 @@ test("history, reconnect, repeated interim and final synthesis stay silent, new 
   assert.deepEqual(read("Reading.", "b", false), []);
   assert.deepEqual(read("Reading.", "b"), []);
 });
+
+test("every picker entry resolves to a verified native pack, including script and dialect variants", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { languages, languageName } = await import("../src/shared/tinyAsr.ts");
+  const manifest = async name => JSON.parse(await readFile(new URL("../../rust/crates/bk-tinyasr/src/" + name + ".json", import.meta.url), "utf8"));
+  const catalog = await manifest("languages"), packs = await manifest("packs");
+  assert.deepEqual(languages, Object.keys(catalog));
+  assert.equal(languages.length, 94);
+  for (const id of languages) {
+    assert.ok(languageName(id));
+    assert.ok(packs[catalog[id]]);
+  }
+});
