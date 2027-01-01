@@ -927,6 +927,23 @@ fn work_of(state: &Value, live: &Value, chat: &Value, chat_id: &str) -> Value {
 }
 
 impl BoundHost {
+    /// Read just the identity and bot from the live session. Never fall back to a saved pairing
+    /// or to a cached snapshot when a desktop is lending tools to this computer.
+    pub fn sharing_with(&self, bot: &str) -> bool {
+        let state = self.hosts.inner.state.lock();
+        let Some(slot) = state.active.as_ref() else { return false };
+        self.kind == Kind::Current
+            && !state.is_unified()
+            && state.current.as_deref() == Some(&self.host_id)
+            && state.host(&self.host_id).is_some_and(|host| !host.member)
+            && slot.serial == self.serial
+            && slot.state == "online"
+            && slot.parts.at("meta").at("you").text("kind") == Some("owner")
+            && slot.parts.list("bots").iter().any(|item| {
+                item.text("id") == Some(bot) && !item.yes("hidden") && !item.no("teamwork") && item.filled("createdBy").is_none_or(|id| id == "owner")
+            })
+    }
+
     /// That client's parts, while it is still the one in use: never another computer's.
     fn parts(&self) -> Option<Map> {
         if !Bound::still(self) {

@@ -389,6 +389,19 @@ async fn an_invite_withdraws_a_pending_apple_ask() {
 }
 
 #[tokio::test]
+async fn an_enrolled_desktop_cannot_offer_phone_tools_or_receive_an_ask() {
+    let world = world(vec![json!({"id":"mac", "kind":"desktop", "memberId":"m_sam", "desktopEnrollment":true})]);
+    let sources = json!({"calendar":"read"});
+    assert!(world.link.set_sources("mac", &sources, &Value::Null).is_err());
+    assert!(grant(&world, "mac", sources.clone(), json!([])).is_err());
+    world.host.settings.lock().insert("mac".into(), sources);
+    assert!(world.link.tools(Some("bot"), "m_sam").is_empty());
+    let sam = DeviceCall { person: "m_sam".into(), ..ctx() };
+    assert!(failure(start(&world, "phone_calendar_events", json!({}), sam)).await.contains("No phone allows"));
+    assert!(world.link.asks().is_empty());
+}
+
+#[tokio::test]
 async fn a_members_turn_reaches_only_that_members_phone() {
     let world = world(vec![
         json!({ "id": "own", "name": "Owner phone", "kind": "phone", "platform": "ios" }),

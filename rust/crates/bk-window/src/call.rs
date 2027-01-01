@@ -248,6 +248,9 @@ impl Router {
         if !allowed {
             return Err(Error::new("Unknown window"));
         }
+        if from != "main" && matches!(name, "localDevice" | "link.team.setDeviceEnrollment") {
+            return Err(Error::new("Open Settings in the main window."));
+        }
         if from != "main" && (WALLET_PROFILE_METHODS.contains(&name) || SHOP_WALLET_METHODS.contains(&name)) {
             return Err(Error::new("Open Wallet in the main window."));
         }
@@ -265,6 +268,20 @@ impl Router {
         let using = self.fleet.in_use();
         let using_id = using.as_ref().and_then(|using| using.text("id")).map(str::to_owned);
         let unified = self.fleet.is_unified();
+        if name == "link.team.setDeviceEnrollment" {
+            let target = using_id.as_deref().unwrap_or(if unified { &settings_host } else { LOCAL_HOST_ID });
+            let server = if target == LOCAL_HOST_ID { self.local.server_id() } else { Some(target.to_owned()) };
+            if server.is_none() || arg(&args, 2).as_str() != server.as_deref() {
+                return Err(Error::new("The selected computer changed. Choose the member again."));
+            }
+            if using_id.is_some() {
+                let bound = self.fleet.bind()?;
+                if bound.host_id() != target {
+                    return Err(Error::new("The selected computer changed. Choose the member again."));
+                }
+                return Ok(Answer::Value(bound.call(name, args).await?));
+            }
+        }
         if name == "providerCliSetup" || name == "installProvider" {
             let expected = arg(&args, if name == "providerCliSetup" { 2 } else { 1 });
             let target = using_id.clone().unwrap_or_else(|| if unified { settings_host.clone() } else { LOCAL_HOST_ID.to_owned() });

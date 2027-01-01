@@ -1,7 +1,7 @@
 import * as Clipboard from "expo-clipboard";
 import { router } from "expo-router";
 import { Bot, Copy, Link, Pencil, Plus, Share2, Trash2, UserMinus, UserPlus, Users } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Alert, Share, View } from "react-native";
 import type { Group as TeamGroup, Invite, JoinRequest, Member, Role } from "@/link/types";
 import { formatCode } from "@/link/pairing";
@@ -9,7 +9,9 @@ import { useOnline, usePart, useCapability } from "@/state/hooks";
 import { api, attempt } from "@/state/link";
 import { ago } from "@/state/time";
 import { Badge, Button, Dot, EmptyState, Group, haptic, HoldMenu, IconButton, IconTile, Label, Loading, Page, QrCode, Row, Segmented, space, T, useTextPrompt, useTheme } from "@/ui";
-import { accessRows, ownerOnly, roleSummary } from "@/state/team";
+import { accessRows, deviceEnrollmentLabel, deviceEnrollmentPrompt, ownerOnly, roleSummary } from "@/state/team";
+import { useApp } from "@/state/store";
+import { settingsOnline, settingsTarget } from "../SettingsGate";
 import { memberActions, memberChoice } from "./memberMenu";
 
 /** The computer takes a member's name up to this long. */
@@ -40,6 +42,7 @@ export default function Team() {
       <Label>Your access</Label>
       <T variant="subhead">{roleSummary(part.me.role)}</T>
       <Group>
+        {part.me.canEnrollDevices === true && <Row title="Device enrollment" subtitle="You can enroll your own computers in the desktop app." />}
         {accessRows(part.me.role).map(({ label, detail }) => <Row key={label} title={label} subtitle={detail} subtitleLines={5} />)}
       </Group>
       <T variant="footnote" color="muted">{ownerOnly}</T>
@@ -209,6 +212,20 @@ function Invites({ roles, teamName, groups, invites, online }: { roles: Role[]; 
 function Members({ roles, members, groups, online }: { roles: Role[]; members: Member[]; groups: TeamGroup[]; online: boolean }) {
   const { colors } = useTheme();
   const canRename = useCapability("member-rename-v1");
+  const enrollment = useCapability("device-enrollment-v1");
+  const server = useApp(settingsTarget);
+  const ready = useApp(settingsOnline);
+  const changeEnrollment = (member: Member, allow: boolean) => {
+    const { title, body, confirm } = deviceEnrollmentPrompt(member.name, allow);
+    Alert.alert(title, body, [
+      { text: "Cancel", style: "cancel" },
+      { text: confirm, style: allow ? "default" : "destructive", onPress: () => {
+        const state = useApp.getState();
+        if (!server || settingsTarget(state) !== server || !settingsOnline(state)) return;
+        void attempt(api["link.team.setDeviceEnrollment"](member.id, allow, server));
+      } },
+    ]);
+  };
   const prompt = useTextPrompt();
   const rename = (member: Member) =>
     prompt.ask({
@@ -239,9 +256,9 @@ function Members({ roles, members, groups, online }: { roles: Role[]; members: M
       <Label>Members</Label>
       {members.length ? (
         <Group flat inset={space.lg}>
-          {members.map((member) => (
-            // A hold opens the member's menu; a tap still moves them to a group.
-            <HoldMenu key={member.id} title={member.name} actions={online ? memberActions(member, groups, canRename) : []} onPressAction={({ nativeEvent }) => choose(member, nativeEvent.event)}>
+          {members.map((member) => <Fragment key={member.id}>
+            {/* A hold opens the member's menu. A tap still moves them to a group. */}
+            <HoldMenu title={member.name} actions={online ? memberActions(member, groups, canRename) : []} onPressAction={({ nativeEvent }) => choose(member, nativeEvent.event)}>
               <Row
                 title={member.name}
                 subtitle={[groups.find((group) => group.id === member.groupId)?.name, roleName(roles, groups.find((group) => group.id === member.groupId)?.roleId ?? ""), member.devices?.length ? member.devices.map((device) => device.name).join(", ") : "No devices"].filter(Boolean).join(" · ")}
@@ -250,9 +267,14 @@ function Members({ roles, members, groups, online }: { roles: Role[]; members: M
                 onPress={!online ? undefined : () => move(member)}
               />
             </HoldMenu>
-          ))}
+            {enrollment && (
+              <Row title={deviceEnrollmentLabel} subtitle={member.name} toggled={member.canEnrollDevices === true}
+                disabled={!ready} onToggle={(allow) => changeEnrollment(member, allow)} />
+            )}
+          </Fragment>)}
         </Group>
       ) : <T variant="subhead" color="muted" style={{ paddingHorizontal: space.xs }}>No members yet</T>}
+      {!!members.length && !enrollment && <T variant="footnote" color="muted">Update the app on your computer to manage device enrollment.</T>}
       {prompt.node}
     </View>
   );

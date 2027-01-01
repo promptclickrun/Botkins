@@ -11,6 +11,37 @@ use common::{Failing, FakeKeys, World};
 
 const STEPS: [&str; 5] = ["folder", "create", "write", "sync", "rename"];
 
+#[tokio::test]
+async fn device_enrollment_belongs_to_one_member_and_cannot_be_reinstated_by_an_outdated_team_edit() {
+    let world = World::new(true);
+    world.add_member("m_sam", "Sam", "g_everyone");
+    world.add_member("m_lee", "Lee", "g_everyone");
+    let owner = world.add_device("Phone", 1, None, "");
+    let admin = world.add_device_on("Mac", "darwin", 2, Some("m_sam"), "");
+    let method = "link.team.setDeviceEnrollment";
+    let mut team = world.link.team_value();
+    team.list_mut("groups")[0].put("roleId", "r_admin");
+    world.link.set_team(team).unwrap();
+    let server = world.link.store.read(|data| data.server_id.clone());
+    let grant = vec![json!("m_sam"), json!(true), json!(server)];
+    assert!(world.from(&admin, method, grant.clone()).await.unwrap_err().shown().contains("Only the owner"));
+    assert!(world.from(&owner, method, vec![json!("m_sam"), json!(true), json!("different-host")]).await.is_err());
+    assert!(world.from(&owner, method, vec![json!("m_sam"), json!("yes")]).await.is_err());
+    assert!(world.from(&owner, method, vec![json!("missing"), json!(true)]).await.is_err());
+    let shown = world.from(&owner, method, grant).await.unwrap();
+    assert!(shown.list("members")[0].yes("canEnrollDevices"));
+    let me = |id: &str| world.link.team_part(&json!({"kind":"member","memberId":id,"groupId":"g_everyone"}));
+    assert!(me("m_sam").at("me").yes("canEnrollDevices"));
+    assert!(!me("m_lee").to_string().contains("canEnrollDevices"));
+    let stale = world.link.team_value();
+    let reopened = || LinkStore::open(&world.link_dir(), Some(Arc::new(FakeKeys)));
+    assert!(bk_team::roles::can_enroll_devices(&reopened().team(), "m_sam"));
+    world.local(method, vec![json!("m_sam"), json!(false)]).await.unwrap();
+    world.link.set_team(stale).unwrap();
+    assert!(!me("m_sam").at("me").yes("canEnrollDevices"));
+    assert!(!bk_team::roles::can_enroll_devices(&reopened().team(), "m_sam"));
+}
+
 /// The Link's file as it is, without the day of the last alert about spaces, which the alerts write by themselves a moment after the start.
 fn file_of(world: &World) -> Value {
     let mut body: Value = serde_json::from_str(&std::fs::read_to_string(world.link_dir().join("link.json")).expect("the file")).expect("JSON");

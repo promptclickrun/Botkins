@@ -452,6 +452,13 @@ pub fn role_of_member<'a>(team: &'a Value, member_id: &str) -> Option<&'a Value>
     role_for(D::of(&principal), D::of(team))
 }
 
+/// Only the owner may enable enrollment, one active member at a time. No role implies it.
+pub fn can_enroll_devices(team: &Value, member_id: &str) -> bool {
+    !member_id.is_empty()
+        && bk_base::json::by_id(team.list("members"), member_id).is_some_and(|member| member.yes("canEnrollDevices"))
+        && role_of_member(team, member_id).is_some()
+}
+
 /// The limits a role puts on pages, workflows and runtime.
 pub fn role_limits(role: Option<&Value>) -> Map {
     let mut out = Map::new();

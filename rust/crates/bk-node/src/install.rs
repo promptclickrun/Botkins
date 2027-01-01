@@ -149,6 +149,12 @@ impl NodeHost {
     /// Answers what another computer of the owner sent to the node (`Handlers::node` of teamwork).
     pub fn answer(self: &Arc<Self>, peer: Peer, operation: String, payload: Value) -> BoxFuture<Result<Value>> {
         let me = self.clone();
-        Box::pin(async move { me.receive(peer, &operation, payload).await })
+        let shared = me.shared.lock().clone();
+        Box::pin(async move {
+            match shared {
+                Some(temporary) => temporary.scoped_answer(peer, &operation, payload).await,
+                None => me.receive(peer, &operation, payload).await,
+            }
+        })
     }
 }

@@ -4,6 +4,9 @@
 //! A change made through the socket leaves one line: which call and which thing (a bot, a device, a
 //! setting's name), never a value. So when a bot changed its own tools from its shell, a person can
 //! see it afterwards. [`CHANGES`] says where each call keeps the name of its thing.
+//!
+//! `link.device.enrollment` needs a person at the app. Only that paired desktop can enroll
+//! itself, so it has no control socket method. Link logs its changes in `bk_team::team_events`.
 
 use std::{collections::HashMap, sync::LazyLock};
 
@@ -375,6 +378,7 @@ const AUTO: &[(&str, Spec)] = &[
     ("team.deny", Val(&["id"])),
     ("team.moveMember", Val(&["id"])),
     ("team.renameMember", Val(&["id"])),
+    ("team.setDeviceEnrollment", Val(&["id"])),
     ("team.removeMember", Val(&["id"])),
     ("team.external.invite", Val(&["invitation", "id"])),
     ("team.external.inviteRevoke", ValOr(&["id"], 0)),

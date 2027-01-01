@@ -254,6 +254,8 @@ export type McpCatalogAdded = { serverId: string; next: "sign-in" | "done" };
 
 export type Bot = {
   fastMode?: FastMode;
+  /** The member who made this bot, absent for the owner. */
+  createdBy?: string;
   id: string;
   name: string;
   role: string;
@@ -1425,7 +1427,7 @@ export type TeamRole = {
 };
 export type TeamGroup = { id: string; name: string; roleId: string };
 export type TeamDevice = { id: string; name: string; kind: string; platform: string; connected: boolean; canNotify?: boolean };
-export type TeamMember = { id: string; name: string; groupId: string; joinedAt: number; deviceIds: string[]; devices: TeamDevice[] };
+export type TeamMember = { id: string; name: string; groupId: string; joinedAt: number; deviceIds: string[]; devices: TeamDevice[]; canEnrollDevices?: boolean };
 export type TeamInvite = {
   id: string;
   code: string;
@@ -1461,6 +1463,7 @@ export type OwnerTeam = { name: string; roles: TeamRole[]; groups: TeamGroup[]; 
 export type MemberTeam = {
   me: {
     memberId: string;
+    canEnrollDevices?: boolean;
     name: string;
     group: { id: string; name: string };
     role: { name: string; perms: Partial<Record<TeamScope, string[]>>; projects?: string[]; pages?: "all" | string[]; workflows?: "all" | string[]; isolated?: boolean; bots: "all" | string[] };
@@ -2406,6 +2409,7 @@ declare global {
       "link.spaces.notify": (id: string, mode: SpaceNotify) => Promise<void>;
       "link.spaces.here": (id: string | null, panelId?: string) => Promise<void>;
       "link.team.setLinkSharing": (on: boolean) => Promise<void>;
+      "link.team.setDeviceEnrollment"(memberId: string, allowed: boolean, serverId: string): Promise<OwnerTeam>;
       // Sections on the Chats page ("chat-sections-v1"): the link keeps them, for the owner here.
       /** `filters` needs "chat-section-filters-v1" on the computer in use; `chatId` files that chat in the new section. */
       "link.chats.addSection": (name: string, filters?: ChatSectionFilters, chatId?: string) => Promise<string>;
@@ -3324,6 +3328,15 @@ declare global {
       dockOpenInBotkins(chatId?: string, settings?: string): Promise<void>;
       computerAccess(): Promise<ComputerAccess[]>;
       requestComputerAccess(id: ComputerAccess["id"]): Promise<ComputerAccess[]>;
+      /** Only this window can share this computer, with the selected host and one of its bots. */
+      localDevice(input: {
+        hostId: string;
+        selection: number;
+        op: "status" | "enroll" | "share" | "pause" | "resume" | "disconnect";
+        revision?: number;
+        scopes?: LocalDeviceScope[];
+        botId?: string;
+      }): Promise<LocalDeviceStatus>;
       holdDictateStatus(): Promise<HoldDictateStatus>;
       holdDictateRequestPermission(kind: "accessibility" | "microphone"): Promise<{ granted: boolean; status: HoldDictateStatus }>;
       holdDictateOpenPermissionSettings(kind: "accessibility" | "microphone"): Promise<boolean>;
@@ -3543,6 +3556,20 @@ export type QuickChatStatus = {
 export type ComputerAccess = {
   id: "accessibility" | "screenRecording" | "microphone" | "notifications" | "fullDisk";
   state: "granted" | "ask" | "denied" | "unknown";
+};
+
+export type LocalDeviceScope = "screen" | "input" | "notify" | "imessage";
+export type LocalDeviceStatus = {
+  revision: number;
+  allowed: boolean;
+  enrolled: boolean;
+  member: boolean;
+  sharing: boolean;
+  paused: boolean;
+  scopes: LocalDeviceScope[];
+  botId?: string | null;
+  reason?: string | null;
+  available: LocalDeviceScope[];
 };
 
 export type HoldDictateStatus = {

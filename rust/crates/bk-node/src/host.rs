@@ -465,6 +465,8 @@ pub struct Planning {
 
 /// The node host.
 pub struct NodeHost {
+    pub(crate) shared: Mutex<Option<Arc<NodeHost>>>,
+    pub(crate) consent: Option<crate::sharing::Consent>,
     // The registry, feature list and peer responders all retain the node host.
     pub(crate) ws: Weak<Workspace>,
     pub(crate) peers: Arc<dyn Peers>,
@@ -484,7 +486,13 @@ impl NodeHost {
     /// Opens what the state holds. Nothing is started.
     pub fn open(ws: &Arc<Workspace>, peers: Arc<dyn Peers>, adapters: Adapters) -> Arc<Self> {
         let data = Data::open(ws.read().key(KEY));
+        Self::from_data(ws, peers, adapters, data, None)
+    }
+
+    pub(crate) fn from_data(ws: &Arc<Workspace>, peers: Arc<dyn Peers>, adapters: Adapters, data: Data, consent: Option<crate::sharing::Consent>) -> Arc<Self> {
         Arc::new(Self {
+            shared: Mutex::new(None),
+            consent,
             ws: Arc::downgrade(ws),
             peers,
             adapters,
@@ -512,6 +520,9 @@ impl NodeHost {
 
     /// Writes what the node keeps to the state, and so to disk and to the apps.
     pub fn save(&self) {
+        if self.consent.is_some() {
+            return;
+        }
         let Some(ws) = self.ws.upgrade() else { return };
         self.save_into(&mut ws.write());
         ws.mark("nodeHost");
@@ -778,6 +789,7 @@ impl NodeHost {
 
     /// Turns node hosting on with a name, and finishes the first run without making a bot.
     pub fn setup(&self, name: &Value) -> Result<Value> {
+        self.stop_sharing();
         let ws = self.workspace()?;
         let clean = safe_text(name, 80);
         if clean.is_empty() {
@@ -824,6 +836,12 @@ impl NodeHost {
         }
         self.data.lock().mode = mode.to_owned();
         if mode == "deny" {
+            let sharing = self.shared.lock().clone();
+            if let Some(node) = sharing
+                && node.consent.as_ref().is_some_and(|consent| consent.scopes.iter().any(|s| s == "imessage"))
+            {
+                node.close();
+            }
             self.cancel_where(|row| row.text("operation") == Some("system.run") && active(row), "Exec policy was changed to deny.");
         }
         self.save();
@@ -972,6 +990,10 @@ impl NodeHost {
 
     /// The host stops.
     pub fn close(&self) {
+        self.stop_sharing();
+        if self.consent.is_some() {
+            self.data.lock().enabled = false;
+        }
         self.cancel_computer_jobs();
         self.cancel_where(active, "Node host closed.");
         self.stop_watchers();
@@ -988,6 +1010,9 @@ impl NodeHost {
 
     /// Ends the screen and the native computer jobs, and the live display.
     pub fn cancel_computer_jobs(&self) {
+        if let Some(shared) = self.shared.lock().clone() {
+            shared.cancel_computer_jobs();
+        }
         if let Some(view) = self.view.lock().clone() {
             tokio::spawn(async move { view.close().await });
         }

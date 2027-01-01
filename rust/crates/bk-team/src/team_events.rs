@@ -95,6 +95,14 @@ fn object_id(value: D) -> String {
 /// What a call adds to the log, as `(what happened, which object)`, or nothing for a call that is not logged.
 /// `args` are the call's arguments and `answer` what it returned.
 pub fn operation(method: &str, args: &[Value], answer: Option<&Value>) -> Option<(String, String)> {
+    if method == "link.device.enrollment" {
+        let action = match args.first()?.as_str()? {
+            "enroll" => "Enrolled a desktop",
+            "disconnect" => "Disconnected a desktop",
+            _ => return None,
+        };
+        return Some((action.into(), String::new()));
+    }
     let label = label_of(method)?;
     let arg = |index: usize| D(args.get(index));
     // One entry per file opened: not one per part, nor one for asking what versions a page has.

@@ -309,14 +309,16 @@ impl DeviceTools {
             .devices()
             .into_iter()
             .filter(|device| {
-                if !owned_by(device, person) {
+                // A desktop enrollment is independent of the phone tools, even if an
+                // older host kept sources under this pairing.
+                if device.text("kind") != Some("phone") || !owned_by(device, person) {
                     return false;
                 }
                 let id = device.text("id").unwrap_or_default();
                 if apple(source) && (!person_iphone(device, person) || !self.host.is_live(id) || !bk_base::json::truthy(self.sources_of(id).at("_policy"))) {
                     return false;
                 }
-                self.level_of(id, source) >= rank(level) && (source != "alarms" || (device.text("kind") == Some("phone") && self.host.is_live(id)))
+                self.level_of(id, source) >= rank(level) && (source != "alarms" || self.host.is_live(id))
             })
             .collect();
         // Keep schema choices stable as phones take turns syncing.
@@ -477,8 +479,12 @@ impl DeviceTools {
         {
             return Err(failure("Only an iPhone can share Apple Home or Reminders."));
         }
-        if bk_base::json::truthy(clean.at("alarms")) && device.as_ref().and_then(|device| device.text("kind")) != Some("phone") {
-            return Err(failure("Only a phone can share alarms."));
+        if device.as_ref().and_then(|device| device.text("kind")) != Some("phone") {
+            return Err(failure(if bk_base::json::truthy(clean.at("alarms")) {
+                "Only a phone can share alarms."
+            } else {
+                "Share phone tools from a paired phone."
+            }));
         }
         self.host.set_sources(device_id, clean.clone());
         let open: Vec<(String, String, &'static DeviceTool)> =

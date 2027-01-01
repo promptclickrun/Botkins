@@ -48,6 +48,7 @@ fn alone(name: &str, run: impl FnOnce(&Path)) {
             .env("BOTKINS_PROVIDERS", "botkins")
             .env("HTTPS_PROXY", "http://127.0.0.1:9")
             .env("HTTP_PROXY", "http://127.0.0.1:9")
+            .env("NO_PROXY", if name.starts_with("local_device_") { "127.0.0.1" } else { "" })
             .envs(std::env::vars_os().filter(|(key, _)| key == "SystemRoot"))
             .status()
             .unwrap();
@@ -1265,6 +1266,94 @@ esac
             assert!(bk_base::is_uuid(std::fs::read_to_string(dir.join("attempts")).unwrap().trim()));
             call(&host.ws, "channelRemove", vec![id]).await;
             host.stop().await.unwrap();
+        });
+    });
+}
+
+#[test]
+fn local_device_enrolls_only_the_selected_pairing_from_the_main_window() {
+    use bk_host::{assemble::LinkSetting, hub::Hub};
+    use bk_proto::role::Role;
+    use bk_rt::{Paths, RoleContext};
+
+    struct Desktop;
+    impl bk_core::Host for Desktop {
+        fn kind(&self) -> &'static str {
+            "desktop"
+        }
+        fn headless(&self) -> bool {
+            false
+        }
+    }
+
+    struct Edge(Arc<bk_gate::Gate>);
+    impl bk_host::hub::Serves for Edge {
+        fn handler(&self, number: u64) -> Arc<dyn Handler> {
+            Arc::new(bk_gate::edge::FromEdge::new(&self.0, number))
+        }
+        fn arrived(&self, peer: Peer, number: u64) -> bk_ipc::BoxFuture<()> {
+            let edge = self.0.edge.clone();
+            Box::pin(async move { edge.serve(peer, number).await })
+        }
+    }
+
+    alone("local_device_enrolls_only_the_selected_pairing_from_the_main_window", |dir| {
+        runtime().block_on(async {
+            let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+            let link = LinkSetting { bind: Some("127.0.0.1".into()), port: Some(port), announce: Some(false), ..Default::default() };
+            let remote = assemble(&dir.join("remote"), Setting { link, ..setting() }).unwrap();
+            add_bot(&remote.ws, "pip");
+            let close = CancellationToken::new();
+            let paths = Paths::new(dir);
+            paths.ensure().unwrap();
+            let boot = "test-local";
+            let hub = Hub::new(boot, "0.0.0", dir);
+            let gate = &remote.linked.gate;
+            hub.serve(Role::Link, Arc::new(Edge(gate.clone())));
+            hub.open();
+            tokio::spawn(hub.listen(bk_rt::hub::listen(&bk_rt::hub::address(&paths, boot)).unwrap(), close.clone()));
+            tokio::spawn(gate.clone().keep(close.clone()));
+            tokio::spawn(remote.linked.sync.clone().run());
+            tokio::spawn(bk_edge::run(RoleContext { paths, boot: boot.into() }, close.clone()));
+            assert!(soon(|| gate.edge.is_here()).await);
+            remote.linked.host.set_enabled(true).await.unwrap();
+            assert!(soon(|| gate.edge.listens().is_some_and(|on| on.bind.as_deref() == Some("127.0.0.1") && on.port == port)).await);
+            let pairing = remote.linked.host.edge().start_pairing(None).await.unwrap();
+            let desktop = assemble(&dir.join("desktop"), Setting { host: Arc::new(Desktop), ..setting() }).unwrap();
+            let fleet = &desktop.linked.fleet;
+            let paired = fleet
+                .pair(&bk_fleet::PairInput { address: Some(format!("127.0.0.1:{port}")), code: pairing.text("code").map(String::from), ..Default::default() })
+                .await
+                .unwrap();
+            fleet.use_host(paired.text("id")).unwrap();
+            assert!(soon(|| fleet.in_use().unwrap().is_some_and(|row| row.text("state") == Some("online"))).await);
+            assert!(fleet.in_use().unwrap().unwrap().texts("capabilities").contains(&"device-enrollment-v1"));
+            let selection = fleet.selection();
+            let request = |window, op: &str, selection| {
+                desktop.windows.windows.call(
+                    window,
+                    "localDevice",
+                    vec![json!({
+                        "hostId":paired.at("id"), "selection":selection, "op":op
+                    })],
+                    &close,
+                )
+            };
+            assert!(request("quick", "enroll", selection).await.is_err());
+            assert!(request("main", "enroll", selection + 1).await.is_err());
+            for (op, enrolled) in [("status", false), ("enroll", true), ("status", true), ("disconnect", false)] {
+                let state = request("main", op, selection).await.unwrap().into_json();
+                assert_eq!(state["allowed"], true, "{state}");
+                assert_eq!(state["enrolled"], enrolled);
+                assert_eq!(state["sharing"], false);
+                if op == "enroll" {
+                    let share = json!({"hostId":paired.at("id"),"selection":selection,"op":"share","botId":"pip",
+                        "scopes":["screen"],"revision":state.at("revision")});
+                    assert!(desktop.windows.windows.call("main", "localDevice", vec![share], &close).await.is_err());
+                }
+            }
+            assert!(fleet.bind().unwrap().sharing_with("pip"));
+            close.cancel();
         });
     });
 }

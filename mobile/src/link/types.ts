@@ -397,7 +397,7 @@ export type Role = {
 };
 export type Group = { id: string; name: string; roleId: string };
 export type MemberDevice = { id: string; name: string; person?: string; kind: "phone" | "desktop"; platform: string; connected: boolean; canNotify?: boolean };
-export type Member = { id: string; name: string; groupId: string; joinedAt: number; deviceIds: string[]; devices?: MemberDevice[] };
+export type Member = { id: string; name: string; groupId: string; joinedAt: number; deviceIds: string[]; devices?: MemberDevice[]; canEnrollDevices?: boolean };
 export type Invite = {
   id: string;
   code: string;
@@ -421,7 +421,7 @@ export type TeamPart =
   | {
       people?: Person[];
       linkSharing?: boolean;
-      me: { memberId: string; name: string; group: { id: string; name: string }; role: { name: string; perms: Partial<Record<Scope, string[]>>; projects?: string[]; pages?: "all" | string[]; workflows?: "all" | string[]; isolated?: boolean; bots: "all" | string[] }; devices?: MemberDevice[] };
+      me: { memberId: string; name: string; canEnrollDevices?: boolean; group: { id: string; name: string }; role: { name: string; perms: Partial<Record<Scope, string[]>>; projects?: string[]; pages?: "all" | string[]; workflows?: "all" | string[]; isolated?: boolean; bots: "all" | string[] }; devices?: MemberDevice[] };
       team: { name: string };
     };
 
@@ -2702,6 +2702,7 @@ export type UsageExportRequest = { days: number; harness?: string; botId?: strin
  * `removeFromChat`, `team.people`; a chat's alerts go to its people only; and each member's own
  * view of bots and chats, kept by the computer for them).
  * "member-rename-v1" (the owner renames a member: `link.team.renameMember`).
+ * "device-enrollment-v1" (the owner lets a member enroll their own computers).
  * "host-rename-v1" (the owner renames the computer itself for every device: `link.host.rename`).
  * "project-folders-v1" (ordered folders and chat folder choice), "project-mode-v1" (saved project mode),
  * "project-clone-v1" (clone from GitHub on the computer),
@@ -4683,6 +4684,7 @@ export type Calls = import("../../../desktop/src/shared/guests").GuestCalls & {
   "link.team.removeMember"(memberId: string): Extract<TeamPart, { roles: Role[] }>;
   "link.team.rename"(name: string): Extract<TeamPart, { roles: Role[] }>;
   "link.team.renameMember"(memberId: string, name: string): Extract<TeamPart, { roles: Role[] }>;
+  "link.team.setDeviceEnrollment"(memberId: string, allowed: boolean, serverId: string): Extract<TeamPart, { roles: Role[] }>;
   /** A custom view (an html block) as its bot wrote it, and its data. Needs "frames-v1". */
   "link.frame.page"(frame: string): { html: string; data: unknown };
   /** The chat a custom view's answer goes to, for a view in a Today panel. */

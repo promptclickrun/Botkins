@@ -262,6 +262,7 @@ pub const HOST_SCOPED_CALLS: &[&str] = &[
 
 /// Host-level settings route before arguments are scanned. Names and form values are never routes. The owner calls of the node and credential areas are added by `is_settings_only`.
 pub const SETTINGS_ONLY: &[&str] = &[
+    "link.team.setDeviceEnrollment",
     "saveSkill",
     "addSkillFolder",
     "addSkillFolderAt",

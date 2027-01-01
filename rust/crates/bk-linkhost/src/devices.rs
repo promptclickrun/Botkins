@@ -676,6 +676,17 @@ fn text_of(call: &Call, index: usize) -> String {
 /// Registers the calls of paired devices and of Settings › Phone.
 pub(crate) fn install(host: &Arc<LinkHost>, registry: &mut Registry, managed: bool) {
     let h = host.clone();
+    registry.answer("link.device.enrollment", move |call| {
+        let Some(id) = asking(call) else { refuse!("Enroll from the paired desktop app.") };
+        let [Value::String(op)] = call.args.0.as_slice() else { refuse!("Choose status, enroll or disconnect.") };
+        let status = h.store.desktop_enrollment(id, &call.caller.person, op)?;
+        if op != "status" {
+            h.changed();
+            h.emit(&LinkEvent::Status);
+        }
+        Ok(status)
+    });
+    let h = host.clone();
     registry.answer("link.devices.list", move |call| Ok(h.devices(asking(call))));
     let h = host.clone();
     registry.answer("link.devices.rename", move |call| h.rename_device(call.args.at(0), call.args.at(1), asking(call)));

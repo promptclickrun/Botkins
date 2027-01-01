@@ -377,6 +377,40 @@ impl LinkStore {
         self.commit(|data| push_device(data, new))
     }
 
+    /// Register only the paired desktop that made the call. This flag never grants access
+    /// to tools. Check the current membership and the device together, including on retries.
+    pub(crate) fn desktop_enrollment(&self, id: &str, person: &str, op: &str) -> Result<Value> {
+        let check = |data: &LinkData| -> Result<_> {
+            let Some(device) = data.device(id).filter(|device| device.text("kind") == Some("desktop")) else {
+                refuse!("Enroll from the paired desktop app.");
+            };
+            let member = device.filled("memberId");
+            if member.unwrap_or(bk_core::OWNER) != person || member.is_some_and(|id| roles::role_of_member(&data.team, id).is_none()) {
+                refuse!("This device is no longer on the team.");
+            }
+            let allowed = member.is_none_or(|id| roles::can_enroll_devices(&data.team, id));
+            Ok((allowed, member.is_some(), device.yes("desktopEnrollment")))
+        };
+        let status = |allowed: bool, member: bool, enrolled: bool| json!({"allowed": allowed, "member": member, "enrolled": allowed && enrolled});
+        if op == "status" {
+            let (allowed, member, enrolled) = self.read(check)?;
+            return Ok(status(allowed, member, enrolled));
+        }
+        self.apply(|data| {
+            let (allowed, member, before) = check(data)?;
+            let enroll = match op {
+                "enroll" if !allowed => refuse!("Ask the owner to allow device enrollment for your account."),
+                "enroll" => true,
+                "disconnect" => false,
+                _ => refuse!("Choose status, enroll or disconnect."),
+            };
+            if let Some(device) = data.device_mut(id) {
+                device.set("desktopEnrollment", enroll.then_some(true));
+            }
+            Ok((status(allowed, member, enroll), before != enroll))
+        })
+    }
+
     /// Changes one device. False when there is no such device.
     pub fn change_device(&self, id: &str, change: impl FnOnce(&mut Map)) -> Result<bool> {
         self.apply(|data| {

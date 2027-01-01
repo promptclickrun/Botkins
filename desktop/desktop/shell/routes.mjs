@@ -78,8 +78,8 @@ export const DICTATION_CALLS = new Set([
 
 /** Calls only the main window may make: a wallet's profile and shop, which Quick Chat never asks (link/methods.mjs). */
 export const MAIN_ONLY = new Set(["walletProfile", "walletSaveProfile", "shopWalletStatus", "shopWalletAction"]);
-/** Setting a new hold key, which only the settings do. */
-export const SETTINGS_ONLY = new Set(["holdDictatePause", "holdDictateKeys"]);
+/** Hold key changes and desktop enrollment belong to the main window. */
+export const SETTINGS_ONLY = new Set(["holdDictatePause", "holdDictateKeys", "localDevice", "link.team.setDeviceEnrollment"]);
 
 const shellCalls = new Set(SHELL_CALLS);
 

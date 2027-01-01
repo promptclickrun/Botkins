@@ -125,7 +125,7 @@ export const SECTION_TEXT: Record<SectionId, { label: string; about?: string; wo
   team: { label: "Team", words: "requests invite members groups roles admin" },
   access: { label: "Bot access", words: "access permissions bots routines spaces recipients codes otp verification approvals computer use simulators projects safety" },
   device: { label: "Device access", about: "AI sharing, and what this computer allows.", words: "ai sharing consent privacy accessibility screen recording microphone notifications full disk access permissions system" },
-  computers: { label: "Computers", words: "all computers and teams remote host pair join link update all version upgrade fleet" },
+  computers: { label: "Computers", words: "all computers and teams remote host pair join link update all version upgrade fleet enroll this device sharing pause disconnect" },
   node: { label: "Node host", about: "Run work for your other computers here.", words: "node host server headless kill switch pause shared folders grants audit policy mode allowlist rules disconnect" },
   phone: { label: "Phone", words: "pair devices mobile qr" },
   voice: { label: "Voice", words: "per-bot voices speech live voice microphone tts transcription engine picker vibe shortlist hold to dictate accessibility read replies aloud speed playback audio system on device local models sample" },

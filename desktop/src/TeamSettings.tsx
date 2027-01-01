@@ -30,7 +30,8 @@ import type {
   TeamRole,
   TeamScope,
 } from "./types";
-import { isolationHelp, reductionHelp, isolate, isolatedActions, changeSelection, accessRows, actionLabel, ownerOnly, roleScopes, roleGuidance, roleSummary, scopeHelp, toggleRoleAction } from "./shared/teamRoles";
+import { isolationHelp, reductionHelp, isolate, isolatedActions, changeSelection, accessRows, actionLabel, deviceEnrollmentLabel, deviceEnrollmentPrompt, ownerOnly, roleScopes, roleGuidance, roleSummary, scopeHelp, toggleRoleAction } from "./shared/teamRoles";
+import { UpdateHost } from "./UpdateHost";
 import ExternalAgentsSettings from "./ExternalAgentsSettings";
 import "./team.css";
 
@@ -83,6 +84,7 @@ export default function TeamSettings({ state, initialView }: { state: State; ini
           </div></div>
         </Group>
         <Group title="Your access">
+          {me.canEnrollDevices === true && <div className="set-row"><small>You can enroll your own computers in Settings › Computers.</small></div>}
           {accessRows(me.role).map(({ label, detail }) => (
             <div className="set-row" key={label}><div className="set-label"><strong>{label}</strong><small>{detail}</small></div></div>
           ))}
@@ -189,7 +191,7 @@ function OwnerSettings({ state, initialView }: { state: State; initialView?: Tea
           {view === "audit" && <TeamActivity team={team} />}
           {view === "requests" && <Requests {...actions} />}
           {view === "invite" && <Invites {...actions} />}
-          {view === "members" && <Members {...actions} invite={() => setView("invite")} />}
+          {view === "members" && <Members {...actions} remote={state.remote} invite={() => setView("invite")} />}
           {view === "groups" && <Groups {...actions} />}
           {view === "roles" && <Roles {...actions} extended={extended} fine={fine} edit={setEditingRole} />}
           {view === "external" && <ExternalAgentsSettings key={state.remote?.using?.id ?? "local"} state={state} />}
@@ -508,10 +510,14 @@ function RowMore({ name, busy, items }: { name: string; busy: boolean; items: Me
   );
 }
 
-function Members({ team, update, run, busy, invite }: Actions & { invite: () => void }) {
+function Members({ team, update, run, busy, invite, remote }: Actions & { invite: () => void; remote: State["remote"] }) {
   const dialogs = useAsk();
+  const host = remote?.using;
+  const serverId = host?.id ?? remote?.localServerId;
+  const needsUpdate = host && !host.capabilities.includes("device-enrollment-v1");
   return (
     <Group>
+      {needsUpdate && team.members.length > 0 && <UpdateHost name={host.name} hostId={host.id} what="manage device enrollment" />}
       {!team.members.length ? (
         <EmptyRow action={<button type="button" className="set-button" onClick={invite}>Invite someone</button>}>No one has joined yet.</EmptyRow>
       ) : (
@@ -524,6 +530,21 @@ function Members({ team, update, run, busy, invite }: Actions & { invite: () => 
               <span className="set-name">{member.name}</span>
               <small>{roleSummary(roleForGroup(team, member.groupId))}</small>
               <small>Joined {new Date(member.joinedAt).toLocaleDateString()}</small>
+              {!needsUpdate && serverId && (
+                <div className="team-enrollment">
+                  <Switch
+                    id={"enroll-" + member.id}
+                    aria-label={member.name + " · " + deviceEnrollmentLabel}
+                    checked={member.canEnrollDevices === true}
+                    disabled={busy || (!!host && host.state !== "online")}
+                    onCheckedChange={(allow) => void run(async () => {
+                      if (!await dialogs.ask({ ...deviceEnrollmentPrompt(member.name, allow), danger: !allow })) return;
+                      update(await api["link.team.setDeviceEnrollment"](member.id, allow, serverId));
+                    })}
+                  />
+                  <label htmlFor={"enroll-" + member.id}>{deviceEnrollmentLabel}</label>
+                </div>
+              )}
               {!!member.devices?.length && (
                 <span className="team-devices">
                   {member.devices.map((device) => (

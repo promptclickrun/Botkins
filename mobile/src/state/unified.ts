@@ -1003,6 +1003,7 @@ export const VOICE_SETTINGS_METHODS = new Set(["link.voice.set", "link.voice.key
 /** Learn as you go ("learning-policy-v1") is the selected Settings computer's own; a missing computer is unavailable, never the primary. */
 export const LEARNING_POLICY_METHODS = new Set(["learningPolicy", "setLearningPolicy"]);
 export const SETTINGS_HOST_METHODS = new Set([
+  "link.team.setDeviceEnrollment",
   ...INSTALL_METHODS,
   ...PLUGIN_METHODS,
   "readSkill", "removeSkill", "setSkillEnabled", "listFolders", "removeSkillFolder",

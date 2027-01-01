@@ -60,6 +60,24 @@ fn fixture(kitchen: Arc<Kitchen>) -> Fixture {
 }
 
 #[tokio::test]
+async fn enrollment_never_extends_node_tools_to_a_members_chat_or_a_shared_turn() {
+    let kitchen = Arc::new(Kitchen { calls: Mutex::new(Vec::new()), offline_once: Mutex::new(false) });
+    let f = fixture(kitchen.clone());
+    let tool = f.tool("list_node_hosts");
+    let mut team = json!({"members":[{"id":"sam","canEnrollDevices":true}], "chats":{(f.chat.clone()):["sam"]}});
+    f.ws.set_team(team.clone());
+    let used =
+        bk_core::Use { ws: f.ws.clone(), turn: f.turn.clone(), call_id: "list".into(), args: json!({"host":"server-kitchen"}), cancel: f.turn.cancel.clone() };
+    assert!(tool.run(used).await.is_err(), "an owner tool from before the invitation must recheck the chat");
+    assert!(kitchen.calls.lock().is_empty());
+    team["chats"] = json!({});
+    f.ws.set_team(team);
+    f.ws.write().chat_mut(&f.chat).unwrap().created_by = Some("sam".into());
+    let offered = f.hub.teamwork_tools(&f.ws, &f.turn, false);
+    assert!(!offered.iter().any(|tool| tool.name == "list_node_hosts" || tool.name.starts_with("node_")));
+}
+
+#[tokio::test]
 async fn a_teammate_on_another_computer_answers_through_the_link() {
     let kitchen = Arc::new(Kitchen { calls: Mutex::new(Vec::new()), offline_once: Mutex::new(false) });
     let fixture = fixture(kitchen.clone());
