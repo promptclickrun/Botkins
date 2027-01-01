@@ -86,7 +86,10 @@ test("native pipe streams before EOF, gates saving and removes previews", { skip
   await assert.rejects(run("create", input));
   await assert.rejects(run("create", { ...input, consent: true }));
   await writeFile(join(root, "model/neutts-voice-encoder-q8_0.gguf"), "fixture");
-  await run("create", { ...input, consent: true });
+  for (const bytes of [63998, 639999, 640002])
+    await assert.rejects(run("create", { ...input, consent: true, pcm: new Uint8Array(bytes) }));
+  for (const seconds of [2, 12, 16, 20])
+    await run("create", { ...input, consent: true, pcm: new Uint8Array(32000 * seconds) });
   const save = () => run("save", { name: "Example", consent: true });
   await assert.rejects(save());
   await run("speak", { voice: "draft", text: "Preview." });

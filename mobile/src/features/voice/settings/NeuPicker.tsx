@@ -159,12 +159,12 @@ export function VoiceSetup({ bot, saved }: { bot: string; saved: string }) {
       let frames: string[];
       try {
         if (!valid()) return;
-        if ((result.assets[0].size ?? 0) > 8 * 1024 * 1024) throw new Error();
+        if ((result.assets[0].size ?? 0) > 128 * 1024 * 1024) throw new Error();
         ({ frames } = await neuRequest<{ frames: string[] }>({ op: "decode", uri }));
       } finally { new (fileSystemModule()!.File)(uri).delete(); }
       if (valid()) await transcribe(frames, valid);
     } catch {
-      if (valid()) note("Choose a playable WAV, AAC M4A or MP3, 2–12 seconds, mono or stereo, up to 8 MB.");
+      if (valid()) note("Choose a playable WAV, AAC M4A or MP3, at least 2 seconds, mono or stereo, up to 128 MB.");
     }
   }
   async function record(valid: () => boolean) {
@@ -177,19 +177,27 @@ export function VoiceSetup({ bot, saved }: { bot: string; saved: string }) {
     const frames: string[] = [];
     let finish!: () => void;
     const done = new Promise<void>(resolve => { finish = resolve; });
-    const sub = input.addListener("frame", event => { if (frames.length < 600) frames.push(event.data); else finish(); });
+    let remaining = 640000; // 20 seconds of mono PCM16 at 16 kHz
+    const sub = input.addListener("frame", event => {
+      if (!valid() || !remaining) return;
+      const bytes = atob(event.data);
+      frames.push(bytes.length <= remaining ? event.data : btoa(bytes.slice(0, remaining)));
+      remaining -= Math.min(bytes.length, remaining);
+      if (!remaining) finish();
+    });
     const interrupt = input.addListener("interrupted", event => { if (event.began) cancel(); });
     stop.current = finish;
-    const timer = setTimeout(finish, 8000);
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await (android ? android.start() : ios!.start({ inputRate: 16000, outputRate: 24000, turns: true, foregroundOnly: true }));
-      if (valid()) { mic(true); await done; }
+      if (valid()) { mic(true); timer = setTimeout(finish, 20000); await done; }
     } finally {
       sub.remove(); interrupt.remove(); clearTimeout(timer);
       await input.stop();
       mic(false);
     }
-    if (valid()) await transcribe(frames, valid);
+    if (valid() && remaining > 576000) note("Record at least 2 seconds of speech.");
+    else if (valid()) await transcribe(frames, valid);
   }
   const own = status?.voices.find(v => v.id === selected);
   const stock = presets.find(v => "preset:" + v.id === selected);
@@ -225,7 +233,7 @@ export function VoiceSetup({ bot, saved }: { bot: string; saved: string }) {
         </>}
         {status.ready && !consent && <Row title="Create a synthetic voice" disabled={busy} onPress={() => Alert.alert("Permission to use this voice", "I am the speaker or have explicit consent to create and use this synthetic voice.", [{ text: "Cancel" }, { text: "I confirm", onPress: () => { cancel(); attest(true); } }])} />}
         {!pack && consent && <>
-          <Row title="Import audio from Files" subtitle="Choose a WAV, AAC M4A or MP3, 2–12 seconds, up to 8 MB. Aim for 5–8 seconds of clean speech." disabled={busy} onPress={() => run(importAudio)} />
+          <Row title="Import audio from Files" subtitle="Choose a WAV, AAC M4A or MP3, at least 2 seconds, up to 128 MB. Only the first 20 seconds are used. Aim for 5–8 seconds of clean speech." disabled={busy} onPress={() => run(importAudio)} />
           <Row title={recording ? "Stop recording" : "Record"} disabled={(busy && !recording) || (Platform.OS === "android" && !tinyModule())} onPress={() => recording ? stop.current?.() : run(record)} />
           {audio.current.length > 0 && <>
             {missing && <Row title="Download TinyASR and transcribe" subtitle="Up to 42 MB. Replaces the words below. Your recording stays on this phone." disabled={busy} onPress={() => run(retryTranscript)} />}

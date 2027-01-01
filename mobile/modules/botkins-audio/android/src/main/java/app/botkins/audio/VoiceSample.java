@@ -15,7 +15,8 @@ import java.util.function.BooleanSupplier;
 public final class VoiceSample {
   private static final int MAX_RATE = 96000;
   private static final int OUTPUT_RATE = 16000;
-  private final short[] mono = new short[MAX_RATE * 12];
+  private static final int MAX_SECONDS = 20;
+  private final short[] mono = new short[MAX_RATE * MAX_SECONDS];
   private int count, rate;
 
   private static void require(boolean condition) throws IOException {
@@ -23,7 +24,7 @@ public final class VoiceSample {
   }
 
   public static byte[] decode(File file, BooleanSupplier active) throws IOException {
-    require(file.isFile() && file.length() > 0 && file.length() <= (8 << 20));
+    require(file.isFile() && file.length() > 0 && file.length() <= (128 << 20));
     MediaExtractor input = new MediaExtractor();
     try {
       input.setDataSource(file.getAbsolutePath());
@@ -32,7 +33,6 @@ public final class VoiceSample {
       String mime = format.getString(MediaFormat.KEY_MIME);
       require("audio/raw".equals(mime) || "audio/mp4a-latm".equals(mime) || "audio/mpeg".equals(mime));
       validate(format);
-      if (format.containsKey(MediaFormat.KEY_DURATION)) require(format.getLong(MediaFormat.KEY_DURATION) <= 12_100_000L);
       input.selectTrack(0);
       VoiceSample sample = new VoiceSample();
       long deadline = SystemClock.elapsedRealtime() + 15000;
@@ -46,7 +46,7 @@ public final class VoiceSample {
           data.position(0);
           data.limit(size);
           sample.append(data, format);
-          if (!input.advance()) break;
+          if (sample.full() || !input.advance()) break;
         }
       } else {
         sample.decompress(input, format, mime, deadline, active);
@@ -97,12 +97,14 @@ public final class VoiceSample {
         } finally {
           decoder.releaseOutputBuffer(index, false);
         }
-        if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return;
+        if (full() || (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return;
       }
     } finally {
       decoder.release();
     }
   }
+
+  private boolean full() { return rate > 0 && count == rate * MAX_SECONDS; }
 
   private void append(ByteBuffer data, MediaFormat format) throws IOException {
     validate(format);
@@ -115,9 +117,9 @@ public final class VoiceSample {
     boolean floating = encoding == AudioFormat.ENCODING_PCM_FLOAT;
     require(floating || encoding == AudioFormat.ENCODING_PCM_16BIT);
     int stride = channels * (floating ? 4 : 2);
-    require(data.remaining() % stride == 0 && count + data.remaining() / stride <= 12 * rate);
+    require(data.remaining() % stride == 0);
     data.order(ByteOrder.LITTLE_ENDIAN);
-    while (data.hasRemaining()) {
+    while (data.hasRemaining() && !full()) {
       int sum = 0;
       for (int c = 0; c < channels; c++) {
         sum += floating ? Math.max(-32768, Math.min(32767, Math.round(data.getFloat() * 32768))) : data.getShort();

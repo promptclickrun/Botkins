@@ -212,8 +212,8 @@ class NeuModule : Module() {
             draft = null
             check(r.getString("consent") == "yes" && r.getString("transcript").length in 1..800)
             val raw = r.getString("pcm")
-            check(raw.length <= 600000)
-            val buffer = ByteBuffer.allocate(384000).order(ByteOrder.LITTLE_ENDIAN)
+            check(raw.length <= 900000)
+            val buffer = ByteBuffer.allocate(640000).order(ByteOrder.LITTLE_ENDIAN)
             raw.split(",").forEach { buffer.put(Base64.decode(it, Base64.DEFAULT)) }
             check(buffer.position() >= 64000 && buffer.position() % 2 == 0)
             buffer.flip()

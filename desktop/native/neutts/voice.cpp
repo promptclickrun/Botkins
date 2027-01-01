@@ -48,9 +48,9 @@ int main(int argc, char** argv) {
     if (op == "create") {
         std::vector<float> audio;
         int16_t sample;
-        while (audio.size() <= 16000 * 12 && std::cin.read(reinterpret_cast<char*>(&sample), sizeof(sample)))
+        while (audio.size() <= 16000 * 20 && std::cin.read(reinterpret_cast<char*>(&sample), sizeof(sample)))
             audio.push_back(sample / 32768.f);
-        if (audio.size() >= 16000 * 2 && audio.size() <= 16000 * 12)
+        if (std::cin.gcount() == 0 && audio.size() >= 16000 * 2 && audio.size() <= 16000 * 20)
             status = neutts_voice_create(model, "neutts-voice-encoder-q8_0.gguf", audio.data(), audio.size(), 16000,
                                          transcript.c_str(), lang.c_str(), argv[1]);
     } else if (op == "speak" && std::getline(std::cin, text) && !text.empty() && text.size() <= 1500) {

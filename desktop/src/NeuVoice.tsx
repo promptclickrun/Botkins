@@ -3,15 +3,37 @@ import { neuLanguages, presets, sample } from "./shared/neuVoices";
 import { Capture, asrId, checked, neuBytes, requiredVoicePack, downloadNeu } from "./shared/tinyAsr";
 import { neuKey, previewNeu, stopReading, type NeuStatus } from "./voice";
 
-async function mono(file: Blob) {
-  if (file.size > 8 << 20) throw new Error("Choose a smaller recording.");
-  const ctx = new AudioContext({ sampleRate: 16000 });
+// Decode only the beginning. A small compressed file can contain hours of audio.
+async function referencePcm(file: Blob, active: () => boolean) {
+  if (file.size > 128 << 20) throw new Error("Choose a smaller recording.");
+  const { Input, BlobSource, AudioBufferSink, WAVE, MP3, MP4, WEBM, ADTS, OGG, FLAC } = await import("mediabunny");
+  const input = new Input({ source: new BlobSource(file), formats: [WAVE, MP3, MP4, WEBM, ADTS, OGG, FLAC] });
   try {
-    const audio = await ctx.decodeAudioData(await file.arrayBuffer());
-    if (audio.duration < 2 || audio.duration > 12) throw new Error("Choose 2 to 12 seconds of clear speech.");
-    const data = Int16Array.from(audio.getChannelData(0), x => Math.max(-32768, Math.min(32767, Math.round(x * 32767))));
-    return new Uint8Array(data.buffer);
-  } finally { await ctx.close(); }
+    const track = await input.getPrimaryAudioTrack();
+    if (!track) throw new Error("Missing audio.");
+    const rate = await track.getSampleRate();
+    const channels = await track.getNumberOfChannels();
+    if (rate < 8000 || rate > 96000 || channels < 1 || channels > 2) throw new Error("Unsupported recording.");
+    const mono = new Float32Array(rate * 20);
+    let count = 0;
+    for await (const { buffer } of new AudioBufferSink(track).buffers()) {
+      if (!active() || buffer.sampleRate !== rate || buffer.numberOfChannels !== channels) throw new Error("Invalid audio.");
+      const left = buffer.getChannelData(0);
+      const right = channels === 2 ? buffer.getChannelData(1) : left;
+      const n = Math.min(buffer.length, mono.length - count);
+      for (let i = 0; i < n; i++) mono[count++] = (left[i] + right[i]) / 2;
+      if (count === mono.length) break;
+    }
+    if (count < rate * 2 || !active()) throw new Error("Choose at least 2 seconds of clear speech.");
+    const ctx = new OfflineAudioContext(1, Math.floor(count * 16000 / rate), 16000);
+    const source = ctx.createBufferSource();
+    source.buffer = ctx.createBuffer(1, count, rate);
+    source.buffer.copyToChannel(mono.subarray(0, count), 0);
+    source.connect(ctx.destination);
+    source.start();
+    const audio = await ctx.startRendering();
+    return new Uint8Array(Int16Array.from(audio.getChannelData(0), x => Math.max(-32768, Math.min(32767, Math.round(x * 32767)))).buffer);
+  } finally { input.dispose(); }
 }
 
 type Bot = { id: string; name: string };
@@ -110,8 +132,12 @@ export function NeuVoice({ botId, bots, changeBot, open }: { botId: string; bots
     });
   }
   async function transcribe(file: Blob, active: () => boolean) {
-    const data = await mono(file);
-    await transcript(data, active);
+    try {
+      const data = await referencePcm(file, active);
+      if (active()) await transcript(data, active);
+    } catch {
+      if (active()) note("Choose a playable mono or stereo recording, at least 2 seconds and up to 128 MB.");
+    }
   }
   async function transcript(data: Uint8Array, active: () => boolean) {
     offerPack(false);
@@ -123,8 +149,11 @@ export function NeuVoice({ botId, bots, changeBot, open }: { botId: string; bots
     stop.current = () => void capture.cancel();
     try {
       await capture.open(lang);
-      for (let i = 0; i < data.length && active(); i += 16000)
+      for (let i = 0; i < data.length && active(); i += 16000) {
         capture.push(btoa(String.fromCharCode(...data.subarray(i, i + 16000))));
+        await capture.drain();
+      }
+      if (!active()) return;
       const words = await capture.finish();
       if (active()) edit(words);
     } catch {
@@ -143,7 +172,7 @@ export function NeuVoice({ botId, bots, changeBot, open }: { botId: string; bots
       const file = await new Promise<Blob>((resolve, reject) => {
         const end = () => { if (recorder.state !== "inactive") recorder.stop(); close(); };
         stop.current = end;
-        const timer = setTimeout(end, 8000);
+        const timer = setTimeout(end, 20000);
         recorder.ondataavailable = event => { clearTimeout(timer); resolve(event.data); };
         recorder.onerror = () => { clearTimeout(timer); reject(); };
         recorder.start();
@@ -224,7 +253,7 @@ export function NeuVoice({ botId, bots, changeBot, open }: { botId: string; bots
       {status.canCreate && consent && !pack && <>
         <label><input type="checkbox" checked={attested} disabled={busy} onChange={e => { reset(); attest(e.target.checked); }} /> I am the speaker or have their explicit consent to create and use this synthetic voice.</label>
         {attested && <>
-          <small>Use 5–8 seconds of clean speech. Audio stays here. Check every word before previewing.</small>
+          <small>Aim for 5–8 seconds of clean speech. Only the first 20 seconds are used. Audio stays here. Check the words before previewing.</small>
           <input aria-label="Import voice recording" type="file" accept="audio/*" disabled={busy} onChange={e => {
             const file = e.target.files?.[0];
             e.target.value = "";
