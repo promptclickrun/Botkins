@@ -1,0 +1,185 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { act, createElement } from "react";
+import { create } from "zustand";
+import type { AsrRequest, Bridge } from "../../desktop/src/shared/tinyAsr";
+import { mount, phoneModule } from "./render-phone";
+
+function phone(os: "ios" | "android" = "ios") {
+  const calls: string[] = [];
+  const downloads: AsrRequest[] = [];
+  const prefs = create(() => ({ tiny: "", synthetic: {} as Record<string, string> }));
+  const status = { ready: false, clone: false, japanese: false, voices: [] };
+  const flags = { installed: false, fail: false, paused: false, cancelPicker: false };
+  let resume = () => {};
+  let state = (_state: string) => {};
+  let confirm = () => {};
+  const rn = {
+    Platform: { OS: os },
+    AppState: { currentState: "active", addEventListener(_: string, cb: typeof state) { state = cb; return { remove() {} }; } },
+    Alert: { alert(title: string, _: string, buttons: { onPress(): void }[]) { calls.push(title); confirm = buttons[1].onPress; } },
+  };
+  const bridge: Bridge = async request => {
+    calls.push(request.op);
+    switch (request.op) {
+      case "neuInfo": return { bytes: 79000000 };
+      case "neuDownload":
+        downloads.push(request);
+        if (flags.paused) await new Promise<void>(resolve => { resume = resolve; });
+        if (flags.fail) return { error: true };
+        Object.assign(status, { ready: true, clone: request.encoder, japanese: request.japanese });
+        break;
+      case "open": return { error: !flags.installed };
+      case "finish": return { text: "Synthetic sample" };
+      case "check": return { installed: flags.installed };
+      case "install":
+        if (flags.paused) await new Promise<void>(resolve => { resume = resolve; });
+        flags.installed = !flags.fail;
+        return { error: flags.fail };
+    }
+    return {};
+  };
+  const mic = {
+    start() { calls.push("mic"); }, stop() {}, addListener: () => ({ remove() {} }),
+    available: true, request: async (json: string) => JSON.stringify(await bridge(JSON.parse(json))),
+  };
+  const native = {
+    audioModule: () => ({ getRecordingPermissionsAsync: () => ({ granted: false }),
+      requestRecordingPermissionsAsync() { calls.push("permission"); return { granted: false }; } }),
+    duplexAudio: () => mic,
+    fileSystemModule: () => ({ File: class { constructor(private uri: string) {} delete() { calls.push("delete " + this.uri); } } }),
+  };
+  const tiny = phoneModule("../src/features/voice/tinyAsr", {
+    "react-native": rn, "./native": native, "@/state/store": {}, "expo-modules-core": { requireOptionalNativeModule: () => mic },
+    "expo-router": { router: { push: (path: string) => calls.push(path) } },
+  }, os);
+  const imports = {
+    "react-native": rn, "@/ui": { Group: "Group", More: "More", Row: "Row", Field: "Field" }, "./shared": { Choice: "Choice" },
+    "../native": native, "../tts": { stopSpeech() {} }, "../tinyAsr": tiny,
+    "../prefs": { usePhoneVoice: prefs, setPhoneVoice: prefs.setState },
+    "../neu": {
+      neuModule: () => ({ stop() {} }),
+      neuRequest: async ({ op }: { op: string }) => {
+        calls.push(op);
+        if (op === "status") return { ...status };
+        if (op === "decode") return { frames: ["AAAA"] };
+        if (op === "save") return { id: "saved" };
+      },
+    },
+    "expo-document-picker": { getDocumentAsync: async (options: object) => {
+      assert.deepEqual(options, { type: "audio/*", copyToCacheDirectory: true });
+      calls.push("Files");
+      state("background"); state("active");
+      if (flags.paused) await new Promise<void>(resolve => { resume = resolve; });
+      return flags.cancelPicker ? { canceled: true } : { assets: [{ uri: "file:///cache/synthetic.wav" }] };
+    } },
+  };
+  async function screen(dictation = false) {
+    const path = "../src/features/voice/settings/" + (dictation ? "TinySettings" : "NeuPicker");
+    const page = phoneModule(path, imports, os);
+    const { root, unmount } = await mount(createElement(dictation ? page.default : page.NeuPicker, { bot: "a" }));
+    const row = (title: string) => root.root.findByProps({ title }).props;
+    const tap = (title: string, value?: string) => act(async () => {
+      const control = row(title);
+      assert.ok(!control.disabled, title);
+      if (value === undefined) control.onPress();
+      else control.onChange(value);
+    });
+    return { row, tap, unmount, field: (label: string) => root.root.findByProps({ label }).props };
+  }
+  return { calls, downloads, screen, status, flags, prefs, tiny, confirm: () => act(async () => confirm()), resume: () => act(async () => resume()) };
+}
+
+test("a preset asks once, preserves the prior choice on failure, retries and adds only requested components", async () => {
+  const f = phone();
+  const { tap, row, unmount } = await f.screen();
+  assert.throws(() => row("Import model"));
+  await tap("Built-in voices", "preset:arthur");
+  assert.equal(f.downloads.length, 0);
+  f.flags.fail = true;
+  await tap("Download 79 MB");
+  assert.equal(f.prefs.getState().synthetic.a, undefined);
+  f.flags.fail = false;
+  await tap("Download 79 MB");
+  assert.equal(f.prefs.getState().synthetic.a, "preset:arthur");
+  await tap("Built-in voices", "preset:nora");
+  await tap("Preview synthetic voice");
+  assert.ok(f.calls.includes("speak"));
+  await tap("Language", "ja");
+  await tap("Built-in voices", "preset:haruka");
+  await tap("Download 79 MB");
+  await tap("Create a synthetic voice");
+  await f.confirm();
+  await tap("Download 79 MB");
+  assert.deepEqual(f.downloads.map(d => [d.japanese, d.encoder]), [[false, false], [false, false], [true, false], [true, true]]);
+  assert.ok(row("Import audio from Files"));
+  await unmount();
+});
+
+test("a late download result cannot change the bot after cancellation", async () => {
+  const f = phone();
+  const { tap, unmount } = await f.screen();
+  f.flags.paused = true;
+  await tap("Built-in voices", "preset:arthur");
+  await tap("Download 79 MB");
+  await tap("Cancel download");
+  await f.resume();
+  assert.ok(f.calls.includes("abort"));
+  assert.equal(f.prefs.getState().synthetic.a, undefined);
+  await unmount();
+});
+
+for (const os of ["ios", "android"] as const) test(os + " Files never requests the mic, cleans up before ASR and recovers a missing pack", async () => {
+  const f = phone(os);
+  f.status.ready = f.status.clone = true;
+  const { tap, field, unmount } = await f.screen();
+  await tap("Create a synthetic voice");
+  await f.confirm();
+  f.flags.cancelPicker = true;
+  await tap("Import audio from Files");
+  assert.ok(!f.calls.includes("decode"));
+  f.flags.cancelPicker = false;
+  await tap("Import audio from Files");
+  assert.deepEqual(f.calls.slice(-5), ["Files", "decode", "delete file:///cache/synthetic.wav", "open", "cancel"]);
+  await tap("Download TinyASR and transcribe");
+  assert.equal(field("Exact reference words").value, "Synthetic sample");
+  assert.equal(f.prefs.getState().tiny, "");
+  assert.ok(!f.calls.includes("permission") && !f.calls.includes("mic"));
+  await act(async () => field("Voice name").onChangeText("Test"));
+  await tap("Preview new synthetic voice");
+  await tap("Save and select");
+  assert.equal(f.prefs.getState().synthetic.a, "saved");
+  await tap("Create a synthetic voice");
+  await f.confirm();
+  await tap("Record");
+  assert.equal(f.calls.at(-1), "permission");
+  assert.ok(!f.calls.includes("mic"));
+  f.flags.paused = true;
+  await tap("Import audio from Files");
+  await unmount();
+  await f.resume();
+  assert.deepEqual(f.calls.slice(-2), ["Files", "delete file:///cache/synthetic.wav"]);
+});
+
+test("missing dictation pack offers repair before mic permission and only enables verified installs", async () => {
+  const f = phone();
+  assert.equal(await f.tiny.tinyListen("en", { ended() {}, quiet() {}, failed() {} }), null);
+  assert.ok(!f.calls.includes("permission"));
+  await f.confirm();
+  assert.equal(f.calls.at(-1), "/settings/voice/dictation");
+  const { tap, unmount } = await f.screen(true);
+  f.flags.paused = true;
+  await tap("Download or use English");
+  await tap("Cancel");
+  await f.resume();
+  assert.ok(f.calls.includes("abort"));
+  assert.equal(f.prefs.getState().tiny, "");
+  f.flags.paused = false;
+  f.flags.fail = true;
+  await tap("Download or use English");
+  assert.equal(f.prefs.getState().tiny, "");
+  f.flags.fail = false;
+  await tap("Download or use English");
+  assert.equal(f.prefs.getState().tiny, "en");
+  await unmount();
+});

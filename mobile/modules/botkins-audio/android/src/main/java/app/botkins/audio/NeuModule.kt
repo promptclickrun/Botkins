@@ -161,7 +161,10 @@ class NeuModule : Module() {
       "status" -> {
         val voices = JSONArray()
         for (id in keys) voices.put(load(id).apply { remove("representation"); remove("transcript"); put("id", id) })
-        return result.put("ready", File(models, backbone).exists()).put("clone", File(models, encoder).exists()).put("voices", voices)
+        fun present(name: String) = File(models, name).let { it.isFile && it.length() > 0 }
+        val dictionary = listOf("char.bin", "matrix.bin", "sys.dic", "unk.dic", "left-id.def", "right-id.def", "pos-id.def", "rewrite.def", "COPYING")
+        return result.put("ready", present(backbone) && present(decoder)).put("clone", present(encoder))
+          .put("japanese", dictionary.all { present("japanese/$it") }).put("voices", voices)
       }
       "import" -> install(ctx, r, models)
       "remove" -> { draft = null; check(models.deleteRecursively()) }

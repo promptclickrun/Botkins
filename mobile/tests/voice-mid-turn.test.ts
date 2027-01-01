@@ -383,8 +383,9 @@ for (const platform of ["ios", "android"] as const) test("TinyASR " + platform +
   };
   const tiny = phoneModule("../src/features/voice/tinyAsr", {
     "react-native": { AppState: state, Platform: { OS: platform } },
+    "expo-router": { router: { push: assert.fail } },
     "expo-modules-core": { requireOptionalNativeModule: () => device },
-    "./native": { audioModule: () => ({ requestRecordingPermissionsAsync: async () => ({ granted: true }) }), duplexAudio: () => device },
+    "./native": { audioModule: () => ({ getRecordingPermissionsAsync: async () => ({ granted: true }), requestRecordingPermissionsAsync: assert.fail }), duplexAudio: () => device },
     "@/state/store": { showToast: assert.fail },
   }, platform);
   const room = talkRoom(false, tiny.tinyListen);

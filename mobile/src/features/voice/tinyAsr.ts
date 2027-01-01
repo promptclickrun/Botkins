@@ -1,6 +1,7 @@
-import { AppState, Platform } from "react-native";
+import { router } from "expo-router";
+import { Alert, AppState, Platform } from "react-native";
 import type { EventSubscription } from "expo-modules-core";
-import { Capture, type Bridge, packError } from "../../../../desktop/src/shared/tinyAsr";
+import { asrId, Capture, checked, type Bridge, packError } from "../../../../desktop/src/shared/tinyAsr";
 import { audioModule, duplexAudio } from "./native";
 import type { Handlers, Session } from "./dictation";
 import { showToast } from "@/state/store";
@@ -71,17 +72,40 @@ export async function tinyListen(lang: string, handlers: Handlers): Promise<Sess
     }
   }
 
+  async function missingPack() {
+    if (!cancelled()) {
+      Alert.alert("Restore TinyASR?", "The language pack is missing or damaged. Download it again in Dictation, then tap the microphone.", [
+        { text: "Cancel", style: "cancel" },
+        { text: "Open Dictation", onPress: () => router.push("/settings/voice/dictation") },
+      ]);
+    }
+    await close(false, cancelled() ? undefined : packError);
+  }
+
   try {
-    const permission = await audioModule()?.requestRecordingPermissionsAsync();
-    if (!permission?.granted || cancelled()) {
-      await close(false, permission?.granted ? undefined : "Microphone permission is off.");
+    const audio = audioModule();
+    const granted = (await audio?.getRecordingPermissionsAsync())?.granted;
+    if (cancelled()) { await close(false); return null; }
+    // Don't hold the recognizer's 15-second input window across a permission sheet.
+    // With permission already granted, avoid decompressing both models twice.
+    if (!granted && !(await checked(bridge, { op: "check", id: asrId(), lang })).installed) {
+      await missingPack();
       return null;
     }
-    await capture.open(lang);
-    if (cancelled()) {
-      await close(false);
+    if (cancelled()) { await close(false); return null; }
+    if (!granted && !(await audio?.requestRecordingPermissionsAsync())?.granted) {
+      await close(false, "Microphone permission is off.");
       return null;
     }
+    if (cancelled()) { await close(false); return null; }
+    try {
+      await capture.open(lang);
+    } catch {
+      if ((await checked(bridge, { op: "check", id: asrId(), lang })).installed) throw new Error();
+      await missingPack();
+      return null;
+    }
+    if (cancelled()) { await close(false); return null; }
     subscriptions.push(
       AppState.addEventListener("change", state => { if (state === "background") void close(false); }),
       input.addListener("frame", ({ data, level }) => {
