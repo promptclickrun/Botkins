@@ -2,7 +2,7 @@
 set -eu
 src=$(cd "$1" && pwd)
 cd "$(dirname "$0")"
-test "$(git -C "$src" rev-parse HEAD)" = dfd1c3c88297c190f69ca6b7f7b3431373a211fa
+src=$(../../../desktop/native/neutts/prepare-runtime.sh "$src" "${2:-ios}")
 export NEUTTS_TELEMETRY_DEFAULT=-1 NEUTTS_TELEMETRY_URL=""
 if [[ ${2:-ios} == android ]]; then
   out="$src/runtime/dist/android"

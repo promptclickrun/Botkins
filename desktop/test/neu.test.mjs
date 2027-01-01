@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { mkdtemp, rm, mkdir, writeFile, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { neuService, importModel } from "../desktop/shell/neu.mjs";
-import { presets, neuLanguages } from "../src/shared/neuVoices.ts";
+import { presets, neuLanguages, sample } from "../src/shared/neuVoices.ts";
 
 const hash = data => createHash("sha256").update(data).digest("hex");
 async function directory(t) {
@@ -121,4 +121,35 @@ test("all native importers pin both files in the shared CPU release", async () =
     const text = await readFile(new URL("../../" + file, import.meta.url), "utf8");
     for (const key of keys) assert.ok(text.includes(manifest[key][1]), file + " " + key);
   }
+});
+
+test("a word forced into the last 20 ms of a clone never prefixes preview or chat", {
+  skip: !process.env.NEUTTS_MODEL || !process.env.NEUTTS_BIN,
+}, async t => {
+  const tmp = await directory(t);
+  const bin = process.env.NEUTTS_BIN;
+  const transcript = "In the early morning the little birds are singing in the garden. That is a fact.";
+  const pcm = execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i",
+    "flite=text='" + transcript + "':voice=awb", "-filter:a", "atempo=1", "-ar", "16000", "-f", "s16le", "-"]);
+  let end = pcm.length - 2;
+  while (end > 0 && Math.abs(pcm.readInt16LE(end)) <= 500) end -= 2;
+  const render = async (name, words) => {
+    const path = join(tmp, name + ".mtv");
+    const call = (op, data) => execFileSync(join(bin, "botkins-neutts"), [path, join(bin, "neutts-data")], {
+      cwd: process.env.NEUTTS_MODEL, input: Buffer.concat([Buffer.from(op + "\nen\n" + words + "\n"), data]),
+    });
+    call("create", pcm.subarray(0, end));
+    const saved = await readFile(path);
+    const clips = [sample.en, "Fact number one. Please open the door."].map(text => {
+      const audio = call("speak", Buffer.from(text + "\n"));
+      assert.ok(audio.length > 24000 && audio.some(v => v !== 0));
+      return hash(audio);
+    });
+    assert.deepEqual(await readFile(path), saved);
+    return { voice: hash(saved), clips };
+  };
+  const clean = await render("clean", transcript);
+  const extra = await render("extra", transcript + " Fact.");
+  assert.notEqual(extra.voice, clean.voice);
+  assert.deepEqual(extra.clips, clean.clips);
 });
