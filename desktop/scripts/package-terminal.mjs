@@ -101,6 +101,9 @@ export function build({ out, only = RELEASE_TARGETS, host = stageHost, modules, 
       mkdirSync(stage, { recursive: true });
       if (system === "linux") cpSync(join(root, "docker", "desktop"), join(stage, "docker", "desktop"), { recursive: true });
       stageRust({ stage, system, arch, host, modules, log });
+      // A system install belongs to root but runs as a separate account. Keep the signing
+      // machine's umask out of the public package, preserving which files are executable.
+      execFileSync("chmod", ["-R", "a+rX,go-w", stage]);
       const file = name + ".tar.gz";
       execFileSync("tar", [...tarOwner(), "-czf", join(out, file), "-C", work, name], { stdio: "inherit", env: { ...process.env, COPYFILE_DISABLE: "1" } });
       built.push(file);

@@ -2,7 +2,7 @@
 // it holds, and that a JavaScript host's own updater installs it. The programs are stand-ins.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -39,6 +39,22 @@ function packed(t, dir, target) {
   return { archive: join(dir, "out", files[0]), files, asked };
 }
 const listed = (archive) => execFileSync("tar", ["-tzf", archive], { encoding: "utf8" }).trim().split("\n");
+
+test("a private build umask still lets the service account run the root-owned release", { skip }, (t) => {
+  const dir = tempDir(t);
+  const previous = process.umask(0o077);
+  try {
+    const { archive } = packed(t, dir, "linux-x64");
+    execFileSync("tar", ["-xzpf", archive, "-C", dir]);
+  } finally {
+    process.umask(previous);
+  }
+  const folder = join(dir, folderName(version, "linux", "x64"));
+  for (const name of [".", "bin", "bin/botkins", "share/botkins", "docker/desktop/botkins-desktop"]) {
+    assert.equal(statSync(join(folder, name)).mode & 0o777, 0o755, name);
+  }
+  assert.equal(statSync(join(folder, "package.json")).mode & 0o777, 0o644);
+});
 
 test("a release holds the host's programs, what they read, and nothing of the JavaScript host", { skip }, (t) => {
   const dir = tempDir(t);

@@ -42,6 +42,9 @@ export function unpackForImage({ version, from, out, fingerprint = FINGERPRINT }
     rmSync(folder, { recursive: true, force: true });
     mkdirSync(folder, { recursive: true });
     execFileSync("tar", ["-xzf", join(from, name), "-C", folder, "--strip-components=1"]);
+    // Docker copies these files as root. Older tarballs can have owner-only directories
+    // that the image's service user cannot traverse, even when the launcher is executable.
+    execFileSync("chmod", ["-R", "a+rX,go-w", folder]);
   }
   return tarballs.map(({ name }) => name);
 }
