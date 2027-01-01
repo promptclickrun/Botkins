@@ -149,7 +149,7 @@ export function VoiceSetup({ bot, saved }: { bot: string; saved: string }) {
     local.stop();
     const pick = async () => {
       picking.current = true;
-      try { return await picker.getDocumentAsync({ type: "audio/*", copyToCacheDirectory: true }); }
+      try { return await picker.getDocumentAsync({ type: ["audio/wav", "audio/x-wav", "audio/mp4", "audio/x-m4a", "audio/mpeg"], copyToCacheDirectory: true }); }
       finally { picking.current = false; }
     };
     try {
@@ -159,11 +159,12 @@ export function VoiceSetup({ bot, saved }: { bot: string; saved: string }) {
       let frames: string[];
       try {
         if (!valid()) return;
+        if ((result.assets[0].size ?? 0) > 8 * 1024 * 1024) throw new Error();
         ({ frames } = await neuRequest<{ frames: string[] }>({ op: "decode", uri }));
       } finally { new (fileSystemModule()!.File)(uri).delete(); }
       if (valid()) await transcribe(frames, valid);
     } catch {
-      if (valid()) note("Couldn’t open this recording. Check the format and length, then try another file.");
+      if (valid()) note("Choose a playable WAV, AAC M4A or MP3, 2–12 seconds, mono or stereo, up to 8 MB.");
     }
   }
   async function record(valid: () => boolean) {
@@ -224,7 +225,7 @@ export function VoiceSetup({ bot, saved }: { bot: string; saved: string }) {
         </>}
         {status.ready && !consent && <Row title="Create a synthetic voice" disabled={busy} onPress={() => Alert.alert("Permission to use this voice", "I am the speaker or have explicit consent to create and use this synthetic voice.", [{ text: "Cancel" }, { text: "I confirm", onPress: () => { cancel(); attest(true); } }])} />}
         {!pack && consent && <>
-          <Row title="Import audio from Files" subtitle={Platform.OS === "android" ? "Choose a 16 kHz mono PCM16 WAV, 2–12 seconds." : "Choose a WAV or M4A, 2–12 seconds. Aim for 5–8 seconds of clean speech."} disabled={busy} onPress={() => run(importAudio)} />
+          <Row title="Import audio from Files" subtitle="Choose a WAV, AAC M4A or MP3, 2–12 seconds, up to 8 MB. Aim for 5–8 seconds of clean speech." disabled={busy} onPress={() => run(importAudio)} />
           <Row title={recording ? "Stop recording" : "Record"} disabled={(busy && !recording) || (Platform.OS === "android" && !tinyModule())} onPress={() => recording ? stop.current?.() : run(record)} />
           {audio.current.length > 0 && <>
             {missing && <Row title="Download TinyASR and transcribe" subtitle="Up to 42 MB. Replaces the words below. Your recording stays on this phone." disabled={busy} onPress={() => run(retryTranscript)} />}

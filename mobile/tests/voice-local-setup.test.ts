@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { act, createElement } from "react";
 import { create } from "zustand";
 import type { AsrRequest, Bridge } from "../../desktop/src/shared/tinyAsr";
 import { mount, phoneModule } from "./render-phone";
 
-function phone(os: "ios" | "android" = "ios") {
+function phone(os: "ios" | "android" = "ios", sample?: { name: string; pcm: Buffer }) {
+  const uri = "file:///cache/" + (sample?.name ?? "synthetic.wav");
   const calls: string[] = [];
   const downloads: AsrRequest[] = [];
   const prefs = create(() => ({ tiny: "", synthetic: {} as Record<string, string> }));
   const status = { ready: false, clone: false, japanese: false, voices: [] as { id: string; name: string; language: string }[] };
-  const flags = { installed: false, fail: false, paused: false, cancelPicker: false };
+  const flags = { installed: false, fail: false, paused: false, cancelPicker: false, size: 0 };
   let resume = () => {};
   let state = (_state: string) => {};
   let confirm = () => {};
@@ -59,10 +61,23 @@ function phone(os: "ios" | "android" = "ios") {
     "../prefs": { usePhoneVoice: prefs, setPhoneVoice: prefs.setState },
     "../neu": {
       neuModule: () => ({ stop() {} }),
-      neuRequest: async ({ op }: { op: string }) => {
+      neuRequest: async (request: { op: string; uri?: string; pcm?: string; transcript?: string; consent?: string; language?: string }) => {
+        const { op } = request;
         calls.push(op);
         if (op === "status") return { ...status };
-        if (op === "decode") return { frames: ["AAAA"] };
+        if (op === "decode") {
+          assert.equal(request.uri, uri);
+          if (!sample) return { frames: ["AAAA"] };
+          const frames = [];
+          for (let i = 0; i < sample.pcm.length; i += 16000) frames.push(sample.pcm.subarray(i, i + 16000).toString("base64"));
+          return { frames };
+        }
+        if (op === "preview" && sample) {
+          assert.equal(request.consent, "yes");
+          assert.equal(request.language, "en");
+          assert.equal(request.transcript, "Reviewed words");
+          assert.deepEqual(Buffer.concat(request.pcm!.split(",").map(data => Buffer.from(data, "base64"))), sample.pcm);
+        }
         if (op === "save") {
           status.voices.push({ id: "saved", name: "Test", language: "en" });
           return { id: "saved" };
@@ -70,11 +85,11 @@ function phone(os: "ios" | "android" = "ios") {
       },
     },
     "expo-document-picker": { getDocumentAsync: async (options: object) => {
-      assert.deepEqual(options, { type: "audio/*", copyToCacheDirectory: true });
+      assert.deepEqual(options, { type: ["audio/wav", "audio/x-wav", "audio/mp4", "audio/x-m4a", "audio/mpeg"], copyToCacheDirectory: true });
       calls.push("Files");
       state("background"); state("active");
       if (flags.paused) await new Promise<void>(resolve => { resume = resolve; });
-      return flags.cancelPicker ? { canceled: true } : { assets: [{ uri: "file:///cache/synthetic.wav" }] };
+      return flags.cancelPicker ? { canceled: true } : { assets: [{ uri, size: flags.size }] };
     } },
   };
   async function screen(dictation = false) {
@@ -153,6 +168,11 @@ for (const os of ["ios", "android"] as const) test(os + " Files never requests t
   await tap("Import audio from Files");
   assert.ok(!f.calls.includes("decode"));
   f.flags.cancelPicker = false;
+  f.flags.size = (8 << 20) + 1;
+  await tap("Import audio from Files");
+  assert.deepEqual(f.calls.slice(-2), ["Files", "delete file:///cache/synthetic.wav"]);
+  assert.ok(!f.calls.includes("decode"));
+  f.flags.size = 0;
   await tap("Import audio from Files");
   assert.deepEqual(f.calls.slice(-5), ["Files", "decode", "delete file:///cache/synthetic.wav", "open", "cancel"]);
   await tap("Download TinyASR and transcribe");
@@ -205,3 +225,36 @@ test("missing dictation pack offers repair before mic permission and only enable
   assert.equal(f.prefs.getState().tiny, "en");
   await unmount();
 });
+
+// Feed the PCM produced on each native runner through the rendered settings.
+// The document chooser, transcript and synthesis endpoints remain test doubles.
+const dir = process.env.BOTKINS_SAMPLE_DIR;
+if (dir) {
+  const os = process.env.BOTKINS_SAMPLE_PLATFORM;
+  assert.ok(os === "ios" || os === "android");
+  for (const name of ["stereo44100.wav", "stereo48000.wav", "stereo.m4a"]) {
+    test(os + " Files → review → preview → save with mic denied, " + name, async () => {
+      const pcm = readFileSync(dir + "/" + name + ".pcm");
+      assert.ok(pcm.length % 2 === 0 && Math.abs(pcm.length - 160000) < 5000);
+      let peak = 0;
+      for (let i = 0; i < pcm.length; i += 2) peak = Math.max(peak, Math.abs(pcm.readInt16LE(i)));
+      assert.ok(peak > 4000 && peak < 13000, "downmixed peak " + peak);
+      const f = phone(os, { name, pcm });
+      f.status.ready = f.status.clone = f.flags.installed = true;
+      const { tap, field, row, unmount } = await f.screen();
+      await tap("Create a synthetic voice");
+      await f.confirm();
+      await tap("Import audio from Files");
+      assert.ok(f.calls.includes("delete file:///cache/" + name));
+      await act(async () => field("Voice name").onChangeText("Test"));
+      await act(async () => field("Exact reference words").onChangeText("Reviewed words"));
+      assert.ok(row("Save and select").disabled);
+      await tap("Preview new synthetic voice");
+      assert.equal(f.prefs.getState().synthetic.a, undefined);
+      await tap("Save and select");
+      assert.equal(f.prefs.getState().synthetic.a, "saved");
+      assert.ok(!f.calls.includes("permission") && !f.calls.includes("mic"));
+      await unmount();
+    });
+  }
+}

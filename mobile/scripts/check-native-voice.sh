@@ -49,6 +49,7 @@ print(phone["udid"])')
     trap 'xcrun simctl shutdown "$device" || true' EXIT
     xcrun simctl bootstatus "$device" -b
     xcrun simctl install "$device" "$app"
+    bash scripts/voice-fixtures/ios.sh "$device"
     launch=$(xcrun simctl launch "$device" app.botkins.mobile)
     echo "$launch"
     sleep 15
@@ -62,4 +63,5 @@ else
   for resource in lib/x86_64/libbk_tinyasr.so lib/x86_64/libbotkins_neu.so lib/x86_64/libneutts.so assets/neu/voices/voices.json assets/neu/voices/VOICES.md assets/ASRNotices/LICENSE-TinyASR; do
     unzip -Z1 "$archive" "$resource"
   done
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then bash ../scripts/voice-fixtures/android.sh; fi
 fi

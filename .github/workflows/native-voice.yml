@@ -5,6 +5,7 @@ on:
     paths:
       - "mobile/modules/botkins-audio/**"
       - "mobile/scripts/check-native-voice.sh"
+      - "mobile/scripts/voice-fixtures/**"
       - "rust/crates/bk-tinyasr/**"
       - ".github/workflows/native-voice.yml"
 permissions:
