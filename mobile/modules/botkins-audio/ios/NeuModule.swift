@@ -38,8 +38,7 @@ private final class Output {
   let engine = AVAudioEngine()
   let player = AVAudioPlayerNode()
   let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!
-  let slots = DispatchSemaphore(value: 5)
-  let pending = DispatchGroup()
+  private let buffers = NeuPlaybackQueue()
   let valid: () -> Bool
   var sent = false
   init(_ valid: @escaping () -> Bool) throws {
@@ -47,23 +46,23 @@ private final class Output {
     engine.attach(player)
     engine.connect(player, to: engine.mainMixerNode, format: format)
     try engine.start()
-    player.play()
   }
+  func stop() { buffers.stop { player.stop() } }
+  func drain() -> Bool { buffers.drain() }
   func write(_ ptr: UnsafePointer<Float>, _ count: Int) -> Int32 {
     var offset = 0
     while offset < count {
       let n = min(4096, count - offset)
-      guard valid(), slots.wait(timeout: .now() + 2) == .success, valid(),
+      guard valid(),
             let audio = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(n)),
             let data = audio.floatChannelData?[0] else { return 0 }
       audio.frameLength = UInt32(n)
       data.update(from: ptr.advanced(by: offset), count: n)
-      pending.enter()
-      player.scheduleBuffer(audio, completionCallbackType: .dataPlayedBack) { [slots, pending] _ in
-        slots.signal()
-        pending.leave()
+      let queued = buffers.submit(valid: valid) { done in
+        player.scheduleBuffer(audio, completionCallbackType: .dataPlayedBack) { _ in done() }
+        if !sent { player.play(); sent = true }
       }
-      sent = true
+      if !queued { return 0 }
       offset += n
     }
     return 1
@@ -86,7 +85,7 @@ private final class NeuWorker {
     epoch += 1
     let active = output
     lock.unlock()
-    active?.player.stop()
+    active?.stop()
     queue.async { self.draft = nil }
   }
   func perform(_ payload: String, _ promise: Promise) {
@@ -260,7 +259,7 @@ private final class NeuWorker {
     output = sound
     lock.unlock()
     defer {
-      sound.player.stop()
+      sound.stop()
       sound.engine.stop()
       lock.lock()
       output = nil
@@ -270,7 +269,7 @@ private final class NeuWorker {
       guard let ptr, let ctx else { return 0 }
       return Unmanaged<Output>.fromOpaque(ctx).takeUnretainedValue().write(ptr, n)
     }, Unmanaged.passUnretained(sound).toOpaque(), nil)
-    guard status == NEUTTS_OK, sound.sent, valid(), sound.pending.wait(timeout: .now() + 3) == .success else { throw Failure.invalid }
+    guard status == NEUTTS_OK, sound.sent, valid(), sound.drain(), valid() else { throw Failure.invalid }
     if op == "preview" && valid() { draft = row }
     return [:]
   }

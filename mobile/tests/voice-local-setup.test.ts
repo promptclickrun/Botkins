@@ -120,7 +120,7 @@ function phone(os: "ios" | "android" = "ios", sample?: { name: string; pcm: Buff
     });
     return { row, tap, unmount, field: (label: string) => root.root.findByProps({ label }).props };
   }
-  return { calls, downloads, screen, status, flags, prefs, tiny, confirm: () => act(async () => confirm()), resume: () => act(async () => resume()) };
+  return { calls, downloads, screen, status, flags, prefs, tiny, imports, confirm: () => act(async () => confirm()), resume: () => act(async () => resume()) };
 }
 
 test("a preset asks once, preserves the prior choice on failure, retries and adds only requested components", async () => {
@@ -263,3 +263,62 @@ if (dir) {
     });
   }
 }
+
+test("bot Reading aloud selects local presets, clones and Phonon over a hosted default, then restores inheritance", async t => {
+  const { imports, prefs, status } = phone();
+  status.ready = true;
+  status.voices.push({ id: "saved", name: "My recording", language: "en" });
+  const host = { tts: { provider: "openai", model: "shared", voice: "shared-voice" }, stt: { language: "en" },
+    providers: { openai: { hasKey: true }, azure: {}, custom: {}, elevenlabs: {}, gemini: {}, local: { models: [], available: false } } };
+  const useBot = create(() => ({ id: "a", voice: null as unknown }));
+  const model = "phonon-31m-en";
+  const engine = {
+    usePhoneModels: create(() => ({ installed: { [model]: true } })), phoneModelHere: () => true,
+    phoneModelsHere: () => [{ id: model, name: "Phonon", use: "reading" }], phoneModelVoices: async () => ["Sunny"],
+  };
+  const run = phoneModule("../src/features/voice/phone/runLocation", { "@/state/keep": { readKept: async () => null, keep: async () => {} } });
+  const hooks = phoneModule("../src/features/voice/phone/hooks", {
+    "@/state/link": {}, "@/state/store": { useApp: create(() => ({ pairing: { serverId: "host" }, parts: {} })) },
+    "./engine": engine, "./runLocation": run,
+  });
+  const { Reading } = phoneModule("../src/features/bots/BotVoice", {
+    "expo-router": {}, "lucide-react-native": {}, "react-native": { View: "View" }, "@/state/hooks": {}, "@/state/store": {},
+    "@/state/link": { api: { updateBot: async (id: string, patch: object) => { assert.equal(id, "a"); useBot.setState(patch); } }, attempt: (work: Promise<void>) => work },
+    "@/ui": { ...imports["@/ui"], space: {}, Label: "Label", Button: "Button", Slider: "Slider", T: "T" },
+    "@/features/voice/settings/shared": { Choice: "Choice", Note: "Note", useSpeed: () => [1], speedLabel: String },
+    "@/features/voice/settings/NeuPicker": phoneModule("../src/features/voice/settings/NeuPicker", imports),
+    "@/features/voice/neu": imports["../neu"], "@/features/voice/tinyAsr": imports["../tinyAsr"], "@/features/voice/prefs": imports["../prefs"],
+    "@/features/voice/workingSound": {}, "@/features/voice/preview": {}, "@/features/voice/settings/LocalModels": {}, "@/features/voice/settings/LiveVoice": {}, "@/features/voice/settings/LiveModelField": {},
+    "@/features/voice/options": { useVoiceOptions: () => ({ voices: [], models: [] }) }, "@/features/voice/state": { useLiveVoicePreviewSupported: () => false },
+    "@/features/voice/tts": { stopSpeech() {}, useSpeakingNow: () => null }, "@/features/voice/phone/hooks": hooks,
+    "@/features/voice/phone/engine": engine, "@/features/voice/VibeShortlist": { VibeShortlist: "VibeShortlist" },
+  });
+  function BotPage() { return createElement(Reading, { bot: useBot(), voice: host }); }
+  const screen = await mount(createElement(BotPage));
+  t.after(screen.unmount);
+  const row = (title: string) => screen.root.root.findByProps({ title }).props;
+  const pick = (title: string, id: string) => act(async () => {
+    assert.ok(row(title).options.some((o: {value: string}) => o.value === id), title + "/" + id);
+    row(title).onChange(id);
+  });
+  const save = () => act(async () => row("Save").onPress());
+  await pick("Provider", "local");
+  await pick("Model", "neu");
+  await pick("Built-in voices", "preset:nora");
+  assert.equal(prefs.getState().synthetic.a, undefined);
+  await save();
+  assert.equal(prefs.getState().synthetic.a, "preset:nora");
+  await pick("My voices", "saved");
+  await save();
+  assert.equal(prefs.getState().synthetic.a, "saved");
+  assert.equal(useBot.getState().voice, null);
+  await pick("Model", "phone:" + model);
+  await pick("Voice", "Sunny");
+  assert.equal(prefs.getState().synthetic.a, "");
+  assert.deepEqual(useBot.getState().voice, { tts: { provider: "local" } });
+  assert.deepEqual(run.choiceFor(run.useRunChoices.getState(), "host", "a", "reading"), { where: "phone", model, voice: "Sunny" });
+  await pick("Provider", "");
+  assert.equal(useBot.getState().voice, null);
+  assert.deepEqual(run.useRunChoices.getState(), {});
+  assert.deepEqual(host.tts, { provider: "openai", model: "shared", voice: "shared-voice" });
+});
