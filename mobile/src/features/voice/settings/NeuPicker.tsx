@@ -2,7 +2,7 @@ import { Alert, AppState, Platform } from "react-native";
 import { useEffect, useRef, useState } from "react";
 import { Field, Group, More, Row } from "@/ui";
 import { neuLanguages, presets, sample } from "../../../../../desktop/src/shared/neuVoices";
-import { Capture, asrId, checked, neuBytes, neuPacks, downloadNeu } from "../../../../../desktop/src/shared/tinyAsr";
+import { Capture, asrId, checked, neuBytes, requiredVoicePack, downloadNeu, languageName } from "../../../../../desktop/src/shared/tinyAsr";
 import { Choice } from "./shared";
 import { setPhoneVoice, usePhoneVoice } from "../prefs";
 import { audioModule, duplexAudio, fileSystemModule } from "../native";
@@ -12,16 +12,17 @@ import { stopSpeech } from "../tts";
 
 export function NeuPicker({ bot }: { bot: string }) {
   const selected = usePhoneVoice(s => s.synthetic?.[bot] ?? "");
-  if (!neuModule()) return selected ? <Group><Row title="Turn off unavailable NeuTTS voice" onPress={() => {
+  if (!neuModule() || !tinyModule()) return selected ? <Group><Row title="Turn off unavailable NeuTTS voice" onPress={() => {
     setPhoneVoice({ synthetic: { ...usePhoneVoice.getState().synthetic, [bot]: "" } });
   }} /></Group> : null;
-  return <More title="NeuTTS Mini 1 · synthetic voice"><VoiceSetup bot={bot} selected={selected} /></More>;
+  return <More title="Text to speech · NeuTTS Mini 1"><VoiceSetup bot={bot} saved={selected} /></More>;
 }
 
 // Collapsing the panel unmounts the session and releases capture and playback.
-function VoiceSetup({ bot, selected }: { bot: string; selected: string }) {
-  const [lang, language] = useState("en");
-  const [pending, prompt] = useState<{ pack: string; size: number; resume: () => void }>();
+export function VoiceSetup({ bot, saved }: { bot: string; saved: string }) {
+  const [selected, select] = useState(saved);
+  const [lang, language] = useState(() => presets.find(v => "preset:" + v.id === saved)?.language ?? "en");
+  const [estimate, setSize] = useState({ pack: "", bytes: 0 });
   const [manual, toggleManual] = useState(false);
   const [missing, offerPack] = useState(false);
   const picking = useRef(false);
@@ -45,39 +46,38 @@ function VoiceSetup({ bot, selected }: { bot: string; selected: string }) {
     stop.current?.();
     stop.current = undefined;
     audio.current = [];
-    prompt(undefined); offerPack(false); hash("");
+    offerPack(false); hash("");
     note(""); working(false); mic(false); edit(""); rename(""); review(false); attest(false);
   }
   useEffect(() => {
     if (!native) return;
-    void refresh().catch(() => note("Check protected storage."));
+    void neuRequest<Status>({ op: "status" }).then(info => {
+      update(info);
+      const voice = info.voices.find(v => v.id === saved);
+      if (voice) language(voice.language);
+    }).catch(() => note("Check protected storage."));
     const sub = AppState.addEventListener("change", state => { if (state === "background" && !picking.current) cancel(); });
     return () => { sub.remove(); cancel(); };
   }, [!!native]);
   const transfer = tinyModule() ? bridge : undefined;
-  function prepare(language: string, create: boolean, resume: () => void) {
-    cancel();
-    if (status?.ready && (!create || status.clone) && (language !== "ja" || status.japanese)) {
-      resume();
-      return;
-    }
-    if (!transfer) return note("Automatic downloads need a newer build. You can also import a model.");
-    // Replacing the model directory must preserve the other bots’ optional components.
-    const pack = "base" + (language === "ja" || status?.japanese ? "-ja" : "") + (create || status?.clone ? "-encoder" : "");
-    run(async valid => {
-      const size = await neuBytes(transfer, pack);
-      if (!size) throw new Error();
-      if (valid()) prompt({ pack, size, resume });
-    });
-  }
+  const pack = status ? requiredVoicePack(status, lang, consent) : "";
+  const size = estimate.pack === pack ? estimate.bytes : 0;
+  useEffect(() => {
+    let live = true;
+    if (transfer && pack) void neuBytes(transfer, pack).then(bytes => {
+      if (live) setSize({ pack, bytes });
+    }).catch(() => { if (live) note("Couldn’t check download size. Reopen this model to retry."); });
+    return () => { live = false; };
+  }, [transfer, pack]);
   function selectVoice(id: string) {
-    if (!id) { cancel(); choose(""); return; }
-    const voice = presets.find(v => "preset:" + v.id === id) ?? status?.voices.find(v => v.id === id);
-    if (voice) prepare(voice.language, false, () => choose(id));
+    cancel();
+    const voice = status?.voices.find(v => v.id === id);
+    if (voice) language(voice.language);
+    select(id);
   }
   async function download(valid: () => boolean) {
-    if (!transfer || !pending) return;
-    const job = downloadNeu(transfer, pending.pack, pending.size, note);
+    if (!transfer || !pack || !size) return;
+    const job = downloadNeu(transfer, pack, size, note);
     stop.current = job.cancel;
     try {
       await job.done;
@@ -85,15 +85,13 @@ function VoiceSetup({ bot, selected }: { bot: string; selected: string }) {
       const next = await neuRequest<Status>({ op: "status" });
       if (!valid()) return;
       update(next);
-      if (!next.ready || (pending.pack.includes("-ja") && !next.japanese) || (pending.pack.includes("-encoder") && !next.clone)) throw new Error();
-      prompt(undefined);
-      pending.resume();
+      if (requiredVoicePack(next, lang, consent)) throw new Error();
     } catch {
       if (valid()) note("Download failed. Check your connection and storage, then retry.");
     }
   }
   function choose(id: string) {
-    stopSpeech();
+    stopSpeech(); select(id);
     setPhoneVoice({ synthetic: { ...usePhoneVoice.getState().synthetic, [bot]: id } });
   }
   if (!native) return null;
@@ -198,16 +196,14 @@ function VoiceSetup({ bot, selected }: { bot: string; selected: string }) {
   const ready = status?.ready && (current?.language !== "ja" || status.japanese);
   return (
     <Group>
-      <Row title={selected ? own?.name ?? stock?.id ?? "Voice unavailable" : "Off"} subtitle={message || "Only on this phone. Overrides reading for this bot. Never impersonate anyone or mislead listeners."} />
-      {!!selected && !pending && <Row title="Use configured provider" disabled={busy} onPress={() => choose("")} />}
-      {pending && <>
-        <Row title={neuPacks.find(p => p.value === pending.pack)?.label ?? "Local voice"}
-          subtitle="Download from Bighelp on GitHub for offline use. NeuTTS Open License 1.1 applies, including commercial limits." />
-        <Row title={"Download " + Math.ceil(pending.size / 1000000) + " MB"} disabled={busy} onPress={() => run(download)} />
-      </>}
-      {status && !pending && <>
-        {!!current && !ready && <Row title="Restore selected voice" disabled={busy} onPress={() => selectVoice(selected)} />}
-        <Choice title="Language" value={lang} disabled={busy} options={neuLanguages.map(value => ({ value, label: value.toUpperCase() }))} onChange={id => { cancel(); language(id); }} />
+      <Row title={selected ? own?.name ?? stock?.id ?? "Voice unavailable" : "Off"} subtitle={message || "Synthetic voice on this phone. Overrides reading for this bot. Never impersonate anyone or mislead listeners."} />
+      {!!saved && <Row title="Use configured provider" disabled={busy} onPress={() => { cancel(); choose(""); }} />}
+      {status && <>
+        <Choice title="Language" value={lang} disabled={busy} options={neuLanguages.map(value => ({ value, label: languageName(value) }))} onChange={id => { cancel(); language(id); select(""); }} />
+        {!!pack && size > 0 && <Row title={"Download " + Math.ceil(size / 1000000) + " MB"}
+          subtitle="From Bighelp on GitHub under the NeuTTS Open License 1.1. Download if eligible. Commercial use has a $1M annual group revenue limit."
+          disabled={busy} onPress={() => run(download)} />}
+        {!pack && !consent && <>
         <Choice title="Built-in voices" value={stock?.language === lang ? selected : ""} disabled={busy}
           options={[{ value: "", label: "Choose" }, ...presets.filter(v => v.language === lang).map(v => ({ value: "preset:" + v.id, label: v.id[0].toUpperCase() + v.id.slice(1) + (v.replacement ? " (legacy)" : "") }))]}
           onChange={selectVoice} />
@@ -215,7 +211,9 @@ function VoiceSetup({ bot, selected }: { bot: string; selected: string }) {
         {current && ready && <Row title="Preview synthetic voice" disabled={busy} onPress={() => run(async () => {
           stopSpeech(); await neuRequest({ op: "speak", id: selected, text: sample[own?.language ?? stock!.language] });
         })} />}
-        {own && <>
+        {current && ready && <Row title="Save" disabled={busy} onPress={() => { choose(selected); note("Voice saved."); }} />}
+        </>}
+        {own && !consent && <>
           <Field label="New voice name" value={nextName} maxLength={64} onChangeText={setNextName} />
           <Row title="Rename voice" disabled={busy || !nextName.trim()} onPress={() => run(async () => {
             await neuRequest({ op: "rename", id: selected, name: nextName }); setNextName(""); await refresh();
@@ -224,8 +222,8 @@ function VoiceSetup({ bot, selected }: { bot: string; selected: string }) {
             await neuRequest({ op: "delete", id: selected }); await refresh();
           }) }])} />
         </>}
-        {!consent && <Row title="Create a synthetic voice" disabled={busy} onPress={() => Alert.alert("Permission to use this voice", "I am the speaker or have explicit consent to create and use this synthetic voice.", [{ text: "Cancel" }, { text: "I confirm", onPress: () => prepare(lang, true, () => attest(true)) }])} />}
-        {status.clone && consent && <>
+        {status.ready && !consent && <Row title="Create a synthetic voice" disabled={busy} onPress={() => Alert.alert("Permission to use this voice", "I am the speaker or have explicit consent to create and use this synthetic voice.", [{ text: "Cancel" }, { text: "I confirm", onPress: () => { cancel(); attest(true); } }])} />}
+        {!pack && consent && <>
           <Row title="Import audio from Files" subtitle={Platform.OS === "android" ? "Choose a 16 kHz mono PCM16 WAV, 2–12 seconds." : "Choose a WAV or M4A, 2–12 seconds. Aim for 5–8 seconds of clean speech."} disabled={busy} onPress={() => run(importAudio)} />
           <Row title={recording ? "Stop recording" : "Record"} disabled={(busy && !recording) || (Platform.OS === "android" && !tinyModule())} onPress={() => recording ? stop.current?.() : run(record)} />
           {audio.current.length > 0 && <>
@@ -243,13 +241,13 @@ function VoiceSetup({ bot, selected }: { bot: string; selected: string }) {
             })} />
           </>}
         </>}
-        {status.ready && <Row title="Remove model" disabled={busy} onPress={() => Alert.alert("Remove the model from this phone?", "Saved voices will be unavailable.", [{ text: "Cancel" }, { text: "Remove", style: "destructive", onPress: () => run(async () => {
+        {status.ready && !consent && <Row title="Remove model" disabled={busy} onPress={() => Alert.alert("Remove the model from this phone?", "Saved voices will be unavailable.", [{ text: "Cancel" }, { text: "Remove", style: "destructive", onPress: () => run(async () => {
           await neuRequest({ op: "remove" }); cancel(); await refresh();
         }) }])} />}
       </>}
-      {(busy || consent || pending) && <Row title={pending ? "Cancel download" : "Cancel and start over"} onPress={cancel} />}
-      {!busy && !pending && !consent && <Row title="Advanced model options" expanded={manual} onPress={() => toggleManual(!manual)} />}
-      {manual && !pending && !consent && <>
+      {(busy || consent) && <Row title={pack && busy ? "Cancel download" : "Cancel and start over"} onPress={cancel} />}
+      {!busy && !consent && <Row title="Advanced model options" expanded={manual} onPress={() => toggleManual(!manual)} />}
+      {manual && !consent && <>
         <Row title="Manual import" subtitle="Review Open License 1.1 and its commercial limits. Get your own neuphonic/neutts-mini-1 files on Hugging Face. Include SHA256SUMS, both base files, the dictionary for Japanese and the encoder only for creating voices." />
         <Field label="Trusted SHA-256 of SHA256SUMS" value={digest} onChangeText={hash} autoCapitalize="none" autoCorrect={false} />
         <Row title="Import model" disabled={busy || !/^[a-f0-9]{64}$/i.test(digest)} onPress={() => run(async valid => {

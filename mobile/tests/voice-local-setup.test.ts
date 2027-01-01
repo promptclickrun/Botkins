@@ -9,7 +9,7 @@ function phone(os: "ios" | "android" = "ios") {
   const calls: string[] = [];
   const downloads: AsrRequest[] = [];
   const prefs = create(() => ({ tiny: "", synthetic: {} as Record<string, string> }));
-  const status = { ready: false, clone: false, japanese: false, voices: [] };
+  const status = { ready: false, clone: false, japanese: false, voices: [] as { id: string; name: string; language: string }[] };
   const flags = { installed: false, fail: false, paused: false, cancelPicker: false };
   let resume = () => {};
   let state = (_state: string) => {};
@@ -63,7 +63,10 @@ function phone(os: "ios" | "android" = "ios") {
         calls.push(op);
         if (op === "status") return { ...status };
         if (op === "decode") return { frames: ["AAAA"] };
-        if (op === "save") return { id: "saved" };
+        if (op === "save") {
+          status.voices.push({ id: "saved", name: "Test", language: "en" });
+          return { id: "saved" };
+        }
       },
     },
     "expo-document-picker": { getDocumentAsync: async (options: object) => {
@@ -75,9 +78,19 @@ function phone(os: "ios" | "android" = "ios") {
     } },
   };
   async function screen(dictation = false) {
-    const path = "../src/features/voice/settings/" + (dictation ? "TinySettings" : "NeuPicker");
-    const page = phoneModule(path, imports, os);
-    const { root, unmount } = await mount(createElement(dictation ? page.default : page.NeuPicker, { bot: "a" }));
+    const path = "../src/features/voice/settings/";
+    const hooks = { useBots: () => [{ id: "a", name: "First" }, { id: "b", name: "Second" }], usePart: () => null, useOnline: () => false };
+    const setup = dictation ? phoneModule(path + "TinySettings", imports, os) : phoneModule(path + "NeuModel", {
+      ...imports, "@/state/hooks": hooks, "./NeuPicker": phoneModule(path + "NeuPicker", imports, os),
+    }, os);
+    const page = phoneModule(path + (dictation ? "Dictation" : "Reading"), {
+      ...imports, "./TinySettings": setup, "./NeuModel": setup, "@/state/hooks": hooks,
+      "@/ui": { ...imports["@/ui"], Page: "Page" }, "react-native": { ...rn, View: "View" },
+      "../choices": { providerName: () => "This phone" }, "../options": { useVoiceOptions: () => null },
+      "../state": { useVoiceSupported: () => true, useVoiceSettings: () => null },
+      "./shared": { Choice: "Choice", SetupRow: "SetupRow", useProviderSheet: () => [null, null] },
+    }, os);
+    const { root, unmount } = await mount(createElement(page.default));
     const row = (title: string) => root.root.findByProps({ title }).props;
     const tap = (title: string, value?: string) => act(async () => {
       const control = row(title);
@@ -94,20 +107,22 @@ test("a preset asks once, preserves the prior choice on failure, retries and add
   const f = phone();
   const { tap, row, unmount } = await f.screen();
   assert.throws(() => row("Import model"));
-  await tap("Built-in voices", "preset:arthur");
   assert.equal(f.downloads.length, 0);
   f.flags.fail = true;
   await tap("Download 79 MB");
   assert.equal(f.prefs.getState().synthetic.a, undefined);
   f.flags.fail = false;
   await tap("Download 79 MB");
+  await tap("Built-in voices", "preset:arthur");
+  assert.equal(f.prefs.getState().synthetic.a, undefined);
+  await tap("Save");
   assert.equal(f.prefs.getState().synthetic.a, "preset:arthur");
   await tap("Built-in voices", "preset:nora");
   await tap("Preview synthetic voice");
   assert.ok(f.calls.includes("speak"));
   await tap("Language", "ja");
-  await tap("Built-in voices", "preset:haruka");
   await tap("Download 79 MB");
+  await tap("Built-in voices", "preset:haruka");
   await tap("Create a synthetic voice");
   await f.confirm();
   await tap("Download 79 MB");
@@ -120,7 +135,6 @@ test("a late download result cannot change the bot after cancellation", async ()
   const f = phone();
   const { tap, unmount } = await f.screen();
   f.flags.paused = true;
-  await tap("Built-in voices", "preset:arthur");
   await tap("Download 79 MB");
   await tap("Cancel download");
   await f.resume();
@@ -132,7 +146,7 @@ test("a late download result cannot change the bot after cancellation", async ()
 for (const os of ["ios", "android"] as const) test(os + " Files never requests the mic, cleans up before ASR and recovers a missing pack", async () => {
   const f = phone(os);
   f.status.ready = f.status.clone = true;
-  const { tap, field, unmount } = await f.screen();
+  const { tap, field, row, unmount } = await f.screen();
   await tap("Create a synthetic voice");
   await f.confirm();
   f.flags.cancelPicker = true;
@@ -149,6 +163,12 @@ for (const os of ["ios", "android"] as const) test(os + " Files never requests t
   await tap("Preview new synthetic voice");
   await tap("Save and select");
   assert.equal(f.prefs.getState().synthetic.a, "saved");
+  await tap("Bot", "b");
+  assert.ok(row("My voices").options.some((o: { value: string }) => o.value === "saved"));
+  await tap("My voices", "saved");
+  assert.equal(f.prefs.getState().synthetic.b, undefined);
+  await tap("Save");
+  assert.equal(f.prefs.getState().synthetic.b, "saved");
   await tap("Create a synthetic voice");
   await f.confirm();
   await tap("Record");
@@ -169,17 +189,19 @@ test("missing dictation pack offers repair before mic permission and only enable
   assert.equal(f.calls.at(-1), "/settings/voice/dictation");
   const { tap, unmount } = await f.screen(true);
   f.flags.paused = true;
-  await tap("Download or use English");
+  await tap("Download");
   await tap("Cancel");
   await f.resume();
   assert.ok(f.calls.includes("abort"));
   assert.equal(f.prefs.getState().tiny, "");
   f.flags.paused = false;
   f.flags.fail = true;
-  await tap("Download or use English");
+  await tap("Download");
   assert.equal(f.prefs.getState().tiny, "");
   f.flags.fail = false;
-  await tap("Download or use English");
+  await tap("Download");
+  assert.equal(f.prefs.getState().tiny, "");
+  await tap("Save");
   assert.equal(f.prefs.getState().tiny, "en");
   await unmount();
 });

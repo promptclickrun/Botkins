@@ -1,3 +1,5 @@
+import NeuModel from "./NeuModel";
+import TinySettings from "./TinySettings";
 // Settings › Voice › Local models: speech models that run on the computer or on this iPhone, with no
 // key or account. A short list grouped like Channels: each row is the model's name, where it runs
 // ("This phone" or the computer's name) and a chevron; install states and the Runs on choice are one
@@ -41,6 +43,7 @@ export default function LocalModels() {
       {groups.map(({ kind, title, icon }) => (
         <View key={kind}>
           <Label>{title}</Label>
+          {kind === "tts" ? <NeuModel /> : <TinySettings />}
           <Group>
             {models
               .filter((model) => model.kind === kind)

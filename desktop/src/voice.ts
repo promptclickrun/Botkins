@@ -1488,7 +1488,7 @@ export function liveReady(settings: DeskVoiceSettings | null) {
 }
 
 export const neuKey = (botId: string) => "botkins.device.neutts.v1." + botId;
-export type NeuStatus = { available: boolean; ready?: boolean; clone?: boolean; voices?: { id: string; name: string; language: string }[] };
+export type NeuStatus = { available: boolean; ready?: boolean; japanese?: boolean; canCreate?: boolean; clone?: boolean; voices?: { id: string; name: string; language: string }[] };
 declare global {
   interface Window {
     neu?: {
