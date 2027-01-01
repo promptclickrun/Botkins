@@ -101,7 +101,7 @@ test("the app on the Rust host, from the first message to the end", { timeout: 4
   await expect(page.getByText("Run this command?", { exact: true })).toBeVisible({ timeout: 60000 });
   await picture(page, "approval");
   await page.getByRole("button", { name: "Approve", exact: true }).click();
-  await replies(page, "It answered: ");
+  await replies(page, "It answered: garden");
   assert.match(await page.locator("article.assistant").last().textContent(), /garden/);
   await picture(page, "answered");
 
@@ -123,6 +123,8 @@ test("the app on the Rust host, from the first message to the end", { timeout: 4
     const { runs } = await window.botkins.snapshot();
     return runs.find((run) => run.chatId === id && run.title === title)?.status;
   }, [chat, title]), { message: `the reply to “${title}” was committed`, timeout: 60000 }).toBe("Completed");
+  // Closing while the command is still finishing can send its notification ahead of “Tell me later”.
+  await completed("Run a command");
   await on.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
   await expect.poll(() => on.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((win) => win.isVisible())), "the window is closed").toBe(false);
   const before = await native("native.notes.length");
