@@ -52,12 +52,13 @@ impl Upkeep for Reviewer {
             let mut answers = self.answers.lock().unwrap();
             let mut verdicts = vec![];
             for c in packet.list("candidates") {
-                let answer = answers.remove(0);
-                if answer == "timeout" {
-                    return Err(bk_base::Error::coded("ETIMEDOUT", "timeout"));
-                }
                 let id = &c["refs"][0];
                 let fact = packet.list("evidence").iter().find(|fact| &fact["id"] == id).unwrap();
+                let answer = match answers.remove(0) {
+                    "timeout" => return Err(bk_base::Error::coded("ETIMEDOUT", "timeout")),
+                    "checkout" => checkout_attention(&packet["context"], &fact["result"]),
+                    answer => answer,
+                };
                 let claims = c["fields"]
                     .as_object()
                     .unwrap()
@@ -136,8 +137,12 @@ fn scripted(replies: Vec<&str>) -> (bk_core::AskSession, Arc<Mutex<Vec<String>>>
 
 /// Starts a check run the way a routine would: the check reserved on the run, and a live turn for it.
 fn start(f: &Fixture, check: &Value) -> (Arc<bk_core::Turn>, String) {
+    start_run(f, check, "run-1")
+}
+
+fn start_run(f: &Fixture, check: &Value, run_id: &str) -> (Arc<bk_core::Turn>, String) {
     let chat = f.ws.read().chats().first().map(|chat| chat.id.clone()).expect("the routine chat");
-    let run_id = "run-1".to_owned();
+    let run_id = run_id.to_owned();
     {
         let mut guard = f.ws.write();
         let run = json!({"id": run_id, "chatId": chat, "botId": "b1", "time": 1, "status": "Working", "proactive": true,
@@ -506,6 +511,11 @@ async fn proposals(f: &Fixture, proposals: Value, record: Value, answers: Vec<&'
     let wake = f.me.agent.wake(&f.ws, "b1", "scheduled", now, "owner", &json!({})).unwrap();
     assert!(wake.list("evidence").is_empty());
     let (turn, _) = start(f, &wake);
+    check_with_record(f, &turn, proposals, record, answers).await
+}
+
+async fn check_with_record(f: &Fixture, turn: &Arc<bk_core::Turn>, proposals: Value, record: Value, answers: Vec<&'static str>) -> Option<String> {
+    let now = bk_base::time::now_ms();
     f.reviewer.answers.lock().unwrap().extend(answers);
     let current = turn.clone();
     let ask: bk_core::AskSession = Arc::new(move |_| {
@@ -520,7 +530,7 @@ async fn proposals(f: &Fixture, proposals: Value, record: Value, answers: Vec<&'
             Ok(text)
         })
     });
-    f.ws.proactive().check(&f.ws, &turn, ask).await.unwrap()
+    f.ws.proactive().check(&f.ws, turn, ask).await.unwrap()
 }
 
 #[tokio::test]
@@ -647,4 +657,77 @@ async fn a_verified_cutoff_on_a_known_record_can_interrupt_once() {
             keys.push(f.me.check_for_delivery("run-1").unwrap().texts("receiptKeys")[0].to_owned());
         }
     }
+}
+
+/// Only the matching user report and merchant confirmation quiet the scripted reviewer.
+/// Deliberately flag every cancellation, leaving repeat suppression to the host.
+fn checkout_attention(context: &Value, order: &Value) -> &'static str {
+    let id = order.text("orderId").unwrap();
+    let report = format!("I completed {id} through another assistant.");
+    let history = context.list("personal");
+    if order["status"] == "confirmed" && history.iter().any(|row| row.text("text") == Some(&report)) { "quiet" } else { "blocker" }
+}
+
+#[tokio::test]
+async fn checkout_completed_elsewhere_stays_quiet_then_each_cancelled_order_alerts_once() {
+    let f = fixture();
+    let now = bk_base::time::now_ms();
+    {
+        let mut state = f.ws.write();
+        state.settings_mut()["proactive"]["bots"]["b1"]["sweepHours"] = json!(3);
+        f.me.agent.sync(&f.ws, &mut state, now);
+        let mut request = Message::new("user", "Start checkout A-101.", now - 600_000);
+        let mut reply = Message::new("assistant", "Checkout A-101 is pending.", now - 540_000);
+        request.run_id = Some("checkout".into());
+        reply.run_id = Some("checkout".into());
+        let done = Message::new("user", "I completed A-101 through another assistant.", now - 300_000);
+        state.push_chat(Chat { id: "shop".into(), bot_id: "b1".into(), time: now, messages: vec![request, reply, done].into(), ..Default::default() });
+        state.add_run(Run { id: "checkout".into(), chat_id: "shop".into(), status: "Completed".into(), finished: Some(now - 540_000), ..Default::default() });
+    }
+    // On both cancellations only the order ID changes. The merchant, price, wording and proposed fact key coincide.
+    for (run_id, order, status, expected) in [
+        ("confirmation", "A-101", "confirmed", "rejected"),
+        ("cancel-a", "A-101", "cancelled", "selected"),
+        ("retry-a", "A-101", "cancelled", "deduped"),
+        ("cancel-b", "B-102", "cancelled", "selected"),
+        ("retry-b", "B-102", "cancelled", "deduped"),
+    ] {
+        let wake = f.me.agent.wake(&f.ws, "b1", "manual", bk_base::time::now_ms(), "owner", &json!({})).unwrap();
+        assert!(wake.list("evidence").is_empty());
+        let (turn, chat) = start_run(&f, &wake, run_id);
+        let confirmed = status == "confirmed";
+        let title = if confirmed { "Place the order" } else { "Order cancelled. Choose a replacement." };
+        let record = json!({"merchant":"Example Shop","amountCents":3200,"orderId":order,"status":status,
+            "title":if confirmed { "Order A-101 confirmed" } else { title }});
+        let batch = json!([{"title":title,"refs":[SOURCE],"pending":confirmed,"factKey":"example-shop-3200"}]);
+        let posted = check_with_record(&f, &turn, batch, record, vec!["checkout"]).await;
+        let check = f.me.check_for_delivery(run_id).unwrap();
+        let candidate = &check["trace"]["candidates"][0];
+        assert_eq!(candidate["status"], expected, "{run_id}");
+        assert_eq!(posted.as_deref(), (expected == "selected").then_some(title), "{run_id}");
+        if confirmed {
+            assert_eq!(candidate["reason"], "no_action_due");
+            assert!(check["receiptKeys"].is_null());
+            assert!(f.reviewer.packets.lock().unwrap()[0]["context"]["personal"].to_string().contains("Checkout A-101 is pending."));
+        }
+        // Settle each run so the next check encounters the persisted receipts and alert history.
+        {
+            let mut state = f.ws.write();
+            assert!(f.ws.active.end(&mut state, &turn));
+            let run = state.run_mut(run_id).unwrap();
+            run.status = "Completed".into();
+            run.finished = Some(bk_base::time::now_ms());
+            if posted.is_some() {
+                assert!(f.me.agent.authorize_delivery(&f.ws, &mut state, "b1", "owner", run_id));
+                state.run_mut(run_id).unwrap().extra.put("delivery", json!({"chatId":"shop"}));
+            } else {
+                run.extra.put("silent", true);
+            }
+        }
+        f.ws.tell(bk_core::Event::Told { name: "proactive.turn", about: json!({"chatId":chat,"runId":run_id,"proactiveCheck":wake}) });
+    }
+    let state = f.ws.read();
+    let gate = &state.key("proactive")["bots"]["b1"]["people"]["owner"];
+    assert_eq!(gate["pings"], 2);
+    assert_eq!(gate.list("alerts").iter().map(|alert| alert["runId"].clone()).collect::<Vec<_>>(), [json!("cancel-b"), json!("cancel-a")]);
 }
