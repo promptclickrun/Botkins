@@ -1,4 +1,4 @@
-async function fillDocument({ origin, href, docToken, contact, address }) {
+async function fillDocument({ origin, href, docToken, contact, address, fields: selection }) {
   const live = () => window === top && location.href === href && globalThis.origin === origin &&
     globalThis.__botkinsDocToken === docToken && document.readyState === 'complete' && !document.prerendering;
   const words = text => text.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -65,7 +65,9 @@ async function fillDocument({ origin, href, docToken, contact, address }) {
     ['postalcode', 'postalCode'], ['postcode', 'postalCode'], ['zip', 'postalCode'], ['zipcode', 'postalCode'],
     ['country', 'country'], ['countryname', 'country'],
   ]);
-  function classify(el) {
+  // A choice is data, never a CSS selector or a script. Re-evaluate its scope and
+  // identity after each write, including changes made by the merchant's framework.
+  function classify(el, report = false) {
     const root = el.form || el.closest(checkoutRoot);
     if (!live() || !root || !el.isConnected || el.form !== el.closest('form') || el.readOnly || el.matches(':disabled') ||
         !/^(text|email|tel|select-one|textarea)$/.test(el.type) || el.closest('[hidden],[inert],[aria-hidden="true" i],[aria-disabled="true" i]') ||
@@ -104,15 +106,29 @@ async function fillDocument({ origin, href, docToken, contact, address }) {
       if (key) candidates.add(key);
     }
     if (el.type === 'email') candidates.add('email');
+    const named = selection?.filter(f => (f.id && f.id === el.id) || (f.name && f.name === el.name)) || [];
+    if (named.length > 1) return;
+    // A named input can have a store-specific label. Require an actual contact
+    // or shipping section and never override conflicting browser evidence.
+    if (named.length && !candidates.size) {
+      const [group, key] = named[0].source.split('.');
+      if (group === 'shipping' ? !ship : !/\bcontact\b/.test(context)) return;
+      candidates.add(key);
+    }
     // Card numbers and security codes also use the telephone keypad.
     if (el.type === 'tel' && !candidates.has('phone') && !candidates.has('postalCode')) return;
     if (candidates.size !== 1) return;
     const [key] = candidates;
     const isName = ['first', 'last', 'name'].includes(key);
     const isAddress = key !== 'email' && key !== 'phone' && (!isName || ship);
-    if (isAddress && (!ship || !address)) return;
+    if (isAddress && !ship) return;
     if (!ship && !/\bcontact\b/.test(context) && (isName || root.querySelector('[autocomplete*="cc-" i],input[type=password]'))) return;
+    const sourceKey = (isAddress ? 'shipping.' : 'contact.') + key;
+    if (report) return sourceKey;
+    if (selection && !selection.some(f => f.source === sourceKey && ((!f.id && !f.name) || f === named[0]))) return;
+    if (named.length && named[0].source !== sourceKey) return;
     const source = isAddress ? address : contact;
+    if (!source) return;
     const parts = source.name?.split(/\s+/);
     const saved = key === 'first' ? parts?.[0] : key === 'last' ? parts?.slice(1).join(' ') : source[key];
     if (!saved) return;
@@ -211,5 +227,12 @@ async function fillDocument({ origin, href, docToken, contact, address }) {
   await settle();
   const retained = written.filter(({ el, value }) => el.isConnected && el.value === value);
   const addressFilled = retained.filter(field => field.isAddress).length;
-  return { contactFilled: retained.length - addressFilled, addressFilled };
+  const missing = new Set();
+  for (const el of document.querySelectorAll('input,textarea,select')) {
+    if (!el.required && el.getAttribute('aria-required')?.trim().toLowerCase() !== 'true') continue;
+    if (el.value.trim() && el.validity.valid) continue;
+    const source = classify(el, true);
+    if (source) missing.add(source);
+  }
+  return { contactFilled: retained.length - addressFilled, addressFilled, missingFields: [...missing] };
 }

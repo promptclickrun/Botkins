@@ -24,6 +24,8 @@ async fn a_missing_security_code_is_checked_before_anything_is_written() {
             assert_eq!(page.observe("[inputs, clicks]").await, json!([2, 1]));
         } else {
             let result = result.expect("a refusal is an answer");
+            assert_eq!(result.at("submitRefused"), &json!("missing_card_fields"));
+            assert_eq!(result.at("missingFields"), &json!(["cvc"]));
             assert_eq!(result.at("submitted"), &json!(false));
             assert_eq!(result.at("filled"), &json!(false));
             assert_eq!(page.observe("[inputs, clicks]").await, json!([0, 0]), "nothing is written when the security code is missing");
@@ -387,4 +389,21 @@ async fn a_link_token_is_bound_to_the_inspected_account_and_the_token_is_never_r
     assert!(!done.to_string().contains("fixture-only"));
     assert_eq!(page.observe("document.querySelector('input').value === 'fixture-only' && clicks === 0").await, json!(true));
     page.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_card_dialog_without_a_security_code_uses_the_merchants_expiry_mask() {
+    for mask in ["MMYY", "MM - YYYY"] {
+        let html =
+            format!(r#"<form>{TOTAL}<dialog open><input autocomplete="cc-number"><input autocomplete="cc-exp" placeholder="{mask}"></dialog>{PAY}</form>"#);
+        let Some(page) = Fixture::new(&html).await else { return };
+        let inspection = page.review(json!({})).await;
+        assert!(inspection.yes("supported"), "{inspection}");
+        let request = page.reviewed(&page.args(), &inspection);
+        let result = page.card(&with(&request, json!({"card":made_up_card(),"submit":false}))).await.unwrap();
+        assert!(result.yes("filled") && result.no("submitted"), "{result}");
+        assert_eq!(result.at("filledFields"), &json!(["number", "expiry"]));
+        assert_eq!(page.observe("clicks === 0 && document.querySelector('[autocomplete=cc-exp]').value.length === document.querySelector('[autocomplete=cc-exp]').placeholder.length").await,json!(true));
+        page.close().await;
+    }
 }

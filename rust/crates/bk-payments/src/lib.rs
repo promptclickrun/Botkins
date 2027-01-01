@@ -18,6 +18,7 @@ pub mod journal;
 pub mod ledger;
 pub mod link;
 pub mod merchant;
+mod model_input;
 pub use bk_base::money;
 pub mod order;
 pub mod plans;

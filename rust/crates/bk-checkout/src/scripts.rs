@@ -1,9 +1,8 @@
 //! The scripts that run inside a checkout page.
 //!
-//! Each is the JavaScript host's own text, byte for byte (`Function.prototype.toString` of the function in
-//! `desktop/desktop/browser/`), kept in `scripts/`. They have no closure over anything: every value they need
-//! is a separate argument of the call, never written into their source. A test hashes them against the
-//! JavaScript modules.
+//! The scripts are compiled into the native host. Checkout and profile fields have evolved since
+//! the frozen JavaScript host. Tests pin the script hashes and compare shared scripts with the originals.
+//! Values are always passed as separate arguments, never written into the source.
 
 use std::sync::LazyLock;
 

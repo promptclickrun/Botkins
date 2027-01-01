@@ -37,7 +37,8 @@ use crate::scripts::{NATIVE_PROOF, PROTECTED_DOCUMENT, PROTECTED_MERCHANT, PROTE
 const LABEL: &str = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 const CARD_HOSTS: [&str; 4] = ["js.stripe.com", "assets.braintreegateway.com", "checkout.shopifycs.com", "checkout.pci.shopifyinc.com"];
 /// What a page's own refusal may be, and so what a fill may report as `submitRefused`.
-pub const REFUSALS: [&str; 6] = ["order_mismatch", "amount_mismatch", "total_unreadable", "cross_site_action", "origin_changed", "no_submit_button"];
+pub const REFUSALS: [&str; 7] =
+    ["missing_card_fields", "order_mismatch", "amount_mismatch", "total_unreadable", "cross_site_action", "origin_changed", "no_submit_button"];
 
 static PROCESSOR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(&format!(r"^(?:checkoutshopper-{LABEL}\.adyen\.com|(?:{LABEL}\.)+squarecdn\.com)$")).expect("a valid pattern"));
@@ -891,6 +892,16 @@ impl Checkout {
         }
         if let Some(code) = refusal {
             out.insert("submitRefused".into(), Value::String(code.to_owned()));
+            if code == "missing_card_fields" {
+                let missing: Vec<_> = value
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter(|key| card_field(key) || matches!(*key, "cardholderName" | "postalCode"))
+                    .collect();
+                out.insert("missingFields".into(), json!(missing));
+            }
         }
         let shown = match (refusal, value) {
             (None, _) => Value::from(amount),
@@ -916,8 +927,10 @@ impl Checkout {
         // Check every processor frame before writing even the first field.
         if self.card && args.submit {
             let card = args.card.ok_or(Fault::Failed)?;
-            let missing = self.recipients.iter().any(|index| {
-                self.frames[*index].info.required_fields().iter().any(|key| match key.as_str() {
+            let missing: Vec<_> = self
+                .required_card_fields()
+                .into_iter()
+                .filter(|key| match key.as_str() {
                     "expiry" => card.exp_month == 0 || card.exp_year == 0,
                     "number" => card.number.trim().is_empty(),
                     "cvc" => card.cvc.as_ref().is_none_or(|text| text.trim().is_empty()),
@@ -927,9 +940,9 @@ impl Checkout {
                     "expYear" => card.exp_year == 0,
                     _ => true,
                 })
-            });
-            if missing {
-                return self.outcome(lock, amount, filled, &fields, Some(&Value::from("order_mismatch")), None, false);
+                .collect();
+            if !missing.is_empty() {
+                return self.outcome(lock, amount, filled, &fields, Some(&Value::from("missing_card_fields")), Some(&json!(missing)), false);
             }
         }
         // Stripe.js sends the payment to its own API, not back to the card frame.

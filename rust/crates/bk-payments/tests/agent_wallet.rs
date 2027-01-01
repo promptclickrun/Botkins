@@ -69,6 +69,7 @@ struct Page {
     receipt: Mutex<Option<Value>>,
     stopped: AtomicBool,
     inspections: AtomicUsize,
+    profiles: Mutex<Vec<Value>>,
     /// The purchase each card was written for, as the browser was told.
     purchases: Mutex<Vec<Option<String>>>,
 }
@@ -133,6 +134,14 @@ impl Env for World {
                 }
             }
         })
+    }
+    fn fill_profile<'a>(&'a self, params: Value, _: &'a CancellationToken, _: Duration) -> Option<Fut<'a, Result<Value, Fail>>> {
+        let supplied = params.at("contact").has("email");
+        self.page.profiles.lock().expect("a lock").push(params);
+        Some(Box::pin(async move {
+            Ok(json!({"code":if supplied { "filled" } else { "no_fields" }, "contactFilled":i32::from(supplied),
+                "addressFilled":0,"missingFields":["shipping.city","untrusted page text"]}))
+        }))
     }
     fn fill_card<'a>(&'a self, _: &'a str, payload: Value, purchase: Option<&'a str>, _: &'a CancellationToken) -> Fut<'a, Result<Value, Fail>> {
         let page = self.page.clone();
@@ -449,7 +458,18 @@ async fn only_the_owner_is_given_the_tools_and_a_teammate_never_pays() {
 #[tokio::test]
 async fn an_amount_that_is_not_whole_minor_units_never_gets_a_review() {
     let (agent, page, _) = machine();
-    for bad in [json!(42.5), json!(0), json!(-100), json!("4200"), json!(9_007_199_254_740_993_i64)] {
+    for bad in [
+        json!(42.5),
+        json!(0),
+        json!(-100),
+        json!("42.00"),
+        json!("4,200"),
+        json!("4.2e3"),
+        json!(true),
+        json!([4200]),
+        json!(9_007_199_254_740_993_i64),
+        json!(i64::MIN),
+    ] {
         let mut other = args();
         other["amount"] = bad.clone();
         assert!(agent.call_tool(&turn(), "payment_request", &other).await.is_err(), "{bad}");
@@ -487,4 +507,134 @@ async fn a_review_answered_for_another_chat_does_nothing() {
     assert!(page.fills.lock().expect("a lock").is_empty());
     answer(&agent, &id, "deny").await;
     let _ = asked.await;
+}
+
+#[tokio::test]
+async fn prepare_an_incomplete_request_without_a_review_or_a_payment() {
+    let (agent, page, _) = machine();
+    let request = agent.tools_for(&turn(), false).into_iter().find(|tool| tool.name == "payment_request").unwrap();
+    assert_eq!(request.parameters.at("required"), &json!(["intent"]));
+    assert!(request.parameters.at("properties").at("intent").list("enum").contains(&json!("prepare")));
+    let mut complete = args();
+    complete["intent"] = json!("prepare");
+    for draft in [json!({"intent":"prepare","credential_type":" wallet ","lineItems":[{"name":"Book"}]}), complete] {
+        let result: Value = serde_json::from_str(&agent.call_tool(&turn(), "payment_request", &draft).await.unwrap()).unwrap();
+        assert_eq!(result.text("status"), Some("draft"));
+        assert!(result.no("submitted") && result.no("ordered") && !result.has("handle"));
+        if !draft.has("amount") {
+            for key in ["amount", "currency", "merchantUrl", "tabId"] {
+                assert!(result.list("missingFields").contains(&json!(key)), "{result}");
+            }
+        } else {
+            assert_eq!(result.at("missingFields"), &json!([]));
+        }
+    }
+    assert_eq!(page.inspections.load(Ordering::SeqCst), 0);
+    assert!(page.reviews.lock().unwrap().is_empty() && page.fills.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn normalized_model_terms_still_need_the_owners_exact_review() {
+    let (agent, page, _) = machine();
+    let model = json!({"intent":"purchase","credentialType":"wallet","amount":" 4200 ","currency":" USD ",
+        "merchantName":" Shop ", "merchantUrl":"https://shop.test/checkout", "tabId":"7", "browser":"native",
+        "lineItems":[{"name":"Book","quantity":"1","unit_amount":"4200"}],
+        "totals":[{"type":"total","amount":"4200","display_text":"Total"}]});
+    let asked = {
+        let agent = agent.clone();
+        tokio::spawn(async move { agent.call_tool(&turn(), "payment_request", &model).await })
+    };
+    let id = surface(&page).await;
+    let view = answer(&agent, &id, "deny").await;
+    assert_eq!(view.text("total"), Some("$42.00 USD"));
+    assert_eq!(view.text("merchant"), Some("Shop"));
+    assert!(asked.await.unwrap().unwrap().contains("denied"));
+    assert!(page.fills.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn partial_item_claims_must_agree_with_the_independent_order() {
+    let (agent, page, _) = machine();
+    let mut model = args();
+    model["lineItems"] = json!([{"name":"Book","quantity":"2"}]);
+    assert!(agent.call_tool(&turn(), "payment_request", &model).await.is_err());
+    model["lineItems"] = json!([{"name":"Book","unitAmount":"4200","unit_amount":1}]);
+    assert!(agent.call_tool(&turn(), "payment_request", &model).await.is_err());
+    model["lineItems"] = json!([{"name":"Book"}]);
+    model["totals"] = json!([{"type":"fee","amount":"100"}]);
+    assert!(agent.call_tool(&turn(), "payment_request", &model).await.is_err());
+    model["totals"] = json!([{"type":"total","amount":"4201"}]);
+    assert!(agent.call_tool(&turn(), "payment_request", &model).await.is_err());
+    model["totals"] = json!([{"type":"total","amount":"4200"}]);
+    let asked = {
+        let agent = agent.clone();
+        tokio::spawn(async move { agent.call_tool(&turn(), "payment_request", &model).await })
+    };
+    let id = surface(&page).await;
+    let view = answer(&agent, &id, "deny").await;
+    assert_eq!(view.text("total"), Some("$42.00 USD"));
+    asked.await.unwrap().unwrap();
+    assert!(page.fills.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn select_profile_fields_without_disclosing_values_or_needing_an_address() {
+    let (agent, page, vault) = machine();
+    bk_payments::profile::wallet_save_profile(
+        Some(vault.as_ref()),
+        &json!({"revision":0,"contact":{"name":"Test Person","email":"test@example.invalid"},"addresses":[]}),
+    )
+    .unwrap();
+    let mut input = json!({"action":"fill","tabId":"7","revision":"1","origin":"https://shop.test/",
+        "fields":[{"name":"buyer_mail","source":"contact.email"},"shipping.city"]});
+    let result = agent.call_tool(&turn(), "payment_profile", &input).await.unwrap();
+    assert!(!result.contains("test@example.invalid") && !result.contains("untrusted"));
+    let answer: Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(answer.at("missingFields"), &json!(["shipping.city"]));
+    assert!(answer.no("submitted"));
+    for (key, value) in [
+        ("revision", json!(0)),
+        ("addressId", json!("unavailable")),
+        ("origin", json!("https://shop.test/another-checkout")),
+        ("origin", json!("https://other.test")),
+        ("fields", json!([{"source":"card.number","name":"buyer_mail"}])),
+        ("fields", json!([{"source":"contact.email","name":"buyer_mail","value":"raw"}])),
+    ] {
+        let mut bad = input.clone();
+        bad[key] = value;
+        assert!(agent.call_tool(&turn(), "payment_profile", &bad).await.is_err());
+    }
+    input["fields"] = json!("both");
+    agent.call_tool(&turn(), "payment_profile", &input).await.unwrap();
+    input["fields"] = json!("shipping");
+    let empty: Value = serde_json::from_str(&agent.call_tool(&turn(), "payment_profile", &input).await.unwrap()).unwrap();
+    assert_eq!(empty.at("contactFilled"), &json!(0));
+    assert_eq!(empty.at("missingFields"), &json!(["shipping.city"]));
+    let profiles = page.profiles.lock().unwrap();
+    assert_eq!(profiles.len(), 3);
+    assert_eq!(profiles[2].at("contact"), &json!({}));
+    assert!(profiles[2].at("address").is_null());
+    assert_eq!(profiles[0].at("contact"), &json!({"email":"test@example.invalid"}));
+    assert_eq!(profiles[0].at("fields")[0].text("name"), Some("buyer_mail"));
+    assert!(profiles[0].at("address").is_null());
+    assert_eq!(profiles[1].at("contact").text("name"), Some("Test Person"));
+    assert!(page.fills.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn merchant_required_card_fields_are_actionable_and_cannot_be_replayed() {
+    let (agent, page, _) = machine();
+    *page.fill.lock().unwrap() =
+        Some(json!({"filled":false,"submitted":false,"submitRefused":"missing_card_fields","missingFields":["postalCode","untrusted page text"]}));
+    let asked = {
+        let agent = agent.clone();
+        tokio::spawn(async move { agent.call_tool(&turn(), "payment_request", &args()).await })
+    };
+    answer(&agent, &surface(&page).await, "approve").await;
+    let result: Value = serde_json::from_str(&asked.await.unwrap().unwrap()).unwrap();
+    assert_eq!(result.at("missingFields"), &json!(["postalCode"]));
+    assert!(result.no("submitted") && result.no("retry"), "{result}");
+    assert!(result.text("message").unwrap().contains("privately"));
+    assert!(agent.call_tool(&turn(), "payment_fill", &json!({"handle":result.at("handle"),"tabId":"7","submit":true})).await.is_err());
+    assert_eq!(page.fills.lock().unwrap().len(), 1);
 }

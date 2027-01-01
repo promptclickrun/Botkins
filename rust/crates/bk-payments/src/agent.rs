@@ -30,6 +30,7 @@ use crate::{
     host::{Fut, Host},
     journal::{Journal, Terms as JournalTerms, purchase_key},
     link::{LinkWallet, PollHooks, PollOptions},
+    model_input::{self, Selection},
     money::format_minor_units,
     order::{check_order_terms, checkout_order, compare_order, confirmed_order_id, link_order_terms, manual_fill_target},
     plans::{Approval as PlanApproval, Executed, Executor, PlanState, PurchasePlans, Run, World},
@@ -38,7 +39,7 @@ use crate::{
     shop_wallet::{Steps, Who},
     terms::{
         APPROVAL_WINDOW_MS, LINK_APPROVAL_HOSTS, LINK_EXTERNAL_HOSTS, LINK_STATUSES, LPT_VALIDITY_MS, check_spend_request_terms, should_continue_polling,
-        validate_link_external_url, validate_spend_request_input,
+        validate_link_external_url, validate_review_input,
     },
     util::safe_int,
 };
@@ -48,7 +49,8 @@ pub const HANDLE_TTL_MS: i64 = 35 * 60_000;
 const SHOP_WINDOW_MS: i64 = 600_000;
 const PENDING: [&str; 4] = ["created", "pending_approval", "requires_action", "approved"];
 const ACTIVE: [&str; 6] = ["created", "pending_approval", "requires_action", "approved", "filled", "pending_otp"];
-const INSPECTION_CODES: [&str; 20] = [
+const INSPECTION_CODES: [&str; 21] = [
+    "missing_card_fields",
     "saved_card_only",
     "duplicate_fields",
     "invalid_fields",
@@ -1727,11 +1729,13 @@ impl AgentPayments {
         let seller = if api { Some(self.env.bind_seller(merchant.and_then(Value::as_str).unwrap_or(""), turn, false)?) } else { None };
         let mut merged = args.clone();
         if local_card {
+            // Wallet displays the verified order. Free-text context is only sent to Link.
+            merged.drop_field("context");
             merged.put("credentialType", "card");
         } else if let Some(seller) = &seller {
             merged.put("networkId", seller.network_id());
         }
-        let input = validate_spend_request_input(&merged, local_card)?;
+        let input = validate_review_input(&merged, local_card)?;
         if (input.text("credentialType") == Some("shared_payment_token")) != seller.is_some() {
             return Err(Fail::new("Invalid ACP checkout."));
         }
@@ -1748,7 +1752,11 @@ impl AgentPayments {
         }
         let (creating, cancel) = self.begin_creating(&turn.chat_id);
         let now = self.now();
-        let claim = (!manual && args.at("lineItems").is_array()).then(|| {
+        // Never offer a partial cart to the page as proof. It must supply its own itemization.
+        let complete = !args.list("lineItems").is_empty()
+            && args.list("lineItems").iter().all(|line| line.has("quantity") && line.has("unitAmount"))
+            && args.list("totals").iter().all(|row| row.has("displayText"));
+        let claim = (!manual && complete).then(|| {
             let mut claim = Map::new();
             claim.put("merchantName", input.at("merchantName").clone());
             claim.put("currency", input.at("currency").clone());
@@ -1762,7 +1770,7 @@ impl AgentPayments {
                     let mut out = Map::new();
                     out.put("name", line.at("name").clone());
                     out.put("quantity", line.at("quantity").clone());
-                    out.put("unitAmount", crate::util::first(&[line.get("unitAmount"), line.get("unit_amount")]).cloned().unwrap_or(Value::Null));
+                    out.put("unitAmount", line.at("unitAmount").clone());
                     out.put("variant", crate::util::first(&[line.get("variant"), line.get("description")]).cloned().unwrap_or(Value::Null));
                     if json::truthy(line.at("sku")) {
                         out.put("sku", line.at("sku").clone());
@@ -1775,7 +1783,7 @@ impl AgentPayments {
                 let totals: Vec<Value> = args
                     .list("totals")
                     .iter()
-                    .map(|total| json!({"type": total.at("type").clone(), "displayText": crate::util::first(&[total.get("displayText"), total.get("display_text")]).cloned().unwrap_or(Value::Null), "amount": total.at("amount").clone()}))
+                    .map(|total| json!({"type": total.at("type").clone(), "displayText": total.at("displayText"), "amount": total.at("amount").clone()}))
                     .collect();
                 claim.put("totals", totals);
             }
@@ -1963,9 +1971,7 @@ impl AgentPayments {
             return Err(self.refuse_inspection(h, "total_mismatch"));
         }
         if !manual {
-            let mut stated = args.clone();
-            stated.put("currency", input.at("currency").clone());
-            check_order_terms(&order, &stated)?;
+            model_input::check_claim(&order, args)?;
         }
         h.w(|s| {
             s.merchant_url = order.text("origin").map(str::to_owned);
@@ -2560,10 +2566,27 @@ impl AgentPayments {
             let reason = outcome.text("submitRefused").filter(|reason| !reason.is_empty());
             let refused = reason
                 .filter(|reason| {
-                    ["amount_mismatch", "total_unreadable", "cross_site_action", "origin_changed", "no_submit_button", "order_changed", "order_mismatch"]
-                        .contains(reason)
+                    [
+                        "amount_mismatch",
+                        "total_unreadable",
+                        "cross_site_action",
+                        "origin_changed",
+                        "no_submit_button",
+                        "order_changed",
+                        "order_mismatch",
+                        "missing_card_fields",
+                    ]
+                    .contains(reason)
                 })
                 .unwrap_or("unverified");
+            if refused == "missing_card_fields" {
+                let missing: Vec<_> = outcome
+                    .texts("missingFields")
+                    .into_iter()
+                    .filter(|key| matches!(*key, "number" | "expiry" | "expMonth" | "expYear" | "cvc" | "cardholderName" | "postalCode"))
+                    .collect();
+                set_extra(&mut extra, "missingFields", json!(missing));
+            }
             set_extra(&mut extra, "submitRefused", Value::from(refused));
             set_extra(&mut extra, "approvedAmount", Value::from(s.amount));
             h.w(|s| {
@@ -2575,7 +2598,9 @@ impl AgentPayments {
                     s.failure_reason = Some(if INSPECTION_CODES.contains(&reason) { reason } else { "checkout_unverified" }.to_owned());
                 }
             });
-            let note = if h.r(|s| s.approved_native_purchase()) && reason.is_some() {
+            let note = if refused == "missing_card_fields" {
+                "Nothing was submitted. The merchant requires additional card details. Have the owner check the payment method privately in Wallet or Link. Do not retry this approval.".to_owned()
+            } else if h.r(|s| s.approved_native_purchase()) && reason.is_some() {
                 self.approved_failure(h, reason)
             } else if reason.is_some() {
                 "Checkout stopped before submission.".to_owned()
@@ -2898,7 +2923,8 @@ fn tool_schema(properties: Value, required: &[&str]) -> Value {
 /// The five payment tools (`family: "payments"`), with the words the model reads.
 pub fn tool_specs() -> Vec<ToolSpec> {
     let text = json!({"type": "string"});
-    let tab = json!({"type": "integer", "minimum": 1});
+    let integer = json!({"anyOf":[{"type":"integer"},{"type":"string","description":"Whole number written in decimal digits."}]});
+    let tab = integer.clone();
     let wait = json!({
         "waitForApproval": {"type": "boolean", "description": "Wait in this turn for approval. Defaults to true for payment_request and is required for Wallet."},
         "pollTimeoutSec": {"type": "integer", "minimum": 5, "maximum": 1800},
@@ -2908,14 +2934,16 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         "properties": {"executeAt": text.clone(), "expiresAt": text.clone(), "principalId": text.clone(), "maxAmount": {"type": "integer", "minimum": 1}}, "required": ["maxAmount"]}));
     request.put(
         "intent",
-        json!({"type": "string", "enum": ["purchase", "fill"], "description": "Use purchase only if the person explicitly asked to buy. Fill never submits."}),
+        json!({"type": "string", "enum": ["prepare", "purchase", "fill"], "description": "Use prepare with partial details to list missing inputs locally. It never opens a review or pays. Use purchase only if the person explicitly asked to buy. Fill never submits."}),
     );
     request.put("credentialType", json!({"type": "string", "enum": ["wallet", "link_pay_token", "card", "shared_payment_token", "shop_pay"], "description": "Use shop_pay for a direct Shop quote or Shopify checkout in the native tab with a selected card. For a saved card use wallet, intent purchase and the built-in native browser. Never supply a card ID."}));
     request.put(
         "merchant",
         json!({"type": "string", "description": "ACP or direct Shop purchase. Exact merchant handle from the verified final quote instead of a tab."}),
     );
-    request.put("amount", json!({"type": "integer", "minimum": 1, "description": "Total in minor units, up to 50000 cents USD."}));
+    let mut amount = integer.clone();
+    amount.put("description", "Exact positive total in minor units, up to 50000 cents USD. Required with currency for review.");
+    request.put("amount", amount);
     request.put("currency", text.clone());
     request.put("merchantName", text.clone());
     request.put("merchantUrl", text.clone());
@@ -2923,20 +2951,20 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     request.put("browser", json!({"type": "string", "description": "Browser name or device ID, including native."}));
     request.put(
         "context",
-        json!({"type": "string", "minLength": 1, "maxLength": 2000, "description": "Describe the purchase. Link requires at least 100 characters."}),
+        json!({"type": "string", "description": "Optional for Wallet and Shop. Link needs 100–2000 characters describing what is being purchased and why."}),
     );
     request.put("test", json!({"type": "boolean", "description": "Link test mode for virtual cards or sandbox ACP quotes."}));
     request.put("delivery", text.clone());
     request.put(
         "lineItems",
-        json!({"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["name", "quantity", "unitAmount"], "properties": {
-            "name": text.clone(), "quantity": {"type": "integer", "minimum": 1}, "unitAmount": {"type": "integer", "minimum": 0}, "variant": text.clone(), "sku": text.clone(), "description": text.clone()}}}),
+        json!({"type": "array", "items": {"type": "object", "additionalProperties": false, "description":"Give known details. Omitted quantities and unit prices must be independently verifiable at review.", "properties": {
+            "name": text.clone(), "quantity": integer, "unitAmount": integer, "unit_amount": integer, "variant": text.clone(), "sku": text.clone(), "description": text.clone()}}}),
     );
     let totals: Vec<&str> = crate::terms::VALID_TOTAL_TYPES.to_vec();
     request.put(
         "totals",
-        json!({"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["type", "displayText", "amount"], "properties": {
-            "type": {"type": "string", "enum": totals}, "displayText": text.clone(), "amount": {"type": "integer"}}}}),
+        json!({"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {
+            "type": {"type": "string", "enum": totals}, "displayText": text.clone(), "display_text": text.clone(), "amount": integer}}}),
     );
     for (key, value) in wait.as_object().into_iter().flatten() {
         request.put(key, value.clone());
@@ -2950,14 +2978,18 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         ToolSpec {
             name: "payment_request",
             description: "For each explicit purchase request, start a new review, even for the same cart. No previous receipt or duplicate confirmation is required. Use the same checkout tab directly, including a protected tab. Do not reload or reopen it. A retry:false result applies only to its handle. Never replay an approval or click Pay separately. Wait for owner approval in Wallet or Link. Only ordered:true confirms purchase. For a final ACP purchase use intent purchase, shared_payment_token and merchant handle instead of tabId. Match quote amount, currency and test mode. Browser orders require tabId. For saved cards use wallet with intent purchase and browser native. Both wallet and Link card require merchantName and merchantUrl.",
-            parameters: tool_schema(Value::Object(request), &["intent", "credentialType", "amount", "context"]),
+            parameters: tool_schema(Value::Object(request), &["intent"]),
         },
         ToolSpec {
             name: "payment_profile",
-            description: "Check saved Wallet contact and address choices before asking for checkout details. For an owner-requested checkout, fill only missing contact or shipping fields in the selected native browser tab. Use the exact HTTPS origin and revision from check. Never submits an order.",
+            description: "Check saved Wallet contact and address choices before asking for checkout details. For an owner-requested checkout, fill only missing contact or shipping fields in the selected native browser tab. Use the tab’s exact HTTPS origin and the revision returned by check. Never submits an order.",
             parameters: tool_schema(
-                json!({"action": {"type": "string", "enum": ["check", "fill"]}, "tabId": tab.clone(), "origin": text.clone(), "revision": {"type": "integer", "minimum": 0},
-                    "fields": {"type": "string", "enum": ["contact", "shipping", "both"]}, "addressId": text.clone()}),
+                json!({"action": {"type": "string", "enum": ["check", "fill"]}, "tabId": tab.clone(), "origin": text.clone(), "revision": integer,
+                    "fields": {"description":"Choose a group or a list of saved sources, for example [\"contact.phone\", {\"source\":\"shipping.city\",\"name\":\"town\"}]. Use the exact input name or id. Use browser_batch for ordinary public values. Never provide payment credentials.",
+                      "anyOf":[{"type":"string","enum":["contact","shipping","both"]},{"type":"array","items":{"anyOf":[
+                        {"type":"string","enum":model_input::PROFILE_SOURCES},
+                        {"type":"object","additionalProperties":false,"properties":{"source":{"type":"string","enum":model_input::PROFILE_SOURCES},"name":text,"id":text},"required":["source"]}
+                      ]}}]}, "addressId": text.clone()}),
                 &["action"],
             ),
         },
@@ -2996,32 +3028,34 @@ impl AgentPayments {
             summary.put("revision", crate::profile::wallet_profile(Some(vault.as_ref()))?.at("revision").clone());
             return Ok(js::stringify(&summary));
         }
-        let tab = args.get("tabId").and_then(safe_int).filter(|tab| *tab >= 1);
-        let fields = args.text("fields").filter(|fields| ["contact", "shipping", "both"].contains(fields));
-        let revision = args.get("revision").filter(|revision| revision.as_f64().is_some_and(|n| n.fract() == 0.0));
-        let (Some("fill"), Some(tab), Some(fields), Some(revision)) = (args.text("action"), tab, fields, revision) else {
-            return Err(Fail::new("Choose the checkout tab, merchant origin, fields and current Wallet profile revision."));
+        let tab = model_input::whole(args.at("tabId")).filter(|tab| *tab >= 1);
+        let revision = model_input::whole(args.at("revision")).filter(|v| *v >= 0);
+        let (Some("fill"), Some(tab), Some(revision)) = (args.text("action"), tab, revision) else {
+            return Err(Fail::new("For fill, give the checkout tabId, HTTPS origin and revision from payment_profile check."));
         };
+        let selection = Selection::parse(args.at("fields"))?;
         let (device, origin) = self.resolve_browser_for_tab(tab, Some("native"), None).await?;
         self.env.check_turn(turn)?;
-        if device != "native" || !origin.starts_with("https://") || Some(origin.as_str()) != args.text("origin") {
+        let requested_origin = args.text("origin").map(|raw| raw.trim().strip_suffix('/').unwrap_or(raw.trim()));
+        if device != "native" || !origin.starts_with("https://") || Some(origin.as_str()) != requested_origin {
             return Err(Fail::new("The selected checkout has changed. Check the merchant and tab again."));
         }
         let profile = crate::profile::wallet_profile(Some(vault.as_ref()))?;
-        if !crate::util::strict_eq(profile.at("revision"), revision) {
+        if safe_int(profile.at("revision")) != Some(revision) {
             return Err(Fail::new("Wallet changed. Check available addresses again."));
         }
-        let address = if fields == "contact" {
+        let address = if !selection.shipping {
             None
         } else {
             let wanted = crate::util::first(&[args.get("addressId"), profile.get("defaultAddressId")]);
             profile.list("addresses").iter().find(|address| wanted.is_some_and(|wanted| address.get("id") == Some(wanted))).cloned()
         };
-        if address.is_none() && fields != "contact" {
-            return Err(Fail::new("Choose a saved shipping address or add one in Wallet."));
+        if address.is_none() && selection.shipping && args.has("addressId") {
+            return Err(Fail::new("Choose a current shipping address from payment_profile check."));
         }
-        let contact = if fields == "shipping" { json!({}) } else { profile.at("contact").clone() };
-        let mut shipping = address.clone().unwrap_or_else(|| json!({}));
+        // With no saved address the page can still report its required fields.
+        let contact = if selection.contact { selection.values("contact", profile.at("contact")) } else { json!({}) };
+        let mut shipping = selection.values("shipping", address.as_ref().unwrap_or(&Value::Null));
         shipping.drop_field("label");
         shipping.drop_field("id");
         let values: Vec<String> = [&contact, &shipping]
@@ -3033,7 +3067,7 @@ impl AgentPayments {
             .collect();
         self.env.remember_secrets(&values, 1_800_000);
         let (creating, cancel) = self.begin_creating(&turn.chat_id);
-        let params = json!({"tabId": tab, "origin": origin, "contact": contact, "address": if address.is_some() { shipping } else { Value::Null }});
+        let params = json!({"tabId": tab, "origin": origin, "fields":selection.fields, "contact": contact, "address": if address.is_some() { shipping } else { Value::Null }});
         let filled = match self.env.fill_profile(params, &cancel, Duration::from_secs(15)) {
             Some(call) => call.await,
             None => {
@@ -3047,8 +3081,18 @@ impl AgentPayments {
         let result = filled.map_err(|_| unreadable())?;
         self.env.check_turn(turn).map_err(|_| unreadable())?;
         let count = |value: &Value| safe_int(value).filter(|n| *n >= 0).unwrap_or(0);
+        let missing: Vec<_> = result.texts("missingFields").into_iter().filter(|name| model_input::PROFILE_SOURCES.contains(name)).collect();
+        let message = match result.text("code") {
+            Some("busy") => "Finish the current private checkout before filling profile fields.",
+            Some("unavailable" | "stopped" | "checkout_changed") => "Check the current checkout tab and merchant before continuing.",
+            _ if !missing.is_empty() => {
+                "The merchant still requires the listed fields. Check the empty controls and available Wallet details before continuing."
+            }
+            Some("no_fields") => "No selected empty field was filled. Check the current input names and saved details.",
+            _ => "Check the final delivery option and total again before requesting purchase approval.",
+        };
         Ok(js::stringify(&json!({"contactFilled": count(result.at("contactFilled")), "addressFilled": count(result.at("addressFilled")), "submitted": false,
-            "message": "Check the final delivery option and total again before requesting purchase approval."})))
+            "missingFields":missing, "message": message})))
     }
 
     /// One call of a payment tool by a bot. The answer is JSON text; a refusal never repeats a secret.
@@ -3120,7 +3164,10 @@ impl AgentPayments {
             }
         }
         let done = match (name, &state) {
-            ("payment_request", _) => self.request(turn, args).await,
+            ("payment_request", _) => {
+                let request = model_input::request(args)?;
+                if request.text("intent") == Some("prepare") { Ok(model_input::prepare(&request)) } else { self.request(turn, &request).await }
+            }
             ("payment_profile", _) => self.profile(turn, args).await,
             ("payment_status", Some(h)) => {
                 if args.has("updateAmount") {
@@ -3136,7 +3183,8 @@ impl AgentPayments {
             }
             ("payment_cancel", Some(h)) => self.cancel_handle(h).await,
             ("payment_fill", Some(h)) => {
-                self.fill(h, args.get("tabId").and_then(safe_int), args.text("browser"), args.at("submit") == &Value::Bool(true), None).await
+                let tab = model_input::whole(args.at("tabId")).filter(|id| *id > 0).ok_or_else(|| Fail::new("Give the exact reviewed tabId."))?;
+                self.fill(h, Some(tab), args.text("browser"), args.yes("submit"), None).await
             }
             _ => Err(Fail::new("Unknown payment tool.")),
         };

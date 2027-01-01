@@ -11,7 +11,7 @@ pub const MAX_SAFE: i64 = 9_007_199_254_740_991;
 /// `Number.isSafeInteger(value)`, with the number. A number written as `5.0` is whole.
 pub fn safe_int(value: &Value) -> Option<i64> {
     if let Some(whole) = value.as_i64() {
-        return (whole.abs() <= MAX_SAFE).then_some(whole);
+        return ((-MAX_SAFE..=MAX_SAFE).contains(&whole)).then_some(whole);
     }
     let number = value.as_f64()?;
     (number.fract() == 0.0 && number.abs() <= MAX_SAFE as f64).then_some(number as i64)
