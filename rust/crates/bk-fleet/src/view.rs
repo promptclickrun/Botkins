@@ -71,6 +71,7 @@ pub const HERE: &[&str] = &[
     "quickChatHide",
     "quickChatOpenInBotkins",
     "computerAccess",
+    "localDevice", // A device can only consent to sharing at its own window.
     "requestComputerAccess",
     "holdDictateStatus",
     "holdDictateRequestPermission",

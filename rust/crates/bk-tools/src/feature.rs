@@ -86,12 +86,11 @@ impl ToolsFeature {
             let tools = tools.clone();
             move |call| tools.set_space_tool_scope(&call.ws, arg(call, 0), arg(call, 1), arg(call, 2))
         });
-        for (method, value, change) in
-            [("setBackgroundSync", "setting", set_background_sync as Change), ("setSourceRecordTypes", "recordTypes", set_source_record_types as Change)]
-        {
+        for (method, value) in [("setBackgroundSync", "setting"), ("setSourceRecordTypes", "recordTypes")] {
             let release = self.release.clone();
             registry.answer(method, move |call| {
-                let changed = change(&call.ws, &request(call, value))?;
+                let req = request(call, value);
+                let changed = if method == "setBackgroundSync" { set_background_sync(call, &req)? } else { set_source_record_types(&call.ws, &req)? };
                 if let Some(release) = release.get() {
                     release();
                 }
@@ -208,10 +207,9 @@ fn change_server<T>(ws: &Arc<Workspace>, id: &str, change: impl FnOnce(&mut Valu
     server.map(change).ok_or_else(|| Error::new("This MCP server no longer exists."))
 }
 
-type Change = fn(&Arc<Workspace>, &Value) -> Result<Value>;
-
 /// Allows or denies a connector in turns nobody watches.
-pub fn set_background_sync(ws: &Arc<Workspace>, req: &Value) -> Result<Value> {
+fn set_background_sync(call: &Call, req: &Value) -> Result<Value> {
+    let ws = &call.ws;
     let kind = kind_of(req);
     let setting = normalize_background_sync(first(req.at("value"), req.at("setting")))?;
     match kind.as_str() {
@@ -235,7 +233,11 @@ pub fn set_background_sync(ws: &Arc<Workspace>, req: &Value) -> Result<Value> {
             if source != "imessage" && source != "mail" {
                 return Err(Error::new("Unknown Mac source."));
             }
-            let setting = setting.unwrap_or("allow");
+            // A paired owner may stop access. Only the person at this Mac can enable it.
+            let setting = setting.unwrap_or("deny");
+            if !call.caller.is_owner() || (setting == "allow" && !call.caller.is_local()) {
+                return Err(Error::new("Allow background reads on this Mac in Settings › MCP servers."));
+            }
             change_sync(ws, "mac", &source, setting)?;
             Ok(json!({"kind": "mac", "id": source, "source": source, "setting": setting}))
         }
@@ -255,6 +257,10 @@ pub fn set_background_sync(ws: &Arc<Workspace>, req: &Value) -> Result<Value> {
 fn change_sync(ws: &Arc<Workspace>, kind: &str, id: &str, setting: &str) -> Result<()> {
     {
         let mut state = ws.write();
+        // Never let a stale permission dialog restore access after the source was turned off.
+        if kind == "mac" && setting == "allow" && !matches!(state.settings().at("macTools").text(id), Some("read" | "interact")) {
+            return Err(Error::new("Turn on this Mac tool before allowing background reads."));
+        }
         let current = state.settings().at("backgroundSync").clone();
         let current = if current.is_null() { default_background_sync() } else { current };
         let mut next = current.at(kind).as_object().cloned().unwrap_or_default();

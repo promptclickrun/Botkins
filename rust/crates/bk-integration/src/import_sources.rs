@@ -592,6 +592,8 @@ mod tests {
         let search = named(MAIL_SEARCH, "mac");
 
         set_policy(&world, MAIL_SEARCH, "always");
+        assert_eq!(sources.policy("pip", &scan, &search), "never", "a bot policy cannot opt into background reads");
+        world.ws.write().settings_mut()["backgroundSync"] = json!({"mac": {"mail": "allow"}});
         assert!(allowed(&sources.policy("pip", &scan, &search)), "the bot allows it");
         set_policy(&world, MAIL_SEARCH, "off");
         assert_eq!(sources.policy("pip", &scan, &search), "never", "the bot turned it off");
@@ -599,7 +601,7 @@ mod tests {
         set_policy(&world, MAIL_SEARCH, "always");
         world.ws.write().settings_mut()["backgroundSync"] = json!({"mac": {"mail": "deny"}});
         assert_eq!(sources.policy("pip", &scan, &search), "never", "Background Sync denies Mail");
-        world.ws.write().settings_mut()["backgroundSync"] = json!({});
+        world.ws.write().settings_mut()["backgroundSync"] = json!({"mac": {"mail": "allow"}});
 
         assert_eq!(sources.policy("pip", &scan, &named("mail_send", "mac")), "never", "a send is never offered");
         assert_eq!(sources.policy("pip", &scan, &named("imessage_chats", "mac")), "never", "only Mail is");
@@ -618,6 +620,8 @@ mod tests {
         set_policy(&world, MAIL_SEARCH, "always");
 
         let scan = scan();
+        assert!(sources.mac_tools("pip", &scan).is_empty(), "no implicit background access");
+        world.ws.write().settings_mut()["backgroundSync"] = json!({"mac": {"mail": "allow"}});
         let found = sources.mac_tools("pip", &scan);
         assert_eq!(
             found.iter().map(|tool| (tool.name.as_str(), tool.server_name.as_str(), tool.family.as_deref())).collect::<Vec<_>>(),
@@ -648,6 +652,8 @@ mod tests {
         set_mail(&world, "read");
         set_policy(&world, MAIL_SEARCH, "always");
         let scan = scan();
+        assert!(sources.mac_tools("pip", &scan).is_empty(), "no implicit background access");
+        world.ws.write().settings_mut()["backgroundSync"] = json!({"mac": {"mail": "allow"}});
         let found = sources.mac_tools("pip", &scan);
         assert_eq!(found.len(), 1);
 
@@ -661,7 +667,7 @@ mod tests {
         assert_eq!(launcher.0.load(Ordering::SeqCst), 0, "Mail was never asked");
 
         set_mail(&world, "off");
-        world.ws.write().settings_mut()["backgroundSync"] = json!({});
+        world.ws.write().settings_mut()["backgroundSync"] = json!({"mac": {"mail": "allow"}});
         assert!(sources.mac_tools("pip", &scan).is_empty(), "Mail is off");
         assert!((found[0].call)(json!({})).await.is_err());
         set_mail(&world, "read");

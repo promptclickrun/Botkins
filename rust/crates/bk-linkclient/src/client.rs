@@ -569,6 +569,12 @@ impl LinkClient {
         self.lock().state
     }
 
+    /// Lets local consent expire when this authenticated connection is replaced.
+    /// Never include the session identifier in a window snapshot.
+    pub fn current_session_id(&self) -> Option<String> {
+        self.lock().session.as_ref().map(|session| session.id.clone())
+    }
+
     /// How the current session reaches the computer.
     pub fn route(&self) -> Option<LinkRoute> {
         self.lock().route

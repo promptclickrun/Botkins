@@ -105,8 +105,9 @@ fn plain_templates(part: &Part, parts: &mut Parts) -> Arc<Part> {
 /// What bots ask phones for. A private one goes only to the phone it is for.
 fn own_asks(part: &Part, device: &str) -> String {
     let asks: Vec<Value> = serde_json::from_str(&part.json).unwrap_or_default();
-    let private = |tool: &str| is_alarm_tool(tool) || is_apple_device_tool(tool) || tool == "phone_messages_compose";
-    let own = asks.into_iter().filter(|ask| !private(ask.text("tool").unwrap_or_default()) || ask.text("deviceId") == Some(device));
+    let private = |tool: &str| is_alarm_tool(tool) || is_apple_device_tool(tool) || matches!(tool, "phone_messages_compose" | "phone_mail_compose");
+    let own =
+        asks.into_iter().filter(|ask| (!ask.has("desktopGrant") && !private(ask.text("tool").unwrap_or_default())) || ask.text("deviceId") == Some(device));
     js::stringify(&own.collect())
 }
 
@@ -481,4 +482,21 @@ pub(crate) fn news(
     watch.last_news = Some(now);
     watch.watch_until = now + MAX_WAIT_MS;
     Ok(News::Text { text, next: pending, paged })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn draft_events_only_reach_the_addressed_pairing() {
+        let mail = json!({"tool":"phone_mail_compose","deviceId":"first","args":{"subject":"Sample"}});
+        let text = json!({"tool":"phone_messages_compose","deviceId":"second","args":{"body":"Sample"}});
+        let part = Part::new(1, json!([mail, text]).to_string());
+        let seen = |device| serde_json::from_str::<Value>(&own_asks(&part, device)).unwrap();
+        assert_eq!(seen("first"), json!([mail]));
+        assert_eq!(seen("second"), json!([text]));
+        assert_eq!(seen("unrelated"), json!([]));
+    }
 }

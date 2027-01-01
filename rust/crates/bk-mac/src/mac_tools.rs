@@ -318,13 +318,7 @@ fn bridge_definitions(status: Option<&imsg::Status>) -> Vec<Definition> {
 /// Whether a turn is watched: a helper's, a panel's, a task's, a workflow's, a routine's and a
 /// proactive check's are not.
 pub fn is_attended(chat: &Value, run: &Value) -> bool {
-    !(chat.truthy("helper")
-        || run.truthy("panelId")
-        || run.truthy("scheduleId")
-        || run.truthy("taskId")
-        || run.truthy("workflowRunId")
-        || run.truthy("proactive")
-        || run.truthy("upkeep"))
+    !(chat.truthy("helper") || run.truthy("taskId") || run.truthy("workflowRunId") || is_background(run))
 }
 
 /// Whether a turn runs with no person there.
@@ -389,26 +383,19 @@ impl ToolSource for MacSource {
         }
         let Some(scene) = Scene::of(ws, turn) else { return Vec::new() };
         let run = scene.run.clone().unwrap_or(Value::Null);
-        let background = is_background(&run);
+        let background = !is_attended(&scene.chat, &run);
         let status = self.mac.imsg_capabilities(ws);
         let (imessage_in_background, mail_in_background, record_types) = {
             let state = ws.read();
             let settings = state.settings();
-            let allowed = |source: &str| settings.at("backgroundSync").at("mac").at(source) != "deny";
+            let allowed = |source: &str| settings.at("backgroundSync").at("mac").text(source) == Some("allow");
             let types = |source: &str| {
                 let found = settings.at("sourceRecordTypes").at("mac").at(source);
                 (!found.is_null()).then(|| found.clone())
             };
             (allowed("imessage"), allowed("mail"), [types("imessage"), types("mail")])
         };
-        let listing = Listing {
-            levels: &levels,
-            status: status.as_ref(),
-            background,
-            attended: is_attended(&scene.chat, &run),
-            imessage_in_background,
-            mail_in_background,
-        };
+        let listing = Listing { levels: &levels, status: status.as_ref(), background, attended: !background, imessage_in_background, mail_in_background };
         let shared = Arc::new(Shared { mac: self.mac.clone(), around: self.around.clone(), background, counter: Mutex::new(Counter::default()) });
         definitions(&listing)
             .into_iter()
@@ -502,7 +489,7 @@ impl Shared {
         if turn.cancel.is_cancelled() || used.cancel.is_cancelled() || turn.state().stopped || ws.is_closing() || !live {
             return Err(Error::new("This turn is no longer active"));
         }
-        if self.background && ws.read().settings().at("backgroundSync").at("mac").at(source) == "deny" {
+        if self.background && ws.read().settings().at("backgroundSync").at("mac").text(source) != Some("allow") {
             let named = if source == "mail" { "Mail" } else { "iMessage" };
             return Err(Error::new(format!("{named} background sync is denied, so it cannot be read in background runs.")));
         }

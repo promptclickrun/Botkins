@@ -585,6 +585,10 @@ The computer decides what to tell a phone (`link-host/push.mjs`: a reply finishe
 
 ## Device access
 
+**Your desktops** in Settings › Devices and Device access uses the [personal enrollment list](docs/link-contract.md#manage-your-desktops-from-a-phone-desktop-enrollment-management-v1). The phone can revoke its own person’s registrations. Allowing Calendar requests and confirming each event require the person at the Mac. Phone Calendar permissions are independent.
+
+For Mail and Messages on the Mac running the workspace, the phone shows the levels and lets a paired owner stop unattended reads. Only the local owner at the Mac can allow them. See [Mail and Messages](docs/link-contract.md#mail-and-messages).
+
 Apple Home and Reminders are separate, off-by-default sources on the person's connected iPhone. In Device access, Apple Home > Read shares rooms, scenes, supported actions and live readings with the bot in a private chat. Interact also allows scene execution and supported accessory changes. Per-agent limits can narrow either choice. Existing Allow control grants continue to allow only exact-name commands until the person opts into sharing. Keep Botkins open on the iPhone. Never log inventory, readings or native diagnostics. See the [Link contract](docs/link-contract.md) for capability negotiation and paging.
 
 Standard iOS builds include `com.apple.developer.homekit` and `NSHomeKitUsageDescription` in the iPhone app only. Before distribution, verify that the App ID and provisioning profile include HomeKit and that the app meets the [Apple Developer Program License Agreement](https://developer.apple.com/support/terms/apple-developer-program-license-agreement/) requirements for HomeKit APIs. Apple restricts these APIs to apps primarily designed for home configuration or automation and requires that purpose to be clear in the app and its marketing. Test with a noncritical accessory in an isolated home, including a duplicate name, an unreachable device and a revoked grant.

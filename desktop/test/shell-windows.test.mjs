@@ -104,7 +104,8 @@ function makeElectron() {
       this.destroyed = false;
       made.trays.push(this);
     }
-    setToolTip() {}
+    setToolTip(text) { this.tip = text; }
+    setTitle(text) { this.title = text; }
     setContextMenu(menu) {
       this.menu = menu;
     }
@@ -156,6 +157,7 @@ function setup(over = {}) {
     onShown: () => (log.shown += 1),
     onQuickLoaded: () => (log.quickLoaded += 1),
     onQuitRequest: () => (log.quits += 1),
+    pauseSharing: (target) => { log.paused = target; },
     ready: () => flags.ready,
     platform: over.platform ?? "darwin",
   });
@@ -545,4 +547,20 @@ test("show brings the window to the front with a chat or a settings tab", () => 
   assert.deepEqual(main.webContents.sent.at(-1), ["open-item", { kind: "todos" }]);
   windows.show({});
   assert.equal(main.visible, true);
+});
+
+test("Calendar consent stays visible in the Mac menu bar and Pause targets the original connection", () => {
+  const { windows, made, log } = setup({ facts: { background: { keepRunning: false } } });
+  windows.showMain();
+  const target = { hostId: "studio", selection: 37 };
+  windows.setSharing(target);
+  const tray = made.trays.at(-1);
+  assert.equal(tray.title, "Calendar");
+  assert.match(tray.tip, /Calendar requests enabled/);
+  const pause = tray.menu.template.find(item => item.label === "Pause Calendar requests");
+  windows.setSharing({ hostId: "other", selection: 38 });
+  pause.click();
+  assert.deepEqual(log.paused, target);
+  windows.setSharing(null);
+  assert.equal(tray.destroyed, true);
 });

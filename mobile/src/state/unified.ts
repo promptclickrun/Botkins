@@ -1003,6 +1003,8 @@ export const VOICE_SETTINGS_METHODS = new Set(["link.voice.set", "link.voice.key
 /** Learn as you go ("learning-policy-v1") is the selected Settings computer's own; a missing computer is unavailable, never the primary. */
 export const LEARNING_POLICY_METHODS = new Set(["learningPolicy", "setLearningPolicy"]);
 export const SETTINGS_HOST_METHODS = new Set([
+  "link.team.setDeviceEnrollment",
+  "link.device.enrollment",
   ...INSTALL_METHODS,
   ...PLUGIN_METHODS,
   "readSkill", "removeSkill", "setSkillEnabled", "listFolders", "removeSkillFolder",
@@ -1386,6 +1388,13 @@ export function routeMobileCall(
   args: unknown[],
   ctx: { primaryId: string; settingsHostId: string | null; poolIds: string[] },
 ): MobileRouteResult {
+  // A confirmation belongs to one Settings host. Never fall back to the primary or rewrite a pairing ID.
+  if (method === "link.device.enrollment" || method === "link.team.setDeviceEnrollment") {
+    const hostId = ctx.settingsHostId ?? ctx.primaryId;
+    const expected = args[method === "link.device.enrollment" ? 1 : 2];
+    if (expected !== hostId || !ctx.poolIds.includes(hostId)) return { kind: "unavailable", hostId, error: "Reconnect to the selected computer." };
+    return { kind: "single", hostId, args };
+  }
   // Only callHost with the original computer may carry personal titles.
   if (method === "inboxTodos") return { kind: "unavailable", hostId: ctx.settingsHostId ?? ctx.primaryId, error: "Reopen My to-dos on that computer." };
   if (method === "improvementRead" || method === "improvementMutate") {

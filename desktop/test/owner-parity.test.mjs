@@ -64,7 +64,8 @@ test("every call the window makes is sent to the computer in use, opens its dial
   for (const [name, where] of windowCalls()) {
     if (!bridge.has(name)) continue; // `api.label` in keyedProviders.ts, an editor's own `api.markdownUpdated`, …
     const sent = name.startsWith("link.") || REMOTE_METHODS.has(name) || !!ownerRoute(name) || ANSWERED_HERE.includes(name);
-    const here = HERE.has(name) || DOCK.has(name) || Object.hasOwn(LOCAL_ONLY, name) || Object.hasOwn(DIALOG_CALLS, name) || Object.hasOwn(LIVE_CALLS, name);
+    // Rust-only main window call. It checks the paired host, then changes the local device.
+    const here = HERE.has(name) || name === "localDevice" || DOCK.has(name) || Object.hasOwn(LOCAL_ONLY, name) || Object.hasOwn(DIALOG_CALLS, name) || Object.hasOwn(LIVE_CALLS, name);
     if (!sent && !here) missing.push(name + " (" + where + ")");
   }
   assert.deepEqual(missing, [], "send each to the computer in use (desktop/owner-calls.mjs) or list it in LOCAL_ONLY with its reason");
