@@ -1,6 +1,6 @@
 # Local dictation and spoken updates
 
-Choose **Settings → Voice → TinyASR** in the desktop main window or **Settings → Voice → Dictation → TinyASR** on a phone with the native module. Pick a language and **Download or use**. **Turn off** restores the previous provider. Remove the old pack before switching model families. A missing, damaged or unavailable local model stops dictation. No audio is sent to Link or another provider. Only use Talk when you want the finished words sent to the normal agent.
+Choose **Settings → Voice → TinyASR** in the desktop main window or **Settings → Voice → Dictation → TinyASR** on a phone with the native module. Pick a language and **Download** if needed, then **Save**. Repeat Download to repair missing or damaged files. **Turn off** restores the previous provider. Remove the old pack before switching model families. A missing, damaged or unavailable local model stops dictation. No audio is sent to Link or another provider. Only use Talk when you want the finished words sent to the normal agent.
 
 - In the composer, press the microphone. Words in progress stay outside the draft. Done inserts the final words. Send as usual.
 - With Live voice off on a phone, the chat call button runs Talk by turns. TinyASR detects a pause and finishes before Talk sends one message. The microphone is closed while reading. Interrupt cuts off playback. Existing realtime calls have their own audio transports and are unaffected.

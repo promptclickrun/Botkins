@@ -5,7 +5,7 @@ import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
-import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -15,7 +15,8 @@ import { hostBinary } from "../desktop/shell/host-process.mjs";
 const temp = mkdtempSync(join(tmpdir(), "tiny-composer-"));
 const wav = join(temp, "mic.wav");
 const sender = new EventEmitter();
-const asr = localAsr(hostBinary(), process.env.ASR_PACK_DIR || temp);
+const acquire = process.env.TINY_ASR_DOWNLOAD_TEST === "1";
+const asr = localAsr(hostBinary(), acquire ? temp : process.env.ASR_PACK_DIR || temp);
 const server = createServer((req, res) => {
   if (req.url === "/pcm-capture.js") {
     res.setHeader("Content-Type", "application/javascript");
@@ -29,6 +30,7 @@ try {
   execFileSync("ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", "flite=text='the quick brown fox jumps over the lazy dog':voice=slt", "-af", "adelay=700:all=1,apad=pad_dur=60", "-ar", "48000", wav]);
   const { outputFiles } = await build({
     stdin: { resolveDir: process.cwd(), loader: "tsx", contents: `
+      ${acquire ? 'import { TinySettings } from "./src/TinySettings";' : ""}
       import { useTinyTalk } from "./src/TinyTalk";
       import { useComposerVoice } from "./src/ComposerVoice";
       import { useRef, useState } from "react";
@@ -42,7 +44,7 @@ try {
         const talk = useTinyTalk(feed);
         return <>{talk.strip}{strip}{mic}<textarea ref={input} readOnly value={draft} /></>;
       }
-      createRoot(document.body).render(<Chat />);
+      createRoot(document.body).render(<>{${acquire ? "!localStorage.getItem('setupDone') && <TinySettings />" : "null"}}<Chat /></>);
     ` },
     define: { "import.meta.env.DEV": "false" },
     plugins: [{ name: "no-avatar", setup(api) {
@@ -64,8 +66,33 @@ try {
     if (request.op === "finish") finalized.push(result.text);
     return result;
   });
-  await page.evaluate(() => { window.botkins = {}; localStorage.setItem("botkins.voice.tiny", "en"); });
+  await page.evaluate(acquire => { window.botkins = {}; if (!acquire) localStorage.setItem("botkins.voice.tiny", "en"); }, acquire);
   await page.addScriptTag({ content: outputFiles[0].text });
+  if (acquire) {
+    const file = join(temp, "en-es-it-pt.tzf.gz");
+    for (const step of ["fresh", "repair"]) {
+      assert.equal(existsSync(file), false);
+      await page.locator("summary").filter({ hasText: "TinyASR" }).click();
+      await page.getByRole("button", { name: "Download", exact: true }).click();
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await page.getByText("Ready for offline dictation.").waitFor({ timeout: 310000 });
+      assert.ok(existsSync(file));
+      assert.equal(await page.evaluate(() => localStorage.getItem("botkins.voice.tiny")), "en");
+      console.log("TinyASR", step, "passed");
+      if (step === "fresh") {
+        rmSync(file);
+        await page.reload();
+        await page.evaluate(() => { window.botkins = {}; });
+        await page.addScriptTag({ content: outputFiles[0].text });
+      }
+    }
+  }
+  if (acquire) {
+    await page.evaluate(() => localStorage.setItem("setupDone", "yes"));
+    await page.reload();
+    await page.evaluate(() => { window.botkins = {}; });
+    await page.addScriptTag({ content: outputFiles[0].text });
+  }
   const mic = page.getByRole("button", { name: "Dictate", exact: true });
   await mic.click();
   await page.getByText(/quick/i).waitFor({ timeout: 25000 });

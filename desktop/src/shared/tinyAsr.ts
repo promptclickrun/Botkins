@@ -99,3 +99,9 @@ export function downloadNeu(bridge: Bridge, value: string, size: number, note: (
     clearInterval(timer);
   } };
 }
+
+// Installation swaps the whole directory. Preserve optional files used by other bots.
+export function requiredVoicePack(status: { ready?: boolean; japanese?: boolean; clone?: boolean }, language: string, create: boolean) {
+  if (status.ready && (language !== "ja" || status.japanese) && (!create || status.clone)) return "";
+  return "base" + (language === "ja" || status.japanese ? "-ja" : "") + (create || status.clone ? "-encoder" : "");
+}

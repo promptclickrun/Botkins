@@ -174,7 +174,13 @@ private final class NeuWorker {
     defer { try? fm.removeItem(at: tmp) }
     let keys = try fm.contentsOfDirectory(atPath: vault.path).filter { UUID(uuidString: $0) != nil }
     if op == "status" {
-      return ["ready": fm.fileExists(atPath: path(backbone)), "clone": fm.fileExists(atPath: path(encoder)),
+      func present(_ name: String) -> Bool {
+        let info = try? models.appendingPathComponent(name).resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        return info?.isRegularFile == true && (info?.fileSize ?? 0) > 0
+      }
+      let dictionary = ["char.bin", "matrix.bin", "sys.dic", "unk.dic", "left-id.def", "right-id.def", "pos-id.def", "rewrite.def", "COPYING"]
+      return ["ready": present(backbone) && present(decoder), "clone": present(encoder),
+              "japanese": dictionary.allSatisfy { present("japanese/" + $0) },
               "voices": try keys.map { key -> Row in
                 let v = try load(key)
                 return ["id": key, "name": v["name"] ?? "", "language": v["language"] ?? ""]
@@ -203,23 +209,8 @@ private final class NeuWorker {
     }
     if op == "decode" {
       let uri = try requireValue(URL(string: r["uri"] ?? ""))
-      guard uri.isFileURL, uri.standardizedFileURL.path.hasPrefix(fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].path + "/") else { throw Failure.invalid }
-      let file = try AVAudioFile(forReading: uri)
-      let fmt = file.processingFormat
-      guard file.length > 0, fmt.channelCount <= 2, fmt.sampleRate <= 96000, Double(file.length) <= fmt.sampleRate * 12,
-            let input = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: UInt32(file.length)),
-            let mono = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false),
-            let buffer = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: 192000),
-            let converter = AVAudioConverter(from: fmt, to: mono) else { throw Failure.invalid }
-      try file.read(into: input)
-      var used = false, failure: NSError?
-      _ = converter.convert(to: buffer, error: &failure) { _, status in
-        status.pointee = used ? .endOfStream : .haveData
-        defer { used = true }
-        return used ? nil : input
-      }
-      guard failure == nil, let samples = buffer.int16ChannelData?[0], buffer.frameLength >= 32000 else { throw Failure.invalid }
-      let bytes = Data(buffer: UnsafeBufferPointer(start: samples, count: Int(buffer.frameLength)))
+      guard uri.isFileURL, uri.standardizedFileURL.resolvingSymlinksInPath().path.hasPrefix(fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].resolvingSymlinksInPath().path + "/") else { throw Failure.invalid }
+      let bytes = try VoiceSample.decode(uri)
       return ["frames": stride(from: 0, to: bytes.count, by: 16000).map { bytes[$0..<min($0+16000, bytes.count)].base64EncodedString() }]
     }
     guard op == "speak" || op == "preview" else { throw Failure.invalid }

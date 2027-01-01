@@ -230,6 +230,7 @@ export default function BotVoiceCard({ bot, showVoiceContext = false }: { bot: B
     <section className="profile-card bot-voice" aria-label={bot.name + "'s voice"}>
       <fieldset>
         <legend>Reading aloud</legend>
+        <NeuVoice key={bot.id} botId={bot.id} />
         <Pick
           label="Provider"
           value={own?.tts?.provider ?? ""}
@@ -368,7 +369,6 @@ export default function BotVoiceCard({ bot, showVoiceContext = false }: { bot: B
         <small className="muted">Plays in voice mode while it works on a reply.</small>
       </fieldset>
       {error && <p className="field-error" role="alert">{error}</p>}
-      <NeuVoice key={bot.id} botId={bot.id} />
       {showVoiceContext && <VoiceDigestSection botId={bot.id} name={bot.name} />}
     </section>
   );

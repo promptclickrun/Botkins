@@ -1,3 +1,4 @@
+import NeuModel from "./NeuModel";
 // Settings › Voice › Reading aloud: who reads replies, and with which model. The voice, its speed and
 // whether replies are read by themselves are on Voice (VoiceSettings.tsx).
 import type { TtsProvider } from "@/link/types";
@@ -36,6 +37,7 @@ export default function Reading() {
           provider !== "device" && !!options?.models.length && <Choice title="Model" value={voice?.tts.model ?? ""} options={withDefault(options.models)} onChange={(model) => save({ tts: { model: model || undefined } })} />
         )}
       </Group>
+      <NeuModel />
       <SetupRow kind="tts" provider={provider} voice={voice} onOpen={openSheet} />
       {supported && !voice && online && <Loading />}
       {sheet}

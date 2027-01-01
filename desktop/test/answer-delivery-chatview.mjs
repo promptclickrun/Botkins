@@ -143,6 +143,35 @@ try {
     await page.reload();
     await openBot(page, "Scout");
     await assertDelivered();
+    // Exercise the actual speaker button, including a locked settings store.
+    const row = rows.last();
+    await row.hover();
+    const read = row.getByRole("button", { name: "Read aloud" });
+    await page.evaluate(() => {
+      window.reads = [];
+      speechSynthesis.speak = utterance => { window.reads.push("system"); utterance.onend?.(); };
+      window.botkins.voiceSettings = async () => ({ ready: true, tts: { provider: "openai", model: "test-model", voice: "test-voice" } });
+      window.botkins.speak = async (_, { botId }) => { window.reads.push(botId); return { parts: [] }; };
+      window.neu = async ({ op, voice }) => {
+        if (op === "speak") window.reads.push(voice);
+        if (op === "next") return new Promise(resolve => { window.finishVoice = resolve; });
+        if (op === "stop") { window.reads.push("stop"); window.finishVoice?.(null); }
+      };
+      localStorage.setItem("botkins.device.neutts.v1.one", "preset:arthur");
+    });
+    await read.click();
+    await page.waitForFunction(() => !!window.finishVoice);
+    await row.getByRole("button", { name: "Stop reading" }).click();
+    await page.evaluate(() => localStorage.removeItem("botkins.device.neutts.v1.one"));
+    await read.click();
+    await page.waitForFunction(() => window.reads.includes("one"));
+    await page.evaluate(() => {
+      window.botkins.voiceSettings = async () => ({ ready: false, problem: "Locked", tts: { provider: "openai" } });
+    });
+    await read.click();
+    await ready(page);
+    await expect(read).toBeVisible();
+    expect(await page.evaluate(() => window.reads)).toEqual(["preset:arthur", "stop", "one"]);
     console.log(
       JSON.stringify({ width, replies: await rows.count(), cards: 1, files: 1, scrollDeltaPx: drift, alerts: 0, focusKept: true, extraTaps: 0 }),
     );

@@ -161,7 +161,10 @@ class NeuModule : Module() {
       "status" -> {
         val voices = JSONArray()
         for (id in keys) voices.put(load(id).apply { remove("representation"); remove("transcript"); put("id", id) })
-        return result.put("ready", File(models, backbone).exists()).put("clone", File(models, encoder).exists()).put("voices", voices)
+        fun present(name: String) = File(models, name).let { it.isFile && it.length() > 0 }
+        val dictionary = listOf("char.bin", "matrix.bin", "sys.dic", "unk.dic", "left-id.def", "right-id.def", "pos-id.def", "rewrite.def", "COPYING")
+        return result.put("ready", present(backbone) && present(decoder)).put("clone", present(encoder))
+          .put("japanese", dictionary.all { present("japanese/$it") }).put("voices", voices)
       }
       "import" -> install(ctx, r, models)
       "remove" -> { draft = null; check(models.deleteRecursively()) }
@@ -180,22 +183,13 @@ class NeuModule : Module() {
         return result.put("id", id)
       }
       "decode" -> {
-        // A small uncompressed WAV only. Reject unfamiliar formats instead of guessing.
-        val src = File(requireNotNull(Uri.parse(r.getString("uri")).path)).canonicalFile
-        check(src.path.startsWith(ctx.cacheDir.canonicalPath + "/") && src.length() in 64044L..400000L)
-        val wav = ByteBuffer.wrap(src.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
-        check(wav.getInt(0) == 0x46464952 && wav.getInt(8) == 0x45564157 && wav.getInt(12) == 0x20746d66)
-        check(wav.getInt(20) == 65537 && wav.getInt(24) == 16000 && wav.getShort(34).toInt() == 16)
-        wav.position(12)
-        while (wav.int != 0x61746164) {
-          val length = wav.int
-          check(length in 1..wav.remaining())
-          wav.position(wav.position() + length + length % 2)
-        }
-        val size = wav.int
-        check(size in 64000..384000 && size <= wav.remaining())
+        val uri = Uri.parse(r.getString("uri"))
+        check(uri.scheme == "file")
+        val src = File(requireNotNull(uri.path)).canonicalFile
+        check(src.path.startsWith(ctx.cacheDir.canonicalPath + "/"))
+        val pcm = VoiceSample.decode(src) { token == epoch.get() }
         val frames = JSONArray()
-        for (i in 0 until size step 16000) frames.put(Base64.encodeToString(wav.array(), wav.position()+i, minOf(16000, size-i), Base64.NO_WRAP))
+        for (i in pcm.indices step 16000) frames.put(Base64.encodeToString(pcm, i, minOf(16000, pcm.size-i), Base64.NO_WRAP))
         return result.put("frames", frames)
       }
       "preview", "speak" -> {

@@ -190,7 +190,8 @@ export async function readAloud(key: string, text: string, target?: string | { h
     if (mine !== generation) return;
     const system = systemVoiceFor(botId, settings.tts);
     // A bot's own voice may be "This computer" or a provider whatever the shared one is: the main process says which.
-    if (!settings.ready || (!botId && settings.tts.provider === "device")) await speakWithSystem(words, system.voice, system.speed, mine);
+    if (!settings.ready) throw new Error(settings.problem || "Voice settings are unavailable.");
+    if (!botId && settings.tts.provider === "device") await speakWithSystem(words, system.voice, system.speed, mine);
     else {
       const options = typeof target === "object" ? { hostId: target.hostId } : botId ? { botId } : undefined;
       await speakWithProvider(words, mine, options, system);
@@ -1488,7 +1489,7 @@ export function liveReady(settings: DeskVoiceSettings | null) {
 }
 
 export const neuKey = (botId: string) => "botkins.device.neutts.v1." + botId;
-export type NeuStatus = { available: boolean; ready?: boolean; clone?: boolean; voices?: { id: string; name: string; language: string }[] };
+export type NeuStatus = { available: boolean; ready?: boolean; japanese?: boolean; canCreate?: boolean; clone?: boolean; voices?: { id: string; name: string; language: string }[] };
 declare global {
   interface Window {
     neu?: {
@@ -1515,7 +1516,10 @@ async function streamNeu(words: string, voice: string, mine: number) {
   const id = crypto.randomUUID();
   const active = () => mine === generation;
   const wait = () => new Promise(resolve => setTimeout(resolve, 40));
+  let stopped = false;
   const stop = () => {
+    if (stopped) return;
+    stopped = true;
     player.flush();
     void neu({ op: "stop", id }).catch(() => {});
     void ctx.close().catch(() => {});

@@ -1,9 +1,7 @@
 // Reading aloud, app-wide: one thing at a time. "This phone" speaks with expo-speech; every other
 // provider is asked through the computer (`link.voice.speak`) part by part, each part written to a
 // cache file and played in order with expo-audio, at most two parts asked ahead of the one playing.
-// If the computer fails part-way, the phone's own voice reads the rest. A local model set to run on
-// "This phone" for the bot (phone/runLocation.ts) reads here with Phonon, part by part, and the
-// computer reads what it can't, saying so; a cloud provider is never used in its place.
+// Keep a failed reading on its chosen route. Never retry a reply through a different voice.
 import { neuModule, neuRequest } from "./neu";
 import { create } from "zustand";
 import type { Calls, LiveProvider, TtsProvider } from "@/link/types";
@@ -14,8 +12,8 @@ import { audioModule, fileSystemModule, speechModule, webrtcModule } from "./nat
 import { BOT_VOICE_CAPABILITY, effectiveTts } from "./botVoice";
 import { usePhoneVoice } from "./prefs";
 import { speakable, splitForSpeech } from "./speakable";
-import { botVoiceOf, isVoiceHostActive, resolveVoiceHost, ttsProvider, voiceCapability, voiceSettings } from "./state";
-import { hostInfo, phoneInstalled, planFor, speakOnPhoneModel } from "./phone/engine";
+import { botVoiceOf, isVoiceHostActive, resolveVoiceHost, voiceCapability, voiceSettings } from "./state";
+import { phoneInstalled, planFor, speakOnPhoneModel } from "./phone/engine";
 import { phoneModel } from "./phone/catalog";
 
 export const NEEDS_APP_UPDATE = "This needs the newest Botkins app.";
@@ -230,7 +228,7 @@ function playClip(reading: Reading, clip: Clip, rate = 1): Promise<void> {
 
 const sentence = (error: unknown) => (error instanceof Error && error.message ? error.message : "Your computer couldn't read that aloud.");
 
-/** A provider through the computer: parts asked ahead, played in order, the phone's voice if it fails. */
+/** A provider through the computer: parts asked ahead and played in order. */
 async function speakThroughComputer(reading: Reading, parts: string[]) {
   const { voice, speed, botId, hostId } = reading.job;
   const asked: (Promise<Clip> | undefined)[] = [];
@@ -260,23 +258,16 @@ async function speakThroughComputer(reading: Reading, parts: string[]) {
     ask(index);
     ask(index + 1);
     ask(index + 2);
-    try {
-      const clip = await asked[index]!;
-      if (reading.stopped) return;
-      await playClip(reading, clip);
-      reading.drop(clip);
-    } catch (error) {
-      if (reading.stopped) return;
-      showToast(sentence(error) + " Reading with this phone's voice.", "error");
-      await speakOnPhone(reading, parts.slice(index).join(" "));
-      return;
-    }
+    const clip = await asked[index]!;
+    if (reading.stopped) return;
+    await playClip(reading, clip);
+    reading.drop(clip);
   }
 }
 
 /**
  * A local model on this phone: each part made by Phonon while the one before plays, at most one
- * ahead. When the phone fails, the computer reads the rest, and the person is told.
+ * ahead. A failed local reading stays private.
  */
 async function speakWithPhoneModel(reading: Reading, parts: string[], model: string, voice: string | undefined, rate: number) {
   const made: (Promise<Clip> | undefined)[] = [];
@@ -295,29 +286,21 @@ async function speakWithPhoneModel(reading: Reading, parts: string[], model: str
     if (reading.stopped) return;
     make(index);
     make(index + 1);
-    let clip: Clip;
-    try {
-      clip = await made[index]!;
-    } catch {
-      if (reading.stopped) return;
-      showToast("This phone couldn't read that aloud. Using " + hostInfo(reading.job.hostId).name + ".", "error");
-      await speakThroughComputer(reading, parts.slice(index));
-      return;
-    }
+    const clip = await made[index]!;
     if (reading.stopped) return;
-    await playClip(reading, clip, rate).catch(() => {});
+    await playClip(reading, clip, rate);
     reading.drop(clip);
   }
 }
 
-/** Local models: on this phone when it is chosen for the bot and can, else on the computer (saying why). */
+/** A local model runs only where it was selected. */
 async function speakLocal(reading: Reading, parts: string[]) {
   const plan = planFor(reading.job.bot, "reading", reading.job.hostId);
   if (plan.where === "phone") {
     const rate = reading.job.speed ?? voiceSettings(reading.job.hostId ? { hostId: reading.job.hostId } : undefined)?.tts.speed ?? 1;
     return speakWithPhoneModel(reading, parts, plan.model, plan.voice, rate);
   }
-  if (plan.fallback && !reading.job.quiet) showToast(plan.fallback);
+  if (plan.fallback) throw new Error("The selected local voice is unavailable. Check Local models on this phone.");
   return speakThroughComputer(reading, parts);
 }
 
@@ -345,11 +328,15 @@ async function run(job: Job) {
         } finally { off?.(); }
         return;
       }
-      const provider = job.provider ?? ttsProvider(voiceSettings(job.hostId ? { hostId: job.hostId } : undefined));
-      if (provider === "device" || !audioModule() || !fileSystemModule()) await speakOnPhone(reading, words);
+      const provider = job.provider;
+      if (!provider) throw new Error("Voice settings are unavailable. Reconnect to this bot’s computer.");
+      if (provider === "device") await speakOnPhone(reading, words);
+      else if (!audioModule() || !fileSystemModule()) throw new Error(NEEDS_APP_UPDATE);
       else if (provider === "local") await speakLocal(reading, splitForSpeech(words));
       else await speakThroughComputer(reading, splitForSpeech(words));
     }
+  } catch (error) {
+    if (!reading.stopped && !job.quiet) showToast(sentence(error), "error");
   } finally {
     reading.stop();
     if (current === reading) {

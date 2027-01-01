@@ -3,6 +3,8 @@
 // Each model shows its size and license, a Preview, Install with live progress, and Remove behind a
 // confirmation. The list comes from desktop/desktop/speech/ and moves with each push of the voice settings.
 import { useEffect, useState } from "react";
+import { TinySettings } from "./TinySettings";
+import { NeuModel } from "./NeuVoice";
 import { ArrowLeft, Download, Mic, Play, Square, Trash2, Volume2, X } from "lucide-react";
 import type { LocalVoiceModel } from "./types";
 import { Group, ValueRow, errorText } from "./SettingsRows";
@@ -11,7 +13,7 @@ import { modelAction, modelPercent, modelSize as megabytes, modelState } from ".
 
 const api = window.botkins;
 
-export function LocalVoiceModels({ models, back, refresh }: { models: LocalVoiceModel[]; back: () => void; refresh: () => void }) {
+export function LocalVoiceModels({ models, back, refresh, bots = [] }: { bots?: { id: string; name: string }[]; models: LocalVoiceModel[]; back: () => void; refresh: () => void }) {
   const [open, setOpen] = useState<string | null>(null);
   const model = models.find((item) => item.id === open);
   if (model) return <ModelDetail model={model} back={() => setOpen(null)} refresh={refresh} />;
@@ -27,6 +29,7 @@ export function LocalVoiceModels({ models, back, refresh }: { models: LocalVoice
       </div>
       {groups.map(({ kind, title, icon: Icon }) => (
         <Group key={kind} title={title}>
+          {kind === "stt" ? <TinySettings /> : <NeuModel bots={bots} />}
           {models.filter((item) => item.kind === kind).map((item) => (
             <button key={item.id} type="button" className="voice-feature-row" onClick={() => setOpen(item.id)} aria-label={item.name + ", " + modelState(item)}>
               <span className="voice-feature-icon" aria-hidden="true"><Icon size={17} /></span>

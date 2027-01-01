@@ -120,7 +120,11 @@ export function neuService({ bin, root, dialog, safeStorage }) {
         const { language, name } = await load(key);
         voices.push({ id: key, language, name });
       }
-      return { available: true, ready: existsSync(join(model, "verified.json")), clone: protectedStorage() && existsSync(join(model, encoder)), voices };
+      const has = name => existsSync(join(model, name));
+      const ready = ["verified.json", ...base].every(has);
+      const japanese = ["char.bin", "matrix.bin", "sys.dic", "unk.dic", "left-id.def", "right-id.def", "pos-id.def", "rewrite.def", "COPYING"]
+        .every(name => has("japanese/" + name));
+      return { available: true, ready, japanese, canCreate: protectedStorage(), clone: has(encoder), voices };
     }
     check(available());
     if (op === "stop") {

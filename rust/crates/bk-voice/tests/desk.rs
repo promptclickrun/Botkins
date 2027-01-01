@@ -330,6 +330,25 @@ async fn reading_aloud_uses_this_computers_voice_or_the_providers_in_parts() {
 }
 
 #[tokio::test]
+async fn manual_reading_uses_the_author_model_and_voice_or_inherits_both() {
+    let rig = rig();
+    rig.voice.set(&json!({"tts": {"provider": "openai", "model": "tts-1", "voice": "alloy"}})).unwrap();
+    *rig.http.answer.lock() = (200, "ID3 audio bytes".to_owned());
+    let own = json!({"tts": {"provider": "openai", "model": "tts-1-hd", "voice": "nova"}});
+    rig.ws.write().bots_mut()[0].extra.insert("voice".to_owned(), own);
+    let desk = desk(&rig, Duration::from_secs(5));
+    for (author, model, voice) in [(Some("b1"), "tts-1-hd", "nova"), (None, "tts-1", "alloy")] {
+        desk.speak("Read this.", None, None, author).await.unwrap();
+        let request = rig.http.asked.lock().last().cloned().unwrap();
+        let bk_voice::net::Body::Text(body) = request.body else { panic!("a text body") };
+        let sent: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(sent.text("model"), Some(model));
+        assert_eq!(sent.text("voice"), Some(voice));
+    }
+    desk.close().await;
+}
+
+#[tokio::test]
 async fn a_bots_own_voice_goes_over_the_shared_one_for_that_bot_only() {
     let rig = rig();
     rig.voice.set(&json!({"tts": {"provider": "openai", "voice": "alloy"}})).unwrap();

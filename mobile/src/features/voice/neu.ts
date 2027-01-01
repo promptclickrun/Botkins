@@ -5,7 +5,7 @@ export function neuModule() {
     return api?.available ? api : null;
   } catch { return null; }
 }
-export type Status = { ready: boolean; clone: boolean; voices: { id: string; name: string; language: string }[] };
+export type Status = { ready: boolean; clone: boolean; japanese: boolean; voices: { id: string; name: string; language: string }[] };
 export async function neuRequest<T = void>(request: Record<string, string>): Promise<T> {
   const local = neuModule();
   if (!local) throw new Error("Local voice unavailable");
