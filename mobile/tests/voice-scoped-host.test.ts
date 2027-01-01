@@ -11,6 +11,7 @@ import type { Bot, VoiceSettings } from "../src/link/types";
 import { scopeId } from "../src/state/unified";
 import { isVoiceHostAlive, resolveVoiceTarget, selectVoiceHostParts } from "../src/features/voice/host";
 import { boundedLiveContext, LOCATION_WAIT_MS } from "../src/features/voice/live/context";
+import { messageViews } from "./message-views";
 import { mount, phoneModule } from "./render-phone";
 
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1409,4 +1410,79 @@ test("synthetic voice is scoped to the bot, stops on interruption and never fall
   assert.equal(calls.length, 2);
   assert.equal(tts.useSpeakingNow.getState().id, null);
   assert.equal(env.rpcCalls.length, 0);
+});
+
+
+for (const os of ["ios", "android"] as const) test(os + " chat Read aloud pins the author, inherits only shared choices and never substitutes speech", async t => {
+  const env = createVoiceEnv();
+  const state = phoneModule("../src/features/voice/state", {
+    "@/state/link": env.linkStub, "@/state/store": env.storeStub,
+  });
+  const history: string[] = [];
+  const prefs = create(() => ({ synthetic: { [BOT_B]: "preset:arthur" }, speed: 1 }));
+  let release = () => {};
+  let unavailable = false;
+  const tts = phoneModule("../src/features/voice/tts", {
+    "@/state/link": env.linkStub, "@/state/store": env.storeStub,
+    "./native": {
+      ...env.nativeStub,
+      audioModule: () => ({ setAudioModeAsync: async () => {} }),
+      fileSystemModule: () => unavailable ? null : { Paths: { cache: "file:///tmp" }, File: class { uri = "clip"; } },
+      speechModule: () => ({ speak: (_: string, options: { onDone(): void }) => { history.push("system"); options.onDone(); }, stop: async () => {} }),
+    },
+    "./prefs": { usePhoneVoice: prefs }, "./state": state,
+    "./phone/engine": {
+      planFor: () => ({ where: "phone", model: "phonon-31m-en", voice: "local-pick" }),
+      speakOnPhoneModel: async (model: string, text: string, voice: string) => {
+        history.push([model, voice, text].join("/")); throw new Error("offline model failed");
+      },
+      hostInfo: () => ({ name: "Test host" }),
+    },
+    "./neu": {
+      neuModule: () => ({ stop: () => { history.push("stopped"); release(); } }),
+      neuRequest: async ({ id, text }: { id: string; text: string }) => {
+        history.push(id + "/" + text);
+        await new Promise<void>(resolve => { release = resolve; });
+      },
+    },
+  }, os);
+  const { MessageRow } = messageViews({
+    "react-native": { View: "View", StyleSheet: { hairlineWidth: 1 } }, "expo-router": {}, "react-native-reanimated": {}, "lucide-react-native": {},
+    "@/state/hooks": {}, "@/state/unified": {}, "@/state/link": {}, "@/state/store": {}, "@/features/bots/AlertActions": {}, "./A2uiSurface": {},
+    "./FeedTouch": { SwipeTarget: "SwipeTarget", TwiceTarget: "TwiceTarget" },
+    "@/ui": { T: "T", IconButton: "IconButton", BotAvatar: "Avatar", MessageHold: "Hold", space: {}, radius: {}, useTheme: () => ({ colors: {} }), useMessageLink: () => null },
+    "@/features/voice/tts": tts, "./readAloudText": { readAloudText: (m: {text: string}) => m.text },
+    "./feedLook": { useFeedLook: () => ({ rich: true, chatBotId: BOT_A }), useFeedWidth: () => 300 },
+  }, os);
+  const message = { role: "assistant", text: "Hello.", botId: BOT_B };
+  const screen = await mount(createElement(MessageRow, { chatId: CHAT_B, group: false, bots: new Map(), actions: { canVoice: true },
+    item: { kind: "message", key: "m1", message, index: 1, end: false, latest: false } }));
+  t.after(screen.unmount);
+  const tap = (label = "Read aloud") => act(async () => { screen.root.root.findByProps({ label }).props.onPress(); await tick(); });
+  await tap();
+  await tap("Stop reading");
+  assert.deepEqual(history, ["preset:arthur/Hello.", "stopped"]);
+  prefs.setState({ synthetic: {} });
+  const parts = env.hosts[HOST_B]!.parts;
+  parts.voice = voiceConfig({ tts: { provider: "elevenlabs", model: "shared-model", voice: "shared-voice" } });
+  env.setCallHost(async (host, method, input) => {
+    const pick = input as { botId: string; voice: string };
+    history.push([host, method, pick.botId, pick.voice].join("/"));
+    throw new Error("mock failure");
+  });
+  await tap();
+  assert.deepEqual(history.splice(2), [HOST_B + "/link.voice.speak/bot-b/shared-voice"]);
+  parts.bots = [makeBot(BOT_B, "Glory", { tts: { provider: "openai", model: "bot-model", voice: "bot-voice" } })];
+  await tap();
+  assert.deepEqual(history.splice(2), [HOST_B + "/link.voice.speak/bot-b/bot-voice"]);
+  unavailable = true;
+  await tap();
+  assert.deepEqual(history.splice(2), []);
+  unavailable = false;
+  parts.bots = [makeBot(BOT_B, "Glory", { tts: { provider: "local" } })];
+  await tap();
+  assert.deepEqual(history.splice(2), ["phonon-31m-en/local-pick/Hello."]);
+  parts.bots = [makeBot(BOT_B, "Glory", { tts: { provider: "device" } })];
+  await tap();
+  assert.deepEqual(history.splice(2), ["system"]);
 });
