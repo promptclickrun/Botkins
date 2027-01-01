@@ -39,6 +39,12 @@ Check the package on an isolated account and repeat the licensed offline tests w
 
 For iOS use a clean checkout with the required Rust targets and Node packages. Run the isolated Release simulator check below and exercise the native app before upload. On the release checkout run `mobile/modules/botkins-audio/build-asr.sh ios` then `mobile/modules/botkins-audio/build-neu.sh "$NEUTTS_SRC" ios` **before** Expo prebuild and pod installation. Confirm the frameworks, ASRNotices and NeuPresets exist. With the existing approved profiles, capabilities and release environment from mobile/README.md and a new BOTKINS_BUILD, the coordinator can use `cd mobile && sh scripts/testflight.sh`. Verify the processed build in TestFlight on device, then select that exact build for review in App Store Connect. Keep unrelated pending submissions intact. This is a new native release. Do not publish a JS-only update.
 
+### Cloned voice alignment
+
+Both native build scripts stage the pinned runtime in a platform-specific ignored directory through `desktop/native/neutts/prepare-runtime.sh`. Rebuild the runtime for each platform to apply `reference-end.patch`. The original sources, model pack and saved voices stay unchanged. The staged runtime carries a modification notice in its licenses directory.
+
+A reference can end before its transcript does. When the encoder compresses the last word into 20 or 40 ms directly after the prior word in the last two frames, the generator may speak that word again at the start of each request. At voice open, the correction drops only such trailing reference units and replaces their timing events with the corresponding gap in memory. It preserves the voice frames and the entire requested text and output. This is a timing heuristic. For other transcription errors, correct the reference words during setup.
+
 ## Verification
 
 To test the real public download, use an empty scratch directory. From rust/ run `BOTKINS_VOICE_TEST_DIR=$(mktemp -d) cargo test --locked -p bk-tinyasr release_download -- --ignored`. This explicitly downloads about 235 MB and leaves the verified pack under the test directory. Other Rust tests cover damaged, truncated, oversized and interrupted data without network access.
@@ -48,6 +54,8 @@ From desktop set NEUTTS_SRC to the upstream checkout and run `node --test test/n
 For an authorized offline CPU test use revision `63e0677cc343cc022d7ed74c61530c768868de39` in a private directory outside the checkout, with all three GGUF files, Japanese dictionary and publisher notices. Independently verify SHA256SUMS and each artifact first. Set NEUTTS_MODEL to that absolute directory, NEUTTS_DIGEST to the trusted SHA-256 of SHA256SUMS, and NEUTTS_BIN to the absolute desktop/native/neutts/build directory. Disconnect networking after dependencies and the English TinyASR pack are installed. From desktop run:
 
 ```sh
+# Focused synthetic clone regression, requires FFmpeg with Flite
+node --test --test-name-pattern='word forced' test/neu.test.mjs
 node test/neu-offline.mjs
 node test/neu-picker.mjs
 ```
