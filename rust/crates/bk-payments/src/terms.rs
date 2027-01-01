@@ -112,6 +112,16 @@ fn whole_value(number: f64) -> Value {
 
 /// `validateSpendRequestInput(input, { localCard })`: what a bot asked for, checked and cleaned.
 pub fn validate_spend_request_input(input: &Value, local_card: bool) -> Result<Value> {
+    validate_input(input, local_card, false)
+}
+
+/// Only reviews bound to an independent order can omit merchant-supplied display labels.
+/// The provider request and legacy manual approvals still require complete totals.
+pub(crate) fn validate_review_input(input: &Value, local_card: bool) -> Result<Value> {
+    validate_input(input, local_card, matches!(input.text("intent"), Some("purchase" | "fill")))
+}
+
+fn validate_input(input: &Value, local_card: bool, allow_missing_label: bool) -> Result<Value> {
     if !is_plain_object(input) {
         return Err(failure("invalid_input", "Payment request arguments must be an object."));
     }
@@ -142,9 +152,6 @@ pub fn validate_spend_request_input(input: &Value, local_card: bool) -> Result<V
         ));
     }
     let context = input.at("context").as_str().map(js::trim).unwrap_or("");
-    if local_card && context.is_empty() {
-        return Err(failure("context_too_short", "Describe the purchase."));
-    }
     if !local_card && js::len(context) < MIN_CONTEXT_LENGTH {
         return Err(failure(
             "context_too_short",
@@ -216,7 +223,7 @@ pub fn validate_spend_request_input(input: &Value, local_card: bool) -> Result<V
         }
     }
     let line_items = line_items_of(input)?;
-    let totals = totals_of(input)?;
+    let totals = totals_of(input, allow_missing_label)?;
     let mut idempotency_key = None;
     if let Some(raw) = pick(input, "idempotencyKey", "idempotency_key").filter(|value| !value.is_null() && value.as_str() != Some("")) {
         match raw.as_str() {
@@ -313,7 +320,7 @@ fn line_items_of(input: &Value) -> Result<Vec<Value>> {
     Ok(items)
 }
 
-fn totals_of(input: &Value) -> Result<Vec<Value>> {
+fn totals_of(input: &Value, allow_missing_label: bool) -> Result<Vec<Value>> {
     let Some(raw) = input.get("totals") else { return Ok(Vec::new()) };
     let Some(rows) = raw.as_array().filter(|rows| rows.len() <= 20) else {
         return Err(failure("invalid_totals", "totals must be an array of up to 20 entries."));
@@ -330,6 +337,9 @@ fn totals_of(input: &Value) -> Result<Vec<Value>> {
         match amount {
             Some(amount) if VALID_TOTAL_TYPES.contains(&kind.as_str()) && !text.is_empty() => {
                 totals.push(json!({"type": kind, "display_text": text, "amount": whole_value(amount)}))
+            }
+            Some(amount) if allow_missing_label && VALID_TOTAL_TYPES.contains(&kind.as_str()) && !entry.has("displayText") && !entry.has("display_text") => {
+                totals.push(json!({"type": kind, "amount": whole_value(amount)}))
             }
             _ => return Err(failure("invalid_totals", "Each total requires valid type, display_text, and integer amount.")),
         }

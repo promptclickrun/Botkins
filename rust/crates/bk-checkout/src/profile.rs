@@ -1,7 +1,7 @@
 //! Filling the saved contact and shipping details into a checkout page (`fillCheckoutProfile` of
 //! `desktop/desktop/browser/profile-fill.mjs`).
 //!
-//! The page-side half is [`crate::scripts::FILL_DOCUMENT`], run in the isolated world; only counts leave the document. This half checks that the
+//! The page-side half is [`crate::scripts::FILL_DOCUMENT`], run in the isolated world; only counts and known field roles leave the document. This half checks that the
 //! tab is still the one the person approved, and arms the secret lock before the script runs so that a cancellation cannot race a write.
 
 use std::sync::Arc;
@@ -111,6 +111,7 @@ async fn work(
         "origin": origin,
         "href": href,
         "docToken": doc_token,
+        "fields": payload.at("fields"),
         "contact": pick(contact, &["name", "email", "phone"]),
         "address": if json::truthy(address) { pick(address, &["name", "line1", "line2", "city", "region", "postalCode", "country"]) } else { address.clone() },
     });
@@ -141,5 +142,10 @@ async fn work(
     if filled == 0 {
         engine.refresh_secret_lock(tab, cancel).await;
     }
-    Some(obj!({"code": if filled > 0 { "filled" } else { "no_fields" }, "filled": filled, "contactFilled": contact_filled, "addressFilled": address_filled}))
+    let mut result =
+        obj!({"code": if filled > 0 { "filled" } else { "no_fields" }, "filled": filled, "contactFilled": contact_filled, "addressFilled": address_filled});
+    if !counts.list("missingFields").is_empty() {
+        result["missingFields"] = counts.at("missingFields").clone();
+    }
+    Some(result)
 }

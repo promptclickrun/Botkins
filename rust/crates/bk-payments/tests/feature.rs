@@ -117,3 +117,32 @@ fn the_seams_answer_for_the_payments() {
         .expect_err("unknown");
     assert_eq!(refused.message(), "Unknown or expired payment handle for this chat.");
 }
+
+#[tokio::test]
+async fn a_model_can_prepare_through_the_registered_tool_with_only_partial_details() {
+    use bk_base::{Json, Value, json};
+    use bk_core::{Answer, Begin, Headless, Opening, Use, Workspace};
+    use tokio_util::sync::CancellationToken;
+
+    let dir = tempfile::tempdir().unwrap();
+    let ws = Workspace::open(Opening {
+        dir: dir.path().join("fixture"),
+        version: "test".into(),
+        host: Arc::new(Headless::default()),
+        scrub: None,
+        closing: CancellationToken::new(),
+    })
+    .unwrap();
+    let turn = bk_core::Turn::new(&ws, Begin { chat_id: "one".into(), bot_id: "pip".into(), run_id: "run".into(), ..Default::default() });
+    let mut registry = Registry::default();
+    feature().register(&mut registry);
+    let tools = registry.tool_sources()[0].tools(&ws, &turn);
+    let request = tools.iter().find(|tool| tool.name == "payment_request").unwrap();
+    let args = json!({"intent":"prepare","credentialType":"wallet","amount":"4200","lineItems":[{"name":"Book"}]});
+    let used = Use { ws, turn, call_id: "fixture".into(), args, cancel: CancellationToken::new() };
+    let Answer::Text(text) = request.run(used).await.unwrap() else { panic!("expected JSON text") };
+    let result: Value = serde_json::from_str(&text).unwrap();
+    assert!(result.no("submitted") && result.no("ordered") && !result.has("handle"));
+    assert!(result.list("missingFields").contains(&json!("currency")));
+    assert!(!result.list("missingFields").contains(&json!("amount")));
+}

@@ -64,7 +64,7 @@ fn same(result: Result<Value, ShopError>, expected: &Value, what: &str) {
 }
 
 #[test]
-fn the_scripts_are_the_modules_text_byte_for_byte() {
+fn the_native_scripts_match_their_reviewed_hashes() {
     let file = golden("scripts");
     let ours: [(&str, &str); 13] = [
         ("secure_fill", scripts::SECURE_FILL),
@@ -96,19 +96,20 @@ fn the_scripts_are_the_modules_text_byte_for_byte() {
 }
 
 #[test]
-fn every_script_is_in_the_module_it_follows_and_bk_browser_holds_the_same_two() {
+fn unchanged_scripts_match_the_frozen_host_and_bk_browser_holds_the_same_two() {
     let browser: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/desktop/browser");
     if !browser.exists() {
         eprintln!("skipped: the JavaScript modules are not here");
         return;
     }
+    // Native checkout_document and fill_document now handle merchant-specific fields.
+    // Their own hashes above and the local browser tests cover the new behavior.
     let places = [
         ("secure-fill-dom.mjs", vec![scripts::SECURE_FILL, scripts::SECRET_STATUS, scripts::IS_SECRET_ELEMENT]),
         ("order-proof.mjs", vec![scripts::ORDER_PROOF]),
         ("native-order-summary.mjs", vec![scripts::NATIVE_ORDER_SUMMARY]),
         ("link-webmcp.mjs", vec![scripts::LINK_WEBMCP]),
-        ("native-payments.mjs", vec![scripts::MIRRORED, scripts::SUBMIT_GROUP, scripts::ORDER_ACTION, scripts::CHECKOUT_DOCUMENT, scripts::LINK_MERCHANT]),
-        ("profile-fill.mjs", vec![scripts::FILL_DOCUMENT]),
+        ("native-payments.mjs", vec![scripts::MIRRORED, scripts::SUBMIT_GROUP, scripts::ORDER_ACTION, scripts::LINK_MERCHANT]),
         ("shop-webmcp.mjs", vec![scripts::SHOP_DOCUMENT]),
     ];
     for (file, texts) in places {

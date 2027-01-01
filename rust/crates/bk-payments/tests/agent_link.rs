@@ -314,3 +314,43 @@ async fn a_filled_form_leaves_the_next_link_request_free() {
     assert_eq!(fill(&agent, handle, true).await.expect_err("refused").message, "Payment handle is no longer active.");
     assert_eq!(page.fills.lock().expect("a lock").len(), 1);
 }
+
+#[tokio::test]
+async fn link_sees_verified_terms_only_after_a_real_request() {
+    let (agent, page, link) = machine();
+    let mut draft = args();
+    draft["intent"] = json!("prepare");
+    draft["context"] = json!("Book");
+    let prepared = ask(&agent, draft.clone()).await.unwrap().unwrap();
+    assert_eq!(prepared.at("missingFields"), &json!(["context"]));
+    draft["intent"] = json!("purchase");
+    assert_eq!(ask(&agent, draft).await.unwrap().unwrap_err().code.as_deref(), Some("context_too_short"));
+    for (key, value) in [
+        ("currency", json!("eur")),
+        ("currency", json!(null)),
+        ("amount", json!("50001")),
+        ("test", json!("false")),
+        ("merchant_name", json!("Different shop")),
+        ("merchant_url", json!("https://other.test")),
+        ("tab_id", json!(99)),
+    ] {
+        let mut other = args();
+        other[key] = value;
+        assert!(ask(&agent, other).await.unwrap().is_err(), "{key}");
+    }
+    assert!(link.keys().is_empty());
+    let mut purchase = args();
+    purchase["amount"] = json!("4200");
+    purchase["tabId"] = json!("7");
+    purchase["lineItems"] = json!([{"name":"Book"}]);
+    purchase["totals"] = json!([{"type":"total","amount":"4200"}]);
+    purchase["waitForApproval"] = json!(false);
+    let pending = ask(&agent, purchase).await.unwrap().unwrap();
+    assert_eq!(pending.text("status"), Some("pending_approval"));
+    let body = link.asked.lock().unwrap()[0].clone();
+    assert_eq!(body.at("amount"), &json!(4200));
+    assert_eq!(body.at("totals")[0].text("display_text"), Some("Total"));
+    assert_eq!(body.at("line_items")[0].at("unit_amount"), &json!(4200));
+    assert_eq!(body.at("line_items")[0].at("quantity"), &json!(1));
+    assert!(page.fills.lock().unwrap().is_empty());
+}

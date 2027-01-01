@@ -314,3 +314,26 @@ async fn a_combobox_suggestion_is_chosen_and_section_mode_contact_type_and_webau
     assert_eq!(page.observe("submits === 0 && document.querySelector(\"#countries\").style.display === \"none\"").await, json!(true));
     page.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn named_profile_fields_respect_checkout_scope_and_report_only_merchant_requirements() {
+    let html = r#"<form id="checkout"><fieldset><legend>Contact</legend>
+      <input name="buyer_mail"><input name="email"><input name="phone" required>
+      <input name="card_number"><input id="existing" value="kept"><input name="ambiguous"><input name="ambiguous">
+      </fieldset><fieldset><legend>Shipping</legend><input name="town" aria-required="true">
+      <input autocomplete="shipping postal-code" required><input autocomplete="shipping address-line2"></fieldset>
+      <fieldset><legend>Billing</legend><input name="other"></fieldset><button>Place order</button></form>"#;
+    let Some(page) = page(html).await else { return };
+    let result = fill(
+        &page,
+        json!({"fields":[{"name":"buyer_mail","source":"contact.email"},{"name":"town","source":"shipping.city"},
+        {"name":"card_number","source":"contact.name"},{"id":"existing","source":"contact.phone"},{"name":"ambiguous","source":"contact.name"},
+        {"name":"other","source":"contact.phone"}]}),
+        &Context::default(),
+    )
+    .await;
+    assert_eq!(result.at("filled"), &json!(2), "{result}");
+    assert_eq!(result.at("missingFields"), &json!(["contact.phone", "shipping.postalCode"]));
+    assert_eq!(page.observe("submits === 0 && [...document.querySelectorAll('input')].every((el,i) => el.value === (['buyer@example.invalid','','','','kept','','','Testville'][i] ?? ''))").await,json!(true));
+    page.close().await;
+}

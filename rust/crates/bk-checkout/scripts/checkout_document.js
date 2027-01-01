@@ -112,7 +112,9 @@ function checkoutDocument({ href, origin, top, card, nativeCard, wallet, stripe,
   }
   const visibleFrames = all('iframe').filter(usable);
   const hosted = sheet && visibleFrames.some(el => sheet.contains(el));
-  if (sheet && !hosted && (!controls.has('number') || !controls.has('cvc') ||
+  // The merchant can omit the security code. A bare 'number' still needs
+  // the complete group above before it can be identified as a card field.
+  if (sheet && !hosted && (!controls.has('number') ||
       !(controls.has('expiry') || (controls.has('expMonth') && controls.has('expYear'))))) return reject('no_card_fields');
   const form = formOf(button || controls.values().next().value);
   const required = el => el.required || el.getAttribute("aria-required")?.trim().toLowerCase() === "true";
@@ -227,7 +229,7 @@ function checkoutDocument({ href, origin, top, card, nativeCard, wallet, stripe,
       }
       // Processors mark fields required while the card is typed (Shopify flips
       // the security code once it knows the brand). Only an empty one matters.
-      if (card && submitting && required(el) && !el.value.trim()) return { refused: "order_mismatch" };
+      if (card && submitting && required(el) && !el.value.trim()) return { refused: "missing_card_fields", value: [key] };
     }
     if (!destinationOK() || actionKey() !== action) return { refused: "cross_site_action" };
     // The shared order proof reads the merchant total. Independently check
@@ -259,7 +261,10 @@ function checkoutDocument({ href, origin, top, card, nativeCard, wallet, stripe,
           let value = raw;
           if (key === "expiry") {
             const [mm, yyyy] = raw.split("/");
-            value = el.type === "month" ? `${yyyy}-${mm}` : `${mm}/${/yyyy/i.test(el.placeholder) ? yyyy : yyyy.slice(-2)}`;
+            const mask = el.placeholder?.trim().match(/^mm(\s*[/-]?\s*)(yyyy|yy)$/i);
+            const separator = mask ? mask[1] : el.maxLength === 4 ? "" : "/";
+            const year = (mask ? mask[2].length === 4 : /yyyy/i.test(el.placeholder)) ? yyyy : yyyy.slice(-2);
+            value = el.type === "month" ? `${yyyy}-${mm}` : mm + separator + year;
           }
           if (key === "expYear" && (el.maxLength === 2 || /^yy$/i.test(el.placeholder))) value = raw.slice(-2);
           if (el.tagName === "SELECT") {
