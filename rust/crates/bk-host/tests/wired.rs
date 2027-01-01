@@ -48,6 +48,7 @@ fn alone(name: &str, run: impl FnOnce(&Path)) {
             .env("BOTKINS_PROVIDERS", "botkins")
             .env("HTTPS_PROXY", "http://127.0.0.1:9")
             .env("HTTP_PROXY", "http://127.0.0.1:9")
+            .env("NO_PROXY", if name.starts_with("local_device_") { "127.0.0.1" } else { "" })
             .envs(std::env::vars_os().filter(|(key, _)| key == "SystemRoot"))
             .status()
             .unwrap();
@@ -1265,6 +1266,155 @@ esac
             assert!(bk_base::is_uuid(std::fs::read_to_string(dir.join("attempts")).unwrap().trim()));
             call(&host.ws, "channelRemove", vec![id]).await;
             host.stop().await.unwrap();
+        });
+    });
+}
+
+#[test]
+fn local_device_enrolls_only_the_selected_pairing_from_the_main_window() {
+    use bk_host::{assemble::LinkSetting, hub::Hub};
+    use bk_proto::role::Role;
+    use bk_rt::{Paths, RoleContext};
+
+    struct Desktop;
+    impl bk_core::Host for Desktop {
+        fn kind(&self) -> &'static str {
+            "desktop"
+        }
+        fn headless(&self) -> bool {
+            false
+        }
+    }
+
+    struct Edge(Arc<bk_gate::Gate>);
+    impl bk_host::hub::Serves for Edge {
+        fn handler(&self, number: u64) -> Arc<dyn Handler> {
+            Arc::new(bk_gate::edge::FromEdge::new(&self.0, number))
+        }
+        fn arrived(&self, peer: Peer, number: u64) -> bk_ipc::BoxFuture<()> {
+            let edge = self.0.edge.clone();
+            Box::pin(async move { edge.serve(peer, number).await })
+        }
+    }
+
+    alone("local_device_enrolls_only_the_selected_pairing_from_the_main_window", |dir| {
+        runtime().block_on(async {
+            let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+            let link = LinkSetting { bind: Some("127.0.0.1".into()), port: Some(port), announce: Some(false), ..Default::default() };
+            let remote = assemble(&dir.join("remote"), Setting { link, ..setting() }).unwrap();
+            add_bot(&remote.ws, "pip");
+            let chat = bk_core::rules::new_main_chat("pip", "owner");
+            let chat_id = chat.id.clone();
+            remote.ws.write().add_chat(chat);
+            add_bot(&remote.ws, "nova");
+            let other = bk_core::rules::new_main_chat("nova", "owner");
+            let other_id = other.id.clone();
+            remote.ws.write().add_chat(other);
+            let close = CancellationToken::new();
+            let paths = Paths::new(dir);
+            paths.ensure().unwrap();
+            let boot = "test-local";
+            let hub = Hub::new(boot, "0.0.0", dir);
+            let gate = &remote.linked.gate;
+            hub.serve(Role::Link, Arc::new(Edge(gate.clone())));
+            hub.open();
+            tokio::spawn(hub.listen(bk_rt::hub::listen(&bk_rt::hub::address(&paths, boot)).unwrap(), close.clone()));
+            tokio::spawn(gate.clone().keep(close.clone()));
+            tokio::spawn(remote.linked.sync.clone().run());
+            tokio::spawn(bk_edge::run(RoleContext { paths, boot: boot.into() }, close.clone()));
+            assert!(soon(|| gate.edge.is_here()).await);
+            remote.linked.host.set_enabled(true).await.unwrap();
+            assert!(soon(|| gate.edge.listens().is_some_and(|on| on.bind.as_deref() == Some("127.0.0.1") && on.port == port)).await);
+            let pairing = remote.linked.host.edge().start_pairing(None).await.unwrap();
+            let desktop = assemble(&dir.join("desktop"), Setting { host: Arc::new(Desktop), ..setting() }).unwrap();
+            let fleet = &desktop.linked.fleet;
+            let paired = fleet
+                .pair(&bk_fleet::PairInput { address: Some(format!("127.0.0.1:{port}")), code: pairing.text("code").map(String::from), ..Default::default() })
+                .await
+                .unwrap();
+            fleet.use_host(paired.text("id")).unwrap();
+            assert!(soon(|| fleet.in_use().unwrap().is_some_and(|row| row.text("state") == Some("online"))).await);
+            assert!(fleet.in_use().unwrap().unwrap().texts("capabilities").contains(&"device-enrollment-v1"));
+            let selection = fleet.selection();
+            let request = |window, op: &str, selection| {
+                desktop.windows.windows.call(
+                    window,
+                    "localDevice",
+                    vec![json!({
+                        "hostId":paired.at("id"), "selection":selection, "op":op
+                    })],
+                    &close,
+                )
+            };
+            assert!(request("quick", "enroll", selection).await.is_err());
+            assert!(request("main", "enroll", selection + 1).await.is_err());
+            for (op, enrolled) in [("status", false), ("enroll", true), ("status", true), ("disconnect", false)] {
+                let state = request("main", op, selection).await.unwrap().into_json();
+                assert_eq!(state["allowed"], true, "{state}");
+                assert_eq!(state["enrolled"], enrolled);
+                assert_eq!(state["sharing"], false);
+                if op == "enroll" {
+                    assert_eq!(state["grants"], json!([]));
+                    assert_eq!(state["eligibleBots"], json!(["nova", "pip"]));
+                    // Exercise the session-bound device request through the real loopback
+                    // link. Only the temporary pairing claims macOS. Nobody opens EventKit.
+                    let id = remote.linked.host.store.read(|data| data.devices[0].text("id").unwrap().to_owned());
+                    remote
+                        .linked
+                        .host
+                        .store
+                        .change_device(&id, |d| {
+                            d.insert("platform".into(), json!("darwin"));
+                        })
+                        .unwrap();
+                    let grant = bk_base::uuid();
+                    let register = |bot: &str| fleet.call("link.device.sources", vec![json!({"desktopCalendar":{"id":grant,"bots":[bot]}})]);
+                    assert!(register("missing").await.is_err());
+                    let offered = register("pip").await.unwrap().into_json();
+                    assert_eq!(offered.at("desktopGrant"), &grant);
+                    let device = remote.linked.extras.device.clone();
+                    let context = bk_linkextras::DeviceCall {
+                        person: "owner".into(),
+                        bot_id: Some("pip".into()),
+                        chat_id: Some(chat_id.clone()),
+                        attended: true,
+                        ..Default::default()
+                    };
+                    let args = json!({"title":"Sample","start":"2030-05-01T16:00:00Z","end":"2030-05-01T17:00:00Z","deviceId":id});
+                    let wrong_chat = bk_linkextras::DeviceCall { chat_id: Some(other_id.clone()), ..context.clone() };
+                    let call = device.call("phone_calendar_create_event", &args, wrong_chat);
+                    assert!(tokio::time::timeout(std::time::Duration::from_secs(1), call).await.unwrap().is_err());
+                    let pending = tokio::spawn(async move { device.call("phone_calendar_create_event", &args, context).await });
+                    let bound = fleet.bind().unwrap();
+                    let asks = || bound.device_context(Some(&grant)).unwrap().requests;
+                    assert!(soon(|| !asks().is_empty() || pending.is_finished()).await);
+                    let ask = asks().pop().expect("the selected desktop alone receives its event");
+                    let confirm = || fleet.call("link.device.answer", vec![ask["id"].clone(), json!({"review":grant})]);
+                    let complete =
+                        || fleet.call("link.device.answer", vec![ask["id"].clone(), json!({"desktopGrant":grant,"ok":true,"result":{"created":true}})]);
+                    assert!(complete().await.is_err());
+                    let review = confirm().await.unwrap().into_json();
+                    assert_eq!(review["args"], ask["args"]);
+                    assert_eq!(review["botId"], "pip");
+                    assert!(confirm().await.is_err());
+                    complete().await.unwrap();
+                    assert_eq!(pending.await.unwrap().unwrap(), json!({"created":true}));
+                    assert!(complete().await.is_err());
+
+                    // Enrollment offers Calendar creation only. No other local operation
+                    // can be started, even by the main window with a fresh revision.
+                    for scope in ["screen", "input", "notify"] {
+                        let current = request("main", "status", selection).await.unwrap().into_json();
+                        assert!(!current.texts("available").contains(&scope));
+                        let share = json!({"hostId":paired.at("id"),"selection":selection,"op":"share","botId":"pip",
+                            "scopes":[scope],"revision":current.at("revision")});
+                        assert!(desktop.windows.windows.call("main", "localDevice", vec![share], &close).await.is_err());
+                    }
+                    assert!(!desktop.linked.host.enabled());
+                }
+            }
+            assert!(remote.linked.extras.device.tools(Some("pip"), "owner").is_empty());
+            close.cancel();
         });
     });
 }

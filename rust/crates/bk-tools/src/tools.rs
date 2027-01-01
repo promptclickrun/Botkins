@@ -543,10 +543,12 @@ impl Tools {
         }
         let settings = state.settings();
         let sync = settings.at("backgroundSync");
-        let mac_on = |source: &str| cfg!(target_os = "macos") && mac_level(settings, source) != "off";
+        let mac_on = |source: &str| {
+            cfg!(target_os = "macos") && mac_level(settings, source) != "off" && crate::background::is_mac_source_allowed_in_background(settings, source)
+        };
         if norm == "mac_imessage" || norm == "mac_mail" {
             let source = if norm == "mac_mail" { "mail" } else { "imessage" };
-            if !mac_on(source) || sync.at("mac").at(source) == "deny" {
+            if !mac_on(source) {
                 return "off";
             }
             return "read";

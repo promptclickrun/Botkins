@@ -423,6 +423,13 @@ pub fn invite_link(code: Option<&Value>, server_key: &str, relay_base: &str) -> 
 /// The relay an invite names when none is given.
 pub const DEFAULT_RELAY: &str = "https://relay.botkins.app";
 
+/// A device grant never gives a member access beyond their normal interactive chats.
+/// Check the individual bot with `visible` and the member’s enrollment switch separately.
+pub fn can_use_private_device(role: &Value) -> bool {
+    let perms = role.at("perms");
+    !role.yes("isolated") && has_action(perms, "agents", "view") && has_action(perms, "agents", "chat") && has_action(perms, "chats", "view")
+}
+
 /// Whether a role sees a bot.
 pub fn visible(role: &Value, bot_id: &Value) -> bool {
     visible_d(D::of(role), D::of(bot_id))
@@ -450,6 +457,13 @@ pub(crate) fn role_for<'a>(principal: D, team: D<'a>) -> Option<&'a Value> {
 pub fn role_of_member<'a>(team: &'a Value, member_id: &str) -> Option<&'a Value> {
     let principal = bk_base::json!({ "kind": "member", "memberId": member_id });
     role_for(D::of(&principal), D::of(team))
+}
+
+/// Only the owner may enable enrollment, one active member at a time. No role implies it.
+pub fn can_enroll_devices(team: &Value, member_id: &str) -> bool {
+    !member_id.is_empty()
+        && bk_base::json::by_id(team.list("members"), member_id).is_some_and(|member| member.yes("canEnrollDevices"))
+        && role_of_member(team, member_id).is_some()
 }
 
 /// The limits a role puts on pages, workflows and runtime.

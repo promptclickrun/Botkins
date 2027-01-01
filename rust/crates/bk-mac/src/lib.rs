@@ -7,6 +7,7 @@
 
 mod agenda;
 pub mod alarms;
+pub mod calendar;
 pub mod datetime;
 pub mod device;
 pub mod feature;

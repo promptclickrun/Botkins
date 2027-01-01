@@ -122,13 +122,13 @@ export const SOURCE_UI: Record<DeviceSource, SourceUI> = {
     color: brand.clay,
     says: { off: "Bots can't write email here", interact: "Bots can fill in an email for you to send" },
     labels: { interact: "Compose" },
-    note: "iPhone doesn't let apps read mail. Reading is set up on your Mac.",
+    note: "Private chats only. You decide whether to send. No mailbox access or new-mail alerts.",
     check: () => mailAccess(),
     ask: () => mailAccess(),
   },
   messages: {
     icon:MessageCircle, color:brand.clay, labels:{interact:"Compose"},
     says:{off:"Bots can’t draft texts",interact:"Edit or send the draft yourself in Messages"},
-    note:"No access to message history. Names require Contacts.", check:messagesAccess, ask:messagesAccess,
+    note:"Private chats only. No history or new-message alerts. Names require Contacts.", check:messagesAccess, ask:messagesAccess,
   },
 };

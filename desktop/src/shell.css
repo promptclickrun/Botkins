@@ -39,6 +39,44 @@
   background: var(--danger-soft);
   color: var(--danger);
 }
+.shell > main > .host-banner.local-device {
+  flex-wrap: wrap;
+  background: var(--sunken);
+  color: var(--ink);
+  font-family: var(--face-display);
+}
+.local-device .host-banner-text {
+  flex-basis: 160px;
+  overflow-wrap: anywhere;
+}
+.shell > main > .host-banner.local-device[data-state="sharing"] {
+  display: flex;
+  background: var(--success-soft);
+  color: var(--success);
+}
+.device-setup {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.device-setup .set-card {
+  background: var(--sunken);
+  border-radius: var(--face-radius-card, 22px);
+  --row-inset: 16px;
+}
+.bot-sheet:has(.device-setup) :is(h2, .set-name, label, button),
+.local-device button {
+  font-family: var(--face-display, system-ui);
+}
+.device-setup .set-control select {
+  min-width: 0;
+  max-width: 100%;
+}
+.device-setup .set-link {
+  min-height: 32px;
+  justify-self: start;
+}
 .shell-request {
   flex: none;
   max-height: 60vh;

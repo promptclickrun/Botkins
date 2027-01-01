@@ -120,6 +120,22 @@ fn botkins(service: &Arc<Service>, input: Typed, argv: &[&str]) -> Outcome {
     run_as(service, input, argv, Capture::new)
 }
 
+#[test]
+fn enrollment_requires_confirmation_and_uses_the_member_id_reviewed() {
+    let service = Service::new([
+        ("team.look", json!({"id": "m_sam", "name": "Sam"})),
+        ("team.setDeviceEnrollment", json!({"id": "m_sam", "name": "Sam", "canEnrollDevices": true})),
+    ]);
+    let mut args = vec!["team", "members", "enrollment", "Sam", "on", "--json"];
+    assert_ne!(botkins(&service, Typed::pipe(""), &args).code, 0);
+    assert_eq!(service.called(), ["team.look"]);
+    args.push("--yes");
+    let result = botkins(&service, Typed::pipe(""), &args);
+    assert_eq!(result.code, 0, "{}", result.err);
+    assert_eq!(serde_json::from_str::<Value>(&result.out).unwrap()["canEnrollDevices"], true);
+    assert_eq!(service.calls.lock().unwrap()[2], ("team.setDeviceEnrollment".into(), vec![json!("m_sam"), json!(true), json!({"agreed": true})]));
+}
+
 /// The same, with what standard output and standard error are.
 fn run_as(service: &Arc<Service>, input: Typed, argv: &[&str], stream: fn() -> Capture) -> Outcome {
     let folder = tempfile::tempdir().unwrap();

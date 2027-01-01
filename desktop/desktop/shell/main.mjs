@@ -280,6 +280,7 @@ else {
         }) === 1,
       ready: () => flags.ready,
       onQuitRequest: () => app.quit(),
+      pauseSharing: (target) => void callHost("localDevice", [{ ...target, op: "pause" }]).catch(() => windows.showMain()),
       measured: (name, fields) => tellHost("shell.measured", { name, fields }),
       onSeen: (seen) => tellHost("window.seen", seen),
       // The windows came into sight: the state they hold may be old. The host sent nothing while they were hidden.
@@ -329,6 +330,7 @@ else {
     /** Asks the host for the state again, as a whole: it comes as `shell.state` (to the visible windows) before the answer. */
     const whole = () => host.request("window.whole", null);
     const visible = () => windows.seenNow().visible;
+    let sharing = false;
     const services = createServices({
       host: () => hostProcess?.peer ?? null,
       state,
@@ -339,7 +341,14 @@ else {
         changedHot: (message) => {
           if (visible()) windows.sendHot(message);
         },
-        tell: (channel, value) => windows.sendMain(channel, value),
+        tell: (channel, value) => {
+          if (channel !== "local-device-sharing") return windows.sendMain(channel, value);
+          windows.setSharing(value);
+          // A status check can itself stop sharing. Only wake the page on a transition.
+          if (sharing === !!value) return;
+          sharing = !!value;
+          windows.sendMain(channel);
+        },
         show: (options) => windows.show(options),
         dictate: () => windows.dictate(),
         peerToPeer: (on) => windows.peerToPeer(on),
@@ -583,7 +592,12 @@ else {
         if (windows.viewing) void callHost("viewing", [windows.viewing]).catch(() => {});
         if (visible()) void whole().catch(() => {});
       },
-      onDetached: () => services.detached(),
+      onDetached: () => {
+        if (sharing) windows.sendMain("local-device-sharing");
+        sharing = false;
+        windows.setSharing(null);
+        services.detached();
+      },
       onProblem: ({ kind, text, fatal, log }) => {
         console.error("Botkins host:", kind);
         if (kind === "slow") return;

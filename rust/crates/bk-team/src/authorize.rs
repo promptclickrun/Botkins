@@ -101,6 +101,7 @@ const SELF_METHODS: &[&str] = &[
     "link.push.sealTest",
     "link.profile.bind",
     "link.profile.unbind",
+    "link.device.enrollment",
     "link.sync",
     "link.unpair",
     "setMyAvatar",
@@ -647,6 +648,11 @@ pub fn authorize(principal: &Value, team: &Value, method: &str, args: &[Value], 
             return "That chat belongs to the owner or another member.";
         }
         return if role_sees_chat(role_d, chat) { "" } else { "That chat's bot isn't available to your team role." };
+    }
+    // A member can always check or disconnect their own desktop. The store repeats the
+    // enrollment check under the same lock as the write, in case the owner just revoked it.
+    if method == "link.device.enrollment" && arg(0).is_str("enroll") && !crate::roles::can_enroll_devices(team, me) {
+        return "Ask the owner to allow device enrollment for your account.";
     }
     if SELF_METHODS.contains(&method) {
         return "";

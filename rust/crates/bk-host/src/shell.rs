@@ -357,13 +357,19 @@ impl Serves for ForShell {
                 newer
             });
             peer.closed().await;
-            shell.attached.send_if_modified(|attached| {
+            let detached = shell.attached.send_if_modified(|attached| {
                 let own = attached.as_ref().is_some_and(|attached| attached.number == number);
                 if own {
                     *attached = None;
                 }
                 own
             });
+            if detached
+                && let Some(ws) = shell.ws.get().and_then(Weak::upgrade)
+                && let Some(device) = ws.services.get::<crate::local_device::LocalDevice>()
+            {
+                device.stop();
+            }
         })
     }
 }
@@ -482,7 +488,8 @@ impl Host for Desktop {
 
     fn window_send(&self, channel: &str, value: Value) -> bool {
         let seen = self.0.seen();
-        (seen.open || (seen.voice && channel == "live-voice")) && self.0.tell(shell::TELL, json!({"channel": channel, "value": value}))
+        (channel == "local-device-sharing" || seen.open || (seen.voice && channel == "live-voice"))
+            && self.0.tell(shell::TELL, json!({"channel": channel, "value": value}))
     }
 
     fn open_chat(&self, chat: &str, request: Option<&str>) {

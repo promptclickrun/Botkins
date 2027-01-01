@@ -936,6 +936,8 @@ botkins team invite --group Reviewers --days 7 --uses 1
 botkins team requests list
 botkins team requests approve Sam
 botkins team members move Sam Admins
+botkins team members enrollment Sam on
+botkins team members enrollment Sam off
 botkins team members rename Sam "Sam Lee"
 botkins team members remove Sam
 botkins team chat invite "Launch plan" Sam
@@ -948,6 +950,7 @@ botkins team chat invite "Launch plan" Sam
 - **Select resources.** Repeat `--page` or `--workflow` for an explicit list. Replace it with `--all-pages`, `--no-pages`, `--all-workflows` or `--no-workflows`. A new role starts with empty selections. `--isolated` enables single-bot Docker text chat and clears incompatible actions. `--standard` switches future chats back. See the [Teams setup guide](../../docs/teams.md) for the runner image and revocation behavior.
 - **A role that gives more room asks.** `team roles save` shows the role as it will be, and what changes against the role as it is, on standard error. A role that gets more rights, bots or projects, and a new role that has any, asks (`--yes` with no terminal). A change that only takes away asks nothing. Name a right as `<scope>.<action>`, such as `agents.chat`; `<scope>.all` and `all` give more; `--deny` of the first right of a scope (`view`, `read`) takes the whole scope, because the other rights need it. `--file` takes the same as JSON: `{ "name": …, "perms": { "agents": ["view", "chat"] }, "allow": […], "deny": […], "bots": "all" }`. `help team roles save` lists the rights.
 - **A group or a member that moves to more room asks too.** `team groups save --role`, `team members move` and `team groups remove --move-to` show what is added when the new role has more than the old one. A move to less asks nothing.
+- **Device enrollment is per person.** The owner can use `team members enrollment <member> <on|off> [--yes]` with a full name or ID. Both changes ask first. Enrollment gives bots no access to the member's computer. Turning enrollment off clears their enrollments and keeps their team access. No role includes enrollment. `team members list` marks people who may enroll.
 - **A rename asks nothing.** `team members rename <member> <name>` gives a member another name of up to 60 characters (the words after the member make the name). It changes what the member may do in no way. The member and all of their devices take the name: it is the one in the team's people, in the window's chats and on the phone. The call is `team.renameMember`, and the log has the member's id, never the name.
 - **Removes ask, and a remove takes a whole name or an id.** `team members remove` says what the member loses: their devices and their sessions at once, their place in chats, and that they need a new invite and an approval to come back. `team roles remove`, `team groups remove` and `team invites revoke` ask too. A role that a group has cannot be removed. The group Everyone cannot be removed. Other names are found as in the other commands: id, exact name, then the start of a name when only one has it.
 - **The socket's own call needs the mark.** `team.saveRole`, `team.saveGroup`, `team.moveMember`, `team.removeGroup` (when the move gives more), `team.approve`, `team.deny`, `team.revokeInvite`, `team.removeRole`, `team.removeMember` and `team.inviteToChat` refuse unless they carry `agreed: true`, which the commands give after the yes.
@@ -1542,6 +1545,8 @@ A caller that takes an id from a `--json` answer does both always, and then no i
 **What an agent can do here.** A program that runs as the service's user is the owner already (see the security model below). These commands give it nothing that it could not do. They make it easy and they put it on record. One thing it should not do with that standing is write to a bot as the owner: an agent that operates a host sets an identity first ("Write as an agent, not as you", above), so its messages are marked as its own on this computer and on every computer it reaches.
 
 ### The rule that keeps the command line complete
+
+Only a person using the paired desktop app can enroll it and allow Calendar requests. That person can revoke enrollment on the desktop or from their paired phone. The terminal cannot allow or approve Calendar requests on their behalf.
 
 What a person can do in the app's window, a person or an agent can do from a terminal, unless it needs the window itself. One table holds this: `desktop/desktop/terminal/coverage.mjs`. Each call that the window can make, and each call of the phone link, has one entry there:
 

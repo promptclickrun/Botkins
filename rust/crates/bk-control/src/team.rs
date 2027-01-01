@@ -198,7 +198,7 @@ fn member_view(team: &Value, member: &Value) -> Value {
         .iter()
         .map(|device| json!({"id": device.at("id"), "name": device.at("name"), "kind": device.at("kind"), "platform": device.at("platform"), "connected": device.at("connected") == &json!(true)}))
         .collect();
-    json!({
+    let mut shown = json!({
         "id": member.at("id"),
         "name": member.at("name"),
         "groupId": member.at("groupId"),
@@ -206,7 +206,11 @@ fn member_view(team: &Value, member: &Value) -> Value {
         "role": group.map_or(Value::Null, |group| role_name(team, group.at("roleId"))),
         "joinedAt": iso(member.at("joinedAt")),
         "devices": devices,
-    })
+    });
+    if member.yes("canEnrollDevices") {
+        shown["canEnrollDevices"] = json!(true);
+    }
+    shown
 }
 
 /// An invite as it is listed: never its code or its link.
@@ -797,12 +801,13 @@ pub fn add(api: &mut Api) {
             "group" => Ok(Value::Object(group_look(&req, &team, a, b)?)),
             "removeGroup" => Ok(Value::Object(remove_group_look(&team, a, b)?)),
             "move" => move_look(&team, a, b),
+            "enrollment" => Ok(member_view(&team, member(&team, a, true)?)),
             "removeMember" => remove_member_look(&req, &team, a).await,
             "approve" => approve_look(&req, &team, a, b),
             "removeRole" => Ok(role_view(&req, &team, role(&team, a, true)?)),
             "revokeInvite" => Ok(invite_view(&team, invite(&team, a)?)),
             "deny" => Ok(request_view(&team, request(&team, a, true)?)),
-            _ => Err(bad("A look is one of role, group, removeGroup, move, removeMember, approve, removeRole, revokeInvite or deny.")),
+            _ => Err(bad("A look is one of role, group, removeGroup, move, enrollment, removeMember, approve, removeRole, revokeInvite or deny.")),
         }
     });
     // Takes a person into the team, in the invite's group or in `options.group`. Gives a new person access, so it needs `agreed: true`.
@@ -832,6 +837,14 @@ pub fn add(api: &mut Api) {
     api.add("team.members", |req| async move {
         let team = raw(&req).await?;
         Ok(json!(list(&team, "members").iter().map(|entry| member_view(&team, entry)).collect::<Vec<_>>()))
+    });
+    api.add("team.setDeviceEnrollment", |req| async move {
+        if !agreed(req.arg(2)) {
+            return Err(needs_yes("Changing device enrollment", "botkins team members enrollment"));
+        }
+        let Some(allow) = req.arg(1).as_bool() else { return Err(bad("Choose on or off.")) };
+        let team = req.handler("link.team.setDeviceEnrollment", vec![req.arg(0).clone(), json!(allow)]).await?;
+        Ok(json!({"id": req.arg(0), "name": member(&team, req.arg(0), true)?.at("name"), "canEnrollDevices": allow}))
     });
     // Puts a member in another group. A group with a role that has more rights needs `agreed: true`.
     api.add("team.moveMember", |req| async move {

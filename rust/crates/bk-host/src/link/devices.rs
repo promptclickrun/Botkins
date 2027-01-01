@@ -37,10 +37,56 @@ impl Around {
     }
 }
 
+// A paired phone needs the same current bot and private chat access as a
+// desktop request. Only a desktop also needs a separate enrollment grant.
+fn member_may_ask(team: &Value, person: &str, bot: &str) -> bool {
+    use bk_team::roles;
+    !team.at("views").at(person).at("bots").at(bot).yes("hidden")
+        && roles::role_of_member(team, person).is_some_and(|role| roles::can_use_private_device(role) && roles::visible(role, &json!(bot)))
+}
+
 /// The phones, behind the tools that run on one.
 pub struct Phones(pub Arc<Around>);
 
 impl DeviceHost for Phones {
+    fn session(&self) -> Option<String> {
+        bk_linksync::dispatch::session_of_call()
+    }
+
+    fn private_bot_chat(&self, chat: Option<&str>, bot: &str, person: &str) -> bool {
+        let (Some(ws), Some(id)) = (self.0.ws(), chat) else { return false };
+        if !self.private_chat(chat, Some(bot), person) {
+            return false;
+        }
+        if person != bk_core::OWNER && !self.0.link().is_some_and(|link| link.store.read(|data| member_may_ask(&data.team, person, bot))) {
+            return false;
+        }
+        let state = ws.read();
+        let Some(row) = state.chat(id) else { return false };
+        row.bot_id == bot && !bk_core::rules::is_group(row) && ws.people(&state).is_private_chat_of(row, person)
+    }
+
+    fn desktop_allowed(&self, device: &str, person: &str, bot: &str) -> bool {
+        use bk_team::roles;
+        let (Some(link), Some(ws)) = (self.0.link(), self.0.ws()) else { return false };
+        let allowed = link.store.read(|data| {
+            let Some(row) = data.device(device) else { return false };
+            if !row.yes("desktopEnrollment")
+                || row.text("kind") != Some("desktop")
+                || row.text("platform") != Some("darwin")
+                || row.filled("memberId").unwrap_or(bk_core::OWNER) != person
+            {
+                return false;
+            }
+            person == bk_core::OWNER || roles::can_enroll_devices(&data.team, person) && member_may_ask(&data.team, person, bot)
+        });
+        allowed
+            && ws.read().bot(bot).is_some_and(|row| {
+                person != bk_core::OWNER
+                    || (row.hidden != Some(true) && row.created_by.as_deref().is_none_or(|id| id == bk_core::OWNER) && !row.extra.no("teamwork"))
+            })
+    }
+
     fn devices(&self) -> Vec<Value> {
         self.0.devices()
     }

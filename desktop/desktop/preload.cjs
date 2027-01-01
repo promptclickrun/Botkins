@@ -151,6 +151,7 @@ for (const name of [
   "link.spaces.notify",
   "link.spaces.here",
   "link.team.setLinkSharing",
+  "link.team.setDeviceEnrollment",
   // Admin mode ("link.team.setAdminMode"): this computer keeps its own window's choice.
   "link.team.setAdminMode",
   // Sections on the Chats page ("chat-sections-v1"): the link's calls, made as the owner here.
@@ -758,6 +759,7 @@ for (const name of [
   "dockLeave",
   "dockOpenInBotkins",
   "computerAccess",
+  "localDevice",
   "requestComputerAccess",
   "holdDictateStatus",
   "holdDictateRequestPermission",
@@ -900,6 +902,7 @@ api.setPanelOpen = (frameIds) =>
 // Only the window's own page gets it. This script runs in the frames of custom views too (see the
 // top of this file), and a page a bot wrote must never hold the app's bridge.
 if (process.isMainFrame === true) {
+  ipcRenderer.on("local-device-sharing", () => window.dispatchEvent(new Event("botkins-local-device-changed")));
   contextBridge.exposeInMainWorld("neu", (request) => ipcRenderer.invoke("local-neu", request));
   contextBridge.exposeInMainWorld("tinyAsr", (request) => ipcRenderer.invoke("tiny-asr", request));
   contextBridge.exposeInMainWorld("botkins", api);

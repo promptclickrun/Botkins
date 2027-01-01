@@ -491,6 +491,9 @@ pub fn team_part(team: &Value, for_owner: bool, principal: &Value, owner_name: O
     let mut me = Map::new();
     put_defined(&mut me, "memberId", principal_d.g("memberId"));
     put_defined(&mut me, "name", principal_d.g("name"));
+    if principal_d.g("memberId").str().is_some_and(|id| crate::roles::can_enroll_devices(team, id)) {
+        me.insert("canEnrollDevices".into(), true.into());
+    }
     let mut group_out = Map::new();
     put_defined(&mut group_out, "id", if group_d.g("id").nullish() { principal_d.g("groupId") } else { group_d.g("id") });
     group_out.insert("name".into(), or(group_d.g("name"), "Everyone".into()));

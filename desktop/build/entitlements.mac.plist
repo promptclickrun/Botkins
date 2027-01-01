@@ -13,6 +13,9 @@
   <!-- The iMessage and Mail tools ask Messages and Mail to act (desktop/mactools.mjs). macOS asks the person first. -->
   <key>com.apple.security.automation.apple-events</key>
   <true/>
+  <!-- EventKit needs permission to add an event. Only the write-only API is used. -->
+  <key>com.apple.security.personal-information.calendars</key>
+  <true/>
   <!-- Dictation through a speech service and live voice record from the microphone. -->
   <key>com.apple.security.device.audio-input</key>
   <true/>

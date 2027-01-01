@@ -488,6 +488,7 @@ pub(crate) static POLICY: &[(&str, Policy)] = &[
     ("link.voice.speak", Scope("agents", "chat")),
     ("link.voice.live", Scope("agents", "chat")),
     ("link.voice.endLive", Scope("agents", "chat")),
+    ("link.device.enrollment", Scope("agents", "view")),
     ("link.device.sources", Scope("agents", "chat")),
     ("link.screenAssist", Owner),
     ("link.device.answer", Scope("agents", "chat")),
@@ -570,6 +571,7 @@ pub(crate) static POLICY: &[(&str, Policy)] = &[
     ("link.team.removeMember", Owner),
     ("link.team.rename", Owner),
     ("link.team.renameMember", Owner),
+    ("link.team.setDeviceEnrollment", Owner),
     ("link.team.inviteToChat", Scope("agents", "chat")),
     ("link.team.removeFromChat", Scope("agents", "view")),
     ("nodeStatus", Owner),
@@ -655,6 +657,7 @@ pub(crate) static POLICY: &[(&str, Policy)] = &[
 
 /// Calls only an owner's own phone or computer makes, never a gadget.
 pub(crate) static OWNER_DEVICE_ONLY: &[&str] = &[
+    "link.team.setDeviceEnrollment",
     "providerCliSetup",
     "avatars.generate",
     "avatars.result",
@@ -762,6 +765,7 @@ pub(crate) static OWNER_DEVICE_ONLY: &[&str] = &[
     "botMemoryImportStatus",
     "botMemoryImportConfirm",
     "botMemoryImportCancel",
+    "link.device.enrollment",
     "link.device.geofence",
     "peopleErase",
     "externalAgentsOverview",

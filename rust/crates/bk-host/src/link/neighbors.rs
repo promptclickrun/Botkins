@@ -139,6 +139,10 @@ impl Neighbors for Rest {
         self.0.gate().map(|gate| gate.edge.peers()).unwrap_or_default()
     }
 
+    fn desktop_calendar_bots(&self, device: &str, person: &str) -> Vec<String> {
+        self.0.extras().map_or_else(Vec::new, |extras| extras.device.desktop_calendar_bots(device, person))
+    }
+
     /// The relay is brought in line with what is set whenever anything of the Link changed.
     fn apply_relay(&self) {
         if let Some(gate) = self.0.gate() {

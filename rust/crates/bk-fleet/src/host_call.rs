@@ -926,7 +926,75 @@ fn work_of(state: &Value, live: &Value, chat: &Value, chat_id: &str) -> Value {
     Value::Object(work)
 }
 
+/// A short-lived view of the current authenticated desktop connection. Never serialize
+/// the session or pending device requests into the window’s enrollment status.
+pub struct DeviceContext {
+    pub session: String,
+    pub member: Option<String>,
+    pub bots: std::collections::BTreeMap<String, String>,
+    pub calendar: bool,
+    pub requests: Vec<Value>,
+}
+
 impl BoundHost {
+    pub fn device_context(&self, calendar_grant: Option<&str>) -> Option<DeviceContext> {
+        use bk_team::roles;
+        let state = self.hosts.inner.state.lock();
+        let slot = state.active.as_ref()?;
+        let host = state.host(&self.host_id)?;
+        if self.kind != Kind::Current
+            || state.is_unified()
+            || state.current.as_deref() != Some(&self.host_id)
+            || slot.serial != self.serial
+            || slot.state != "online"
+        {
+            return None;
+        }
+        let session = slot.client.current_session_id()?;
+        let meta = slot.parts.at("meta");
+        let you = meta.at("you");
+        let me = slot.parts.at("team").at("me");
+        let role = me.at("role");
+        let member = match you.text("kind") {
+            Some("owner") if !host.member => None,
+            Some("member")
+                if host.member && me.yes("canEnrollDevices") && you.filled("memberId") == me.filled("memberId") && roles::can_use_private_device(role) =>
+            {
+                Some(you.filled("memberId")?.to_owned())
+            }
+            _ => return None,
+        };
+        let bots = slot
+            .parts
+            .list("bots")
+            .iter()
+            .filter(|bot| {
+                !bot.yes("hidden")
+                    && if member.is_some() {
+                        roles::visible(role, bot.at("id"))
+                    } else {
+                        !bot.no("teamwork") && bot.filled("createdBy").is_none_or(|id| id == "owner")
+                    }
+            })
+            .filter_map(|bot| Some((bot.filled("id")?.to_owned(), bot.filled("name")?.to_owned())))
+            .collect();
+        let requests = calendar_grant.map_or_else(Vec::new, |grant| {
+            slot.parts
+                .list("asks")
+                .iter()
+                .filter(|ask| {
+                    ask.text("deviceId") == Some(&host.pairing.device_id)
+                        && ask.text("desktopGrant") == Some(grant)
+                        && ask.text("tool") == Some("phone_calendar_create_event")
+                        && ask.yes("attended")
+                        && ask.filled("person").unwrap_or("owner") == member.as_deref().unwrap_or("owner")
+                })
+                .cloned()
+                .collect()
+        });
+        Some(DeviceContext { session, member, bots, calendar: meta.texts("capabilities").contains(&"desktop-calendar-create-v1"), requests })
+    }
+
     /// That client's parts, while it is still the one in use: never another computer's.
     fn parts(&self) -> Option<Map> {
         if !Bound::still(self) {

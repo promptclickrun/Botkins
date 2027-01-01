@@ -102,6 +102,10 @@ pub trait Neighbors: Send + Sync {
     fn peer_status(&self) -> Value {
         Value::Null
     }
+    /// Active Calendar choices for a desktop already verified to belong to this person.
+    fn desktop_calendar_bots(&self, _device: &str, _person: &str) -> Vec<String> {
+        Vec::new()
+    }
     /// Starts, restarts or stops the relay link so that it matches the saved settings.
     fn apply_relay(&self) {}
     /// Whether this computer is announced on the local network: "off", "starting", "on", "blocked" or "failed".

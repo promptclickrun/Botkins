@@ -673,8 +673,47 @@ fn text_of(call: &Call, index: usize) -> String {
     call.args.string(index)
 }
 
+fn enrollment(host: &LinkHost, call: &Call) -> Result<Value> {
+    let Some(id) = asking(call) else { refuse!("Enroll from the paired desktop app.") };
+    let args = call.args.0.as_slice();
+    let management = match args {
+        [Value::String(op), Value::String(server)] if op == "list" => Some((server, None)),
+        [Value::String(op), Value::String(server), Value::String(target)] if op == "revoke" => Some((server, Some(target.as_str()))),
+        _ => None,
+    };
+    if let Some((server, revoke)) = management {
+        let (mut desktops, changed) = host.store.own_desktops(id, &call.caller.person, server, revoke)?;
+        if let Some(target) = revoke.filter(|_| changed) {
+            // Cancel pending requests and invalidate session-bound approvals. Keep the pairing.
+            host.edge().end_sessions(target);
+            host.changed();
+            host.emit(&LinkEvent::Status);
+        }
+        let live = host.live_devices();
+        for row in &mut desktops {
+            let device = row.text("id").unwrap_or_default();
+            let connected = live.contains(device);
+            if connected && row.yes("enrolled") && row.text("platform") == Some("darwin") {
+                let bots = host.neighbors().desktop_calendar_bots(device, &call.caller.person);
+                row.put("calendarBots", json!(bots));
+            }
+            row.put("connected", connected);
+        }
+        return Ok(Value::Array(desktops));
+    }
+    let [Value::String(op)] = args else { refuse!("Choose status, enroll or disconnect.") };
+    let status = host.store.desktop_enrollment(id, &call.caller.person, op)?;
+    if op != "status" {
+        host.changed();
+        host.emit(&LinkEvent::Status);
+    }
+    Ok(status)
+}
+
 /// Registers the calls of paired devices and of Settings › Phone.
 pub(crate) fn install(host: &Arc<LinkHost>, registry: &mut Registry, managed: bool) {
+    let h = host.clone();
+    registry.answer("link.device.enrollment", move |call| enrollment(&h, call));
     let h = host.clone();
     registry.answer("link.devices.list", move |call| Ok(h.devices(asking(call))));
     let h = host.clone();

@@ -442,9 +442,17 @@ impl MacTools {
         if level != "off" && !self.available() {
             return fail(MAC_ONLY);
         }
-        let mut levels = self.levels(ws);
-        levels.put(tool, level);
-        ws.write().settings_mut().put("macTools", levels);
+        {
+            let mut state = ws.write();
+            let settings = state.settings_mut();
+            let mut levels = mac_tools_field(settings.at("macTools"));
+            levels.put(tool, level);
+            settings.put("macTools", levels);
+            if level == "off" {
+                // Turning this app back on later must not revive an earlier background grant.
+                settings.object_mut("backgroundSync").object_mut("mac").put(tool, "deny");
+            }
+        }
         released();
         self.status(ws).await
     }

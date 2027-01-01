@@ -364,6 +364,9 @@ pub fn install(uses: Uses<'_>, registry: &mut Registry, slot: &OnceLock<Arc<Cred
     let (of_session, of_tab) = (screen.clone(), around.clone());
     gate.on_session_over(move |session, device| {
         of_session.session_ended(session);
+        if let Some(extras) = of_tab.extras() {
+            extras.device.end_desktop(session, device);
+        }
         // The view of a bot's browser is a device's, for as long as it has a session.
         if let (Some(browser), Some(link)) = (there(&of_tab.browser), of_tab.link())
             && !link.is_live(device)
@@ -557,6 +560,7 @@ impl Linked {
                 self.host.audit_work(counts);
             }
             LinkEvent::Status | LinkEvent::Paired(_) => {
+                self.extras.device.prune_desktops();
                 for hear in self.on_phones.lock().iter() {
                     hear();
                 }

@@ -1087,7 +1087,15 @@ pub fn change_settings(settings: &Value, patch: &Value, author: Option<&RuleAuth
                 // A phone can ask for setPreferences, so this one is refused here: only the app's own window may change it.
                 refuse!("iMessage and Mail tools can be changed only in Botkins on the computer, under Settings › MCP servers.")
             }
-            "backgroundSync" => next.put(&key, bk_tools::background::background_sync_field(value, settings.at("backgroundSync"))?),
+            "backgroundSync" => {
+                let current = settings.at("backgroundSync");
+                let updated = bk_tools::background::background_sync_field(value, current)?;
+                // A general preference edit must not opt a local Mac app into unattended use.
+                if ["mail", "imessage"].iter().any(|source| updated.at("mac").at(source) == "allow" && current.at("mac").at(source) != "allow") {
+                    refuse!("Allow background reads in Botkins on this Mac, under Settings › MCP servers.");
+                }
+                next.put(&key, updated);
+            }
             "sourceRecordTypes" => next.put(&key, source_record_types_field(value, settings.at("sourceRecordTypes"))?),
             "timezones" => next.put(&key, bk_talk::time_location::timezones_field(Some(value), settings.at("timezones"))?.to_json()),
             "pricing" => next.put("pricing", pricing(value)?),

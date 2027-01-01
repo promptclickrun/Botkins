@@ -45,6 +45,7 @@ export function createWindows(options) {
     quick: null,
     dictation: null,
     tray: null,
+    sharing: null,
     hudTimer: null,
     pendingHold: [],
     panelOpen: new Set(),
@@ -336,7 +337,7 @@ export function createWindows(options) {
     const icon = mac ? image : image.resize({ width: 20, height: 20 });
     if (mac) icon.setTemplateImage(true);
     const tray = new Tray(icon);
-    tray.setToolTip(name);
+
     tray.on("click", showMain);
     state.tray = tray;
     syncTrayMenu();
@@ -344,8 +345,12 @@ export function createWindows(options) {
   /** The icon's menu, made again when the dock is turned on or off elsewhere. */
   function syncTrayMenu() {
     const on = facts().dock?.enabled === true;
+    const target = state.sharing;
+    state.tray?.setToolTip(target ? name + " • Calendar requests enabled" : name);
+    if (platform === "darwin") state.tray?.setTitle?.(target ? "Calendar" : "");
     state.tray?.setContextMenu(
       Menu.buildFromTemplate([
+        ...(target ? [{ label: "Pause Calendar requests", click: () => options.pauseSharing(target) }, { type: "separator" }] : []),
         { label: "Open " + name, click: showMain },
         { label: "Quick Chat", click: toggleQuick },
         ...(dock?.supported ? [{ label: "Show dock", type: "checkbox", checked: on, click: () => void dock.show(!on) }] : []),
@@ -358,7 +363,7 @@ export function createWindows(options) {
   function syncTray() {
     if (!ready()) return;
     const windowOpen = !!main() && main().isVisible();
-    if (facts().background?.keepRunning !== false || !windowOpen) ensureTray();
+    if (state.sharing || facts().background?.keepRunning !== false || !windowOpen) ensureTray();
     else if (state.tray) {
       state.tray.destroy();
       state.tray = null;
@@ -564,6 +569,11 @@ export function createWindows(options) {
     showHud,
     hideHud,
     holdEvent,
+    setSharing(target) {
+      state.sharing = target;
+      syncTray();
+      syncTrayMenu();
+    },
     syncTray,
     syncTrayMenu,
     ensureTray,
