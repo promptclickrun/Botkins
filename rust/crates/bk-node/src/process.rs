@@ -85,6 +85,9 @@ fn started_ms(started: i64) -> i64 {
 impl NodeHost {
     /// Whether node hosting may work now.
     pub(crate) fn available(&self) -> Result<()> {
+        if self.consent.as_ref().is_some_and(|consent| !(consent.connected)()) {
+            refuse!("Sharing ended.");
+        }
         let data = self.data.lock();
         if !data.enabled {
             refuse!("Node host mode is not enabled on this computer.");
@@ -215,7 +218,8 @@ impl NodeHost {
             }
         };
         let resolve = |value: &Value| self.resolve_exec_cwd(value);
-        let mut auto = self.allow_all();
+        // Local desktop sharing never inherits a general "allow all" preference.
+        let mut auto = self.consent.is_none() && self.allow_all();
         // Ending a watch asks nothing: a channel that is removed must not leave one running until someone answers.
         if operation == "channel.imessage.watch" && params.text("action") == Some("stop") {
             auto = true;
@@ -261,7 +265,14 @@ impl NodeHost {
             view.put("resourceId", row.at("resourceId").clone());
             view.put("resourceName", row.at("resourceName").clone());
             view.put("label", copy.label.clone());
-            let chosen = if row.yes("askSource") { self.ask_source(key, task, &view).await } else { self.ask_owner(&id, task, view).await };
+            let chosen = if self.consent.is_some() {
+                // The remote chat (even with "allow all") cannot consent for this desktop.
+                self.ask_here(task, &row, &view).await?
+            } else if row.yes("askSource") {
+                self.ask_source(key, task, &view).await
+            } else {
+                self.ask_owner(&id, task, view).await
+            };
             if task.is_stopped() {
                 return Ok(());
             }
@@ -323,8 +334,21 @@ impl NodeHost {
             );
         }
 
+        self.check_consent(&operation).await?;
+        if self.stopped(task) {
+            return Ok(());
+        }
         let mut exit_code = None;
-        let result = self.execute(key, task, &row, &operation, &params, &resolve, auto, action.is_some(), &mut exit_code).await?;
+        let executing = self.execute(key, task, &row, &operation, &params, &resolve, auto, action.is_some(), &mut exit_code);
+        let result = if self.consent.is_some() {
+            tokio::select! {
+                biased;
+                () = task.controller.cancelled() => return Ok(()),
+                answer = executing => answer?,
+            }
+        } else {
+            executing.await?
+        };
         let Some(result) = result else { return Ok(()) };
         if self.stopped(task) {
             return Ok(());
@@ -546,6 +570,8 @@ impl NodeHost {
             "node.notify" => {
                 if let Some(notifier) = self.adapters.notifier.clone() {
                     notifier.notify(&js::string(params.at("title")), &js::string(params.at("body"))).await?;
+                } else if self.consent.is_some() && !self.workspace()?.host.notify(params.clone()) {
+                    refuse!("Notifications are unavailable.");
                 }
                 ok(json!({"delivered": true, "title": params.at("title")}))
             }

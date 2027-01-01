@@ -63,6 +63,9 @@ pub fn open(
         changed: Box::new(move || {
             if let Some(ws) = shown.upgrade() {
                 ws.mark("profile");
+                if let Some(device) = ws.services.get::<crate::local_device::LocalDevice>() {
+                    device.schedule_refresh();
+                }
             }
         }),
         log: Box::new(|line| tracing::info!("{line}")),

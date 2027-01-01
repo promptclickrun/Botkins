@@ -75,6 +75,7 @@ import FlowsPage, { type FlowTarget } from "./Flows";
 import TasksPage, { type TasksTarget } from "./Tasks";
 import Usage from "./Usage";
 import { HostBanner, HostUnreachable } from "./RemoteHosts";
+import LocalDevice from "./LocalDevice";
 import BotForm from "./BotForm";
 import BotProfile, { type BotPlace } from "./BotProfile";
 import type { BotPageTarget } from "./access";
@@ -1845,6 +1846,7 @@ function App() {
       {splitMenu && menu}
       <main>
         {!hostDown && <HostBanner state={state} pairAgain={() => settings("Computers")} />}
+        {modal !== "settings" && <LocalDevice state={state} openProfile={() => settings("Profile")} />}
         {(hostRequests.length > 0 || hostDismissed.length > 0) && (
           <div className="shell-request">
             {hostRequests.length > 0 && <div className="shell-ask">

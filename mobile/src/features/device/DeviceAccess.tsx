@@ -14,7 +14,10 @@ import { BACKGROUND_SYNC } from "@/features/bots/proactive";
 import { connectionTrust, sourceTrust, TRUST_OPTIONS, trustSummary } from "@/features/tools/shared";
 import { setSourceLevel, useDevicePrefs } from "@/state/devicePrefs";
 import { useCapability, useHostCapability, useHostMember, useMember, usePart, useSettings } from "@/state/hooks";
-import { api, attempt } from "@/state/link";
+import { useApp } from "@/state/store";
+import { DesktopEnrollments } from "@/features/settings/DesktopEnrollments";
+import { settingsOnline, settingsTarget } from "@/features/settings/SettingsGate";
+import { attempt, callHost } from "@/state/link";
 import { ago } from "@/state/time";
 import { Group, IconTile, Label, Page, Row, Segmented, space, T, useTheme } from "@/ui";
 import { ALARM_CAPABILITY } from "../../../link-host/phone-alarms.mjs";
@@ -24,7 +27,7 @@ type On = Exclude<DeviceLevel, "off">;
 type Held = { access?: Access; refused?: boolean };
 
 const LEVEL_WORDS: Record<DeviceLevel, string> = { off: "Off", read: "Read", interact: "Interact" };
-const MAC_WORDS: Record<DeviceLevel, string> = { off: "Off. Turn it on in Botkins on your Mac", read: "Read", interact: "Read and interact" };
+const MAC_WORDS: Record<DeviceLevel, string> = { off: "Off. Turn it on in Botkins on your Mac", read: "Read only", interact: "Read and interact" };
 const PHONE_SOURCES = Platform.OS === "ios" ? SOURCES : SOURCES.filter((source) => source !== "music" && source !== "messages" && !isAppleSource(source));
 
 const usable = (access: Access | undefined) => access?.state === "granted" || access?.state === "limited" || access?.state === "asked";
@@ -42,7 +45,7 @@ function statusOf(source: DeviceSource, level: DeviceLevel, held: Held): string 
   if (access.state === "asked") return "Allowed in Health";
   if (access.state === "limited") return source === "photos" ? "Some photos" : source === "contacts" ? "Some contacts" : "Partly allowed";
   if (access.approximate) return "Approximate";
-  return undefined;
+  return access.state === "granted" ? "Ready on this phone" : undefined;
 }
 
 function SourceCard({ source, held, onHeld, homeV2 }: { source: DeviceSource; held: Held; onHeld: (source: DeviceSource, held: Held) => void; homeV2: boolean }) {
@@ -131,21 +134,42 @@ function MacTools() {
   const meta = usePart("meta");
   const bgSyncSupported = useCapability(BACKGROUND_SYNC);
   const member = useMember();
-  const canBgSync = !member && bgSyncSupported;
+  const optIn = useCapability("mac-background-opt-in-v1");
+  const online = useApp(settingsOnline);
+  const target = useApp(settingsTarget);
+  const pairing = useApp(state => state.pairings.find(item => item.serverId === target));
+  const canBgSync = bgSyncSupported && online;
   const [pendingBg, setPendingBg] = useState<Partial<Record<"imessage" | "mail", boolean>>>({});
-  if (!meta) return null;
+  if (!target || !meta || meta.serverId !== target || !pairing || pairing.member || member || !online) return null;
   if (meta.platform !== "darwin")
     return (
       <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs }}>
-        iMessage needs Botkins on a Mac
+        Mail and Messages on a Mac are unavailable through this host.
       </T>
     );
   const mac = settings?.macTools;
   if (!mac) return null;
-  const toggleBg = async (source: "imessage" | "mail", on: boolean) => {
-    setPendingBg((prev) => ({ ...prev, [source]: on }));
-    await attempt(api.setBackgroundSync("mac", source, on ? "allow" : "deny"));
+  const stop = async (source: "imessage" | "mail") => {
+    const current = useApp.getState();
+    const device = current.pairings.find(item => item.serverId === target);
+    if (!settingsOnline(current) || settingsTarget(current) !== target || current.parts.meta?.you?.kind === "member"
+      || !device || device.member || device.deviceId !== pairing.deviceId) return;
+    setPendingBg((prev) => ({ ...prev, [source]: false }));
+    await attempt(callHost(target, "setBackgroundSync", "mac", source, "deny"));
     setPendingBg(({ [source]: _, ...rest }) => rest);
+  };
+  const background = (source: "imessage" | "mail", label: string) => {
+    if (!canBgSync) return null;
+    const policy = settings.backgroundSync?.mac?.[source];
+    // Older hosts treated an unset policy as enabled. A phone can always narrow access.
+    const on = pendingBg[source] ?? (optIn ? policy === "allow" : policy !== "deny");
+    const title = label + " background reads";
+    if (!on) return <Row title={title} subtitle="Off. To allow reads, open Settings › MCP servers in Botkins on your Mac." subtitleLines={3} />;
+    return <Row title={title} subtitle="Bots may read during flows and upkeep. No live updates." subtitleLines={3}
+      toggled={on} onToggle={() => Alert.alert("Stop " + title + "?", "This stops background reads on " + meta.name + ". Access in chats stays unchanged.", [
+        { text: "Cancel", style: "cancel" },
+        { text: "Stop", style: "destructive", onPress: () => void stop(source) },
+      ])} />;
   };
   const imsgEnabled = !!mac.imessage && mac.imessage !== "off";
   const mailEnabled = !!mac.mail && mac.mail !== "off";
@@ -154,35 +178,19 @@ function MacTools() {
     <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm }}>
       <T variant="callout" weight="500">{"How bots treat " + label}</T>
       <Segmented options={TRUST_OPTIONS.filter(o => o.value !== "guide")} value={sourceTrust(trust[source]).mode}
-        onChange={(mode) => void attempt(api.setSourceRecordTypes("mac", source, connectionTrust(mode)))} />
+        onChange={(mode) => void attempt(callHost(target, "setSourceRecordTypes", "mac", source, connectionTrust(mode)))} />
       <T variant="footnote" color="muted">{trustSummary(trust[source])}</T>
     </View>
   );
   return (
     <View>
-      <Label>On your Mac</Label>
+      <Label>{"Mac tools on " + meta.name}</Label>
       <Group>
-        <Row leading={<IconTile icon={MessageCircle} size={32} />} title="iMessage" subtitle={MAC_WORDS[mac.imessage ?? "off"]} subtitleLines={2} />
-        {canBgSync && imsgEnabled && (
-          <Row
-            title="iMessage background sync"
-            subtitle="Bots can read this on their own, in flows and upkeep. Off: only in your chats."
-            subtitleLines={3}
-            toggled={pendingBg.imessage ?? (settings?.backgroundSync?.mac?.imessage !== "deny")}
-            onToggle={(on) => void toggleBg("imessage", on)}
-          />
-        )}
-        {imsgEnabled && trustControl("imessage", "iMessage")}
+        <Row leading={<IconTile icon={MessageCircle} size={32} />} title="Messages" subtitle={MAC_WORDS[mac.imessage ?? "off"]} subtitleLines={2} />
+        {imsgEnabled && background("imessage", "Messages")}
+        {imsgEnabled && trustControl("imessage", "Messages")}
         <Row leading={<IconTile icon={Mail} size={32} />} title="Mail" subtitle={MAC_WORDS[mac.mail ?? "off"]} subtitleLines={2} />
-        {canBgSync && mailEnabled && (
-          <Row
-            title="Mail background sync"
-            subtitle="Bots can read this on their own, in flows and upkeep. Off: only in your chats."
-            subtitleLines={3}
-            toggled={pendingBg.mail ?? (settings?.backgroundSync?.mac?.mail !== "deny")}
-            onToggle={(on) => void toggleBg("mail", on)}
-          />
-        )}
+        {mailEnabled && background("mail", "Mail")}
         {mailEnabled && trustControl("mail", "Mail")}
       </Group>
     </View>
@@ -281,7 +289,7 @@ export default function DeviceAccess() {
   const member = useHostMember() && !ownPhone;
 
   return (
-    <Page title="Device access" caption="Bots can use what you turn on here.">
+    <Page title="Device access" caption="Choose what bots may use on this phone. Review your computers separately.">
       {old && (
         <T variant="footnote" color="muted" style={{ paddingHorizontal: space.xs, marginTop: -space.md }}>
           Update Botkins on your computer
@@ -291,6 +299,8 @@ export default function DeviceAccess() {
       <Group>
         <Row title="AI sharing" subtitle="What AI providers can receive from this phone" value={sharing ? "Allowed" : "Off"} chevron onPress={() => router.push("/ai-sharing" as Href)} />
       </Group>
+      <DesktopEnrollments />
+      <Label>On this phone</Label>
       {PHONE_SOURCES.filter(source => {
         if (source === "homekit") return !member && policy && home && homeAvailable;
         if (source === "reminders") return !member && policy && reminders && remindersAvailable();
@@ -299,7 +309,7 @@ export default function DeviceAccess() {
         <SourceCard key={source} source={source} held={held[source] ?? {}} onHeld={onHeld} homeV2={homeV2} />
       ))}
       {!member && <AgentLimits appleHome={homeAvailable && home} homeV2={homeV2} reminders={Platform.OS === "ios" && reminders && remindersAvailable()} />}
-      <MacTools />
+      <MacTools key={meta?.serverId} />
       <Activity />
     </Page>
   );

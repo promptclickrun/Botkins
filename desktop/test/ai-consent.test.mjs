@@ -85,6 +85,10 @@ test("each system lists only what applies there, and looking asks for nothing", 
   assert.deepEqual(ids(await access("linux").status()), ["notifications unknown"]);
   assert.deepEqual(await access("linux", { notifications: false }).status(), [], "nothing to show: the step is skipped");
   assert.deepEqual(mac.asked, []);
+  assert.deepEqual(ids(await mac.status("screen")), ["accessibility ask", "screenRecording granted"]);
+  await assert.rejects(mac.request("fullDisk", "screen"));
+  assert.deepEqual(ids(await mac.request("accessibility", "screen")), ["accessibility granted", "screenRecording granted"]);
+  assert.deepEqual(mac.asked, ["accessibility"]);
 });
 
 test("a row asks for its own permission, and a refused one opens its settings page", async () => {

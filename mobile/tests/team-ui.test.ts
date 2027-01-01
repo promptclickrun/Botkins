@@ -9,7 +9,7 @@ import {
   readJoinResume,
   savedJoin,
 } from "../src/features/pair/joinLogic";
-import { memberActions, memberChoice } from "../src/features/settings/team/memberMenu";
+import { enrollmentOwner, enrollmentStillCurrent, memberActions, memberChoice } from "../src/features/settings/team/memberMenu";
 import { can, toggleRoleAction } from "../src/state/team";
 
 test("team permissions treat a later action as implying the first action", () => {
@@ -44,6 +44,24 @@ test("role toggles keep every permission gated by its first action", () => {
   const hidden = toggleRoleAction(more, "agents", "view", false);
   assert.deepEqual(hidden.agents, []);
   assert.deepEqual(toggleRoleAction({ today: ["view", "use"] }, "today", "use", false).today, ["view"]);
+});
+
+test("device enrollment checks the same owner pairing and named member after confirmation", () => {
+  const meta = { serverId: "host", you: { kind: "owner" as const }, capabilities: ["device-enrollment-v1"] };
+  const pairing = { serverId: "host", deviceId: "phone" };
+  assert.equal(enrollmentOwner("host", meta, [pairing]), "phone");
+  assert.equal(enrollmentOwner("other", meta, [pairing]), undefined);
+  assert.equal(enrollmentOwner("host", { ...meta, capabilities: [] }, [pairing]), undefined);
+  assert.equal(enrollmentOwner("host", { ...meta, you: { kind: "member", memberId: "sam", name: "Sam" } }, [pairing]), undefined);
+  assert.equal(enrollmentOwner("host", meta, [{ ...pairing, member: true }]), undefined);
+  const sam = { id: "sam", name: "Sam", joinedAt: 1 };
+  assert.ok(enrollmentStillCurrent([sam], sam, true));
+  assert.equal(enrollmentStillCurrent([], sam, true), false);
+  assert.equal(enrollmentStillCurrent([{ ...sam, joinedAt: 2 }], sam, true), false);
+  assert.equal(enrollmentStillCurrent([{ ...sam, name: "Pat" }], sam, true), false);
+  const enabled = { ...sam, canEnrollDevices: true };
+  assert.equal(enrollmentStillCurrent([enabled], sam, true), false);
+  assert.ok(enrollmentStillCurrent([enabled], enabled, false));
 });
 
 test("a member's hold menu offers Rename only when the computer can, with the group they are in checked", () => {

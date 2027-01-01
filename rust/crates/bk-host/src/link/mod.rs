@@ -89,6 +89,7 @@ pub struct Around {
     notices: OnceLock<Weak<Notices>>,
     sync: OnceLock<Weak<LinkSync>>,
     gate: OnceLock<Weak<Gate>>,
+    peers: OnceLock<Weak<PeerLink>>,
     proactive: Weak<Agent>,
     routines: Weak<Routines>,
     voice: OnceLock<Arc<dyn Hearing>>,
@@ -364,6 +365,9 @@ pub fn install(uses: Uses<'_>, registry: &mut Registry, slot: &OnceLock<Arc<Cred
     let (of_session, of_tab) = (screen.clone(), around.clone());
     gate.on_session_over(move |session, device| {
         of_session.session_ended(session);
+        if let Some(extras) = of_tab.extras() {
+            extras.device.end_desktop(session, device);
+        }
         // The view of a bot's browser is a device's, for as long as it has a session.
         if let (Some(browser), Some(link)) = (there(&of_tab.browser), of_tab.link())
             && !link.is_live(device)
@@ -390,6 +394,7 @@ pub fn install(uses: Uses<'_>, registry: &mut Registry, slot: &OnceLock<Arc<Cred
 
     // A trial keeps no sign-in: its file would have the key beside it.
     let profile = profile::open(ws, registry, &host, &fleet, keys.filter(|_| !trial))?;
+    let _ = around.peers.set(Arc::downgrade(&profile.peers));
     gate.set_teamwork(profile.peers.clone());
 
     let linked = Arc::new(Linked {
@@ -557,6 +562,7 @@ impl Linked {
                 self.host.audit_work(counts);
             }
             LinkEvent::Status | LinkEvent::Paired(_) => {
+                self.extras.device.prune_desktops();
                 for hear in self.on_phones.lock().iter() {
                     hear();
                 }

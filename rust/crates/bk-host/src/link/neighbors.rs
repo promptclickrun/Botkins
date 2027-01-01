@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use bk_base::{Error, Map, Result, Value, json};
 use bk_core::BoxFuture;
-use bk_linkhost::neighbors::{Neighbors, gadget_defaults};
+use bk_linkhost::neighbors::{DesktopRoute, Neighbors, gadget_defaults};
+use bk_teamwork::peers::Peers;
 
 use super::{Around, meta};
 
@@ -137,6 +138,28 @@ impl Neighbors for Rest {
 
     fn peer_status(&self) -> Value {
         self.0.gate().map(|gate| gate.edge.peers()).unwrap_or_default()
+    }
+
+    fn desktop_calendar_bots(&self, device: &str, person: &str) -> Vec<String> {
+        self.0.extras().map_or_else(Vec::new, |extras| extras.device.desktop_calendar_bots(device, person))
+    }
+
+    fn desktop_route(&self, pin: String) -> BoxFuture<DesktopRoute> {
+        let peers = super::there(&self.0.peers);
+        Box::pin(async move {
+            let Some(peers) = peers else { return DesktopRoute::Profile };
+            // Directory failures say nothing about direct connectivity or a need for relay.
+            let Ok(hosts) = peers.hosts(true).await else { return DesktopRoute::Profile };
+            // The directory supplies the only possible destination. Never use a caller's address.
+            let Some(host) = hosts.iter().find(|host| host.pin.as_deref() == Some(pin.as_str())) else {
+                return DesktopRoute::Profile;
+            };
+            let probe = bk_node::sharing::route_probe();
+            match peers.call(&host.server_id, "capabilities", probe, Some(&pin)).await {
+                Ok(Value::Bool(true)) => DesktopRoute::Ready,
+                _ => DesktopRoute::Unreachable,
+            }
+        })
     }
 
     /// The relay is brought in line with what is set whenever anything of the Link changed.

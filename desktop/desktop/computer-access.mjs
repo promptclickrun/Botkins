@@ -27,15 +27,16 @@ export function createComputerAccess({ platform, computerUse, dictation, mac, sy
     platform === "darwin" ? dictation()?.status?.()?.permissions?.microphone : platform === "win32" ? systemPreferences?.getMediaAccessStatus?.("microphone") : undefined;
 
   /** The rows for this system, in order: [{ id, state }]. Empty when nothing applies. */
-  async function status() {
+  async function status(scope) {
     const rows = [];
     if (platform === "darwin") {
-      const { permissions } = (await quiet(() => computerUse.status(), null)) ?? {};
+      const { permissions } = (await quiet(() => computerUse.status(scope), null)) ?? {};
       if (permissions) {
         rows.push({ id: "accessibility", state: permissions.accessibility ? "granted" : "ask" });
         rows.push({ id: "screenRecording", state: permissions.screenRecording ? "granted" : "ask" });
       }
     }
+    if (scope === "screen") return rows;
     const mic = await quiet(microphone, undefined);
     if (mic && mic !== "unsupported") rows.push({ id: "microphone", state: mic === "unknown" ? "ask" : MIC[mic] ?? "denied" });
     if (await quiet(() => notifications.supported(), false)) rows.push({ id: "notifications", state: "unknown" });
@@ -46,17 +47,17 @@ export function createComputerAccess({ platform, computerUse, dictation, mac, sy
   }
 
   /** A row's button: asks the system, or opens the settings page where the answer is changed. */
-  async function request(id) {
-    const row = (await status()).find((one) => one.id === id);
+  async function request(id, scope) {
+    const row = (await status(scope)).find((one) => one.id === id);
     if (!row) throw new Error("This computer doesn't use that permission.");
     if (id === "notifications") notifications.test();
-    else if (row.state === "granted") return status();
+    else if (row.state === "granted") return status(scope);
     else if (id === "accessibility" || id === "screenRecording") await computerUse.requestPermission(id);
     else if (id === "fullDisk") await mac.grant("fullDisk");
     else if (platform === "win32") await openExternal(WINDOWS_MIC);
     else if (row.state === "denied") await dictation().openPermissionSettings("microphone");
     else await dictation().requestPermission("microphone");
-    return status();
+    return status(scope);
   }
   return { status, request };
 }

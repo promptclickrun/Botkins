@@ -67,6 +67,10 @@ pub fn commands() -> Vec<(&'static str, Node)> {
                 ])),
                 ("members", Node::group("Members: the people who joined", vec![
                     ("list", Node::leaf("List the members, with their group, role and devices", "botkins team members list", team_members_list)),
+                    ("enrollment", Node::leaf("Allow or revoke enrollment of a member's own computers", "botkins team members enrollment <member> <on|off> [--yes]", team_members_enrollment)
+                        .options(vec![Opt::flag("yes", "Do not ask first")])
+                        .details("Use the full member name or id. Enrollment grants no tool access. Turning it off clears this member's desktop registrations. This asks first and needs --yes without a terminal.")
+                        .arguments(json!([{"name":"member","required":true},{"name":"on|off","required":true}]))),
                     ("move", Node::leaf("Put a member in another group", "botkins team members move <member> <group> [--yes]", team_members_move)
                         .options(vec![Opt::flag("yes", "Do not ask first")])
                         .details("The member has the role of the new group. When that role has more rights or more bots, the move gives the member more room: the command shows what is added and asks; with no terminal it needs --yes. A move to a role with less asks nothing.")
@@ -301,7 +305,7 @@ fn members_table(members: &Value) -> String {
                 safe(get(entry, "name")),
                 optional(get(entry, "group")),
                 optional(get(entry, "role")),
-                jsv::length(get(entry, "devices")).to_string(),
+                format!("{}{}", jsv::length(get(entry, "devices")), if yes(get(entry, "canEnrollDevices")) { " · May enroll" } else { "" }),
                 if yes(get(entry, "joinedAt")) { when(get(entry, "joinedAt")) } else { String::new() },
                 jsv::cell(get(entry, "id")),
             ]
@@ -894,6 +898,26 @@ fn team_requests_deny(context: &mut Context) -> Result<i32> {
 fn team_members_list(context: &mut Context) -> Result<i32> {
     let members = call(context, "team.members", vec![])?;
     context.print_with(&members, members_table);
+    Ok(Exit::OK)
+}
+
+fn team_members_enrollment(context: &mut Context) -> Result<i32> {
+    let (who, mode) = two(context, "Name the member, then choose on or off.")?;
+    let allow = match mode.as_str() {
+        "on" => true,
+        "off" => false,
+        _ => return Err(usage("Choose on or off.")),
+    };
+    let look = call(context, "team.look", vec![json!("enrollment"), json!(who)])?;
+    let name = safe(get(&look, "name"));
+    let id = get(&look, "id").cloned().unwrap_or(Value::Null);
+    context.err(&format!("{} ({})", name, safe(Some(&id))));
+    let question = if allow { "Allow this member to enroll their own computers?" } else { "Revoke enrollment and clear their desktop registrations?" };
+    if !confirm(context, question)? {
+        return Ok(Exit::FAILED);
+    }
+    let done = call(context, "team.setDeviceEnrollment", vec![id, json!(allow), json!({"agreed": true})])?;
+    context.print(&done, format!("Device enrollment for {name} is {mode}."));
     Ok(Exit::OK)
 }
 

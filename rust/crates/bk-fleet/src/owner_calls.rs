@@ -85,6 +85,7 @@ const SHARED: &[(&str, &str, &str)] = &[
 
 /// Window calls the other computer answers under the window's own name, owner only.
 const SAME_NAME: &[(&str, &str)] = &[
+    ("link.team.setDeviceEnrollment", "device-enrollment-v1"),
     ("hostResources", "host-resources-v1"),
     ("walletProfile", "wallet-profile-v1"),
     ("walletSaveProfile", "wallet-profile-v1"),

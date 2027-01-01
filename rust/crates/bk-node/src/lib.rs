@@ -14,3 +14,4 @@ pub mod messages;
 pub mod ports;
 pub mod process;
 pub mod screen;
+pub mod sharing;

@@ -50,6 +50,18 @@ fn same(a: &Value, b: &Value) -> bool {
     js::stringify(a) == js::stringify(b)
 }
 
+// Only the dedicated owner call can change this grant. A concurrent save of an older team
+// (a group edit or a change to a space, for example) must never restore a revoked grant.
+fn preserve_enrollment(current: &Value, next: &mut Value) {
+    if current.at("members") == next.at("members") {
+        return;
+    }
+    for member in next.list_mut("members") {
+        let allowed = member.text("id").and_then(|id| bk_base::json::by_id(current.list("members"), id)).is_some_and(|m| m.yes("canEnrollDevices"));
+        member.set("canEnrollDevices", allowed.then_some(true));
+    }
+}
+
 /// What the JavaScript throws as a plain `Error` is not one of its own sentences: a phone is told that it didn't work.
 fn plain(error: Error) -> Error {
     Error::system(error.message().to_owned())
@@ -115,15 +127,19 @@ impl LinkHost {
     }
 
     /// Keeps a new team without telling anyone, for a caller that tells them itself once it can.
-    pub(crate) fn set_team_quiet(&self, team: Value) -> Result<()> {
-        self.store.change(|data| data.team = Arc::new(team))
+    pub(crate) fn set_team_quiet(&self, mut team: Value) -> Result<()> {
+        self.store.change(|data| {
+            preserve_enrollment(&data.team, &mut team);
+            data.team = Arc::new(team);
+        })
     }
 
     /// Keeps what a caller changed of the team it read (`base`), on the team as it is now. The JavaScript host changes the team in one
     /// turn, from reading it to keeping it; here another call may have changed it in between, and a whole team put back would undo that
     /// change. What is kept is every field of `next` that differs from `base`, and every field `next` dropped.
-    pub(crate) fn set_team_from(&self, base: &Value, next: Value) -> Result<()> {
+    pub(crate) fn set_team_from(&self, base: &Value, mut next: Value) -> Result<()> {
         self.store.commit(|data| {
+            preserve_enrollment(&data.team, &mut next);
             if *data.team == *base {
                 data.team = Arc::new(next);
                 return Ok(());
@@ -693,6 +709,48 @@ impl LinkHost {
 
     // ── members ─────────────────────────────────────────────────────────────────────────────────
 
+    /// Grant or revoke enrollment without changing the member's role, pairing or any other person's devices.
+    fn set_device_enrollment(&self, call: &Call) -> Result<Value> {
+        if !call.caller.is_owner() {
+            refuse!("Only the owner can do that.");
+        }
+        let (Some(id), Some(allowed)) = (call.args.at(0).as_str().filter(|id| !id.is_empty()), call.args.at(1).as_bool()) else {
+            refuse!("Choose a member and turn device enrollment on or off.");
+        };
+        self.store.commit(|data| {
+            // Check the live pairing under the same lock as the grant. A device may have left
+            // the team or lost its owner pairing since the Link authorized this call.
+            if let Some(caller) = &call.caller.device
+                && !data.device(&caller.id).is_some_and(|device| !device.has("memberId") && matches!(device.text("kind"), Some("phone" | "desktop")))
+            {
+                refuse!("Only the owner's phone or computer can do that.");
+            }
+            if let Some(server) = call.args.0.get(2)
+                && server.as_str() != Some(&data.server_id)
+            {
+                refuse!("The selected computer changed. Choose the member again.");
+            }
+            let team = Arc::make_mut(&mut data.team);
+            let Some(member) = team.list_mut("members").iter_mut().find(|member| member.text("id") == Some(id)) else {
+                refuse!("That member is no longer on the team.");
+            };
+            let changed = member.yes("canEnrollDevices") != allowed;
+            member.set("canEnrollDevices", allowed.then_some(true));
+            if !allowed {
+                for device in data.devices.iter_mut().filter(|device| device.text("memberId") == Some(id)) {
+                    device.drop_field("desktopEnrollment");
+                }
+            }
+            if changed {
+                let action = if allowed { "Allowed device enrollment" } else { "Revoked device enrollment" };
+                append_event(team, OWNER, action, Some(id.into()));
+            }
+            Ok(())
+        })?;
+        self.team_changed();
+        Ok(self.team())
+    }
+
     pub fn move_member(&self, member: &Value, group: &Value) -> Result<Value> {
         let team = self.team_value();
         let Some(id) = team.list("members").iter().find(|item| item.at("id") == member).and_then(|item| item.text("id")).map(str::to_owned) else {
@@ -983,7 +1041,7 @@ impl LinkHost {
             })
             .collect();
         next.put("views", views);
-        self.store.change(|data| data.team = Arc::new(next))
+        self.set_team_quiet(next)
     }
 }
 
@@ -1028,6 +1086,8 @@ pub(crate) fn install(host: &Arc<LinkHost>, registry: &mut Registry) {
     registry.answer("link.team.rename", move |call| h.rename_team(call.args.at(0)));
     let h = host.clone();
     registry.answer("link.team.renameMember", move |call| h.rename_member(call.args.at(0), call.args.at(1)));
+    let h = host.clone();
+    registry.answer("link.team.setDeviceEnrollment", move |call| h.set_device_enrollment(call));
     let h = host.clone();
     registry.answer("link.team.inviteToChat", move |call| h.invite_to_chat(call.args.at(0), call.args.at(1), &the_caller(call)));
     let h = host.clone();

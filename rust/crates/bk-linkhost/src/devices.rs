@@ -15,6 +15,7 @@ use bk_team::relay_key::room_of;
 
 use crate::{
     host::{LinkEvent, LinkHost, Opening},
+    neighbors::DesktopRoute,
     store::SCREEN_MODES,
 };
 
@@ -673,8 +674,69 @@ fn text_of(call: &Call, index: usize) -> String {
     call.args.string(index)
 }
 
+async fn enrollment(host: &LinkHost, call: &Call) -> Result<Value> {
+    let Some(id) = asking(call) else { refuse!("Enroll from the paired desktop app.") };
+    let args = call.args.0.as_slice();
+    let management = match args {
+        [Value::String(op), Value::String(server)] if op == "list" => Some((server, None)),
+        [Value::String(op), Value::String(server), Value::String(target)] if op == "revoke" => Some((server, Some(target.as_str()))),
+        _ => None,
+    };
+    if let Some((server, revoke)) = management {
+        let (mut desktops, changed) = host.store.own_desktops(id, &call.caller.person, server, revoke)?;
+        if let Some(target) = revoke.filter(|_| changed) {
+            // Cancel pending requests and invalidate session-bound approvals. Keep the pairing.
+            host.edge().end_sessions(target);
+            host.changed();
+            host.emit(&LinkEvent::Status);
+        }
+        let live = host.live_devices();
+        for row in &mut desktops {
+            let device = row.text("id").unwrap_or_default();
+            let connected = live.contains(device);
+            if connected && row.yes("enrolled") && row.text("platform") == Some("darwin") {
+                let bots = host.neighbors().desktop_calendar_bots(device, &call.caller.person);
+                row.put("calendarBots", json!(bots));
+            }
+            row.put("connected", connected);
+        }
+        return Ok(Value::Array(desktops));
+    }
+    if let [Value::String(op), Value::String(pin)] = args
+        && op == "route"
+    {
+        let check = || -> Result<()> {
+            let status = host.store.desktop_enrollment(id, &call.caller.person, "status")?;
+            if !call.caller.is_owner() || status.yes("member") || !status.yes("enrolled") {
+                refuse!("Check the connection from an enrolled owner desktop.");
+            }
+            Ok(())
+        };
+        check()?;
+        if pin.len() != 64 || !pin.bytes().all(|b| b.is_ascii_hexdigit()) {
+            refuse!("Choose a paired computer.");
+        }
+        let route =
+            tokio::time::timeout(std::time::Duration::from_secs(7), host.neighbors().desktop_route(pin.clone())).await.unwrap_or(DesktopRoute::Unreachable);
+        check()?;
+        return Ok(json!({"route":route}));
+    }
+    let [Value::String(op)] = args else { refuse!("Choose status, enroll or disconnect.") };
+    let status = host.store.desktop_enrollment(id, &call.caller.person, op)?;
+    if op != "status" {
+        host.changed();
+        host.emit(&LinkEvent::Status);
+    }
+    Ok(status)
+}
+
 /// Registers the calls of paired devices and of Settings › Phone.
 pub(crate) fn install(host: &Arc<LinkHost>, registry: &mut Registry, managed: bool) {
+    let h = host.clone();
+    registry.call("link.device.enrollment", move |call| {
+        let h = h.clone();
+        async move { enrollment(&h, &call).await }
+    });
     let h = host.clone();
     registry.answer("link.devices.list", move |call| Ok(h.devices(asking(call))));
     let h = host.clone();

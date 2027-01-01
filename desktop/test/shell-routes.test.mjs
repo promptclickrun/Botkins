@@ -103,3 +103,11 @@ test("the three answers with audio get their bytes back, and others are left alo
   assert.deepEqual(decodeBytes("send", { audio: "AQID" }), { audio: "AQID" });
   assert.equal(decodeBytes("speak", null), null);
 });
+
+test("only the local main window gets the desktop enrollment control", () => {
+  for (const name of ["localDevice", "link.team.setDeviceEnrollment"]) {
+    assert.ok(names.includes(name));
+    for (const from of ["quick", "dictation", "dock", null]) assert.equal(allowed(from, name).ok, false);
+    assert.equal(allowed("main", name).ok, true);
+  }
+});

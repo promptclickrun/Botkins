@@ -59,6 +59,7 @@
       ],
       "extendInfo": {
         "NSLocalNetworkUsageDescription": "Botkins lets your phone find this computer on your network.",
+        "NSCalendarsWriteOnlyAccessUsageDescription": "Botkins adds events to your default calendar only after you approve each event on this Mac.",
         "NSMicrophoneUsageDescription": "Botkins uses the microphone when you dictate a message or talk with a bot in live voice.",
         "NSAppleEventsUsageDescription": "Botkins asks Messages and Mail to read and send for a bot, only when you have switched those tools on.",
         "NSBonjourServices": [

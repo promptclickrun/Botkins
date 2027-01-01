@@ -382,8 +382,22 @@ async fn background_sync_and_connector_scopes_only_narrow() {
     let routine_turn = turn_of(&world, "r1");
     let plain = Turn::new(&world.ws, Begin { chat_id: "c2".into(), run_id: "r2".into(), bot_id: "pip".into(), ..Begin::default() });
     let of = |turn: &Arc<Turn>, tool: &str| world.ws.policy().of(&world.ws, &world.ws.read(), turn, "pip", tool, None);
+    world.ws.write().settings_mut().put("macTools", json!({"mail":"read","imessage":"read"}));
+    assert_eq!(of(&routine_turn, "mail_search"), "denied", "background reads start off");
+    let remote = |setting: &str| {
+        world.ws.call(Call {
+            ws: world.ws.clone(),
+            method: "setBackgroundSync".into(),
+            args: Args(vec![json!("mac"), json!("mail"), json!(setting)]),
+            caller: Caller { person: "owner".into(), device: Some(bk_core::Device { id: "remote".into(), kind: "desktop".into() }) },
+            cancel: CancellationToken::new(),
+        })
+    };
+    assert!(remote("allow").await.is_err());
+    assert_eq!(of(&routine_turn, "mail_search"), "denied");
+    call(&world, "setBackgroundSync", vec![json!("mac"), json!("mail"), json!("allow")]).await.expect("local opt-in");
     assert_eq!(of(&routine_turn, "mail_search"), "deferred");
-    call(&world, "setBackgroundSync", vec![json!("mac"), json!("mail"), json!("deny")]).await.expect("set");
+    remote("deny").await.expect("a paired owner can still stop access");
     assert_eq!(of(&routine_turn, "mail_search"), "denied", "a background turn");
     assert_eq!(of(&plain, "mail_search"), "deferred", "a chat the person is in");
     call(&world, "setRoutineToolScope", vec![json!("s1"), json!("wiki"), json!("read")]).await.expect("set");

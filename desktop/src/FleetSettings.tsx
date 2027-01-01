@@ -8,6 +8,7 @@ import { EmptyRow, Group, Row, SwitchRow, ValueRow, errorText } from "./Settings
 import { SettingsLink } from "./SettingsNavigation";
 import type { SectionId } from "./settingsLayout";
 import { ComputersAndTeams } from "./RemoteHosts";
+import LocalDevice from "./LocalDevice";
 import { useMenu } from "./Pages";
 import { plural } from "./wikiModel";
 import "./fleet.css";
@@ -139,6 +140,7 @@ export default function FleetSettings({ state, initialJoin, openPage }: { state:
           </Group>
         )}
       </div>
+      <LocalDevice state={state} settings openProfile={() => openPage("profile")} />
       <ComputersAndTeams
         state={state}
         menu={menu}

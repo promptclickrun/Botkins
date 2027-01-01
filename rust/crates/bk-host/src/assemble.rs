@@ -755,6 +755,9 @@ pub fn assemble(dir: &Path, setting: Setting) -> Result<Assembly> {
         },
     );
     mac_reads.connect(&mac.mac);
+    if !ws.host.headless() {
+        crate::local_device::install(&ws, &mut registry, &linked, &node, &mac.mac);
+    }
     let places = routines.geofences.clone();
     let location = bk_integration::location::Location {
         engine: Arc::downgrade(&engine),

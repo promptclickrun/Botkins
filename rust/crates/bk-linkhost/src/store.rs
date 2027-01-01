@@ -377,6 +377,87 @@ impl LinkStore {
         self.commit(|data| push_device(data, new))
     }
 
+    /// Only a phone paired to this person may list or revoke their own desktop registrations.
+    /// Recheck both identities and the host under the same lock as the change.
+    pub(crate) fn own_desktops(&self, phone: &str, person: &str, server: &str, revoke: Option<&str>) -> Result<(Vec<Value>, bool)> {
+        let member = (person != bk_core::OWNER).then_some(person);
+        let own = |device: &Map| device.text("kind") == Some("desktop") && device.filled("memberId") == member;
+        let verify = |data: &LinkData| -> Result<()> {
+            if data.server_id != server
+                || data.locked.is_some()
+                || !data.device(phone).is_some_and(|d| d.text("kind") == Some("phone") && d.filled("memberId") == member)
+                || member.is_some_and(|me| roles::role_of_member(&data.team, me).is_none())
+            {
+                refuse!("Reconnect your phone to the selected computer.");
+            }
+            Ok(())
+        };
+        let list = |data: &LinkData| -> Vec<Value> {
+            let allowed = member.is_none_or(|me| roles::can_enroll_devices(&data.team, me));
+            data.devices
+                .iter()
+                .filter(|row| own(row))
+                .map(|row| {
+                    let mut shown = json!({"id":row.at("id"),"name":row.at("name"),"platform":row.at("platform"),
+                    "enrolled":allowed && row.yes("desktopEnrollment")});
+                    if let Some(at) = row.at("lastSeenAt").as_i64() {
+                        shown.put("lastSeenAt", at);
+                    }
+                    shown
+                })
+                .collect()
+        };
+        let Some(target) = revoke else {
+            return self.read(|data| {
+                verify(data)?;
+                Ok((list(data), false))
+            });
+        };
+        self.apply(|data| {
+            verify(data)?;
+            let Some(row) = data.device_mut(target).filter(|row| own(row)) else {
+                refuse!("Choose one of your paired desktops.");
+            };
+            let changed = row.yes("desktopEnrollment");
+            row.drop_field("desktopEnrollment");
+            Ok(((list(data), changed), changed))
+        })
+    }
+
+    /// Register only the paired desktop that made the call. This flag never grants access
+    /// to tools. Check the current membership and the device together, including on retries.
+    pub(crate) fn desktop_enrollment(&self, id: &str, person: &str, op: &str) -> Result<Value> {
+        let check = |data: &LinkData| -> Result<_> {
+            let Some(device) = data.device(id).filter(|device| device.text("kind") == Some("desktop")) else {
+                refuse!("Enroll from the paired desktop app.");
+            };
+            let member = device.filled("memberId");
+            if member.unwrap_or(bk_core::OWNER) != person || member.is_some_and(|id| roles::role_of_member(&data.team, id).is_none()) {
+                refuse!("This device is no longer on the team.");
+            }
+            let allowed = member.is_none_or(|id| roles::can_enroll_devices(&data.team, id));
+            Ok((allowed, member.is_some(), device.yes("desktopEnrollment")))
+        };
+        let status = |allowed: bool, member: bool, enrolled: bool| json!({"allowed": allowed, "member": member, "enrolled": allowed && enrolled});
+        if op == "status" {
+            let (allowed, member, enrolled) = self.read(check)?;
+            return Ok(status(allowed, member, enrolled));
+        }
+        self.apply(|data| {
+            let (allowed, member, before) = check(data)?;
+            let enroll = match op {
+                "enroll" if !allowed => refuse!("Ask the owner to allow device enrollment for your account."),
+                "enroll" => true,
+                "disconnect" => false,
+                _ => refuse!("Choose status, enroll or disconnect."),
+            };
+            if let Some(device) = data.device_mut(id) {
+                device.set("desktopEnrollment", enroll.then_some(true));
+            }
+            Ok((status(allowed, member, enroll), before != enroll))
+        })
+    }
+
     /// Changes one device. False when there is no such device.
     pub fn change_device(&self, id: &str, change: impl FnOnce(&mut Map)) -> Result<bool> {
         self.apply(|data| {

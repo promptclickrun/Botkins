@@ -130,12 +130,12 @@ pub fn mcp_server_background_sync(server: &Value) -> &'static str {
 
 /// Whether a Mac source ("imessage" or "mail") may be read in the background.
 pub fn is_mac_source_allowed_in_background(settings: &Value, source: &str) -> bool {
-    settings.at("backgroundSync").at("mac").at(source) != "deny"
+    BACKGROUND_SYNC_MAC_SOURCES.contains(&source) && settings.at("backgroundSync").at("mac").text(source) == Some("allow")
 }
 
 /// "allow" or "deny" for a Mac source.
 pub fn mac_source_background_sync(settings: &Value, source: &str) -> &'static str {
-    if settings.at("backgroundSync").at("mac").at(source) == "deny" { "deny" } else { "allow" }
+    if is_mac_source_allowed_in_background(settings, source) { "allow" } else { "deny" }
 }
 
 fn same_url(url: &Value) -> bool {

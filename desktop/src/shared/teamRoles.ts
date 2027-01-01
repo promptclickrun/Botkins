@@ -49,6 +49,18 @@ const special: Partial<Record<Scope, Record<string, string>>> = {
 };
 export const actionLabel = (scope: Scope, action: string) => special[scope]?.[action] ?? names[action] ?? action;
 export const ownerOnly = "Only the owner can manage the team, accounts, credentials, devices, channels, payments and computer access.";
+export const deviceEnrollmentLabel = "May enroll own computers";
+export function deviceEnrollmentPrompt(name: string, allow: boolean) {
+  return allow ? {
+    title: "Allow " + name + " to enroll computers?",
+    body: "They can register their own computers. On a supported Mac, they can let bots in their role request Calendar events in private chats. They approve each addition. No other tools or role changes are included.",
+    confirm: "Allow",
+  } : {
+    title: "Revoke enrollment for " + name + "?",
+    body: "This clears their desktop enrollments and stops new Calendar requests. They can still sign in and use the team.",
+    confirm: "Revoke",
+  };
+}
 export const roleScopes = (extended: boolean, spaces = true) =>
   (Object.keys(SCOPE_ACTIONS) as Scope[])
     .filter((id) => extended || ["agents", "today", "skills", "mcp", "plugins", "settings"].includes(id))

@@ -1498,6 +1498,7 @@ dependencies = [
  "bk-core",
  "bk-state",
  "bk-talk",
+ "cc",
  "jiff",
  "parking_lot",
  "regex",

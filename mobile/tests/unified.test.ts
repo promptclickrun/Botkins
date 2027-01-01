@@ -1471,3 +1471,16 @@ test("a task another computer's turn handed over is found, with its chat, and it
   assert.equal(isStepCoveredByRail(run.steps![0], { ...run, taskHandoffs: [run.taskHandoffs![1]] }), false, "another task's");
   assert.equal(isStepCoveredByRail(step, turn), true, "one computer alone");
 });
+
+test("desktop enrollment and team grants stay on the reviewed Settings host", () => {
+  const ctx = { primaryId: "one", settingsHostId: "two", poolIds: ["one", "two"] };
+  for (const [method, args] of [
+    ["link.device.enrollment", ["list", "two"]],
+    ["link.device.enrollment", ["revoke", "two", "rh~one~opaque"]],
+    ["link.team.setDeviceEnrollment", ["member", true, "two"]],
+  ] as const) {
+    assert.deepEqual(routeMobileCall(method, [...args], ctx), { kind: "single", hostId: "two", args });
+    assert.equal(routeMobileCall(method, [...args], { ...ctx, settingsHostId: "one" }).kind, "unavailable");
+    assert.equal(routeMobileCall(method, [...args], { ...ctx, poolIds: ["one"] }).kind, "unavailable");
+  }
+});
