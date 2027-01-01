@@ -129,6 +129,16 @@ jobs:
               if [ -f "$file" ]; then printf '%s\0' "$file"; fi
             done
           done | xargs -0 -P 4 -n 1 sh -c 'for file in "$@"; do (cd "$(dirname "$file")/.." && node "tests/$(basename "$file")") > "$file.log" 2>&1 || { echo "::warning::$file failed, its answers stay as recorded"; tail -n 5 "$file.log"; }; rm -f "$file.log"; done' _
+          # Keep platform-specific answers from the generators. These seven fixtures instead
+          # specify Rust's enrollment routes and opt-in Mac reads, which the retired host lacks.
+          git restore --source=HEAD -- \
+            crates/bk-control/tests/golden/coverage-keys.json \
+            crates/bk-fleet/tests/golden/tables.json \
+            crates/bk-fleet/tests/golden/view.json \
+            crates/bk-mac/tests/golden/mac_tools.json \
+            crates/bk-memory-import/tests/golden/scenes.json \
+            crates/bk-tools/tests/golden/background.json \
+            crates/bk-tools/tests/golden/workspace.json
           git status --short | wc -l
       - name: Build
         # Build the executables other crates meet, not a duplicate build of every test crate.

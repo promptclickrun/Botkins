@@ -49,7 +49,8 @@ fn alone(name: &str, run: impl FnOnce(&Path)) {
             .env("HTTPS_PROXY", "http://127.0.0.1:9")
             .env("HTTP_PROXY", "http://127.0.0.1:9")
             .env("NO_PROXY", if name.starts_with("local_device_") { "127.0.0.1" } else { "" })
-            .envs(std::env::vars_os().filter(|(key, _)| key == "SystemRoot"))
+            // Winsock needs SystemRoot even when the runner spells it SYSTEMROOT.
+            .envs(std::env::vars_os().filter(|(key, _)| key.eq_ignore_ascii_case("SystemRoot")))
             .status()
             .unwrap();
         assert!(status.success());
