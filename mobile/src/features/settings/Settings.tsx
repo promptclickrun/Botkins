@@ -25,6 +25,7 @@ import { useApp } from "@/state/store";
 import { Button, Group, IconButton, Label, LiquidSearchField, Page, Row, space, T, useShape, useTheme } from "@/ui";
 import { changeAppearance } from "./changes";
 import { ComputerInUse } from "./ComputerInUse";
+import { DesktopEnrollments } from "./DesktopEnrollments";
 import { type Destination, destinations, directory, hrefOf, settingsResults } from "./directory";
 import { fleetSummary } from "./fleet";
 import { OMP_MIGRATED_NOTICE } from "../../../../desktop/src/shared/harness";
@@ -212,5 +213,7 @@ export function SettingsDevices() {
   const geo = useGeofencePrefs();
   const settings = useSettings();
   const access = useSettingsAccess();
-  return <Hub id="devices" summaries={{ computers: devices, location: locationSettingSummary(geo, access.owner ? settings?.timezones?.home : null) }} />;
+  return <Hub id="devices" summaries={{ computers: devices, location: locationSettingSummary(geo, access.owner ? settings?.timezones?.home : null) }}>
+    <DesktopEnrollments />
+  </Hub>;
 }

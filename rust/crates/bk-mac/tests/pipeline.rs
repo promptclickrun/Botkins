@@ -38,6 +38,24 @@ async fn the_tools_offered_follow_each_tools_level_and_nothing_when_both_are_off
 }
 
 #[tokio::test]
+async fn mac_background_reads_need_opt_in_per_app_and_stop_on_revocation() {
+    use bk_base::JsonMut;
+    let world = common::world_with(&levels("interact", "interact"), "darwin", &[], SIP_ON, |_, _, run| {
+        run.extra.put("inbox", json!({"unattended":true}));
+    });
+    assert!(names(&world).is_empty());
+    world.ws.write().settings_mut().put("backgroundSync", json!({"mac":{"mail":"allow"}}));
+    assert_eq!(names(&world), texts(&MAIL_READ));
+    let stale = world.tools();
+    world.ws.write().settings_mut().object_mut("backgroundSync").object_mut("mac").put("imessage", "allow");
+    world.mac.mac.set(&world.ws, &json!("mail"), &json!("off"), || {}).await.unwrap();
+    world.mac.mac.set(&world.ws, &json!("mail"), &json!("read"), || {}).await.unwrap();
+    assert_eq!(names(&world), texts(&READ));
+    assert!(world.call_in(&stale, "mail_mailboxes", json!({})).await.unwrap_err().contains("background"));
+    assert!(world.rec.calls.lock().is_empty());
+}
+
+#[tokio::test]
 async fn a_tool_that_is_not_on_a_mac_gets_nothing_whatever_was_saved() {
     for platform in ["linux", "win32", "headless"] {
         let world = world(&levels("interact", "interact"), platform, &[], SIP_ON);

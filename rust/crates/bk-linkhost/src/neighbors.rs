@@ -111,6 +111,10 @@ pub trait Neighbors: Send + Sync {
     fn peer_status(&self) -> Value {
         Value::Null
     }
+    /// Active Calendar choices for a desktop already verified to belong to this person.
+    fn desktop_calendar_bots(&self, _device: &str, _person: &str) -> Vec<String> {
+        Vec::new()
+    }
     /// Ask one pinned peer for reachability only. Keep the owner's directory on this host.
     fn desktop_route(&self, _pin: String) -> BoxFuture<DesktopRoute> {
         Box::pin(async { DesktopRoute::Profile })

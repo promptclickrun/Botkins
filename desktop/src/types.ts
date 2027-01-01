@@ -3326,8 +3326,8 @@ declare global {
       dockLeave(): Promise<void>;
       /** Shows the main window, on a chat or on a page of Settings. */
       dockOpenInBotkins(chatId?: string, settings?: string): Promise<void>;
-      computerAccess(): Promise<ComputerAccess[]>;
-      requestComputerAccess(id: ComputerAccess["id"]): Promise<ComputerAccess[]>;
+      computerAccess(scope?: "screen"): Promise<ComputerAccess[]>;
+      requestComputerAccess(id: ComputerAccess["id"], scope?: "screen"): Promise<ComputerAccess[]>;
       /** Only this window can choose tools for each bot on the selected host. */
       localDevice(input: {
         hostId: string;
@@ -3560,8 +3560,9 @@ export type ComputerAccess = {
   state: "granted" | "ask" | "denied" | "unknown";
 };
 
-export type LocalDeviceScope = "screen" | "input" | "notify" | "imessage" | "calendarCreate";
+export type LocalDeviceScope = "screen" | "input" | "notify" | "calendarCreate";
 export type LocalDeviceStatus = {
+  thisMac: boolean;
   revision: number;
   allowed: boolean;
   enrolled: boolean;

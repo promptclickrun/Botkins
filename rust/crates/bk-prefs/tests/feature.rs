@@ -128,6 +128,11 @@ async fn preferences_change_the_state_and_reach_the_neighbours() {
     w.ask("setPreferences", vec![json!({"computerUse": true})]).await.expect("saved");
     assert_eq!(w.ws.read().settings().at("computerUse"), &json!(true));
     assert!(w.spy.saw("computer_use"));
+    for source in ["mail", "imessage"] {
+        let sync = |choice: &str| vec![json!({"backgroundSync":{"mac":{source:choice}}})];
+        assert!(w.ask("setPreferences", sync("allow")).await.is_err());
+        w.ask("setPreferences", sync("deny")).await.expect("can withdraw background reads");
+    }
     w.ask("setPreferences", vec![json!({"deviceSimulators": false, "repliesMax": 3})]).await.expect("saved");
     assert!(w.spy.saw("simulators") && w.spy.saw("replies"));
     w.ask("setPreferences", vec![json!({"appearance": {"theme": "dark"}})]).await.expect("saved");

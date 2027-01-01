@@ -73,10 +73,7 @@ impl WatchSink for Sink {
 
     fn ended(&self) {
         if let Some(host) = self.host.upgrade() {
-            let mut watchers = host.watchers.lock();
-            if watchers.get(&self.connection).is_some_and(|held| Arc::ptr_eq(held, &self.watcher)) {
-                watchers.remove(&self.connection);
-            }
+            host.watchers.lock().remove(&self.connection);
         }
     }
 }
@@ -224,13 +221,8 @@ impl NodeHost {
         // Local desktop sharing never inherits a general "allow all" preference.
         let mut auto = self.consent.is_none() && self.allow_all();
         // Ending a watch asks nothing: a channel that is removed must not leave one running until someone answers.
-        if operation == "channel.imessage.watch" {
-            let polling = self.consent.is_some()
-                && params.text("action") == Some("poll")
-                && self.watchers.lock().contains_key(params.text("connectionId").unwrap_or_default());
-            if params.text("action") == Some("stop") || polling {
-                auto = true;
-            }
+        if operation == "channel.imessage.watch" && params.text("action") == Some("stop") {
+            auto = true;
         }
         if operation == "system.run" {
             let prepared = prepare_exec_request(&params, Some(&resolve))?;
@@ -348,7 +340,7 @@ impl NodeHost {
         }
         let mut exit_code = None;
         let executing = self.execute(key, task, &row, &operation, &params, &resolve, auto, action.is_some(), &mut exit_code);
-        let result = if self.consent.is_some() && operation != "channel.imessage.watch" {
+        let result = if self.consent.is_some() {
             tokio::select! {
                 biased;
                 () = task.controller.cancelled() => return Ok(()),
@@ -583,7 +575,7 @@ impl NodeHost {
                 }
                 ok(json!({"delivered": true, "title": params.at("title")}))
             }
-            "channel.imessage.watch" => self.imessage_watch(params, asked).await.map(Some),
+            "channel.imessage.watch" => self.imessage_watch(params).await.map(Some),
             "channel.imessage.send" => self.imessage_send(params).await.map(Some),
             "channel.imessage.presence" => self.imessage_presence(params).await.map(Some),
             _ => refuse!("Unsupported node operation."),
@@ -597,7 +589,7 @@ impl NodeHost {
         self.adapters.messages.clone().ok_or_else(|| Error::new("iMessage channel operations are only available on a Mac node host."))
     }
 
-    async fn imessage_watch(self: &Arc<Self>, params: &Value, asked: bool) -> Result<Value> {
+    async fn imessage_watch(self: &Arc<Self>, params: &Value) -> Result<Value> {
         let messages = self.imessage_allowed()?;
         let node_name = self.node_name();
         let connection = js::string(params.at("connectionId"));
@@ -613,9 +605,6 @@ impl NodeHost {
         let watcher = match held {
             Some(watcher) => watcher,
             None => {
-                if self.consent.is_some() && !asked {
-                    refuse!("Approve a new iMessage connection on this Mac.");
-                }
                 // The numbers go on from the clock, so a watch that started again counts past what the channel read before.
                 let first = WatchState { seq: now_ms() as u64, ..WatchState::default() };
                 let watcher = Arc::new(Watcher { inner: first.into(), handle: Default::default() });
@@ -623,14 +612,7 @@ impl NodeHost {
                     Arc::new(Sink { watcher: watcher.clone(), host: Arc::downgrade(self), connection: connection.clone(), node_name: node_name.clone() });
                 let handle = messages.start_watch(&connection, &node_name, sink).await?;
                 *watcher.handle.lock() = Some(handle);
-                let previous = self.watchers.lock().insert(connection.clone(), watcher.clone());
-                if let Some(old) = previous.and_then(|watcher| watcher.handle.lock().take()) {
-                    old.stop();
-                }
-                if self.consent.is_some() && self.available().is_err() {
-                    self.stop_watchers();
-                    refuse!("Sharing ended.");
-                }
+                self.watchers.lock().insert(connection.clone(), watcher.clone());
                 watcher
             }
         };

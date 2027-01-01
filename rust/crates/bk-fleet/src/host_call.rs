@@ -958,7 +958,7 @@ impl BoundHost {
         let member = match you.text("kind") {
             Some("owner") if !host.member => None,
             Some("member")
-                if host.member && me.yes("canEnrollDevices") && you.filled("memberId") == me.filled("memberId") && roles::can_share_desktop(role) =>
+                if host.member && me.yes("canEnrollDevices") && you.filled("memberId") == me.filled("memberId") && roles::can_use_private_device(role) =>
             {
                 Some(you.filled("memberId")?.to_owned())
             }

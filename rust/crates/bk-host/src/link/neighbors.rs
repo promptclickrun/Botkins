@@ -140,6 +140,10 @@ impl Neighbors for Rest {
         self.0.gate().map(|gate| gate.edge.peers()).unwrap_or_default()
     }
 
+    fn desktop_calendar_bots(&self, device: &str, person: &str) -> Vec<String> {
+        self.0.extras().map_or_else(Vec::new, |extras| extras.device.desktop_calendar_bots(device, person))
+    }
+
     fn desktop_route(&self, pin: String) -> BoxFuture<DesktopRoute> {
         let peers = super::there(&self.0.peers);
         Box::pin(async move {

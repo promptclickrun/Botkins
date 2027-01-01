@@ -20,7 +20,6 @@ const tools: Record<LocalDeviceScope, { label: string; help: string; permission?
   input: { label: "Mouse and keyboard", help: "Click and type on this computer.", permission: "accessibility" },
   notify: { label: "Notifications", help: "Show notifications on this computer." },
   calendarCreate: { label: "Calendar", help: "Add events to your default calendar after you approve each one. No reading or editing existing events." },
-  imessage: { label: "iMessage", help: "With your approval here, an existing channel can watch incoming messages and send replies.", permission: "fullDisk" },
 };
 
 export default function LocalDevice({ state, settings = false, openProfile }: { state: State; settings?: boolean; openProfile: () => void }) {
@@ -177,7 +176,7 @@ function Enrollment({ state, host, selection, settings, member, openProfile }: {
       </>}>
         <div className="device-setup">
           <Group footer={active ? "Sharing continues in the background until you pause, switch computers or quit Botkins."
-            : isMember ? calendarAvailable ? "Only bots you choose can ask to add events from your private chats. Other tools require the same owner profile."
+            : isMember ? calendarAvailable ? "Choose which bots can ask to add events in your private chats. This connection supports Calendar only."
               : (enrolled && status?.calendarReason) || "You can register this computer. Adding events requires Calendar support on macOS 14 or later."
             : "Choose tools separately for each bot. All tools start off."}>
             <ValueRow label={state.remote?.localName || "This computer"} help={message} value={
@@ -186,10 +185,10 @@ function Enrollment({ state, host, selection, settings, member, openProfile }: {
             } />
           </Group>
           {error && <p className="set-status error-text" role="alert">{error}</p>}
-          {!enrolled && allowed && <p className="set-status">Enrollment registers this device with {host.name}. It shares no tools.</p>}
+          {!enrolled && allowed && <p className="set-status">Enrollment registers this device with {host.name}. You decide here which bots can use each tool. All tools start off.</p>}
           {status && enrolled && online && (reviewNeeded || (!isMember && (status.reason || status.routeReady))) && (
-            <Group footer={!reviewNeeded && calendarAvailable && status.reason ? "Calendar works without this return connection." : undefined}>
-              <ValueRow label={reviewNeeded ? "AI sharing" : "Connection to " + host.name}
+            <Group footer={!reviewNeeded && calendarAvailable && status.reason ? "Calendar uses the signed-in connection and works independently." : undefined}>
+              <ValueRow label={reviewNeeded ? "AI sharing" : "Return connection for screen, input and notifications"}
                 help={reviewNeeded ? "Review what your AI providers can receive before sharing tools." : status.reason || "The host can reach this computer."} value={
                 status.nextStep === "profile" ? <button type="button" className="set-button" disabled={busy} onClick={() => { setOpen(false); openProfile(); }}>Open Profile</button>
                 : reviewNeeded ? <button type="button" className="set-button" aria-expanded={reviewAI} disabled={busy} onClick={() => setReviewAI(!reviewAI)}>Review AI sharing</button>
@@ -209,6 +208,12 @@ function Enrollment({ state, host, selection, settings, member, openProfile }: {
           {status && (configured || (enrolled && (!isMember || calendarAvailable))) && (
             <Tools host={host} state={state} status={status} member={isMember} calendarUpdate={calendarUpdate} ask={dialogs.ask} busy={busy}
               canAdd={!busy && online && !!allowed && !error && !status.paused && !reviewNeeded} run={run} />
+          )}
+          {enrolled && status?.thisMac && (
+            <Group title={"Mac apps from " + host.name} footer="Enrollment leaves these apps private. Their local settings and phone drafts are separate.">
+              <ValueRow label="Mail" help="No access to email or updates about new or changed mail." value="Unavailable" />
+              <ValueRow label="Messages" help="No access to conversations, sending or new-message alerts." value="Unavailable" />
+            </Group>
           )}
           <button className="set-link" type="button" disabled={busy} onClick={() => void run({ op: "status", checkRoute: true })}>{busy ? "Checking…" : "Check again"}</button>
         </div>
@@ -233,7 +238,7 @@ function Tools({ host, state, status, member, calendarUpdate, busy, canAdd, run,
     setChecking(true);
     setProblem("");
     try {
-      const [{ platform }, rows] = await Promise.all([api.appInfo(), permission ? api.requestComputerAccess(permission) : api.computerAccess()]);
+      const [{ platform }, rows] = await Promise.all([api.appInfo(), permission ? api.requestComputerAccess(permission, "screen") : api.computerAccess("screen")]);
       if (check.current === token) { setPlatform(platform); setAccess(rows); }
     } catch (e) {
       if (check.current === token) { setAccess([]); setProblem(errorText(e)); }
@@ -303,7 +308,7 @@ function Tools({ host, state, status, member, calendarUpdate, busy, canAdd, run,
         const action = row && accessButton(row.id, row.state);
         const blocked = calendar && status.calendarReason ? status.calendarReason
           : calendar && (!offered || !status.calendarAccess || status.calendarAccess === "unavailable") ? "Requires macOS 14 or later and Calendar support."
-          : !offered ? (scope === "imessage" && mac ? "Requires the imsg helper and channel support on this Mac." : "Unavailable on this computer.")
+          : !offered ? "Unavailable on this computer."
           : needsScreen ? "Share screen images first." : "";
         const name = permission && ACCESS_WORDS[permission].name;
         return <ValueRow key={scope} label={label} help={<>

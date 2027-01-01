@@ -70,7 +70,9 @@ const LINK: &[(&str, &[&str])] = &[
     ("activity-bots-v1", &["link.push.activity"]),
     ("activity-all-v1", &["link.push.activity"]),
     ("member-rename-v1", &["link.team.renameMember"]),
+    ("mac-background-opt-in-v1", &["setBackgroundSync"]),
     ("desktop-calendar-create-v1", &["link.device.enrollment", "link.device.sources", "link.device.answer"]),
+    ("desktop-enrollment-management-v1", &["link.device.enrollment"]),
     ("device-enrollment-v1", &["link.team.setDeviceEnrollment", "link.device.enrollment"]),
     ("host-rename-v1", &["link.host.rename"]),
     ("profile-v1", &["link.profile.bind"]),
@@ -225,8 +227,10 @@ mod tests {
             "card-dismiss-v1",
             "channel-own-account-v1",
             "channel-webhook-check-v1",
+            "desktop-enrollment-management-v1",
             "device-enrollment-v1",
             "desktop-calendar-create-v1",
+            "mac-background-opt-in-v1",
         ];
         assert!(only.iter().all(|name| ours.contains(name)));
         let ours: Vec<&str> = ours.into_iter().filter(|name| !only.contains(name)).collect();

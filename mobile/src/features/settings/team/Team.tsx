@@ -10,9 +10,9 @@ import { api, attempt } from "@/state/link";
 import { ago } from "@/state/time";
 import { Badge, Button, Dot, EmptyState, Group, haptic, HoldMenu, IconButton, IconTile, Label, Loading, Page, QrCode, Row, Segmented, space, T, useTextPrompt, useTheme } from "@/ui";
 import { accessRows, deviceEnrollmentLabel, deviceEnrollmentPrompt, ownerOnly, roleSummary } from "@/state/team";
-import { useApp } from "@/state/store";
+import { showToast, useApp } from "@/state/store";
 import { settingsOnline, settingsTarget } from "../SettingsGate";
-import { memberActions, memberChoice } from "./memberMenu";
+import { enrollmentOwner, enrollmentStillCurrent, memberActions, memberChoice } from "./memberMenu";
 
 /** The computer takes a member's name up to this long. */
 const MEMBER_NAME_MAX = 60;
@@ -215,13 +215,20 @@ function Members({ roles, members, groups, online }: { roles: Role[]; members: M
   const enrollment = useCapability("device-enrollment-v1");
   const server = useApp(settingsTarget);
   const ready = useApp(settingsOnline);
+  const owner = useApp(state => enrollmentOwner(server, state.parts.meta, state.pairings));
+  const host = usePart("meta")?.name;
   const changeEnrollment = (member: Member, allow: boolean) => {
+    if (!server || !owner || !ready) return;
     const { title, body, confirm } = deviceEnrollmentPrompt(member.name, allow);
-    Alert.alert(title, body, [
+    Alert.alert(title, host ? host + "\n\n" + body : body, [
       { text: "Cancel", style: "cancel" },
       { text: confirm, style: allow ? "default" : "destructive", onPress: () => {
         const state = useApp.getState();
-        if (!server || settingsTarget(state) !== server || !settingsOnline(state)) return;
+        const team = state.parts.team;
+        if (settingsTarget(state) !== server || !settingsOnline(state) || enrollmentOwner(server, state.parts.meta, state.pairings) !== owner
+          || !team || !("members" in team) || !enrollmentStillCurrent(team.members, member, allow)) {
+          return showToast("Check the selected computer and member before changing enrollment.", "error");
+        }
         void attempt(api["link.team.setDeviceEnrollment"](member.id, allow, server));
       } },
     ]);
@@ -267,8 +274,8 @@ function Members({ roles, members, groups, online }: { roles: Role[]; members: M
                 onPress={!online ? undefined : () => move(member)}
               />
             </HoldMenu>
-            {enrollment && (
-              <Row title={deviceEnrollmentLabel} subtitle={member.name} toggled={member.canEnrollDevices === true}
+            {!!owner && (
+              <Row title={member.name + " · " + deviceEnrollmentLabel} subtitle="They choose bots and tools on their computer." toggled={member.canEnrollDevices === true}
                 disabled={!ready} onToggle={(allow) => changeEnrollment(member, allow)} />
             )}
           </Fragment>)}

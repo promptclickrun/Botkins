@@ -24,8 +24,8 @@ use crate::link::Linked;
 const ENROLL: &str = "link.device.enrollment";
 const CHANGED: &str = "This connection changed. Check this computer again.";
 type Step = (&'static str, &'static str);
-const PROFILE: Step = ("profile", "Sign in to the same owner profile on both computers.");
-const HOST_PROFILE: Step = ("profile", "The host couldn’t verify this computer. Check both networks and confirm the computers use the same owner profile.");
+const PROFILE: Step = ("profile", "Screen, input and notifications use a separate connection. Open Profile to check whether it can reach this host.");
+const HOST_PROFILE: Step = ("profile", "The host couldn’t verify the return connection. Check both networks and the linked computers in your profile.");
 const RETRY: Step = ("retry", "The profile service couldn’t verify the connection. Check your network and try again.");
 
 #[derive(Clone, Default)]
@@ -59,7 +59,7 @@ impl Choice {
         let mut add = 0;
         let mut next = Vec::new();
         for scope in scopes {
-            if !matches!(scope, "screen" | "input" | "notify" | "imessage" | SCOPE) || next.iter().any(|s| s == scope) {
+            if !matches!(scope, "screen" | "input" | "notify" | SCOPE) || next.iter().any(|s| s == scope) {
                 refuse!("Choose the tools to share.");
             }
             if !self.has(bot, scope) {
@@ -216,17 +216,10 @@ impl LocalDevice {
         if self.node.workspace().is_ok_and(|ws| ws.host.can_notify()) {
             scopes.push("notify");
         }
-        if self.mac.available()
-            && self.mac.find_imsg().is_some()
-            && adapters.messages.as_ref().is_some_and(|m| m.available())
-            && self.node.with(|data| data.mode != "deny")
-        {
-            scopes.push("imessage");
-        }
         scopes
     }
 
-    async fn ready(&self, screen: bool, input: bool, messages: bool) -> Result<()> {
+    async fn ready(&self, screen: bool, input: bool) -> Result<()> {
         let ws = self.node.workspace()?;
         if !ai_allowed(&ws) {
             refuse!("{}", ai_sharing::AI_OFF_ERROR);
@@ -237,12 +230,6 @@ impl LocalDevice {
                 if !permissions.yes("screenRecording") || (input && !permissions.yes("accessibility")) {
                     refuse!("Check Screen Recording and Accessibility on this Mac.");
                 }
-            }
-            if messages && self.node.with(|data| data.mode == "deny") {
-                refuse!("Node exec policy denies iMessage channel operations.");
-            }
-            if messages && (self.mac.find_imsg().is_none() || !self.mac.full_disk()) {
-                refuse!("Check the imsg helper and Full Disk Access on this Mac.");
             }
         }
         if screen || input {
@@ -276,7 +263,7 @@ impl LocalDevice {
         } else if !links.host.edge().status().listening {
             Some(("retry", "Phone access is on, but this computer isn’t listening. Check the local network and try again."))
         } else if !links.peers().available() {
-            Some(("profile", "This computer hasn’t connected to the owner profile yet. Check your profile or try again."))
+            Some(("profile", "The return connection is waiting for your profile. Check your profile or try again."))
         } else {
             None
         })
@@ -336,7 +323,7 @@ impl LocalDevice {
             refuse!("Choose an available bot and tools on this computer.");
         }
         let has = |scope: &str| scopes.iter().any(|s| s == scope);
-        self.ready(has("screen"), has("input"), has("imessage")).await?;
+        self.ready(has("screen"), has("input")).await?;
         let (profile, pin) = verified;
         let (paired, bot, live) = (bound.clone(), bot_id.to_owned(), Arc::downgrade(links));
         let expected = session.clone();
@@ -355,7 +342,7 @@ impl LocalDevice {
                     if !accepts(&status) || !bound.still() {
                         refuse!("{CHANGED}");
                     }
-                    device.ready(operation.starts_with("screen."), operation == "screen.input", operation.starts_with("channel.imessage.")).await
+                    device.ready(operation.starts_with("screen."), operation == "screen.input").await
                 }
                 .await;
                 if checked.is_err() {
@@ -406,7 +393,7 @@ impl LocalDevice {
                 "enablePhone" | "enableRelay" | "requestCalendar" | "resume" | "enroll" => state.revision += 1,
                 "share" => {
                     let scopes = request.texts("scopes");
-                    if request.at("scopes").as_array().is_none_or(|items| items.len() != scopes.len() || items.len() > 5) {
+                    if request.at("scopes").as_array().is_none_or(|items| items.len() != scopes.len() || items.len() > 4) {
                         refuse!("Choose the tools to share.");
                     }
                     reduced = draft.edit(bot, scopes)?;
@@ -555,7 +542,7 @@ impl LocalDevice {
         }
         let readiness = if op == "status" && online && old.is_some() {
             let has = |scope: &str| draft.grants.values().flatten().any(|s| s == scope);
-            self.ready(has("screen"), has("input"), has("imessage")).await.err()
+            self.ready(has("screen"), has("input")).await.err()
         } else {
             None
         };
@@ -611,7 +598,7 @@ impl LocalDevice {
         };
         Ok(json!({
             "revision": state.revision, "allowed":registration.yes("allowed"), "enrolled":registration.yes("enrolled"), "member":registration.yes("member"),
-            "available":available, "sharing":state.choice.as_ref().is_some_and(|c| !c.paused), "paused":state.choice.as_ref().is_some_and(|c| c.paused),
+            "available":available, "thisMac":self.mac.available(), "sharing":state.choice.as_ref().is_some_and(|c| !c.paused), "paused":state.choice.as_ref().is_some_and(|c| c.paused),
             "grants":grants,"eligibleBots":eligible,"calendarAccess":bk_mac::calendar::status(),"calendarReason":calendar_reason,
             "reason":reason, "nextStep":step.map(|(id, _)| id), "routeReady":verified.is_some(),
         }))

@@ -424,6 +424,8 @@ async fn desktop_calendar_creation_belongs_to_one_live_session_person_and_author
     assert!(world.link.set_desktop("mac", "owner", &sources(&grant, &["bot"])).is_err());
     assert!(world.link.set_desktop("mac", SAM, &sources(&grant, &["other"])).is_err());
     assert_eq!(register().unwrap(), json!({"desktopGrant":grant}));
+    assert_eq!(world.link.desktop_calendar_bots("mac", SAM), ["bot"]);
+    assert!(world.link.desktop_calendar_bots("mac", "owner").is_empty());
     assert!(world.host.settings.lock().is_empty());
     assert!(world.link.tools(Some("bot"), "owner").is_empty());
     assert!(world.link.tools(Some("other"), SAM).is_empty());
@@ -473,6 +475,7 @@ async fn desktop_calendar_creation_belongs_to_one_live_session_person_and_author
     let pending = create();
     let _ = asks_after(&world, &pending).await;
     world.host.desktop.store(false, Ordering::SeqCst);
+    assert!(world.link.desktop_calendar_bots("mac", SAM).is_empty());
     world.link.prune_desktops();
     assert!(failure(pending).await.contains("changed"));
     world.host.desktop.store(true, Ordering::SeqCst);
@@ -619,6 +622,71 @@ async fn alarms_are_checked_before_and_after_the_phone() {
     assert_eq!(asks[0].at("args").text("id"), Some(id.as_str()));
     world.link.set_sources("p", &json!({ "alarms": "read" }), &Value::Null).expect("alarms");
     assert_eq!(failure(cancel).await, "Alarm access was withdrawn on this phone.");
+}
+
+#[tokio::test]
+async fn draft_events_recheck_the_private_chat_bot_and_target_phone() {
+    for (source, tool) in [("mail", "phone_mail_compose"), ("messages", "phone_messages_compose")] {
+        let world = world(vec![
+            json!({"id":"other","kind":"phone","platform":"ios","memberId":"m_lee"}),
+            json!({"id":"selected","kind":"phone","platform":"ios","memberId":"m_sam"}),
+        ]);
+        let switches = json!({(source):"interact"});
+        let limits = json!([{"agent":"excluded","person":"m_sam","source":source,"choice":"off"}]);
+        for id in ["selected", "other"] {
+            grant(&world, id, switches.clone(), limits.clone()).unwrap();
+        }
+        let context = DeviceCall { person: "m_sam".into(), ..ctx() };
+        let args = if source == "mail" { json!({"to":["test@example.invalid"],"subject":"Sample","body":"Sample"}) } else { json!({"body":"Sample"}) };
+        assert!(world.link.tools(Some("excluded"), "m_sam").is_empty());
+        assert!(world.link.tools(Some("bot"), "owner").is_empty());
+        assert_eq!(world.link.tools(Some("bot"), "m_sam")[0]["name"], tool);
+        let open = |who| start(&world, tool, args.clone(), who);
+        for denied in [DeviceCall { attended: false, ..context.clone() }, DeviceCall { bot_id: Some("excluded".into()), ..context.clone() }] {
+            let pending = open(denied);
+            assert!(asks_after(&world, &pending).await.is_empty());
+            assert!(pending.await.unwrap().is_err());
+        }
+        let pending = open(context.clone());
+        let ask = asks_after(&world, &pending).await.pop().unwrap();
+        assert_eq!(ask["deviceId"], "selected");
+        let answer = json!({"ok":true,"result":{"status":"cancelled"}});
+        assert!(world.link.answer("other", &ask["id"], &answer).is_err());
+        world.host.private.store(false, Ordering::SeqCst);
+        world.link.answer("selected", &ask["id"], &answer).unwrap();
+        assert!(pending.await.unwrap().is_err());
+        world.host.private.store(true, Ordering::SeqCst);
+        let pending = open(context.clone());
+        let ask = asks_after(&world, &pending).await.pop().unwrap();
+        world.host.live.lock().remove("selected");
+        assert!(world.link.asks().is_empty());
+        assert!(world.link.answer("selected", &ask["id"], &answer).is_err());
+        assert!(pending.await.unwrap().is_err());
+        world.host.live.lock().insert("selected".into());
+        let pending = open(context.clone());
+        let ask = asks_after(&world, &pending).await.pop().unwrap();
+        grant(&world, "selected", json!({}), json!([])).unwrap();
+        assert!(world.link.asks().is_empty());
+        assert!(world.link.answer("selected", &ask["id"], &answer).is_err());
+        assert!(pending.await.unwrap().is_err());
+    }
+}
+
+#[tokio::test]
+async fn draft_events_never_guess_between_two_active_mail_phones() {
+    let world = two_iphones();
+    for id in ["one", "two"] {
+        grant(&world, id, json!({"mail":"interact"}), json!([])).unwrap();
+    }
+    let draft = || start(&world, "phone_mail_compose", json!({"subject":"Sample"}), ctx());
+    *world.host.open.lock() = Some(HashSet::from(["one".to_owned(), "two".to_owned()]));
+    assert!(failure(draft()).await.contains("Several connected phones"));
+    *world.host.open.lock() = Some(HashSet::from(["two".to_owned()]));
+    let pending = draft();
+    let ask = asks_after(&world, &pending).await.pop().unwrap();
+    assert_eq!(ask["deviceId"], "two");
+    world.link.answer("two", &ask["id"], &json!({"ok":true,"result":{"status":"cancelled"}})).unwrap();
+    assert!(pending.await.unwrap().is_ok());
 }
 
 /// An old iPhone stays paired, with all it allowed, after its person moved to a new one.

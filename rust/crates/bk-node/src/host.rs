@@ -836,12 +836,6 @@ impl NodeHost {
         }
         self.data.lock().mode = mode.to_owned();
         if mode == "deny" {
-            let sharing = self.shared.lock().clone();
-            for node in sharing.values() {
-                if node.consent.as_ref().is_some_and(|consent| consent.scopes.iter().any(|s| s == "imessage")) {
-                    node.close();
-                }
-            }
             self.cancel_where(|row| row.text("operation") == Some("system.run") && active(row), "Exec policy was changed to deny.");
         }
         self.save();

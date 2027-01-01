@@ -98,6 +98,7 @@ pub fn operation(method: &str, args: &[Value], answer: Option<&Value>) -> Option
     if method == "link.device.enrollment" {
         let action = match args.first()?.as_str()? {
             "enroll" => "Enrolled a desktop",
+            "revoke" => "Revoked a desktop enrollment",
             "disconnect" => "Disconnected a desktop",
             _ => return None,
         };

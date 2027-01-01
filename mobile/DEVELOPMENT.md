@@ -139,7 +139,7 @@ Platform-neutral TypeScript that both apps run is kept once, in `../desktop/src/
 No documentation says a phone cannot do these, so they are not exceptions. Each needs a phone way of doing the same thing.
 
 - "Show in Finder" / "Open folder" for a project, a skill and a wiki page: it opens a window on the computer. The calls exist there (`revealProject`, `revealSkill`, `revealWiki`) and take an id, never a file path. Whether a phone may make them ("Show on your computer") is the owner's decision; until they say, the calls are not in `link-host/methods.mjs`.
-- Settings › Phone on the computer (letting phones connect, pairing a new one, the relay switch, what phones may do with the screen, the Mac tools' levels, the system permission buttons): a phone is not allowed to widen its own access. The phone shows these values and says where to change them. The one exception is the owner's (2026-11-19): on a headless host, which has no window to change it in, a phone sets the screen's level itself (see "The screen's level on a headless host").
+- Settings › Phone on the computer (letting phones connect, pairing a new one, the relay switch, what phones may do with the screen, the Mac tools' levels and background read grants, the system permission buttons): a phone is not allowed to widen its own access. The phone shows these values and says where to change them. A paired owner can stop Mac background reads. See `mac-background-opt-in-v1` in [the Link contract](docs/link-contract.md). The one exception is the owner's (2026-11-19): on a headless host, which has no window to change it in, a phone sets the screen's level itself (see "The screen's level on a headless host").
 
 ### Files and folders without a dialog
 

@@ -40,6 +40,29 @@ fn the_host_shows_the_tool_summary_and_the_phone_revision() {
 }
 
 #[tokio::test]
+async fn mac_permission_calls_require_local_control() {
+    let world = world("{}", "darwin", &[], SIP_ON);
+    for caller in [
+        Caller { person: "owner".into(), device: Some(bk_core::Device { id: "paired".into(), kind: "phone".into() }) },
+        Caller { person: "member".into(), device: None },
+    ] {
+        for method in CALLS {
+            let call = Call {
+                ws: world.ws.clone(),
+                method: method.into(),
+                args: Args(vec![json!("mail"), json!("read")]),
+                caller: caller.clone(),
+                cancel: tokio_util::sync::CancellationToken::new(),
+            };
+            let error = world.registry.dispatch(call).expect("installed").await.expect_err("local control only");
+            assert!(error.message().contains("on this computer"), "{method}");
+        }
+    }
+    assert!(world.rec.calls.lock().is_empty());
+    assert_eq!(world.released.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn set_mac_tool_checks_its_arguments_refuses_off_a_mac_saves_and_reopens_sessions() {
     let world = world("{}", "darwin", &[], SIP_ON);
     let refused = |result: Result<Value, String>| result.expect_err("refused");

@@ -244,21 +244,25 @@ impl PhoneTools {
         });
         let around = (self.around)();
         let allow_location = can_use_phone_location(ws, turn);
-        let private_apple = |tool: &Value| tool.yes("desktopCalendar") || matches!(tool.text("source"), Some("homekit" | "reminders"));
+        let private_apple = |tool: &Value| {
+            tool.yes("desktopCalendar") || matches!(tool.text("source"), Some("homekit" | "reminders")) || draft(tool.text("name").unwrap_or_default())
+        };
         let bot = Some(turned.bot.as_str()).filter(|bot| !bot.is_empty());
         self.listed(bot, &person)
             .into_iter()
             .filter(|tool| !private_apple(tool) || (turned.can_use_apple(ws, turn) && !is_denied(ws, &*around, turn, tool.text("name").unwrap_or_default())))
             .filter(|tool| {
                 let name = tool.text("name").unwrap_or_default();
-                (tool.yes("readOnly") || attended)
-                    && (name != "phone_location" || allow_location)
-                    && (name != "phone_messages_compose" || turned.private_chat(ws, turn))
+                (tool.yes("readOnly") || attended) && (name != "phone_location" || allow_location)
             })
             .filter(|tool| tool.text("source") != Some("alarms") || !is_denied(ws, &*around, turn, tool.text("name").unwrap_or_default()))
             .map(|tool| make_tool(&tool, turned.clone(), around.clone()))
             .collect()
     }
+}
+
+fn draft(name: &str) -> bool {
+    matches!(name, "phone_mail_compose" | "phone_messages_compose")
 }
 
 fn is_denied(ws: &Arc<Workspace>, around: &dyn Around, turn: &Arc<Turn>, name: &str) -> bool {
@@ -351,7 +355,8 @@ async fn run(turned: &Turned, around: &dyn Around, tool: &Value, source_name: &s
     }
     let Some(link) = (turned.phones.source)() else { return Err(Error::new("The phone link isn't running.")) };
     let mut input = args.as_object().cloned().unwrap_or_default();
-    if apple && !turned.can_use_apple(&ws, &turn) {
+    let private = apple || draft(name);
+    if private && !turned.can_use_apple(&ws, &turn) {
         return Err(Error::new("Use this device in a private chat."));
     }
     if source_name == "alarms" || apple {
@@ -402,7 +407,7 @@ async fn run(turned: &Turned, around: &dyn Around, tool: &Value, source_name: &s
     let writing = !scoped.read_only;
     let still = || {
         active()
-            && (!apple || turned.can_use_apple(&ws, &turn))
+            && (!private || turned.can_use_apple(&ws, &turn))
             && (!(apple || writing) || permission().is_ok())
             && (!writing || source_name != "alarms" || turned.private_chat(&ws, &turn))
     };

@@ -45,20 +45,26 @@ async fn only_the_pinned_bot_can_ask_and_only_the_local_dialog_can_approve() {
     assert_eq!(node.answer(peer(), "capabilities".into(), route_probe()).await.unwrap(), true);
     let owner = peer();
     let online = Arc::new(AtomicBool::new(true));
-    let live = online.clone();
     let allowed = Arc::new(AtomicBool::new(true));
-    let current = allowed.clone();
-    node.start_sharing(Consent {
+    let consent = |scopes| Consent {
         pin: pin_for(&owner.profile_id, (&owner.target_id, &owner.target_key), (&owner.server_id, &owner.server_key)),
         bot: "pip".into(),
-        scopes: vec!["notify".into()],
-        connected: Arc::new(move || live.load(SeqCst)),
-        check: Arc::new(move |_| {
-            let granted = current.load(SeqCst);
-            Box::pin(async move { if granted { Ok(()) } else { Err(bk_base::Error::new("Revoked.")) } })
+        scopes,
+        connected: Arc::new({
+            let live = online.clone();
+            move || live.load(SeqCst)
         }),
-    })
-    .unwrap();
+        check: Arc::new({
+            let current = allowed.clone();
+            move |_| {
+                let granted = current.load(SeqCst);
+                Box::pin(async move { if granted { Ok(()) } else { Err(bk_base::Error::new("Revoked.")) } })
+            }
+        }),
+    };
+    node.start_sharing(consent(vec!["notify".into()])).unwrap();
+    // A stale client cannot bundle a Messages channel with a valid tool or replace its grant.
+    assert!(node.start_sharing(consent(vec!["notify".into(), "imessage".into()])).is_err());
     let mut wrong = peer();
     wrong.server_key = "different".into();
     assert!(node.answer(wrong.clone(), "capabilities".into(), route_probe()).await.is_err());
@@ -93,6 +99,10 @@ async fn only_the_pinned_bot_can_ask_and_only_the_local_dialog_can_approve() {
     assert!(submit(1, "pip", "screen.capture").await.is_err());
     assert!(submit(1, "other", "node.notify").await.is_err());
     assert!(submit(1, "pip", "system.run").await.is_err());
+    for operation in ["channel.imessage.watch", "channel.imessage.send", "channel.imessage.presence"] {
+        assert!(submit(1, "pip", operation).await.is_err());
+    }
+    assert_eq!(desktop.prompts.load(SeqCst), 0);
     assert!(call("job.answer", json!({"id":job(1),"action":"approve"})).await.is_err());
     for (id, outcome) in [(1, "denied"), (2, "completed"), (3, "failed")] {
         // The third native dialog also approves, but access has been withdrawn before dispatch.

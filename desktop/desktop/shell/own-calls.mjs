@@ -144,7 +144,7 @@ export function createOwnCalls(ports) {
   const askHost = (op, id) => ports.callHost("computerAccess", [{ op, ...(id && { id }) }]);
   const access = createComputerAccess({
     platform,
-    computerUse: { status: () => askHost("status"), requestPermission: (id) => askHost("request", id) },
+    computerUse: { status: (scope) => askHost("status", scope === "screen" ? scope : undefined), requestPermission: (id) => askHost("request", id) },
     dictation: () => ({ status: () => ports.hold.status(), requestPermission: (kind) => ports.hold.requestPermission(kind), openPermissionSettings: (kind) => calls.holdDictateOpenPermissionSettings(kind) }),
     mac: { available: async () => (await askHost("status")).mac === true, detect: { fullDisk: async () => (await askHost("status")).fullDisk === true }, grant: (id) => askHost("request", id) },
     systemPreferences: ports.systemPreferences,
@@ -180,8 +180,8 @@ export function createOwnCalls(ports) {
     dockHit: (over) => ports.dock().calls.hit(over),
     dockLeave: () => ports.dock().calls.leave(),
     dockOpenInBotkins: (chatId, settings) => ports.dock().openInBotkins(chatId, settings),
-    computerAccess: () => access.status(),
-    requestComputerAccess: (id) => access.request(id),
+    computerAccess: (scope) => access.status(scope),
+    requestComputerAccess: (id, scope) => access.request(id, scope),
     holdDictateStatus: () => ports.hold.status(),
     holdDictateRequestPermission: async (kind) => {
       const result = await ports.hold.requestPermission(kind);

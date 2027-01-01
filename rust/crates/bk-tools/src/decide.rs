@@ -440,7 +440,9 @@ pub fn is_denied_by_turn(scene: &Scene, tool_name: &str, family: &str) -> bool {
 
 /// Whether Background Sync forbids a tool in a background turn. Scopes never undo this.
 pub fn is_denied_by_background_sync(scene: &Scene, tool_name: &str, family: &str, tool: Option<&Value>) -> bool {
-    if !is_background_turn(&scene.run_card) {
+    let background = is_background_turn(&scene.run_card);
+    // The Mac adapter also treats helpers and task/workflow turns as unattended.
+    if !background && !(scene.card.truthy("helper") || scene.run_card.truthy("taskId") || scene.run_card.truthy("workflowRunId")) {
         return false;
     }
     let settings = scene.state.settings();
@@ -451,6 +453,9 @@ pub fn is_denied_by_background_sync(scene: &Scene, tool_name: &str, family: &str
     }
     if connector.as_deref() == Some("mac_mail") || name.starts_with("mail_") {
         return !is_mac_source_allowed_in_background(settings, "mail");
+    }
+    if !background {
+        return false;
     }
     let servers = scene.state.key("mcpServers").as_array().map_or(&[][..], Vec::as_slice);
     if family == "composio" || name.starts_with("composio__") {

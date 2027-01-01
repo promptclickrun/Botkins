@@ -37,6 +37,14 @@ impl Around {
     }
 }
 
+// A paired phone needs the same current bot and private chat access as a
+// desktop request. Only a desktop also needs a separate enrollment grant.
+fn member_may_ask(team: &Value, person: &str, bot: &str) -> bool {
+    use bk_team::roles;
+    !team.at("views").at(person).at("bots").at(bot).yes("hidden")
+        && roles::role_of_member(team, person).is_some_and(|role| roles::can_use_private_device(role) && roles::visible(role, &json!(bot)))
+}
+
 /// The phones, behind the tools that run on one.
 pub struct Phones(pub Arc<Around>);
 
@@ -45,9 +53,12 @@ impl DeviceHost for Phones {
         bk_linksync::dispatch::session_of_call()
     }
 
-    fn desktop_chat(&self, chat: Option<&str>, bot: &str, person: &str) -> bool {
+    fn private_bot_chat(&self, chat: Option<&str>, bot: &str, person: &str) -> bool {
         let (Some(ws), Some(id)) = (self.0.ws(), chat) else { return false };
         if !self.private_chat(chat, Some(bot), person) {
+            return false;
+        }
+        if person != bk_core::OWNER && !self.0.link().is_some_and(|link| link.store.read(|data| member_may_ask(&data.team, person, bot))) {
             return false;
         }
         let state = ws.read();
@@ -67,10 +78,7 @@ impl DeviceHost for Phones {
             {
                 return false;
             }
-            person == bk_core::OWNER
-                || roles::can_enroll_devices(&data.team, person)
-                    && !data.team.at("views").at(person).at("bots").at(bot).yes("hidden")
-                    && roles::role_of_member(&data.team, person).is_some_and(|role| roles::can_share_desktop(role) && roles::visible(role, &json!(bot)))
+            person == bk_core::OWNER || roles::can_enroll_devices(&data.team, person) && member_may_ask(&data.team, person, bot)
         });
         allowed
             && ws.read().bot(bot).is_some_and(|row| {

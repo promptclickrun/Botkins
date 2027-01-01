@@ -75,3 +75,52 @@ async fn enrollment_is_an_owner_grant_for_one_member_and_revocation_clears_all_t
     world.link.remove_device(&mac).unwrap();
     assert!(world.from(&mac, ENROLLMENT, vec![json!("enroll")]).await.is_err());
 }
+
+#[tokio::test]
+async fn enrollment_management_on_a_phone_only_lists_and_stops_its_own_desktops() {
+    let world = World::new(false);
+    world.add_member("m_sam", "Sam", "g_everyone");
+    world.add_member("m_lee", "Lee", "g_everyone");
+    let phone = world.add_device("Phone", 1, None, "");
+    let home = world.add_device_on("Home", "darwin", 2, None, "");
+    let sam = world.add_device("Phone", 3, Some("m_sam"), "");
+    let mac = world.add_device_on("Work", "darwin", 4, Some("m_sam"), "");
+    let lee = world.add_device("Phone", 5, Some("m_lee"), "");
+    let server = world.link.store.read(|data| data.server_id.clone());
+    let list = || vec![json!("list"), json!(server)];
+    let revoke = |id: &str| vec![json!("revoke"), json!(server), json!(id)];
+    world.from(&phone, GRANT, vec![json!("m_sam"), json!(true), json!(server)]).await.unwrap();
+    for device in [&mac, &home] {
+        world.from(device, ENROLLMENT, vec![json!("enroll")]).await.unwrap();
+    }
+    assert!(world.from(&mac, ENROLLMENT, list()).await.is_err());
+    assert!(world.from(&sam, ENROLLMENT, vec![json!("revoke"), json!("other"), json!(mac)]).await.is_err());
+    assert!(world.from(&sam, ENROLLMENT, revoke(&home)).await.is_err());
+    assert!(world.from(&phone, ENROLLMENT, revoke(&mac)).await.is_err());
+    assert!(world.from(&lee, ENROLLMENT, revoke(&mac)).await.is_err());
+    assert!(world.from(&sam, ENROLLMENT, revoke(&sam)).await.is_err());
+    assert_eq!(world.from(&lee, ENROLLMENT, list()).await.unwrap(), json!([]));
+    assert!(world.edge.ended.lock().is_empty());
+    world.edge.live.lock().insert(mac.clone(), json!(bk_base::now_ms()));
+    for (caller, desktop) in [(&phone, &home), (&sam, &mac)] {
+        let rows = world.from(caller, ENROLLMENT, list()).await.unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        assert_eq!(rows[0]["id"], json!(desktop));
+        assert!(rows[0].yes("enrolled"));
+        assert_eq!(rows[0].yes("connected"), desktop == &mac);
+        assert!(
+            rows[0]
+                .as_object()
+                .unwrap()
+                .keys()
+                .all(|key| matches!(key.as_str(), "id" | "name" | "platform" | "connected" | "lastSeenAt" | "enrolled" | "calendarBots"))
+        );
+    }
+    let rows = world.from(&sam, ENROLLMENT, revoke(&mac)).await.unwrap();
+    assert!(!rows[0].yes("enrolled"));
+    assert!(!rows[0].has("calendarBots"));
+    assert!(!world.from(&mac, ENROLLMENT, vec![json!("status")]).await.unwrap().yes("enrolled"));
+    assert!(world.from(&home, ENROLLMENT, vec![json!("status")]).await.unwrap().yes("enrolled"));
+    world.from(&sam, ENROLLMENT, revoke(&mac)).await.unwrap();
+    assert_eq!(&*world.edge.ended.lock(), &[mac]);
+}

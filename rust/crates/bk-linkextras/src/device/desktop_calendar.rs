@@ -113,6 +113,18 @@ impl DeviceTools {
         (selection.grant.person == person && selection.bots.iter().any(|b| b == bot)).then(|| selection.grant.clone())
     }
 
+    /// The person's current read-only view. Never reveal the session, authorization ID or any events.
+    pub fn desktop_calendar_bots(&self, device: &str, person: &str) -> Vec<String> {
+        let Some(selection) = self.desktops.lock().get(device).filter(|s| s.grant.person == person).cloned() else { return vec![] };
+        selection
+            .bots
+            .into_iter()
+            .filter(|bot| {
+                self.calendar_allowed(device, person, bot) && self.selected(device, person, bot).is_some_and(|grant| Arc::ptr_eq(&selection.grant, &grant))
+            })
+            .collect()
+    }
+
     pub(super) fn calendar_macs(&self, person: &str, bot: Option<&str>) -> Vec<String> {
         let Some(bot) = bot else { return vec![] };
         let mut ids: Vec<String> = self
@@ -150,7 +162,7 @@ impl DeviceTools {
         let person = super::person_of(&options.person);
         let (Some(bot), Some(chat)) = (options.bot_id.as_deref(), options.chat_id.as_deref().filter(|s| !s.is_empty())) else { return Err(error(CHANGED)) };
         let grant = self.selected(device, person, bot).ok_or_else(|| error(CHANGED))?;
-        if tool.name != CREATE || !options.attended || !self.calendar_allowed(device, person, bot) || !self.host.desktop_chat(Some(chat), bot, person) {
+        if tool.name != CREATE || !options.attended || !self.calendar_allowed(device, person, bot) || !self.host.private_bot_chat(Some(chat), bot, person) {
             return Err(error("Use Calendar in an attended private chat with an authorized bot."));
         }
         let title = args.text("title").unwrap_or_default();
@@ -195,7 +207,7 @@ impl DeviceTools {
         let (Some(device), Some(bot)) = (ask.text("deviceId"), ask.text("botId")) else { return false };
         !request.cancel.is_cancelled()
             && self.calendar_allowed(device, &grant.person, bot)
-            && self.host.desktop_chat(ask.text("chatId"), bot, &grant.person)
+            && self.host.private_bot_chat(ask.text("chatId"), bot, &grant.person)
             && self.selected(device, &grant.person, bot).is_some_and(|g| Arc::ptr_eq(&g, grant))
     }
 

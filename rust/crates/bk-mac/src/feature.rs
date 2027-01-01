@@ -75,6 +75,15 @@ impl Mac {
     }
 }
 
+// The desktop and local CLI own these settings. Keep the same boundary even
+// when a caller reaches the registry without passing through the Link allowlist.
+fn require_local_control(call: &Call) -> bk_base::Result<()> {
+    if !call.caller.is_local() || !call.caller.is_owner() {
+        refuse!("Manage permissions in Botkins on this computer.");
+    }
+    Ok(())
+}
+
 /// Puts everything in the host: the calls of the Mac tools, the two fields of the state and the tools.
 pub fn install(_ws: &Arc<Workspace>, registry: &mut Registry, options: Options) -> Arc<Mac> {
     let mac = MacTools::new(options.mac);
@@ -95,14 +104,20 @@ pub fn install(_ws: &Arc<Workspace>, registry: &mut Registry, options: Options) 
         let mac = mac.clone();
         move |call| {
             let mac = mac.clone();
-            async move { mac.status(&call.ws).await }
+            async move {
+                require_local_control(&call)?;
+                mac.status(&call.ws).await
+            }
         }
     });
     registry.call("setMacTool", {
         let (mac, released) = (mac.clone(), options.released);
         move |call| {
             let (mac, released) = (mac.clone(), released.clone());
-            async move { mac.set(&call.ws, call.args.at(0), call.args.at(1), move || released()).await }
+            async move {
+                require_local_control(&call)?;
+                mac.set(&call.ws, call.args.at(0), call.args.at(1), move || released()).await
+            }
         }
     });
     // What this computer's own system lets the app do, for the shell (desktop/desktop/shell/own-calls.mjs), which adds what
@@ -112,6 +127,7 @@ pub fn install(_ws: &Arc<Workspace>, registry: &mut Registry, options: Options) 
         move |call| {
             let mac = mac.clone();
             async move {
+                require_local_control(&call)?;
                 let own = |method: &str, args: Vec<Value>| {
                     let call = Call { ws: call.ws.clone(), method: method.into(), args: args.into(), caller: Caller::local(), cancel: call.cancel.clone() };
                     async move { call.ws.clone().call(call).await }
@@ -119,6 +135,11 @@ pub fn install(_ws: &Arc<Workspace>, registry: &mut Registry, options: Options) 
                 match (call.args.options(0).text("op"), call.args.options(0).text("id")) {
                     (Some("status"), _) => {
                         let computer_use = own("computerUseStatus", Vec::new()).await.map_or(Value::Null, |status| status.at("permissions").clone());
+                        // Enrollment checks only screen permissions. Leave the separate
+                        // Full Disk Access check to this Mac's own settings.
+                        if call.args.options(0).text("id") == Some("screen") {
+                            return Ok(json!({"permissions":computer_use}));
+                        }
                         let available = mac.available();
                         Ok(json!({"permissions": computer_use, "mac": available, "fullDisk": available && mac.full_disk()}))
                     }
@@ -134,7 +155,10 @@ pub fn install(_ws: &Arc<Workspace>, registry: &mut Registry, options: Options) 
         let mac = mac.clone();
         move |call| {
             let mac = mac.clone();
-            async move { mac.grant(&call.ws, call.args.at(0)).await }
+            async move {
+                require_local_control(&call)?;
+                mac.grant(&call.ws, call.args.at(0)).await
+            }
         }
     });
 

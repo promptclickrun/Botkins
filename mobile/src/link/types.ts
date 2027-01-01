@@ -2703,6 +2703,8 @@ export type UsageExportRequest = { days: number; harness?: string; botId?: strin
  * view of bots and chats, kept by the computer for them).
  * "member-rename-v1" (the owner renames a member: `link.team.renameMember`).
  * "device-enrollment-v1" (the owner lets a member enroll their own computers).
+ * "mac-background-opt-in-v1" (allow unattended Mail and Messages reads only on the Mac, stop them from the owner phone).
+ * "desktop-enrollment-management-v1" (review and revoke your own desktop enrollments from your phone).
  * "host-rename-v1" (the owner renames the computer itself for every device: `link.host.rename`).
  * "project-folders-v1" (ordered folders and chat folder choice), "project-mode-v1" (saved project mode),
  * "project-clone-v1" (clone from GitHub on the computer),
@@ -3638,6 +3640,17 @@ export type PairedDevice = {
   connected: boolean;
   canNotify?: boolean;
   current?: boolean;
+};
+/** The caller's own desktops. A pairing or enrollment alone says nothing about active sharing. */
+export type DesktopEnrollment = {
+  id: string;
+  name: string;
+  platform: string;
+  connected: boolean;
+  lastSeenAt?: number;
+  enrolled: boolean;
+  /** Bot IDs allowed to ask this Mac to add an event. Missing means unavailable. */
+  calendarBots?: string[];
 };
 /**
  * A single-use pairing code opened from a trusted owner device ("device-pairing-v1",
@@ -4633,6 +4646,8 @@ export type Calls = import("../../../desktop/src/shared/guests").GuestCalls & {
   /** A step's input and output, for a step that says `more` ("step-details-v1"). Null when the step is gone. */
   "link.step"(chatId: string, runId: string, stepId: string): StepDetail | null;
   "link.unpair"(): boolean;
+  /** Phone management never grants a desktop access or changes its OS permissions. */
+  "link.device.enrollment"(...args: [operation: "list", serverId: string] | [operation: "revoke", serverId: string, deviceId: string]): DesktopEnrollment[];
   /** Sends a file to the computer for the next message. `data` is base64, at most about 3 MB a call; a larger file goes in parts with the same `id`. */
   /** The devices paired with the computer. Needs "devices-v1". */
   "link.devices.list"(): PairedDevice[];

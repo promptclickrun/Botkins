@@ -15,7 +15,9 @@ test("device sharing keeps local enrollment, system permissions and each bot’s
         import LocalDevice from "./LocalDevice";
         import FleetSettings from "./FleetSettings";
         import TeamSettings from "./TeamSettings";
+        import MacTools from "./MacTools";
         const root = createRoot(document.getElementById("app"));
+        window.apps = () => root.render(<MacTools state={{...window.state}} background />);
         window.teamSettings = () => root.render(<TeamSettings state={{...window.state}} initialView="members" />);
         window.show = (settings = false) => root.render(settings
           ? <FleetSettings state={{...window.state}} openPage={() => {}} />
@@ -29,7 +31,7 @@ test("device sharing keeps local enrollment, system permissions and each bot’s
       setup(b) {
         b.onResolve({ filter: /^\.\.?\/(Avatar|botkins)$/ }, args => ({ path: args.path, namespace: "fixture" }));
         b.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({
-          contents: "export const BotAvatar = () => null, botActivity = () => 'idle', chatActivity = () => 'idle';",
+          contents: "export const useAvatarAnimations = () => false, botkinArt = () => null, BotAvatar = () => null, botActivity = () => 'idle', chatActivity = () => 'idle';",
         }));
       },
     }],
@@ -48,12 +50,12 @@ test("device sharing keeps local enrollment, system permissions and each bot’s
     window.state = { settings: {}, bots: [{ id: "pip", name: "Pip" }, { id: "nova", name: "Nova" }, { id: "disabled", name: "Mo", teamwork: false }, { id: "hidden", name: "Tin", hidden: true }, { id: "member", name: "Tim", createdBy: "m" }], chats: [], remote: { using: host, selection: 4, hosts: [host], localName: "Desk" } };
     window.calls = [];
     window.permissions = { screenRecording: "ask", accessibility: "denied", fullDisk: "ask" };
-    window.device = { revision: 0, allowed: true, enrolled: false, member: false, available: ["screen", "input", "notify", "imessage", "calendarCreate"], calendarAccess: "ask", eligibleBots: ["pip", "nova"], grants: [] };
+    window.device = { revision: 0, thisMac: true, allowed: true, enrolled: false, member: false, available: ["screen", "input", "notify", "calendarCreate"], calendarAccess: "ask", eligibleBots: ["pip", "nova"], grants: [] };
     window.botkins = {
       teamJoins: async () => [], fleetStatus: async () => ({ hosts: [], updates: {}, errors: {} }),
       appInfo: async () => ({ platform: "darwin" }),
-      computerAccess: async () => Object.entries(window.permissions).map(([id, state]) => ({ id, state })),
-      requestComputerAccess: async id => { window.calls.push(id); return window.botkins.computerAccess(); },
+      computerAccess: async scope => Object.entries(window.permissions).filter(([id]) => scope === "screen" && id !== "fullDisk").map(([id, state]) => ({ id, state })),
+      requestComputerAccess: async (id, scope) => { window.calls.push([id, scope]); return window.botkins.computerAccess(scope); },
       setPreferences: async patch => {
         window.calls.push(patch);
         Object.assign(window.state.settings, patch);
@@ -99,9 +101,11 @@ test("device sharing keeps local enrollment, system permissions and each bot’s
   assert.deepEqual(await sheet.getByRole("option").allTextContents(), ["Choose a bot", "Pip", "Nova"]);
   await picker.selectOption("pip");
   assert.ok(await screen.isDisabled());
-  assert.ok(await button("Share iMessage").isDisabled());
+  await sheet.getByText("No access to email or updates about new or changed mail.").waitFor();
+  await sheet.getByText("No access to conversations, sending or new-message alerts.").waitFor();
+  assert.equal(await sheet.getByRole("button", { name: /Share (iMessage|Messages|Mail)|Full Disk Access/ }).count(), 0);
   await button("Allow Screen Recording").click();
-  assert.deepEqual(await calls(), ["screenRecording"]);
+  assert.deepEqual(await calls(), [["screenRecording", "screen"]]);
   assert.ok(await screen.isDisabled(), "requesting a permission does not grant it");
   await page.evaluate(() => { window.permissions.screenRecording = "granted"; window.dispatchEvent(new Event("focus")); });
   await screen.click();
@@ -270,5 +274,62 @@ test("device sharing keeps local enrollment, system permissions and each bot’s
   await enrollment.click();
   await button("Revoke").click();
   assert.deepEqual(await calls(), [["m", false, "team"]]);
+  // On this Mac is a separate, local-only control. No automatic permission checks.
+  await page.evaluate(() => {
+    window.state.macTools = { available: true };
+    window.state.settings.macTools = { mail: "off", imessage: "off" };
+    window.state.settings.backgroundSync = { mac: {} };
+    const status = () => ({
+      levels: window.state.settings.macTools, imsg: { found: false, install: { command: "example" } },
+      permissions: { mailAutomation: false, fullDisk: false, messagesAutomation: false },
+    });
+    window.botkins.macToolsStatus = async () => {
+      window.calls.push("check");
+      return status();
+    };
+    window.botkins.setMacTool = async (tool, level) => {
+      window.calls.push([tool, level]);
+      window.state.settings.macTools[tool] = level;
+      window.apps();
+      return status();
+    };
+    window.botkins.setBackgroundSync = async (kind, id, grant) => {
+      window.calls.push([kind, id, grant]);
+      window.state.settings.backgroundSync.mac[id] = grant;
+      window.apps();
+    };
+    window.apps();
+  });
+  await enrollment.waitFor({ state: "detached" });
+  assert.equal(await page.getByText("Read only", { exact: true }).count(), 0);
+  await page.evaluate(() => { delete window.state.remote; window.apps(); });
+  const read = page.getByText("Read only", { exact: true }).first();
+  await read.click();
+  await button("Cancel").click();
+  assert.deepEqual(await calls(), []);
+  await read.click();
+  await button("Allow read only").click();
+  const background = page.getByRole("switch", { name: "Mail background reads" });
+  await background.waitFor();
+  assert.deepEqual(await calls(), [["mail", "read"]]);
+  assert.equal(await background.isChecked(), false);
+  await button("Grant Mail automation").waitFor();
+  await background.click();
+  await button("Allow background reads").click();
+  assert.deepEqual(await calls(), [["mac", "mail", "allow"]]);
+  await background.click();
+  await button("Stop background reads").click();
+  assert.deepEqual(await calls(), [["mac", "mail", "deny"]]);
+  await page.getByText("Off", { exact: true }).first().click();
+  await button("Turn off").click();
+  await background.waitFor({ state: "detached" });
+  assert.deepEqual(await calls(), [["mail", "off"]]);
+  await page.locator('[aria-label="Messages"]').getByText("Read and interact", { exact: true }).first().click();
+  await button("Allow interaction").click();
+  await button("Grant Full Disk Access").waitFor();
+  await button("Grant Messages automation").waitFor();
+  await page.getByText("iMessage needs imsg").waitFor();
+  assert.equal(await page.getByRole("switch", { name: "Messages background reads" }).isChecked(), false);
+  assert.deepEqual(await calls(), [["imessage", "interact"]]);
   assert.deepEqual(errors, []);
 });

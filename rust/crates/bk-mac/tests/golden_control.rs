@@ -74,7 +74,7 @@ async fn status_grant_set_and_probe_do_what_the_javascript_does() {
 }
 
 #[test]
-fn the_tool_list_of_a_turn_is_the_javascripts() {
+fn mac_tools_follow_the_turn_and_explicit_background_consent() {
     let file = golden("mac_tools");
     let list = cases(&file, "cases");
     assert!(list.len() > 100);
@@ -95,10 +95,12 @@ fn the_tool_list_of_a_turn_is_the_javascripts() {
         } else {
             let turn = turns.get(case.at("turn").as_u64().unwrap_or(0) as usize).cloned().unwrap_or(Value::Null);
             let (chat, run) = (turn.at("chat").clone(), turn.at("run").clone());
-            (case.at("levels").clone(), mac_tools::is_background(&run), mac_tools::is_attended(&chat, &run))
+            let attended = mac_tools::is_attended(&chat, &run);
+            (case.at("levels").clone(), !attended, attended)
         };
         let platform_off = case.text("platform").is_some_and(|platform| platform != "darwin");
-        let allowed = |source: &str| settings.at("backgroundSync").at("mac").at(source) != "deny";
+        // The retired host treated missing choices as grants. These fixtures now require opt-in.
+        let allowed = |source: &str| settings.at("backgroundSync").at("mac").text(source) == Some("allow");
         let mac_levels = bk_mac::mac::mac_tools_field(&levels);
         let defs = if platform_off || (mac_levels.text("imessage") == Some("off") && mac_levels.text("mail") == Some("off") && !case.yes("catalog")) {
             Vec::new()

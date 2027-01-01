@@ -377,6 +377,53 @@ impl LinkStore {
         self.commit(|data| push_device(data, new))
     }
 
+    /// Only a phone paired to this person may list or revoke their own desktop registrations.
+    /// Recheck both identities and the host under the same lock as the change.
+    pub(crate) fn own_desktops(&self, phone: &str, person: &str, server: &str, revoke: Option<&str>) -> Result<(Vec<Value>, bool)> {
+        let member = (person != bk_core::OWNER).then_some(person);
+        let own = |device: &Map| device.text("kind") == Some("desktop") && device.filled("memberId") == member;
+        let verify = |data: &LinkData| -> Result<()> {
+            if data.server_id != server
+                || data.locked.is_some()
+                || !data.device(phone).is_some_and(|d| d.text("kind") == Some("phone") && d.filled("memberId") == member)
+                || member.is_some_and(|me| roles::role_of_member(&data.team, me).is_none())
+            {
+                refuse!("Reconnect your phone to the selected computer.");
+            }
+            Ok(())
+        };
+        let list = |data: &LinkData| -> Vec<Value> {
+            let allowed = member.is_none_or(|me| roles::can_enroll_devices(&data.team, me));
+            data.devices
+                .iter()
+                .filter(|row| own(row))
+                .map(|row| {
+                    let mut shown = json!({"id":row.at("id"),"name":row.at("name"),"platform":row.at("platform"),
+                    "enrolled":allowed && row.yes("desktopEnrollment")});
+                    if let Some(at) = row.at("lastSeenAt").as_i64() {
+                        shown.put("lastSeenAt", at);
+                    }
+                    shown
+                })
+                .collect()
+        };
+        let Some(target) = revoke else {
+            return self.read(|data| {
+                verify(data)?;
+                Ok((list(data), false))
+            });
+        };
+        self.apply(|data| {
+            verify(data)?;
+            let Some(row) = data.device_mut(target).filter(|row| own(row)) else {
+                refuse!("Choose one of your paired desktops.");
+            };
+            let changed = row.yes("desktopEnrollment");
+            row.drop_field("desktopEnrollment");
+            Ok(((list(data), changed), changed))
+        })
+    }
+
     /// Register only the paired desktop that made the call. This flag never grants access
     /// to tools. Check the current membership and the device together, including on retries.
     pub(crate) fn desktop_enrollment(&self, id: &str, person: &str, op: &str) -> Result<Value> {
