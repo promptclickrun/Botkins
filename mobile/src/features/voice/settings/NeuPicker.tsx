@@ -1,6 +1,6 @@
 import { Alert, AppState, Platform } from "react-native";
 import { useEffect, useRef, useState } from "react";
-import { Field, Group, More, Row } from "@/ui";
+import { Field, Group, Row } from "@/ui";
 import { neuLanguages, presets, sample } from "../../../../../desktop/src/shared/neuVoices";
 import { Capture, asrId, checked, neuBytes, requiredVoicePack, downloadNeu, languageName } from "../../../../../desktop/src/shared/tinyAsr";
 import { Choice } from "./shared";
@@ -10,16 +10,8 @@ import { bridge, tinyModule, tinyRecording } from "../tinyAsr";
 import { neuModule, neuRequest, type Status } from "../neu";
 import { stopSpeech } from "../tts";
 
-export function NeuPicker({ bot }: { bot: string }) {
-  const selected = usePhoneVoice(s => s.synthetic?.[bot] ?? "");
-  if (!neuModule() || !tinyModule()) return selected ? <Group><Row title="Turn off unavailable NeuTTS voice" onPress={() => {
-    setPhoneVoice({ synthetic: { ...usePhoneVoice.getState().synthetic, [bot]: "" } });
-  }} /></Group> : null;
-  return <More title="Text to speech · NeuTTS Mini 1"><VoiceSetup bot={bot} saved={selected} /></More>;
-}
-
 // Collapsing the panel unmounts the session and releases capture and playback.
-export function VoiceSetup({ bot, saved }: { bot: string; saved: string }) {
+export function VoiceSetup({ bot, saved, onChoose }: { bot: string; saved: string; onChoose?: () => void }) {
   const [selected, select] = useState(saved);
   const [lang, language] = useState(() => presets.find(v => "preset:" + v.id === saved)?.language ?? "en");
   const [estimate, setSize] = useState({ pack: "", bytes: 0 });
@@ -93,6 +85,7 @@ export function VoiceSetup({ bot, saved }: { bot: string; saved: string }) {
   function choose(id: string) {
     stopSpeech(); select(id);
     setPhoneVoice({ synthetic: { ...usePhoneVoice.getState().synthetic, [bot]: id } });
+    onChoose?.();
   }
   if (!native) return null;
   const local = native;

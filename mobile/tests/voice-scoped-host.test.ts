@@ -12,6 +12,7 @@ import { scopeId } from "../src/state/unified";
 import { isVoiceHostAlive, resolveVoiceTarget, selectVoiceHostParts } from "../src/features/voice/host";
 import { boundedLiveContext, LOCATION_WAIT_MS } from "../src/features/voice/live/context";
 import { messageViews } from "./message-views";
+import { readAloudText } from "../src/features/chat/readAloudText";
 import { mount, phoneModule } from "./render-phone";
 
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1451,10 +1452,10 @@ for (const os of ["ios", "android"] as const) test(os + " chat Read aloud pins t
     "@/state/hooks": {}, "@/state/unified": {}, "@/state/link": {}, "@/state/store": {}, "@/features/bots/AlertActions": {}, "./A2uiSurface": {},
     "./FeedTouch": { SwipeTarget: "SwipeTarget", TwiceTarget: "TwiceTarget" },
     "@/ui": { T: "T", IconButton: "IconButton", BotAvatar: "Avatar", MessageHold: "Hold", space: {}, radius: {}, useTheme: () => ({ colors: {} }), useMessageLink: () => null },
-    "@/features/voice/tts": tts, "./readAloudText": { readAloudText: (m: {text: string}) => m.text },
+    "@/features/voice/tts": tts, "./readAloudText": { readAloudText },
     "./feedLook": { useFeedLook: () => ({ rich: true, chatBotId: BOT_A }), useFeedWidth: () => 300 },
   }, os);
-  const message = { role: "assistant", text: "Hello.", botId: BOT_B };
+  const message = { role: "assistant", text: "**Hello.**", botId: BOT_B };
   const screen = await mount(createElement(MessageRow, { chatId: CHAT_B, group: false, bots: new Map(), actions: { canVoice: true },
     item: { kind: "message", key: "m1", message, index: 1, end: false, latest: false } }));
   t.after(screen.unmount);
@@ -1462,9 +1463,13 @@ for (const os of ["ios", "android"] as const) test(os + " chat Read aloud pins t
   await tap();
   await tap("Stop reading");
   assert.deepEqual(history, ["preset:arthur/Hello.", "stopped"]);
-  prefs.setState({ synthetic: {} });
   const parts = env.hosts[HOST_B]!.parts;
   parts.voice = voiceConfig({ tts: { provider: "elevenlabs", model: "shared-model", voice: "shared-voice" } });
+  prefs.setState({ synthetic: { [BOT_B]: "saved-clone" } });
+  await tap();
+  await tap("Stop reading");
+  assert.deepEqual(history.splice(2), ["saved-clone/Hello.", "stopped"]);
+  prefs.setState({ synthetic: {} });
   env.setCallHost(async (host, method, input) => {
     const pick = input as { botId: string; voice: string };
     history.push([host, method, pick.botId, pick.voice].join("/"));

@@ -2,7 +2,7 @@
 // that isn't what Settings › Voice says. A choice left on "Same as Settings" follows Settings. The
 // computer keeps the choices with the bot; keys stay shared. When the bot reads with "This phone"
 // its system voice is kept on this phone, because a system voice isn't portable.
-import { NeuPicker } from "@/features/voice/settings/NeuPicker";
+import { VoiceSetup } from "@/features/voice/settings/NeuPicker";
 import { router, useLocalSearchParams } from "expo-router";
 import { Play, RotateCw, Square } from "lucide-react-native";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -12,7 +12,9 @@ import { effectiveLive, effectiveTts, tidyVoice, unpinIfBare, withProvider, with
 import { DEFAULT_WORKING_LEVEL, WORKING_LEVEL_NAMES, WORKING_LEVELS, type WorkingLevel } from "@/features/voice/workingSound";
 import { LIVE_PROVIDERS, missing, providerName, TTS_PROVIDERS } from "@/features/voice/choices";
 import { useVoiceOptions } from "@/features/voice/options";
-import { setBotDeviceVoice, usePhoneVoice } from "@/features/voice/prefs";
+import { neuModule } from "@/features/voice/neu";
+import { tinyModule } from "@/features/voice/tinyAsr";
+import { setBotDeviceVoice, setPhoneVoice, usePhoneVoice } from "@/features/voice/prefs";
 import { Choice, Note, type Option, speedLabel, useSpeed, useWorkingSoundSupported } from "@/features/voice/settings/shared";
 import { builtFor } from "@/features/voice/settings/LiveVoice";
 import { liveModelRow } from "@/features/voice/settings/LiveModelField";
@@ -23,6 +25,7 @@ import { VibeShortlist } from "@/features/voice/VibeShortlist";
 import type { VoiceOptionLike, VoiceVibeSuggestion } from "@/features/voice/engines";
 import { useBot, useMember, useOnline } from "@/state/hooks";
 import { phoneModelVoices } from "@/features/voice/phone/engine";
+import { applyBotPick } from "@/features/voice/phone/pick";
 import { useBotLocalPicks, useHost } from "@/features/voice/phone/hooks";
 import { LOCAL_MODELS } from "@/features/voice/settings/LocalModels";
 import { api, attempt } from "@/state/link";
@@ -58,8 +61,7 @@ export default function BotVoice() {
   if (!voice) return <Sheet title="Voice">{online ? <Loading /> : <EmptyState title="Your computer isn't reachable" />}</Sheet>;
   return (
     <Sheet title="Voice">
-      <Reading bot={bot} voice={voice} />
-      <NeuPicker key={bot.id} bot={bot.id} />
+      <Reading key={"reading:" + bot.id} bot={bot} voice={voice} />
       <PhoneRun bot={bot} voice={voice} />
       <Live key={bot.id} bot={bot} voice={voice} />
       <Working bot={bot} voice={voice} />
@@ -71,12 +73,18 @@ export default function BotVoice() {
 /** Saves the bot's voice on the computer. A voice with nothing set is cleared. */
 const saveVoice = (bot: Bot, voice: Bot["voice"] | null) => void attempt(api.updateBot(bot.id, { voice: tidyVoice(voice ?? undefined) }));
 
-function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
+export function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
   const own = bot.voice?.tts;
   const effective = effectiveTts(voice.tts, own);
-  const provider: TtsProvider = effective.provider;
+  // Browsing a local model must not change this bot's configured route. NeuTTS
+  // voices stay on this device and never become model ids on the computer.
+  const synthetic = usePhoneVoice(prefs => prefs.synthetic?.[bot.id] ?? "");
+  const neuAvailable = !!neuModule() && !!tinyModule();
+  const [browse, setBrowse] = useState<"models" | "neu" | null>(null);
+  const neu = browse === "neu" || !!synthetic;
+  const provider: TtsProvider = neu || browse ? "local" : effective.provider;
   const onPhone = provider === "device";
-  const options = useVoiceOptions("tts", provider, voice, effective.model, { botId: bot.id });
+  const options = useVoiceOptions("tts", neu || browse ? null : provider, voice, effective.model, { botId: bot.id });
   const local = usePhoneVoice((prefs) => prefs.bots?.[bot.id]);
   const phoneSpeed = usePhoneVoice((prefs) => prefs.speed);
   const [voices, setVoices] = useState<PhoneVoice[] | undefined>();
@@ -89,17 +97,29 @@ function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
       live = false;
     };
   }, [onPhone, language]);
-  // The providers that have what they need, and the one chosen even when it lost something.
-  const ready = TTS_PROVIDERS.filter((item) => item === own?.provider || !missing("tts", item, voice));
-  const providerChoices: Option[] = [same(providerName(voice.tts.provider)), ...ready.map((item) => ({ value: item, label: providerName(item), subtitle: missing("tts", item, voice) ?? undefined }))];
-  const lack = missing("tts", provider, voice);
+  const localRow = useBotLocalPicks(bot.id, "reading", voice.providers.local.models, own?.provider === "local" ? own.model : undefined);
+  const models: Option[] = [...localRow.picks];
+  if (neuAvailable || synthetic) models.unshift({ value: "neu", label: "NeuTTS Mini 1", subtitle: neuAvailable ? "This phone" : "Unavailable" });
+  const needs = (item: TtsProvider) => item === "local" && models.length ? null : missing("tts", item, voice);
+  const ready = TTS_PROVIDERS.filter(item => item === own?.provider || !needs(item));
+  const providerChoices: Option[] = [same(providerName(voice.tts.provider)), ...ready.map(item => ({ value: item, label: providerName(item), subtitle: needs(item) ?? undefined }))];
+  const lack = needs(provider);
+  // Commit phone preferences only when the computer accepts the provider change.
+  function changeRoute(next: Bot["voice"] | null, model: string) {
+    stopSpeech();
+    void attempt(api.updateBot(bot.id, { voice: tidyVoice(next ?? undefined) }).then(() => {
+      localRow.pick(model);
+      if (synthetic) setPhoneVoice({ synthetic: { ...usePhoneVoice.getState().synthetic, [bot.id]: "" } });
+      setBrowse(null);
+    }));
+  }
   const fits = provider === voice.tts.provider;
   const none = fits ? "Same as Settings" : "Default";
   const hasSpeed = provider !== "gemini";
+  const configured = !neu && !browse;
   const localModels = provider === "local";
-  const localRow = useBotLocalPicks(bot.id, "reading", voice.providers.local.models, own?.provider === "local" ? own.model : undefined);
   // Phonon on this phone has its own voices; the computer's list is for its models.
-  const phonePick = localModels && localRow.value.startsWith("phone:") ? localRow.value.slice("phone:".length) : null;
+  const phonePick = configured && localModels && localRow.value.startsWith("phone:") ? localRow.value.slice("phone:".length) : null;
   const [phoneModelVoiceIds, setPhoneModelVoiceIds] = useState<string[] | undefined>();
   useEffect(() => {
     if (!phonePick) return;
@@ -168,20 +188,27 @@ function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
     <View>
       <Label>Reading aloud</Label>
       <Group>
-        <Choice title="Provider" subtitle={lack ?? undefined} value={own?.provider ?? ""} options={providerChoices} onChange={(next) => saveVoice(bot, withProvider(bot.voice, "tts", next || undefined))} />
+        <Choice title="Provider" subtitle={lack ?? undefined} value={neu || browse ? "local" : own?.provider ?? ""} options={providerChoices} onChange={(next) => {
+          if (next === "local" && models.length) {
+            if (!neu && effective.provider !== "local") setBrowse("models");
+          } else changeRoute(withProvider(bot.voice, "tts", next || undefined), "");
+        }} />
         {localModels ? (
           <Choice
             title="Model"
-            value={localRow.value}
-            options={[same(), ...localRow.picks]}
+            value={neu ? "neu" : browse ? "" : localRow.value}
+            options={[fits ? same() : { value: "", label: "Choose a model" }, ...models]}
             onChange={(next) => {
-              const hostModel = localRow.pick(next);
-              saveVoice(bot, unpinIfBare(withSection(bot.voice, "tts", { ...(hostModel ? { provider: "local" as const } : {}), model: hostModel || undefined, voice: undefined }), "tts", voice.tts.provider));
+              if (next === "neu") { setBrowse("neu"); return; }
+              if (!next && !fits) { setBrowse(null); return; }
+              const model = applyBotPick(next).hostModel || undefined;
+              const section = withSection(bot.voice, "tts", { provider: next ? "local" : undefined, model, voice: undefined });
+              changeRoute(section, next);
             }}
           />
         ) : !onPhone && !!options?.models.length && <Choice title="Model" value={own?.model ?? ""} options={listed(none, options.models.filter((item) => item.id))} onChange={(model) => saveVoice(bot, unpinIfBare(withSection(bot.voice, "tts", { ...(model ? { provider: own?.provider ?? provider } : {}), model: model || undefined }), "tts", voice.tts.provider))} />}
-        {loadingVoices ? <Row title="Voice" value="Loading…" disabled /> : voiceOptions.length > 1 && <Choice title="Voice" value={selectedVoiceId} options={voiceOptions} onChange={(next) => (phonePick ? localRow.setVoice(next || undefined) : onPhone ? setBotDeviceVoice(bot.id, { voice: next || undefined }) : saveVoice(bot, unpinIfBare(withSection(bot.voice, "tts", { ...(next ? { provider: own?.provider ?? provider } : {}), voice: next || undefined }), "tts", voice.tts.provider)))} />}
-        {hasSpeed && (
+        {configured && (loadingVoices ? <Row title="Voice" value="Loading…" disabled /> : voiceOptions.length > 1 && <Choice title="Voice" value={selectedVoiceId} options={voiceOptions} onChange={(next) => (phonePick ? localRow.setVoice(next || undefined) : onPhone ? setBotDeviceVoice(bot.id, { voice: next || undefined }) : saveVoice(bot, unpinIfBare(withSection(bot.voice, "tts", { ...(next ? { provider: own?.provider ?? provider } : {}), voice: next || undefined }), "tts", voice.tts.provider)))} />)}
+        {configured && hasSpeed && (
           <View style={{ paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm }}>
             <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
               <T variant="body">Speed</T>
@@ -193,6 +220,11 @@ function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
           </View>
         )}
       </Group>
+      {neu ? neuAvailable
+        ? <VoiceSetup bot={bot.id} saved={synthetic} onChoose={() => setBrowse(null)} />
+        : <Note>Voice unavailable on this phone. Choose another model or provider.</Note>
+      : browse ? <Note>Choose a model to use for this bot.</Note> : null}
+      {configured && <>
       {onPhone ? <Note>Voice and speed are saved on this phone.</Note> : !hasSpeed ? <Note>Gemini reads at its own speed.</Note> : null}
       <View style={{ alignItems: "flex-start", marginTop: space.md }}>
         <Button title={playing ? "Stop" : "Play a sample"} icon={playing ? Square : Play} variant="secondary" size="sm" onPress={playing ? stopSpeech : () => speakText("bot-voice-sample", SAMPLE, { botId: bot.id })} />
@@ -213,6 +245,7 @@ function Reading({ bot, voice }: { bot: Bot; voice: VoiceSettings }) {
           }
         />
       </View>}
+      </>}
     </View>
   );
 }

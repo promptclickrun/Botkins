@@ -120,7 +120,7 @@ function phone(os: "ios" | "android" = "ios", sample?: { name: string; pcm: Buff
     });
     return { row, tap, unmount, field: (label: string) => root.root.findByProps({ label }).props };
   }
-  return { calls, downloads, screen, status, flags, prefs, tiny, confirm: () => act(async () => confirm()), resume: () => act(async () => resume()) };
+  return { calls, downloads, screen, status, flags, prefs, tiny, imports, confirm: () => act(async () => confirm()), resume: () => act(async () => resume()) };
 }
 
 test("a preset asks once, preserves the prior choice on failure, retries and adds only requested components", async () => {
@@ -263,3 +263,114 @@ if (dir) {
     });
   }
 }
+
+test("bot Reading aloud selects local presets, clones and Phonon over a hosted default, then restores inheritance", async t => {
+  const { imports, prefs, status } = phone();
+  status.ready = true;
+  status.voices.push({ id: "saved", name: "My recording", language: "en" });
+  const host = { tts: { provider: "openai", model: "shared", voice: "shared-voice" }, stt: { language: "en" },
+    providers: { openai: { hasKey: true }, azure: {}, custom: {}, elevenlabs: {}, gemini: {}, local: { models: [], available: false } } };
+  let rejectSave = false, rejected = 0;
+  const useBot = create(() => ({ id: "a", voice: null as unknown }));
+  const model = "phonon-31m-en";
+  const engine = {
+    usePhoneModels: create(() => ({ installed: { [model]: true } })), phoneModelHere: () => true,
+    phoneModelsHere: () => [{ id: model, name: "Phonon", use: "reading" }], phoneModelVoices: async () => ["Sunny"],
+  };
+  const run = phoneModule("../src/features/voice/phone/runLocation", { "@/state/keep": { readKept: async () => null, keep: async () => {} } });
+  const hooks = phoneModule("../src/features/voice/phone/hooks", {
+    "@/state/link": {}, "@/state/store": { useApp: create(() => ({ pairing: { serverId: "host" }, parts: {} })) },
+    "./engine": engine, "./runLocation": run,
+  });
+  const { Reading } = phoneModule("../src/features/bots/BotVoice", {
+    "expo-router": {}, "lucide-react-native": {}, "react-native": { View: "View" }, "@/state/hooks": {}, "@/state/store": {},
+    "@/state/link": {
+      api: { updateBot: async (id: string, patch: object) => {
+        assert.equal(id, "a");
+        if (rejectSave) throw new Error("offline");
+        useBot.setState(patch);
+      } },
+      attempt: (work: Promise<void>) => work.catch(() => rejected++),
+    },
+    "@/ui": { ...imports["@/ui"], space: {}, Label: "Label", Button: "Button", Slider: "Slider", T: "T" },
+    "@/features/voice/settings/shared": { Choice: "Choice", Note: "Note", useSpeed: () => [1], speedLabel: String },
+    "@/features/voice/settings/NeuPicker": phoneModule("../src/features/voice/settings/NeuPicker", imports),
+    "@/features/voice/neu": imports["../neu"], "@/features/voice/tinyAsr": imports["../tinyAsr"], "@/features/voice/prefs": imports["../prefs"],
+    "@/features/voice/workingSound": {}, "@/features/voice/preview": {}, "@/features/voice/settings/LocalModels": {}, "@/features/voice/settings/LiveVoice": {}, "@/features/voice/settings/LiveModelField": {},
+    "@/features/voice/options": { useVoiceOptions: () => ({ voices: [], models: [] }) }, "@/features/voice/state": { useLiveVoicePreviewSupported: () => false },
+    "@/features/voice/tts": { stopSpeech() {}, useSpeakingNow: () => null }, "@/features/voice/phone/hooks": hooks,
+    "@/features/voice/phone/engine": engine, "@/features/voice/VibeShortlist": { VibeShortlist: "VibeShortlist" },
+  });
+  function BotPage() { return createElement(Reading, { bot: useBot(), voice: host }); }
+  const screen = await mount(createElement(BotPage));
+  t.after(screen.unmount);
+  const row = (title: string) => screen.root.root.findByProps({ title }).props;
+  const pick = (title: string, id: string) => act(async () => {
+    assert.ok(row(title).options.some((o: {value: string}) => o.value === id), title + "/" + id);
+    row(title).onChange(id);
+  });
+  const save = () => act(async () => row("Save").onPress());
+  await pick("Provider", "local");
+  await pick("Model", "neu");
+  await pick("Built-in voices", "preset:nora");
+  assert.equal(prefs.getState().synthetic.a, undefined);
+  await save();
+  assert.equal(prefs.getState().synthetic.a, "preset:nora");
+  await pick("My voices", "saved");
+  await save();
+  assert.equal(prefs.getState().synthetic.a, "saved");
+  assert.equal(useBot.getState().voice, null);
+  rejectSave = true;
+  await pick("Model", "phone:" + model);
+  await pick("Provider", "");
+  assert.equal(rejected, 2);
+  assert.equal(row("Model").value, "neu");
+  assert.equal(prefs.getState().synthetic.a, "saved");
+  assert.deepEqual(run.useRunChoices.getState(), {});
+  rejectSave = false;
+  await pick("Model", "phone:" + model);
+  await pick("Voice", "Sunny");
+  assert.equal(prefs.getState().synthetic.a, "");
+  assert.deepEqual(useBot.getState().voice, { tts: { provider: "local" } });
+  await pick("Model", "neu");
+  await pick("Built-in voices", "preset:arthur");
+  await save();
+  await act(async () => row("Use configured provider").onPress());
+  assert.equal(row("Voice").value, "Sunny");
+  await pick("Model", "neu");
+  await pick("Built-in voices", "preset:arthur");
+  await save();
+  assert.equal(prefs.getState().synthetic.a, "preset:arthur");
+  assert.deepEqual(run.choiceFor(run.useRunChoices.getState(), "host", "a", "reading"), { where: "phone", model, voice: "Sunny" });
+  await pick("Provider", "");
+  assert.equal(useBot.getState().voice, null);
+  assert.deepEqual(run.useRunChoices.getState(), {});
+  assert.equal(prefs.getState().synthetic.a, "");
+  assert.equal(row("Provider").value, "");
+  assert.deepEqual(host.tts, { provider: "openai", model: "shared", voice: "shared-voice" });
+});
+
+test("Stop invalidates speech and previews still waiting for Expo dispatch, then allows restart", async () => {
+  let epoch = 0;
+  const played: string[] = [];
+  const native = {
+    available: true, playbackEpoch: () => String(epoch), stop() { epoch++; },
+    async request(payload: string) {
+      await Promise.resolve();
+      const job = JSON.parse(payload);
+      if (job.playbackEpoch !== String(epoch)) throw new Error("cancelled");
+      played.push(job.text);
+      return "{}";
+    },
+  };
+  const { neuRequest, neuModule } = phoneModule("../src/features/voice/neu", {
+    "expo-modules-core": { requireOptionalNativeModule: () => native },
+  });
+  for (const op of ["speak", "preview"]) {
+    const pending = neuRequest({ op, text: "Old" });
+    neuModule().stop();
+    await assert.rejects(pending, /cancelled/);
+  }
+  await neuRequest({ op: "speak", text: "New" });
+  assert.deepEqual(played, ["New"]);
+});
