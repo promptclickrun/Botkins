@@ -210,7 +210,7 @@ private final class NeuWorker {
     if op == "decode" {
       let uri = try requireValue(URL(string: r["uri"] ?? ""))
       guard uri.isFileURL, uri.standardizedFileURL.resolvingSymlinksInPath().path.hasPrefix(fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].resolvingSymlinksInPath().path + "/") else { throw Failure.invalid }
-      let bytes = try VoiceSample.decode(uri)
+      let bytes = try VoiceSample.decode(uri, active: valid)
       return ["frames": stride(from: 0, to: bytes.count, by: 16000).map { bytes[$0..<min($0+16000, bytes.count)].base64EncodedString() }]
     }
     guard op == "speak" || op == "preview" else { throw Failure.invalid }
@@ -234,10 +234,10 @@ private final class NeuWorker {
     if op == "preview" {
       draft = nil
       guard valid(), r["consent"] == "yes", let lang = r["language"], let words = r["transcript"],
-            !words.isEmpty, words.count <= 800, let raw = r["pcm"], raw.count <= 600000 else { throw Failure.invalid }
+            !words.isEmpty, words.count <= 800, let raw = r["pcm"], raw.count <= 900000 else { throw Failure.invalid }
       var bytes = Data()
       for chunk in raw.components(separatedBy: ",") { bytes.append(try requireValue(Data(base64Encoded: chunk))) }
-      guard (64000...384000).contains(bytes.count), bytes.count % 2 == 0 else { throw Failure.invalid }
+      guard (64000...640000).contains(bytes.count), bytes.count % 2 == 0 else { throw Failure.invalid }
       let samples = bytes.withUnsafeBytes { $0.bindMemory(to: Int16.self).map { Float($0) / 32768 } }
       guard neutts_voice_create(model, path(encoder), samples, samples.count, 16000, words, lang, tmp.path) == NEUTTS_OK else { throw Failure.invalid }
       row = ["language": lang, "transcript": words, "representation": try read(tmp, 1 << 20).base64EncodedString()]

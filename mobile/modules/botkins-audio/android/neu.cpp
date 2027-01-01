@@ -53,7 +53,12 @@ Java_app_botkins_audio_NeuModule_synthesize(JNIEnv *env, jobject self, jobjectAr
                           (dir + "/neutts-decoder-q8_0.gguf").c_str(), &opts, &model) != NEUTTS_OK) return false;
     auto status = NEUTTS_OK;
     if (reference) {
-        std::vector<jshort> pcm(env->GetArrayLength(reference));
+        const auto count = env->GetArrayLength(reference);
+        if (count < 32000 || count > 320000) {
+            neutts_model_close(model);
+            return false;
+        }
+        std::vector<jshort> pcm(count);
         env->GetShortArrayRegion(reference, 0, pcm.size(), pcm.data());
         std::vector<float> audio;
         for (auto value : pcm) audio.push_back(value / 32768.f);

@@ -10,6 +10,7 @@ function phone(os: "ios" | "android" = "ios", sample?: { name: string; pcm: Buff
   const uri = "file:///cache/" + (sample?.name ?? "synthetic.wav");
   const calls: string[] = [];
   const downloads: AsrRequest[] = [];
+  const transcribed: Buffer[] = [];
   const prefs = create(() => ({ tiny: "", synthetic: {} as Record<string, string> }));
   const status = { ready: false, clone: false, japanese: false, voices: [] as { id: string; name: string; language: string }[] };
   const flags = { installed: false, fail: false, paused: false, cancelPicker: false, size: 0 };
@@ -32,6 +33,9 @@ function phone(os: "ios" | "android" = "ios", sample?: { name: string; pcm: Buff
         Object.assign(status, { ready: true, clone: request.encoder, japanese: request.japanese });
         break;
       case "open": return { error: !flags.installed };
+      case "push":
+        if (sample) transcribed.push(Buffer.from(request.pcm!, "base64"));
+        break;
       case "finish": return { text: "Synthetic sample" };
       case "check": return { installed: flags.installed };
       case "install":
@@ -73,6 +77,7 @@ function phone(os: "ios" | "android" = "ios", sample?: { name: string; pcm: Buff
           return { frames };
         }
         if (op === "preview" && sample) {
+          assert.deepEqual(Buffer.concat(transcribed), sample.pcm);
           assert.equal(request.consent, "yes");
           assert.equal(request.language, "en");
           assert.equal(request.transcript, "Reviewed words");
@@ -235,7 +240,7 @@ if (dir) {
   for (const name of ["stereo44100.wav", "stereo48000.wav", "stereo.m4a"]) {
     test(os + " Files → review → preview → save with mic denied, " + name, async () => {
       const pcm = readFileSync(dir + "/" + name + ".pcm");
-      assert.ok(pcm.length % 2 === 0 && Math.abs(pcm.length - 160000) < 5000);
+      assert.equal(pcm.length, 32000 * (name === "stereo44100.wav" ? 16 : 20));
       let peak = 0;
       for (let i = 0; i < pcm.length; i += 2) peak = Math.max(peak, Math.abs(pcm.readInt16LE(i)));
       assert.ok(peak > 4000 && peak < 13000, "downmixed peak " + peak);
