@@ -8,6 +8,10 @@ use common::World;
 const ENROLLMENT: &str = "link.device.enrollment";
 const GRANT: &str = "link.team.setDeviceEnrollment";
 
+fn route() -> Vec<bk_base::Value> {
+    vec![json!("route"), json!("a".repeat(64))]
+}
+
 #[tokio::test]
 async fn enrollment_and_disconnect_are_local_to_the_paired_desktop() {
     let world = World::new(false);
@@ -22,7 +26,10 @@ async fn enrollment_and_disconnect_are_local_to_the_paired_desktop() {
         assert!(world.from(&mac, ENROLLMENT, args).await.is_err());
     }
     assert_eq!(world.from(&mac, ENROLLMENT, vec![json!("status")]).await.unwrap(), inactive);
+    assert!(world.from(&mac, ENROLLMENT, route()).await.is_err());
     assert_eq!(world.from(&mac, ENROLLMENT, vec![json!("enroll")]).await.unwrap(), active);
+    assert!(world.from(&mac, ENROLLMENT, vec![json!("route"), json!("not a pin")]).await.is_err());
+    assert_eq!(world.from(&mac, ENROLLMENT, route()).await.unwrap(), json!({"route":"profile"}));
     let reopened = World::open(world.dir, false);
     assert_eq!(reopened.from(&mac, ENROLLMENT, vec![json!("status")]).await.unwrap(), active);
     assert_eq!(reopened.from(&other, ENROLLMENT, vec![json!("status")]).await.unwrap(), inactive);
@@ -49,6 +56,7 @@ async fn enrollment_is_an_owner_grant_for_one_member_and_revocation_clears_all_t
     grant(true).await.unwrap();
     assert!(world.from(&lee, ENROLLMENT, vec![json!("enroll")]).await.is_err());
     assert_eq!(world.from(&mac, ENROLLMENT, vec![json!("enroll")]).await.unwrap(), active);
+    assert_eq!(world.from(&mac, ENROLLMENT, route()).await.unwrap_err().message(), "Only the owner can do that.");
     assert_eq!(world.from(&other, ENROLLMENT, vec![json!("status")]).await.unwrap(), inactive);
     assert_eq!(world.from(&other, ENROLLMENT, vec![json!("enroll")]).await.unwrap(), active);
     for method in ["link.devices.list", "link.devices.remove", "link.devices.pairStart", "nodeHostSetup", GRANT] {

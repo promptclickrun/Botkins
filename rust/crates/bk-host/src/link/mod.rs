@@ -89,6 +89,7 @@ pub struct Around {
     notices: OnceLock<Weak<Notices>>,
     sync: OnceLock<Weak<LinkSync>>,
     gate: OnceLock<Weak<Gate>>,
+    peers: OnceLock<Weak<PeerLink>>,
     proactive: Weak<Agent>,
     routines: Weak<Routines>,
     voice: OnceLock<Arc<dyn Hearing>>,
@@ -390,6 +391,7 @@ pub fn install(uses: Uses<'_>, registry: &mut Registry, slot: &OnceLock<Arc<Cred
 
     // A trial keeps no sign-in: its file would have the key beside it.
     let profile = profile::open(ws, registry, &host, &fleet, keys.filter(|_| !trial))?;
+    let _ = around.peers.set(Arc::downgrade(&profile.peers));
     gate.set_teamwork(profile.peers.clone());
 
     let linked = Arc::new(Linked {

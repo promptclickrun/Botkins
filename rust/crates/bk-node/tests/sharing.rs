@@ -3,7 +3,10 @@ mod common;
 
 use bk_base::{Json, JsonMut, Result, Value, json, now_ms};
 use bk_core::{BoxFuture, Host, Opening, Workspace};
-use bk_node::{host::NodeHost, sharing::Consent};
+use bk_node::{
+    host::NodeHost,
+    sharing::{Consent, route_probe},
+};
 use bk_teamwork::peers::pin_for;
 use common::{Owner, job, peer};
 use std::sync::{
@@ -39,6 +42,7 @@ async fn only_the_pinned_bot_can_ask_and_only_the_local_dialog_can_approve() {
             .unwrap();
     ws.write().settings_mut().put("approval", "all");
     let node = NodeHost::open(&ws, Arc::new(Owner { revoked: AtomicBool::new(false) }), Default::default());
+    assert_eq!(node.answer(peer(), "capabilities".into(), route_probe()).await.unwrap(), true);
     let owner = peer();
     let online = Arc::new(AtomicBool::new(true));
     let live = online.clone();
@@ -57,8 +61,10 @@ async fn only_the_pinned_bot_can_ask_and_only_the_local_dialog_can_approve() {
     .unwrap();
     let mut wrong = peer();
     wrong.server_key = "different".into();
+    assert!(node.answer(wrong.clone(), "capabilities".into(), route_probe()).await.is_err());
     assert!(node.answer(wrong, "capabilities".into(), json!({})).await.is_err());
     let call = |method: &str, payload| node.answer(peer(), method.into(), payload);
+    assert_eq!(call("capabilities", route_probe()).await.unwrap(), true);
     let ops = call("capabilities", json!({})).await.unwrap();
     assert_eq!(ops.list("operations").len(), 1);
     assert_eq!(ops["operations"][0]["id"], "node.notify");

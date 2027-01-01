@@ -8,6 +8,15 @@
 use bk_base::{Error, Map, Result, Value, json};
 use bk_core::BoxFuture;
 
+/// Whether the enrolled desktop answered over the owner's existing peer connection.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopRoute {
+    Ready,
+    Unreachable,
+    Profile,
+}
+
 /// A gadget's settings before the person changes any (`GADGET_DEFAULTS` of gadget.mjs).
 pub fn gadget_defaults() -> Value {
     json!({"volume": 60, "mic": "normal", "mute": false, "brightness": 80, "dimAfter": 30, "offAfter": 300})
@@ -101,6 +110,10 @@ pub trait Neighbors: Send + Sync {
     /// `peer.status()`.
     fn peer_status(&self) -> Value {
         Value::Null
+    }
+    /// Ask one pinned peer for reachability only. Keep the owner's directory on this host.
+    fn desktop_route(&self, _pin: String) -> BoxFuture<DesktopRoute> {
+        Box::pin(async { DesktopRoute::Profile })
     }
     /// Starts, restarts or stops the relay link so that it matches the saved settings.
     fn apply_relay(&self) {}

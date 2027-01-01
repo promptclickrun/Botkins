@@ -4,7 +4,7 @@
 use std::sync::{Arc, Weak};
 
 use bk_base::{Error, Json, Result, Value, json, refuse};
-use bk_core::{Call, Event, Registry, Workspace, ai_sharing};
+use bk_core::{Args, Call, Event, Registry, Workspace, ai_sharing};
 use bk_fleet::{host_call::BoundHost, remote_dialogs::Bound};
 use bk_mac::mac::MacTools;
 use bk_node::{host::NodeHost, sharing::Consent};
@@ -15,7 +15,10 @@ use crate::link::Linked;
 
 const ENROLL: &str = "link.device.enrollment";
 const CHANGED: &str = "This connection changed. Check this computer again.";
-const PROFILE: &str = "Sign in to the same owner profile on both computers and turn on Phone access on this computer.";
+type Step = (&'static str, &'static str);
+const PROFILE: Step = ("profile", "Sign in to the same owner profile on both computers.");
+const HOST_PROFILE: Step = ("profile", "The host couldn’t verify this computer. Check both networks and confirm the computers use the same owner profile.");
+const RETRY: Step = ("retry", "The profile service couldn’t verify the connection. Check your network and try again.");
 
 #[derive(Clone, Default)]
 struct Choice {
@@ -68,7 +71,7 @@ pub fn install(ws: &Arc<Workspace>, registry: &mut Registry, links: &Arc<Linked>
             if !call.caller.is_local() || !call.caller.is_owner() || call.ws.host.headless() {
                 refuse!("Use this computer’s main window.");
             }
-            device.run(call.args.at(0)).await
+            device.run(&call).await
         }
     });
 }
@@ -182,7 +185,73 @@ impl LocalDevice {
         }
     }
 
-    async fn consent(self: &Arc<Self>, links: &Arc<Linked>, bound: Arc<BoundHost>, choice: &Choice, revision: u64) -> Result<Consent> {
+    fn next_step(&self, links: &Linked) -> Result<Option<Step>> {
+        Ok(if self.node.enabled() {
+            Some(("node", "This computer already runs as a node. Manage its permissions in Node host."))
+        } else if !ai_allowed(self.node.workspace()?.as_ref()) {
+            Some(("aiSharing", "Review what your AI providers can receive before sharing tools."))
+        } else if links.profile.manager.profile_id().is_none() {
+            Some(PROFILE)
+        } else if links.profile.manager.local_disconnected() {
+            Some(("profile", "This computer is disconnected. Choose Connect to profile in your profile settings."))
+        } else if links.host.store.read(|data| data.locked.is_some()) {
+            Some(("locked", "Open the installed Botkins app to manage Phone access on this computer."))
+        } else if !links.host.enabled() {
+            Some(("phone", "Phone access lets your host connect back to this computer. No phone is required."))
+        } else if !links.host.edge().status().listening {
+            Some(("retry", "Phone access is on, but this computer isn’t listening. Check the local network and try again."))
+        } else if !links.peers().available() {
+            Some(("profile", "This computer hasn’t connected to the owner profile yet. Check your profile or try again."))
+        } else {
+            None
+        })
+    }
+
+    // Verify the forward pin here and ask the host to check the return path. A working
+    // desktop Link session alone says nothing about the host's ability to reach this Mac.
+    async fn route(links: &Linked, bound: &BoundHost, host: &str) -> std::result::Result<(String, String), Step> {
+        let remote = links.fleet.profile_descriptor(host).map_err(|_| HOST_PROFILE)?;
+        let key = remote.filled("serverKey").ok_or(HOST_PROFILE)?;
+        let profile = links.profile.manager.profile_id().ok_or(PROFILE)?;
+        let (pin, reverse) = links.host.store.read(|data| {
+            let local = (data.server_id.as_str(), data.public_key.as_str());
+            (pin_for(&profile, local, (host, key)), pin_for(&profile, (host, key), local))
+        });
+        let peers = links.peers().hosts(true).await.map_err(|e| if bk_teamwork::peers::is_offline(&e) { RETRY } else { HOST_PROFILE })?;
+        if !peers.iter().any(|peer| peer.server_id == host && peer.pin.as_deref() == Some(&pin)) {
+            return Err(HOST_PROFILE);
+        }
+        let result = bound
+            .call(ENROLL, vec![json!("route"), json!(reverse)])
+            .await
+            .map_err(|_| ("retry", "The host didn’t answer the connection check. Reconnect or update Botkins on the host."))?;
+        match result.text("route") {
+            Some("ready") => Ok((profile, pin)),
+            Some("profile") => Err(HOST_PROFILE),
+            Some("unreachable") => {
+                let edge = links.host.edge().status();
+                Err(if !links.host.store.read(|data| data.relay.enabled) {
+                    ("relay", "Your host can’t reach this computer directly. Use the encrypted relay if they’re on different networks.")
+                } else if edge.relay_problem.as_deref() == Some("taken") {
+                    ("retry", "Another computer is using this relay connection. Review Use away from home in this computer’s Phone settings.")
+                } else if !edge.relay_connected {
+                    ("retry", "The host can’t reach this computer and its relay is offline. Check your network and try again.")
+                } else {
+                    ("retry", "The host couldn’t reach this computer, even with the relay connected. Check both connections and try again.")
+                })
+            }
+            _ => Err(RETRY),
+        }
+    }
+
+    async fn consent(
+        self: &Arc<Self>,
+        links: &Arc<Linked>,
+        bound: Arc<BoundHost>,
+        choice: &Choice,
+        revision: u64,
+        verified: (String, String),
+    ) -> Result<Consent> {
         if self.node.enabled() {
             refuse!("This computer already runs as a node. Manage its permissions in Node host.");
         }
@@ -192,20 +261,7 @@ impl LocalDevice {
         }
         let has = |scope: &str| choice.scopes.iter().any(|s| s == scope);
         self.ready(has("screen"), has("input"), has("imessage")).await?;
-        let remote = links.fleet.profile_descriptor(&choice.host)?;
-        let key = remote.filled("serverKey").ok_or_else(|| Error::new(CHANGED))?;
-        let profile = links.profile.manager.profile_id().ok_or_else(|| Error::new(PROFILE))?;
-        let pin = links.host.store.read(|data| pin_for(&profile, (&data.server_id, &data.public_key), (&choice.host, key)));
-        if !links
-            .peers()
-            .hosts(true)
-            .await
-            .map_err(|_| Error::new(PROFILE))?
-            .iter()
-            .any(|peer| peer.server_id == choice.host && peer.pin.as_deref() == Some(&pin))
-        {
-            refuse!("{PROFILE}");
-        }
+        let (profile, pin) = verified;
         let (paired, bot, live) = (bound.clone(), choice.bot.clone(), Arc::downgrade(links));
         let connected = Arc::new(move || {
             paired.sharing_with(&bot)
@@ -233,13 +289,15 @@ impl LocalDevice {
         Ok(Consent { pin, bot: choice.bot.clone(), scopes: choice.scopes.clone(), connected, check })
     }
 
-    async fn run(self: &Arc<Self>, request: &Value) -> Result<Value> {
+    async fn run(self: &Arc<Self>, call: &Call) -> Result<Value> {
+        let request = call.args.at(0);
         let links = self.links.upgrade().ok_or_else(|| Error::new(CHANGED))?;
         let op = request.text("op").unwrap_or_default();
         let host = request.filled("hostId").ok_or_else(|| Error::new(CHANGED))?;
         let selection = request.at("selection").as_u64().ok_or_else(|| Error::new(CHANGED))?;
         let current = selected(&links, host, selection)?;
         let online = current.text("state") == Some("online");
+        let configure = matches!(op, "enablePhone" | "enableRelay");
         let scopes = request.texts("scopes");
         if op == "share" && request.at("scopes").as_array().is_none_or(|items| items.len() != scopes.len() || items.len() > 4) {
             refuse!("Choose the tools to share.");
@@ -250,13 +308,16 @@ impl LocalDevice {
                 refuse!("{CHANGED}");
             }
             let previous = state.choice.clone().filter(|c| c.host == host && c.selection == selection);
-            if matches!(op, "share" | "resume") && request.at("revision").as_u64() != Some(state.revision) {
+            if (configure || matches!(op, "share" | "resume")) && request.at("revision").as_u64() != Some(state.revision) {
                 refuse!("{CHANGED}");
+            }
+            if op == "share" && previous.as_ref().is_some_and(|old| request.text("botId") != Some(&old.bot)) {
+                refuse!("Stop sharing with the current bot before choosing another.");
             }
             let narrowing = op == "share" && previous.is_some() && !self.node.sharing();
             if narrowing
                 && let Some(old) = &previous
-                && (request.text("botId") != Some(&old.bot) || scopes.iter().any(|s| !old.scopes.iter().any(|held| held == s)))
+                && scopes.iter().any(|s| !old.scopes.iter().any(|held| held == s))
             {
                 refuse!("Resume sharing before adding another tool.");
             }
@@ -264,7 +325,8 @@ impl LocalDevice {
                 "enroll" if previous.is_some() => refuse!("Already enrolled."),
                 "resume" if self.node.sharing() => refuse!("Already sharing."),
                 "pause" | "disconnect" | "share" => self.end(&mut state, op == "pause"),
-                "resume" | "enroll" => state.revision += 1,
+                "enablePhone" | "enableRelay" if !request.yes("confirmed") || self.node.sharing() => refuse!("Confirm the local connection change first."),
+                "enablePhone" | "enableRelay" | "resume" | "enroll" => state.revision += 1,
                 "status" => {}
                 _ => refuse!("Unknown device action."),
             }
@@ -283,6 +345,26 @@ impl LocalDevice {
         } else {
             json!({"allowed":false, "enrolled":previous.is_some(), "member":current.yes("member")})
         };
+        let owner = accepts(&registration) && !current.yes("member");
+        if configure {
+            // Only after a local confirmation. Reuse the local setting and its normal
+            // profile hooks. Never route the switch to the selected host or start pairing.
+            let method = if op == "enablePhone" { "setPhoneLink" } else { "setPhoneRelay" };
+            let step = self.next_step(&links)?.map(|(id, _)| id);
+            let applicable = if op == "enablePhone" { step == Some("phone") } else { step.is_none() && !links.host.store.read(|data| data.relay.enabled) };
+            if !owner || !applicable || !bound.still() || links.fleet.selection() != selection || self.state.lock().revision != revision {
+                refuse!("{CHANGED}");
+            }
+            call.ws
+                .call(Call {
+                    ws: call.ws.clone(),
+                    method: method.into(),
+                    args: Args(vec![json!(true)]),
+                    caller: call.caller.clone(),
+                    cancel: call.cancel.clone(),
+                })
+                .await?;
+        }
         let proposed = match op {
             "share" if !scopes.is_empty() => Some(Choice {
                 host: host.into(),
@@ -303,13 +385,27 @@ impl LocalDevice {
         } else {
             None
         };
-        let consent = if let Some(choice) = &proposed
-            && !narrowing
-        {
-            if !accepts(&registration) || current.yes("member") {
-                refuse!("Tool sharing requires an enrolled computer on the same owner profile.");
+        let starting = proposed.is_some() && !narrowing;
+        if starting && !owner {
+            refuse!("Tool sharing requires an enrolled computer on the same owner profile.");
+        }
+        let mut step = if owner { self.next_step(&links)? } else { None };
+        // Check on setup, explicit refresh and grant. Background banner updates stay cheap.
+        let verify = starting || configure || op == "enroll" || (op == "status" && request.yes("checkRoute"));
+        let mut verified = None;
+        if owner && verify && step.is_none() {
+            match tokio::time::timeout(std::time::Duration::from_secs(12), Self::route(&links, &bound, host)).await {
+                Ok(Ok(pair)) => verified = Some(pair),
+                Ok(Err(problem)) => step = Some(problem),
+                Err(_) => step = Some(("retry", "The connection check timed out. Check your network and try again.")),
             }
-            Some(self.consent(&links, bound.clone(), choice, revision).await?)
+        }
+        let route_ready = verified.is_some();
+        let consent = if let Some(choice) = &proposed
+            && starting
+        {
+            let pair = verified.ok_or_else(|| Error::new(step.unwrap_or(RETRY).1))?;
+            Some(self.consent(&links, bound.clone(), choice, revision, pair).await?)
         } else {
             None
         };
@@ -319,7 +415,7 @@ impl LocalDevice {
         }
         if !accepts(&registration) && state.choice.is_some() && (online || self.node.has_session()) {
             self.end(&mut state, !online);
-        } else if readiness.is_some() || (self.node.has_session() && !self.node.sharing()) {
+        } else if self.node.has_session() && (readiness.is_some() || step.is_some() || !self.node.sharing()) {
             self.end(&mut state, true);
         } else if narrowing && (accepts(&registration) || !online) {
             state.choice = proposed.clone();
@@ -337,25 +433,15 @@ impl LocalDevice {
             Some(error.message())
         } else if !online {
             Some("Reconnect to update this device’s enrollment.")
-        } else if registration.yes("member") || !registration.yes("enrolled") {
-            None
-        } else if self.node.enabled() {
-            Some("This computer already runs as a node. Manage its permissions in Node host.")
-        } else if !ai_allowed(self.node.workspace()?.as_ref()) {
-            Some(ai_sharing::AI_OFF_ERROR)
-        } else if !links.host.enabled() {
-            Some("Switch to this computer, turn on Settings › Phone › Phone access, then return to this host.")
-        } else if !links.peers().available() {
-            Some(PROFILE)
         } else {
-            None
+            step.map(|(_, reason)| reason)
         };
         Ok(json!({
             "revision": state.revision, "allowed":registration.yes("allowed"), "enrolled":registration.yes("enrolled"), "member":registration.yes("member"),
             "available":self.available(), "sharing":active, "paused":state.choice.is_some() && !active,
             "botId":state.choice.as_ref().map(|c| &c.bot),
             "scopes":state.choice.as_ref().map(|c| c.scopes.as_slice()).unwrap_or_default(),
-            "reason":reason,
+            "reason":reason, "nextStep":step.map(|(id, _)| id), "routeReady":route_ready,
         }))
     }
 }

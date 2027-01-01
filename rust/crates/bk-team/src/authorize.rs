@@ -649,6 +649,10 @@ pub fn authorize(principal: &Value, team: &Value, method: &str, args: &[Value], 
         }
         return if role_sees_chat(role_d, chat) { "" } else { "That chat's bot isn't available to your team role." };
     }
+    // The return connection uses the owner's peer directory. Members never query it.
+    if method == "link.device.enrollment" && arg(0).is_str("route") {
+        return "Only the owner can do that.";
+    }
     // A member can always check or disconnect their own desktop. The store repeats the
     // enrollment check under the same lock as the write, in case the owner just revoked it.
     if method == "link.device.enrollment" && arg(0).is_str("enroll") && !crate::roles::can_enroll_devices(team, me) {

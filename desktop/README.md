@@ -20,7 +20,7 @@ The clock beside **Settings** shows recent display and notification edits for th
 
 Team members can change the window's appearance, thinking style, and side menu without permission to manage the computer. When an older computer omits a display preference, the window and **Undo** use the local value. Node host, Credential Vault, and approval changes apply to the selected computer. **Voice > Play a sample** uses the selected computer's speech provider. Device voices play locally. A bot's voice preview uses that bot's computer.
 
-When using a remote host, [enroll this desktop](docs/device-enrollment.md) in **Settings → Computers**. Choose one bot and the tools to share locally. You can pause sharing from the menu bar or system tray.
+When using a remote host, [enroll this desktop](docs/device-enrollment.md) in **Settings → Computers**. Owners can share individual tools with one bot on their own profile and pause sharing from the menu bar or system tray. An authorized team member can register a desktop only.
 
 The terminal host runs Botkins as a service on a server. Linux installs provision a private desktop with a browser, files and a terminal for paired phones. The default Docker image includes this desktop. [Run Botkins from a terminal](docs/terminal.md)
 

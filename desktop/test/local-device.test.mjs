@@ -19,7 +19,7 @@ test("device sharing needs local enrollment, a bot, each tool and its system per
         window.teamSettings = () => root.render(<TeamSettings state={{...window.state}} initialView="members" />);
         window.show = (settings = false) => root.render(settings
           ? <FleetSettings state={{...window.state}} openPage={() => {}} />
-          : <LocalDevice state={{...window.state}} />);`,
+          : <LocalDevice state={{...window.state}} openProfile={() => { window.profileOpened = true; }} />);`,
       loader: "tsx", resolveDir: fileURLToPath(new URL("../src/", import.meta.url)),
     },
     bundle: true, write: false, jsx: "automatic", outdir: "out",
@@ -45,7 +45,7 @@ test("device sharing needs local enrollment, a bot, each tool and its system per
   await page.setContent('<div class="shell"><main id="app"></main></div>');
   await page.evaluate(() => {
     const host = { id: "r", name: "Studio", state: "online", capabilities: ["device-enrollment-v1"] };
-    window.state = { settings: {}, bots: [{ id: "pip", name: "Pip" }, { id: "hidden", name: "Tin", hidden: true }, { id: "member", name: "Tim", createdBy: "m" }], chats: [], remote: { using: host, selection: 4, hosts: [host], localName: "Desk" } };
+    window.state = { settings: {}, bots: [{ id: "pip", name: "Pip" }, { id: "nova", name: "Nova" }, { id: "hidden", name: "Tin", hidden: true }, { id: "member", name: "Tim", createdBy: "m" }], chats: [], remote: { using: host, selection: 4, hosts: [host], localName: "Desk" } };
     window.calls = [];
     window.permissions = { screenRecording: "ask", accessibility: "denied", fullDisk: "ask" };
     window.device = { revision: 0, allowed: true, enrolled: false, member: false, available: ["screen", "input", "notify", "imessage"], scopes: [] };
@@ -54,11 +54,19 @@ test("device sharing needs local enrollment, a bot, each tool and its system per
       appInfo: async () => ({ platform: "darwin" }),
       computerAccess: async () => Object.entries(window.permissions).map(([id, state]) => ({ id, state })),
       requestComputerAccess: async id => { window.calls.push(id); return window.botkins.computerAccess(); },
+      setPreferences: async patch => {
+        window.calls.push(patch);
+        Object.assign(window.state.settings, patch);
+        if (patch.aiSharing === "allow") Object.assign(window.device, { nextStep: "phone", reason: "Phone access is off." });
+      },
       localDevice: async arg => {
         const d = window.device;
         if (arg.op !== "status") { window.calls.push(arg); d.revision++; }
         if (arg.op === "enroll") d.enrolled = true;
-        if (arg.op === "share") Object.assign(d, { scopes: arg.scopes, botId: arg.botId });
+        if (arg.op === "enablePhone") Object.assign(d, { nextStep: "relay", reason: "No direct route." });
+        if (arg.op === "enableRelay") Object.assign(d, { nextStep: null, reason: null, routeReady: true });
+        if (arg.op === "status" && arg.checkRoute) window.checked = true;
+        if (arg.op === "share") Object.assign(d, { scopes: arg.scopes, botId: arg.scopes.length ? arg.botId : null, paused: !!d.paused && !!arg.scopes.length });
         if (arg.op === "pause" || arg.op === "resume") d.paused = arg.op === "pause";
         if (arg.op === "disconnect") Object.assign(d, { scopes: [], enrolled: false });
         return { ...d, sharing: !d.paused && d.scopes.length > 0 };
@@ -79,8 +87,9 @@ test("device sharing needs local enrollment, a bot, each tool and its system per
   await screen.waitFor();
   assert.deepEqual(await calls(), [{ ...binding, op: "enroll" }]);
   assert.ok(await button("Share Notifications").isDisabled());
-  assert.deepEqual(await sheet.getByRole("option").allTextContents(), ["Choose a bot", "Pip"]);
-  await sheet.getByRole("combobox").selectOption("pip");
+  const picker = sheet.getByRole("combobox");
+  assert.deepEqual(await sheet.getByRole("option").allTextContents(), ["Choose a bot", "Pip", "Nova"]);
+  await picker.selectOption("pip");
   assert.ok(await screen.isDisabled());
   assert.ok(await button("Share iMessage").isDisabled());
   await button("Allow Screen Recording").click();
@@ -109,29 +118,76 @@ test("device sharing needs local enrollment, a bot, each tool and its system per
     window.dispatchEvent(new Event("botkins-local-device-changed"));
   });
   await button("Resume").waitFor();
-  assert.ok(await sheet.getByRole("combobox").isDisabled());
+  await picker.selectOption("nova");
+  await button("Cancel").click();
+  assert.equal(await picker.inputValue(), "pip");
   await button("Stop sharing Notifications").click();
   await button("Stop sharing").click();
   await button("Share Notifications").waitFor();
   assert.ok(await button("Share Notifications").isDisabled());
-  await button("Resume").click();
-  await button("Stop sharing Screen images").click();
-  await button("Stop sharing").click();
+  // Switching revokes all tools even while paused. No automatic resume or transfer.
+  await picker.selectOption("nova");
+  await button("Stop sharing and switch").click();
   await screen.waitFor();
+  assert.equal(await picker.inputValue(), "nova");
   assert.deepEqual(await calls(), [
     { ...binding, op: "pause" }, { ...binding, op: "resume", revision: 3 },
     { ...binding, op: "share", revision: 4, botId: "pip", scopes: ["screen", "notify"] },
     { ...binding, op: "share", revision: 6, botId: "pip", scopes: ["screen"] },
-    { ...binding, op: "resume", revision: 7 }, { ...binding, op: "share", revision: 8, botId: "pip", scopes: [] },
+    { ...binding, op: "share", revision: 7, botId: "pip", scopes: [] },
+  ]);
+  await screen.click();
+  await button("Stop sharing Screen images").waitFor();
+  await picker.selectOption("pip");
+  await button("Stop sharing and switch").click();
+  await screen.waitFor();
+  assert.equal(await picker.inputValue(), "pip");
+  assert.deepEqual(await calls(), [
+    { ...binding, op: "share", revision: 8, botId: "nova", scopes: ["screen"] },
+    { ...binding, op: "share", revision: 9, botId: "nova", scopes: [] },
   ]);
   await button("Disconnect").click();
   await button("Disconnect", page.getByRole("dialog", { name: "Disconnect this device?" })).click();
   await button("Enroll").waitFor();
   assert.deepEqual(await calls(), [{ ...binding, op: "disconnect" }]);
 
+  // With a registered Mac, guide local settings one decision at a time. No tool is implicit.
+  await page.evaluate(() => {
+    window.checked = false;
+    window.state.settings.aiSharing = "deny";
+    Object.assign(window.device, { enrolled: true, nextStep: "aiSharing", reason: "Review AI sharing." });
+    window.dispatchEvent(new Event("focus"));
+  });
+  await button("Review AI sharing").click();
+  assert.ok(await page.evaluate(() => window.checked));
+  assert.deepEqual(await calls(), []);
+  await button("Allow", sheet).click();
+  await button("Turn on Phone access").click();
+  await button("Cancel").click();
+  assert.deepEqual(await calls(), [{ aiSharing: "allow" }]);
+  await button("Turn on Phone access").click();
+  await button("Turn on Phone access", page.getByRole("dialog", { name: "Turn on Phone access here?" })).click();
+  await sheet.getByText("No direct route.").waitFor();
+  assert.ok(await picker.isDisabled());
+  await button("Use away from home").click();
+  await button("Enable relay").click();
+  await sheet.getByText("The host can reach this computer.").waitFor();
+  await sheet.getByText("Enrolled with Studio. Nothing shared.").waitFor();
+  assert.ok(await picker.isEnabled());
+  assert.deepEqual(await calls(), [
+    { ...binding, op: "enablePhone", revision: 11, confirmed: true },
+    { ...binding, op: "enableRelay", revision: 12, confirmed: true },
+  ]);
+  await page.evaluate(() => {
+    Object.assign(window.device, { nextStep: "profile", reason: "Check profile.", routeReady: false });
+    window.dispatchEvent(new Event("focus"));
+  });
+  await button("Open Profile").click();
+  assert.ok(await page.evaluate(() => window.profileOpened));
+
   // Changing the selected computer closes the old dialog. A team grant never offers owner tools.
   await page.evaluate(() => {
-    window.device.member = true;
+    Object.assign(window.device, { member: true, enrolled: false, nextStep: null, reason: null });
     window.state.remote.using = { ...window.state.remote.using, id: "team", member: true };
     window.state.remote.selection = 5;
     window.state.team = { me: { memberId: "m" } };

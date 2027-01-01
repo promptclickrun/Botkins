@@ -3332,7 +3332,9 @@ declare global {
       localDevice(input: {
         hostId: string;
         selection: number;
-        op: "status" | "enroll" | "share" | "pause" | "resume" | "disconnect";
+        op: "status" | "enroll" | "share" | "pause" | "resume" | "disconnect" | "enablePhone" | "enableRelay";
+        checkRoute?: boolean;
+        confirmed?: true;
         revision?: number;
         scopes?: LocalDeviceScope[];
         botId?: string;
@@ -3570,6 +3572,8 @@ export type LocalDeviceStatus = {
   botId?: string | null;
   reason?: string | null;
   available: LocalDeviceScope[];
+  nextStep?: "aiSharing" | "phone" | "profile" | "relay" | "retry" | "locked" | "node" | null;
+  routeReady: boolean;
 };
 
 export type HoldDictateStatus = {

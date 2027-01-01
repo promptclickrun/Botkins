@@ -1347,6 +1347,19 @@ fn local_device_enrolls_only_the_selected_pairing_from_the_main_window() {
                 assert_eq!(state["enrolled"], enrolled);
                 assert_eq!(state["sharing"], false);
                 if op == "enroll" {
+                    assert_eq!(state["nextStep"], "aiSharing");
+                    assert_eq!(state["routeReady"], false);
+                    let no_consent = json!({"hostId": paired.at("id"), "selection":selection, "op":"enablePhone", "revision":state.at("revision")});
+                    assert!(desktop.windows.windows.call("main", "localDevice", vec![no_consent], &close).await.is_err());
+                    assert!(!desktop.linked.host.enabled());
+                    let probe = fleet.call("link.device.enrollment", vec![json!("route"), json!("b".repeat(64))]).await.unwrap().into_json();
+                    assert_eq!(probe, json!({"route":"profile"}));
+                    let remote_ai = remote.ws.read().settings().at("aiSharing").clone();
+                    desktop.windows.windows.call("main", "setPreferences", vec![json!({"aiSharing":"allow"})], &close).await.unwrap();
+                    assert_eq!(remote.ws.read().settings().at("aiSharing"), &remote_ai);
+                    let checked = request("main", "status", selection).await.unwrap().into_json();
+                    assert_eq!(checked["nextStep"], "profile");
+                    assert!(!desktop.linked.host.enabled());
                     let share = json!({"hostId":paired.at("id"),"selection":selection,"op":"share","botId":"pip",
                         "scopes":["screen"],"revision":state.at("revision")});
                     assert!(desktop.windows.windows.call("main", "localDevice", vec![share], &close).await.is_err());

@@ -9,6 +9,11 @@ use bk_teamwork::peers::{Peer, pin_for};
 
 use crate::host::{Data, NodeHost};
 
+/// A fixed capabilities request with a boolean reply. No tools or inventory are needed.
+pub fn route_probe() -> Value {
+    json!({"desktopRoute":true})
+}
+
 /// Bound by the local window to a live owner pairing, never supplied by a peer.
 pub struct Consent {
     pub pin: String,
@@ -141,6 +146,7 @@ impl NodeHost {
             refuse!("This computer isn’t shared with that host.");
         }
         match method {
+            "capabilities" if payload == route_probe() => return Ok(Value::Bool(true)),
             "capabilities" => return Ok(consent.capabilities()),
             "job.submit" if payload.text("sourceBotId") == Some(&consent.bot) && consent.permits(payload.text("operation").unwrap_or_default()) => {}
             "job.status" | "job.cancel" => {}

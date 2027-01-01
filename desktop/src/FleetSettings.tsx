@@ -140,7 +140,7 @@ export default function FleetSettings({ state, initialJoin, openPage }: { state:
           </Group>
         )}
       </div>
-      <LocalDevice state={state} settings />
+      <LocalDevice state={state} settings openProfile={() => openPage("profile")} />
       <ComputersAndTeams
         state={state}
         menu={menu}

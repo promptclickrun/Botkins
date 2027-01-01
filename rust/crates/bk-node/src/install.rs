@@ -153,6 +153,9 @@ impl NodeHost {
         Box::pin(async move {
             match shared {
                 Some(temporary) => temporary.scoped_answer(peer, &operation, payload).await,
+                // An authenticated owner can check reachability before sharing. Skip the ordinary
+                // capabilities refresh, which may inspect simulators, messages and the bot roster.
+                None if operation == "capabilities" && payload == crate::sharing::route_probe() => Ok(Value::Bool(!me.closing())),
                 None => me.receive(peer, &operation, payload).await,
             }
         })

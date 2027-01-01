@@ -1846,7 +1846,7 @@ function App() {
       {splitMenu && menu}
       <main>
         {!hostDown && <HostBanner state={state} pairAgain={() => settings("Computers")} />}
-        {modal !== "settings" && <LocalDevice state={state} />}
+        {modal !== "settings" && <LocalDevice state={state} openProfile={() => settings("Profile")} />}
         {(hostRequests.length > 0 || hostDismissed.length > 0) && (
           <div className="shell-request">
             {hostRequests.length > 0 && <div className="shell-ask">

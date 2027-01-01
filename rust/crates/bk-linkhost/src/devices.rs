@@ -15,6 +15,7 @@ use bk_team::relay_key::room_of;
 
 use crate::{
     host::{LinkEvent, LinkHost, Opening},
+    neighbors::DesktopRoute,
     store::SCREEN_MODES,
 };
 
@@ -673,18 +674,43 @@ fn text_of(call: &Call, index: usize) -> String {
     call.args.string(index)
 }
 
+async fn enrollment(host: &LinkHost, call: &Call) -> Result<Value> {
+    let Some(id) = asking(call) else { refuse!("Enroll from the paired desktop app.") };
+    let args = call.args.0.as_slice();
+    if let [Value::String(op), Value::String(pin)] = args
+        && op == "route"
+    {
+        let check = || -> Result<()> {
+            let status = host.store.desktop_enrollment(id, &call.caller.person, "status")?;
+            if !call.caller.is_owner() || status.yes("member") || !status.yes("enrolled") {
+                refuse!("Check the connection from an enrolled owner desktop.");
+            }
+            Ok(())
+        };
+        check()?;
+        if pin.len() != 64 || !pin.bytes().all(|b| b.is_ascii_hexdigit()) {
+            refuse!("Choose a paired computer.");
+        }
+        let route =
+            tokio::time::timeout(std::time::Duration::from_secs(7), host.neighbors().desktop_route(pin.clone())).await.unwrap_or(DesktopRoute::Unreachable);
+        check()?;
+        return Ok(json!({"route":route}));
+    }
+    let [Value::String(op)] = args else { refuse!("Choose status, enroll or disconnect.") };
+    let status = host.store.desktop_enrollment(id, &call.caller.person, op)?;
+    if op != "status" {
+        host.changed();
+        host.emit(&LinkEvent::Status);
+    }
+    Ok(status)
+}
+
 /// Registers the calls of paired devices and of Settings › Phone.
 pub(crate) fn install(host: &Arc<LinkHost>, registry: &mut Registry, managed: bool) {
     let h = host.clone();
-    registry.answer("link.device.enrollment", move |call| {
-        let Some(id) = asking(call) else { refuse!("Enroll from the paired desktop app.") };
-        let [Value::String(op)] = call.args.0.as_slice() else { refuse!("Choose status, enroll or disconnect.") };
-        let status = h.store.desktop_enrollment(id, &call.caller.person, op)?;
-        if op != "status" {
-            h.changed();
-            h.emit(&LinkEvent::Status);
-        }
-        Ok(status)
+    registry.call("link.device.enrollment", move |call| {
+        let h = h.clone();
+        async move { enrollment(&h, &call).await }
     });
     let h = host.clone();
     registry.answer("link.devices.list", move |call| Ok(h.devices(asking(call))));
