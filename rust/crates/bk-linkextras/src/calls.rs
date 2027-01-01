@@ -139,12 +139,22 @@ pub fn install_full(ws: &Arc<Workspace>, registry: &mut Registry, hosts: Hosts) 
     let held = extras.clone();
     registry.answer("link.device.sources", move |call| {
         let device = paired(call)?;
+        if call.args.at(0).has("desktopCalendar") {
+            if call.args.0.len() != 1 {
+                return Err(bk_methods::access::failure("Share only event creation from this Mac."));
+            }
+            return held.device.set_desktop(device, &call.caller.person, call.args.at(0));
+        }
         held.device.set_sources(device, call.args.at(0), call.args.at(1)).map(|()| Value::Null)
     });
     let held = extras.clone();
     registry.answer("link.device.answer", move |call| {
         let device = paired(call)?;
-        held.device.answer(device, call.args.at(0), call.args.at(1)).map(|()| Value::Null)
+        let answer = call.args.at(1);
+        if answer.has("review") || answer.has("desktopGrant") {
+            return held.device.desktop_answer(device, &call.caller.person, call.args.at(0), answer);
+        }
+        held.device.answer(device, call.args.at(0), answer).map(|()| Value::Null)
     });
     let held = extras.clone();
     registry.answer("link.device.file", move |call| {

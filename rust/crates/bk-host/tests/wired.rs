@@ -1303,6 +1303,13 @@ fn local_device_enrolls_only_the_selected_pairing_from_the_main_window() {
             let link = LinkSetting { bind: Some("127.0.0.1".into()), port: Some(port), announce: Some(false), ..Default::default() };
             let remote = assemble(&dir.join("remote"), Setting { link, ..setting() }).unwrap();
             add_bot(&remote.ws, "pip");
+            let chat = bk_core::rules::new_main_chat("pip", "owner");
+            let chat_id = chat.id.clone();
+            remote.ws.write().add_chat(chat);
+            add_bot(&remote.ws, "nova");
+            let other = bk_core::rules::new_main_chat("nova", "owner");
+            let other_id = other.id.clone();
+            remote.ws.write().add_chat(other);
             let close = CancellationToken::new();
             let paths = Paths::new(dir);
             paths.ensure().unwrap();
@@ -1347,6 +1354,46 @@ fn local_device_enrolls_only_the_selected_pairing_from_the_main_window() {
                 assert_eq!(state["enrolled"], enrolled);
                 assert_eq!(state["sharing"], false);
                 if op == "enroll" {
+                    assert_eq!(state["grants"], json!([]));
+                    assert_eq!(state["eligibleBots"], json!(["nova", "pip"]));
+                    // Exercise the session-bound device request through the real loopback
+                    // link. Only the temporary pairing claims macOS. Nobody opens EventKit.
+                    let id = remote.linked.host.store.read(|data| data.devices[0].text("id").unwrap().to_owned());
+                    remote
+                        .linked
+                        .host
+                        .store
+                        .change_device(&id, |d| {
+                            d.insert("platform".into(), json!("darwin"));
+                        })
+                        .unwrap();
+                    let grant = bk_base::uuid();
+                    let register = |bot: &str| fleet.call("link.device.sources", vec![json!({"desktopCalendar":{"id":grant,"bots":[bot]}})]);
+                    assert!(register("missing").await.is_err());
+                    let offered = register("pip").await.unwrap().into_json();
+                    assert_eq!(offered.at("desktopGrant"), &grant);
+                    let device = remote.linked.extras.device.clone();
+                    let context = bk_linkextras::DeviceCall {
+                        person: "owner".into(),
+                        bot_id: Some("pip".into()),
+                        chat_id: Some(chat_id.clone()),
+                        attended: true,
+                        ..Default::default()
+                    };
+                    let args = json!({"title":"Sample","start":"2030-05-01T16:00:00Z","end":"2030-05-01T17:00:00Z","deviceId":id});
+                    let wrong_chat = bk_linkextras::DeviceCall { chat_id: Some(other_id.clone()), ..context.clone() };
+                    let call = device.call("phone_calendar_create_event", &args, wrong_chat);
+                    assert!(tokio::time::timeout(std::time::Duration::from_secs(1), call).await.unwrap().is_err());
+                    let pending = tokio::spawn(async move { device.call("phone_calendar_create_event", &args, context).await });
+                    let bound = fleet.bind().unwrap();
+                    let asks = || bound.device_context(Some(&grant)).unwrap().requests;
+                    assert!(soon(|| !asks().is_empty() || pending.is_finished()).await);
+                    let ask = asks().pop().expect("the selected desktop alone receives its event");
+                    let review = fleet.call("link.device.answer", vec![ask["id"].clone(), json!({"review":grant})]).await.unwrap().into_json();
+                    assert_eq!(review["args"], ask["args"]);
+                    assert_eq!(review["botId"], "pip");
+                    fleet.call("link.device.answer", vec![ask["id"].clone(), json!({"desktopGrant":grant,"ok":false})]).await.unwrap();
+                    assert!(pending.await.unwrap().is_err());
                     assert_eq!(state["nextStep"], "aiSharing");
                     assert_eq!(state["routeReady"], false);
                     let no_consent = json!({"hostId": paired.at("id"), "selection":selection, "op":"enablePhone", "revision":state.at("revision")});
@@ -1366,6 +1413,7 @@ fn local_device_enrolls_only_the_selected_pairing_from_the_main_window() {
                 }
             }
             assert!(fleet.bind().unwrap().sharing_with("pip"));
+            assert!(remote.linked.extras.device.tools(Some("pip"), "owner").is_empty());
             close.cancel();
         });
     });

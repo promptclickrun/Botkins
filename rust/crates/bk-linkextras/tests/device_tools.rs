@@ -20,6 +20,8 @@ struct Host {
     settings: Mutex<HashMap<String, Value>>,
     live: Mutex<HashSet<String>>,
     private: AtomicBool,
+    session: Mutex<Option<String>>,
+    desktop: AtomicBool,
     present: AtomicBool,
     /// The phones with the app open, when a test tells them apart.
     open: Mutex<Option<HashSet<String>>>,
@@ -35,6 +37,12 @@ impl DeviceHost for Host {
     }
     fn set_sources(&self, device: &str, sources: Value) {
         self.settings.lock().insert(device.into(), sources);
+    }
+    fn session(&self) -> Option<String> {
+        self.session.lock().clone()
+    }
+    fn desktop_allowed(&self, device: &str, _person: &str, bot: &str) -> bool {
+        self.desktop.load(Ordering::SeqCst) && device == "mac" && bot == "bot"
     }
     fn is_live(&self, device: &str) -> bool {
         self.live.lock().contains(device)
@@ -399,6 +407,109 @@ async fn an_enrolled_desktop_cannot_offer_phone_tools_or_receive_an_ask() {
     let sam = DeviceCall { person: "m_sam".into(), ..ctx() };
     assert!(failure(start(&world, "phone_calendar_events", json!({}), sam)).await.contains("No phone allows"));
     assert!(world.link.asks().is_empty());
+}
+
+#[tokio::test]
+async fn desktop_calendar_creation_belongs_to_one_live_session_person_and_authorized_bot() {
+    const SAM: &str = "m_sam";
+    const CREATE: &str = "phone_calendar_create_event";
+    let world = world(vec![json!({"id":"mac","kind":"desktop","platform":"darwin","memberId":SAM})]);
+    let grant = bk_base::uuid();
+    let sources = |id: &str, bots: &[&str]| json!({"desktopCalendar":{"id":id,"bots":bots}});
+    let register = || world.link.set_desktop("mac", SAM, &sources(&grant, &["bot"]));
+    assert!(register().is_err()); // No authenticated session.
+    *world.host.session.lock() = Some("original".into());
+    assert!(register().is_err()); // No active enrollment or role grant.
+    world.host.desktop.store(true, Ordering::SeqCst);
+    assert!(world.link.set_desktop("mac", "owner", &sources(&grant, &["bot"])).is_err());
+    assert!(world.link.set_desktop("mac", SAM, &sources(&grant, &["other"])).is_err());
+    assert_eq!(register().unwrap(), json!({"desktopGrant":grant}));
+    assert!(world.host.settings.lock().is_empty());
+    assert!(world.link.tools(Some("bot"), "owner").is_empty());
+    assert!(world.link.tools(Some("other"), SAM).is_empty());
+    let offered = world.link.tools(Some("bot"), SAM);
+    assert_eq!(offered.len(), 1);
+    assert!(offered[0].yes("desktopCalendar"));
+    assert_eq!(offered[0].text("name"), Some(CREATE));
+    assert_eq!(offered[0]["parameters"]["properties"]["deviceId"]["enum"], json!(["mac"]));
+    let sam = DeviceCall { person: SAM.into(), ..ctx() };
+    let mut args = json!({"title":"Test event","start":"2030-08-20T14:00:00Z","end":"2030-08-20T15:00:00Z"});
+    let mut target = args.clone();
+    target["deviceId"] = json!("mac");
+    for bad in [DeviceCall { attended: false, ..sam.clone() }, DeviceCall { bot_id: Some("other".into()), ..sam.clone() }, ctx()] {
+        assert!(world.link.call(CREATE, &target, bad).await.is_err());
+    }
+    assert!(world.link.call(CREATE, &args, sam.clone()).await.is_err());
+    args["notes"] = json!("unrequested");
+    args["deviceId"] = json!("mac");
+    assert!(world.link.call(CREATE, &args, sam.clone()).await.is_err());
+    let create = || start(&world, CREATE, target.clone(), sam.clone());
+    let first = create();
+    let asks = asks_after(&world, &first).await;
+    let ask = &asks[0];
+    assert_eq!(ask["desktopGrant"], grant);
+    assert!(!ask.at("args").has("deviceId"));
+    assert_eq!(ask.text("person"), Some(SAM));
+    let review = json!({"review":grant});
+    let reply = json!({"desktopGrant":grant,"ok":true,"result":{"created":true,"extra":"not returned"}});
+    let answer = |value: &Value| world.link.desktop_answer("mac", SAM, &ask["id"], value);
+    assert!(world.link.answer("mac", &ask["id"], &reply).is_err());
+    assert!(answer(&reply).is_err());
+    assert!(answer(&json!({"review":bk_base::uuid()})).is_err());
+    *world.host.session.lock() = Some("other".into());
+    assert!(answer(&review).is_err());
+    *world.host.session.lock() = Some("original".into());
+    assert_eq!(answer(&review).unwrap(), json!({"approved":true,"args":ask["args"],"botId":"bot"}));
+    assert!(answer(&review).is_err());
+    answer(&reply).unwrap();
+    assert_eq!(first.await.unwrap().unwrap(), json!({"created":true}));
+    assert!(answer(&reply).is_err());
+    let private = create();
+    let _ = asks_after(&world, &private).await;
+    world.host.private.store(false, Ordering::SeqCst);
+    assert!(world.link.asks().is_empty());
+    assert!(failure(private).await.contains("changed"));
+    world.host.private.store(true, Ordering::SeqCst);
+    let pending = create();
+    let _ = asks_after(&world, &pending).await;
+    world.host.desktop.store(false, Ordering::SeqCst);
+    world.link.prune_desktops();
+    assert!(failure(pending).await.contains("changed"));
+    world.host.desktop.store(true, Ordering::SeqCst);
+    assert!(world.link.tools(Some("bot"), SAM).is_empty());
+    assert!(world.host.log.lock().is_empty());
+}
+
+#[tokio::test]
+async fn desktop_calendar_expiry_never_redirects_to_the_phone() {
+    let world = world(vec![json!({"id":"mac","kind":"desktop","platform":"darwin"}), json!({"id":"phone","kind":"phone"})]);
+    *world.host.session.lock() = Some("live".into());
+    world.host.desktop.store(true, Ordering::SeqCst);
+    world.link.set_sources("phone", &json!({"calendar":"interact"}), &Value::Null).unwrap();
+    let grant = bk_base::uuid();
+    world.link.set_desktop("mac", "owner", &json!({"desktopCalendar":{"id":grant,"bots":["bot"]}})).unwrap();
+    world.link.set_desktop("mac", "owner", &json!({"desktopCalendar":{"id":bk_base::uuid(),"bots":[]}})).unwrap();
+    let name = "phone_calendar_create_event";
+    let offered = world.link.tools(Some("bot"), "owner");
+    let schema = offered.iter().find(|tool| tool.text("name") == Some(name)).unwrap();
+    assert_eq!(schema["parameters"]["properties"]["deviceId"]["enum"], json!(["phone", "mac"]));
+    let mut args = json!({"deviceId":"mac","title":"Test","start":"2030-08-20T14:00:00Z","end":"2030-08-20T15:00:00Z"});
+    let pending = start(&world, name, args.clone(), ctx());
+    let asks = asks_after(&world, &pending).await;
+    world.link.end_desktop("stale", "mac");
+    assert_eq!(world.link.waiting(), 1);
+    world.link.end_desktop("live", "mac");
+    assert!(failure(pending).await.contains("changed"));
+    assert!(world.link.desktop_answer("mac", "owner", &asks[0]["id"], &json!({"review":grant})).is_err());
+    assert!(world.link.call(name, &args, ctx()).await.is_err());
+    assert!(world.link.asks().is_empty());
+    args["deviceId"] = json!("phone");
+    let phone = start(&world, name, args, ctx());
+    let asks = asks_after(&world, &phone).await;
+    assert_eq!(asks[0].text("deviceId"), Some("phone"));
+    assert!(!asks[0].at("args").has("deviceId"));
+    world.link.answer("phone", &asks[0]["id"], &json!({"ok":true,"result":{"id":"event"}})).unwrap();
+    assert_eq!(phone.await.unwrap().unwrap(), json!({"id":"event"}));
 }
 
 #[tokio::test]

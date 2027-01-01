@@ -1,5 +1,5 @@
 // The selected host can register this pairing. Tool consent always belongs to this window,
-// separately for one bot and each tool. Never change the selected host's Node host settings.
+// separately for each bot and tool. Never change the selected host's Node host settings.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Monitor, Pause } from "lucide-react";
 import type { ComputerAccess, LocalDeviceScope, LocalDeviceStatus, State } from "./types";
@@ -19,6 +19,7 @@ const tools: Record<LocalDeviceScope, { label: string; help: string; permission?
   screen: { label: "Screen images", help: "See display details and request screenshots.", permission: "screenRecording" },
   input: { label: "Mouse and keyboard", help: "Click and type on this computer.", permission: "accessibility" },
   notify: { label: "Notifications", help: "Show notifications on this computer." },
+  calendarCreate: { label: "Calendar", help: "Add events to your default calendar after you approve each one. No reading or editing existing events." },
   imessage: { label: "iMessage", help: "With your approval here, an existing channel can watch incoming messages and send replies.", permission: "fullDisk" },
 };
 
@@ -39,7 +40,7 @@ export default function LocalDevice({ state, settings = false, openProfile }: { 
     </Group> : null;
   }
   // A change of host, profile or member discards pending dialogs and tool choices.
-  const key = JSON.stringify([host.id, selection, state.profile?.profile?.profileId, me?.memberId, me?.canEnrollDevices]);
+  const key = JSON.stringify([host.id, selection, state.profile?.profile?.profileId, me?.memberId, me?.canEnrollDevices, me?.role?.bots, me?.role?.perms]);
   return <Enrollment key={key} host={host} state={state} selection={selection} settings={settings} member={member} openProfile={openProfile} />;
 }
 
@@ -110,15 +111,20 @@ function Enrollment({ state, host, selection, settings, member, openProfile }: {
   const isMember = member || status?.member === true;
   const allowed = status?.allowed && (!isMember || memberTeam(state)?.me.canEnrollDevices === true);
   const enrolled = !!status?.enrolled;
-  const configured = !!status?.scopes.length;
+  const grants = status?.grants ?? [];
+  const configured = grants.length > 0;
   const active = status?.sharing && !status.paused;
   const canPause = configured && !status?.paused;
-  const bot = status?.botId ? state.bots.find(b => b.id === status.botId) : undefined;
+  const reviewNeeded = status?.nextStep === "aiSharing";
+  const calendarUpdate = online && !!status?.calendarAccess && status.calendarAccess !== "unavailable" && !host.capabilities?.includes("desktop-calendar-create-v1");
+  const calendarAvailable = !calendarUpdate && status?.available.includes("calendarCreate");
+  const resumeBlocked = reviewNeeded || grants.some(g => g.scopes.some(scope => scope === "calendarCreate" ? status?.calendarReason : status?.reason));
+  const recipients = grants.length === 1 ? state.bots.find(b => b.id === grants[0].botId)?.name || "one bot" : grants.length + " bots";
   const message = !online ? (host.state === "revoked" ? "Pair again to enroll." : "Waiting to reconnect to " + host.name + ".")
     : !status ? "Checking this computer…"
     : !allowed ? (status.reason || "Ask the owner to allow device enrollment.")
     : status.paused ? "Sharing paused."
-    : active ? "Sharing with " + (bot?.name || "one bot") + " on " + host.name + "."
+    : active ? "Sharing with " + recipients + " on " + host.name + "."
     : enrolled ? "Enrolled with " + host.name + ". Nothing shared."
     : "Set up this computer with " + host.name + "?";
   const hide = () => { later.add(host.id); dismiss(true); };
@@ -149,7 +155,7 @@ function Enrollment({ state, host, selection, settings, member, openProfile }: {
   const manage = <button type="button" className="set-button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
     {enrolled || !allowed ? "Manage" : "Set up"}
   </button>;
-  if (!settings && !open && !configured && (!online || !allowed || dismissed || enrolled && isMember)) return null;
+  if (!settings && !open && !configured && (!online || !allowed || dismissed || enrolled && isMember && !calendarAvailable)) return null;
   return <>
     {settings ? (
       <Group title="This computer">
@@ -170,31 +176,40 @@ function Enrollment({ state, host, selection, settings, member, openProfile }: {
         <button type="button" className="set-button" onClick={close}>Close</button>
       </>}>
         <div className="device-setup">
-          <Group footer={isMember ? "The owner can let you register this computer. Team bots can’t use its tools. Only computers on the same owner profile can share tools." :
-            active ? "Sharing continues in the background until you pause, switch computers or quit Botkins." :
-              "Only one bot can use this computer at a time. Each tool starts off."}>
+          <Group footer={active ? "Sharing continues in the background until you pause, switch computers or quit Botkins."
+            : isMember ? calendarAvailable ? "Only bots you choose can ask to add events from your private chats. Other tools require the same owner profile."
+              : (enrolled && status?.calendarReason) || "You can register this computer. Adding events requires Calendar support on macOS 14 or later."
+            : "Choose tools separately for each bot. All tools start off."}>
             <ValueRow label={state.remote?.localName || "This computer"} help={message} value={
               !enrolled ? <button type="button" className="set-button primary" disabled={busy || !online || !allowed} onClick={() => void run({ op: "enroll" })}>Enroll</button>
-              : canPause ? pause : status?.paused && <button type="button" className="set-button" disabled={busy || !online || !allowed || !!status.reason || !!error} onClick={() => void run({ op: "resume", revision: status.revision })}>Resume</button>
+              : canPause ? pause : status?.paused && <button type="button" className="set-button" disabled={busy || !online || !allowed || resumeBlocked || !!error} onClick={() => void run({ op: "resume", revision: status.revision })}>Resume</button>
             } />
           </Group>
           {error && <p className="set-status error-text" role="alert">{error}</p>}
           {!enrolled && allowed && <p className="set-status">Enrollment registers this device with {host.name}. It shares no tools.</p>}
-          {status && enrolled && !isMember && online && (status.reason || status.routeReady) && (
-            <Group>
-              <ValueRow label={"Connection to " + host.name} help={status.reason || "The host can reach this computer."} value={
+          {status && enrolled && online && (reviewNeeded || (!isMember && (status.reason || status.routeReady))) && (
+            <Group footer={!reviewNeeded && calendarAvailable && status.reason ? "Calendar works without this return connection." : undefined}>
+              <ValueRow label={reviewNeeded ? "AI sharing" : "Connection to " + host.name}
+                help={reviewNeeded ? "Review what your AI providers can receive before sharing tools." : status.reason || "The host can reach this computer."} value={
                 status.nextStep === "profile" ? <button type="button" className="set-button" disabled={busy} onClick={() => { setOpen(false); openProfile(); }}>Open Profile</button>
-                : status.nextStep === "aiSharing" ? <button type="button" className="set-button" aria-expanded={reviewAI} disabled={busy} onClick={() => setReviewAI(!reviewAI)}>Review AI sharing</button>
+                : reviewNeeded ? <button type="button" className="set-button" aria-expanded={reviewAI} disabled={busy} onClick={() => setReviewAI(!reviewAI)}>Review AI sharing</button>
                 : status.nextStep === "phone" ? <button type="button" className="set-button" disabled={busy} onClick={() => void configure("enablePhone")}>Turn on Phone access</button>
                 : status.nextStep === "relay" ? <button type="button" className="set-button" disabled={busy} onClick={() => void configure("enableRelay")}>Use away from home</button>
                 : status.reason ? "Needs attention" : "Verified"
               } />
-              {status.nextStep === "aiSharing" && reviewAI && <div className="consent-settings">
+              {reviewNeeded && reviewAI && <div className="consent-settings">
                 <AIConsentBody current={state.settings.aiSharing} done={() => { setReviewAI(false); void run({ op: "status", checkRoute: true }); }} />
               </div>}
             </Group>
           )}
-          {status && enrolled && !isMember && <Tools host={host} state={state} status={status} ask={dialogs.ask} busy={busy || !online || !allowed || !!error} run={run} />}
+          {enrolled && calendarUpdate && <Group>
+            {isMember ? <ValueRow label="Calendar" value={"Ask the owner to update " + host.name + "."} />
+              : <UpdateHost name={host.name} hostId={host.id} what="allow Calendar requests on this Mac" />}
+          </Group>}
+          {status && (configured || (enrolled && (!isMember || calendarAvailable))) && (
+            <Tools host={host} state={state} status={status} member={isMember} calendarUpdate={calendarUpdate} ask={dialogs.ask} busy={busy}
+              canAdd={!busy && online && !!allowed && !error && !status.paused && !reviewNeeded} run={run} />
+          )}
           <button className="set-link" type="button" disabled={busy} onClick={() => void run({ op: "status", checkRoute: true })}>{busy ? "Checking…" : "Check again"}</button>
         </div>
       </Sheet>
@@ -203,10 +218,11 @@ function Enrollment({ state, host, selection, settings, member, openProfile }: {
   </>;
 }
 
-function Tools({ host, state, status, busy, run, ask }: {
+function Tools({ host, state, status, member, calendarUpdate, busy, canAdd, run, ask }: {
+  member: boolean; calendarUpdate: boolean; canAdd: boolean;
   host: Host; state: State; status: LocalDeviceStatus; busy: boolean; ask: ReturnType<typeof useAsk>["ask"]; run: (action: Action) => Promise<void>;
 }) {
-  const [chosen, choose] = useState("");
+  const [chosen, choose] = useState(() => status.grants.length === 1 ? status.grants[0].botId : "");
   const [platform, setPlatform] = useState("");
   const [access, setAccess] = useState<ComputerAccess[]>([]);
   const [problem, setProblem] = useState("");
@@ -227,74 +243,91 @@ function Tools({ host, state, status, busy, run, ask }: {
   }, []);
   // The parent refreshes status on focus, reconnect and Check again. Each check
   // re-reads native permissions without prompting, only while the sheet is up.
-  useEffect(() => { void read(); }, [read, status]);
+  useEffect(() => { if (!member) void read(); }, [read, status, member]);
 
-  const bots = state.bots.filter(b => !b.hidden && b.teamwork !== false && (!b.createdBy || b.createdBy === "owner"));
-  const configured = status.scopes.length > 0;
-  const botId = configured ? status.botId : chosen;
-  const bot = bots.find(b => b.id === botId);
-  const canAdd = !busy && !status.paused && !status.reason;
-  const selectBot = async (id: string) => {
-    if (configured) {
-      const next = bots.find(b => b.id === id);
-      if (!next || id === botId || !await ask({
-        title: "Switch to " + next.name + "?",
-        body: (bot?.name || "The current bot") + " on " + host.name + " will lose access to all tools. " + next.name + " starts with no access.",
-        confirm: "Stop sharing and switch", danger: true,
-      })) return;
-      // Revoke under the old selection, even when paused. The new bot is only a local draft.
-      await run({ op: "share", revision: status.revision, botId: botId ?? undefined, scopes: [] });
-    }
-    choose(id);
+  // Intersect the live roster with the host's current eligibility check. Selection grants nothing.
+  const eligible = new Set(status.eligibleBots);
+  const bots = state.bots.filter(b => !b.hidden && eligible.has(b.id));
+  const bot = bots.find(b => b.id === chosen);
+  const scopes = status.grants.find(g => g.botId === bot?.id)?.scopes ?? [];
+  const revoke = async (botId: string, name: string) => {
+    if (!await ask({
+      title: "Revoke access for " + name + "?",
+      body: name + " on " + host.name + " will lose access to every tool on this computer. Other bots keep their settings.",
+      confirm: "Revoke access", danger: true,
+    })) return;
+    await run({ op: "share", revision: status.revision, botId, scopes: [] });
   };
   const change = async (scope: LocalDeviceScope, shared: boolean) => {
+    if (!bot) return;
     if (shared && !await ask({
       title: "Stop sharing " + tools[scope].label + "?",
-      body: (bot?.name || "The bot") + " on " + host.name + " will lose access." +
-        (scope === "screen" && status.scopes.includes("input") ? " Mouse and keyboard access will stop too." : ""),
+      body: bot.name + " on " + host.name + " will lose access." +
+        (scope === "screen" && scopes.includes("input") ? " Mouse and keyboard access will stop too." : ""),
       confirm: "Stop sharing", danger: true,
     })) return;
-    const scopes = shared ? status.scopes.filter(s => s !== scope && !(scope === "screen" && s === "input")) : [...status.scopes, scope];
-    await run({ op: "share", revision: status.revision, botId: botId ?? undefined, scopes });
+    const next = shared ? scopes.filter(s => s !== scope && !(scope === "screen" && s === "input")) : [...scopes, scope];
+    await run({ op: "share", revision: status.revision, botId: bot.id, scopes: next });
   };
   const mac = platform === "darwin";
+  const hasCalendar = !calendarUpdate && status.available.includes("calendarCreate");
   const granted = (id: ComputerAccess["id"]) => access.some(row => row.id === id && row.state === "granted");
   return <>
-    <Group title={"Share with one bot on " + host.name} footer="This computer asks you before each sensitive action.">
-      <Row label="Bot" help={bots.length ? "One bot at a time. Switching stops sharing all tools." : "Choose a visible owner bot with Teamwork on."}>
-        {(id, describedBy) => <select id={id} aria-describedby={describedBy} value={bot?.id || ""} disabled={configured ? busy : !canAdd} onChange={e => void selectBot(e.target.value)}>
-          <option value="" disabled={configured}>{configured && !bot ? "Current bot unavailable" : "Choose a bot"}</option>
+    {status.grants.length > 0 && <Group title={status.paused ? "Paused bots" : "Bots with access"}>
+      {status.grants.map(grant => {
+        const name = bots.find(b => b.id === grant.botId)?.name || "Unavailable bot";
+        return <ValueRow key={grant.botId} label={name} help={grant.scopes.map(scope => tools[scope].label).join(" · ")} value={
+          <button type="button" className="set-button danger" aria-label={"Revoke access for " + name} disabled={busy}
+            onClick={() => void revoke(grant.botId, name)}>Revoke</button>
+        } />;
+      })}
+    </Group>}
+    <Group title="Share local tools" footer="This computer asks you before each sensitive action.">
+      <Row label={"Bot on " + host.name} help={bots.length ? "Choose a bot to edit its tools. Other bots keep their settings." : "No eligible bots are available."}>
+        {(id, describedBy) => <select id={id} aria-describedby={describedBy} value={bot?.id || ""}
+          disabled={busy || !bots.length || (!status.grants.length && (!canAdd || (!!status.reason && !hasCalendar)))} onChange={e => choose(e.target.value)}>
+          <option value="">Choose a bot</option>
           {bots.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
         </select>}
       </Row>
       {(Object.keys(tools) as LocalDeviceScope[]).map(scope => {
+        const calendar = scope === "calendarCreate";
+        if (member && !calendar || calendar && calendarUpdate && !scopes.includes(scope)) return null;
         const { label, help, permission } = tools[scope];
         const offered = status.available.includes(scope);
-        const shared = status.scopes.includes(scope);
-        const needsScreen = scope === "input" && (!status.scopes.includes("screen") || (mac && !granted("screenRecording")));
+        const shared = scopes.includes(scope);
+        const canOffer = canAdd && !(calendar ? calendarUpdate || status.calendarReason : status.reason);
+        const needsScreen = scope === "input" && (!scopes.includes("screen") || (mac && !granted("screenRecording")));
         const row = mac && permission ? access.find(item => item.id === permission) : undefined;
-        const required = mac && permission && !granted(permission);
+        const required = calendar ? status.calendarAccess !== "granted" : mac && permission && !granted(permission);
         const action = row && accessButton(row.id, row.state);
-        const blocked = !offered ? (scope === "imessage" && mac ? "Requires the imsg helper and channel support on this Mac." : "Unavailable on this computer.")
+        const blocked = calendar && status.calendarReason ? status.calendarReason
+          : calendar && (!offered || !status.calendarAccess || status.calendarAccess === "unavailable") ? "Requires macOS 14 or later and Calendar support."
+          : !offered ? (scope === "imessage" && mac ? "Requires the imsg helper and channel support on this Mac." : "Unavailable on this computer.")
           : needsScreen ? "Share screen images first." : "";
         const name = permission && ACCESS_WORDS[permission].name;
         return <ValueRow key={scope} label={label} help={<>
           {help} {blocked}
+          {calendar && !blocked && <span className="device-permission">
+            {required ? <button type="button" className="set-link" disabled={!canOffer}
+              onClick={() => void run({ op: "requestCalendar", revision: status.revision, confirmed: true })}>
+              {status.calendarAccess === "denied" ? "Open Calendar settings" : "Allow adding events"}
+            </button> : "Adding events · Allowed"}
+          </span>}
           {mac && permission && <span className="device-permission">
             {!row ? name + " · Unknown" : !action ? name + " · Allowed" : !offered ? name + " · Not needed" :
-              <button type="button" className="set-link" disabled={checking || !canAdd} onClick={() => void read(permission)}>
+              <button type="button" className="set-link" disabled={checking || !canOffer} onClick={() => void read(permission)}>
                 {action === "Allow" ? "Allow " + name : "Open settings for " + name}
               </button>}
           </span>}
         </>} value={
           <button type="button" className="set-button" aria-label={(shared ? "Stop sharing " : "Share ") + label}
-            disabled={shared ? busy : !canAdd || !platform || checking || !bot || !!blocked || !!required}
+            disabled={shared ? busy : !canOffer || (!calendar && (!platform || checking)) || !bot || !!blocked || !!required}
             onClick={() => void change(scope, shared)}>{shared ? "Stop sharing" : "Share"}</button>
         } />;
       })}
-      <ValueRow label="Calendar" value="Phone only" help="This desktop connection can’t share calendars." />
     </Group>
-    {mac && <p className="set-foot">Change macOS permissions in System Settings › Privacy &amp; Security.</p>}
+    {(mac || hasCalendar) && <p className="set-foot">Change macOS permissions in System Settings › Privacy &amp; Security.</p>}
     {problem && <p className="set-status error-text" role="alert">{problem}</p>}
   </>;
 }

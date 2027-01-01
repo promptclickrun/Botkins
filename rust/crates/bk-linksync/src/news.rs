@@ -106,7 +106,8 @@ fn plain_templates(part: &Part, parts: &mut Parts) -> Arc<Part> {
 fn own_asks(part: &Part, device: &str) -> String {
     let asks: Vec<Value> = serde_json::from_str(&part.json).unwrap_or_default();
     let private = |tool: &str| is_alarm_tool(tool) || is_apple_device_tool(tool) || tool == "phone_messages_compose";
-    let own = asks.into_iter().filter(|ask| !private(ask.text("tool").unwrap_or_default()) || ask.text("deviceId") == Some(device));
+    let own =
+        asks.into_iter().filter(|ask| (!ask.has("desktopGrant") && !private(ask.text("tool").unwrap_or_default())) || ask.text("deviceId") == Some(device));
     js::stringify(&own.collect())
 }
 

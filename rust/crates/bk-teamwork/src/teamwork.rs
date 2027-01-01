@@ -32,7 +32,7 @@ use crate::{
     children::{Parent, Starting, bounded, child_wait_signal, discarded, turn_live},
     models::{ROUTER_PATTERNS, dispatch_model, override_parameter, work_type_field, work_type_parameter},
     port::{ChildReply, ChildTurn, Dispatch, Holder, NOT_ACTIVE, NodeControl, NodeStep, Place, Plan, PreWork, Principal, Resolved, view_of},
-    remote::{Scene, can_forward_ask, normalize_host_id, peer_capabilities, peer_roster, remote_teamwork_allowed},
+    remote::{Scene, can_forward_ask, normalize_host_id, peer_capabilities_for, peer_roster, remote_teamwork_allowed},
     rows::record_child_reasoning,
     text::{grouped, json_text, sha256_hex},
 };
@@ -1476,7 +1476,7 @@ impl Hub {
             Some(Value::String(path)) => path.clone(),
             Some(_) => return Err(Error::new("Subfolder path must be text.")),
         };
-        let found = peer_capabilities(&*self.ports.peers, Some(&host), None).await?;
+        let found = peer_capabilities_for(&*self.ports.peers, Some(&host), None, Some(&scene.bot.id)).await?;
         self.require_remote_turn(ws, &scene, turn, false, Some(&host))?;
         let host_name = found.at("host").text("name").unwrap_or("undefined").to_owned();
         if found.truthy("unavailable") || !found.truthy("online") {
@@ -1624,7 +1624,7 @@ impl Hub {
         }
         let found = match pinned {
             Some(pinned) => pinned.clone(),
-            None => peer_capabilities(&*self.ports.peers, Some(&host), None).await?,
+            None => peer_capabilities_for(&*self.ports.peers, Some(&host), None, Some(&scene.bot.id)).await?,
         };
         self.require_remote_turn(ws, &scene, turn, false, Some(&host))?;
         let host_name = found.at("host").text("name").unwrap_or("undefined").to_owned();
@@ -1712,7 +1712,7 @@ impl Hub {
         }
         let found = match &control {
             Some(control) => control.peer.clone(),
-            None => peer_capabilities(&*self.ports.peers, Some(&host), None).await?,
+            None => peer_capabilities_for(&*self.ports.peers, Some(&host), None, Some(&scene.bot.id)).await?,
         };
         // An older Botkins would take a newer step for a broken one: it is sent none of the sequence.
         if step_version_of(&found).is_some_and(|theirs| self.ports.computer.step_version(&args) > theirs) {
@@ -1939,7 +1939,7 @@ impl Hub {
         let host = normalize_host_id(used.args.at("host"));
         self.require_remote_turn(&used.ws, &scene, &used.turn, false, host.as_deref())?;
         let exclude = scene.chat.extra.truthy("hostDispatch").then(|| scene.chat.extra.text("sourceHostId").unwrap_or_default().to_owned());
-        let found = peer_capabilities(&*self.ports.peers, host.as_deref(), exclude.as_deref()).await?;
+        let found = peer_capabilities_for(&*self.ports.peers, host.as_deref(), exclude.as_deref(), Some(&scene.bot.id)).await?;
         self.require_remote_turn(&used.ws, &scene, &used.turn, false, host.as_deref())?;
         Ok(json_text(&if host.is_none() {
             found

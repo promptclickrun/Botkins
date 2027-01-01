@@ -77,6 +77,20 @@ async fn only_the_pinned_bot_can_ask_and_only_the_local_dialog_can_approve() {
             }),
         )
     };
+    node.start_sharing(Consent {
+        pin: pin_for(&owner.profile_id, (&owner.target_id, &owner.target_key), (&owner.server_id, &owner.server_key)),
+        bot: "nova".into(),
+        scopes: vec!["screen".into()],
+        connected: Arc::new(|| true),
+        check: Arc::new(|_| Box::pin(async { Ok(()) })),
+    })
+    .unwrap();
+    let for_bot = |bot: &str| call("capabilities", json!({"sourceBotId":bot}));
+    assert!(for_bot("other").await.is_err());
+    assert_eq!(for_bot("pip").await.unwrap()["operations"], ops["operations"]);
+    assert_eq!(for_bot("nova").await.unwrap().list("operations").len(), 2);
+    assert!(submit(1, "nova", "node.notify").await.is_err());
+    assert!(submit(1, "pip", "screen.capture").await.is_err());
     assert!(submit(1, "other", "node.notify").await.is_err());
     assert!(submit(1, "pip", "system.run").await.is_err());
     assert!(call("job.answer", json!({"id":job(1),"action":"approve"})).await.is_err());
@@ -86,7 +100,7 @@ async fn only_the_pinned_bot_can_ask_and_only_the_local_dialog_can_approve() {
         submit(id, "pip", "node.notify").await.unwrap();
         let status = tokio::time::timeout(std::time::Duration::from_secs(3), async {
             loop {
-                let row = call("job.status", json!({"id":job(id)})).await.unwrap();
+                let row = call("job.status", json!({"id":job(id),"sourceBotId":"pip"})).await.unwrap();
                 if !matches!(row.text("status"), Some("pending" | "working")) {
                     break row;
                 }
@@ -98,6 +112,10 @@ async fn only_the_pinned_bot_can_ask_and_only_the_local_dialog_can_approve() {
         assert_eq!(status["status"], outcome, "{status}");
     }
     assert_eq!(desktop.prompts.load(SeqCst), 3);
+    assert!(call("job.status", json!({"id":job(2),"sourceBotId":"nova"})).await.is_err());
+    node.stop_bot("nova");
+    assert!(for_bot("nova").await.is_err());
+    assert_eq!(call("job.status", json!({"id":job(2),"sourceBotId":"pip"})).await.unwrap()["status"], "completed");
     allowed.store(true, SeqCst);
     submit(4, "pip", "node.notify").await.unwrap();
     online.store(false, SeqCst);

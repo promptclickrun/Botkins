@@ -149,15 +149,46 @@ impl NodeHost {
     /// Answers what another computer of the owner sent to the node (`Handlers::node` of teamwork).
     pub fn answer(self: &Arc<Self>, peer: Peer, operation: String, payload: Value) -> BoxFuture<Result<Value>> {
         let me = self.clone();
-        let shared = me.shared.lock().clone();
+        let sessions = me.shared.lock().clone();
         Box::pin(async move {
-            match shared {
-                Some(temporary) => temporary.scoped_answer(peer, &operation, payload).await,
-                // An authenticated owner can check reachability before sharing. Skip the ordinary
-                // capabilities refresh, which may inspect simulators, messages and the bot roster.
-                None if operation == "capabilities" && payload == crate::sharing::route_probe() => Ok(Value::Bool(!me.closing())),
-                None => me.receive(peer, &operation, payload).await,
+            let probe = operation == "capabilities" && payload == crate::sharing::route_probe();
+            if sessions.is_empty() {
+                // Don't inspect native resources for a reachability check.
+                return if probe { Ok(Value::Bool(!me.closing())) } else { me.receive(peer, &operation, payload).await };
             }
+            if operation == "capabilities" && !payload.has("sourceBotId") {
+                // Host settings and channel discovery need the available operations, never
+                // the recipient list. An actual job always goes to its own bot below.
+                let mut all = Vec::new();
+                let mut response = Value::Null;
+                for node in sessions.values() {
+                    response = node.scoped_answer(peer.clone(), &operation, payload.clone()).await?;
+                    if probe {
+                        return Ok(response);
+                    }
+                    for op in response.list("operations") {
+                        if !all.contains(op) {
+                            all.push(op.clone());
+                        }
+                    }
+                }
+                response["operations"] = Value::Array(all);
+                return Ok(response);
+            }
+            let session = if let Some(bot) = payload.text("sourceBotId") {
+                sessions.get(bot)
+            } else if operation == "job.cancel" {
+                // A stop from the outgoing job tracker carries only the original job id.
+                let host = crate::host::digest(&json!(Self::identity(&peer)?));
+                let key = format!("{host}:{}", payload.text("id").unwrap_or_default());
+                sessions.values().find(|node| node.snapshot(&key).is_some() || node.plans.lock().contains_key(&key))
+            } else if sessions.len() == 1 && operation == "job.status" {
+                sessions.values().next()
+            } else {
+                None
+            };
+            let node = session.ok_or_else(|| bk_base::Error::new("This computer isn’t shared with that bot."))?;
+            node.scoped_answer(peer, &operation, payload).await
         })
     }
 }

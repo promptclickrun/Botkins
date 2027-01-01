@@ -41,6 +41,44 @@ impl Around {
 pub struct Phones(pub Arc<Around>);
 
 impl DeviceHost for Phones {
+    fn session(&self) -> Option<String> {
+        bk_linksync::dispatch::session_of_call()
+    }
+
+    fn desktop_chat(&self, chat: Option<&str>, bot: &str, person: &str) -> bool {
+        let (Some(ws), Some(id)) = (self.0.ws(), chat) else { return false };
+        if !self.private_chat(chat, Some(bot), person) {
+            return false;
+        }
+        let state = ws.read();
+        let Some(row) = state.chat(id) else { return false };
+        row.bot_id == bot && !bk_core::rules::is_group(row) && ws.people(&state).is_private_chat_of(row, person)
+    }
+
+    fn desktop_allowed(&self, device: &str, person: &str, bot: &str) -> bool {
+        use bk_team::roles;
+        let (Some(link), Some(ws)) = (self.0.link(), self.0.ws()) else { return false };
+        let allowed = link.store.read(|data| {
+            let Some(row) = data.device(device) else { return false };
+            if !row.yes("desktopEnrollment")
+                || row.text("kind") != Some("desktop")
+                || row.text("platform") != Some("darwin")
+                || row.filled("memberId").unwrap_or(bk_core::OWNER) != person
+            {
+                return false;
+            }
+            person == bk_core::OWNER
+                || roles::can_enroll_devices(&data.team, person)
+                    && !data.team.at("views").at(person).at("bots").at(bot).yes("hidden")
+                    && roles::role_of_member(&data.team, person).is_some_and(|role| roles::can_share_desktop(role) && roles::visible(role, &json!(bot)))
+        });
+        allowed
+            && ws.read().bot(bot).is_some_and(|row| {
+                person != bk_core::OWNER
+                    || (row.hidden != Some(true) && row.created_by.as_deref().is_none_or(|id| id == bk_core::OWNER) && !row.extra.no("teamwork"))
+            })
+    }
+
     fn devices(&self) -> Vec<Value> {
         self.0.devices()
     }

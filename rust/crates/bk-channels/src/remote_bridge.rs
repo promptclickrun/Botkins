@@ -455,10 +455,10 @@ impl PeerNodeBridge {
         let (mut step, mut retry) = ("job.submit", 0u64);
         let result = loop {
             if now_ms() > deadline {
-                let _ = self.peers.call(&host.server_id, "job.cancel", json!({"id": job}), host.pin.as_deref()).await;
+                let _ = self.peers.call(&host.server_id, "job.cancel", json!({"id": job, "sourceBotId":submit.at("sourceBotId")}), host.pin.as_deref()).await;
                 return Err(Error::new(format!("Timed out waiting for {operation} on node {name}.")));
             }
-            let payload = if step == "job.submit" { submit.clone() } else { json!({"id": job}) };
+            let payload = if step == "job.submit" { submit.clone() } else { json!({"id": job, "sourceBotId":submit.at("sourceBotId")}) };
             match self.peers.call(&host.server_id, step, payload, host.pin.as_deref()).await {
                 Ok(answer) => {
                     retry = 0;
@@ -473,7 +473,10 @@ impl PeerNodeBridge {
                     retry = self.max_retry_ms.min(self.retry_base_ms.max(retry * 2));
                     let remaining = deadline - now_ms();
                     if remaining <= 0 {
-                        let _ = self.peers.call(&host.server_id, "job.cancel", json!({"id": job}), host.pin.as_deref()).await;
+                        let _ = self
+                            .peers
+                            .call(&host.server_id, "job.cancel", json!({"id": job, "sourceBotId":submit.at("sourceBotId")}), host.pin.as_deref())
+                            .await;
                         return Err(Error::new(format!("Timed out waiting for {operation} on node {name}.")));
                     }
                     tokio::time::sleep(Duration::from_millis(retry.min(remaining as u64))).await;

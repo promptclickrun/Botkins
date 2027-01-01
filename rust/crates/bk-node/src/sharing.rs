@@ -1,4 +1,4 @@
-//! A desktop can lend existing node tools to one computer and one bot for this run.
+//! A desktop can lend existing node tools to one computer and selected bots for this run.
 //! Use a separate job table so neither results nor grants spill into ordinary node mode.
 
 use std::sync::Arc;
@@ -69,26 +69,41 @@ impl NodeHost {
             refuse!("Check this computer’s sharing choices and connection.");
         }
         let data = Data { enabled: true, mode: "ask".into(), ..Data::default() };
+        if held.values().any(|node| node.consent.as_ref().is_none_or(|old| old.pin != consent.pin)) {
+            refuse!("Stop sharing with the previous host first.");
+        }
+        // Each bot has its own approvals, jobs, cancellation tokens and iMessage watches.
+        let bot = consent.bot.clone();
         let fresh = Self::from_data(&self.workspace()?, self.peers.clone(), self.adapters.clone(), data, Some(consent));
-        if let Some(old) = held.replace(fresh) {
+        let previous = held.insert(bot, fresh);
+        drop(held);
+        if let Some(old) = previous {
             old.close();
         }
         Ok(())
     }
 
+    pub fn stop_bot(&self, bot: &str) {
+        let old = self.shared.lock().remove(bot);
+        if let Some(old) = old {
+            old.close();
+        }
+    }
+
     pub fn stop_sharing(&self) {
-        let session = self.shared.lock().take();
-        if let Some(session) = session {
+        let sessions = std::mem::take(&mut *self.shared.lock());
+        for session in sessions.values() {
             session.close();
         }
     }
 
     pub fn has_session(&self) -> bool {
-        self.shared.lock().is_some()
+        !self.shared.lock().is_empty()
     }
 
     pub fn sharing(&self) -> bool {
-        self.shared.lock().as_ref().is_some_and(|session| session.available().is_ok())
+        let sessions = self.shared.lock();
+        !sessions.is_empty() && sessions.values().all(|session| session.available().is_ok())
     }
 
     /// A job on the selected remote workspace has no local chat card. Keep the normal

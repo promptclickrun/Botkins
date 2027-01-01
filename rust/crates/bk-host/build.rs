@@ -3,6 +3,12 @@
 use std::{env, fs, path::Path};
 
 fn main() {
+    // The signed host that calls EventKit runs as a separate executable inside the Mac app.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        let info = Path::new(&env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("Info.plist");
+        println!("cargo::rerun-if-changed={}", info.display());
+        println!("cargo::rustc-link-arg-bin=botkins-host=-Wl,-sectcreate,__TEXT,__info_plist,{}", info.display());
+    }
     // Asked as it runs: this program may have been built in another checkout that shares its target folder.
     let manifest = Path::new(&env::var_os("CARGO_MANIFEST_DIR").expect("Cargo names the folder")).join("../../../desktop/package.json");
     println!("cargo::rerun-if-changed={}", manifest.display());

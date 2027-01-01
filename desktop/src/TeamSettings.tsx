@@ -84,7 +84,7 @@ export default function TeamSettings({ state, initialView }: { state: State; ini
           </div></div>
         </Group>
         <Group title="Your access">
-          {me.canEnrollDevices === true && <div className="set-row"><small>You can register your own computers in Settings › Computers. Team bots cannot use their tools.</small></div>}
+          {me.canEnrollDevices === true && <div className="set-row"><small>Enroll your own computer in Settings › Computers. On a supported Mac, you can let specific bots request Calendar events in your private chats. You approve each addition.</small></div>}
           {accessRows(me.role).map(({ label, detail }) => (
             <div className="set-row" key={label}><div className="set-label"><strong>{label}</strong><small>{detail}</small></div></div>
           ))}

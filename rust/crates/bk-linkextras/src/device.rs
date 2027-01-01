@@ -14,6 +14,8 @@
 //! What the link keeps (the paired devices and their switches, push, which phones are connected, whether a
 //! chat is private) comes through [`DeviceHost`], which has a do-nothing default for every method.
 
+mod desktop_calendar;
+
 use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 
 use base64::{
@@ -191,6 +193,18 @@ pub trait DeviceHost: Send + Sync {
     }
     /// Keeps a phone's cleaned switches (and its `_policy`).
     fn set_sources(&self, _device: &str, _sources: Value) {}
+    /// The authenticated Link session calling from a paired Mac. Never supplied in the request body.
+    fn session(&self) -> Option<String> {
+        None
+    }
+    /// The current enrollment, membership and role allow this particular bot.
+    fn desktop_allowed(&self, _device: &str, _person: &str, _bot: &str) -> bool {
+        false
+    }
+    /// Bind a desktop request to the chat’s actual bot and current private audience.
+    fn desktop_chat(&self, chat: Option<&str>, bot: &str, person: &str) -> bool {
+        self.private_chat(chat, Some(bot), person)
+    }
     /// Whether the phone has a live link session now.
     fn is_live(&self, _device: &str) -> bool {
         false
@@ -248,6 +262,7 @@ pub struct DeviceCall {
 type Outcome = std::result::Result<Value, String>;
 
 struct Entry {
+    desktop: Option<desktop_calendar::Request>,
     ask: Value,
     tool: &'static DeviceTool,
     file: Option<(String, Vec<u8>)>,
@@ -258,6 +273,7 @@ struct Entry {
 pub struct DeviceTools {
     host: Arc<dyn DeviceHost>,
     uploads: Option<Arc<Uploads>>,
+    desktops: Mutex<HashMap<String, desktop_calendar::Selection>>,
     pending: Mutex<indexmap::IndexMap<String, Entry>>,
 }
 
@@ -289,7 +305,7 @@ fn person_of(person: &str) -> &str {
 impl DeviceTools {
     /// Phone tools over a host; `uploads` receives a photo a phone sends.
     pub fn new(host: Arc<dyn DeviceHost>, uploads: Option<Arc<Uploads>>) -> Arc<Self> {
-        Arc::new(Self { host, uploads, pending: Mutex::new(indexmap::IndexMap::new()) })
+        Arc::new(Self { host, uploads, desktops: Mutex::default(), pending: Mutex::new(indexmap::IndexMap::new()) })
     }
 
     fn sources_of(&self, device: &str) -> Value {
@@ -371,6 +387,12 @@ impl DeviceTools {
             .iter()
             .filter_map(|tool| {
                 let phones = self.candidates(tool, person, bot);
+                if tool.name == desktop_calendar::CREATE {
+                    let macs = self.calendar_macs(person, bot);
+                    if !macs.is_empty() {
+                        return Some(self.calendar_schema(tool, phones, person, bot, macs));
+                    }
+                }
                 if phones.is_empty() {
                     return None;
                 }
@@ -508,6 +530,7 @@ impl DeviceTools {
     /// The calls waiting on a phone, as the "asks" part carries them. A queued private action is dropped
     /// when its chat is no longer private or its permission changed.
     pub fn asks(&self) -> Vec<Value> {
+        self.prune_requests();
         let open: Vec<(String, Value, &'static DeviceTool)> =
             self.pending.lock().iter().map(|(id, entry)| (id.clone(), entry.ask.clone(), entry.tool)).collect();
         for (id, ask, tool) in open {
@@ -536,17 +559,32 @@ impl DeviceTools {
     /// Runs a tool on a phone and resolves with its result. Fails with a sentence a bot can read: no phone
     /// allows it, the phone didn't answer, or the phone said no.
     pub async fn call(&self, name: &str, args: &Value, options: DeviceCall) -> Result<Value> {
-        let DeviceCall { bot_id, chat_id, cancel, attended, person, agenda } = options;
-        let person = person_of(&person).to_owned();
-        let bot = bot_id.as_deref();
+        let person = person_of(&options.person);
+        let bot = options.bot_id.as_deref();
+
         let Some(tool) = tool_named(name) else { return Err(error(&format!("There is no phone tool named {}.", js::head(name, 60)))) };
         let Some(given) = args.as_object() else { return Err(error("The arguments must be an object.")) };
         let mut args = given.clone();
         let is_alarm = tool.source == "alarms";
         if is_alarm {
-            args = alarm_args(tool, &args, &self.phones("alarms", "read", &person), self.host.now())?;
+            args = alarm_args(tool, &args, &self.phones("alarms", "read", person), self.host.now())?;
         }
-        let mut phones = self.candidates(tool, &person, if args.contains_key("deviceId") { None } else { bot });
+        let mut phones = self.candidates(tool, person, if args.contains_key("deviceId") { None } else { bot });
+        if name == desktop_calendar::CREATE {
+            if let Some(target) = args.shift_remove("deviceId") {
+                let id = target.as_str().filter(|id| !id.is_empty()).ok_or_else(|| error("Choose the intended Calendar device."))?;
+                phones.retain(|phone| phone.text("id") == Some(id));
+                if phones.is_empty() {
+                    return self.call_desktop(tool, id, args, options).await;
+                }
+            } else if !self.calendar_macs(person, bot).is_empty() {
+                return Err(error("Choose the intended Calendar device by deviceId."));
+            }
+        } else if tool.source == "calendar" && args.contains_key("deviceId") {
+            return Err(error("Only event creation accepts a Calendar deviceId."));
+        }
+        let person = person.to_owned();
+        let DeviceCall { chat_id, cancel, attended, agenda, .. } = options;
         let is_apple = apple(&tool.source);
         let chat = chat_id.as_deref().filter(|chat| !chat.is_empty());
         if is_apple {
@@ -682,7 +720,7 @@ impl DeviceTools {
         if asleep && tool.hands {
             self.nudge(&device_id, tool, bot, chat);
         }
-        self.pending.lock().insert(id.clone(), Entry { ask: Value::Object(ask), tool, file, reply: Some(reply) });
+        self.pending.lock().insert(id.clone(), Entry { desktop: None, ask: Value::Object(ask), tool, file, reply: Some(reply) });
         self.host.changed();
         let _guard = Guard { tools: self, id: id.clone() };
         if asleep && !tool.hands {
@@ -738,7 +776,7 @@ impl DeviceTools {
     pub fn answer(&self, device: &str, id: &Value, answer: &Value) -> Result<()> {
         let key = js::string(id);
         let (ask, tool) = match self.pending.lock().get(&key) {
-            Some(entry) if entry.ask.text("deviceId") == Some(device) => (entry.ask.clone(), entry.tool),
+            Some(entry) if entry.desktop.is_none() && entry.ask.text("deviceId") == Some(device) => (entry.ask.clone(), entry.tool),
             _ => return Err(failure("That question is no longer open.")),
         };
         let reject = |message: &str| {
@@ -820,6 +858,7 @@ impl DeviceTools {
 
     /// A phone was removed: its asks fail now, and its tools go.
     pub fn forget(&self, device: &str) {
+        self.desktops.lock().remove(device);
         let open: Vec<String> = self.pending.lock().iter().filter(|(_, entry)| entry.ask.text("deviceId") == Some(device)).map(|(id, _)| id.clone()).collect();
         for id in open {
             self.settle(&id, Err("That phone was removed.".into()));
@@ -829,6 +868,7 @@ impl DeviceTools {
 
     /// The host is closing: every ask fails.
     pub fn dispose(&self) {
+        self.desktops.lock().clear();
         let open: Vec<String> = self.pending.lock().keys().cloned().collect();
         for id in open {
             self.settle(&id, Err("Botkins is closing.".into()));

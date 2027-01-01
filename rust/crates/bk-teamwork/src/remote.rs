@@ -140,10 +140,15 @@ fn capability_list(capabilities: &Value, key: &str) -> Value {
 /// Discovers versioned capabilities on one or all same-owner hosts. A sleeping or unreachable host
 /// is reported as unavailable rather than failing discovery.
 pub async fn peer_capabilities(peers: &dyn Peers, host: Option<&str>, exclude: Option<&str>) -> Result<Value> {
+    peer_capabilities_for(peers, host, exclude, None).await
+}
+
+pub(crate) async fn peer_capabilities_for(peers: &dyn Peers, host: Option<&str>, exclude: Option<&str>, bot: Option<&str>) -> Result<Value> {
+    let request = bot.map_or_else(|| json!({}), |id| json!({"sourceBotId":id}));
     let hosts: Vec<PeerHost> = peers.hosts(true).await?.into_iter().filter(|item| Some(item.server_id.as_str()) != exclude).collect();
     if let Some(target) = host {
         let found = hosts.iter().find(|item| item.server_id == target).ok_or_else(|| Error::new("Choose a computer from list_node_hosts."))?;
-        return match peers.call(&found.server_id, "capabilities", json!({}), found.pin.as_deref()).await {
+        return match peers.call(&found.server_id, "capabilities", request.clone(), found.pin.as_deref()).await {
             Ok(capabilities) => {
                 let name = capabilities.filled("name").unwrap_or(&found.name).to_owned();
                 Ok(json!({
@@ -162,7 +167,7 @@ pub async fn peer_capabilities(peers: &dyn Peers, host: Option<&str>, exclude: O
     }
     let mut nodes = Vec::new();
     for found in &hosts {
-        nodes.push(match peers.call(&found.server_id, "capabilities", json!({}), found.pin.as_deref()).await {
+        nodes.push(match peers.call(&found.server_id, "capabilities", request.clone(), found.pin.as_deref()).await {
             Ok(capabilities) => {
                 let mut node = Map::new();
                 node.insert("serverId".into(), found.server_id.as_str().into());
@@ -546,7 +551,7 @@ impl Hub {
                 let body = match operation {
                     "job.submit" => submit.clone(),
                     "job.answer" => json!({"id": id, "askId": answer.as_ref().map(|answer| answer.at("askId").clone()), "action": answer.as_ref().map(|answer| answer.at("action").clone())}),
-                    _ => json!({"id": id, "waitMs": STATUS_WAIT_MS}),
+                    _ => json!({"id": id, "sourceBotId":scene.bot.id, "waitMs": STATUS_WAIT_MS}),
                 };
                 let called = self.ports.peers.call(&host, operation, body, pin);
                 let result = tokio::select! { out = called => out, () = signal.cancelled() => return Err(Error::new("This operation was aborted")) };

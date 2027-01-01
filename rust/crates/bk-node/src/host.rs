@@ -465,7 +465,7 @@ pub struct Planning {
 
 /// The node host.
 pub struct NodeHost {
-    pub(crate) shared: Mutex<Option<Arc<NodeHost>>>,
+    pub(crate) shared: Mutex<HashMap<String, Arc<NodeHost>>>,
     pub(crate) consent: Option<crate::sharing::Consent>,
     // The registry, feature list and peer responders all retain the node host.
     pub(crate) ws: Weak<Workspace>,
@@ -491,7 +491,7 @@ impl NodeHost {
 
     pub(crate) fn from_data(ws: &Arc<Workspace>, peers: Arc<dyn Peers>, adapters: Adapters, data: Data, consent: Option<crate::sharing::Consent>) -> Arc<Self> {
         Arc::new(Self {
-            shared: Mutex::new(None),
+            shared: Mutex::default(),
             consent,
             ws: Arc::downgrade(ws),
             peers,
@@ -837,10 +837,10 @@ impl NodeHost {
         self.data.lock().mode = mode.to_owned();
         if mode == "deny" {
             let sharing = self.shared.lock().clone();
-            if let Some(node) = sharing
-                && node.consent.as_ref().is_some_and(|consent| consent.scopes.iter().any(|s| s == "imessage"))
-            {
-                node.close();
+            for node in sharing.values() {
+                if node.consent.as_ref().is_some_and(|consent| consent.scopes.iter().any(|s| s == "imessage")) {
+                    node.close();
+                }
             }
             self.cancel_where(|row| row.text("operation") == Some("system.run") && active(row), "Exec policy was changed to deny.");
         }
@@ -1010,7 +1010,7 @@ impl NodeHost {
 
     /// Ends the screen and the native computer jobs, and the live display.
     pub fn cancel_computer_jobs(&self) {
-        if let Some(shared) = self.shared.lock().clone() {
+        for shared in self.shared.lock().clone().values() {
             shared.cancel_computer_jobs();
         }
         if let Some(view) = self.view.lock().clone() {

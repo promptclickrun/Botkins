@@ -3328,11 +3328,11 @@ declare global {
       dockOpenInBotkins(chatId?: string, settings?: string): Promise<void>;
       computerAccess(): Promise<ComputerAccess[]>;
       requestComputerAccess(id: ComputerAccess["id"]): Promise<ComputerAccess[]>;
-      /** Only this window can share this computer, with the selected host and one of its bots. */
+      /** Only this window can choose tools for each bot on the selected host. */
       localDevice(input: {
         hostId: string;
         selection: number;
-        op: "status" | "enroll" | "share" | "pause" | "resume" | "disconnect" | "enablePhone" | "enableRelay";
+        op: "status" | "enroll" | "share" | "pause" | "resume" | "disconnect" | "enablePhone" | "enableRelay" | "requestCalendar";
         checkRoute?: boolean;
         confirmed?: true;
         revision?: number;
@@ -3560,7 +3560,7 @@ export type ComputerAccess = {
   state: "granted" | "ask" | "denied" | "unknown";
 };
 
-export type LocalDeviceScope = "screen" | "input" | "notify" | "imessage";
+export type LocalDeviceScope = "screen" | "input" | "notify" | "imessage" | "calendarCreate";
 export type LocalDeviceStatus = {
   revision: number;
   allowed: boolean;
@@ -3568,8 +3568,10 @@ export type LocalDeviceStatus = {
   member: boolean;
   sharing: boolean;
   paused: boolean;
-  scopes: LocalDeviceScope[];
-  botId?: string | null;
+  eligibleBots: string[];
+  grants: { botId: string; scopes: LocalDeviceScope[] }[];
+  calendarReason?: string | null;
+  calendarAccess?: "ask" | "granted" | "denied" | "unavailable";
   reason?: string | null;
   available: LocalDeviceScope[];
   nextStep?: "aiSharing" | "phone" | "profile" | "relay" | "retry" | "locked" | "node" | null;

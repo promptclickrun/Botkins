@@ -423,6 +423,13 @@ pub fn invite_link(code: Option<&Value>, server_key: &str, relay_base: &str) -> 
 /// The relay an invite names when none is given.
 pub const DEFAULT_RELAY: &str = "https://relay.botkins.app";
 
+/// A device grant never gives a member access beyond their normal interactive chats.
+/// Check the individual bot with `visible` and the member’s enrollment switch separately.
+pub fn can_share_desktop(role: &Value) -> bool {
+    let perms = role.at("perms");
+    !role.yes("isolated") && has_action(perms, "agents", "view") && has_action(perms, "agents", "chat") && has_action(perms, "chats", "view")
+}
+
 /// Whether a role sees a bot.
 pub fn visible(role: &Value, bot_id: &Value) -> bool {
     visible_d(D::of(role), D::of(bot_id))
