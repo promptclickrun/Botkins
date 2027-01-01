@@ -123,7 +123,7 @@ test("all native importers pin both files in the shared CPU release", async () =
   }
 });
 
-test("a word forced into the last 20 ms of a clone never prefixes preview or chat", {
+test("a word forced into the last frame of a clone cannot change preview or chat audio", {
   skip: !process.env.NEUTTS_MODEL || !process.env.NEUTTS_BIN,
 }, async t => {
   const tmp = await directory(t);
@@ -133,23 +133,24 @@ test("a word forced into the last 20 ms of a clone never prefixes preview or cha
     "flite=text='" + transcript + "':voice=awb", "-filter:a", "atempo=1", "-ar", "16000", "-f", "s16le", "-"]);
   let end = pcm.length - 2;
   while (end > 0 && Math.abs(pcm.readInt16LE(end)) <= 500) end -= 2;
-  const render = async (name, words) => {
-    const path = join(tmp, name + ".mtv");
-    const call = (op, data) => execFileSync(join(bin, "botkins-neutts"), [path, join(bin, "neutts-data")], {
-      cwd: process.env.NEUTTS_MODEL, input: Buffer.concat([Buffer.from(op + "\nen\n" + words + "\n"), data]),
-    });
-    call("create", pcm.subarray(0, end));
-    const saved = await readFile(path);
+  // Re-encoding even the same PCM can shift earlier word timings. Keep the
+  // encoded voice fixed and vary only the unmatched final transcript word.
+  const path = join(tmp, "reference.mtv");
+  const call = (op, words, data) => execFileSync(join(bin, "botkins-neutts"), [path, join(bin, "neutts-data")], {
+    cwd: process.env.NEUTTS_MODEL, input: Buffer.concat([Buffer.from(op + "\nen\n" + words + "\n"), data]),
+  });
+  const duplicate = transcript + " Fact.";
+  call("create", duplicate, pcm.subarray(0, end));
+  const saved = await readFile(path);
+  const render = async words => {
     const clips = [sample.en, "Fact number one. Please open the door."].map(text => {
-      const audio = call("speak", Buffer.from(text + "\n"));
+      const audio = call("speak", words, Buffer.from(text + "\n"));
       assert.ok(audio.length > 24000 && audio.some(v => v !== 0));
       return hash(audio);
     });
     assert.deepEqual(await readFile(path), saved);
-    return { voice: hash(saved), clips };
+    assert.notEqual(clips[0], clips[1]);
+    return clips;
   };
-  const clean = await render("clean", transcript);
-  const extra = await render("extra", transcript + " Fact.");
-  assert.notEqual(extra.voice, clean.voice);
-  assert.deepEqual(extra.clips, clean.clips);
+  assert.deepEqual(await render(duplicate), await render(transcript + " Packed."));
 });
