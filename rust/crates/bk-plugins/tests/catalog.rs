@@ -392,6 +392,43 @@ mod scenario {
         }
         let _ = common::golden;
     }
+
+    /// The JavaScript host writes in one step, so there the last write is always the newest. Here two can overlap.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn marketplaces_added_at_the_same_time_are_all_there_after_a_restart() {
+        const COUNT: usize = 24;
+        let root = PathBuf::from(ROOT).join("together");
+        let _ = std::fs::remove_dir_all(&root);
+        for index in 0..COUNT {
+            let folder = root.join(format!("market-{index}/.claude-plugin"));
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("marketplace.json"), json!({ "name": format!("market-{index}"), "plugins": [] }).to_string()).unwrap();
+        }
+        let table = Arc::new(Table { entries: Mutex::new(HashMap::new()), calls: Mutex::new(Vec::new()) });
+        // Which write comes last is chance, so it is tried more than once.
+        for round in 0..20 {
+            let make = || {
+                let dir = Value::from(root.join(format!("catalog-{round}")).to_string_lossy().into_owned());
+                PluginCatalog::with_clock(&dir, table.clone(), Arc::new(Parsed(Value::Null)), Arc::new(|| 1_000_000)).unwrap()
+            };
+            let catalog = make();
+            let adding: Vec<_> = (0..COUNT)
+                .map(|index| {
+                    let (catalog, source) = (catalog.clone(), Value::from(root.join(format!("market-{index}")).to_string_lossy().into_owned()));
+                    tokio::spawn(async move { catalog.add_marketplace(&source).await.map(|_| ()) })
+                })
+                .collect();
+            for one in adding {
+                one.await.unwrap().unwrap();
+            }
+            let listed = make().marketplaces().await.unwrap();
+            let missing: Vec<String> = (0..COUNT)
+                .map(|index| format!("market-{index}"))
+                .filter(|id| !listed.as_array().unwrap().iter().any(|one| one.text("id") == Some(id)))
+                .collect();
+            assert!(missing.is_empty(), "round {round}, not kept: {missing:?}");
+        }
+    }
 }
 
 /// What the generator keeps for an undefined value.

@@ -492,7 +492,7 @@ impl ClaudeArtifacts {
         }
         if unattended {
             return Err(Error::new(format!(
-                "Publishing Claude artifacts from a routine or background run needs a standing grant for {bot_name}. Enable it in Settings › Runtime › Claude artifacts (or click Always allow on an approval card in chat)."
+                "Publishing Claude artifacts from a routine or background run needs a standing grant for {bot_name}. Enable it in Settings › Tools and context › Claude artifacts (or click Always allow on an approval card in chat)."
             )));
         }
         if self.chat_approved.lock().contains(&turn.chat_id) {

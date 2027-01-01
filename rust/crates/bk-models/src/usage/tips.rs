@@ -143,7 +143,7 @@ pub fn saving_tips(by_bot_model: &[&Row], by_model: &[&Row], totals: &Row, tool_
         let tools = median(&counts).filter(|tools| *tools != 0.0);
         let tokens: Vec<f64> = heavy.iter().map(|schema| schema.tokens).collect();
         let text = format!(
-            "Tool definitions took about {} tokens of each request in {} turns ({}all loaded up front). With Tool loading on Deferred (Settings › Runtime), extra tools load only when a bot searches for them.",
+            "Tool definitions took about {} tokens of each request in {} turns ({}all loaded up front). With Tool loading on Deferred (Settings › Tools and context), extra tools load only when a bot searches for them.",
             k_tokens(median(&tokens).unwrap_or(0.0)),
             heavy.len(),
             tools.map_or(String::new(), |tools| format!("{} tools, ", js::number(tools))),
