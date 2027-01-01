@@ -110,6 +110,9 @@ test("Apple Home shows the legacy selection separately and requires a tap to ena
   const prefs = create(() => ({ sources: { homekit: "interact" }, homekitV2: false, activity: [] }));
   const allowed = async () => ({ state: "granted" });
   const { default: DeviceAccess } = phoneModule("../src/features/device/DeviceAccess", {
+    "@/state/store": { useApp: create(() => ({ pairings: [] })) },
+    "@/features/settings/DesktopEnrollments": { DesktopEnrollments: "DesktopEnrollments" },
+    "@/features/settings/SettingsGate": { settingsOnline: () => false, settingsTarget: () => null },
     "react-native": { AppState: { addEventListener: () => ({ remove() {} }) }, Platform: { OS: "ios" }, View: "View" },
     "lucide-react-native": {}, "@/features/bots/proactive": {}, "@/features/tools/shared": {}, "@/state/link": {}, "@/state/time": {},
     "@/device/home": { homeAccess: allowed, homeV2Available: () => true }, "@/device/reminders": { remindersAvailable: () => false },

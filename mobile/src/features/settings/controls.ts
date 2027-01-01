@@ -21,6 +21,7 @@ export const CONTROLS: Readonly<Record<string, readonly string[]>> = {
   router: ["Use Botkins Router", "Prefer plan models", "Router effort"],
   decision: ["Sensitivity"],
   window: ["Font", "Avatar animations", "Use the theme's color", "Bubble color", "Default bubble color"],
+  device: ["Desktop enrollment"],
   computers: [
     "Switch computer", "Computer in use", "Operate all bots in one view", "Pair a new device", "Connect a computer", "Join a team", "Set up a new Botkins",
     "Check for updates", "Last update", "Install updates automatically", "Preview builds", "Name", "Show the dock",
