@@ -285,6 +285,8 @@ impl Agent {
         let decision = if outcome == "deferred" {
             Some(if filters.iter().any(|f| matches!(f.text("name"), Some("quiet_hours" | "active_hours"))) {
                 "Waiting for the next allowed check."
+            } else if filters.iter().any(|f| f.text("name") == Some("verification") && f.text("result") == Some("defer")) {
+                "Waiting to verify the evidence."
             } else {
                 "The context or access changed during the check."
             })

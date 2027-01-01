@@ -503,6 +503,10 @@ pub fn same_suggestion(row: &Value, choice: &Value, words: Option<&str>) -> bool
     {
         return true;
     }
+    // Distinct verified record versions may have the same headline.
+    if [row, choice].iter().all(|v| v.text("key").is_some_and(|k| k.starts_with("record-") || k.starts_with("records-") || k.starts_with("signal-"))) {
+        return false;
+    }
     if let Some(row_key) = key(row).filter(|key| key.starts_with("fact-")) {
         if key(choice).is_some_and(|key| key.starts_with("fact-")) {
             return false;
@@ -669,7 +673,10 @@ pub async fn evaluate_suggestions(proposals: &Value, evidence: &[Value], learnin
         // reminder can have another occurrence of the same revision. A proposal cannot certify its own repeat permission.
         let occurrence: Option<Value> = if fact_key.is_empty() { Some(json!("")) } else { options.occurrence.and_then(|find| find(&fact_key, &revision)) };
         let occurred = occurrence.as_ref().is_some_and(bk_base::json::truthy);
-        let fact_id = if fact_key.is_empty() {
+        // A proposal cannot invent a new revision or mask a changed source by reusing the old one.
+        // Bind the identity to the actual record after auditing, before checking receipts.
+        let bind_record = !occurred && sources.iter().any(|s| matches!(s.as_str(), "signal" | "live"));
+        let fact_id = if fact_key.is_empty() || bind_record {
             String::new()
         } else {
             let parts = if occurred { json!([fact_key, revision, occurrence]) } else { json!([fact_key, revision]) };
@@ -680,14 +687,14 @@ pub async fn evaluate_suggestions(proposals: &Value, evidence: &[Value], learnin
         let mut local_key: Option<String> = Some(fact_id.clone());
         if fact_id.is_empty() && !sources.iter().any(|source| source == "live") {
             local_key = Some(if sources.iter().any(|source| source == "signal") {
-                let mut keys: Vec<Option<&str>> = facts.iter().map(|fact| fact.text("key")).collect();
+                let mut keys: Vec<Option<&str>> = facts.iter().filter(|fact| fact.text("kind") == Some("signal")).map(|fact| fact.text("key")).collect();
                 keys.sort_by(|a, b| match (a, b) {
                     (Some(a), Some(b)) => a.encode_utf16().cmp(b.encode_utf16()),
                     (None, None) => std::cmp::Ordering::Equal,
                     (None, _) => std::cmp::Ordering::Greater,
                     (_, None) => std::cmp::Ordering::Less,
                 });
-                digest(&keys.iter().map(|key| key.unwrap_or_default()).collect::<Vec<_>>().join("\n"))
+                format!("signal-{}", digest(&keys.iter().map(|key| key.unwrap_or_default()).collect::<Vec<_>>().join("\n")))
             } else {
                 plain_wording.clone()
             });
@@ -705,7 +712,7 @@ pub async fn evaluate_suggestions(proposals: &Value, evidence: &[Value], learnin
             }
             example.insert("wording".into(), json!(plain_wording));
         }
-        if recent.iter().any(|row| same_suggestion(row, &Value::Object(example.clone()), Some(&words))) {
+        if !sources.iter().any(|s| s == "live") && recent.iter().any(|row| same_suggestion(row, &Value::Object(example.clone()), Some(&words))) {
             deduped += 1;
             traces[at].insert("status".into(), json!("deduped"));
             traces[at].insert("filter".into(), json!("dedupe"));
@@ -805,16 +812,14 @@ pub async fn evaluate_suggestions(proposals: &Value, evidence: &[Value], learnin
     let cited: Vec<Value> = pending.iter().map(|entry| entry.input.clone()).filter(|input| !input.list("refs").is_empty()).collect();
     let audits = verify_suggestions(&cited, &by_id, &options.verify).await;
     let cancelled = (options.aborted)() || options.current.is_some_and(|current| !current());
-    // Iterate in the proposing agent's order, even when the audit omits or reorders rows.
+    let mut eligible = Vec::new();
     for mut entry in pending {
-        let input = entry.input.clone();
-        let (id, refs) = (input.text("id").unwrap_or_default().to_owned(), input.list("refs"));
-        let fields = input.at("fields");
-        let sources = traces[entry.trace].get("sources").cloned().unwrap_or(json!([]));
+        let input = &entry.input;
+        let (id, refs) = (input.text("id").unwrap_or_default(), input.list("refs"));
         let decision = if refs.is_empty() {
             json!({"auditDropped": true, "detailCode": "uncited_claim"})
         } else {
-            audits.get(&id).cloned().unwrap_or_else(|| json!({"error": "verifier_unavailable", "detailCode": "invalid_verdict"}))
+            audits.get(id).cloned().unwrap_or_else(|| json!({"error": "verifier_unavailable", "detailCode": "invalid_verdict"}))
         };
         let trace = &mut traces[entry.trace];
         if let Some(repair) = decision.get("repair") {
@@ -838,16 +843,28 @@ pub async fn evaluate_suggestions(proposals: &Value, evidence: &[Value], learnin
             let mut verified = trace.get("verification").and_then(Value::as_object).cloned().unwrap_or_default();
             verified.insert("status".into(), json!("verified"));
             verified.insert("evidenceId".into(), json!(evidence_id));
-            let at = anchor.and_then(|anchor| anchor.at("at").as_f64());
-            if input.truthy("pending")
-                && at.zip(options.check_at).is_some_and(|(at, began)| at >= began as f64)
-                && at.is_some_and(|at| at <= options.now as f64)
-            {
+            if input.truthy("pending") && anchor.is_some_and(|fact| fact.yes("rechecked")) {
                 verified.insert("rechecked".into(), json!(true));
             }
             trace.insert("verification".into(), Value::Object(verified));
         } else {
             trace.remove("verification");
+        }
+        // An audit error, missing primary premise, or secondhand-only account cannot win, even
+        // when no other proposal survived. Keep the diagnostics, without creating a receipt.
+        if anchor.is_none() || trace.contains_key("auditDropped") {
+            trace.insert("filter".into(), json!("verification"));
+            trace.entry("reason").or_insert(json!("missing_primary_evidence"));
+            continue;
+        }
+        let attention = decision.text("attention");
+        if !matches!(attention, Some("change" | "blocker" | "requested" | "deadline"))
+            || (attention == Some("deadline") && entry.deadline_at.is_none())
+            || entry.deadline_at.is_some_and(|at| at <= options.now || !decision.yes("deadlineVerified"))
+        {
+            trace.insert("filter".into(), json!("verification"));
+            trace.insert("reason".into(), json!("no_action_due"));
+            continue;
         }
         if entry.example.get("key").is_none_or(|key| key.as_str().is_none_or(str::is_empty)) {
             // Keep the existing single-record key. Personal context can change across bots without changing the event.
@@ -873,6 +890,9 @@ pub async fn evaluate_suggestions(proposals: &Value, evidence: &[Value], learnin
                 1 => keys[0].clone(),
                 _ => format!("records-{}", digest(&js::stringify(&json!(keys)))),
             };
+            // A cutoff becoming actionable is a new event even on an unchanged record.
+            // Only the reviewer's classification and the quoted instant can grant this exception.
+            let key = if attention == Some("deadline") { format!("record-{}", digest(&js::stringify(&json!([key, entry.deadline_at])))) } else { key };
             entry.example.insert("key".into(), json!(key));
             if recent.iter().any(|row| row.text("key") == Some(&key)) {
                 deduped += 1;
@@ -882,6 +902,19 @@ pub async fn evaluate_suggestions(proposals: &Value, evidence: &[Value], learnin
                 continue;
             }
         }
+        let priority = match attention {
+            Some("deadline") => (0, entry.deadline_at.unwrap_or(i64::MAX)),
+            Some("blocker" | "requested") => (1, 0),
+            _ => (2, 0),
+        };
+        eligible.push((priority, entry, decision));
+    }
+    // Keep proposal order within an urgency class. Only eligible rows can rank or bind citations.
+    eligible.sort_by_key(|(priority, ..)| *priority);
+    for (_, entry, decision) in eligible {
+        let (id, refs) = (entry.input.text("id").unwrap_or_default(), entry.input.list("refs"));
+        let fields = entry.input.at("fields");
+        let sources = traces[entry.trace].get("sources").cloned().unwrap_or(json!([]));
         let trace = &mut traces[entry.trace];
         trace.insert("status".into(), json!(if ordered.is_empty() { "selected" } else { "outranked" }));
         if !ordered.is_empty() {
@@ -899,7 +932,6 @@ pub async fn evaluate_suggestions(proposals: &Value, evidence: &[Value], learnin
                 bind(&live, decision.list("bindings"));
             }
         }
-        let audit_dropped = traces[entry.trace].get("auditDropped").is_some_and(bk_base::json::truthy);
         let verification = traces[entry.trace].get("verification").cloned();
         let (title, why, next) = (fields.text("title").unwrap_or_default(), fields.text("why"), fields.text("next"));
         let mut row = Map::new();
@@ -916,9 +948,6 @@ pub async fn evaluate_suggestions(proposals: &Value, evidence: &[Value], learnin
         }
         if let Some(alternative) = &entry.alternative {
             row.insert("alternative".into(), alternative.clone());
-        }
-        if audit_dropped {
-            row.insert("auditDropped".into(), json!(true));
         }
         if let Some(verification) = verification {
             row.insert("verification".into(), verification);
@@ -966,7 +995,8 @@ pub async fn evaluate_suggestions(proposals: &Value, evidence: &[Value], learnin
             dedupe.put("count", deduped);
         }
         filters.push(dedupe);
-        for (name, count) in [("declined", declined), ("invalid", invalid), ("permissions", out_of_scope)] {
+        let rejected = traces.iter().filter(|t| t.get("filter").is_some_and(|f| f == "verification")).count();
+        for (name, count) in [("declined", declined), ("invalid", invalid), ("permissions", out_of_scope), ("verification", rejected)] {
             if count > 0 {
                 filters.push(json!({"name": name, "result": "drop", "count": count}));
             }

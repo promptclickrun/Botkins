@@ -97,6 +97,7 @@ pub fn trace_filter_reason(key: &str) -> Option<&'static str> {
         "secondary_only" => "Not confirmed against primary source",
         "unverified" => "Some citations are missing or incomplete.",
         "failed" => "Verification failed",
+        "no_action_due" => "No verified change or action due",
         "pending_unrechecked" => "Pending record not rechecked",
         "missing_primary_evidence" => "No primary source evidence in this run",
         "verifier_unavailable" => "The citation check couldn't finish.",

@@ -79,6 +79,16 @@ fn talks<'a>(from: &Sources<'a>, bot_id: &str, person: &str) -> Vec<&'a Chat> {
     chats
 }
 
+/// Guard the same authorized conversations the reviewer can see. Row versions change on edits as
+/// well as appends, and comparing them never loads message pages while the destination is locked.
+pub(crate) fn conversation_versions(from: &Sources, bot: &str, person: &str) -> Vec<u64> {
+    talks(from, bot, person)
+        .into_iter()
+        .filter(|chat| !chat.messages.is_empty() && !from.around.invited(from.state, &chat.id))
+        .map(|chat| chat.messages.version())
+        .collect()
+}
+
 /// Six conversations are enough for a check, and some of the newest are passed over.
 pub const FOR_A_CHECK: usize = 12;
 
@@ -237,13 +247,32 @@ fn said(from: &Sources, bot_id: &str, person: &str, include_active: bool, now: i
                 }
                 source
             });
-            facts.put(fact("chat", &chat.id, &text, time, source));
+            let mut item = fact("chat", &chat.id, &text, time, source);
+            // A resolution can come much later than the request. Preserve its time in the review only.
+            if include_active && let Some(at) = reply.and_then(|m| m.time) {
+                item.put("replyAt", bk_base::time::iso(at));
+            }
+            facts.put(item);
         }
         used += 1;
         if (!include_active && used == 6) || facts.list.len() - before >= most {
             break;
         }
     }
+}
+
+/// The reviewer needs chronological context, never chat or run identifiers.
+pub(crate) fn personal_rows(facts: &[Value]) -> Vec<Value> {
+    facts
+        .iter()
+        .map(|fact| {
+            let mut row = json!({"kind": fact.at("kind"), "text": fact.at("text")});
+            if let Some(at) = fact.text("replyAt") {
+                row.put("replyAt", at);
+            }
+            row
+        })
+        .collect()
 }
 
 /// Whether a board item shows on Today: open, and not put away for today.
@@ -378,7 +407,7 @@ pub fn decision_context(from: &Sources, d: &Decision) -> Value {
     let mut context = json!({
         "recipes": recipes,
         "outcomes": outcomes,
-        "personal": personal.iter().map(|e| json!({"kind": e.at("kind"), "text": e.at("text")})).collect::<Vec<_>>(),
+        "personal": personal_rows(&personal),
     });
     if !owner {
         return context;

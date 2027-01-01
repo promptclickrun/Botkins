@@ -170,11 +170,9 @@ impl Routines {
         let mut to = deliver.text("to").unwrap_or_default().to_owned();
         let person = person_of(maker).to_owned();
         let outside = &self.outside;
-        if proactive
-            && let Some(check) = check
-            && !outside.proactive().delivery_allowed(state, bot, check)
-        {
+        if proactive && (check.is_none() || !outside.proactive().delivery_allowed(state, bot, &person, run_id)) {
             if let Some(run) = state.run_mut(run_id) {
+                run.extra.put("silent", true);
                 run.extra.put("notify", false);
             }
             return Ok(());

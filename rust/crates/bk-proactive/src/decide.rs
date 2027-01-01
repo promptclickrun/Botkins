@@ -18,7 +18,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agent::{Agent, OWNER, SILENCE_TIMEOUT, config, gate_at, gates, held};
 use crate::check::{Check, SILENT};
-use crate::context::{Decision, FOR_A_CHECK, READ_OF_A_RUN, Sources, current_context, decision_context, decision_profile, read_ahead};
+use crate::context::{
+    Decision, FOR_A_CHECK, READ_OF_A_RUN, Sources, conversation_versions, current_context, decision_context, decision_profile, personal_rows, read_ahead,
+};
 use crate::hours::pause_reason;
 use crate::learning::{Evaluate, digest, evaluate_suggestions, review_from, same_suggestion};
 use crate::traces::trace_preview;
@@ -90,6 +92,39 @@ impl Agent {
                 .collect::<Vec<_>>()
         })
         .collect()
+    }
+
+    fn conversations_changed(&self, ws: &Workspace, state: &State, bot: &str, check: &Check) -> bool {
+        check.conversations.as_ref().is_some_and(|prior| *prior != conversation_versions(&Sources { ws, state, around: &*self.around }, bot, check.person()))
+    }
+
+    /// Called from the routine's write transaction, including the receipt write. Use the in-memory
+    /// decision so a late drop reaches finish/learning. A recovered reply alone cannot authorize a post.
+    pub fn authorize_delivery(&self, ws: &Workspace, state: &mut State, bot: &str, person: &str, run: &str) -> bool {
+        let mut running = self.running.lock();
+        let Some(check) = running.get_mut(run) else { return false };
+        let now = time::now_ms();
+        if !check.v.truthy("choice") || check.person() != person || !self.delivery_allowed(state, bot, check, now) {
+            return false;
+        }
+        if self.duplicate_at_delivery(state, check) {
+            return false;
+        }
+        let snoozed = self.snoozes(state, person, now);
+        if ws.is_closing()
+            || check.v.whole("deliveryDeadlineAt").is_some_and(|at| at <= now)
+            || check.v.texts("alertKeys").iter().any(|k| snoozed.at(k).as_f64().is_some_and(|at| at > now as f64))
+            || check.v.text("rules") != Some(self.rules_key(ws, state, bot, person).as_str())
+            || (!check.v.list("live").is_empty() && !self.can_consult_sources(state, bot, &check.v))
+            || self.conversations_changed(ws, state, bot, check)
+            || (!check.v.list("evidence").is_empty() && !self.refresh_evidence(ws, state, bot, check))
+        {
+            check.v.put("deferred", true);
+            check.v.drop_field("choice");
+            push_filter(check, "freshness", "defer");
+            return false;
+        }
+        true
     }
 
     /// The keys a story is known by: its headline, and its address.
@@ -178,12 +213,24 @@ impl Agent {
         let personal = deciding.then(|| {
             let state = ws.store().copy(&READ_OF_A_RUN);
             let watches = config(&state, &bot).is_some_and(|config| config.texts("watch").contains(&"context"));
-            watches.then(|| current_context(&Sources { ws, state: &state, around: &*self.around }, &bot, &person, now))
+            watches.then(|| {
+                let from = Sources { ws, state: &state, around: &*self.around };
+                check.conversations = Some(conversation_versions(&from, &bot, &person));
+                current_context(&from, &bot, &person, now)
+            })
         });
         let (recent, learning, gate, mut context, zone, policy, training, routine_chat, watches_context, instructions, brief) = {
             let state = ws.snapshot();
             let gate = gate_at(&state, &bot, &person).clone();
-            let recent = self.recent_suggestions(&state, &person, now);
+            let mut recent = self.recent_suggestions(&state, &person, now);
+            // A receipt precedes the alert history and outlives its bounded list. Check it before
+            // ranking too, so a duplicate cannot crowd out a different verified proposal.
+            for (other, who) in gates(&state) {
+                if who == person {
+                    let told = gate_at(&state, &other, &who).at("told");
+                    recent.extend(told.as_object().into_iter().flat_map(|keys| keys.keys()).map(|key| json!({"key": key})));
+                }
+            }
             let learning = self.learning_for(&state, &bot, &check.v, Some(&gate));
             let policy = self.around.learning_policy().is_some();
             let training = !policy || self.training_allowed(&state, &bot, &check.v);
@@ -225,10 +272,9 @@ impl Agent {
         let _ = (&routine_chat, watches_context, &gate);
         let preferences = context.fields().shift_remove("preferences").unwrap_or(Value::Null);
         let parts_off = context.fields().shift_remove("partsOff").is_some_and(|off| off == Value::Bool(true));
-        // The audit also sees unrelated active chats, feedback and memory. Changes to that background are not a revocation of the
-        // agent's actual evidence or rules.
+        let profile = context.text("profile").map(str::to_owned);
         let profile_changed = |ws: &Workspace| {
-            context.text("profile").is_some_and(|held| held != decision_profile(&Sources { ws, state: &ws.snapshot(), around: &*self.around }, &bot))
+            profile.as_deref().is_some_and(|held| held != decision_profile(&Sources { ws, state: &ws.snapshot(), around: &*self.around }, &bot))
         };
         let stale_training = |ws: &Workspace, check: &Check| {
             policy && training && {
@@ -253,7 +299,9 @@ impl Agent {
         let in_run = || current_check(ws);
         let preview = |text: &str| trace_preview(&ws.scrub(text), 4000);
         let person_ref = person.as_str();
-        let evaluation = {
+        let changed = |check: &Check| self.conversations_changed(ws, &ws.read(), &bot, check);
+        let mut reconsidered = false;
+        let evaluation = loop {
             let options = Evaluate {
                 private_training: policy,
                 operational_only: !training,
@@ -278,7 +326,21 @@ impl Agent {
                     current: Some(&in_run),
                 },
             };
-            evaluate_suggestions(&candidates, &evidence, learning.as_ref(), &recent, &options).await
+            let evaluated = evaluate_suggestions(&candidates, &evidence, learning.as_ref(), &recent, &options).await;
+            if reconsidered || !evaluated.truthy("winner") || !changed(check) || !in_run() {
+                break evaluated;
+            }
+            // A reply arrived during the audit. Reassess once, so an unrelated conversation cannot
+            // silently veto a real blocker. Reuse the same scoped context and no new source reads.
+            reconsidered = true;
+            let state = ws.store().copy(&READ_OF_A_RUN);
+            if !config(&state, &bot).is_some_and(|config| config.texts("watch").contains(&"context")) {
+                break evaluated;
+            }
+            let from = Sources { ws, state: &state, around: &*self.around };
+            check.conversations = Some(conversation_versions(&from, &bot, &person));
+            let latest = current_context(&from, &bot, &person, time::now_ms());
+            context.put("personal", personal_rows(&latest));
         };
         let choice = evaluation.get("winner").filter(|winner| bk_base::json::truthy(winner)).cloned();
         let trace = check.v.object_mut("trace");
@@ -294,6 +356,7 @@ impl Agent {
             || !rules_same(ws, check)
             || profile_changed(ws)
             || live_without_sweep
+            || (choice.is_some() && changed(check))
             || !self.refresh(ws, &bot, check);
         if stale {
             check.v.put("deferred", true);
@@ -314,7 +377,16 @@ impl Agent {
         for key in ["offer", "alternative", "silenced"] {
             check.v.drop_field(key);
         }
-        let Some(choice) = choice else { return Ok(SILENT.into()) };
+        let Some(choice) = choice else {
+            // A transient outage should leave the work available on the next ordinary tick.
+            if evaluation.list("candidates").iter().any(|c| {
+                c.text("reason") == Some("verifier_unavailable") && !matches!(c.text("detailCode"), Some("upkeep_disabled" | "no_model" | "packet_too_large"))
+            }) {
+                check.v.put("deferred", true);
+                push_filter(check, "verification", "defer");
+            }
+            return Ok(SILENT.into());
+        };
         let refs: Vec<&str> = choice.texts("refs");
         // Only one alert leaves a wake. Another waiting task or request still gets a chance on the next tick, even when a personal
         // recommendation won this one.
@@ -397,7 +469,7 @@ impl Agent {
         if bk_base::json::truthy(choice.at("alternative")) {
             check.v.put("alternative", choice.at("alternative").clone());
         }
-        let sources: Vec<Value> = if choice.truthy("auditDropped") { Vec::new() } else { refs.clone() }
+        let sources: Vec<Value> = refs
             .into_iter()
             .filter_map(|id| {
                 let entry = evidence.iter().find(|e| e.text("id") == Some(id))?;
