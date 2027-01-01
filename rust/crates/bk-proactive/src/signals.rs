@@ -4,7 +4,7 @@
 //! Follows `signals` and its helpers in `proactive.mjs`. Each signal has a `key` that stays the same while the thing
 //! does, so the gate raises it once. Pure: it is called with plain values, and `scope` says what the person may hear of.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use bk_base::{Json, Map, Value, js, json};
 use bk_team::task_roles::{TaskContext, task_needs_specific_person};
@@ -64,6 +64,15 @@ fn clipped(value: &Value, limit: usize) -> String {
     if value.is_null() { String::new() } else { js::head(&js::string(value), limit).to_owned() }
 }
 
+/// Only a later successful attempt at the same work supersedes a failure. A different task in the same
+/// chat, a partial completion or an inaccessible retry says nothing about it.
+fn job(run: &Value) -> Option<(&str, &str)> {
+    if let Some(task) = run.filled("taskId") {
+        return Some(("", task));
+    }
+    Some((run.filled("chatId")?, run.filled("scheduleId")?))
+}
+
 /// The signals of a state. `keep` names keys the person asked to hear of again later, which outlive the day a run is
 /// otherwise raised for; `revisiting` are the pointers of runs a review asked to look at again.
 #[allow(clippy::too_many_arguments)]
@@ -79,6 +88,25 @@ pub fn signals(
 ) -> Vec<Value> {
     let mut out = Vec::new();
     if watch.contains(&"runs") {
+        let mut resolved = HashMap::new();
+        for task in tasks {
+            if task.text("status") == Some("done")
+                && (scope.task)(task)
+                && let (Some(id), Some(at)) = (task.filled("id"), task.whole("updatedAt"))
+            {
+                resolved.insert(("", id), at);
+            }
+        }
+        for run in runs {
+            if run.text("status") == Some("Completed")
+                && !run.truthy("stoppedOpen")
+                && let (Some(key), Some(at)) = (job(run), run.whole("finished"))
+                && (scope.run)(run)
+            {
+                let latest = resolved.entry(key).or_default();
+                *latest = (*latest).max(at);
+            }
+        }
         let latest = latest_runs(runs);
         let newest = |run: &Value, index: usize| latest.iter().find(|(chat, _)| *chat == js::string(run.at("chatId"))).is_some_and(|(_, at)| *at == index);
         for (index, run) in runs.iter().enumerate() {
@@ -90,6 +118,9 @@ pub fn signals(
             let key = format!("{}{}", if failed { "run:" } else { "stopped:" }, js::string(run.at("id")));
             let when = if run.at("finished").is_null() { run.at("time") } else { run.at("finished") };
             let Some(when) = bk_base::json::whole(when).filter(|when| *when > 0 && (*when as f64) <= 8.64e15) else { continue };
+            if failed && job(run).and_then(|key| resolved.get(&key)).is_some_and(|at| *at > when) {
+                continue;
+            }
             let entity = if failed { if bk_base::json::truthy(run.at("taskId")) { "task" } else { "routine" } } else { "turn" };
             let requested = !revisiting.is_empty() && revisiting.contains(&signal_pointer(&json!({"signalMeta": {"entity": entity, "runId": run.at("id")}})));
             if requested && !newest(run, index) {

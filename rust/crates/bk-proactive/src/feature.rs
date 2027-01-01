@@ -282,7 +282,7 @@ impl Proactively {
         registry.show("proactive", &["proactive", "settings", "bots", "chats"], move |ws, state| me.agent.views(ws, state));
     }
 
-    /// Asks the model and reads what it proposes. A reply that is no proposal gets one more chance to be short and plain.
+    /// Asks the model and reads what it proposes. A malformed reply gets one more chance.
     async fn propose(&self, ws: &Arc<Workspace>, turn: &Arc<Turn>, ask: &AskSession, check: &mut Check, prompt: String) -> Result<Value> {
         let reply = SourceWindow::lend(turn, check, ask(prompt)).await?;
         match proposals_from(&Value::String(reply)) {
@@ -292,7 +292,7 @@ impl Proactively {
                     && !ws.is_closing()
                     && self.agent.still_current(ws, &turn.chat_id, check) =>
             {
-                let retry = SourceWindow::lend(turn, check, ask("Your reply was incomplete. Return just the alert as short plain text, or [SILENT] if you chose not to notify. Do not include tool results, internal notes or action prompts.".to_owned())).await?;
+                let retry = SourceWindow::lend(turn, check, ask("Your reply was incomplete. Return complete candidate JSON with evidence refs, or [SILENT] if no grounded alert is due. Do not include tool results or internal notes.".to_owned())).await?;
                 proposals_from(&Value::String(retry))
             }
             found => found,

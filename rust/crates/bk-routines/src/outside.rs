@@ -132,9 +132,9 @@ pub trait Proactive: Send + Sync {
     fn skip_wake(&self, _ws: &Arc<Workspace>, _bot: &str, _person: &str, _trigger: &str, _now: i64, _why: &str) {}
     /// A proactive schedule came due: opens its window.
     fn schedule_opening(&self, _ws: &Arc<Workspace>, _bot: &str, _chat: &str, _now: i64) {}
-    /// Whether this bot may still deliver what the check found.
-    fn delivery_allowed(&self, _state: &State, _bot: &str, _check: &Value) -> bool {
-        true
+    /// Final check under the same lock as the post and receipt.
+    fn delivery_allowed(&self, _state: &mut State, _bot: &str, _person: &str, _run: &str) -> bool {
+        false
     }
     /// Whether this is still the person's routine for the bot.
     fn current(&self, _state: &State, _chat: &Chat, _person: &str) -> bool {

@@ -17,7 +17,7 @@ use bk_memory::{
     memory::{Memory, PROMPT_MAX},
     val::is_live_entry,
 };
-use bk_proactive::{Proactively, agent::Agent, check::Check, outside::Around};
+use bk_proactive::{Proactively, agent::Agent, outside::Around};
 use bk_projects::notes::{Facts, Filter, Notes, Scope as NoteScope};
 use bk_routines::{
     dispatch::Extra,
@@ -359,8 +359,8 @@ impl Proactive for Checks {
         self.owner.agent.schedule_opening(ws, &mut ws.write(), bot, chat, now);
     }
 
-    fn delivery_allowed(&self, state: &State, bot: &str, check: &Value) -> bool {
-        self.owner.agent.delivery_allowed(state, bot, &mut Check::new(check.clone()), now_ms())
+    fn delivery_allowed(&self, state: &mut State, bot: &str, person: &str, run: &str) -> bool {
+        self.ws.upgrade().is_some_and(|ws| self.owner.agent.authorize_delivery(&ws, state, bot, person, run))
     }
 
     fn current(&self, state: &State, chat: &Chat, person: &str) -> bool {

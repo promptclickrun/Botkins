@@ -87,7 +87,8 @@ const VERIFICATION_DETAILS: [&str; 28] = [
     "primary_available",
 ];
 /// The reasons a trace may give, all of them host words.
-pub const TRACE_REASON_CODES: [&str; 15] = [
+pub const TRACE_REASON_CODES: [&str; 16] = [
+    "no_action_due",
     "unsupported_evidence",
     "secondary_only",
     "unverified",
