@@ -6,7 +6,7 @@ enum VoiceSample {
 
   static func decode(_ uri: URL, active: @escaping () -> Bool = { true }) throws -> Data {
     let info = try uri.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-    guard info.isRegularFile == true, let size = info.fileSize, size > 0, size <= (8 << 20) else { throw InvalidSample() }
+    guard info.isRegularFile == true, let size = info.fileSize, size > 0, size <= (128 << 20) else { throw InvalidSample() }
     let file = try AVAudioFile(forReading: uri, commonFormat: .pcmFormatFloat32, interleaved: false)
     let fmt = file.processingFormat
     guard file.length > 0, (1...2).contains(fmt.channelCount), (8000...96000).contains(fmt.sampleRate),

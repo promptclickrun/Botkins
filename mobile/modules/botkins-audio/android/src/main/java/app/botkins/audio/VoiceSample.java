@@ -24,7 +24,7 @@ public final class VoiceSample {
   }
 
   public static byte[] decode(File file, BooleanSupplier active) throws IOException {
-    require(file.isFile() && file.length() > 0 && file.length() <= (8 << 20));
+    require(file.isFile() && file.length() > 0 && file.length() <= (128 << 20));
     MediaExtractor input = new MediaExtractor();
     try {
       input.setDataSource(file.getAbsolutePath());

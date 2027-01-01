@@ -173,11 +173,11 @@ for (const os of ["ios", "android"] as const) test(os + " Files never requests t
   await tap("Import audio from Files");
   assert.ok(!f.calls.includes("decode"));
   f.flags.cancelPicker = false;
-  f.flags.size = (8 << 20) + 1;
+  f.flags.size = (128 << 20) + 1;
   await tap("Import audio from Files");
   assert.deepEqual(f.calls.slice(-2), ["Files", "delete file:///cache/synthetic.wav"]);
   assert.ok(!f.calls.includes("decode"));
-  f.flags.size = 0;
+  f.flags.size = 12 << 20;
   await tap("Import audio from Files");
   assert.deepEqual(f.calls.slice(-5), ["Files", "decode", "delete file:///cache/synthetic.wav", "open", "cancel"]);
   await tap("Download TinyASR and transcribe");

@@ -5,7 +5,7 @@ import { neuKey, previewNeu, stopReading, type NeuStatus } from "./voice";
 
 // Decode only the beginning. A small compressed file can contain hours of audio.
 async function referencePcm(file: Blob, active: () => boolean) {
-  if (file.size > 8 << 20) throw new Error("Choose a smaller recording.");
+  if (file.size > 128 << 20) throw new Error("Choose a smaller recording.");
   const { Input, BlobSource, AudioBufferSink, WAVE, MP3, MP4, WEBM, ADTS, OGG, FLAC } = await import("mediabunny");
   const input = new Input({ source: new BlobSource(file), formats: [WAVE, MP3, MP4, WEBM, ADTS, OGG, FLAC] });
   try {
@@ -136,7 +136,7 @@ export function NeuVoice({ botId, bots, changeBot, open }: { botId: string; bots
       const data = await referencePcm(file, active);
       if (active()) await transcript(data, active);
     } catch {
-      if (active()) note("Choose a playable mono or stereo recording, at least 2 seconds and up to 8 MB.");
+      if (active()) note("Choose a playable mono or stereo recording, at least 2 seconds and up to 128 MB.");
     }
   }
   async function transcript(data: Uint8Array, active: () => boolean) {

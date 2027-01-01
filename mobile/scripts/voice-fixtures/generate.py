@@ -7,7 +7,7 @@ import wave
 
 folder = pathlib.Path(sys.argv[1])
 folder.mkdir(exist_ok=True, parents=True)
-for rate, seconds, name in [(44100, 16, "stereo44100"), (48000, 23, "stereo48000"), (48000, 1, "short")]:
+for rate, seconds, name in [(44100, 16, "stereo44100"), (48000, 48, "stereo48000"), (48000, 1, "short")]:
     with wave.open(str(folder / (name + ".wav")), "wb") as audio:
         audio.setparams((2, 2, rate, 0, "NONE", ""))
         samples = bytearray()
