@@ -43,6 +43,7 @@ class NeuModule : Module() {
     Name("BotkinsNeu")
     Constant("available") { runCatching { System.loadLibrary("botkins_neu") }.isSuccess }
     Function("stop") { stop() }
+    Function("playbackEpoch") { epoch.get().toString() }
     OnActivityEntersBackground { stop() }
     OnDestroy { stop(); worker.shutdown() }
     AsyncFunction("request") { json: String, promise: Promise ->
@@ -51,7 +52,9 @@ class NeuModule : Module() {
         try {
           token = job
           check(token == epoch.get())
-          val result = request(requireNotNull(appContext.reactContext), JSONObject(json))
+          val payload = JSONObject(json)
+          check(!payload.has("playbackEpoch") || payload.getString("playbackEpoch") == job.toString())
+          val result = request(requireNotNull(appContext.reactContext), payload)
           check(token == epoch.get())
           promise.resolve(result.toString())
         } catch (_: Throwable) {

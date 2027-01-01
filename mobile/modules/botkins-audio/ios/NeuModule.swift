@@ -17,6 +17,7 @@ public final class NeuModule: Module {
     OnAppEntersBackground { self.worker.stop() }
     OnDestroy { self.worker.stop() }
     Function("stop") { self.worker.stop() }
+    Function("playbackEpoch") { self.worker.playbackEpoch() }
     AsyncFunction("request") { (payload: String, promise: Promise) in
       self.worker.perform(payload, promise)
     }
@@ -80,6 +81,11 @@ private final class NeuWorker {
   let backbone = "neutts-backbone-q8_0.gguf"
   let decoder = "neutts-decoder-q8_0.gguf"
   var draft: Row?
+  func playbackEpoch() -> String {
+    lock.lock()
+    defer { lock.unlock() }
+    return String(epoch)
+  }
   func stop() {
     lock.lock()
     epoch += 1
@@ -101,6 +107,7 @@ private final class NeuWorker {
       do {
         guard valid() else { throw Failure.invalid }
         let request = try JSONDecoder().decode(Row.self, from: Data(payload.utf8))
+        if let submitted = request["playbackEpoch"], submitted != String(start) { throw Failure.invalid }
         let value = try execute(request, valid)
         guard valid() else { throw Failure.invalid }
         promise.resolve(String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self))

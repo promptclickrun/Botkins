@@ -270,6 +270,7 @@ test("bot Reading aloud selects local presets, clones and Phonon over a hosted d
   status.voices.push({ id: "saved", name: "My recording", language: "en" });
   const host = { tts: { provider: "openai", model: "shared", voice: "shared-voice" }, stt: { language: "en" },
     providers: { openai: { hasKey: true }, azure: {}, custom: {}, elevenlabs: {}, gemini: {}, local: { models: [], available: false } } };
+  let rejectSave = false, rejected = 0;
   const useBot = create(() => ({ id: "a", voice: null as unknown }));
   const model = "phonon-31m-en";
   const engine = {
@@ -283,7 +284,14 @@ test("bot Reading aloud selects local presets, clones and Phonon over a hosted d
   });
   const { Reading } = phoneModule("../src/features/bots/BotVoice", {
     "expo-router": {}, "lucide-react-native": {}, "react-native": { View: "View" }, "@/state/hooks": {}, "@/state/store": {},
-    "@/state/link": { api: { updateBot: async (id: string, patch: object) => { assert.equal(id, "a"); useBot.setState(patch); } }, attempt: (work: Promise<void>) => work },
+    "@/state/link": {
+      api: { updateBot: async (id: string, patch: object) => {
+        assert.equal(id, "a");
+        if (rejectSave) throw new Error("offline");
+        useBot.setState(patch);
+      } },
+      attempt: (work: Promise<void>) => work.catch(() => rejected++),
+    },
     "@/ui": { ...imports["@/ui"], space: {}, Label: "Label", Button: "Button", Slider: "Slider", T: "T" },
     "@/features/voice/settings/shared": { Choice: "Choice", Note: "Note", useSpeed: () => [1], speedLabel: String },
     "@/features/voice/settings/NeuPicker": phoneModule("../src/features/voice/settings/NeuPicker", imports),
@@ -312,13 +320,57 @@ test("bot Reading aloud selects local presets, clones and Phonon over a hosted d
   await save();
   assert.equal(prefs.getState().synthetic.a, "saved");
   assert.equal(useBot.getState().voice, null);
+  rejectSave = true;
+  await pick("Model", "phone:" + model);
+  await pick("Provider", "");
+  assert.equal(rejected, 2);
+  assert.equal(row("Model").value, "neu");
+  assert.equal(prefs.getState().synthetic.a, "saved");
+  assert.deepEqual(run.useRunChoices.getState(), {});
+  rejectSave = false;
   await pick("Model", "phone:" + model);
   await pick("Voice", "Sunny");
   assert.equal(prefs.getState().synthetic.a, "");
   assert.deepEqual(useBot.getState().voice, { tts: { provider: "local" } });
+  await pick("Model", "neu");
+  await pick("Built-in voices", "preset:arthur");
+  await save();
+  await act(async () => row("Use configured provider").onPress());
+  assert.equal(row("Voice").value, "Sunny");
+  await pick("Model", "neu");
+  await pick("Built-in voices", "preset:arthur");
+  await save();
+  assert.equal(prefs.getState().synthetic.a, "preset:arthur");
   assert.deepEqual(run.choiceFor(run.useRunChoices.getState(), "host", "a", "reading"), { where: "phone", model, voice: "Sunny" });
   await pick("Provider", "");
   assert.equal(useBot.getState().voice, null);
   assert.deepEqual(run.useRunChoices.getState(), {});
+  assert.equal(prefs.getState().synthetic.a, "");
+  assert.equal(row("Provider").value, "");
   assert.deepEqual(host.tts, { provider: "openai", model: "shared", voice: "shared-voice" });
+});
+
+test("Stop invalidates speech and previews still waiting for Expo dispatch, then allows restart", async () => {
+  let epoch = 0;
+  const played: string[] = [];
+  const native = {
+    available: true, playbackEpoch: () => String(epoch), stop() { epoch++; },
+    async request(payload: string) {
+      await Promise.resolve();
+      const job = JSON.parse(payload);
+      if (job.playbackEpoch !== String(epoch)) throw new Error("cancelled");
+      played.push(job.text);
+      return "{}";
+    },
+  };
+  const { neuRequest, neuModule } = phoneModule("../src/features/voice/neu", {
+    "expo-modules-core": { requireOptionalNativeModule: () => native },
+  });
+  for (const op of ["speak", "preview"]) {
+    const pending = neuRequest({ op, text: "Old" });
+    neuModule().stop();
+    await assert.rejects(pending, /cancelled/);
+  }
+  await neuRequest({ op: "speak", text: "New" });
+  assert.deepEqual(played, ["New"]);
 });

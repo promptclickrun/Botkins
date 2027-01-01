@@ -61,7 +61,7 @@ export default function BotVoice() {
   if (!voice) return <Sheet title="Voice">{online ? <Loading /> : <EmptyState title="Your computer isn't reachable" />}</Sheet>;
   return (
     <Sheet title="Voice">
-      <Reading key={bot.id} bot={bot} voice={voice} />
+      <Reading key={"reading:" + bot.id} bot={bot} voice={voice} />
       <PhoneRun bot={bot} voice={voice} />
       <Live key={bot.id} bot={bot} voice={voice} />
       <Working bot={bot} voice={voice} />
